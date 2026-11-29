@@ -1,6 +1,6 @@
 //! Count this thread's allocations, not timings: concurrent feature builds must
 //! not turn a component work regression into an invalid performance benchmark.
-use sop_world::models::Model;
+use sop_world::models::{ActionSample, Model};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -64,4 +64,34 @@ fn ready_evaluators_do_not_allocate_during_reordered_pose_sampling() {
         );
         assert_eq!(evaluator.retained_bytes(), bytes);
     }
+}
+#[test]
+fn prepared_named_actions_do_not_allocate_during_selection_or_vertex_sampling() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let mut model = Model::decode(&std::fs::read(root.join("figures.glb")).unwrap(), true).unwrap();
+    model.prepare_actions().unwrap();
+    let bytes = model.retained_atlas_bytes();
+    let clips = ["idle", "walk", "jog", "run", "jump", "fall", "getup"];
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        let sample = model
+            .action_sample(ActionSample {
+                clip: clips[i % clips.len()],
+                time: i as f64 * 0.013,
+                from: Some("run"),
+                from_time: 0.42,
+                weight: 0.35,
+            })
+            .unwrap();
+        std::hint::black_box(
+            model
+                .baked_actions()
+                .unwrap()
+                .sample_vertex(sample, i % model.vertices.len())
+                .unwrap(),
+        );
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(model.retained_atlas_bytes(), bytes);
 }

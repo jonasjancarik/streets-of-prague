@@ -3,6 +3,8 @@
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
+mod action;
+pub use action::{ActionAtlas, ActionSample, BakedSample};
 
 pub type BonePalette = [[[f32; 4]; 4]; 64];
 /// One foreground instance's reusable evaluation storage. Construct at asset
@@ -67,6 +69,8 @@ pub struct Model {
     inverse: Vec<Mat4>,
     clips: Vec<Clip>,
     animation_identity: Arc<()>,
+    vertex_nodes: Vec<Option<usize>>,
+    atlas: Option<ActionAtlas>,
 }
 impl Model {
     pub fn decode(bytes: &[u8], avatar: bool) -> Result<Self> {
@@ -136,6 +140,7 @@ impl Model {
         let mut indices = Vec::new();
         let mut joints = Vec::new();
         let mut inverse = Vec::new();
+        let mut vertex_nodes = Vec::new();
         for node in &nodes {
             if !selected(node.index()) {
                 continue;
@@ -144,13 +149,19 @@ impl Model {
                 continue;
             };
             if let Some(skin) = node.skin() {
-                joints = skin.joints().map(|n| n.index()).collect();
-                inverse = skin
+                let next_joints: Vec<_> = skin.joints().map(|n| n.index()).collect();
+                let next_inverse: Vec<_> = skin
                     .reader(|_| Some(bin.as_slice()))
                     .read_inverse_bind_matrices()
                     .context("skin inverse matrices")?
                     .map(|m| Mat4::from_cols_array_2d(&m))
                     .collect();
+                ensure!(
+                    joints.is_empty() || (joints == next_joints && inverse == next_inverse),
+                    "foreground model needs separate skin palettes"
+                );
+                joints = next_joints;
+                inverse = next_inverse;
             }
             for p in mesh.primitives() {
                 ensure!(
@@ -200,6 +211,9 @@ impl Model {
                         joints: joint[i],
                         weights: weight[i],
                     });
+                    if avatar {
+                        vertex_nodes.push(node.skin().is_some().then_some(node.index()));
+                    }
                 }
                 let local: Vec<_> = reader
                     .read_indices()
@@ -218,12 +232,13 @@ impl Model {
             "foreground mesh missing"
         );
         ensure!(joints.len() <= 64, "too many foreground joints");
+        ensure!(
+            joints.len() == inverse.len(),
+            "skin joint/inverse counts disagree"
+        );
         let mut clips = Vec::new();
         if avatar {
-            for anim in model
-                .animations()
-                .filter(|a| matches!(a.name(), Some("idle" | "walk")))
-            {
+            for anim in model.animations() {
                 let mut channels = Vec::new();
                 let mut duration = 0_f32;
                 for channel in anim.channels() {
@@ -247,12 +262,22 @@ impl Model {
                         gltf::animation::util::ReadOutputs::Rotations(v) => {
                             Values::Rotation(v.into_f32().map(Quat::from_array).collect())
                         }
-                        _ => continue,
+                        _ => anyhow::bail!("unsupported foreground morph animation"),
                     };
                     let count = match &values {
                         Values::Translation(v) | Values::Scale(v) => v.len(),
                         Values::Rotation(v) => v.len(),
                     };
+                    ensure!(
+                        match &values {
+                            Values::Translation(v) | Values::Scale(v) =>
+                                v.iter().all(|v| v.is_finite()),
+                            Values::Rotation(v) => v
+                                .iter()
+                                .all(|q| q.is_finite() && (q.length_squared() - 1.).abs() < 1e-3),
+                        },
+                        "invalid animation values"
+                    );
                     ensure!(
                         count == times.len(),
                         "animation output count disagrees with key times"
@@ -260,7 +285,7 @@ impl Model {
                     ensure!(
                         channel.sampler().interpolation()
                             != gltf::animation::Interpolation::CubicSpline,
-                        "cubic animation not in MVP assets"
+                        "unsupported cubic animation channel"
                     );
                     channels.push(Channel {
                         node: channel.target().node().index(),
@@ -287,6 +312,8 @@ impl Model {
             inverse,
             clips,
             animation_identity: Arc::new(()),
+            vertex_nodes,
+            atlas: None,
         })
     }
     pub fn evaluator(&self) -> PoseEvaluator {
@@ -336,7 +363,11 @@ impl Model {
         }
         evaluator.idle.copy_from_slice(&self.rest);
         evaluator.walk.copy_from_slice(&self.rest);
-        for clip in &self.clips {
+        for clip in self
+            .clips
+            .iter()
+            .filter(|c| matches!(c.name.as_str(), "idle" | "walk"))
+        {
             let locals = if clip.name == "walk" {
                 &mut evaluator.walk
             } else {

@@ -240,21 +240,54 @@ impl Renderer {
         car: &sop_world::models::Model,
     ) -> Result<()> {
         let started = Instant::now();
+        avatar.validate_action_atlas(self.device.limits().max_texture_dimension_2d)?;
+        if car.baked_actions().is_some() {
+            car.validate_action_atlas(self.device.limits().max_texture_dimension_2d)?;
+        }
+        anyhow::ensure!(
+            self.adapter
+                .get_texture_format_features(wgpu::TextureFormat::Rgba32Float)
+                .allowed_usages
+                .contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST),
+            "required avatar float frame textures unavailable"
+        );
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("actor"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
             });
         let pipeline_layout = self
             .device
@@ -309,8 +342,8 @@ impl Renderer {
         ));
         let pipeline_ready = Instant::now();
         self.actors = vec![
-            Actor::new(&self.device, &layout, avatar),
-            Actor::new(&self.device, &layout, car),
+            Actor::new(&self.device, &self.queue, &layout, avatar),
+            Actor::new(&self.device, &self.queue, &layout, car),
         ];
         let shader = self
             .device
@@ -452,6 +485,10 @@ impl Renderer {
                 .map(|a| a.vertices.size() + a.indices.size() + a.pose.size())
                 .sum::<u64>()
             + self.hud.as_ref().map(|h| h.vertices.size()).unwrap_or(0)
+    }
+    /// Actual resident RGBA32Float actor frame textures, separate from buffers.
+    pub fn retained_actor_texture_bytes(&self) -> u64 {
+        self.actors.iter().map(Actor::texture_bytes).sum()
     }
     pub fn draw_frame(
         &self,

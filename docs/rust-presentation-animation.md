@@ -48,6 +48,49 @@ performance capture must be coordinated and serialized on the device.
 
 The source `figures.ts` crowds use baked posed-vertex textures and per-vertex blend
 semantics. This fixture checks the Three skeletal/mixer path and does not claim that
-palette blending reproduces every baked crowd vertex. Named actions beyond idle/walk,
-player state-machine integration, IK, Rocketbox avatars/clothing, batched city actors,
+palette blending reproduces every baked crowd vertex. The next slice below supplies
+the actual baked path. Player state-machine integration, IK, Rocketbox avatars/clothing, batched city actors,
 animated visibility/shadows and matched TPV/overhead visual acceptance remain open.
+
+## Source named actions and resident frame textures
+
+`Model::prepare_actions()` explicitly prepares **all 30** clips in `figures.glb`.
+It ports source `loadKit`: 24 FPS frame quantization, inclusive endpoint frames,
+per-mesh inverse bind transform, weighted skinning, inverse-transpose normals and
+Float32 position/normal tables. The data is 753 rows by 506 vertices: **12,192,576
+bytes** for the two RGBA32Float tables. The retained atlas including its metadata
+is capped at 64 MiB; excessive dimensions/rows/counts, invalid samples, incompatible
+skins and changed model vertex/index identity fail explicitly. No clips are silently
+removed to fit a device. `retained_atlas_bytes()` reports CPU atlas storage.
+
+`Model::action_sample(ActionSample { clip, time, from, from_time, weight })` ports
+the actual `Anim.rows/write` selection and returns a 32-byte `BakedSample`: four row
+indices, two row lerps, the outgoing clip weight and an enable flag. Loop clips use
+the source's exact double modulo order; one-shots clamp at both endpoints. This is
+a read-only projection of the player's source animation state, not a second state
+machine. Valid selection and CPU vertex sampling allocate nothing, including first
+use (2,048 samples checked).
+
+The renderer creates position/normal textures, their views/bindings and the actor
+pipeline before readiness. It checks actual device texture dimensions and RGBA32Float
+binding/upload support. The WGSL path loads and linearly blends the four deformed
+position/normal rows, then normalizes the blended normal as in `figures.ts`. A zero
+sample flag retains ordinary palette skinning for static/non-baked actors. Source
+geometry indices are preserved so `vertex_index` addresses the correct texels.
+`Renderer::retained_actor_texture_bytes()` counts actual textures separately from
+buffers, including 32 bytes of fallback textures for the current static car.
+
+`node scripts/rust-reference-actions.mjs` executes the actual TypeScript `loadKit`
+and `Anim.write` on CPU. The fixture includes every source frame and original mesh
+index, plus 83 full-vertex deformed samples for idle/walk/jog/run/jump/fall/getup,
+crossfades, entry/restraint clips, negative/large/subnormal times and one-shot ends.
+Rust matches the complete position/normal atlas at 2e-5 and final blended vertices/
+normals at 3e-5. Naga parses/validates WGSL without a GPU and checks its 4,192-byte
+uniform layout against Rust. This does **not** establish adapter pipeline success.
+
+Native wiring remains with the integration owner: prepare the avatar bank after
+decode, copy the owned source `AnimationState` into `ActionSample`, populate
+`Pose.sample`, and record CPU/GPU storage. The branch checks the world/render crates;
+the changed Pose contract requires its matching native call-site update. Actual
+native/Portable pipeline creation, TPV/overhead jumping/falls/entry captures, cold
+startup/memory and serialized performance qualification remain integrated gates.
