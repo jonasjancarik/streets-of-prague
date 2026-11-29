@@ -31,8 +31,8 @@ JSON object key formatting/order is not a byte-identical export guarantee.
 
 `node scripts/rust-reference-saves.mjs` executes the actual TypeScript module with
 only UI imports removed; it does not mirror its validator. The fixture records
-the source SHA-256 and 141 save cases plus 24 storage operations. The ordinary
-tests cover 140 cases, migration, nested malformed fields, numeric boundaries,
+the source SHA-256 and 163 save cases plus 24 storage operations. The ordinary
+tests cover 162 cases, migration, nested malformed fields, numeric boundaries,
 unknown progression/vehicle fields, Unicode, round trips, storage quota/permission
 failures, partial listing and transactional edits.
 
@@ -51,6 +51,32 @@ parser for unusually deeply nested extension values; no universal JSON parser
 equivalence is claimed by the current component slice.
 
 Native geographic conversion, actual gameplay restoration, asynchronous readiness,
-export/import UI, atomic native storage, autosave cadence, settings/preferences and
-browser storage execution remain separate integration/acceptance work. Native code
+export/import UI, autosave cadence, settings/preferences and browser storage execution
+remain separate integration/acceptance work. Native code
 must preserve the owned progression payload for systems that are not yet ported.
+
+## Atomic native adapter
+
+On native targets, `persistence::FileStorage::open(directory)` implements `Storage`.
+`open_with_limit(directory, bytes)` overrides the default 16 MiB per-file IO budget;
+the byte limit is a storage error, not a narrowing of the shared save validator.
+Slots retain their source logical keys. UTF-8 key bytes are encoded as lowercase
+hex filenames so colons, Unicode and slashes cannot address paths outside the chosen
+directory. Enumeration ignores unrelated files and abandoned staging files and uses
+stable lexical key order; timestamp sorting remains in the shared source helper.
+
+Writes reserve a unique same-directory temporary file with create_new, write and
+sync it, close its handle, then rename over the destination. The old file is never
+deleted first. Failed writes/rename leave the prior destination intact and clean
+their own staging file when possible. A stale staging file does not hide a valid
+slot. Symlinks/non-regular save entries are rejected rather than followed. Corrupt,
+newer-version, oversized and invalid UTF-8 files are not removed by reads. Hosts
+should report IO failures distinctly from an absent slot; the source-shaped helper
+still treats blocked storage reads as unavailable.
+
+Three real filesystem tests pass on the current Windows environment, including
+overwrite, a locked destination failing atomic replacement, staging cleanup,
+Unicode/path-like keys, unknown/corrupt saves, byte limits and invalid UTF-8. This
+does not qualify macOS/Linux or power-loss durability across filesystems; directory
+journal flushing and installer/storage location policy remain release work. The
+adapter is excluded from Wasm, leaving DTO/slot behavior portable.

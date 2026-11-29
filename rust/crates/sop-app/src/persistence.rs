@@ -2,6 +2,10 @@
 //! gameplay mutation. Unsupported state stays in the owned JSON payload.
 use serde_json::{Map, Number, Value};
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{FileStorage, MAX_STORED_BYTES};
 
 pub const VERSION: u32 = 2;
 const HAND_PREFIX: &str = "save:hand:";

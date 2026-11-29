@@ -1,0 +1,160 @@
+#![cfg(not(target_arch = "wasm32"))]
+use sop_app::persistence::{self, FileStorage, Storage};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+static NEXT: AtomicU64 = AtomicU64::new(0);
+struct Sandbox {
+    path: PathBuf,
+    owner: PathBuf,
+}
+impl Sandbox {
+    fn new() -> Self {
+        let owner = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&owner).unwrap();
+        let owner = fs::canonicalize(owner).unwrap();
+        let path = owner.join(format!(
+            "save-unit-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self { path, owner }
+    }
+}
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // Verify the resolved target before recursive cleanup on Windows.
+        if let Ok(target) = fs::canonicalize(&self.path) {
+            assert_eq!(target.parent(), Some(self.owner.as_path()));
+            assert!(
+                target
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("save-unit-")
+            );
+            let _ = fs::remove_dir_all(target);
+        }
+    }
+}
+fn baseline() -> persistence::SaveData {
+    let fixture: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/saves.json")).unwrap();
+    let c = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "v2-minimal")
+        .unwrap();
+    persistence::decode(c["raw"].as_str().unwrap()).unwrap()
+}
+#[test]
+fn real_native_files_round_trip_keys_overwrite_and_preserve_unreadable_slots() {
+    let sandbox = Sandbox::new();
+    let mut store = FileStorage::open(&sandbox.path).unwrap();
+    let data = baseline();
+    assert!(persistence::write_save(&mut store, "auto", &data));
+    let updated = data.with_value(|v| v["money"] = 900.into()).unwrap();
+    assert!(persistence::write_save(&mut store, "auto", &updated));
+    assert_eq!(
+        persistence::read_save(&store, "auto", "ujezd"),
+        Some(updated)
+    );
+    assert!(persistence::write_save(
+        &mut store,
+        "hand:české/../slot",
+        &data
+    ));
+    assert!(persistence::write_save(&mut store, "hand:2", &data));
+    store
+        .set_item("save:hand:future", "{\"v\":9,\"preserved\":true}")
+        .unwrap();
+    store.set_item("save:hand:broken", "{").unwrap();
+    fs::write(store.root().join(".save-crash.tmp"), "partial payload").unwrap();
+    fs::write(store.root().join("unrelated.json"), "keep me").unwrap();
+    assert_eq!(store.length().unwrap(), 5);
+    assert_eq!(persistence::list_saves(&store, "ujezd").len(), 4);
+    assert!(persistence::unreadable(&store, "hand:future", "ujezd"));
+    assert!(persistence::unreadable(&store, "hand:broken", "ujezd"));
+    assert_eq!(
+        store.get_item("save:hand:future").unwrap().as_deref(),
+        Some("{\"v\":9,\"preserved\":true}")
+    );
+    assert_eq!(
+        persistence::read_save(&store, "hand:české/../slot", "ujezd"),
+        Some(data)
+    );
+    assert!(persistence::clear_save(&mut store, "auto"));
+    assert!(persistence::clear_save(&mut store, "auto"));
+    assert_eq!(
+        fs::read_to_string(store.root().join("unrelated.json")).unwrap(),
+        "keep me"
+    );
+}
+#[test]
+fn size_and_utf8_failures_do_not_delete_or_overwrite_prior_files() {
+    let sandbox = Sandbox::new();
+    let mut store = FileStorage::open_with_limit(&sandbox.path, 8).unwrap();
+    store.set_item("save:auto", "original").unwrap();
+    assert!(
+        store
+            .set_item("save:auto", "replacement-too-large")
+            .is_err()
+    );
+    assert_eq!(
+        store.get_item("save:auto").unwrap().as_deref(),
+        Some("original")
+    );
+    let file = fs::read_dir(store.root())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&file, [0xff, 0xfe]).unwrap();
+    assert!(store.get_item("save:auto").is_err());
+    assert_eq!(fs::read(&file).unwrap(), vec![0xff, 0xfe]);
+    fs::write(&file, "larger-than-limit").unwrap();
+    assert!(store.get_item("save:auto").is_err());
+    assert!(file.exists());
+    assert!(FileStorage::open_with_limit(&sandbox.path, 0).is_err());
+}
+#[cfg(windows)]
+#[test]
+fn windows_failed_atomic_replace_preserves_old_slot_and_cleans_staging_file() {
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+    let sandbox = Sandbox::new();
+    let mut store = FileStorage::open(&sandbox.path).unwrap();
+    store.set_item("save:auto", "old payload").unwrap();
+    let target = fs::read_dir(store.root())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let lock = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&target)
+        .unwrap();
+    assert!(store.set_item("save:auto", "new payload").is_err());
+    drop(lock);
+    assert_eq!(
+        store.get_item("save:auto").unwrap().as_deref(),
+        Some("old payload")
+    );
+    assert_eq!(
+        fs::read_dir(store.root()).unwrap().count(),
+        1,
+        "failed replacement leaked a staging file"
+    );
+    store.set_item("save:auto", "new payload").unwrap();
+    assert_eq!(
+        store.get_item("save:auto").unwrap().as_deref(),
+        Some("new payload")
+    );
+}
