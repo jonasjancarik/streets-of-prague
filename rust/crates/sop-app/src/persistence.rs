@@ -8,6 +8,7 @@ pub use lossless::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+pub mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{FileStorage, MAX_STORED_BYTES};
 pub const VERSION: u32 = 2;

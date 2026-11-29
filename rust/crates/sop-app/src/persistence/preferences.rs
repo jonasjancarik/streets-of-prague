@@ -1,0 +1,341 @@
+//! Source preference keys and in-memory edits, not runtime settings controls.
+//! The host binds only effects it can actually apply. Legacy handling is always
+//! Physical by the user's explicit native-port policy, not source TS parity.
+use super::{DecodeLimits, Storage, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sop_core::{money::js_round, play::View};
+
+macro_rules! key_enum {
+    ($name:ident { $($variant:ident => $key:literal),+ $(,)? }) => {
+        #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
+        pub enum $name { $(#[serde(rename=$key)] $variant),+ }
+        impl $name {
+            pub fn as_str(self)->&'static str {match self {$(Self::$variant=>$key),+}}
+            pub fn parse(s:&str)->Option<Self>{match s {$($key=>Some(Self::$variant)),+, _=>None}}
+        }
+    };
+}
+key_enum!(Lang {En=>"en",Cs=>"cs"});
+key_enum!(SourceView {Overhead=>"overhead",First=>"first",Third=>"third",Vr=>"vr"});
+key_enum!(Motion {Device=>"device",Steady=>"steady",Gentle=>"gentle"});
+key_enum!(SettingsTab {Game=>"game",Display=>"display",Controls=>"controls",Sound=>"sound",More=>"more"});
+key_enum!(Bus {Engine=>"engine",Tyres=>"tyres",Traffic=>"traffic",Horns=>"horns",Trams=>"trams",City=>"city",Weather=>"weather",Radio=>"radio",Bangs=>"bangs"});
+pub const BUSES: [Bus; 9] = [
+    Bus::Engine,
+    Bus::Tyres,
+    Bus::Traffic,
+    Bus::Horns,
+    Bus::Trams,
+    Bus::City,
+    Bus::Weather,
+    Bus::Radio,
+    Bus::Bangs,
+];
+
+impl SourceView {
+    /// Mapping only; no camera changes. VR remains an unsupported imported intent.
+    pub fn native_view(self) -> Option<View> {
+        match self {
+            Self::Overhead => Some(View::Overhead),
+            Self::First => Some(View::Eye),
+            Self::Third => Some(View::Third),
+            Self::Vr => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handling {
+    Physical,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewOrigin {
+    SourceDefault,
+    Query,
+    Stored,
+    Edited,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FirstPersonPrefs {
+    pub fov: f64,
+    pub sensitivity: f64,
+    pub motion: Motion,
+    pub vr_short_view: bool,
+}
+impl Default for FirstPersonPrefs {
+    fn default() -> Self {
+        Self {
+            fov: 55.0,
+            sensitivity: 100.0,
+            motion: Motion::Device,
+            vr_short_view: false,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FirstPersonEdit {
+    pub fov: Option<f64>,
+    pub sensitivity: Option<f64>,
+    pub motion: Option<Motion>,
+    pub vr_short_view: Option<bool>,
+}
+impl FirstPersonPrefs {
+    fn apply(&mut self, pick: FirstPersonEdit) {
+        if let Some(v) = pick.vr_short_view {
+            self.vr_short_view = v;
+        }
+        if let Some(v) = pick.fov.filter(|v| v.is_finite()) {
+            self.fov = js_round(v.clamp(45.0, 80.0));
+        }
+        if let Some(v) = pick.sensitivity.filter(|v| v.is_finite()) {
+            self.sensitivity = js_round(v.clamp(25.0, 200.0));
+        }
+        if let Some(v) = pick.motion {
+            self.motion = v;
+        }
+    }
+    fn encoded(self) -> String {
+        json!({"fov":self.fov,"sensitivity":self.sensitivity,"motion":self.motion.as_str(),"vrShortView":self.vr_short_view}).to_string()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AudioPrefs {
+    pub on: bool,
+    pub volumes: [f64; 9],
+    pub anc: bool,
+    pub radio_on: bool,
+}
+impl AudioPrefs {
+    pub fn volume(&self, bus: Bus) -> f64 {
+        self.volumes[bus as usize]
+    }
+    fn encoded_mix(&self) -> String {
+        let mut map = serde_json::Map::new();
+        for bus in BUSES {
+            map.insert(bus.as_str().into(), json!(self.volume(bus)));
+        }
+        serde_json::Value::Object(map).to_string()
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ViewFlags {
+    pub vr: bool,
+    pub tps: bool,
+    pub fps: bool,
+}
+pub struct LoadContext<'a> {
+    pub lang_query: Option<&'a str>,
+    pub host_language: &'a str,
+    pub view_flags: ViewFlags,
+}
+#[derive(Clone, Debug)]
+pub struct Preferences {
+    pub lang: Lang,
+    pub view: SourceView,
+    /// Host may keep its native TPV default for SourceDefault; explicit stored
+    /// overhead and unsupported VR intent must remain distinguishable.
+    pub view_origin: ViewOrigin,
+    pub first_person: FirstPersonPrefs,
+    pub audio: AudioPrefs,
+    pub tab: SettingsTab,
+}
+const LIMITS: DecodeLimits = DecodeLimits {
+    max_bytes: 64 * 1024,
+    max_depth: 64,
+    max_members: 1024,
+};
+fn read(store: &impl Storage, key: &str) -> Option<String> {
+    store
+        .get_item(key)
+        .ok()
+        .flatten()
+        .filter(|s| s.len() <= LIMITS.max_bytes)
+}
+fn object(raw: &str) -> Option<json::Object> {
+    json::bounded(raw, LIMITS).ok()?;
+    let raw = json::raw_value(raw.into()).ok()?;
+    if !json::is_object(raw.get()) {
+        return None;
+    }
+    json::Object::parse(raw.get(), LIMITS).ok()
+}
+fn text(o: &json::Object, key: &str) -> Option<String> {
+    o.get(key).and_then(|v| json::string(v.get()))
+}
+
+impl Preferences {
+    pub fn load(store: &impl Storage, context: LoadContext<'_>) -> Self {
+        // Nullish precedence matters: even an empty query/stored value wins.
+        let stored_lang = if context.lang_query.is_none() {
+            read(store, "lang")
+        } else {
+            None
+        };
+        let asked = context
+            .lang_query
+            .or(stored_lang.as_deref())
+            .unwrap_or(context.host_language);
+        let lang = if asked.to_lowercase().starts_with("cs") {
+            Lang::Cs
+        } else {
+            Lang::En
+        };
+        let flags = context.view_flags;
+        let (view, view_origin) = if flags.vr {
+            (SourceView::Vr, ViewOrigin::Query)
+        } else if flags.tps {
+            (SourceView::Third, ViewOrigin::Query)
+        } else if flags.fps {
+            (SourceView::First, ViewOrigin::Query)
+        } else {
+            read(store, "playerView")
+                .as_deref()
+                .and_then(SourceView::parse)
+                .map(|v| (v, ViewOrigin::Stored))
+                .unwrap_or((SourceView::Overhead, ViewOrigin::SourceDefault))
+        };
+        let mut first_person = FirstPersonPrefs::default();
+        if let Some(o) = read(store, "firstPersonOptions")
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .and_then(object)
+        {
+            first_person.apply(FirstPersonEdit {
+                fov: o.get("fov").and_then(|v| json::number(v.get())),
+                sensitivity: o.get("sensitivity").and_then(|v| json::number(v.get())),
+                motion: text(&o, "motion").as_deref().and_then(Motion::parse),
+                vr_short_view: o.get("vrShortView").and_then(|v| match v.get() {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                }),
+            });
+        }
+        // Source Sound reads are three independent try blocks, radio a fourth.
+        let mut audio = AudioPrefs {
+            on: read(store, "sound").as_deref() != Some("off"),
+            volumes: [1.0; 9],
+            anc: false,
+            radio_on: true,
+        };
+        if let Some(o) = read(store, "mix").as_deref().and_then(object) {
+            for bus in BUSES {
+                if let Some(raw) = o.get(bus.as_str()) {
+                    // RawValue has already checked JSON number grammar. Overflow
+                    // is a JS Number infinity, which source clamp maps to 0/2.
+                    if let Ok(n) = raw.get().parse::<f64>() {
+                        audio.volumes[bus as usize] = volume_clamp(n);
+                    }
+                }
+            }
+        }
+        audio.anc = read(store, "anc").as_deref() == Some("on");
+        audio.radio_on = read(store, "radio").as_deref() != Some("off");
+        let tab = read(store, "settingsTab")
+            .as_deref()
+            .and_then(SettingsTab::parse)
+            .unwrap_or(SettingsTab::Game);
+        Self {
+            lang,
+            view,
+            view_origin,
+            first_person,
+            audio,
+            tab,
+        }
+    }
+    pub fn handling(&self) -> Handling {
+        Handling::Physical
+    }
+
+    /// Mutates only preference data, before attempting persistence as source does.
+    /// A receipt is not acknowledgement that a native runtime effect was applied.
+    pub fn edit(&mut self, edit: PreferenceEdit, store: &mut impl Storage) -> PersistenceOutcome {
+        // Without a Radio backend, source setRadioSaved has no in-memory flag;
+        // its getter reads storage again, including default-on read failures.
+        if let PreferenceEdit::Radio(v) = edit {
+            let outcome = persist(store, "radio", if v { "on" } else { "off" });
+            self.audio.radio_on = read(store, "radio").as_deref() != Some("off");
+            return outcome;
+        }
+        let (key, value) = match edit {
+            PreferenceEdit::Language(v) => {
+                if self.lang == v {
+                    return PersistenceOutcome::NotNeeded;
+                }
+                self.lang = v;
+                ("lang", v.as_str().into())
+            }
+            PreferenceEdit::View(v) => {
+                self.view = v;
+                self.view_origin = ViewOrigin::Edited;
+                ("playerView", v.as_str().into())
+            }
+            PreferenceEdit::FirstPerson(v) => {
+                self.first_person.apply(v);
+                ("firstPersonOptions", self.first_person.encoded())
+            }
+            PreferenceEdit::ToggleSound => {
+                self.audio.on = !self.audio.on;
+                ("sound", if self.audio.on { "" } else { "off" }.into())
+            }
+            PreferenceEdit::Volume(bus, n) => {
+                self.audio.volumes[bus as usize] = volume_clamp(n);
+                ("mix", self.audio.encoded_mix())
+            }
+            PreferenceEdit::Anc(v) => {
+                self.audio.anc = v;
+                ("anc", if v { "on" } else { "off" }.into())
+            }
+            PreferenceEdit::Radio(_) => unreachable!(),
+            PreferenceEdit::Tab(v) => {
+                self.tab = v;
+                ("settingsTab", v.as_str().into())
+            }
+        };
+        persist(store, key, &value)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub enum PreferenceEdit {
+    Language(Lang),
+    View(SourceView),
+    FirstPerson(FirstPersonEdit),
+    ToggleSound,
+    Volume(Bus, f64),
+    Anc(bool),
+    Radio(bool),
+    Tab(SettingsTab),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersistenceOutcome {
+    NotNeeded,
+    Stored,
+    Failed,
+}
+fn persist(store: &mut impl Storage, key: &str, value: &str) -> PersistenceOutcome {
+    if store.set_item(key, value).is_ok() {
+        PersistenceOutcome::Stored
+    } else {
+        PersistenceOutcome::Failed
+    }
+}
+fn volume_clamp(n: f64) -> f64 {
+    if n == 0.0 { 0.0 } else { n.clamp(0.0, 2.0) }
+}
+
+pub const HANDLING_KEYS: [&str; 5] = [
+    "carHandling",
+    "carHandling.overhead",
+    "carHandling.first",
+    "carHandling.third",
+    "carHandling.vr",
+];
+/// Explicit optional native migration; never called during read. Every key is
+/// attempted independently; failures do not resurrect a different handling mode.
+pub fn migrate_handling(store: &mut impl Storage) -> [PersistenceOutcome; 5] {
+    HANDLING_KEYS.map(|key| persist(store, key, "physical"))
+}
