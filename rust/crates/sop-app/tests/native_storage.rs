@@ -58,7 +58,9 @@ fn real_native_files_round_trip_keys_overwrite_and_preserve_unreadable_slots() {
     let mut store = FileStorage::open(&sandbox.path).unwrap();
     let data = baseline();
     assert!(persistence::write_save(&mut store, "auto", &data));
-    let updated = data.with_value(|v| v["money"] = 900.into()).unwrap();
+    let updated = data
+        .patched([persistence::SavePatch::set(&["money"], 900.into())])
+        .unwrap();
     assert!(persistence::write_save(&mut store, "auto", &updated));
     assert_eq!(
         persistence::read_save(&store, "auto", "ujezd"),
@@ -122,6 +124,46 @@ fn size_and_utf8_failures_do_not_delete_or_overwrite_prior_files() {
     assert!(store.get_item("save:auto").is_err());
     assert!(file.exists());
     assert!(FileStorage::open_with_limit(&sandbox.path, 0).is_err());
+}
+
+#[test]
+fn opaque_utf16_survives_real_file_load_patch_and_export() {
+    let sandbox = Sandbox::new();
+    let mut store = FileStorage::open(&sandbox.path).unwrap();
+    let fixture: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/saves.json")).unwrap();
+    let c = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "opaque-utf16-car-and-progression")
+        .unwrap();
+    let raw = c["raw"].as_str().unwrap();
+    let source = persistence::decode(raw).unwrap();
+    assert!(persistence::write_save(&mut store, "hand:opaque", &source));
+    let loaded = persistence::read_save(&store, "hand:opaque", "ujezd").unwrap();
+    assert!(loaded.try_value().is_err());
+    let changed = loaded
+        .patched([
+            persistence::SavePatch::set(&["lat"], 50.13.into()),
+            persistence::SavePatch::set(&["car", "damage"], 8.into()),
+        ])
+        .unwrap();
+    assert!(persistence::write_save(&mut store, "hand:opaque", &changed));
+    let loaded = persistence::read_save(&store, "hand:opaque", "ujezd").unwrap();
+    for path in [
+        &["car", "paint"][..],
+        &["car", "metadata"],
+        &["jobs"],
+        &["rep"],
+        &["extension"],
+    ] {
+        assert_eq!(
+            loaded.field_raw(path).unwrap().unwrap().get(),
+            source.field_raw(path).unwrap().unwrap().get()
+        );
+    }
+    assert_eq!(loaded.position().lat, 50.13);
 }
 #[cfg(windows)]
 #[test]

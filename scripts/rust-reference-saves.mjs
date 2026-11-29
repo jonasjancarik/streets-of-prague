@@ -48,6 +48,14 @@ for(const token of ['01e999','-01e999','-.1e999','1.e999','00e999','--1e999','1e
 for(const token of ['1e999','-1e999','0.1e999','1.0e+999','1E-999','0e999','-0.0e999','1e000999','1e-000999'])raw('valid-number-'+token,JSON.stringify({...base,extension:'TOKEN'}).replace('"TOKEN"',token));
 // JS can represent lone UTF-16 surrogates; keep the parser boundary explicit.
 raw('lone-surrogate-string',JSON.stringify({...base,street:'\ud800'}));
+raw('lone-low-surrogate-string',JSON.stringify({...base,street:'\udfff'}));
+raw('unpaired-area-is-other-area',JSON.stringify({...base,area:'\ud800'}));
+add('opaque-utf16-car-and-progression',s=>{s.car={type:'hatch',paint:'\ud800',variant:'\udfff',damage:0,metadata:{'\ud800':'\udfff','\ud801':'\ud800'}};s.jobs.done={'\ud800':{nested:'\udfff'}};s.rep={'\ud800':42};s.extension=['\ud800',{'\ud800':'\udfff','\ud801':'\ud800'}];});
+raw('escaped-lat-last-wins',JSON.stringify(base).slice(0,-1)+',"\\u006c\\u0061\\u0074":50.11}');
+raw('escaped-area-last-wins',JSON.stringify(base).slice(0,-1)+',"\\u0061rea":"praha"}');
+raw('escaped-version-last-wins',JSON.stringify({...base,v:99}).slice(0,-1)+',"\\u0076":2}');
+raw('opaque-utf16-duplicate-keys',JSON.stringify(base).slice(0,-1)+',"extension":{"\\ud800":1,"\\uD800":2,"\\ud801":3}}');
+add('private-unicode-is-not-an-encoding-marker',s=>s.extension={'\u{f0000}':'\ud800','\ud800':'\u{f0000}'});
 function storage(entries,{getFail=null,setFail=false,removeFail=false,lengthFail=false,keyFail=null}={}){
  const map=new Map(entries);return {map,get length(){if(lengthFail)throw Error('blocked');return map.size;},key(i){if(i===keyFail)throw Error('blocked');return [...map.keys()][i]??null;},getItem(k){if(k===getFail)throw Error('blocked');return map.get(k)??null;},setItem(k,v){if(setFail)throw Error('quota');map.set(k,v);},removeItem(k){if(removeFail)throw Error('blocked');map.delete(k);}};
 }
