@@ -23,5 +23,5 @@ reqwest = { version = "=0.12.24", default-features = false, features = ["rustls-
 tracing-subscriber = { version = "=0.3.20", features = ["env-filter", "json"] }
 clap = { version = "=4.5.51", features = ["derive"] }
 png = "=0.18.0"
-[dev-dependencies]
-rodio = { version = "=0.23.0", default-features = false, features = ["playback", "wav"] }
+glam.workspace = true
+rodio = { version = "=0.23.0", default-features = false, features = ["playback", "wav", "mp4"] }

@@ -11,4 +11,6 @@ sop-core.workspace = true
 sop-world.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 egui = { version = "=0.33.0", features = ["default_fonts"], optional = true }

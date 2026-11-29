@@ -1,0 +1,541 @@
+//! Port of src/physicalHandling.ts at aeab7ce9. Dry hatch, four sprung wheels,
+//! six degrees of freedom and 240 Hz integration. Ground-level MVP excludes bridge rims.
+use crate::{
+    driving::{Car, Controls, HEIGHT, LENGTH, WIDTH},
+    play::Ground,
+};
+use glam::{DMat3, DQuat, DVec3 as V};
+const M: f64 = 1100.;
+const G: f64 = 9.81;
+pub const FRONT: f64 = 1.15;
+pub const REAR: f64 = -1.27;
+pub const TRACK: f64 = 1.46;
+pub const RADIUS: f64 = 0.31;
+#[derive(Clone, Debug, Default)]
+struct Wheel {
+    ax: f64,
+    ay: f64,
+    front: bool,
+    x: f64,
+    rate: f64,
+    contact: bool,
+    load: f64,
+    at: V,
+    ground: f64,
+    slide: f64,
+}
+#[derive(Clone, Copy, Debug, Default)]
+struct Spring {
+    k: f64,
+    bump: f64,
+    rebound: f64,
+    arb: f64,
+}
+#[derive(Clone, Debug)]
+pub struct Physics {
+    p: V,
+    v: V,
+    q: DQuat,
+    omega: V,
+    r: DMat3,
+    cg: V,
+    inertia: V,
+    wheels: [Wheel; 4],
+    springs: [Spring; 2],
+    statics: [f64; 4],
+    hull: Vec<V>,
+    steer: f64,
+    pedal: f64,
+    rear_lock: f64,
+    gear: f64,
+    reverse_wait: f64,
+    wrote: [f64; 6],
+    lit: bool,
+}
+fn sign(x: f64) -> f64 {
+    if x == 0. { 0. } else { x.signum() }
+}
+impl Physics {
+    pub fn new(car: &mut Car, g: &impl Ground) -> Self {
+        let hcg = HEIGHT * 0.36;
+        let cg = V::new(REAR + 0.6 * (FRONT - REAR), 0., hcg);
+        let inertia = V::new(
+            0.8 * M * (WIDTH * WIDTH + HEIGHT * HEIGHT) / 12.,
+            0.85 * M * (LENGTH * LENGTH + HEIGHT * HEIGHT) / 12.,
+            0.9 * M * (LENGTH * LENGTH + WIDTH * WIDTH) / 12.,
+        );
+        let statics = [
+            M * G * 0.6 / 2.,
+            M * G * 0.6 / 2.,
+            M * G * 0.4 / 2.,
+            M * G * 0.4 / 2.,
+        ];
+        let k = [
+            statics[0] / G * (2. * std::f64::consts::PI * 1.35).powi(2),
+            statics[2] / G * (2. * std::f64::consts::PI * 1.5).powi(2),
+        ];
+        let bars = (M * G * hcg * (1. + 1. / 0.085) - (k[0] + k[1]) * TRACK * TRACK / 2.).max(0.);
+        let springs = std::array::from_fn(|i| {
+            let critical = 2. * (k[i] * statics[i * 2] / G).sqrt();
+            Spring {
+                k: k[i],
+                bump: 0.28 * critical,
+                rebound: 0.5 * critical,
+                arb: bars * (if i == 0 { 0.6 } else { 0.4 }) / (TRACK * TRACK),
+            }
+        });
+        let wheels = std::array::from_fn(|i| Wheel {
+            ax: if i < 2 { FRONT } else { REAR },
+            ay: if i % 2 == 0 { TRACK / 2. } else { -TRACK / 2. },
+            front: i < 2,
+            contact: true,
+            ..Default::default()
+        });
+        let mut hull = Vec::new();
+        let l = LENGTH / 2.;
+        let w = WIDTH / 2.;
+        let floor = (HEIGHT * 0.12).clamp(0.15, 0.26);
+        for y in [w, -w] {
+            for x in [l - 0.35, 0., 0.35 - l] {
+                hull.push(V::new(x, y, floor));
+            }
+        }
+        for y in [w - 0.2, 0.2 - w] {
+            for x in [l, -l] {
+                hull.push(V::new(x * 0.99, y, floor + 0.2));
+            }
+        }
+        for y in [w, -w] {
+            for x in [l - 0.2, 0., 0.2 - l] {
+                hull.push(V::new(x, y, HEIGHT * 0.6));
+            }
+        }
+        for y in [w * 0.86, -w * 0.86] {
+            for x in [0.85 - 0.25, -1.15 + 0.2] {
+                hull.push(V::new(x, y, HEIGHT));
+            }
+        }
+        let mut this = Self {
+            p: V::ZERO,
+            v: V::ZERO,
+            q: DQuat::IDENTITY,
+            omega: V::ZERO,
+            r: DMat3::IDENTITY,
+            cg,
+            inertia,
+            wheels,
+            springs,
+            statics,
+            hull,
+            steer: 0.,
+            pedal: 0.,
+            rear_lock: 0.,
+            gear: if car.forward() < -0.25 { -1. } else { 1. },
+            reverse_wait: 0.,
+            wrote: [0.; 6],
+            lit: false,
+        };
+        this.place(car, g);
+        this
+    }
+    fn point(&self, p: V) -> V {
+        self.p + self.r * (p - self.cg)
+    }
+    fn place(&mut self, car: &mut Car, g: &impl Ground) {
+        let (c, s) = (car.h.cos(), car.h.sin());
+        let at = |a: f64, l: f64| g.height(car.x + c * a - s * l, car.y + s * a + c * l);
+        let (fl, fr, rl, rr) = (
+            at(FRONT, TRACK / 2.),
+            at(FRONT, -TRACK / 2.),
+            at(REAR, TRACK / 2.),
+            at(REAR, -TRACK / 2.),
+        );
+        let pitch = ((fl + fr - rl - rr) / 2.).atan2(FRONT - REAR);
+        let roll = ((fl + rl - fr - rr) / 2.).atan2(TRACK);
+        let zmid = (fl + fr + rl + rr) / 4. - (FRONT + REAR) / 2. * pitch.tan();
+        self.q = DQuat::from_rotation_z(car.h)
+            * DQuat::from_rotation_y(-pitch)
+            * DQuat::from_rotation_x(roll);
+        self.r = DMat3::from_quat(self.q);
+        self.p = V::new(
+            car.x + self.r.x_axis.x * self.cg.x,
+            car.y + self.r.x_axis.y * self.cg.x,
+            zmid + self.r.z_axis.z * self.cg.z + self.r.x_axis.z * self.cg.x,
+        );
+        self.v = V::new(car.vx, car.vy, 0.);
+        self.omega = V::new(0., 0., car.w);
+        for wheel in &mut self.wheels {
+            wheel.x = 0.;
+            wheel.rate = 0.;
+            wheel.contact = true;
+        }
+        self.publish(car, 0., car.x, car.y);
+    }
+    fn centre(&self) -> V {
+        self.p - self.r.x_axis * self.cg.x
+    }
+    fn angular(&self, t: V) -> V {
+        self.r * ((self.r.transpose() * t) / self.inertia)
+    }
+    fn impulse(&mut self, j: V, r: V) {
+        self.v += j / M;
+        self.omega += self.angular(r.cross(j));
+    }
+    fn give(&self, n: V, r: V) -> f64 {
+        1. / M + n.dot(self.angular(r.cross(n)).cross(r))
+    }
+    fn touch(&mut self, r: V, n: V, bounce: f64, mu: f64) -> f64 {
+        let velocity = self.v + self.omega.cross(r);
+        let vn = velocity.dot(n);
+        if vn >= 0. {
+            return 0.;
+        }
+        let jn = -(1. + bounce) * vn / self.give(n, r);
+        self.impulse(n * jn, r);
+        let tangent = velocity - n * vn;
+        let t = tangent.length();
+        if mu > 0. && t > 1e-6 {
+            let u = tangent / t;
+            let jt = (t / self.give(u, r)).min(mu * jn);
+            self.impulse(-u * jt, r);
+        }
+        -vn
+    }
+    fn absorb(&mut self, car: &mut Car, g: &impl Ground) {
+        let (dx, dy) = (car.x - self.wrote[0], car.y - self.wrote[1]);
+        if dx.hypot(dy) > 4. || !(self.p.x + self.v.x + self.q.w).is_finite() {
+            self.place(car, g);
+            return;
+        }
+        self.p.x += dx;
+        self.p.y += dy;
+        let dh = (car.h - self.wrote[2])
+            .sin()
+            .atan2((car.h - self.wrote[2]).cos());
+        if dh.abs() > 1e-7 {
+            let centre = self.centre();
+            let turn = DQuat::from_rotation_z(dh);
+            self.q = (turn * self.q).normalize();
+            let d = self.p - centre;
+            let (c, s) = (dh.cos(), dh.sin());
+            self.p.x = centre.x + c * d.x - s * d.y;
+            self.p.y = centre.y + s * d.x + c * d.y;
+            self.r = DMat3::from_quat(self.q);
+        }
+        let (dvx, dvy) = (car.vx - self.wrote[3], car.vy - self.wrote[4]);
+        if dvx * dvx + dvy * dvy > 1e-8 {
+            let r = self.r * V::new(-self.cg.x, 0., self.cg.z.min(0.5) - self.cg.z);
+            self.impulse(V::new(dvx * M, dvy * M, 0.), r);
+        }
+        self.omega.z += car.w - self.wrote[5];
+    }
+    fn publish(&mut self, car: &mut Car, dt: f64, x0: f64, y0: f64) {
+        self.r = DMat3::from_quat(self.q);
+        let centre = self.centre();
+        let f = self.r.x_axis;
+        if f.x.hypot(f.y) > 0.15 {
+            car.h = f.y.atan2(f.x);
+        }
+        if dt > 0. {
+            car.x = x0;
+            car.y = y0;
+            car.vx = (centre.x - x0) / dt;
+            car.vy = (centre.y - y0) / dt;
+        } else {
+            car.x = centre.x;
+            car.y = centre.y;
+            let v = self.v + self.omega.cross(-f * self.cg.x);
+            car.vx = v.x;
+            car.vy = v.y;
+        }
+        car.w = self.omega.z;
+        self.wrote = [centre.x, centre.y, car.h, car.vx, car.vy, car.w];
+        car.origin = (self.p - self.r * self.cg).to_array();
+        car.axes = [
+            self.r.x_axis.to_array(),
+            self.r.y_axis.to_array(),
+            self.r.z_axis.to_array(),
+        ];
+        car.steer = self.steer;
+        car.roll = self.r.z_axis.y.atan2(self.r.z_axis.z);
+        car.pitch = f.z.atan2(f.x.hypot(f.y));
+        car.travel = std::array::from_fn(|i| self.wheels[i].x.clamp(-0.12, 0.08));
+    }
+    pub fn advance(&mut self, car: &mut Car, ctl: Controls, dt: f64, g: &impl Ground) -> f64 {
+        self.absorb(car, g);
+        let (x0, y0) = (car.x, car.y);
+        let steps = (dt * 240. - 1e-9).ceil().max(1.) as u32;
+        let mut landing: f64 = 0.;
+        for _ in 0..steps {
+            landing = landing.max(self.step(ctl, dt / steps as f64, g));
+        }
+        self.publish(car, dt, x0, y0);
+        car.braking = self.lit;
+        car.skid_front = self.wheels[0].slide.max(self.wheels[1].slide);
+        car.skid_back = self.wheels[2].slide.max(self.wheels[3].slide);
+        landing
+    }
+    fn step(&mut self, ctl: Controls, dt: f64, g: &impl Ground) -> f64 {
+        self.r = DMat3::from_quat(self.q);
+        let r = self.r;
+        let upz = r.z_axis.z;
+        let fl = r.x_axis.x.hypot(r.x_axis.y).max(1e-100);
+        let (fx, fy) = (r.x_axis.x / fl, r.x_axis.y / fl);
+        let forward = self.v.x * fx + self.v.y * fy;
+        let speed = forward.abs();
+        let wb = FRONT - REAR;
+        let available = (wb / (3.2 * 1.65))
+            .atan()
+            .min(0.065 + (wb * 12. / (speed * speed + 1.)).atan());
+        let wanted = ctl.steer.clamp(-1., 1.) * available;
+        let unwinding = self.steer * wanted <= 0. || wanted.abs() < self.steer.abs();
+        self.steer +=
+            (wanted - self.steer) * (1. - (-(if unwinding { 11. } else { 9. }) * dt).exp());
+        let input = ctl.throttle.clamp(-1., 1.);
+        let direction = sign(input);
+        if direction != 0. && direction != self.gear && speed < 0.25 && !ctl.handbrake {
+            self.reverse_wait += dt;
+            if self.reverse_wait >= 0.2 {
+                self.gear = direction;
+                self.pedal = 0.;
+            }
+        } else {
+            self.reverse_wait = 0.;
+        }
+        let foot_brake = if direction != 0. && (direction != self.gear || input * forward < -0.25) {
+            input.abs()
+        } else {
+            0.
+        };
+        let gas = if foot_brake > 0. { 0. } else { input };
+        self.pedal += (gas - self.pedal) * (1. - (-(if gas != 0. { 9. } else { 22. }) * dt).exp());
+        let reverse = self.gear < 0.;
+        let vmax = if reverse { 10. } else { 36. };
+        let pull = (if foot_brake > 0. { 0. } else { self.pedal })
+            * 9.
+            * (if reverse { 0.31 } else { 0.7 })
+            / (1. + speed / (if reverse { 7. } else { 19. }))
+            * (1. - (speed / vmax).powi(4)).max(0.)
+            * M;
+        let braking = M * foot_brake * 17. * 0.62;
+        let engine = (1. - self.pedal.abs()) * 0.6 * 0.65 * M;
+        self.rear_lock +=
+            ((ctl.handbrake as u8 as f64) - self.rear_lock) * (1. - (-14. * dt).exp());
+        self.lit = foot_brake > 0. || (ctl.handbrake && speed > 0.3);
+        let mut force = V::new(0., 0., -M * G);
+        let mut torque = V::ZERO;
+        for i in 0..4 {
+            let at = self.point(V::new(self.wheels[i].ax, self.wheels[i].ay, 0.));
+            let sp = self.springs[i / 2];
+            let w = &mut self.wheels[i];
+            w.ground = if upz > 0.3 {
+                g.height(at.x, at.y)
+            } else {
+                f64::NEG_INFINITY
+            };
+            let x = if upz > 0.3 {
+                (w.ground - at.z) / upz
+            } else {
+                f64::NEG_INFINITY
+            };
+            if x < -0.12 {
+                w.contact = false;
+                w.x = -0.12;
+                w.rate = 0.;
+                w.load = 0.;
+            } else {
+                w.rate = if w.contact {
+                    ((x - w.x) / dt).clamp(-4., 4.)
+                } else {
+                    ((x + 0.12) / dt).clamp(0., 4.)
+                };
+                w.contact = true;
+                w.x = x;
+                let mut load = self.statics[i]
+                    + sp.k * x
+                    + (if w.rate > 0. { sp.bump } else { sp.rebound }) * w.rate;
+                if x > 0.08 {
+                    load += 15. * sp.k * (x - 0.08) + sp.bump * 2. * w.rate.max(0.);
+                }
+                w.load = load;
+            }
+            w.at = at + r.z_axis * w.x;
+        }
+        for a in [0, 2] {
+            let f = self.springs[a / 2].arb * (self.wheels[a].x - self.wheels[a + 1].x);
+            if self.wheels[a].contact {
+                self.wheels[a].load += f;
+            }
+            if self.wheels[a + 1].contact {
+                self.wheels[a + 1].load -= f;
+            }
+            self.wheels[a].load = self.wheels[a].load.max(0.);
+            self.wheels[a + 1].load = self.wheels[a + 1].load.max(0.);
+        }
+        let mut n = V::Z;
+        if self.wheels.iter().all(|w| w.contact) {
+            let w = &self.wheels;
+            let sf = (w[0].ground + w[1].ground - w[2].ground - w[3].ground) / 2. / wb;
+            let sl = (w[0].ground + w[2].ground - w[1].ground - w[3].ground) / 2. / TRACK;
+            n = V::new(-sf * fx + sl * fy, -sf * fy - sl * fx, 1.).normalize();
+        }
+        let (ca, sa) = (self.steer.cos(), self.steer.sin());
+        let each = M / 4. / dt;
+        for i in 0..4 {
+            let w = &mut self.wheels[i];
+            w.slide = 0.;
+            if !w.contact || w.load <= 0. {
+                continue;
+            }
+            let lever = w.at - self.p;
+            let mut heading = if w.front {
+                r.x_axis * ca + r.y_axis * sa
+            } else {
+                r.x_axis
+            };
+            heading -= n * heading.dot(n);
+            heading = heading.normalize_or_zero();
+            let left = n.cross(heading);
+            let velocity = self.v + self.omega.cross(lever);
+            let along = velocity.dot(heading);
+            let across = velocity.dot(left);
+            let load = w.load.min(self.statics[i] * 3.5);
+            let mu = (1.02_f64 * 9. / 8.5).clamp(0.85, 1.1)
+                * (1. - 0.05 * (load / self.statics[i] - 1.)).clamp(0.88, 1.04);
+            let most = mu * load;
+            let drive = pull * (if w.front { 0.5 } else { 0. });
+            let resist = braking
+                * (if w.front { 0.67 } else { 0.33 })
+                * 0.5
+                * (1. - if w.front { 0. } else { self.rear_lock })
+                + 0.016 * load
+                + engine * (if w.front { 0.5 } else { 0. });
+            let stop = resist.min(0.97 * most).min(along.abs() * each);
+            let demand = drive - sign(along) * stop;
+            let u = demand / most;
+            let shape = if w.front { 1.45 } else { 1.3 };
+            let stiff = (std::f64::consts::PI / (2. * shape)).tan();
+            let sx = if u.abs() <= 1. {
+                sign(u) * (u.abs().clamp(0., 1.).asin() / shape).tan() / stiff
+            } else {
+                sign(u) * (1. + (u.abs() - 1.) * 3.)
+            };
+            let peak = (if w.front { 8.5_f64 } else { 6. }).to_radians().tan()
+                * (load / self.statics[i]).clamp(0.3, 3.).sqrt();
+            let sy = across / (along.abs().max(2.) * peak);
+            let slip = sx.hypot(sy);
+            let (mut fa, mut fs) = (0., 0.);
+            if slip > 1e-9 {
+                let f = most * (shape * (stiff * slip).atan()).sin();
+                fa = f * sx / slip;
+                fs = -f * sy / slip;
+            }
+            fs = fs.clamp(-across.abs() * each, across.abs() * each);
+            if !w.front && self.rear_lock > 0.01 {
+                let sliding = along.hypot(across);
+                let f = (most * 0.8).min(sliding * each) / sliding.max(1e-6);
+                fa += (-along * f - fa) * self.rear_lock;
+                fs += (-across * f - fs) * self.rear_lock;
+            }
+            w.slide = ((slip - 1.1) * 1.4).clamp(0., 1.) * (along.hypot(across) / 3.).clamp(0., 1.);
+            if !w.front {
+                w.slide = w.slide.max(self.rear_lock * (speed / 4.).clamp(0., 0.92));
+            }
+            if foot_brake > 0. && speed > 4. {
+                w.slide = w.slide.max(0.3 * foot_brake);
+            }
+            let added = r.z_axis * w.load + heading * fa + left * fs;
+            force += added;
+            torque += lever.cross(added);
+        }
+        force -= self.v * (0.00032 * M * self.v.length());
+        self.v += force / M * dt;
+        let body_o = r.transpose() * self.omega;
+        let body_t = r.transpose() * torque;
+        let next = body_o + (body_t - body_o.cross(self.inertia * body_o)) / self.inertia * dt;
+        self.omega = r * next * (-0.05 * dt).exp();
+        for i in 0..4 {
+            let w = &self.wheels[i];
+            if !w.contact && upz < 0.5 {
+                continue;
+            }
+            let lever = w.at - self.p;
+            let velocity = self.v + self.omega.cross(lever);
+            let left = V::new(-fy, fx, 0.);
+            let across = velocity.dot(left);
+            if across.abs() < 1.2 {
+                continue;
+            }
+            let side = sign(across);
+            let kerb = g.height(w.at.x + left.x * side * 0.28, w.at.y + left.y * side * 0.28);
+            let base = if w.ground.is_finite() {
+                w.ground
+            } else {
+                g.height(w.at.x, w.at.y)
+            };
+            let rise = kerb - base;
+            if !(0.06..=0.8).contains(&rise) || w.at.z > kerb - 0.02 {
+                continue;
+            }
+            self.touch(
+                lever + V::Z * rise.min(RADIUS) * 0.7,
+                -left * side,
+                0.05,
+                0.3,
+            );
+        }
+        let middle = self.point(V::new(0., 0., self.cg.z));
+        let middle = g.height(middle.x, middle.y);
+        let mut contacts = [(V::ZERO, 0.); 20];
+        let mut count = 0;
+        for p in &self.hull {
+            let at = self.point(*p);
+            if at.z > middle + 0.9 {
+                continue;
+            }
+            let d = g.height(at.x, at.y) - at.z;
+            if d > 0. {
+                contacts[count] = (at - self.p, d);
+                count += 1;
+            }
+        }
+        let deep = &contacts[..count];
+        let mut landing: f64 = 0.;
+        for pass in 0..3 {
+            for &(lever, _) in deep {
+                let into = self.touch(lever, V::Z, if pass == 0 { 0.15 } else { 0. }, 0.45);
+                if pass == 0 {
+                    landing = landing.max(into);
+                }
+            }
+        }
+        let lift = deep.iter().map(|(_, d)| *d).fold(0., f64::max);
+        if lift > 0.01 {
+            self.p.z += (lift - 0.01) * 0.4;
+        }
+        if upz > 0.9
+            && self.wheels.iter().all(|w| w.contact)
+            && self.v.x.hypot(self.v.y) < 0.25
+            && self.omega.z.abs() < 0.2
+            && (foot_brake > 0.
+                || ctl.handbrake
+                || (input == 0. && n.x.abs() < 0.015 && n.y.abs() < 0.015))
+        {
+            self.v.x = 0.;
+            self.v.y = 0.;
+            self.omega.z = 0.;
+        }
+        self.p += self.v * dt;
+        let o = self.omega;
+        let q = self.q;
+        let h = dt / 2.;
+        self.q = DQuat::from_xyzw(
+            q.x + (o.x * q.w + o.y * q.z - o.z * q.y) * h,
+            q.y + (o.y * q.w + o.z * q.x - o.x * q.z) * h,
+            q.z + (o.z * q.w + o.x * q.y - o.y * q.x) * h,
+            q.w + (-o.x * q.x - o.y * q.y - o.z * q.z) * h,
+        )
+        .normalize();
+        landing
+    }
+}

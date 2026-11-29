@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 [features]
-compat = ["dep:gltf", "dep:image", "dep:meshopt", "dep:basisu"]
+compat = ["dep:image", "dep:meshopt", "dep:basisu"]
 [dependencies]
 sop-core.workspace = true
 anyhow.workspace = true
@@ -13,7 +13,8 @@ serde_json.workspace = true
 flate2.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
-gltf = { version = "=1.4.1", default-features = false, features = ["extensions", "names", "utils"], optional = true }
+gltf = { version = "=1.4.1", default-features = false, features = ["extensions", "names", "utils"] }
+earcutr = "=0.4.3"
 image = { version = "=0.25.8", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
 meshopt = { version = "=0.7.0", optional = true }
 basisu = { version = "=0.1.0", optional = true }

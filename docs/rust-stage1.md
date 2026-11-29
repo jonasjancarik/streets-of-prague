@@ -24,19 +24,20 @@ host is the verified combination. Do not combine the GNU host and LLVM linker.
 From the repository root in PowerShell:
 
 ```powershell
-./scripts/rust.ps1 run -p sop-native
+./scripts/rust.ps1 run -p sop-native '--' --foundation
 # PowerShell consumes a bare --: quote it when forwarding Cargo's separator.
-./scripts/rust.ps1 run -p sop-native '--' --data 'C:/maps/ujezd_now' --tile 2_1
-./scripts/rust.ps1 run -p sop-native '--' --data 'http://127.0.0.1:5191/data/ujezd_now'
-./scripts/rust.ps1 run -p sop-native '--' --camera eye '--at=1,-181.12' --heading 0
-./scripts/rust.ps1 run -p sop-native '--' --frames 3 --capture ../screenshots/rust-phase1/tile.png
+./scripts/rust.ps1 run -p sop-native '--' --foundation --data 'C:/maps/ujezd_now' --tile 2_1
+./scripts/rust.ps1 run -p sop-native '--' --foundation --data 'http://127.0.0.1:5191/data/ujezd_now'
+./scripts/rust.ps1 run -p sop-native '--' --foundation --camera eye '--at=1,-181.12' --heading 0
+./scripts/rust.ps1 run -p sop-native '--' --foundation --frames 3 --capture ../screenshots/rust-phase1/tile.png
 ```
 
 With a regular Rust installation on other platforms, enter `rust/` and use
-`cargo run -p sop-native -- <options>`. Local paths and captures are relative to
+`cargo run -p sop-native -- --foundation <options>`. Local paths and captures are relative to
 the process's working directory. Default data is `../public/data/ujezd_now`,
 default tile `2_1`. `--inspect` validates/decodes without creating a window.
-No map download or whole-city preload happens implicitly.
+With `--foundation`, no map download or whole-city preload happens implicitly.
+The default executable now launches the [Stage 2 walking/driving MVP](rust-stage2.md).
 
 Controls: **1** whole-tile view; **2** eye-height diagnostic; **3** normal 100 m
 overhead; **WASD** pan; **+/-** change camera distance; **F12** save PNG plus JSON

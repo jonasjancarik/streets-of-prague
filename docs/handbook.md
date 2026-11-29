@@ -29,14 +29,16 @@ Vite watches browser source, leaving `pipeline/`, `trailer/`, `rust/`, `.local-r
 other checkouts under `.claude/worktrees/` unwatched. Rebuild map data as usual;
 reload the page to see it. Dependency discovery starts from the game's `index.html`.
 
-### Rust native foundation
+### Rust native MVP
 
-The separate `rust/` workspace currently draws one real Újezd tile. It is the Stage 1
-foundation, before the third-person walk/drive MVP. From PowerShell at the repository
-root, run `./scripts/rust.ps1 run -p sop-native`. With a regular Rust installation on
-other platforms, run `cd rust` then `cargo run -p sop-native`. Map data stays shared
-with the existing game. See [Stage 1 setup, controls and evidence](rust-stage1.md)
-for local/HTTP sources, captures, toolchain prerequisites and validation limits.
+The separate `rust/` workspace launches into a bounded Újezd third-person walking
+and Physical driving MVP. From PowerShell at the repository root, run
+`./scripts/rust.ps1 run -p sop-native --release`. With a regular Rust installation on
+other platforms, enter `rust/` and run `cargo run -p sop-native --release`.
+Map data stays shared with the existing game. See [Stage 2 controls, packaging,
+test API and acceptance evidence](rust-stage2.md). Pass `--foundation` after Cargo's
+separator for the [Stage 1 tile diagnostic](rust-stage1.md). Browser execution and
+full native performance qualification remain separate milestones.
 
 ### Testing
 

@@ -2,8 +2,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{future::Future, io::Read};
+pub mod bounded;
 #[cfg(feature = "compat")]
 pub mod codecs;
+pub mod models;
 
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
@@ -132,6 +134,20 @@ pub struct TileMetadata {
     pub j: u32,
     pub r#box: [f64; 4],
     pub ipr: Option<IprCounts>,
+    #[serde(default)]
+    pub roads: std::collections::BTreeMap<String, Vec<bounded::Polygon>>,
+    #[serde(default)]
+    pub areas: std::collections::BTreeMap<String, Vec<bounded::Polygon>>,
+    #[serde(default)]
+    pub buildings: Vec<bounded::Building>,
+    #[serde(default)]
+    pub solid: Vec<bounded::Polygon>,
+    #[serde(default)]
+    pub structures: Vec<bounded::Structure>,
+    #[serde(default)]
+    pub walls: Vec<bounded::Barrier>,
+    #[serde(default)]
+    pub fences: Vec<bounded::Barrier>,
 }
 impl TileMetadata {
     pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {
@@ -142,7 +158,12 @@ impl TileMetadata {
         );
         let x = i as f64 * index.tile - index.origin[0];
         let y = j as f64 * index.tile - index.origin[1];
-        for (actual, expected) in t.r#box.iter().zip([x, y, x + index.tile, y + index.tile]) {
+        for (actual, expected) in t.r#box.iter().zip([
+            x,
+            y,
+            (x + index.tile).min(index.size[0] - index.origin[0]),
+            (y + index.tile).min(index.size[1] - index.origin[1]),
+        ]) {
             ensure!(
                 actual.is_finite() && (actual - expected).abs() < 0.02,
                 "tile box disagrees with map origin/scale"
@@ -221,7 +242,27 @@ fn linear(c: u8) -> f32 {
     }
 }
 impl Mesh {
-    fn triangle(&mut self, points: [[f32; 3]; 3], color: [f32; 3]) {
+    pub fn terrain_clipped(grid: &HeightGrid, b: [f64; 4]) -> Self {
+        let mut mesh = Self::default();
+        let color = [linear(145), linear(158), linear(122)];
+        let at = |x: f64, y: f64| sop_core::render_position(b[0] + x, b[1] + y, grid.sample(x, y));
+        for j in 0..grid.n - 1 {
+            for i in 0..grid.n - 1 {
+                let (x, y) = (i as f64 * grid.step, j as f64 * grid.step);
+                if x >= b[2] - b[0] || y >= b[3] - b[1] {
+                    continue;
+                }
+                let (u, v) = (
+                    (x + grid.step).min(b[2] - b[0]),
+                    (y + grid.step).min(b[3] - b[1]),
+                );
+                mesh.triangle([at(x, y), at(u, y), at(x, v)], color);
+                mesh.triangle([at(u, y), at(u, v), at(x, v)], color);
+            }
+        }
+        mesh
+    }
+    pub fn triangle(&mut self, points: [[f32; 3]; 3], color: [f32; 3]) {
         let [a, b, c] = points.map(glam::Vec3::from);
         let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
         self.vertices.extend(points.map(|position| Vertex {

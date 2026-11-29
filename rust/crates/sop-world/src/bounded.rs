@@ -1,0 +1,402 @@
+//! Bounded Stage 2 CPU world: immutable terrain, source polygons and a 0.5m collision raster.
+use crate::{HeightGrid, MapIndex, Mesh, TileMetadata};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+fn point(p: [f64; 2], h: f64) -> [f32; 3] {
+    sop_core::render_position(p[0], p[1], h)
+}
+pub type Polygon = Vec<Vec<[f64; 2]>>;
+#[derive(Debug, Deserialize)]
+pub struct Building {
+    pub rings: Polygon,
+    #[serde(default)]
+    pub part: bool,
+    #[serde(default)]
+    pub minh: f64,
+}
+#[derive(Debug, Deserialize)]
+pub struct Structure {
+    pub polys: Vec<Polygon>,
+}
+#[derive(Debug, Deserialize)]
+pub struct Barrier {
+    pub pts: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub h: Option<f64>,
+}
+pub struct Tile {
+    pub metadata: TileMetadata,
+    pub grid: HeightGrid,
+}
+pub struct World {
+    pub index: MapIndex,
+    pub tiles: Vec<Tile>,
+    pub mesh: Mesh,
+    pub terrain_triangles: usize,
+    pub building_triangles: usize,
+    pub surface_triangles: usize,
+    pub bounds: [f64; 4],
+    cells: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
+    if ring.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = ring.len() - 1;
+    for i in 0..ring.len() {
+        let [a, b] = ring[i];
+        let [c, d] = ring[j];
+        if (b > y) != (d > y) && x < (c - a) * (y - b) / (d - b) + a {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+pub fn in_polygon(p: &Polygon, x: f64, y: f64) -> bool {
+    p.first().is_some_and(|r| in_ring(r, x, y)) && !p.iter().skip(1).any(|r| in_ring(r, x, y))
+}
+impl World {
+    pub fn new(
+        index: MapIndex,
+        tiles: Vec<Tile>,
+        mesh: Mesh,
+        terrain_triangles: usize,
+        building_triangles: usize,
+    ) -> Result<Self> {
+        ensure!(!tiles.is_empty(), "no tiles loaded");
+        // Ground-level MVP only: keep away from the river and Petřín's stepped terraces.
+        let bounds = [
+            (-index.origin[0]).max(-355.),
+            (-index.origin[1]).max(-525.),
+            (index.size[0] - index.origin[0]).min(135.),
+            (index.size[1] - index.origin[1]).min(440.),
+        ];
+        let width = ((bounds[2] - bounds[0]) * 2.).ceil() as usize;
+        let height = ((bounds[3] - bounds[1]) * 2.).ceil() as usize;
+        let mut world = Self {
+            index,
+            tiles,
+            mesh,
+            terrain_triangles,
+            building_triangles,
+            surface_triangles: 0,
+            bounds,
+            cells: vec![0; width * height],
+            width,
+            height,
+        };
+        let mut polys = Vec::new();
+        for tile in &world.tiles {
+            let m = &tile.metadata;
+            if m.solid.is_empty() {
+                polys.extend(
+                    m.buildings
+                        .iter()
+                        .filter(|b| !b.part && b.minh < 0.5)
+                        .map(|b| &b.rings),
+                );
+            } else {
+                polys.extend(&m.solid);
+            }
+            polys.extend(m.areas.get("water").into_iter().flatten());
+            for s in &m.structures {
+                polys.extend(&s.polys);
+            }
+        }
+        // Rasterize source rings with holes using even-odd scan lines, like Grid in geo.ts.
+        for p in polys {
+            let mut y0 = f64::INFINITY;
+            let mut y1 = f64::NEG_INFINITY;
+            for ring in p {
+                for &[_, y] in ring {
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+            let row0 = (((y0 - bounds[1]) * 2.).floor() as isize).max(0) as usize;
+            let row1 = (((y1 - bounds[1]) * 2.).ceil() as usize).min(height);
+            for row in row0..row1 {
+                let y = bounds[1] + (row as f64 + 0.5) / 2.;
+                let mut xs = Vec::new();
+                for ring in p {
+                    if ring.len() < 3 {
+                        continue;
+                    }
+                    let mut j = ring.len() - 1;
+                    for i in 0..ring.len() {
+                        let [a, b] = ring[j];
+                        let [c, d] = ring[i];
+                        if (b > y) != (d > y) {
+                            xs.push(a + (y - b) * (c - a) / (d - b));
+                        }
+                        j = i;
+                    }
+                }
+                xs.sort_by(f64::total_cmp);
+                for pair in xs.as_chunks::<2>().0 {
+                    let start =
+                        (((pair[0] - bounds[0]) * 2. - 0.5).ceil() as isize).max(0) as usize;
+                    let end = (((pair[1] - bounds[0]) * 2. - 0.5).floor() as isize)
+                        .min(width as isize - 1);
+                    if end >= start as isize {
+                        world.cells[row * width + start..=row * width + end as usize].fill(1);
+                    }
+                }
+            }
+        }
+        // Immutable barriers in the MVP. Their visible panels and collision raster
+        // share source segments; breakable fence state belongs to the later city port.
+        let mut barriers = Mesh::default();
+        for tile in &world.tiles {
+            for barrier in tile.metadata.walls.iter().chain(&tile.metadata.fences) {
+                let h = barrier.h.unwrap_or(1.5).clamp(0.3, 5.);
+                for pair in barrier.pts.windows(2) {
+                    let a = pair[0];
+                    let b = pair[1];
+                    let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    let steps = (len / 0.2).ceil().max(1.) as usize;
+                    for n in 0..=steps {
+                        let t = n as f64 / steps as f64;
+                        let x = a[0] + (b[0] - a[0]) * t;
+                        let y = a[1] + (b[1] - a[1]) * t;
+                        let col = ((x - bounds[0]) * 2.).floor() as isize;
+                        let row = ((y - bounds[1]) * 2.).floor() as isize;
+                        if col >= 0 && row >= 0 && col < width as isize && row < height as isize {
+                            world.cells[row as usize * width + col as usize] = 1;
+                        }
+                    }
+                    let z = world.ground(a[0], a[1]);
+                    let k = world.ground(b[0], b[1]);
+                    let ps = [point(a, z), point(b, k), point(b, k + h), point(a, z + h)];
+                    let c = [0.23, 0.24, 0.21];
+                    for indices in [[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]] {
+                        barriers.triangle(indices.map(|i| ps[i]), c);
+                    }
+                }
+            }
+        }
+        world.mesh.vertices.extend(barriers.vertices);
+        // Source road/pavement polygons retain their holes, then intersect the terrain grid.
+        let mut surfaces = Vec::new();
+        for tile in &world.tiles {
+            for (name, ps) in &tile.metadata.roads {
+                let (color, lift) = match name.as_str() {
+                    "road" => ([0.13, 0.145, 0.16], 0.045),
+                    "sett" => ([0.23, 0.24, 0.25], 0.045),
+                    "pavement" | "pavement_asphalt" => ([0.43, 0.42, 0.39], 0.065),
+                    _ => ([0.30, 0.29, 0.26], 0.045),
+                };
+                for p in ps {
+                    surfaces.push((p, color, lift));
+                }
+            }
+        }
+        let mut mesh = Mesh::default();
+        for (p, color, lift) in surfaces {
+            let mut coords = Vec::new();
+            let mut holes = Vec::new();
+            for (i, ring) in p.iter().enumerate() {
+                if i > 0 {
+                    holes.push(coords.len() / 2);
+                }
+                for v in ring {
+                    ensure!(
+                        v.iter().all(|v| v.is_finite()),
+                        "invalid surface coordinate"
+                    );
+                    coords.extend(v);
+                }
+            }
+            if coords.len() < 6 {
+                continue;
+            }
+            let indices =
+                earcutr::earcut(&coords, &holes, 2).context("road polygon triangulation")?;
+            for tri in indices.as_chunks::<3>().0 {
+                let points = tri.map_array(|&i| [coords[2 * i], coords[2 * i + 1]]);
+                world.surface_triangle(&mut mesh, points, color, lift, 0);
+            }
+        }
+        world.surface_triangles = mesh.vertices.len() / 3;
+        world.mesh.vertices.extend(mesh.vertices);
+        // Visible bounded-play perimeter, so the collision boundary isn't invisible.
+        for (a, b) in [
+            ([bounds[0], bounds[1]], [bounds[2], bounds[1]]),
+            ([bounds[2], bounds[1]], [bounds[2], bounds[3]]),
+            ([bounds[2], bounds[3]], [bounds[0], bounds[3]]),
+            ([bounds[0], bounds[3]], [bounds[0], bounds[1]]),
+        ] {
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let steps = (len / 2.).ceil() as usize;
+            for n in 0..steps {
+                let u = n as f64 / steps as f64;
+                let v = (n + 1) as f64 / steps as f64;
+                let p = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+                let q = [a[0] + (b[0] - a[0]) * v, a[1] + (b[1] - a[1]) * v];
+                let h = world.ground(p[0], p[1]);
+                let k = world.ground(q[0], q[1]);
+                let c = if n % 2 == 0 {
+                    [0.8, 0.40, 0.025]
+                } else {
+                    [0.1, 0.11, 0.12]
+                };
+                let points = [
+                    point(p, h),
+                    point(q, k),
+                    point(q, k + 0.7),
+                    point(p, h + 0.7),
+                ];
+                world.mesh.triangle([points[0], points[1], points[2]], c);
+                world.mesh.triangle([points[0], points[2], points[3]], c);
+                world.mesh.triangle([points[2], points[1], points[0]], c);
+                world.mesh.triangle([points[3], points[2], points[0]], c);
+            }
+        }
+        Ok(world)
+    }
+    fn surface_triangle(
+        &self,
+        mesh: &mut Mesh,
+        mut p: [[f64; 2]; 3],
+        color: [f32; 3],
+        lift: f64,
+        _depth: u32,
+    ) {
+        if cross(p[0], p[1], p[2]) < 0. {
+            p.swap(1, 2);
+        }
+        let lo = [
+            p.iter().map(|v| v[0]).fold(f64::INFINITY, f64::min),
+            p.iter().map(|v| v[1]).fold(f64::INFINITY, f64::min),
+        ];
+        let hi = [
+            p.iter().map(|v| v[0]).fold(f64::NEG_INFINITY, f64::max),
+            p.iter().map(|v| v[1]).fold(f64::NEG_INFINITY, f64::max),
+        ];
+        // Intersect with displayed height-field triangles, avoiding terrain breakthrough
+        // without recursively subdividing the many long, narrow road polygon ears.
+        for tile in &self.tiles {
+            let b = tile.metadata.r#box;
+            let g = &tile.grid;
+            if hi[0] < b[0] || lo[0] > b[2] || hi[1] < b[1] || lo[1] > b[3] {
+                continue;
+            }
+            let range = |axis: usize| {
+                let a = (((lo[axis] - b[axis]) / g.step).floor() as isize)
+                    .clamp(0, g.n as isize - 2) as usize;
+                let z = (((hi[axis] - b[axis]) / g.step).floor() as isize)
+                    .clamp(0, g.n as isize - 2) as usize;
+                a..=z
+            };
+            for j in range(1) {
+                for i in range(0) {
+                    let x = b[0] + i as f64 * g.step;
+                    let y = b[1] + j as f64 * g.step;
+                    if x >= b[2] || y >= b[3] {
+                        continue;
+                    }
+                    let u = (x + g.step).min(b[2]);
+                    let v = (y + g.step).min(b[3]);
+                    for cell in [[[x, y], [u, y], [x, v]], [[u, y], [u, v], [x, v]]] {
+                        let mut poly = p.to_vec();
+                        for edge in 0..3 {
+                            poly = clip(&poly, cell[edge], cell[(edge + 1) % 3]);
+                            if poly.len() < 3 {
+                                break;
+                            }
+                        }
+                        if poly.len() < 3 {
+                            continue;
+                        }
+                        let hs = cell.map(|[x, y]| g.sample(x - b[0], y - b[1]));
+                        let area = cross(cell[0], cell[1], cell[2]);
+                        let at = |q: [f64; 2]| {
+                            let h = (cross(q, cell[1], cell[2]) * hs[0]
+                                + cross(cell[0], q, cell[2]) * hs[1]
+                                + cross(cell[0], cell[1], q) * hs[2])
+                                / area;
+                            sop_core::render_position(q[0], q[1], h + lift)
+                        };
+                        for n in 1..poly.len() - 1 {
+                            if cross(poly[0], poly[n], poly[n + 1]) > 1e-9 {
+                                mesh.triangle([at(poly[0]), at(poly[n]), at(poly[n + 1])], color);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pub fn ground(&self, x: f64, y: f64) -> f64 {
+        self.tiles
+            .iter()
+            .find_map(|t| {
+                let b = t.metadata.r#box;
+                (x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3])
+                    .then(|| t.grid.sample(x - b[0], y - b[1]))
+            })
+            .unwrap_or(0.)
+    }
+    pub fn blocked(&self, x: f64, y: f64) -> bool {
+        if !x.is_finite()
+            || !y.is_finite()
+            || x < self.bounds[0] + 0.5
+            || y < self.bounds[1] + 0.5
+            || x >= self.bounds[2] - 0.5
+            || y >= self.bounds[3] - 0.5
+        {
+            return true;
+        }
+        let col = ((x - self.bounds[0]) * 2.) as usize;
+        let row = ((y - self.bounds[1]) * 2.) as usize;
+        row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
+    }
+}
+impl sop_core::play::Ground for World {
+    fn height(&self, x: f64, y: f64) -> f64 {
+        self.ground(x, y)
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.blocked(x, y)
+    }
+}
+trait MapThree<T> {
+    fn map_array(self, f: impl Fn(&usize) -> T) -> [T; 3];
+}
+impl<T> MapThree<T> for &[usize] {
+    fn map_array(self, f: impl Fn(&usize) -> T) -> [T; 3] {
+        [f(&self[0]), f(&self[1]), f(&self[2])]
+    }
+}
+
+fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+fn clip(poly: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    let Some(&last) = poly.last() else {
+        return out;
+    };
+    let mut prev = last;
+    let mut d0 = cross(a, b, prev);
+    for &q in poly {
+        let d1 = cross(a, b, q);
+        if (d0 >= 0.) != (d1 >= 0.) {
+            let t = d0 / (d0 - d1);
+            out.push([
+                prev[0] + (q[0] - prev[0]) * t,
+                prev[1] + (q[1] - prev[1]) * t,
+            ]);
+        }
+        if d1 >= 0. {
+            out.push(q);
+        }
+        prev = q;
+        d0 = d1;
+    }
+    out
+}

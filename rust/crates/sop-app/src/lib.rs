@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use sop_core::Camera;
 use sop_world::{AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata, unpack};
+pub mod mvp;
 
 /// Prove text/layout/tessellation without choosing final native UI styling.
 #[cfg(feature = "ui-probe")]
@@ -42,12 +43,14 @@ impl Scene {
                 eye: [x, height + 1.6, -y],
                 target: [x + 40.0, height + 1.6, -y - 25.0],
                 up: [0.0, 1.0, 0.0],
+                fov: 55.,
             }
         } else {
             Camera {
                 eye: [x, height + 290.0, -y + 175.0],
                 target: [x, height, -y],
                 up: [0.0, 1.0, 0.0],
+                fov: 55.,
             }
         }
     }

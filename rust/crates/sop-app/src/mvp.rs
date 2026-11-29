@@ -1,0 +1,105 @@
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use sop_core::{driving::Controls, play::View};
+use sop_world::{
+    AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata,
+    bounded::{Tile, World},
+    models::Model,
+    unpack,
+};
+pub struct Mvp {
+    pub world: World,
+    pub avatar: Model,
+    pub car: Model,
+}
+pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<Mvp> {
+    let index = MapIndex::decode(&data.read("index.json").await?)?;
+    ensure!(
+        index.area == "ujezd" && index.tiles.len() <= 25,
+        "Stage 2 requires the bounded Újezd map (at most 25 tiles)"
+    );
+    let mut tiles = Vec::new();
+    let mut mesh = Mesh::default();
+    let mut terrain_triangles = 0;
+    let mut building_triangles = 0;
+    for entry in &index.tiles {
+        let (i, j) = (entry[0], entry[1]);
+        let base = format!("tiles/{i}_{j}");
+        let suffix = if index.gzip { ".gz" } else { "" };
+        let m = TileMetadata::decode(&data.read(&format!("{base}.json")).await?, &index, i, j)
+            .with_context(|| base.clone())?;
+        let grid = HeightGrid::decode(
+            &unpack(&data.read(&format!("{base}.height.bin{suffix}")).await?)?,
+            &index.terrain,
+            index.reference(),
+        )?;
+        let corner = [m.r#box[0], m.r#box[1]];
+        let terrain = Mesh::terrain_clipped(&grid, m.r#box);
+        terrain_triangles += terrain.vertices.len() / 3;
+        mesh.vertices.extend(terrain.vertices);
+        if let Some(counts) = &m.ipr {
+            let ipr = Mesh::ipr(
+                &unpack(&data.read(&format!("{base}.ipr.bin{suffix}")).await?)?,
+                corner,
+                counts,
+            )?;
+            building_triangles += ipr.vertices.len() / 3;
+            mesh.vertices.extend(ipr.vertices);
+        }
+        tiles.push(Tile { metadata: m, grid });
+    }
+    let world = World::new(index, tiles, mesh, terrain_triangles, building_triangles)?;
+    let avatar = Model::decode(&assets.read("figures.glb").await?, true)
+        .context("existing walking avatar")?;
+    let car =
+        Model::decode(&assets.read("cars.glb").await?, false).context("existing hatchback")?;
+    tracing::info!(
+        tiles = world.tiles.len(),
+        terrain_triangles,
+        building_triangles,
+        surface_triangles = world.surface_triangles,
+        avatar_vertices = avatar.vertices.len(),
+        car_vertices = car.vertices.len(),
+        "native MVP ready"
+    );
+    Ok(Mvp { world, avatar, car })
+}
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Command {
+    Status,
+    Metrics,
+    Input {
+        #[serde(default)]
+        input: Controls,
+    },
+    Step {
+        dt: f64,
+        #[serde(default)]
+        input: Controls,
+    },
+    Interact,
+    Pause {
+        value: Option<bool>,
+    },
+    Reset,
+    View {
+        view: View,
+    },
+    Orbit {
+        yaw: f64,
+        pitch: f64,
+    },
+    /// Test-only placement, validated against the same collision/ground data.
+    Place {
+        x: f64,
+        y: f64,
+        h: f64,
+        #[serde(default)]
+        driving: bool,
+    },
+    Capture {
+        path: String,
+    },
+    Shutdown,
+}

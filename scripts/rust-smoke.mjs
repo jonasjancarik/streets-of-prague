@@ -21,7 +21,7 @@ async function run(name,args){
   const capture=join(out,`${name}.png`);
   let log='';
   const code=await new Promise((resolve,reject)=>{
-    const child=spawn(binary,[...args,'--capture',capture],{cwd:join(root,'rust'),env:{...process.env,RUST_LOG:'sop_native=info,sop_app=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
+    const child=spawn(binary,['--foundation',...args,'--capture',capture],{cwd:join(root,'rust'),env:{...process.env,RUST_LOG:'sop_native=info,sop_app=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
     const timeout=setTimeout(()=>{child.kill();reject(Error(`native ${name} timed out`));},60000);
     child.stdout.on('data',b=>{log+=b;});child.stderr.on('data',b=>{log+=b;});
     child.on('error',reject);child.on('close',code=>{clearTimeout(timeout);resolve(code);});

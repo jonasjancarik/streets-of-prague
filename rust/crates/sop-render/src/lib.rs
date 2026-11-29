@@ -3,6 +3,9 @@ use anyhow::{Context, Result};
 use sop_core::Camera;
 use sop_world::{Mesh, Vertex};
 use wgpu::util::DeviceExt;
+pub mod actors;
+mod hud;
+use actors::{Actor, Pose};
 pub mod capabilities;
 use capabilities::{Capabilities, Profile};
 
@@ -14,9 +17,20 @@ pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     camera: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    vertices: wgpu::Buffer,
+    vertices: Vec<(wgpu::Buffer, u32)>,
     pub vertex_count: u32,
     pub format: wgpu::TextureFormat,
+    camera_layout: wgpu::BindGroupLayout,
+    actor_pipeline: Option<wgpu::RenderPipeline>,
+    actors: Vec<Actor>,
+    avatar_visible: bool,
+    hud: Option<Hud>,
+}
+struct Hud {
+    pipeline: wgpu::RenderPipeline,
+    vertices: wgpu::Buffer,
+    count: u32,
+    cache: (Vec<String>, u32, u32),
 }
 impl Renderer {
     pub async fn new(
@@ -107,11 +121,29 @@ impl Renderer {
             anyhow::bail!("mesh pipeline validation: {error}");
         }
         let vertex_count = u32::try_from(mesh.vertices.len()).context("too many vertices")?;
-        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("terrain and IPR"),
-            contents: bytemuck::cast_slice(&mesh.vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        // Bound individual uploads even when a preloaded scene exceeds portable limits.
+        let chunk_vertices = ((device.limits().max_buffer_size.min(64 * 1024 * 1024) as usize
+            / std::mem::size_of::<Vertex>())
+            / 3)
+            * 3;
+        anyhow::ensure!(
+            chunk_vertices > 0,
+            "GPU buffer limit cannot hold one triangle"
+        );
+        let vertices = mesh
+            .vertices
+            .chunks(chunk_vertices)
+            .map(|vertices| {
+                (
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("retained terrain and IPR batch"),
+                        contents: bytemuck::cast_slice(vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                    vertices.len() as u32,
+                )
+            })
+            .collect();
         Ok(Self {
             device,
             queue,
@@ -123,7 +155,137 @@ impl Renderer {
             vertices,
             vertex_count,
             format,
+            camera_layout: layout,
+            actor_pipeline: None,
+            actors: Vec::new(),
+            avatar_visible: true,
+            hud: None,
         })
+    }
+    pub async fn prepare_foreground(
+        &mut self,
+        avatar: &sop_world::models::Model,
+        car: &sop_world::models::Model,
+    ) -> Result<()> {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("actor"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("actor"),
+                bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
+                immediate_size: 0,
+            });
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("actor.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(
+                    include_str!("../../../shaders/actor.wgsl").into(),
+                ),
+            });
+        self.actor_pipeline = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("foreground"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(Actor::layout())],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            },
+        ));
+        self.actors = vec![
+            Actor::new(&self.device, &layout, avatar),
+            Actor::new(&self.device, &layout, car),
+        ];
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("HUD"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
+            });
+        let pipeline=self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:self.format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None});
+        let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained HUD vertices"),
+            size: 4 * 1024 * 1024,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.hud = Some(Hud {
+            pipeline,
+            vertices,
+            count: 0,
+            cache: (Vec::new(), 0, 0),
+        });
+        if let Some(error) = scope.pop().await {
+            anyhow::bail!("foreground pipeline validation: {error}");
+        }
+        Ok(())
+    }
+    pub fn pose(&mut self, index: usize, pose: &Pose) {
+        if let Some(actor) = self.actors.get(index) {
+            self.queue
+                .write_buffer(&actor.pose, 0, bytemuck::bytes_of(pose));
+        }
+    }
+    pub fn avatar_visible(&mut self, visible: bool) {
+        self.avatar_visible = visible;
+    }
+    pub fn hud(&mut self, lines: &[String], width: u32, height: u32) {
+        let Some(hud) = &mut self.hud else {
+            return;
+        };
+        if hud.cache.0 == lines && hud.cache.1 == width && hud.cache.2 == height {
+            return;
+        }
+        let vertices = hud::vertices(lines, width, height);
+        if std::mem::size_of_val(vertices.as_slice()) > 4 * 1024 * 1024 {
+            return;
+        }
+        self.queue
+            .write_buffer(&hud.vertices, 0, bytemuck::cast_slice(&vertices));
+        hud.count = vertices.len() as u32;
+        hud.cache = (lines.to_vec(), width, height);
     }
     pub fn texture(&self, width: u32, height: u32, depth: bool) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
@@ -198,8 +360,43 @@ impl Renderer {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind, &[]);
-            pass.set_vertex_buffer(0, self.vertices.slice(..));
-            pass.draw(0..self.vertex_count, 0..1);
+            for (vertices, count) in &self.vertices {
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.draw(0..*count, 0..1);
+            }
+            if let Some(pipeline) = &self.actor_pipeline {
+                pass.set_pipeline(pipeline);
+                for (index, actor) in self.actors.iter().enumerate() {
+                    if index == 0 && !self.avatar_visible {
+                        continue;
+                    }
+                    pass.set_bind_group(1, &actor.bind, &[]);
+                    pass.set_vertex_buffer(0, actor.vertices.slice(..));
+                    pass.set_index_buffer(actor.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..actor.count, 0, 0..1);
+                }
+            }
+        }
+        if let Some(hud) = &self.hud {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("HUD"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&hud.pipeline);
+            pass.set_vertex_buffer(0, hud.vertices.slice(..));
+            pass.draw(0..hud.count, 0..1);
         }
         self.queue.submit([encoder.finish()]);
     }
