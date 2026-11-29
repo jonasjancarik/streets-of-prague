@@ -8,6 +8,15 @@ pub struct Controls {
     pub steer: f64,
     pub handbrake: bool,
     pub run: bool,
+    /// One simulation-step request, not a held keyboard state.
+    pub jump: bool,
+    pub strafe: bool,
+    pub aim: Option<Aim>,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct Aim {
+    pub h: f64,
+    pub mag: f64,
 }
 pub const LENGTH: f64 = 3.9;
 pub const WIDTH: f64 = 1.75;

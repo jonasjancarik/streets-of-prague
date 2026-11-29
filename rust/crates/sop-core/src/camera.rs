@@ -18,6 +18,13 @@ impl Game {
             (self.walker.x, self.walker.y, self.walker.h)
         };
         let z = ground.height(x, y);
+        // main.ts: the shoulder camera rises partway with a captured jump;
+        // eye view follows the full offset. Overhead remains ground-relative.
+        let z = if !self.driving && self.view != View::Overhead {
+            z + self.walker.perch + self.walker.z * if self.view == View::Eye { 1. } else { 0.35 }
+        } else {
+            z
+        };
         if self.view == View::Overhead {
             return Camera {
                 eye: [x, z + 100., -y + 0.001],

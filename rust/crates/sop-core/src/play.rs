@@ -70,14 +70,7 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
         (**self).revision(x, y)
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Walker {
-    pub x: f64,
-    pub y: f64,
-    pub h: f64,
-    pub speed: f64,
-    pub phase: f64,
-}
+pub use crate::player::Walker;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
@@ -118,6 +111,7 @@ impl Default for Game {
                 h: std::f64::consts::FRAC_PI_2,
                 speed: 0.,
                 phase: 0.,
+                ..Default::default()
             },
             car: Car::new(1., -179., std::f64::consts::FRAC_PI_2),
             walker_support: Default::default(),
@@ -300,14 +294,6 @@ impl Game {
         if !self.driving {
             let walk_ground = self.walker_support.view(ground);
             let w = &mut self.walker;
-            w.h += ctl.steer * (if ctl.run { 3.6 } else { 4.2 }) * dt;
-            let target = if ctl.throttle > 0. {
-                ctl.throttle * (if ctl.run { 7.5 } else { 3.6 })
-            } else {
-                ctl.throttle * 2.
-            };
-            w.speed += (target - w.speed) * (dt * 10.).min(1.);
-            let (dx, dy) = (w.h.cos() * w.speed * dt, w.h.sin() * w.speed * dt);
             let car_solid = |x: f64, y: f64| {
                 // main.ts apart(): traffic on another deck cannot touch a walker.
                 if self
@@ -324,15 +310,18 @@ impl Game {
                     && (-dx * s + dy * c).abs() < WIDTH / 2. + 0.25
             };
             let before = [w.x, w.y];
-            if !foot_blocked(&walk_ground, w.x + dx, w.y) && !car_solid(w.x + dx, w.y) {
-                w.x += dx;
-            }
-            if !foot_blocked(&walk_ground, w.x, w.y + dy) && !car_solid(w.x, w.y + dy) {
-                w.y += dy;
-            }
+            w.update(
+                dt,
+                ctl,
+                if self.view == View::Overhead {
+                    1.35
+                } else {
+                    1.
+                },
+                |x, y| foot_blocked(&walk_ground, x, y) || car_solid(x, y),
+            );
             let distance = (w.x - before[0]).hypot(w.y - before[1]);
             self.distance_walked += distance;
-            w.phase += distance / 1.6;
             if ground.ready(w.x, w.y) {
                 self.walker_support.track(ground, w.x, w.y);
             }
@@ -340,7 +329,7 @@ impl Game {
     }
 }
 fn foot_blocked(g: &impl Ground, x: f64, y: f64) -> bool {
-    [[0., 0.], [0.25, 0.], [-0.25, 0.], [0., 0.25], [0., -0.25]]
+    [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
         .iter()
         .any(|p| g.solid(x + p[0], y + p[1]))
 }
