@@ -1,6 +1,7 @@
 mod assets;
 mod audio;
 mod benchmark;
+mod civil_time;
 mod presentation;
 mod profiling;
 mod streaming;
@@ -146,6 +147,8 @@ struct App {
     streaming: Option<Streaming>,
     game: Game,
     input: Controls,
+    progress: sop_app::progress::Progress,
+    civil_clock: civil_time::PragueClock,
     poses: Option<presentation::ForegroundPoses>,
     keys: std::collections::HashSet<KeyCode>,
     last_frame: Instant,
@@ -492,6 +495,8 @@ impl App {
             level.is_some_and(|l| l < 0),
         );
         let extracted = sop_core::presentation::extract(g, &world);
+        let progress_hud = self.progress.hud();
+        let clock = &self.progress.clock;
         if let Some(poses) = &mut self.poses {
             poses
                 .update(&mut gpu.renderer, mvp, extracted)
@@ -541,6 +546,18 @@ impl App {
                     )
                 },
                 "RIGHT MOUSE ORBIT   C CENTRE   1 TPV  2 TOP  3 EYE".into(),
+                format!(
+                    "{} {:02.0}:{:02.0}   {:.0} KC{}",
+                    ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][clock.day() as usize],
+                    clock.hour(),
+                    clock.minute(),
+                    progress_hud.rounded_money,
+                    if progress_hud.health_visible {
+                        format!("   HP {:.0}", progress_hud.hp)
+                    } else {
+                        String::new()
+                    }
+                ),
             ],
             gpu.config.width,
             gpu.config.height,
@@ -602,6 +619,7 @@ impl App {
                         .as_ref()
                         .is_none_or(|s| s.can_tick(&self.game))
                     {
+                        let elapsed_before = self.game.elapsed;
                         self.game.tick_with_options(
                             &world,
                             input,
@@ -613,6 +631,9 @@ impl App {
                                     .is_some_and(|g| g.renderer.canopy_prepared()),
                             },
                         );
+                        if self.game.elapsed > elapsed_before {
+                            self.progress.advance(dt.min(0.05));
+                        }
                         self.input.jump = false;
                     } else {
                         error = Some("streamed ground is preparing".into());
@@ -720,7 +741,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -1090,6 +1111,7 @@ impl ApplicationHandler<Event> for App {
                         .is_none_or(|s| s.can_tick(&self.game))
                     && let Some(mvp) = &self.mvp
                 {
+                    let elapsed_before = self.game.elapsed;
                     self.game.tick_with_options(
                         &GroundView::new(&mvp.world, self.streaming.as_ref()),
                         self.input,
@@ -1101,6 +1123,9 @@ impl ApplicationHandler<Event> for App {
                                 .is_some_and(|g| g.renderer.canopy_prepared()),
                         },
                     );
+                    if self.game.elapsed > elapsed_before {
+                        self.progress.advance(dt.min(0.05));
+                    }
                     self.input.jump = false;
                 }
                 sample.simulation_ms = elapsed(sim_clock);
@@ -1431,6 +1456,16 @@ fn main() -> Result<()> {
         };
         let _ = loader_proxy.send_event(event);
     });
+    let civil_clock = civil_time::PragueClock::new()?;
+    let civil_now = civil_clock.now()?;
+    let progress =
+        sop_app::progress::Progress::new(civil_now.time, f64::from(civil_now.season_day))?;
+    tracing::info!(
+        at_millis = civil_now.at_millis,
+        prague_day = civil_now.time.day,
+        prague_seconds = civil_now.time.seconds,
+        "native civil clock ready"
+    );
     let mut app = App {
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
@@ -1446,6 +1481,8 @@ fn main() -> Result<()> {
         streaming: None,
         game: Game::default(),
         input: Controls::default(),
+        progress,
+        civil_clock,
         poses: None,
         keys: std::collections::HashSet::new(),
         last_frame: Instant::now(),

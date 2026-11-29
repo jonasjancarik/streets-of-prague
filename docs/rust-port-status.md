@@ -555,3 +555,14 @@ and fixture checked. They do not yet establish native health/death, save menus,
 fresh save creation, live restore or complete progression. Save capture requires
 qualified matching vehicle identity and explicit ticket lifecycle, preserving
 opaque state rather than silently clearing an unsupported saved vehicle.
+
+### Native progress owners and Prague civil startup
+
+Native now owns the source clock, wallet and health, initializes time/season from
+an embedded Prague timezone database, and advances them only for admitted steps.
+The readable bitmap HUD shows clock/money and conditional health. Actual source
+Intl fixtures check 251 civil-time/season cases, including DST and leap dates.
+The live native smoke checks 0.55 admitted seconds, pause and render-only holds;
+shared Wasm and strict workspace Clippy pass. See [native progress](rust-native-progress.md).
+Time-of-day lighting, injury/recovery, live save/session UI and final localized
+HUD remain gates. This is not performance or complete progression acceptance.

@@ -4,6 +4,7 @@ use sop_world::{AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata, unpack};
 pub mod hud;
 pub mod mvp;
 pub mod persistence;
+pub mod progress;
 
 /// Prove text/layout/tessellation without choosing final native UI styling.
 #[cfg(feature = "ui-probe")]
