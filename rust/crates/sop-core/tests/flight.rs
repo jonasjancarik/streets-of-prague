@@ -282,6 +282,18 @@ fn live_deployment_is_gated_and_landing_outcomes_do_not_replay() {
     );
     assert!(!a.walker.flight.unwrap().open);
     assert!(!a.walker.flight_pose.canopy_visible);
+    let mut ready = b.clone();
+    ready.tick_with_options(
+        &Flat,
+        Controls {
+            jump: true,
+            ..Default::default()
+        },
+        0.05,
+        sop_core::play::PlayOptions { canopy_ready: true },
+    );
+    assert!(ready.walker.flight.unwrap().open);
+    assert!(ready.walker.flight_pose.canopy_visible);
     for _ in 0..100 {
         if a.player_outcomes.landed {
             break;

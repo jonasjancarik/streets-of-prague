@@ -1,6 +1,6 @@
-//! One foreground player and one hatchback; reference dt clamp and ordered updates.
+//! One foreground player and car; reference dt clamp and ordered updates.
 pub use crate::camera::{Chase, Spring};
-use crate::driving::{Car, Controls, LENGTH, WIDTH};
+use crate::driving::{Car, Controls};
 use serde::{Deserialize, Serialize};
 pub trait Ground {
     fn height(&self, x: f64, y: f64) -> f64;
@@ -97,6 +97,11 @@ pub enum View {
     Third,
     Overhead,
     Eye,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlayOptions {
+    /// Host proves the visible canopy's retained resources are prepared.
+    pub canopy_ready: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
@@ -347,6 +352,15 @@ impl Game {
         }
     }
     pub fn tick(&mut self, ground: &impl Ground, ctl: Controls, dt: f64) {
+        self.tick_with_options(ground, ctl, dt, PlayOptions::default());
+    }
+    pub fn tick_with_options(
+        &mut self,
+        ground: &impl Ground,
+        ctl: Controls,
+        dt: f64,
+        options: PlayOptions,
+    ) {
         self.player_outcomes = Default::default();
         if self.paused || !dt.is_finite() || dt <= 0. {
             return;
@@ -482,14 +496,15 @@ impl Game {
                 .zip(self.car_support.height)
                 .is_some_and(|(a, b)| (a - b).abs() > 3.);
             let car_solid = |x: f64, y: f64| {
+                let shape = self.car.dimensions();
                 // main.ts apart(): traffic on another deck cannot touch a walker.
                 if car_apart {
                     return false;
                 }
                 let (c, s) = (self.car.h.cos(), self.car.h.sin());
                 let (dx, dy) = (x - self.car.x, y - self.car.y);
-                (dx * c + dy * s).abs() < LENGTH / 2. + 0.25
-                    && (-dx * s + dy * c).abs() < WIDTH / 2. + 0.25
+                (dx * c + dy * s).abs() < shape.length / 2. + 0.25
+                    && (-dx * s + dy * c).abs() < shape.width / 2. + 0.25
             };
             let before = [w.x, w.y];
             self.player_outcomes = w.update_world(
@@ -504,8 +519,7 @@ impl Game {
                     } else {
                         1.
                     },
-                    // Deployment needs the actual rendered canopy.
-                    allow_deploy: false,
+                    allow_deploy: options.canopy_ready,
                 },
             );
             let distance = (w.x - before[0]).hypot(w.y - before[1]);

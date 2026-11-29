@@ -63,6 +63,7 @@ impl ForegroundPoses {
             );
         }
         renderer.avatar_visible(frame.actors[0].visible);
+        renderer.canopy_pose(frame.canopy)?;
         Ok(())
     }
 }

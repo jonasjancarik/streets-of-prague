@@ -174,7 +174,8 @@ struct App {
     injected_stall: bool,
 }
 fn valid_controls(input: &Controls) -> bool {
-    input.throttle.is_finite()
+    input.cap.is_none_or(f64::is_finite)
+        && input.throttle.is_finite()
         && input.throttle.abs() <= 1.
         && input.steer.is_finite()
         && input.steer.abs() <= 1.
@@ -244,6 +245,7 @@ impl App {
                         renderer.prepare_tunnel_finishes(wall, soffit).await?;
                     }
                     renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
+                    renderer.prepare_canopy().await?;
                 }
                 let mut config = surface
                     .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
@@ -427,6 +429,7 @@ impl App {
             record["pose_cpu_bytes"] = poses.retained_bytes().into();
         }
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
+        record["canopy_buffer_bytes"] = r.retained_canopy_buffer_bytes().into();
         record["tunnel_texture_gpu_bytes"] = r.retained_tunnel_texture_bytes().into();
         record["tunnel_preparation_chain_bytes"] = r.tunnel_preparation_chain_bytes().into();
         record["world_material_chunks"] = serde_json::to_value(r.world_material_chunks())?;
@@ -506,6 +509,8 @@ impl App {
                         "PAUSED"
                     } else if g.driving {
                         "PHYSICAL"
+                    } else if g.walker.flight.is_some() {
+                        "FLY"
                     } else {
                         "WALK"
                     },
@@ -515,14 +520,26 @@ impl App {
                         String::new()
                     }
                 ),
-                format!(
-                    "WASD MOVE   SHIFT RUN   SPACE {}",
-                    if g.driving { "HANDBRAKE" } else { "JUMP" }
-                ),
-                format!(
-                    "E {}   P PAUSE   R RESET",
-                    if g.driving { "EXIT CAR" } else { "ENTER CAR" }
-                ),
+                if let Some(f) = g.walker.flight {
+                    if f.open {
+                        "W/S DIVE/FLARE   A/D TURN".into()
+                    } else {
+                        "WASD AIR CONTROL   SPACE OPEN PARACHUTE".into()
+                    }
+                } else {
+                    format!(
+                        "WASD MOVE   SHIFT RUN   SPACE {}",
+                        if g.driving { "HANDBRAKE" } else { "JUMP" }
+                    )
+                },
+                if g.walker.flight.is_some() {
+                    "P PAUSE   R RESET".into()
+                } else {
+                    format!(
+                        "E {}   P PAUSE   R RESET",
+                        if g.driving { "EXIT CAR" } else { "ENTER CAR" }
+                    )
+                },
                 "RIGHT MOUSE ORBIT   C CENTRE   1 TPV  2 TOP  3 EYE".into(),
             ],
             gpu.config.width,
@@ -585,7 +602,17 @@ impl App {
                         .as_ref()
                         .is_none_or(|s| s.can_tick(&self.game))
                     {
-                        self.game.tick(&world, input, dt);
+                        self.game.tick_with_options(
+                            &world,
+                            input,
+                            dt,
+                            sop_core::play::PlayOptions {
+                                canopy_ready: self
+                                    .gpu
+                                    .as_ref()
+                                    .is_some_and(|g| g.renderer.canopy_prepared()),
+                            },
+                        );
                         self.input.jump = false;
                     } else {
                         error = Some("streamed ground is preparing".into());
@@ -626,7 +653,12 @@ impl App {
                 let mut support = sop_core::support::Support::default();
                 support.hint = level.map(sop_core::support::Hint::Number);
                 if world.ready(x, y) && h.is_finite() && x.is_finite() && y.is_finite() {
-                    support.track(&world, x, y);
+                    if level == Some(sop_core::support::ROOFTOP) {
+                        support.hint = None;
+                        support.place(&world, x, y, sop_core::support::ROOFTOP);
+                    } else {
+                        support.track(&world, x, y);
+                    }
                 }
                 if h.is_finite() && world.ready(x, y) && !support.view(&world).solid(x, y) {
                     self.game.reset();
@@ -688,7 +720,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -1058,10 +1090,16 @@ impl ApplicationHandler<Event> for App {
                         .is_none_or(|s| s.can_tick(&self.game))
                     && let Some(mvp) = &self.mvp
                 {
-                    self.game.tick(
+                    self.game.tick_with_options(
                         &GroundView::new(&mvp.world, self.streaming.as_ref()),
                         self.input,
                         dt,
+                        sop_core::play::PlayOptions {
+                            canopy_ready: self
+                                .gpu
+                                .as_ref()
+                                .is_some_and(|g| g.renderer.canopy_prepared()),
+                        },
                     );
                     self.input.jump = false;
                 }

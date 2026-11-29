@@ -15,6 +15,51 @@ impl Ground for Bridge {
     }
 }
 #[test]
+fn flight_attachment_hierarchy_matches_source_and_excludes_figure_scale() {
+    #[derive(serde::Deserialize)]
+    struct Frame {
+        heading: f64,
+        root_position: [f64; 3],
+        body_rotation: [f64; 3],
+        body_position: [f64; 3],
+        canopy_scale: [f64; 3],
+        model: [f64; 16],
+    }
+    #[derive(serde::Deserialize)]
+    struct Golden {
+        frames: Vec<Frame>,
+    }
+    let data: Golden =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/canopy.json")).unwrap();
+    for f in data.frames {
+        let mut g = Game::default();
+        g.walker.x = f.root_position[0];
+        g.walker.y = -f.root_position[2];
+        g.walker.h = f.heading;
+        g.walker.z = f.root_position[1] - 2.;
+        g.walker.flight_pose = sop_core::flight::FlightPose {
+            body_rotation: f.body_rotation,
+            body_position: f.body_position,
+            canopy_scale: f.canopy_scale,
+            canopy_visible: true,
+        };
+        let source = glam::DMat4::from_cols_array(&f.model);
+        for size in [1., 1.35] {
+            g.walker.base_scale = size;
+            let extracted = presentation::extract(&g, &Bridge);
+            let actual = glam::Mat4::from_cols_array_2d(&extracted.canopy.unwrap());
+            assert!(actual.abs_diff_eq(source.as_mat4(), 2e-5));
+            let expected = source
+                * glam::DMat4::from_scale(glam::DVec3::from(f.canopy_scale).recip())
+                * glam::DMat4::from_scale(glam::DVec3::splat(size / 1.35));
+            assert!(
+                glam::Mat4::from_cols_array_2d(&extracted.actors[0].transform.render_matrix())
+                    .abs_diff_eq(expected.as_mat4(), 2e-5)
+            );
+        }
+    }
+}
+#[test]
 fn owned_extraction_keeps_actor_support_suspension_and_identity_separate() {
     let mut game = Game::default();
     game.walker_support.level = Some(1);

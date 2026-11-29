@@ -2,8 +2,10 @@
 
 `Walker::update_world` adds the source `people.ts` ledge/flight path to grounded
 motion. `MotionOptions` supplies figure size and an explicit deployment capability;
-the live `Game` passes `allow_deploy=false` until a real canopy is wired into
-presentation. Source wing equations and pose snapshots are fixture checked with
+the default `Game::tick` keeps deployment unavailable. Native now calls
+`tick_with_options` with canopy readiness only after retained rendering resources
+are prepared; [integration evidence](rust-port-status.md) records live checks.
+Source wing equations and pose snapshots are fixture checked with
 deployment enabled. The grounded-only `Walker::update` API remains available to
 old pure motion callers; it cannot advance a flight without world queries.
 
@@ -79,7 +81,7 @@ Physical and pure support fixtures remain unchanged apart from the integration
 owner's prerequisite landing-query extension. Native/GPU checks and measurements
 stay with the integration owner and remain serialized per device.
 
-Pending: real canopy rendering and capability wiring, native flight acceptance,
+Pending beyond the integrated native bridge route: wider flight acceptance,
 health/recovery and splash feedback, helicopter ejection/nearest-bank producer,
 full terrain/fence/trunk/rim semantics, all roof geometry sources (generated
 facades/details/landmarks are not supplied by the current survey roof query), and

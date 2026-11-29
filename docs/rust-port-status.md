@@ -508,3 +508,50 @@ independent Stage 7 preparation slice: 64 source parser cases, 672 schedule samp
 runnable hourly tables are separate checks, with explicit JSON/resource limits.
 No transit movement, passengers, boarding or native schedule service is produced
 by those helpers; see [timetable boundaries](rust-transit-timetables.md).
+
+## Native ledge flight and prepared canopy
+
+Native extraction now composes source heading, body translation, Euler XYZ and
+figure scale, and emits a separate fixed canopy attachment. The wing does not
+inherit figure scale. Twelve actual Three hierarchy cases check both matrices.
+Source wing geometry has 84 triangle-list vertices and eight cord vertices; its
+two pipelines, buffers and binding are prepared even while hidden. Retained
+canopy buffers total 4,160 bytes. A visible pose writes one 112-byte affine/normal
+uniform; first deployment creates no new canopy resources. Lighting remains the
+current engine approximation, with no source shadow-pass qualification.
+
+`Game::tick_with_options` admits deployment only when the host proves that
+prepared canopy exists. Native supplies that capability after renderer readiness;
+ordinary pure `tick` callers retain the unavailable default. Space, flight HUD
+instructions and owned landing outcome probes are wired. Explicit rooftop test
+placement uses the actual rooftop support query, without treating it as a road
+level hint. Reset/placement clear transient boarding/flight state.
+
+The live `rust-flight-smoke.mjs` route starts on mapped Legii at x=330 m. Ordinary
+running and a captured jump create freefall; a second Space request deploys the
+visible wing. Both closed and deployed flights land on queried open water and
+restore the exact launch position/deck, producing one splash outcome each. All
+461 control steps pass, including inflation, pause, no outcome replay and constant
+prepared canopy bytes. Nine captures cover freefall, pre-deploy and inflation in
+TPV/overhead/eye views; inspected views show the wing/cords and body motion.
+Evidence: `docs/evidence/rust-stage5/flight-smoke/`. TPV currently clips much of the
+wing above the frame, first-person body rendering is incomplete, and the river
+still appears as the existing green bed because water presentation is unported.
+Those are explicit camera/presentation gaps, not visual parity. Dry/rooftop native
+landing, health/recovery/splash feedback, helicopter producers and wider device
+acceptance remain open. Source fixture tests cover 3,900 flight steps and 216
+controller compositions; no combined performance claim follows from the scene.
+
+Core also admits exact source Physical profiles for hatch/sedan/SUV/van (46 base/
+variant records, 138 source traces/64,584 steps). The original dry hatch golden is
+unchanged. Collision outlines/parked-car avoidance and chase dimensions use the
+admitted shape, and native validates finite speed caps including negative values.
+Only the hatch is spawned/rendered natively; other classes remain gated on exact
+model/asset readiness, with no hatch substitution. Live weather, other chassis,
+rims/dents and remaining vehicle behavior still gate Stage 5.
+
+Source Health and lossless existing-save capture/restore-plan helpers are merged
+and fixture checked. They do not yet establish native health/death, save menus,
+fresh save creation, live restore or complete progression. Save capture requires
+qualified matching vehicle identity and explicit ticket lifecycle, preserving
+opaque state rather than silently clearing an unsupported saved vehicle.

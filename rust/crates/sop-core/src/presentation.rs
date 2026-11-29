@@ -20,6 +20,13 @@ pub struct Transform {
     pub axes: [[f64; 3]; 3],
 }
 impl Transform {
+    fn from_render_matrix(m: glam::DMat4) -> Self {
+        let map = |v: glam::DVec4| [v.x, -v.z, v.y];
+        Self {
+            origin: map(m.w_axis),
+            axes: [map(m.x_axis), map(-m.z_axis), map(m.y_axis)],
+        }
+    }
     pub fn render_matrix(self) -> [[f32; 4]; 4] {
         let axis = |a: [f64; 3]| glam::Vec4::new(a[0] as f32, a[2] as f32, -a[1] as f32, 0.);
         glam::Mat4::from_cols(
@@ -59,31 +66,42 @@ pub struct ActorFrame {
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct ForegroundFrame {
     pub actors: [ActorFrame; 2],
+    /// Fixed foreground attachment, distinct from dynamic city actor identity.
+    pub canopy: Option<[[f32; 4]; 4]>,
     pub view: View,
     pub paused: bool,
 }
 pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
     let w = &game.walker;
     let c = &game.car;
-    let (cos, sin) = (w.h.cos(), w.h.sin());
     let scale = w.base_scale / 1.35;
+    let origin = glam::DVec3::new(
+        w.x,
+        game.walker_support.view(world).height(w.x, w.y) + w.visual_offset(),
+        -w.y,
+    );
+    let p = w.flight_pose;
+    let body = glam::DMat4::from_translation(origin)
+        * glam::DMat4::from_rotation_y(w.h)
+        * glam::DMat4::from_translation(p.body_position.into())
+        * glam::DMat4::from_euler(
+            glam::EulerRot::XYZ,
+            p.body_rotation[0],
+            p.body_rotation[1],
+            p.body_rotation[2],
+        );
+    let matrix = body * glam::DMat4::from_scale(glam::DVec3::splat(scale));
     ForegroundFrame {
+        canopy: p.canopy_visible.then(|| {
+            (body * glam::DMat4::from_scale(p.canopy_scale.into()))
+                .as_mat4()
+                .to_cols_array_2d()
+        }),
         actors: [
             ActorFrame {
                 id: PLAYER,
                 model: ModelId::Avatar,
-                transform: Transform {
-                    origin: [
-                        w.x,
-                        w.y,
-                        game.walker_support.view(world).height(w.x, w.y) + w.visual_offset(),
-                    ],
-                    axes: [
-                        [cos * scale, sin * scale, 0.],
-                        [-sin * scale, cos * scale, 0.],
-                        [0., 0., scale],
-                    ],
-                },
+                transform: Transform::from_render_matrix(matrix),
                 horizontal_velocity: [w.vx, w.vy],
                 support_level: game.walker_support.level,
                 visible: !game.driving,
