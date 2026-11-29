@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 mod action;
+mod decoder;
 mod parachute;
 pub use action::{ActionAtlas, ActionSample, BakedSample};
 pub use parachute::Parachute;
@@ -81,14 +82,14 @@ impl Model {
             bytes.len() <= crate::MAX_ASSET_BYTES,
             "model exceeds byte budget"
         );
-        let model = gltf::Gltf::from_slice(bytes).context("foreground GLB")?;
+        let model = decoder::load(bytes)?;
         ensure!(
             model
                 .buffers()
                 .all(|b| matches!(b.source(), gltf::buffer::Source::Bin)),
             "foreground models must embed their buffers"
         );
-        let bin = model.blob.as_ref().context("GLB BIN chunk")?;
+        let bin = model.bin();
         let nodes: Vec<_> = model.nodes().collect();
         ensure!(nodes.len() <= 4096, "foreground node budget exceeded");
         let mut parents = vec![None; nodes.len()];
@@ -157,6 +158,29 @@ impl Model {
             }
             false
         };
+        // A single accessor can be instanced by many nodes: bound expanded
+        // retained geometry before allocating any actor vertex/index arrays.
+        let mut geometry_bytes = 0_usize;
+        for node in nodes.iter().filter(|n| selected(n.index())) {
+            if let Some(mesh) = node.mesh() {
+                for p in mesh.primitives() {
+                    let count = p
+                        .get(&gltf::Semantic::Positions)
+                        .context("model positions")?
+                        .count();
+                    let index_count = p.indices().map_or(count, |a| a.count());
+                    geometry_bytes = count
+                        .checked_mul(std::mem::size_of::<ActorVertex>())
+                        .and_then(|v| index_count.checked_mul(4).and_then(|i| v.checked_add(i)))
+                        .and_then(|n| geometry_bytes.checked_add(n))
+                        .context("actor geometry size overflow")?;
+                    ensure!(
+                        geometry_bytes <= crate::MAX_ASSET_BYTES,
+                        "expanded actor geometry exceeds budget"
+                    );
+                }
+            }
+        }
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         let mut joints = Vec::new();
@@ -172,7 +196,7 @@ impl Model {
             if let Some(skin) = node.skin() {
                 let next_joints: Vec<_> = skin.joints().map(|n| n.index()).collect();
                 let next_inverse: Vec<_> = skin
-                    .reader(|_| Some(bin.as_slice()))
+                    .reader(|_| Some(bin))
                     .read_inverse_bind_matrices()
                     .context("skin inverse matrices")?
                     .map(|m| Mat4::from_cols_array_2d(&m))
@@ -198,7 +222,7 @@ impl Model {
                     p.mode() == gltf::mesh::Mode::Triangles,
                     "foreground primitive must be triangles"
                 );
-                let reader = p.reader(|_| Some(bin.as_slice()));
+                let reader = p.reader(|_| Some(bin));
                 let position: Vec<_> = reader
                     .read_positions()
                     .context("model positions")?
@@ -292,7 +316,7 @@ impl Model {
                 let mut channels = Vec::new();
                 let mut duration = 0_f32;
                 for channel in anim.channels() {
-                    let reader = channel.reader(|_| Some(bin.as_slice()));
+                    let reader = channel.reader(|_| Some(bin));
                     let times: Vec<_> = reader.read_inputs().context("animation times")?.collect();
                     ensure!(!times.is_empty(), "empty animation");
                     ensure!(
