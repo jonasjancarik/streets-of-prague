@@ -95,3 +95,24 @@ fn prepared_named_actions_do_not_allocate_during_selection_or_vertex_sampling() 
     assert_eq!(count, 0);
     assert_eq!(model.retained_atlas_bytes(), bytes);
 }
+#[test]
+fn rigid_doors_allocate_neither_on_first_use_nor_reordered_restore() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/cars.glb");
+    let model = Model::decode(&std::fs::read(path).unwrap(), false).unwrap();
+    let mut evaluator = model.evaluator();
+    let bytes = evaluator.retained_bytes();
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        let angle = (i % 11) as f32 * 0.1;
+        std::hint::black_box(
+            model
+                .evaluate_doors(&mut evaluator, [angle, 0., 1.1 - angle, 0.])
+                .unwrap(),
+        );
+        std::hint::black_box(model.evaluate_doors(&mut evaluator, [0.; 4]).unwrap());
+        std::hint::black_box(model.evaluate(&mut evaluator, 0., 0., 0.).unwrap());
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(bytes, evaluator.retained_bytes());
+}

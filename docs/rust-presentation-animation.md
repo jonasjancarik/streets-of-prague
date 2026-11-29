@@ -108,3 +108,33 @@ This removes **4,096 uploaded bytes per atlas pose update**. The current atlas a
 plus legacy car sends 4,288 pose bytes instead of 8,384, with the same two writes.
 These are exact byte counts, not an FPS or frame-pacing result. Device validation
 and serialized performance checks remain with the integration owner.
+
+## Rigid hatch doors
+
+`Model::evaluate_doors(&mut PoseEvaluator, [f32; 4])` reads the four current door
+angles in radians, in source door-number order. Simulation owns target commands,
+source `Car.swing` easing and automatic closing; evaluation never advances time.
+Native extraction must copy current angles, then use this palette in the existing
+car `Pose` with its baked sample disabled. `evaluate(..., 0, 0, 0)` remains a closed
+neutral pose and clears earlier door state.
+
+The four authored `hatch_door1`–`hatch_door4` world XZ origins supply the pivots.
+Static geometry uses palette slot zero; door descendants use slots one to four.
+Odd door numbers apply the source negative Y rotation, even numbers positive.
+The same rotation moves normals and front-door `DoorMirror` primitives. The old
+body-mounted `SimpleMirror*` primitives are omitted as in source street detail,
+so a second stationary mirror cannot remain behind when its door opens.
+
+`node scripts/rust-reference-doors.mjs` evaluates the actual `car.ts`
+`bodyGeometry` hinge-tag block and GLSL `swing` function on Three GLTFLoader
+geometry. Eight full-vertex samples cover closed, each door separately, all open,
+asymmetric intermediate angles and closing. Rust matches all 5,916 positions and
+normals within 2e-6, including 32 moving mirror vertices and the static body.
+Reordered/repeated evaluations, partial restoration, evaluator identity and invalid
+input checks pass. First use and 2,048 repeated sequences allocate zero times;
+retained evaluator storage stays constant. The existing palette binding, shader,
+resources and full 4,192-byte car pose upload are reused without additions.
+
+This is the existing hatch door slice. Full source close-car geometry/material
+parity, other car types, source eye-view body visibility and final live boarding
+captures remain integrated work. No GPU run or performance measurement is claimed.

@@ -71,6 +71,7 @@ pub struct Model {
     animation_identity: Arc<()>,
     vertex_nodes: Vec<Option<usize>>,
     atlas: Option<ActionAtlas>,
+    door_pivots: Option<[Vec3; 4]>,
 }
 impl Model {
     pub fn decode(bytes: &[u8], avatar: bool) -> Result<Self> {
@@ -120,6 +121,24 @@ impl Model {
             .collect();
         let order = hierarchy_order(&parents);
         let world = global_matrices(&rest, &parents, &order);
+        // Source bodyGeometry tags each rigid door by its authored hinge in XZ.
+        // Slot zero remains the static body; slots 1..4 carry the four doors.
+        let door_pivots = if avatar {
+            None
+        } else {
+            let mut pivots = [Vec3::ZERO; 4];
+            for (i, pivot) in pivots.iter_mut().enumerate() {
+                let name = format!("hatch_door{}", i + 1);
+                let node = nodes
+                    .iter()
+                    .find(|n| n.name() == Some(name.as_str()))
+                    .context("hatch door hinge missing")?;
+                let at = world[node.index()].transform_point3(Vec3::ZERO);
+                ensure!(at.is_finite(), "nonfinite door hinge");
+                *pivot = Vec3::new(at.x, 0., at.z);
+            }
+            Some(pivots)
+        };
         let selected = |i: usize| {
             let mut node = Some(i);
             while let Some(i) = node {
@@ -164,6 +183,15 @@ impl Model {
                 inverse = next_inverse;
             }
             for p in mesh.primitives() {
+                // closeCar omits the old body-mounted mirrors: the authored
+                // DoorMirror primitives below the front-door nodes replace them.
+                if !avatar
+                    && p.material()
+                        .name()
+                        .is_some_and(|n| n.starts_with("SimpleMirror"))
+                {
+                    continue;
+                }
                 ensure!(
                     p.mode() == gltf::mesh::Mode::Triangles,
                     "foreground primitive must be triangles"
@@ -204,11 +232,31 @@ impl Model {
                             && weight[i].iter().all(|w| w.is_finite() && *w >= 0.),
                         "invalid skin attributes"
                     );
+                    let mut rigid_joint = 0;
+                    if !avatar && node.skin().is_none() {
+                        let mut at = Some(node.index());
+                        while let Some(i) = at {
+                            if let Some(n) = nodes[i]
+                                .name()
+                                .and_then(|n| n.strip_prefix("hatch_door"))
+                                .and_then(|n| n.parse::<u32>().ok())
+                                .filter(|n| (1..=4).contains(n))
+                            {
+                                rigid_joint = n;
+                                break;
+                            }
+                            at = parents[i];
+                        }
+                    }
                     vertices.push(ActorVertex {
                         position: pos.to_array(),
                         normal: n.to_array(),
                         color: [color[0], color[1], color[2]],
-                        joints: joint[i],
+                        joints: if rigid_joint > 0 {
+                            [rigid_joint, 0, 0, 0]
+                        } else {
+                            joint[i]
+                        },
                         weights: weight[i],
                     });
                     if avatar {
@@ -314,6 +362,7 @@ impl Model {
             animation_identity: Arc::new(()),
             vertex_nodes,
             atlas: None,
+            door_pivots,
         })
     }
     pub fn evaluator(&self) -> PoseEvaluator {
@@ -359,6 +408,7 @@ impl Model {
             "invalid animation inputs"
         );
         if self.joints.is_empty() {
+            evaluator.palette.fill(Mat4::IDENTITY.to_cols_array_2d());
             return Ok(&evaluator.palette);
         }
         evaluator.idle.copy_from_slice(&self.rest);
@@ -415,6 +465,29 @@ impl Model {
         }
         for (i, &joint) in self.joints.iter().enumerate() {
             evaluator.palette[i] = (evaluator.globals[joint] * self.inverse[i]).to_cols_array_2d();
+        }
+        Ok(&evaluator.palette)
+    }
+    /// Source car shader swing about authored XZ hinges. Current angles (not
+    /// targets) belong to simulation; sampling never advances time or allocates.
+    pub fn evaluate_doors<'a>(
+        &self,
+        evaluator: &'a mut PoseEvaluator,
+        angles: [f32; 4],
+    ) -> Result<&'a BonePalette> {
+        ensure!(
+            Arc::ptr_eq(&self.animation_identity, &evaluator.identity),
+            "pose evaluator belongs to another model"
+        );
+        ensure!(angles.iter().all(|a| a.is_finite()), "nonfinite door angle");
+        let pivots = self.door_pivots.context("model has no rigid doors")?;
+        evaluator.palette.fill(Mat4::IDENTITY.to_cols_array_2d());
+        for (i, (&angle, pivot)) in angles.iter().zip(pivots).enumerate() {
+            let angle = if i % 2 == 0 { -angle } else { angle };
+            evaluator.palette[i + 1] = (Mat4::from_translation(pivot)
+                * Mat4::from_rotation_y(angle)
+                * Mat4::from_translation(-pivot))
+            .to_cols_array_2d();
         }
         Ok(&evaluator.palette)
     }
