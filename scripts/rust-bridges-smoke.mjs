@@ -39,6 +39,16 @@ function verify(s,driving){
 }
 try{
  await ready();
+ const surfaces=JSON.parse(gunzipSync(readFileSync(join(root,'rust/tests/fixtures/surfaces.json.gz')))),surfaceChecks=[];
+ const roof=surfaces.roof.find(c=>c.name==='raw-ipr-2_2'),water=surfaces.water.find(c=>c.name==='mapped-2_2'),box=heights.find(c=>c.key==='2_2').box;
+ for(const [x,y,h] of roof.samples.filter(([x,y,h])=>h!==null&&x>box[0]+10&&x<box[2]-10&&y>box[1]+10&&y<box[3]-10).filter((_,i)=>i%73===0).slice(0,40)){
+   const s=await command({op:'surface',x,y,level:10000});assert(s.ready);assert(Math.abs(s.rooftop-h)<1e-8,`survey roof mismatch ${x},${y}: ${s.rooftop} vs ${h}`);assert.equal(s.height,s.rooftop);assert.equal(s.cell,0);surfaceChecks.push({x,y,h,kind:'roof'});
+ }
+ for(const [x,y,expected] of water.samples.filter(([x,y])=>x>box[0]&&x<box[2]&&y>box[1]&&y<box[3]).filter((_,i)=>i%41===0)){
+   const s=await command({op:'surface',x,y});assert(s.ready);assert.equal(s.water,expected);assert(expected?Number.isFinite(s.water_height):s.water_height===null);surfaceChecks.push({x,y,expected,kind:'water'});
+ }
+ assert(surfaceChecks.some(s=>s.kind==='roof')&&surfaceChecks.some(s=>s.kind==='water'&&s.expected),'no live roof/open-water checks');
+ writeFileSync(join(out,'surface-checks.json'),JSON.stringify(surfaceChecks,null,2));
  // Legii's mapped centreline spans the 141.55 m tile seam.
  const h=Math.atan2(13.75,337.61),x=132,y=-26.02+(132-76.67)*13.75/337.61;
  for(const driving of [false,true]){

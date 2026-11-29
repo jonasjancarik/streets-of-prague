@@ -133,12 +133,11 @@ impl TileBytes {
         let mut mesh = Mesh::default();
         let terrain_triangles = 0;
         let mut building_triangles = 0;
+        let mut roofs = crate::roof_surface::RoofSurface::default();
         if let Some(counts) = &tile.ipr {
-            let ipr = Mesh::ipr(
-                &unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?,
-                [tile.r#box[0], tile.r#box[1]],
-                counts,
-            )?;
+            let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
+            let ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
+            roofs = crate::roof_surface::RoofSurface::ipr(&ipr, &bytes)?;
             building_triangles = ipr.vertices.len() / 3;
             mesh.vertices.extend(ipr.vertices);
         }
@@ -151,7 +150,11 @@ impl TileBytes {
             mesh,
             terrain_triangles,
             building_triangles,
-            crate::bounded::TileSurfaces { tin, levels },
+            crate::bounded::TileSurfaces {
+                tin,
+                levels,
+                roofs: Some(roofs),
+            },
         )?;
         let chunks = crate::chunks::partition(&world.mesh, 64.)?;
         world.mesh = Mesh::default();

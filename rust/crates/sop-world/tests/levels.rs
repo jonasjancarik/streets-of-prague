@@ -195,6 +195,7 @@ fn streamed_world_keeps_water_below_deck_and_ground_below_flyover() {
         TileSurfaces {
             tin: None,
             levels: vec![l],
+            roofs: None,
         },
     )
     .unwrap();

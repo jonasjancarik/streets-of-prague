@@ -35,6 +35,7 @@ struct Query {
     z: f64,
     guess: Answer,
     below: Answer,
+    landing: Answer,
     cells: Vec<(i32, u8)>,
 }
 #[derive(Deserialize)]
@@ -72,6 +73,9 @@ impl World<'_> {
     }
 }
 impl Ground for World<'_> {
+    fn rooftop_at(&self, x: f64, y: f64) -> f64 {
+        self.level_height(x, y, support::ROOFTOP)
+    }
     fn height(&self, _x: f64, y: f64) -> f64 {
         0.01 * y
     }
@@ -200,6 +204,9 @@ fn actor_support_matches_source_transitions_and_below_queries() {
         assert_eq!(guess.0, q.guess.level);
         assert!((guess.1 - q.guess.h).abs() < 1e-10);
         let below = support::below(&world, q.x, q.y, q.z);
+        let landing = support::landing(&world, q.x, q.y, q.z);
+        assert_eq!(landing.level, q.landing.level);
+        assert!((landing.height - q.landing.h).abs() < 1e-10);
         assert_eq!(below.level, q.below.level);
         assert!((below.height - q.below.h).abs() < 1e-10);
         if let Some(roof) = q.below.roof {

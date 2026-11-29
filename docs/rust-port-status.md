@@ -417,3 +417,33 @@ progression state are not yet wired; lossless storage alone is not save parity.
 Affected core/world/render tests, app tests, Clippy and the native release build
 pass. The existing exact Canvas level-mask gate remains open. No combined native
 performance qualification or browser/device/release gate is claimed by this slice.
+
+## Roof and open-water query foundation
+
+Streamed workers now build a bounded 12 m roof lookup from the same Float32 survey
+faces that render. Upward winding, barycentric edge tests and highest-face selection
+match `roofSurface.ts`; IPR material 10/11 roof windows/chimneys are excluded from
+support. The index owns compact triangles and bins, accounts retained capacities
+plus conservative tree overhead, and rejects excessive bin growth. The native host
+checks the source 3x3 home-tile neighbourhood, including buildings crossing a seam.
+Terrain and props never enter the roof index. The historical bounded MVP baseline
+still has no roof lookup; generated facade/roof details, fallback buildings and
+landmarks must add their own support geometry before complete roof parity.
+
+Open-water lookup retains source even/odd rings, outer-ring bounds and strict 5 m
+weir clearance. Unloaded tile data returns `None`, distinct from loaded dry/closed
+water. Water-height queries explicitly sample the water terrain side. The shared
+landing selector combines roofs with the existing below-deck query using the
+source 0.6 m allowance. Queries allocate no temporary containers.
+
+`rust-reference-surfaces.mjs` executes actual source `roofLookup` and `openWater`:
+five roof cases (28,831 queries) cover raw survey faces, reversed/degenerate faces,
+overlaps, negative bins and transformed indexed input; five water cases (10,605
+queries) cover mapped outlines, nested rings and weir boundaries. All pass, along
+with synthetic IPR detail exclusion/budget rejection and 408 source support/landing
+queries. The live bridge runner additionally checks survey roof height/collision
+and open-water/water-height probes, then repeats its walking/Physical seam and
+underside route. Evidence: `docs/evidence/rust-stage4/bridges-smoke/surface-checks.json`.
+World tests, Clippy, shared Wasm and native release build pass; the pre-existing
+exact Canvas mask gate remains open. Player ledge flight and canopy integration
+are subsequent slices, not functionality established by these read-only probes.

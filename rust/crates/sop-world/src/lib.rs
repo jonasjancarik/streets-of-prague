@@ -12,6 +12,7 @@ pub mod geo;
 pub mod levels;
 pub mod models;
 pub mod roads;
+pub mod roof_surface;
 pub mod steps;
 pub mod streaming;
 pub mod terrain;
@@ -20,6 +21,7 @@ pub mod tile_job;
 pub mod tin;
 pub mod tunnel_earth;
 pub mod tunnel_interior;
+pub mod water_surface;
 
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
@@ -217,6 +219,8 @@ pub struct TileMetadata {
     pub walk: Vec<roads::Street>,
     #[serde(default)]
     pub magistrala: Vec<levels::Grade>,
+    #[serde(default)]
+    pub weirs: Vec<Vec<[f64; 2]>>,
 }
 impl TileMetadata {
     pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {

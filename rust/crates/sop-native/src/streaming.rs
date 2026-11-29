@@ -258,6 +258,24 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn rooftop_at(&self, x: f64, y: f64) -> f64 {
+        match self {
+            Self::Bounded(w) => w.rooftop_at(x, y),
+            Self::Stream(w) => w.rooftop_at(x, y),
+        }
+    }
+    fn water_at(&self, x: f64, y: f64) -> Option<bool> {
+        match self {
+            Self::Bounded(w) => w.water_at(x, y),
+            Self::Stream(w) => w.water_at(x, y),
+        }
+    }
+    fn water_height(&self, x: f64, y: f64) -> f64 {
+        match self {
+            Self::Bounded(w) => w.water_height(x, y),
+            Self::Stream(w) => w.water_height(x, y),
+        }
+    }
     fn ready(&self, x: f64, y: f64) -> bool {
         match self {
             Self::Bounded(w) => w.ready(x, y),
@@ -308,6 +326,35 @@ impl Ground for GroundView<'_> {
     }
 }
 impl Ground for Streaming {
+    fn rooftop_at(&self, x: f64, y: f64) -> f64 {
+        use sop_world::streaming::TileId;
+        let Some(home) = self
+            .coverage
+            .at([x, y])
+            .filter(|_| self.world(x, y).is_some())
+        else {
+            return f64::NEG_INFINITY;
+        };
+        let mut top = f64::NEG_INFINITY;
+        for i in home.0.saturating_sub(1)..=home.0.saturating_add(1) {
+            for j in home.1.saturating_sub(1)..=home.1.saturating_add(1) {
+                if let Some(tile) = self
+                    .cache
+                    .resident(TileId(i, j))
+                    .and_then(|r| r.payload.as_ref())
+                {
+                    top = top.max(tile.world.rooftop_owned(x, y));
+                }
+            }
+        }
+        top
+    }
+    fn water_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world(x, y).and_then(|w| w.water_at(x, y))
+    }
+    fn water_height(&self, x: f64, y: f64) -> f64 {
+        self.world(x, y).map_or(f64::NAN, |w| w.water_height(x, y))
+    }
     fn ready(&self, x: f64, y: f64) -> bool {
         self.coverage
             .at([x, y])
@@ -320,6 +367,9 @@ impl Ground for Streaming {
         self.blocked(x, y)
     }
     fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        if level == sop_core::support::ROOFTOP {
+            return self.rooftop_at(x, y);
+        }
         self.world(x, y)
             .map_or(f64::NAN, |w| w.level_height(x, y, level))
     }
@@ -342,6 +392,13 @@ impl Ground for Streaming {
             .is_none_or(|id| !self.cache.playable(id))
         {
             return 255;
+        }
+        if level == sop_core::support::ROOFTOP {
+            return if (self.rooftop_at(x, y) - z).abs() <= sop_core::support::CLIMB {
+                0
+            } else {
+                255
+            };
         }
         self.world(x, y).map_or(255, |w| w.cell_at(x, y, level, z))
     }

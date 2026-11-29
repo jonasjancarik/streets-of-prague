@@ -11,6 +11,16 @@ pub trait Ground {
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         self.height(x, y)
     }
+    /// None means absent tile data; false means loaded dry/closed water.
+    fn water_at(&self, _x: f64, _y: f64) -> Option<bool> {
+        None
+    }
+    fn water_height(&self, _x: f64, _y: f64) -> f64 {
+        f64::NAN
+    }
+    fn rooftop_at(&self, _x: f64, _y: f64) -> f64 {
+        f64::NEG_INFINITY
+    }
     fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
         if level == 0 {
             self.height(x, y)
@@ -47,6 +57,15 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         (**self).terrain_height(x, y)
+    }
+    fn water_at(&self, x: f64, y: f64) -> Option<bool> {
+        (**self).water_at(x, y)
+    }
+    fn water_height(&self, x: f64, y: f64) -> f64 {
+        (**self).water_height(x, y)
+    }
+    fn rooftop_at(&self, x: f64, y: f64) -> f64 {
+        (**self).rooftop_at(x, y)
     }
     fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
         (**self).level_height(x, y, level)

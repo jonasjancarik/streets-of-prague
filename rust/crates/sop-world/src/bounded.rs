@@ -41,6 +41,7 @@ pub struct Tile {
 pub struct TileSurfaces {
     pub tin: Option<crate::tin::Tin>,
     pub levels: Vec<crate::levels::Level>,
+    pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
     pub index: Arc<MapIndex>,
@@ -60,6 +61,8 @@ pub struct World {
     tin: Option<crate::tin::Tin>,
     levels: Vec<crate::levels::Level>,
     grades: crate::levels::Grades,
+    roofs: crate::roof_surface::RoofSurface,
+    water: Vec<crate::water_surface::WaterSurface>,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -142,6 +145,7 @@ impl World {
             TileSurfaces {
                 tin,
                 levels: Vec::new(),
+                roofs: None,
             },
         )
     }
@@ -225,6 +229,29 @@ impl World {
                 "invalid or duplicate structure level"
             );
         }
+        let roofs = if perimeter {
+            // The historical bounded baseline interleaves earth and buildings.
+            // Streamed builders supply only rendered building faces here.
+            crate::roof_surface::RoofSurface::default()
+        } else if let Some(roofs) = surfaces.roofs {
+            roofs
+        } else {
+            ensure!(
+                mesh.vertices.len() <= crate::MAX_ASSET_BYTES / 12,
+                "roof position budget exceeded"
+            );
+            let positions: Vec<_> = mesh.vertices.iter().map(|v| v.position).collect();
+            crate::roof_surface::RoofSurface::new(&positions)?
+        };
+        let water = tiles
+            .iter()
+            .map(|t| {
+                crate::water_surface::WaterSurface::new(
+                    t.metadata.areas.get("water").map_or(&[][..], Vec::as_slice),
+                    &t.metadata.weirs,
+                )
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mut world = Self {
             index,
             tiles,
@@ -243,6 +270,8 @@ impl World {
             tin: surfaces.tin,
             levels: surfaces.levels,
             grades,
+            roofs,
+            water,
         };
         let mut buildings = if perimeter {
             None
@@ -634,6 +663,17 @@ impl World {
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.ground_on(x, y, None)
     }
+    /// Roofs belonging to this world, including faces extending into a neighbour.
+    /// The streaming host combines the source 3x3 home-tile neighbourhood.
+    pub fn rooftop_owned(&self, x: f64, y: f64) -> f64 {
+        self.roofs.at(x, y)
+    }
+    pub fn water_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.tiles.iter().zip(&self.water).find_map(|(t, w)| {
+            let [a, b, c, d] = t.metadata.r#box;
+            (x >= a && y >= b && x < c && y < d).then(|| w.at(x, y))
+        })
+    }
     /// Explicit terrain-side sampling keeps opposite banks/terraces distinct at
     /// their shared outline. This precedes the road/structure height wrappers.
     pub fn ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
@@ -736,6 +776,9 @@ impl World {
         row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
     }
     pub fn level_height(&self, x: f64, y: f64, number: i32) -> f64 {
+        if number == sop_core::support::ROOFTOP {
+            return self.rooftop_owned(x, y);
+        }
         if number == 0 {
             return self.ground(x, y);
         }
@@ -968,6 +1011,13 @@ impl World {
         }
     }
     pub fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        if level == sop_core::support::ROOFTOP {
+            return if (self.rooftop_owned(x, y) - z).abs() <= sop_core::support::CLIMB {
+                0
+            } else {
+                255
+            };
+        }
         let cell = if self.blocked(x, y) { 255 } else { 0 };
         if level == 0 && cell == 0 {
             return 0;
@@ -1004,6 +1054,12 @@ impl World {
                 .sum(),
             self.levels.capacity() * std::mem::size_of::<crate::levels::Level>(),
             self.grades.retained_bytes(),
+            self.roofs.retained_bytes(),
+            self.water.capacity() * std::mem::size_of::<crate::water_surface::WaterSurface>(),
+            self.water
+                .iter()
+                .map(crate::water_surface::WaterSurface::retained_bytes)
+                .sum(),
             self.terrain_samplers
                 .iter()
                 .map(crate::terrain::Sampler::retained_bytes)
@@ -1018,6 +1074,19 @@ impl World {
     }
 }
 impl sop_core::play::Ground for World {
+    fn rooftop_at(&self, x: f64, y: f64) -> f64 {
+        self.rooftop_owned(x, y)
+    }
+    fn water_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.water_at(x, y)
+    }
+    fn water_height(&self, x: f64, y: f64) -> f64 {
+        if self.water_at(x, y) == Some(true) {
+            self.ground_on(x, y, Some(1))
+        } else {
+            f64::NAN
+        }
+    }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.ground(x, y)
     }

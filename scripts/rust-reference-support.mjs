@@ -5,7 +5,7 @@ import ts from 'typescript';
 import {createHash} from 'node:crypto';
 const root=new URL('../',import.meta.url),source=readFileSync(new URL('src/tiles.ts',root),'utf8');
 const ast=ts.createSourceFile('tiles.ts',source,ts.ScriptTarget.Latest,true),klass=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='TileWorld');
-const names=['levelAt','lowestBridge','surfaceAt','guess','below','track','cellAt'];
+const names=['levelAt','lowestBridge','surfaceAt','guess','below','landingAt','track','cellAt'];
 function constant(file,name){const text=readFileSync(new URL(file,root),'utf8'),node=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true);for(const s of node.statements)if(ts.isVariableStatement(s))for(const d of s.declarationList.declarations)if(d.name.getText(node)===name)return d.initializer.getText(node);throw Error(`missing reference constant ${name}`);}
 const constants=[['src/tiles.ts','CLIMB'],['src/ground.ts','FASCIA'],['src/roofSurface.ts','ROOFTOP']].map(([f,n])=>`const ${n}=${constant(f,n)};`).join('\n');
 const printed=names.map(name=>{const m=klass.members.find(n=>n.name?.getText(ast)===name);if(!m)throw Error(`missing reference method ${name}`);return m.getText(ast);});
@@ -39,7 +39,7 @@ add('overboard-falling-below-deck',{level:2,overboard:{level:2,z:9,down:true}},r
 add('overboard-not-yet-below',{level:2,overboard:{level:2,z:9}},route([10,11,12]));
 add('rooftop-stays-then-leaves',{level:ROOFTOP},route([31,32,33,39,40,41]));
 const queries=[];for(const x of [-21,-19,-10,-1,0,1,4,6,7,8,10,14,18,19,20,23,31])for(const y of [0,2,4]){
-  const guess=world.guess(x,y);for(const z of [-5,0,3,6,9,12])queries.push({x,y,z,guess,below:world.below(x,y,z),cells:[0,1,2,-1,3].map(l=>[l,world.cellAt(x,y,l,z)])});
+  const guess=world.guess(x,y);for(const z of [-5,0,3,6,9,11.399999999,11.4,12])queries.push({x,y,z,guess,below:world.below(x,y,z),landing:world.landingAt(x,y,z),cells:[0,1,2,-1,3].map(l=>[l,world.cellAt(x,y,l,z)])});
 }
 const hashes=Object.fromEntries(['tiles.ts','ground.ts','roofSurface.ts'].map(file=>[file,createHash('sha256').update(readFileSync(new URL('src/'+file,root))).digest('hex')]));
 writeFileSync(new URL('rust/tests/fixtures/support.json',root),JSON.stringify({source:'actual TileWorld methods extracted with TypeScript AST',hashes,levels,water,roof,traces,queries})+'\n');

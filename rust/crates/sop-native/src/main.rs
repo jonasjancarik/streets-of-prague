@@ -557,7 +557,7 @@ impl App {
                     .streaming
                     .as_ref()
                     .is_none_or(|s| s.coverage.at([x, y]).is_some_and(|id| s.cache.playable(id)));
-                return serde_json::json!({"ready":ready,"terrain":world.ground(x,y),"level":number,"height":h,"level_height":world.level_height(x,y,number),"cell":world.cell_at(x,y,number,h),"base_cell":world.base_cell(x,y),"layers":layers});
+                return serde_json::json!({"ready":ready,"terrain":world.ground(x,y),"water":world.water_at(x,y),"water_height":world.water_height(x,y),"rooftop":world.rooftop_at(x,y),"level":number,"height":h,"level_height":world.level_height(x,y,number),"cell":world.cell_at(x,y,number,h),"base_cell":world.base_cell(x,y),"layers":layers});
             }
             Command::Input { input } => {
                 if valid_controls(&input) {

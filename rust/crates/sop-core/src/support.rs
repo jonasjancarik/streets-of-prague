@@ -75,6 +75,15 @@ pub fn below(world: &impl Ground, x: f64, y: f64, z: f64) -> Below {
     });
     b
 }
+pub fn landing(world: &impl Ground, x: f64, y: f64, z: f64) -> Below {
+    let mut b = below(world, x, y, z);
+    let top = world.rooftop_at(x, y);
+    if top > b.height && top <= z + 0.6 {
+        b.height = top;
+        b.level = ROOFTOP;
+    }
+    b
+}
 pub fn lowest_bridge(world: &impl Ground, x: f64, y: f64) -> Option<(i32, f64)> {
     let mut best = None;
     world.each_level(x, y, &mut |level, h| {
