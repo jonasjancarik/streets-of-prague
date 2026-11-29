@@ -193,6 +193,7 @@ impl App {
         let profiling = self.profiler.trace.enabled && self.options.diagnostics != "basic";
         let immediate = self.options.present == "immediate";
         let repeat = self.options.diagnostic_repeat;
+        let streamed = self.streaming.is_some();
         let profile = if self.options.profile == "native" {
             if self.profiler.trace.enabled && self.options.diagnostics == "gpu" {
                 Profile::NativeTimed
@@ -226,6 +227,9 @@ impl App {
                     &scene.as_ref().context("no scene")?.mesh
                 };
                 let mut renderer = Renderer::new(&instance, Some(&surface), mesh, profile).await?;
+                if streamed {
+                    renderer.prepare_streaming().await?;
+                }
                 if let Some(mvp) = &mvp {
                     renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
                 }

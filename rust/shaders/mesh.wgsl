@@ -17,3 +17,9 @@ struct Output {
     let light = 0.48 + 0.52 * max(dot(normalize(in.normal), sun), 0.0);
     return vec4(in.color * light, 1.0);
 }
+@fragment fn fs_double_sided(in: Output, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let sun = normalize(vec3(-0.4, 0.8, 0.3));
+    let normal = select(-in.normal, in.normal, front);
+    let light = 0.48 + 0.52 * max(dot(normalize(normal), sun), 0.0);
+    return vec4(in.color * light, 1.0);
+}

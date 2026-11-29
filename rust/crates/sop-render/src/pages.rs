@@ -10,6 +10,7 @@ pub(super) struct GpuChunk {
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub count: u32,
+    pub double_sided: bool,
     bounds: [[f32; 3]; 2],
 }
 impl GpuChunk {
@@ -18,6 +19,7 @@ impl GpuChunk {
             vertices: Vec::new(),
             indices: Vec::new(),
             bounds: self.bounds,
+            double_sided: self.double_sided,
         }
         .visible(matrix)
     }
@@ -42,6 +44,10 @@ impl Renderer {
                 .sum::<u64>()
     }
     pub fn begin_streaming(&mut self) {
+        assert!(
+            self.double_sided_pipeline.is_some(),
+            "prepare streamed pipelines before readiness"
+        );
         self.vertices.clear();
         self.vertex_count = 0;
         self.pages.clear();
@@ -75,6 +81,7 @@ impl Renderer {
             indices,
             count: chunk.indices.len() as u32,
             bounds: chunk.bounds,
+            double_sided: chunk.double_sided,
         });
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();

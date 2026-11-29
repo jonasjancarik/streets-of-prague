@@ -84,10 +84,9 @@ impl TileBytes {
             .as_ref()
             .map(|bytes| crate::tin::File::decode(&unpack(bytes)?, tile.r#box)?.build())
             .transpose()?;
-        let mut mesh = tin.as_ref().map_or_else(
-            || Mesh::terrain_clipped(&grid, tile.r#box),
-            |tin| tin.mesh(index.reference()),
-        );
+        let mut mesh = tin
+            .as_ref()
+            .map_or_else(Mesh::default, |tin| tin.mesh(index.reference()));
         let terrain_triangles = mesh.vertices.len() / 3;
         let mut building_triangles = 0;
         if let Some(counts) = &tile.ipr {

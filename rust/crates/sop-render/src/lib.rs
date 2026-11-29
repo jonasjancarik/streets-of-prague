@@ -20,6 +20,7 @@ pub struct Renderer {
     pub adapter: wgpu::Adapter,
     pub capabilities: Capabilities,
     pipeline: wgpu::RenderPipeline,
+    double_sided_pipeline: Option<wgpu::RenderPipeline>,
     camera: wgpu::Buffer,
     bind: wgpu::BindGroup,
     vertices: Vec<(wgpu::Buffer, u32)>,
@@ -43,6 +44,33 @@ struct Hud {
     count: u32,
     cache: (Vec<String>, u32, u32),
 }
+fn world_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+    double_sided: bool,
+) -> wgpu::RenderPipeline {
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("mesh"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("mesh.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/mesh.wgsl").into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(if double_sided { "double-sided coloured mesh" } else { "coloured mesh" }), layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+        })] },
+        fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(if double_sided { "fs_double_sided" } else { "fs_main" }), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
+        primitive: wgpu::PrimitiveState { cull_mode: if double_sided { None } else { Some(wgpu::Face::Back) }, ..Default::default() },
+        depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+        multisample: Default::default(), multiview_mask: None, cache: None,
+    })
+}
 impl Renderer {
     pub async fn new(
         instance: &wgpu::Instance,
@@ -50,6 +78,10 @@ impl Renderer {
         mesh: &Mesh,
         profile: Profile,
     ) -> Result<Self> {
+        anyhow::ensure!(
+            mesh.double_sided.is_empty(),
+            "resident mesh has streamed material ranges; install it through prepared spatial pages"
+        );
         let started = Instant::now();
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -112,26 +144,7 @@ impl Renderer {
                 resource: camera.as_entire_binding(),
             }],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mesh"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("mesh.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/mesh.wgsl").into()),
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("coloured mesh"), layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
-            })] },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
-            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(), multiview_mask: None, cache: None,
-        });
+        let pipeline = world_pipeline(&device, &layout, format, false);
         if let Some(error) = scope.pop().await {
             anyhow::bail!("mesh pipeline validation: {error}");
         }
@@ -166,6 +179,7 @@ impl Renderer {
             adapter,
             capabilities,
             pipeline,
+            double_sided_pipeline: None,
             camera,
             bind,
             vertices,
@@ -197,6 +211,26 @@ impl Renderer {
                 ),
             ],
         })
+    }
+    /// Prepare every streamed world material variant before the host signals
+    /// readiness. No tile upload or draw creates pipelines.
+    pub async fn prepare_streaming(&mut self) -> Result<()> {
+        let started = Instant::now();
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.double_sided_pipeline = Some(world_pipeline(
+            &self.device,
+            &self.camera_layout,
+            self.format,
+            true,
+        ));
+        if let Some(error) = scope.pop().await {
+            anyhow::bail!("streamed world pipeline validation: {error}");
+        }
+        self.preparation_ms.push((
+            "streamed_world_pipeline_cpu",
+            started.elapsed().as_secs_f64() * 1000.,
+        ));
+        Ok(())
     }
     pub async fn prepare_foreground(
         &mut self,
@@ -479,6 +513,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind, &[]);
             let world_start = profile.then(Instant::now);
             for _ in 0..self.diagnostic_repeat {
+                pass.set_pipeline(&self.pipeline);
                 for (vertices, count) in &self.vertices {
                     pass.set_vertex_buffer(0, vertices.slice(..));
                     pass.draw(0..*count, 0..1);
@@ -486,12 +521,24 @@ impl Renderer {
                     stats.world_chunks += 1;
                     stats.triangles += *count as u64 / 3;
                 }
+                let mut sided = false;
                 for page in self.pages.values().filter(|p| p.ready) {
                     for chunk in &page.chunks {
                         stats.world_chunks += 1;
                         if !chunk.visible(camera_matrix) {
                             stats.world_culled += 1;
                             continue;
+                        }
+                        if chunk.double_sided != sided {
+                            let pipeline = if chunk.double_sided {
+                                self.double_sided_pipeline
+                                    .as_ref()
+                                    .expect("streamed pipelines prepared before readiness")
+                            } else {
+                                &self.pipeline
+                            };
+                            pass.set_pipeline(pipeline);
+                            sided = chunk.double_sided;
                         }
                         pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);

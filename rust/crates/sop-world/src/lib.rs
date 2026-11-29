@@ -7,8 +7,11 @@ pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
 pub mod models;
+pub mod roads;
+pub mod steps;
 pub mod streaming;
 pub mod terrain;
+pub mod terrain_cut;
 pub mod tile_job;
 pub mod tin;
 
@@ -176,9 +179,13 @@ pub struct TileMetadata {
     #[serde(default)]
     pub fences: Vec<bounded::Barrier>,
     #[serde(default)]
-    pub terraces: Vec<terrain::Terrace>,
+    pub terraces: Option<Vec<terrain::Terrace>>,
     #[serde(default, rename = "stepLines")]
     pub step_lines: Vec<terrain::StepLine>,
+    #[serde(default)]
+    pub drive: Vec<roads::Street>,
+    #[serde(default)]
+    pub walk: Vec<roads::Street>,
 }
 impl TileMetadata {
     pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {
@@ -263,6 +270,9 @@ pub struct Vertex {
 #[derive(Default, Debug)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
+    /// Sorted, non-overlapping triangle-aligned vertex ranges. All other faces
+    /// use ordinary back-face culling. Spatial partitioning retains this state.
+    pub double_sided: Vec<std::ops::Range<usize>>,
 }
 fn linear(c: u8) -> f32 {
     let s = c as f32 / 255.0;
@@ -273,6 +283,16 @@ fn linear(c: u8) -> f32 {
     }
 }
 impl Mesh {
+    pub fn append(&mut self, other: Self) {
+        let offset = self.vertices.len();
+        self.double_sided.extend(
+            other
+                .double_sided
+                .into_iter()
+                .map(|r| r.start + offset..r.end + offset),
+        );
+        self.vertices.extend(other.vertices);
+    }
     pub fn terrain_clipped(grid: &HeightGrid, b: [f64; 4]) -> Self {
         let mut mesh = Self::default();
         let color = [linear(145), linear(158), linear(122)];
@@ -349,6 +369,7 @@ impl Mesh {
         }
         let mut mesh = Self {
             vertices: Vec::with_capacity(triangles * 3),
+            ..Default::default()
         };
         for t in 0..triangles {
             let mut points = [[0.0; 3]; 3];

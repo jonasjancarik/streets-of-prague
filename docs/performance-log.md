@@ -2645,3 +2645,26 @@ TPV, overhead and eye views were inspected. It is a short integration check with
 incomplete world content and explicit PNG readback, not a performance comparison.
 Layered roads/structures, remaining surfaces/details and long fresh-district tests
 stay open. Local records: `docs/evidence/rust-stage4/tin-smoke/`.
+
+Streamed lattice ground and road/pavement geometry now cut at surveyed step
+outlines, including enclosed terraces and holes. Source fixtures check 4,632
+triangle cuts, 2,460 guard-edge pieces, collision stamps, retaining faces and garden
+wall strips. The older Rust Earcut's different hole diagonal was rejected for
+these cuts; the bounded reference-version port preserves the oriented faces and
+alpha interpolation. Spatial indexing is built once per tile and reused by ground
+and surface layers on the preparation worker. Adaptive mesh density is still pending.
+
+Double-sided wall/parapet chunks retain that material state without doubled
+triangles. Their pipeline is created during streamed renderer preparation, before
+readiness; tile installation and drawing do not compile pipelines. The default
+preloaded comparison keeps its existing one-sided geometry path. A native dry-step
+check observed 9.90 m relief, verified a high-side collision guard and captured six
+views; visual inspection prompted replacement of coplanar centre-line wall panels
+with the source's offset strips. Full workspace/reference tests, Clippy, Wasm
+compilation and native foundation/lifecycle checks passed. Working records:
+`docs/evidence/rust-stage4/steps-smoke/` (ignored).
+
+These are correctness/integration checks, not timing controls: screenshot readback,
+scripted placement and incomplete world content prevent performance conclusions.
+Layered roads/structures, complete ground layers/builders, source collision parity
+and the long fresh/warm streaming measurements remain required.

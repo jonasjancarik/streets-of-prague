@@ -17,7 +17,7 @@ The final cutover must repeat that source-delta audit and reconcile every new ch
 | 1 | Complete for initial Windows target | [Foundation evidence](rust-stage1.md); other device evidence remains a later release gate |
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
-| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling and declared TIN terrain | Full layered road/structure geometry, remaining world builders, countryside/PMTiles and long fresh-district/reuse tests remain |
+| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut lattice surfaces, retaining faces, guarded parapets and garden wall strips | Adaptive ground, full layered road/structure geometry, remaining world builders, countryside/PMTiles and long fresh-district/reuse tests remain |
 | 5 | Pending beyond MVP | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
@@ -37,13 +37,15 @@ Use the existing release build and data folders:
 ./scripts/rust.ps1 run -p sop-native --release '--' --stream --data ../public/data/praha_now --at=2.7,-184
 node scripts/rust-stream-smoke.mjs
 node scripts/rust-tin-smoke.mjs
+node scripts/rust-steps-smoke.mjs
 ```
 
 `--stream` opts into the in-progress world path; ordinary launch preserves the
 Stage 3 preloaded comparison. Any format-2 index can be addressed, but this is **not
-yet a correct whole-city world**: it currently builds the MVP terrain lattice,
-road/pavement polygons, IPR buildings and barrier panels. It does not yet implement
-lattice-only step mesh clipping, retaining-wall faces, layered road/bridge/tunnel sampling, all fallback buildings,
+yet a correct whole-city world**: it currently builds step-cut lattice/TIN terrain,
+road/pavement polygons, IPR buildings, retaining faces, parapets, garden wall strips
+and simplified fence panels. It does not yet implement adaptive ground density,
+layered road/bridge/tunnel sampling, all fallback buildings,
 landmarks, vegetation/furniture, parked vehicles, signs or countryside. Avoid treating
 a successfully loaded district as proof of those missing semantics.
 
@@ -94,8 +96,8 @@ Shared tests cover priority/duplicate demands, partial map edges, collision/rend
 readiness, pending-upload reservation, reset/reinstallation, cancellation generations,
 failure/retry, real tile decoding, seam-safe collision, chunk bounds/index conservation,
 bounded chunks and conservative frustum cases. Keep the existing Physical and ground
-reference tests alongside these. The next required work is exact terrain/structure
-sampling and builders, followed by fresh-district and warm-return residency captures.
+reference tests alongside these. The next required work is road/structure height
+wrappers and builders, followed by fresh-district and warm-return residency captures.
 
 The streamed collision sampler now ports the default `src/terrain.ts` behavior:
 Float32 lattice decode semantics and edge clamp, labelled-side corner weights,
@@ -103,8 +105,8 @@ cornerless-sliver fallback, flat terrace priority and surveyed step-line blendin
 including end facing and disagreement checks. The experimental side-plane option
 remains disabled as in the reference. A committed fixture exported by
 `node scripts/rust-reference-terrain.mjs` compares 4,726 samples across ten synthetic
-and real-tile cases, at 1e-8 m tolerance. These are sampler checks; corresponding
-lattice-only step-cut render geometry and higher-level road/structure wrappers remain pending.
+and real-tile cases, at 1e-8 m tolerance. Higher-level road/structure wrappers and
+adaptive ground still need their own checks.
 
 Declared TIN1 tiles now load their required `.tin.bin.gz` payloads and build the
 reference constrained triangulation on workers. Collision sampling, bare ground
@@ -127,3 +129,43 @@ driving on the road, moved safely and captured TPV/normal-overhead/eye views. Th
 views were inspected. Logs and state are in `docs/evidence/rust-stage4/tin-smoke/`.
 This is a terrain/lifecycle integration check; bare colours, simplified barriers,
 missing details, layered structures and full-world readiness remain open gates.
+
+Surveyed step outlines now cut the streamed lattice ground and road/pavement
+surfaces before explicit-side height sampling. The cutter handles enclosed islands,
+holes, multiple meeting sides and finite outlines; joining cells removes artificial
+line extensions before triangulation. Shared tile edges use the reference's
+Float32, world-aligned 2 m height stations. This preserves the source cutting
+algorithm, but does **not** yet reproduce adaptive ground density or all ground layers.
+
+Retaining faces use source ownership, lower-facing normals and water-bank rules.
+Step guards/parapets preserve crossing gaps, shared-terrace deduplication, the
+0.8 m guard threshold and 2.5 m wet-parapet threshold. Missing terrace metadata
+remains distinct from a present empty list. Garden walls use the source strips and
+per-face Float32 terrain samples rather than MVP centre-line panels. Retaining
+faces and garden walls/parapets keep their distinct source colours and sidedness;
+the latter use a retained double-sided pipeline prepared before native readiness.
+Chunking preserves those material boundaries without duplicating triangles.
+
+`node scripts/rust-reference-steps.mjs` exports 13 synthetic/real-outline cases:
+2,460 collision edge pieces and 4,632 triangle cuts, plus wall strips, shared edge
+profiles, road-level spans, clipped approaches and portal-lintel geometry. Rust
+matches edge order/flags, stamped cells and wall vertices/normals; oriented cut
+faces (including diagonal choices and interpolated alpha) match within 1e-7 m.
+The terrain arrangement uses a bounded port of the reference Earcut 3.0.2 behavior:
+the existing older Rust Earcut chose a different hole diagonal and was not used
+for these cuts. Adapted code carries its ISC notice. Real-outline fixtures use
+analytic side heights; actual map heights have the independent sampler fixtures.
+
+A native check found an accessible 9.90 m dry step near (-246.15, -16.81), verified
+the high-side guard rejects placement, and captured TPV/overhead/eye views from
+both sides. Those views were inspected; replacing the old wall panels removed a
+broad coplanar overlap found during inspection. Local records are under
+`docs/evidence/rust-stage4/steps-smoke/`. HTTP retry/cancellation, Praha TIN/Physical
+driving and the original foundation/lifecycle checks also passed. No performance
+gain or complete visual parity is claimed by these short screenshot checks.
+
+Tunnel opening/lintel generation is reference-tested as a geometry helper only;
+streamed walls cannot use it until layered tunnel floors and portal selection are
+ported. Layer-aware collision, ramps/grades/kerbs, complete ground materials and
+adaptive meshes remain required Stage 4 work. The current column collision raster
+also remains an MVP approximation outside the checked step stamping behavior.

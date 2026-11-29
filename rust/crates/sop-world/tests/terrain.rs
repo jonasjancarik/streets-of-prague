@@ -70,6 +70,20 @@ fn streamed_world_uses_flat_pad_and_rejects_unbounded_line_index() {
     let w = World::streamed_tile(index, Tile { metadata, grid }, Mesh::default(), 0, 0).unwrap();
     assert_eq!(w.ground(10., 10.), 15.);
     assert_eq!(w.ground(3., 3.), 0.);
+    // The streamed mesh cuts the enclosed pad even where all original lattice
+    // corners lie outside it. No terrain triangle ramps between the two sides.
+    let ground = &w.mesh.vertices[..w.terrain_triangles * 3];
+    assert!(ground.iter().any(|v| v.position[1] == 15.));
+    assert!(
+        ground
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|t| t.iter().all(|v| v.position[1] == t[0].position[1]))
+    );
+    assert!(w.step_triangles > 0 && !w.mesh.double_sided.is_empty());
+    assert!(w.blocked(5.25, 10.));
+    assert!(!w.blocked(10., 10.));
     let grid = HeightGrid {
         n: 2,
         step: 4.,

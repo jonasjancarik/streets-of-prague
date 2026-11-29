@@ -23,6 +23,8 @@ pub struct Structure {
 pub struct Barrier {
     pub pts: Vec<[f64; 2]>,
     #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
     pub h: Option<f64>,
 }
 pub struct Tile {
@@ -36,6 +38,7 @@ pub struct World {
     pub terrain_triangles: usize,
     pub building_triangles: usize,
     pub surface_triangles: usize,
+    pub step_triangles: usize,
     pub bounds: [f64; 4],
     cells: Vec<u8>,
     width: usize,
@@ -155,7 +158,7 @@ impl World {
                 .map(|t| {
                     crate::terrain::Sampler::new(
                         &t.grid,
-                        &t.metadata.terraces,
+                        t.metadata.terraces.as_deref().unwrap_or_default(),
                         &t.metadata.step_lines,
                         index.reference(),
                         index.terrain.unit,
@@ -170,6 +173,7 @@ impl World {
             terrain_triangles: counts.0,
             building_triangles: counts.1,
             surface_triangles: 0,
+            step_triangles: 0,
             bounds,
             cells: vec![0; width * height],
             width,
@@ -178,6 +182,22 @@ impl World {
             terrain_samplers,
             tin,
         };
+        let mut cut_index = if !perimeter && world.tin.is_none() {
+            let t = &world.tiles[0].metadata;
+            crate::steps::Sides::new(
+                t.terraces.as_deref(),
+                t.areas.get("water").map_or(&[][..], Vec::as_slice),
+            )
+            .map(|sides| crate::terrain_cut::Index::new(sides.outlines().map(|(_, p)| p)))
+            .transpose()?
+        } else {
+            None
+        };
+        if !perimeter && world.tin.is_none() {
+            let terrain = world.lattice_mesh(&mut cut_index)?;
+            world.terrain_triangles = terrain.vertices.len() / 3;
+            world.mesh.append(terrain);
+        }
         let mut polys = Vec::new();
         for tile in &world.tiles {
             let m = &tile.metadata;
@@ -241,7 +261,13 @@ impl World {
         // share source segments; breakable fence state belongs to the later city port.
         let mut barriers = Mesh::default();
         for tile in &world.tiles {
-            for barrier in tile.metadata.walls.iter().chain(&tile.metadata.fences) {
+            for (i, barrier) in tile
+                .metadata
+                .walls
+                .iter()
+                .chain(&tile.metadata.fences)
+                .enumerate()
+            {
                 let h = barrier.h.unwrap_or(1.5).clamp(0.3, 5.);
                 for pair in barrier.pts.windows(2) {
                     let a = pair[0];
@@ -258,6 +284,9 @@ impl World {
                             world.cells[row as usize * width + col as usize] = 1;
                         }
                     }
+                    if !perimeter && i < tile.metadata.walls.len() {
+                        continue;
+                    }
                     let z = world.ground(a[0], a[1]);
                     let k = world.ground(b[0], b[1]);
                     let ps = [point(a, z), point(b, k), point(b, k + h), point(a, z + h)];
@@ -269,6 +298,13 @@ impl World {
             }
         }
         world.mesh.vertices.extend(barriers.vertices);
+        if !perimeter {
+            for tile in &world.tiles {
+                let walls =
+                    crate::steps::garden_walls(&tile.metadata.walls, |x, y| world.ground(x, y))?;
+                world.mesh.append(walls);
+            }
+        }
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
         let mut surfaces = Vec::new();
         for tile in &world.tiles {
@@ -310,12 +346,15 @@ impl World {
                 if let Some(tin) = &world.tin {
                     tin.surface_triangle(&mut mesh, points, color, lift, world.index.reference())?;
                 } else {
-                    world.surface_triangle(&mut mesh, points, color, lift, 0);
+                    world.surface_triangle(&mut mesh, points, color, lift, &mut cut_index)?;
                 }
             }
         }
         world.surface_triangles = mesh.vertices.len() / 3;
         world.mesh.vertices.extend(mesh.vertices);
+        if !perimeter {
+            world.add_steps()?;
+        }
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
         for (a, b) in if perimeter {
             vec![
@@ -361,8 +400,8 @@ impl World {
         mut p: [[f64; 2]; 3],
         color: [f32; 3],
         lift: f64,
-        _depth: u32,
-    ) {
+        cut_index: &mut Option<crate::terrain_cut::Index>,
+    ) -> Result<()> {
         if cross(p[0], p[1], p[2]) < 0. {
             p.swap(1, 2);
         }
@@ -420,17 +459,104 @@ impl World {
                         };
                         for n in 1..poly.len() - 1 {
                             if cross(poly[0], poly[n], poly[n + 1]) > 1e-9 {
-                                mesh.triangle([at(poly[0]), at(poly[n]), at(poly[n + 1])], color);
+                                if self.perimeter {
+                                    mesh.triangle(
+                                        [at(poly[0]), at(poly[n]), at(poly[n + 1])],
+                                        color,
+                                    );
+                                } else {
+                                    self.drape(
+                                        mesh,
+                                        [poly[0], poly[n], poly[n + 1]],
+                                        color,
+                                        lift,
+                                        cut_index,
+                                    )?;
+                                }
                             }
                         }
                     }
                 }
             }
         }
+        Ok(())
+    }
+    fn lattice_mesh(&self, cut_index: &mut Option<crate::terrain_cut::Index>) -> Result<Mesh> {
+        let mut mesh = Mesh::default();
+        let color = [crate::linear(145), crate::linear(158), crate::linear(122)];
+        for tile in &self.tiles {
+            let b = tile.metadata.r#box;
+            let g = &tile.grid;
+            for j in 0..g.n - 1 {
+                for i in 0..g.n - 1 {
+                    let x = b[0] + i as f64 * g.step;
+                    let y = b[1] + j as f64 * g.step;
+                    if x >= b[2] || y >= b[3] {
+                        continue;
+                    }
+                    let u = (x + g.step).min(b[2]);
+                    let v = (y + g.step).min(b[3]);
+                    self.drape(&mut mesh, [[x, y], [u, y], [x, v]], color, 0., cut_index)?;
+                    self.drape(&mut mesh, [[u, y], [u, v], [x, v]], color, 0., cut_index)?;
+                }
+            }
+        }
+        Ok(mesh)
+    }
+    fn drape(
+        &self,
+        mesh: &mut Mesh,
+        triangle: [[f64; 2]; 3],
+        color: [f32; 3],
+        lift: f64,
+        cut_index: &mut Option<crate::terrain_cut::Index>,
+    ) -> Result<()> {
+        let t = &self.tiles[0].metadata;
+        let sides = crate::steps::Sides::new(
+            t.terraces.as_deref(),
+            t.areas.get("water").map_or(&[][..], Vec::as_slice),
+        );
+        let pieces = if let (Some(index), Some(sides)) = (cut_index, &sides) {
+            index
+                .cut(
+                    triangle.map(|p| crate::terrain_cut::Vertex { p, alpha: 0. }),
+                    |x, y| sides.at(x, y),
+                )?
+                .into_iter()
+                .map(|(side, tri)| (Some(side), tri.map(|v| v.p)))
+                .collect::<Vec<_>>()
+        } else {
+            vec![(None, triangle)]
+        };
+        ensure!(
+            mesh.vertices.len().saturating_add(pieces.len() * 3)
+                <= crate::MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
+            "terrain mesh exceeds byte budget"
+        );
+        for (side, tri) in pieces {
+            let positions = tri.map(|p| {
+                let h = crate::steps::edge_height(
+                    |x, y, s| self.ground_on(x, y, s),
+                    t.r#box,
+                    2.,
+                    p[0],
+                    p[1],
+                    side,
+                );
+                point(p, h + lift)
+            });
+            mesh.triangle(positions, color);
+        }
+        Ok(())
     }
     pub fn ground(&self, x: f64, y: f64) -> f64 {
+        self.ground_on(x, y, None)
+    }
+    /// Explicit terrain-side sampling keeps opposite banks/terraces distinct at
+    /// their shared outline. This precedes the road/structure height wrappers.
+    pub fn ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         if let Some(tin) = &self.tin
-            && let Some(h) = tin.sample(x, y, None, self.index.reference())
+            && let Some(h) = tin.sample(x, y, side, self.index.reference())
         {
             return h;
         }
@@ -442,11 +568,51 @@ impl World {
                 (x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3]).then(|| {
                     self.terrain_samplers.get(i).map_or_else(
                         || t.grid.sample(x - b[0], y - b[1]),
-                        |s| s.sample(&t.grid, &t.metadata.terraces, [b[0], b[1]], x, y, None),
+                        |s| {
+                            s.sample(
+                                &t.grid,
+                                t.metadata.terraces.as_deref().unwrap_or_default(),
+                                [b[0], b[1]],
+                                x,
+                                y,
+                                side,
+                            )
+                        },
                     )
                 })
             })
             .unwrap_or(0.)
+    }
+    fn add_steps(&mut self) -> Result<()> {
+        for tile in &self.tiles {
+            let metadata = &tile.metadata;
+            let water = metadata.areas.get("water").map_or(&[][..], Vec::as_slice);
+            let Some(sides) = crate::steps::Sides::new(metadata.terraces.as_deref(), water) else {
+                continue;
+            };
+            let bounds = metadata.r#box;
+            let raw = |x, y, side| self.ground_on(x, y, side);
+            let edges = crate::steps::edges(
+                &sides,
+                |x, y, s| raw(x, y, Some(s)),
+                bounds,
+                &crate::roads::crossers(tile),
+            )?;
+            let walls = crate::steps::walls(
+                &sides,
+                |x, y, s| crate::steps::edge_height(raw, bounds, 2., x, y, Some(s)),
+                bounds,
+                |_, _, _, _| f64::NAN,
+            )?;
+            let parapets = crate::steps::parapets(&edges)?;
+            self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
+            crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
+                [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.]
+            })?;
+            self.mesh.append(walls.faces);
+            self.mesh.append(parapets);
+        }
+        Ok(())
     }
     pub fn blocked(&self, x: f64, y: f64) -> bool {
         let margin = if self.perimeter { 0.5 } else { 0. };
@@ -468,6 +634,7 @@ impl World {
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
+            self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),
             self.cells.capacity(),
             self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),
             self.terrain_samplers

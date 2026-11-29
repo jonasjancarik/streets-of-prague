@@ -57,6 +57,28 @@ fn dense_cells_split_with_bounded_upload_size() {
     assert!(partition(&mesh, f32::NAN).is_err());
 }
 #[test]
+fn spatial_indexing_preserves_material_sidedness_without_duplicating_triangles() {
+    let mut mesh = triangle(0.);
+    let mut parapet = triangle(0.);
+    parapet.double_sided.push(0..3);
+    mesh.append(parapet);
+    mesh.append(triangle(0.));
+    assert_eq!(mesh.double_sided, vec![3..6]);
+    let chunks = partition(&mesh, 64.).unwrap();
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(
+        chunks
+            .iter()
+            .filter(|c| c.double_sided)
+            .map(|c| c.indices.len())
+            .sum::<usize>(),
+        3
+    );
+    assert_eq!(chunks.iter().map(|c| c.indices.len()).sum::<usize>(), 9);
+    mesh.double_sided.push(4..7);
+    assert!(partition(&mesh, 64.).is_err());
+}
+#[test]
 fn frustum_is_conservative_for_near_crossings_and_camera_inside_bounds() {
     let camera = sop_core::Camera {
         eye: [0., 2., 0.],
@@ -69,6 +91,7 @@ fn frustum_is_conservative_for_near_crossings_and_camera_inside_bounds() {
         vertices: vec![],
         indices: vec![],
         bounds,
+        double_sided: false,
     };
     assert!(c([[-1., 1., -20.], [1., 3., -10.]]).visible(m));
     assert!(c([[-1., 1., -1.], [1., 3., 1.]]).visible(m));

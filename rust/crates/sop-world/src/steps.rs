@@ -1,0 +1,560 @@
+//! Terrain step ownership, vehicle/foot guards, parapets and retaining-wall faces.
+//! Geometry and collision follow the same source outlines and crossing rules.
+use crate::{
+    Mesh, Vertex,
+    bounded::{Polygon, in_polygon},
+    roads::Crosser,
+    terrain::Terrace,
+};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub struct Sides<'a> {
+    terraces: &'a [Terrace],
+    water: &'a [Polygon],
+}
+impl<'a> Sides<'a> {
+    pub fn new(terraces: Option<&'a [Terrace]>, map_water: &'a [Polygon]) -> Option<Self> {
+        let terraces = terraces?;
+        let water = terraces
+            .iter()
+            .find(|t| t.label == 1)
+            .map_or(map_water, |t| t.polys.as_slice());
+        if water.is_empty() && !terraces.iter().any(|t| t.label != 1) {
+            return None;
+        }
+        Some(Self { terraces, water })
+    }
+    pub fn at(&self, x: f64, y: f64) -> u8 {
+        for t in self.terraces {
+            if t.label != 1 && t.h.is_some() && t.polys.iter().any(|p| in_polygon(p, x, y)) {
+                return t.label;
+            }
+        }
+        if self.water.iter().any(|p| in_polygon(p, x, y)) {
+            return 1;
+        }
+        for t in self.terraces {
+            if t.label != 1 && t.h.is_none() && t.polys.iter().any(|p| in_polygon(p, x, y)) {
+                return t.label;
+            }
+        }
+        0
+    }
+    pub fn outlines(&self) -> impl Iterator<Item = (u8, &'a Polygon)> + '_ {
+        self.water.iter().map(|p| (1, p)).chain(
+            self.terraces
+                .iter()
+                .filter(|t| t.label != 1)
+                .flat_map(|t| t.polys.iter().map(move |p| (t.label, p))),
+        )
+    }
+}
+pub fn shared(own: u8, left: u8, right: u8) -> bool {
+    (left == own || right == own) && left.max(right) != own
+}
+fn border(a: [f64; 2], b: [f64; 2], bounds: [f64; 4]) -> bool {
+    [
+        (0, bounds[0]),
+        (0, bounds[2]),
+        (1, bounds[1]),
+        (1, bounds[3]),
+    ]
+    .into_iter()
+    .any(|(axis, v)| (a[axis] - v).abs() < 0.05 && (b[axis] - v).abs() < 0.05)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Edge {
+    pub a: [f64; 2],
+    pub b: [f64; 2],
+    pub nx: f64,
+    pub ny: f64,
+    pub ha: f64,
+    pub hb: f64,
+    pub drop: f64,
+    pub wet: bool,
+    pub parapet: bool,
+    pub first: bool,
+    pub last: bool,
+}
+pub fn edges(
+    sides: &Sides<'_>,
+    height: impl Fn(f64, f64, u8) -> f64,
+    bounds: [f64; 4],
+    ways: &[Crosser],
+) -> Result<Vec<Edge>> {
+    let mut found = Vec::new();
+    for (owner, rings) in sides.outlines() {
+        for ring in rings {
+            for i in 0..ring.len() {
+                let a = ring[i];
+                let b = ring[(i + 1) % ring.len()];
+                let dx = b[0] - a[0];
+                let dy = b[1] - a[1];
+                let len = dx.hypot(dy);
+                ensure!(
+                    a.iter().chain(&b).all(|p| p.is_finite()) && len <= 100_000.,
+                    "invalid step outline"
+                );
+                if len < 1e-6 || border(a, b, bounds) {
+                    continue;
+                }
+                let nx = -dy / len;
+                let ny = dx / len;
+                let mx = (a[0] + b[0]) / 2.;
+                let my = (a[1] + b[1]) / 2.;
+                let left = sides.at(mx + nx * 0.2, my + ny * 0.2);
+                let right = sides.at(mx - nx * 0.2, my - ny * 0.2);
+                if left == right || shared(owner, left, right) {
+                    continue;
+                }
+                let n = len.ceil().max(1.) as usize;
+                ensure!(
+                    found.len().saturating_add(n) <= 1_000_000,
+                    "step edges exceed piece budget"
+                );
+                for k in 0..n {
+                    let p = [
+                        a[0] + dx * (k as f64 / n as f64),
+                        a[1] + dy * (k as f64 / n as f64),
+                    ];
+                    let r = [
+                        a[0] + dx * ((k + 1) as f64 / n as f64),
+                        a[1] + dy * ((k + 1) as f64 / n as f64),
+                    ];
+                    let (pl, pr, rl, rr) = (
+                        height(p[0], p[1], left),
+                        height(p[0], p[1], right),
+                        height(r[0], r[1], left),
+                        height(r[0], r[1], right),
+                    );
+                    let drop = (pl + rl - pr - rr) / 2.;
+                    if !drop.is_finite()
+                        || drop.abs() < 0.8
+                        || (left == 1 && drop > 0.)
+                        || (right == 1 && drop < 0.)
+                    {
+                        continue;
+                    }
+                    let up = if drop > 0. { 1. } else { -1. };
+                    let wet = if drop > 0. { right } else { left } == 1;
+                    found.push(Edge {
+                        a: p,
+                        b: r,
+                        nx: nx * up,
+                        ny: ny * up,
+                        ha: pl.max(pr),
+                        hb: rl.max(rr),
+                        drop: drop.abs(),
+                        wet,
+                        parapet: !wet || drop.abs() >= 2.5,
+                        first: false,
+                        last: false,
+                    });
+                }
+            }
+        }
+    }
+    let mut cells = BTreeMap::<(i64, i64), Vec<usize>>::new();
+    for (k, e) in found.iter().enumerate() {
+        cells
+            .entry((
+                ((e.a[0] + e.b[0]) / 2. / 8.).floor() as i64,
+                ((e.a[1] + e.b[1]) / 2. / 8.).floor() as i64,
+            ))
+            .or_default()
+            .push(k);
+    }
+    let mut gaps = Vec::new();
+    for way in ways {
+        for pair in way.pts.windows(2) {
+            let c = pair[0];
+            let e = pair[1];
+            let wx = e[0] - c[0];
+            let wy = e[1] - c[1];
+            let wl = wx.hypot(wy);
+            ensure!(
+                c.iter().chain(&e).all(|p| p.is_finite()) && wl <= 100_000.,
+                "invalid step crosser"
+            );
+            if wl < 1e-6 {
+                continue;
+            }
+            let lo = [
+                ((c[0].min(e[0]) - 1.) / 8.).floor() as i64,
+                ((c[1].min(e[1]) - 1.) / 8.).floor() as i64,
+            ];
+            let hi = [
+                ((c[0].max(e[0]) + 1.) / 8.).floor() as i64,
+                ((c[1].max(e[1]) + 1.) / 8.).floor() as i64,
+            ];
+            ensure!(
+                (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) <= 1_000_000,
+                "step crossing index exceeds budget"
+            );
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for &k in cells.get(&(x, y)).into_iter().flatten() {
+                        let edge = &found[k];
+                        let px = edge.b[0] - edge.a[0];
+                        let py = edge.b[1] - edge.a[1];
+                        let den = wx * py - wy * px;
+                        if den.abs() < 0.35 * wl * px.hypot(py) {
+                            continue;
+                        }
+                        let t = ((edge.a[0] - c[0]) * py - (edge.a[1] - c[1]) * px) / den;
+                        let u = ((edge.a[0] - c[0]) * wy - (edge.a[1] - c[1]) * wx) / den;
+                        if !(0. ..=1.).contains(&t) || !(0. ..=1.).contains(&u) {
+                            continue;
+                        }
+                        if let Some(half) = way.half {
+                            gaps.push((c[0] + wx * t, c[1] + wy * t, half));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found.retain(|e| {
+        let mx = (e.a[0] + e.b[0]) / 2.;
+        let my = (e.a[1] + e.b[1]) / 2.;
+        !gaps
+            .iter()
+            .any(|&(x, y, half)| (x - mx).hypot(y - my) < half + 0.5)
+    });
+    for k in 0..found.len() {
+        let first = k == 0
+            || (found[k - 1].b[0] - found[k].a[0]).hypot(found[k - 1].b[1] - found[k].a[1]) > 0.01;
+        let last = k + 1 == found.len()
+            || (found[k + 1].a[0] - found[k].b[0]).hypot(found[k + 1].a[1] - found[k].b[1]) > 0.01;
+        found[k].first = first;
+        found[k].last = last;
+    }
+    Ok(found)
+}
+pub fn stamp(
+    edges: &[Edge],
+    cells: &mut [u8],
+    width: usize,
+    height: usize,
+    px: impl Fn(f64, f64) -> [f64; 2],
+) -> Result<()> {
+    ensure!(
+        width.checked_mul(height) == Some(cells.len()),
+        "invalid step collision raster"
+    );
+    for e in edges {
+        let len = (e.b[0] - e.a[0]).hypot(e.b[1] - e.a[1]);
+        ensure!(
+            len.is_finite() && len <= 100_000.,
+            "invalid step collision segment"
+        );
+        let n = (len / 0.25).ceil().max(1.) as usize;
+        for s in 0..=n {
+            let x = e.a[0] + (e.b[0] - e.a[0]) * s as f64 / n as f64;
+            let y = e.a[1] + (e.b[1] - e.a[1]) * s as f64 / n as f64;
+            for d in [-0.25, 0., 0.25, 0.5] {
+                let [u, v] = px(x + e.nx * d, y + e.ny * d);
+                let i = u.floor();
+                let j = v.floor();
+                if i >= 0. && j >= 0. && i < width as f64 && j < height as f64 {
+                    cells[j as usize * width + i as usize] = 255;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+fn quad(mesh: &mut Mesh, ps: [[f64; 3]; 4], normal: [f64; 3], color: [f32; 3]) -> Result<()> {
+    ensure!(
+        mesh.vertices.len() + 6 <= crate::MAX_ASSET_BYTES * 4 / std::mem::size_of::<Vertex>(),
+        "step mesh exceeds byte budget"
+    );
+    for i in [0, 1, 2, 0, 2, 3] {
+        let p = ps[i];
+        mesh.vertices.push(Vertex {
+            position: sop_core::render_position(p[0], p[1], p[2]),
+            normal: [normal[0] as f32, normal[2] as f32, -normal[1] as f32],
+            color,
+        });
+    }
+    Ok(())
+}
+pub fn parapets(edges: &[Edge]) -> Result<Mesh> {
+    let mut mesh = Mesh::default();
+    // parapetArrays shares wallMesh's material, unlike the retaining faces.
+    let color = [crate::linear(203), crate::linear(189), crate::linear(159)];
+    for e in edges {
+        if !e.parapet {
+            continue;
+        }
+        let a = e.a;
+        let b = e.b;
+        let ai = [a[0] + e.nx * 0.4, a[1] + e.ny * 0.4];
+        let bi = [b[0] + e.nx * 0.4, b[1] + e.ny * 0.4];
+        let (a0, a1, b0, b1) = (e.ha - 0.1, e.ha + 0.9, e.hb - 0.1, e.hb + 0.9);
+        let p = |p: [f64; 2], h| [p[0], p[1], h];
+        quad(
+            &mut mesh,
+            [p(a, a0), p(b, b0), p(b, b1), p(a, a1)],
+            [-e.nx, -e.ny, 0.],
+            color,
+        )?;
+        quad(
+            &mut mesh,
+            [p(bi, b0), p(ai, a0), p(ai, a1), p(bi, b1)],
+            [e.nx, e.ny, 0.],
+            color,
+        )?;
+        quad(
+            &mut mesh,
+            [p(a, a1), p(b, b1), p(bi, b1), p(ai, a1)],
+            [0., 0., 1.],
+            color,
+        )?;
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let len = if len == 0. { 1. } else { len };
+        let tx = (b[0] - a[0]) / len;
+        let ty = (b[1] - a[1]) / len;
+        if e.first {
+            quad(
+                &mut mesh,
+                [p(ai, a0), p(a, a0), p(a, a1), p(ai, a1)],
+                [-tx, -ty, 0.],
+                color,
+            )?;
+        }
+        if e.last {
+            quad(
+                &mut mesh,
+                [p(b, b0), p(bi, b0), p(bi, b1), p(b, b1)],
+                [tx, ty, 0.],
+                color,
+            )?;
+        }
+    }
+    if !mesh.vertices.is_empty() {
+        mesh.double_sided.push(0..mesh.vertices.len());
+    }
+    Ok(mesh)
+}
+/// map/buildings.ts wallArrays: surveyed/ordinary/city wall strips. Decode the
+/// source Float32 positions before sampling each face's own terrain side.
+pub fn garden_walls(
+    walls: &[crate::bounded::Barrier],
+    height: impl Fn(f64, f64) -> f64,
+) -> Result<Mesh> {
+    let mut mesh = Mesh::default();
+    let color = [crate::linear(203), crate::linear(189), crate::linear(159)];
+    for w in walls {
+        let big = matches!(w.kind.as_str(), "city_wall" | "castle_wall");
+        let hw = if big {
+            1.4
+        } else if w.h.is_some_and(|h| h != 0.) {
+            0.22
+        } else {
+            0.35
+        };
+        let h = w.h.unwrap_or(if big { 5. } else { 2.6 });
+        ensure!(h.is_finite(), "invalid garden wall height");
+        for pair in w.pts.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let len = dx.hypot(dy);
+            ensure!(
+                a.iter().chain(&b).all(|x| x.is_finite()) && len <= 100_000.,
+                "invalid garden wall segment"
+            );
+            let len = if len == 0. { 1. } else { len };
+            let nx = dy / len * hw;
+            let ny = -dx / len * hw;
+            let l1 = [a[0] - nx, a[1] - ny];
+            let l2 = [b[0] - nx, b[1] - ny];
+            let r1 = [a[0] + nx, a[1] + ny];
+            let r2 = [b[0] + nx, b[1] + ny];
+            let at = |p: [f64; 2], z: f64| {
+                let x = p[0] as f32 as f64;
+                let y = p[1] as f32 as f64;
+                [x, y, ((z as f32 as f64) + height(x, y)) as f32 as f64]
+            };
+            quad(
+                &mut mesh,
+                [at(r1, 0.), at(r2, 0.), at(r2, h), at(r1, h)],
+                [nx / hw, ny / hw, 0.],
+                color,
+            )?;
+            quad(
+                &mut mesh,
+                [at(l2, 0.), at(l1, 0.), at(l1, h), at(l2, h)],
+                [-nx / hw, -ny / hw, 0.],
+                color,
+            )?;
+            quad(
+                &mut mesh,
+                [at(r1, h), at(r2, h), at(l2, h), at(l1, h)],
+                [0., 0., 1.],
+                color,
+            )?;
+        }
+    }
+    if !mesh.vertices.is_empty() {
+        mesh.double_sided.push(0..mesh.vertices.len());
+    }
+    Ok(mesh)
+}
+
+/// Piecewise-linear, world-aligned edge profile used by every adjoining tile.
+/// Cache anchors in the caller if needed; this function allocates no query state.
+pub fn edge_height(
+    raw: impl Fn(f64, f64, Option<u8>) -> f64,
+    b: [f64; 4],
+    spacing: f64,
+    x: f64,
+    y: f64,
+    side: Option<u8>,
+) -> f64 {
+    let vertical = if x as f32 == b[0] as f32 {
+        Some((true, b[0], y, b[1], b[3]))
+    } else if x as f32 == b[2] as f32 {
+        Some((true, b[2], y, b[1], b[3]))
+    } else if y as f32 == b[1] as f32 {
+        Some((false, b[1], x, b[0], b[2]))
+    } else if y as f32 == b[3] as f32 {
+        Some((false, b[3], x, b[0], b[2]))
+    } else {
+        None
+    };
+    let Some((vertical, normal, u, lo, hi)) = vertical else {
+        return raw(x, y, side);
+    };
+    if u < lo - 1e-7 || u > hi + 1e-7 {
+        return raw(x, y, side);
+    }
+    let start = (u.clamp(lo, hi) / spacing).floor() * spacing;
+    let a = lo.max(start);
+    let z = hi.min(start + spacing);
+    let point = |v| {
+        if vertical {
+            raw(normal, v, side) as f32 as f64
+        } else {
+            raw(v, normal, side) as f32 as f64
+        }
+    };
+    if (u - lo).abs() < 1e-7 {
+        return point(lo);
+    }
+    if (u - hi).abs() < 1e-7 {
+        return point(hi);
+    }
+    let af = a as f32 as f64;
+    let zf = z as f32 as f64;
+    if zf - af <= 1e-7 {
+        return point(a);
+    }
+    let t = ((u as f32 as f64 - af) / (zf - af)).clamp(0., 1.);
+    point(a) * (1. - t) + point(z) * t
+}
+
+pub struct Walls {
+    pub faces: Mesh,
+    pub door_fills: Mesh,
+}
+pub fn walls(
+    sides: &Sides<'_>,
+    height: impl Fn(f64, f64, u8) -> f64,
+    bounds: [f64; 4],
+    door: impl Fn(f64, f64, f64, f64) -> f64,
+) -> Result<Walls> {
+    let mut out = Walls {
+        faces: Mesh::default(),
+        door_fills: Mesh::default(),
+    };
+    let color = [crate::linear(124), crate::linear(119), crate::linear(108)];
+    let dark = [crate::linear(30), crate::linear(31), crate::linear(33)];
+    for (owner, rings) in sides.outlines() {
+        for ring in rings {
+            for i in 0..ring.len() {
+                let a = ring[i];
+                let b = ring[(i + 1) % ring.len()];
+                let dx = b[0] - a[0];
+                let dy = b[1] - a[1];
+                let len = dx.hypot(dy);
+                ensure!(
+                    a.iter().chain(&b).all(|p| p.is_finite()) && len <= 100_000.,
+                    "invalid retaining-wall outline"
+                );
+                if len < 1e-6 || border(a, b, bounds) {
+                    continue;
+                }
+                let nx = -dy / len;
+                let ny = dx / len;
+                let mx = (a[0] + b[0]) / 2.;
+                let my = (a[1] + b[1]) / 2.;
+                let left = sides.at(mx + nx * 0.2, my + ny * 0.2);
+                let right = sides.at(mx - nx * 0.2, my - ny * 0.2);
+                if left == right || shared(owner, left, right) {
+                    continue;
+                }
+                let n = (len / 2.).ceil().max(1.) as usize;
+                for k in 0..n {
+                    let p = [
+                        a[0] + dx * (k as f64 / n as f64),
+                        a[1] + dy * (k as f64 / n as f64),
+                    ];
+                    let r = [
+                        a[0] + dx * ((k + 1) as f64 / n as f64),
+                        a[1] + dy * ((k + 1) as f64 / n as f64),
+                    ];
+                    let (pl, pr, rl, rr) = (
+                        height(p[0], p[1], left),
+                        height(p[0], p[1], right),
+                        height(r[0], r[1], left),
+                        height(r[0], r[1], right),
+                    );
+                    if [pl, pr, rl, rr].iter().any(|h| !h.is_finite()) {
+                        continue;
+                    }
+                    if (pl - pr).abs() < 0.03 && (rl - rr).abs() < 0.03 {
+                        continue;
+                    }
+                    if (left == 1 && pl + rl > pr + rr) || (right == 1 && pr + rr > pl + rl) {
+                        continue;
+                    }
+                    let (mut p0, mut r0) = (pl.min(pr), rl.min(rr));
+                    let (p1, r1) = (pl.max(pr), rl.max(rr));
+                    let floor = door((p[0] + r[0]) / 2., (p[1] + r[1]) / 2., dx / len, dy / len);
+                    let facing = if pl + rl < pr + rr { 1. } else { -1. };
+                    let normal = [nx * facing, ny * facing, 0.];
+                    let at = |p: [f64; 2], h| [p[0], p[1], h];
+                    if (floor - (p0 + r0) / 2.).abs() < 1.5 {
+                        let pd = p0;
+                        let rd = r0;
+                        p0 = p1.min(p0.max(floor + 4.4));
+                        r0 = r1.min(r0.max(floor + 4.4));
+                        if p0 > pd || r0 > rd {
+                            let ps = if facing > 0. {
+                                [at(r, rd), at(p, pd), at(p, p0), at(r, r0)]
+                            } else {
+                                [at(p, pd), at(r, rd), at(r, r0), at(p, p0)]
+                            };
+                            quad(&mut out.door_fills, ps, normal, dark)?;
+                        }
+                        if p1 - p0 < 0.03 && r1 - r0 < 0.03 {
+                            continue;
+                        }
+                    }
+                    let ps = if facing > 0. {
+                        [at(r, r0), at(p, p0), at(p, p1), at(r, r1)]
+                    } else {
+                        [at(p, p0), at(r, r0), at(r, r1), at(p, p1)]
+                    };
+                    quad(&mut out.faces, ps, normal, color)?;
+                }
+            }
+        }
+    }
+    Ok(out)
+}

@@ -10,6 +10,7 @@ pub struct Chunk {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub bounds: [[f32; 3]; 2],
+    pub double_sided: bool,
 }
 impl Chunk {
     pub fn bytes(&self) -> usize {
@@ -51,8 +52,26 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
         mesh.vertices.len().is_multiple_of(3),
         "incomplete triangle list"
     );
-    let mut groups = BTreeMap::<(i32, i32), Vec<&[Vertex; 3]>>::new();
-    for tri in mesh.vertices.as_chunks::<3>().0 {
+    let mut end = 0;
+    for range in &mesh.double_sided {
+        ensure!(
+            range.start >= end
+                && range.start < range.end
+                && range.end <= mesh.vertices.len()
+                && range.start.is_multiple_of(3)
+                && range.end.is_multiple_of(3),
+            "invalid mesh sidedness ranges"
+        );
+        end = range.end;
+    }
+    let mut sided = mesh.double_sided.iter().peekable();
+    let mut groups = BTreeMap::<(bool, i32, i32), Vec<&[Vertex; 3]>>::new();
+    for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
+        let first = i * 3;
+        while sided.peek().is_some_and(|r| r.end <= first) {
+            sided.next();
+        }
+        let double_sided = sided.peek().is_some_and(|r| r.start <= first);
         ensure!(
             tri.iter().all(|v| v
                 .position
@@ -67,17 +86,22 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
             + glam::Vec3::from(tri[2].position))
             / 3.;
         groups
-            .entry(((c.x / cell).floor() as i32, (c.z / cell).floor() as i32))
+            .entry((
+                double_sided,
+                (c.x / cell).floor() as i32,
+                (c.z / cell).floor() as i32,
+            ))
             .or_default()
             .push(tri);
     }
     let mut chunks = Vec::new();
-    for group in groups.into_values() {
+    for ((double_sided, _, _), group) in groups {
         for batch in group.chunks(MAX_CHUNK_TRIANGLES) {
             let mut chunk = Chunk {
                 vertices: Vec::new(),
                 indices: Vec::with_capacity(batch.len() * 3),
                 bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
+                double_sided,
             };
             let mut lookup = HashMap::<[u32; 9], u32>::new();
             for tri in batch {
