@@ -208,6 +208,44 @@ fn normalize_numbers(value: &mut Value) {
 }
 // JSON.parse permits numeric overflow in unknown fields. JSON.stringify converts
 // those values to null. Required finite-number fields still fail the validator.
+fn json_number(token: &str) -> bool {
+    let b = token.as_bytes();
+    let mut i = usize::from(b.first() == Some(&b'-'));
+    match b.get(i) {
+        Some(b'0') => i += 1,
+        Some(b'1'..=b'9') => {
+            i += 1;
+            while b.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+        }
+        _ => return false,
+    }
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let first = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == first {
+            return false;
+        }
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let first = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == first {
+            return false;
+        }
+    }
+    i == b.len()
+}
 fn stringify_overflow(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
@@ -237,7 +275,8 @@ fn stringify_overflow(raw: &str) -> String {
             let end = (i + 1..bytes.len())
                 .find(|&k| !bytes[k].is_ascii_digit() && !b"eE+-.".contains(&bytes[k]))
                 .unwrap_or(bytes.len());
-            if raw[i..end].parse::<f64>().is_ok_and(|n| !n.is_finite()) {
+            let token = &raw[i..end];
+            if json_number(token) && token.parse::<f64>().is_ok_and(|n| !n.is_finite()) {
                 out.push_str(&raw[start..i]);
                 out.push_str("null");
                 start = end;

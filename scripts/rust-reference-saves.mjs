@@ -44,6 +44,8 @@ raw('invalid-json','{');raw('null','null');raw('array','[]');raw('empty','');raw
 raw('rounded-large-integer',JSON.stringify({...base,at:'LARGE',extension:'LARGE'}).replaceAll('"LARGE"','9007199254740993'));
 raw('overflow-unknown-values',JSON.stringify({...base,extension:'OVERFLOW',jobs:{...base.jobs,done:{future:'OVERFLOW'}}}).replaceAll('"OVERFLOW"','1e400'));
 raw('overflow-required-value',JSON.stringify({...base,money:'OVERFLOW'}).replace('"OVERFLOW"','1e400'));
+for(const token of ['01e999','-01e999','-.1e999','1.e999','00e999','--1e999','1e','1e+','1e-','1e999.0','1e999-2','0x1e999','+1e999'])raw('invalid-number-'+token,JSON.stringify({...base,extension:'TOKEN'}).replace('"TOKEN"',token));
+for(const token of ['1e999','-1e999','0.1e999','1.0e+999','1E-999','0e999','-0.0e999','1e000999','1e-000999'])raw('valid-number-'+token,JSON.stringify({...base,extension:'TOKEN'}).replace('"TOKEN"',token));
 // JS can represent lone UTF-16 surrogates; keep the parser boundary explicit.
 raw('lone-surrogate-string',JSON.stringify({...base,street:'\ud800'}));
 function storage(entries,{getFail=null,setFail=false,removeFail=false,lengthFail=false,keyFail=null}={}){
