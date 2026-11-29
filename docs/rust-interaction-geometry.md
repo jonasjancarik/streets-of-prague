@@ -60,4 +60,6 @@ Checks: source exporter, affected core tests, Physical/support/player regression
 Clippy and shared-core Wasm. Native scenes and timing remain scheduled by the
 integration owner. Full source `GetIn` phase transitions, rendered doors/seat poses,
 `DriverExit` pelvis/standing blend, moving bail-out/damage, theft/ownership and
-transit/passenger integration remain required work.
+transit/passenger integration remain required work. Source burnt/overturned entry
+gates also need the corresponding live vehicle/fire/rollover state; they are not
+inferred from the MVP's damage counter or an invented tilt threshold.
