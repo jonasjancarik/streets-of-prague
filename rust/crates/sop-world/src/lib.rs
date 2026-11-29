@@ -10,6 +10,7 @@ pub mod models;
 pub mod streaming;
 pub mod terrain;
 pub mod tile_job;
+pub mod tin;
 
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
@@ -75,6 +76,13 @@ pub struct MapIndex {
     pub ipr_ref: Option<f64>,
     #[serde(default)]
     pub gzip: bool,
+    #[serde(default)]
+    pub tin: Option<TinMetadata>,
+}
+#[derive(Clone, Debug, Deserialize)]
+pub struct TinMetadata {
+    pub format: u32,
+    pub tiles: Vec<String>,
 }
 impl MapIndex {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -120,6 +128,21 @@ impl MapIndex {
                 "invalid tile index entry"
             );
             ensure!(keys.insert((t[0], t[1])), "duplicate tile index entry");
+        }
+        if let Some(tin) = &this.tin {
+            ensure!(tin.format == 1, "unsupported TIN index format");
+            let mut seen = std::collections::BTreeSet::new();
+            for key in &tin.tiles {
+                let (i, j) = key.split_once('_').context("invalid TIN tile key")?;
+                let pair = (
+                    i.parse::<u32>().context("invalid TIN east index")?,
+                    j.parse::<u32>().context("invalid TIN north index")?,
+                );
+                ensure!(
+                    keys.contains(&pair) && seen.insert(pair),
+                    "unknown or duplicate TIN tile key"
+                );
+            }
         }
         Ok(this)
     }

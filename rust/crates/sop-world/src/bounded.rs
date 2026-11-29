@@ -42,6 +42,7 @@ pub struct World {
     height: usize,
     perimeter: bool,
     terrain_samplers: Vec<crate::terrain::Sampler>,
+    tin: Option<crate::tin::Tin>,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -82,10 +83,10 @@ impl World {
             Arc::new(index),
             tiles,
             mesh,
-            terrain_triangles,
-            building_triangles,
+            (terrain_triangles, building_triangles),
             bounds,
             true,
+            None,
         )
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
@@ -97,25 +98,42 @@ impl World {
         terrain_triangles: usize,
         building_triangles: usize,
     ) -> Result<Self> {
+        Self::streamed_tile_with_tin(
+            index,
+            tile,
+            mesh,
+            terrain_triangles,
+            building_triangles,
+            None,
+        )
+    }
+    pub fn streamed_tile_with_tin(
+        index: Arc<MapIndex>,
+        tile: Tile,
+        mesh: Mesh,
+        terrain_triangles: usize,
+        building_triangles: usize,
+        tin: Option<crate::tin::Tin>,
+    ) -> Result<Self> {
         let bounds = tile.metadata.r#box;
         Self::build(
             index,
             vec![tile],
             mesh,
-            terrain_triangles,
-            building_triangles,
+            (terrain_triangles, building_triangles),
             bounds,
             false,
+            tin,
         )
     }
     fn build(
         index: Arc<MapIndex>,
         tiles: Vec<Tile>,
         mesh: Mesh,
-        terrain_triangles: usize,
-        building_triangles: usize,
+        counts: (usize, usize),
         bounds: [f64; 4],
         perimeter: bool,
+        tin: Option<crate::tin::Tin>,
     ) -> Result<Self> {
         ensure!(
             bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
@@ -149,8 +167,8 @@ impl World {
             index,
             tiles,
             mesh,
-            terrain_triangles,
-            building_triangles,
+            terrain_triangles: counts.0,
+            building_triangles: counts.1,
             surface_triangles: 0,
             bounds,
             cells: vec![0; width * height],
@@ -158,6 +176,7 @@ impl World {
             height,
             perimeter,
             terrain_samplers,
+            tin,
         };
         let mut polys = Vec::new();
         for tile in &world.tiles {
@@ -288,7 +307,11 @@ impl World {
                 earcutr::earcut(&coords, &holes, 2).context("road polygon triangulation")?;
             for tri in indices.as_chunks::<3>().0 {
                 let points = tri.map_array(|&i| [coords[2 * i], coords[2 * i + 1]]);
-                world.surface_triangle(&mut mesh, points, color, lift, 0);
+                if let Some(tin) = &world.tin {
+                    tin.surface_triangle(&mut mesh, points, color, lift, world.index.reference())?;
+                } else {
+                    world.surface_triangle(&mut mesh, points, color, lift, 0);
+                }
             }
         }
         world.surface_triangles = mesh.vertices.len() / 3;
@@ -406,6 +429,11 @@ impl World {
         }
     }
     pub fn ground(&self, x: f64, y: f64) -> f64 {
+        if let Some(tin) = &self.tin
+            && let Some(h) = tin.sample(x, y, None, self.index.reference())
+        {
+            return h;
+        }
         self.tiles
             .iter()
             .enumerate()
@@ -441,6 +469,7 @@ impl World {
         crate::streaming::checked_bytes([
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.cells.capacity(),
+            self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),
             self.terrain_samplers
                 .iter()
                 .map(crate::terrain::Sampler::retained_bytes)
@@ -471,10 +500,10 @@ impl<T> MapThree<T> for &[usize] {
     }
 }
 
-fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+pub(crate) fn cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
-fn clip(poly: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
+pub(crate) fn clip(poly: &[[f64; 2]], a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
     let mut out = Vec::new();
     let Some(&last) = poly.last() else {
         return out;

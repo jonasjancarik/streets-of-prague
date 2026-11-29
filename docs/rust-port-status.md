@@ -17,7 +17,7 @@ The final cutover must repeat that source-delta audit and reconcile every new ch
 | 1 | Complete for initial Windows target | [Foundation evidence](rust-stage1.md); other device evidence remains a later release gate |
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
-| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility and labelled lattice/step-line collision sampling | Full terrain/road/structure geometry, TINs, all world builders, countryside/PMTiles and long fresh-district/reuse tests remain |
+| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling and declared TIN terrain | Full layered road/structure geometry, remaining world builders, countryside/PMTiles and long fresh-district/reuse tests remain |
 | 5 | Pending beyond MVP | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
@@ -36,13 +36,14 @@ Use the existing release build and data folders:
 ./scripts/rust.ps1 run -p sop-native --release '--' --stream
 ./scripts/rust.ps1 run -p sop-native --release '--' --stream --data ../public/data/praha_now --at=2.7,-184
 node scripts/rust-stream-smoke.mjs
+node scripts/rust-tin-smoke.mjs
 ```
 
 `--stream` opts into the in-progress world path; ordinary launch preserves the
 Stage 3 preloaded comparison. Any format-2 index can be addressed, but this is **not
 yet a correct whole-city world**: it currently builds the MVP terrain lattice,
 road/pavement polygons, IPR buildings and barrier panels. It does not yet implement
-terrain step mesh clipping/walls, TINs, layered road/bridge/tunnel sampling, all fallback buildings,
+lattice-only step mesh clipping, retaining-wall faces, layered road/bridge/tunnel sampling, all fallback buildings,
 landmarks, vegetation/furniture, parked vehicles, signs or countryside. Avoid treating
 a successfully loaded district as proof of those missing semantics.
 
@@ -103,4 +104,26 @@ including end facing and disagreement checks. The experimental side-plane option
 remains disabled as in the reference. A committed fixture exported by
 `node scripts/rust-reference-terrain.mjs` compares 4,726 samples across ten synthetic
 and real-tile cases, at 1e-8 m tolerance. These are sampler checks; corresponding
-step-cut render geometry and higher-level road/TIN/structure wrappers remain pending.
+lattice-only step-cut render geometry and higher-level road/structure wrappers remain pending.
+
+Declared TIN1 tiles now load their required `.tin.bin.gz` payloads and build the
+reference constrained triangulation on workers. Collision sampling, bare ground
+and road/pavement overlays use those actual triangle planes. Malformed lengths,
+height counts, vertex references, future formats and inconsistent manifest entries
+fail explicitly. Lattice terrain remains the fallback only where the index does
+not declare a TIN; a missing declared TIN is a tile failure, not a silent downgrade.
+
+`node scripts/rust-reference-tin.mjs` exports three Praha fixtures with 48,960 height
+samples. Tests match initial and constrained triangle indices in order, side labels,
+split breaklines and source kept/lost counts exactly; heights match within 1e-5 m.
+The larger sample includes every breakline and both nearby sides. An alternative
+CDT prototype failed by up to 3.06 m near a few lines, so it was rejected. The
+implemented path preserves source quicksort ties and constraint-flip ordering,
+including duplicate-point failure behavior. Adapted Delaunator/Constrainautor code
+carries its ISC notices; `robust` 1.2.0 supplies numeric predicates on both targets.
+
+A native Praha check converged 25 TIN tiles around V Dolině, initialized Physical
+driving on the road, moved safely and captured TPV/normal-overhead/eye views. Those
+views were inspected. Logs and state are in `docs/evidence/rust-stage4/tin-smoke/`.
+This is a terrain/lifecycle integration check; bare colours, simplified barriers,
+missing details, layered structures and full-world readiness remain open gates.

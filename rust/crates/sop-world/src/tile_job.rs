@@ -15,6 +15,7 @@ pub struct TileBytes {
     metadata: Vec<u8>,
     heights: Vec<u8>,
     ipr: Option<Vec<u8>>,
+    tin: Option<Vec<u8>>,
     pub encoded_bytes: usize,
 }
 pub struct PreparedTile {
@@ -45,16 +46,27 @@ impl TileBytes {
         } else {
             None
         };
+        let tin = if index
+            .tin
+            .as_ref()
+            .is_some_and(|t| t.tiles.contains(&format!("{}_{}", id.0, id.1)))
+        {
+            Some(source.read(&format!("{key}.tin.bin.gz")).await?)
+        } else {
+            None
+        };
         let encoded_bytes = checked_bytes([
             metadata.len(),
             heights.len(),
             ipr.as_ref().map_or(0, Vec::len),
+            tin.as_ref().map_or(0, Vec::len),
         ])?;
         Ok(Self {
             id,
             metadata,
             heights,
             ipr,
+            tin,
             encoded_bytes,
         })
     }
@@ -67,7 +79,15 @@ impl TileBytes {
         checked_bytes([metadata_budget])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let grid = HeightGrid::decode(&unpack(&self.heights)?, &index.terrain, index.reference())?;
-        let mut mesh = Mesh::terrain_clipped(&grid, tile.r#box);
+        let tin = self
+            .tin
+            .as_ref()
+            .map(|bytes| crate::tin::File::decode(&unpack(bytes)?, tile.r#box)?.build())
+            .transpose()?;
+        let mut mesh = tin.as_ref().map_or_else(
+            || Mesh::terrain_clipped(&grid, tile.r#box),
+            |tin| tin.mesh(index.reference()),
+        );
         let terrain_triangles = mesh.vertices.len() / 3;
         let mut building_triangles = 0;
         if let Some(counts) = &tile.ipr {
@@ -79,7 +99,7 @@ impl TileBytes {
             building_triangles = ipr.vertices.len() / 3;
             mesh.vertices.extend(ipr.vertices);
         }
-        let mut world = World::streamed_tile(
+        let mut world = World::streamed_tile_with_tin(
             index,
             Tile {
                 metadata: tile,
@@ -88,6 +108,7 @@ impl TileBytes {
             mesh,
             terrain_triangles,
             building_triangles,
+            tin,
         )?;
         let chunks = crate::chunks::partition(&world.mesh, 64.)?;
         world.mesh = Mesh::default();

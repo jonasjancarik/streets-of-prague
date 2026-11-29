@@ -2633,3 +2633,15 @@ piece per line without per-query allocation or a shared mutable map. The TypeScr
 export checks 4,726 samples (ten real/synthetic cases) at 1e-8 m tolerance. This is
 numeric parity for the default sampler, not a terrain-geometry completion or speedup
 claim; step-cut meshes, TINs and road/structure wrappers still need their own checks.
+
+Declared TIN1 terrain now has those independent checks: 48,960 source samples over
+three Praha fixtures, with initial/final triangle ordering, side labels, split
+breaklines and kept/lost constraints matched exactly. The alternative generic CDT
+failed by up to 3.06 m near breaklines and was rejected; source quicksort ties and
+constraint-flip ordering are retained in the native builder with ISC notices. Native
+terrain, collision sampling and road/pavement overlays share the built TIN planes.
+A real native check converged 25 Praha TIN tiles and drove with Physical handling;
+TPV, overhead and eye views were inspected. It is a short integration check with
+incomplete world content and explicit PNG readback, not a performance comparison.
+Layered roads/structures, remaining surfaces/details and long fresh-district tests
+stay open. Local records: `docs/evidence/rust-stage4/tin-smoke/`.

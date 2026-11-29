@@ -1,0 +1,693 @@
+//! Existing TIN1 payloads and reference-order constrained triangulation.
+//! Preserve the source's tie/edge order; side propagation makes it observable.
+use crate::{MAX_ASSET_BYTES, Mesh};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+mod constrain;
+#[doc(hidden)]
+pub mod delaunay;
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct File {
+    pub r#box: [f64; 4],
+    pub xy: Vec<[f64; 2]>,
+    pub h: Vec<Vec<(u8, f64)>>,
+    pub segs: Vec<[u32; 4]>,
+}
+pub struct Tin {
+    pub file: File,
+    pub triangles: Vec<[u32; 3]>,
+    pub labels: Vec<u8>,
+    pub kept: usize,
+    pub lost: usize,
+    cells: BTreeMap<(i32, i32), Vec<usize>>,
+    step_cells: BTreeMap<(i32, i32), Vec<usize>>,
+}
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+impl Reader<'_> {
+    fn u8(&mut self) -> u8 {
+        let v = self.bytes[self.at];
+        self.at += 1;
+        v
+    }
+    fn u16(&mut self) -> u16 {
+        let v = u16::from_le_bytes(self.bytes[self.at..self.at + 2].try_into().unwrap());
+        self.at += 2;
+        v
+    }
+    fn u32(&mut self) -> u32 {
+        let v = u32::from_le_bytes(self.bytes[self.at..self.at + 4].try_into().unwrap());
+        self.at += 4;
+        v
+    }
+}
+impl File {
+    pub fn decode(bytes: &[u8], r#box: [f64; 4]) -> Result<Self> {
+        ensure!(
+            bytes.len() >= 44 && bytes.len() <= MAX_ASSET_BYTES && &bytes[..4] == b"TIN1",
+            "invalid TIN header/length"
+        );
+        let word = |o| u16::from_le_bytes(bytes[o..o + 2].try_into().unwrap());
+        let count = |o| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize;
+        let float = |o| f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as f64;
+        ensure!(
+            word(4) == 1 && word(6) <= 1,
+            "unsupported TIN version/flags"
+        );
+        ensure!(
+            r#box.iter().all(|v| v.is_finite()) && r#box[2] > r#box[0] && r#box[3] > r#box[1],
+            "invalid TIN tile bounds"
+        );
+        for (i, b) in r#box.iter().enumerate() {
+            ensure!(
+                (float(8 + 4 * i) - b).abs() < 0.05,
+                "TIN bounds disagree with requested tile"
+            );
+        }
+        let base = float(24);
+        ensure!(base.is_finite(), "nonfinite TIN height base");
+        let (n, m, r, nid) = (count(28), count(32), count(36), count(40));
+        let wide = word(6) == 1;
+        let expected = 44u64
+            + 8 * n as u64
+            + 3 * m as u64
+            + 4 * r as u64
+            + if wide { 4 } else { 2 } * nid as u64;
+        ensure!(
+            expected == bytes.len() as u64 && (3..=2_000_000).contains(&n),
+            "invalid TIN array lengths"
+        );
+        let mut reader = Reader { bytes, at: 44 };
+        let qx: Vec<_> = (0..n).map(|_| reader.u16()).collect();
+        let qy: Vec<_> = (0..n).map(|_| reader.u16()).collect();
+        let h0: Vec<_> = (0..n).map(|_| reader.u16()).collect();
+        let s0: Vec<_> = (0..n).map(|_| reader.u8()).collect();
+        let more: Vec<_> = (0..n).map(|_| reader.u8()).collect();
+        ensure!(
+            more.iter().map(|&n| n as u64).sum::<u64>() == m as u64,
+            "TIN extra height count mismatch"
+        );
+        let hx: Vec<_> = (0..m).map(|_| reader.u16()).collect();
+        let sx: Vec<_> = (0..m).map(|_| reader.u8()).collect();
+        let lengths: Vec<_> = (0..r).map(|_| reader.u16()).collect();
+        let lr: Vec<_> = (0..r * 2).map(|_| reader.u8()).collect();
+        ensure!(
+            lengths.iter().map(|&n| n as u64).sum::<u64>() == nid as u64,
+            "TIN line index count mismatch"
+        );
+        let ids: Vec<_> = (0..nid)
+            .map(|_| {
+                if wide {
+                    reader.u32()
+                } else {
+                    reader.u16() as u32
+                }
+            })
+            .collect();
+        ensure!(
+            ids.iter().all(|&id| (id as usize) < n),
+            "TIN line references missing vertex"
+        );
+        let mut xy = Vec::with_capacity(n);
+        let mut h = Vec::with_capacity(n);
+        let (mut y, mut extra) = (0u32, 0usize);
+        for i in 0..n {
+            y = y
+                .checked_add(qy[i] as u32)
+                .context("TIN y delta overflow")?;
+            ensure!(y <= 65535, "TIN y coordinate outside tile");
+            xy.push([
+                qx[i] as f64 / 65535. * (r#box[2] - r#box[0]),
+                y as f64 / 65535. * (r#box[3] - r#box[1]),
+            ]);
+            let mut own = vec![(s0[i], base + h0[i] as f64 / 100.)];
+            for _ in 0..more[i] {
+                own.push((sx[extra], base + hx[extra] as f64 / 100.));
+                extra += 1;
+            }
+            h.push(own);
+        }
+        let mut segs = Vec::new();
+        let mut at = 0;
+        for (q, &len) in lengths.iter().enumerate() {
+            for k in at..(at + len as usize).saturating_sub(1) {
+                segs.push([ids[k], ids[k + 1], lr[2 * q] as u32, lr[2 * q + 1] as u32]);
+            }
+            at += len as usize;
+        }
+        Ok(Self { r#box, xy, h, segs })
+    }
+    pub fn build(mut self) -> Result<Tin> {
+        ensure!(
+            self.xy.len() == self.h.len() && self.xy.len() >= 3,
+            "invalid TIN point arrays"
+        );
+        ensure!(
+            self.xy.iter().flatten().all(|x| x.is_finite())
+                && self
+                    .h
+                    .iter()
+                    .all(|h| !h.is_empty() && h.iter().all(|(_, h)| h.is_finite())),
+            "invalid TIN vertex data"
+        );
+        ensure!(
+            self.segs.iter().all(|s| (s[0] as usize) < self.xy.len()
+                && (s[1] as usize) < self.xy.len()
+                && s[2] <= 255
+                && s[3] <= 255),
+            "invalid TIN segment"
+        );
+        // Source Delaunator chooses which duplicate point owns the triangles.
+        // Keep those IDs and the source failure semantics for dropped endpoints;
+        // merging their constraints can change a wall's side by several metres.
+        let initial = delaunay::triangulate(
+            &self
+                .xy
+                .iter()
+                .map(|p| delaunay::Point { x: p[0], y: p[1] })
+                .collect::<Vec<_>>(),
+        );
+        let mut cdt = constrain::Constraints::new(initial, self.xy.clone())?;
+        let mut bins = BTreeMap::<(i32, i32), Vec<usize>>::new();
+        for (i, p) in self.xy.iter().enumerate() {
+            bins.entry(((p[0] / 2.).floor() as i32, (p[1] / 2.).floor() as i32))
+                .or_default()
+                .push(i);
+        }
+        let mut sides = BTreeMap::<(u32, u32), (u8, u8)>::new();
+        let mut segs = Vec::new();
+        let (mut kept, mut lost) = (0, 0);
+        for [a0, b0, l, r] in &self.segs {
+            let (a0, b0, l, r) = (*a0, *b0, *l as u8, *r as u8);
+            let a = self.xy[a0 as usize];
+            let b = self.xy[b0 as usize];
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let len2 = dx * dx + dy * dy;
+            let mut on = Vec::new();
+            if len2 > 0. {
+                for j in (a[1].min(b[1]) / 2.).floor() as i32..=(a[1].max(b[1]) / 2.).floor() as i32
+                {
+                    for i in
+                        (a[0].min(b[0]) / 2.).floor() as i32..=(a[0].max(b[0]) / 2.).floor() as i32
+                    {
+                        if let Some(ids) = bins.get(&(i, j)) {
+                            for &v in ids {
+                                if v == a0 as usize || v == b0 as usize {
+                                    continue;
+                                }
+                                let p = self.xy[v];
+                                let u = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2;
+                                let off =
+                                    ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx).abs() / len2.sqrt();
+                                if u > 0. && u < 1. && off < 0.002 {
+                                    on.push((u, v as u32));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            on.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut chain = vec![a0];
+            chain.extend(on.into_iter().map(|(_, v)| v));
+            chain.push(b0);
+            for pair in chain.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                segs.push([a, b, l as u32, r as u32]);
+                for v in [a, b] {
+                    if v == a0 || v == b0 {
+                        continue;
+                    }
+                    for side in [l, r] {
+                        if self.h[v as usize].iter().any(|&(s, _)| s == side) {
+                            continue;
+                        }
+                        let ha = self.h[a0 as usize]
+                            .iter()
+                            .find(|&&(s, _)| s == side)
+                            .map(|&(_, h)| h);
+                        let hb = self.h[b0 as usize]
+                            .iter()
+                            .find(|&&(s, _)| s == side)
+                            .map(|&(_, h)| h);
+                        if let (Some(ha), Some(hb)) = (ha, hb) {
+                            let p = self.xy[v as usize];
+                            let u = ((p[0] - self.xy[a0 as usize][0]) * dx
+                                + (p[1] - self.xy[a0 as usize][1]) * dy)
+                                / if len2 == 0. { 1. } else { len2 };
+                            self.h[v as usize].push((side, ha + (hb - ha) * u));
+                        }
+                    }
+                }
+                if cdt.constrain(a as usize, b as usize).is_ok() {
+                    kept += 1;
+                } else {
+                    lost += 1;
+                }
+                sides.insert((a, b), (l, r));
+                sides.insert((b, a), (r, l));
+            }
+        }
+        let triangles: Vec<[u32; 3]> = cdt
+            .mesh
+            .triangles
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| t.map(|i| i as u32))
+            .collect();
+        let mut labels = vec![None; triangles.len()];
+        let mut queue = VecDeque::new();
+        let mut edges = BTreeMap::new();
+        let has = |v: u32, s: u8| self.h[v as usize].iter().any(|&(label, _)| label == s);
+        for (t, tri) in triangles.iter().enumerate() {
+            let mut label = None;
+            for k in 0..3 {
+                let (a, b, c) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
+                edges.insert((a, b), t);
+                if let Some(&(l, r)) = sides.get(&(a, b)) {
+                    let (a, b, c) = (
+                        self.xy[a as usize],
+                        self.xy[b as usize],
+                        self.xy[c as usize],
+                    );
+                    let cross = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                    let side = if cross > 0. { l } else { r };
+                    if label.is_none() {
+                        label = Some(side);
+                    }
+                    if tri.iter().all(|&v| has(v, side)) {
+                        label = Some(side);
+                        break;
+                    }
+                }
+            }
+            if label.is_none() {
+                label = tri.iter().find_map(|&v| {
+                    (self.h[v as usize].len() == 1).then_some(self.h[v as usize][0].0)
+                });
+            }
+            labels[t] = label;
+            if label.is_some() {
+                queue.push_back(t);
+            }
+        }
+        // Fill all directed edges, including those skipped by an early label match.
+        for (t, tri) in triangles.iter().enumerate() {
+            for k in 0..3 {
+                edges.insert((tri[k], tri[(k + 1) % 3]), t);
+            }
+        }
+        while let Some(t) = queue.pop_front() {
+            let tri = triangles[t];
+            for k in 0..3 {
+                let a = tri[k];
+                let b = tri[(k + 1) % 3];
+                if sides.contains_key(&(a, b)) {
+                    continue;
+                }
+                if let Some(&other) = edges.get(&(b, a))
+                    && labels[other].is_none()
+                {
+                    labels[other] = labels[t];
+                    queue.push_back(other);
+                }
+            }
+        }
+        for (t, tri) in triangles.iter().enumerate() {
+            if labels[t].is_none() {
+                labels[t] = Some(
+                    self.h[tri[0] as usize]
+                        .iter()
+                        .find_map(|&(s, _)| (has(tri[1], s) && has(tri[2], s)).then_some(s))
+                        .unwrap_or(0),
+                );
+            }
+        }
+        self.segs = segs;
+        // TinMesh uses Float32 per-side heights after any interpolated boundary splits.
+        for h in &mut self.h {
+            for (_, h) in h {
+                *h = *h as f32 as f64;
+            }
+        }
+        let mut cells = BTreeMap::<_, Vec<_>>::new();
+        let mut refs = 0usize;
+        for (t, tri) in triangles.iter().enumerate() {
+            let p = tri.map(|v| self.xy[v as usize]);
+            let lo = [
+                p.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+                p.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+            ];
+            let hi = [
+                p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
+                p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
+            ];
+            let (x0, x1, y0, y1) = (
+                (lo[0] / 4.).floor() as i32,
+                (hi[0] / 4.).floor() as i32,
+                (lo[1] / 4.).floor() as i32,
+                (hi[1] / 4.).floor() as i32,
+            );
+            let count = (x1 as i64 - x0 as i64 + 1) * (y1 as i64 - y0 as i64 + 1);
+            ensure!(
+                count <= 1_000_000 && refs.saturating_add(count as usize) <= 8_000_000,
+                "TIN lookup exceeds cell budget"
+            );
+            refs += count as usize;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    cells.entry((x, y)).or_default().push(t);
+                }
+            }
+        }
+        let mut step_cells = BTreeMap::<_, Vec<_>>::new();
+        for (s, &[a, b, l, r]) in self.segs.iter().enumerate() {
+            if l == r {
+                continue;
+            }
+            let a = self.xy[a as usize];
+            let b = self.xy[b as usize];
+            let lo = [
+                ((a[0].min(b[0]) - 0.3) / 4.).floor() as i32,
+                ((a[1].min(b[1]) - 0.3) / 4.).floor() as i32,
+            ];
+            let hi = [
+                ((a[0].max(b[0]) + 0.3) / 4.).floor() as i32,
+                ((a[1].max(b[1]) + 0.3) / 4.).floor() as i32,
+            ];
+            let count = (hi[0] as i64 - lo[0] as i64 + 1) * (hi[1] as i64 - lo[1] as i64 + 1);
+            ensure!(
+                count <= 1_000_000 && refs.saturating_add(count as usize) <= 8_000_000,
+                "TIN step lookup exceeds cell budget"
+            );
+            refs += count as usize;
+            for y in lo[1].max(0)..=hi[1] {
+                for x in lo[0].max(0)..=hi[0] {
+                    step_cells.entry((x, y)).or_default().push(s);
+                }
+            }
+        }
+        Ok(Tin {
+            file: self,
+            triangles,
+            labels: labels.into_iter().map(Option::unwrap).collect(),
+            kept,
+            lost,
+            cells,
+            step_cells,
+        })
+    }
+}
+impl Tin {
+    pub fn retained_bytes(&self) -> usize {
+        self.file.xy.capacity() * 16
+            + self.file.h.capacity() * std::mem::size_of::<Vec<(u8, f64)>>()
+            + self
+                .file
+                .h
+                .iter()
+                .map(|h| h.capacity() * std::mem::size_of::<(u8, f64)>())
+                .sum::<usize>()
+            + self.file.segs.capacity() * 16
+            + self.triangles.capacity() * 12
+            + self.labels.capacity()
+            + self
+                .cells
+                .values()
+                .chain(self.step_cells.values())
+                .map(|v| v.capacity() * std::mem::size_of::<usize>() + 64)
+                .sum::<usize>()
+    }
+    /// Intersect road/pavement triangles with the displayed TIN, so the overlay
+    /// uses its actual planes instead of cutting back through a lattice ramp.
+    pub fn surface_triangle(
+        &self,
+        mesh: &mut Mesh,
+        subject: [[f64; 2]; 3],
+        color: [f32; 3],
+        lift: f64,
+        reference: f64,
+    ) -> Result<()> {
+        use crate::bounded::{clip, cross};
+        ensure!(
+            subject.iter().flatten().all(|p| p.is_finite()),
+            "invalid TIN surface polygon"
+        );
+        let origin = [self.file.r#box[0], self.file.r#box[1]];
+        let lo = [
+            subject
+                .iter()
+                .map(|p| p[0])
+                .fold(f64::INFINITY, f64::min)
+                .max(origin[0]),
+            subject
+                .iter()
+                .map(|p| p[1])
+                .fold(f64::INFINITY, f64::min)
+                .max(origin[1]),
+        ];
+        let hi = [
+            subject
+                .iter()
+                .map(|p| p[0])
+                .fold(f64::NEG_INFINITY, f64::max)
+                .min(self.file.r#box[2]),
+            subject
+                .iter()
+                .map(|p| p[1])
+                .fold(f64::NEG_INFINITY, f64::max)
+                .min(self.file.r#box[3]),
+        ];
+        if lo[0] > hi[0] || lo[1] > hi[1] {
+            return Ok(());
+        }
+        let lo = [
+            ((lo[0] - origin[0]) / 4.).floor() as i32,
+            ((lo[1] - origin[1]) / 4.).floor() as i32,
+        ];
+        let hi = [
+            ((hi[0] - origin[0]) / 4.).floor() as i32,
+            ((hi[1] - origin[1]) / 4.).floor() as i32,
+        ];
+        ensure!(
+            (hi[0] as i64 - lo[0] as i64 + 1) * (hi[1] as i64 - lo[1] as i64 + 1) <= 1_000_000,
+            "TIN surface window exceeds cell budget"
+        );
+        let mut candidates = BTreeSet::new();
+        for y in lo[1]..=hi[1] {
+            for x in lo[0]..=hi[0] {
+                candidates.extend(self.cells.get(&(x, y)).into_iter().flatten().copied());
+            }
+        }
+        for t in candidates {
+            let mut tri = self.triangles[t];
+            tri.swap(1, 2);
+            let p = tri.map(|v| {
+                let p = self.file.xy[v as usize];
+                [p[0] + origin[0], p[1] + origin[1]]
+            });
+            let area = cross(p[0], p[1], p[2]);
+            if area <= 1e-12 {
+                continue;
+            }
+            let mut polygon = subject.to_vec();
+            for e in 0..3 {
+                polygon = clip(&polygon, p[e], p[(e + 1) % 3]);
+                if polygon.len() < 3 {
+                    break;
+                }
+            }
+            if polygon.len() < 3 {
+                continue;
+            }
+            let label = self.labels[t];
+            let hs = tri.map(|v| self.height(v, label, label) - reference);
+            let at = |q: [f64; 2]| {
+                let h = (cross(q, p[1], p[2]) * hs[0]
+                    + cross(p[0], q, p[2]) * hs[1]
+                    + cross(p[0], p[1], q) * hs[2])
+                    / area;
+                sop_core::render_position(q[0], q[1], h + lift)
+            };
+            if (1..polygon.len() - 1)
+                .map(|n| cross(polygon[0], polygon[n], polygon[n + 1]))
+                .sum::<f64>()
+                < 0.
+            {
+                polygon.reverse();
+            }
+            for n in 1..polygon.len() - 1 {
+                if cross(polygon[0], polygon[n], polygon[n + 1]) > 1e-9 {
+                    ensure!(
+                        mesh.vertices.len() + 3
+                            <= MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
+                        "TIN surface geometry exceeds byte budget"
+                    );
+                    mesh.triangle([at(polygon[0]), at(polygon[n]), at(polygon[n + 1])], color);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn find(&self, x: f64, y: f64, want: Option<u8>) -> Option<(usize, [f64; 3])> {
+        let cell = ((x / 4.).floor() as i32, (y / 4.).floor() as i32);
+        let mut best = None;
+        let mut best_d = 0.5;
+        let mut visit = |cell| -> Option<(usize, [f64; 3])> {
+            for &t in self.cells.get(&cell).into_iter().flatten() {
+                let tri = self.triangles[t];
+                let [a, b, c] = tri.map(|v| self.file.xy[v as usize]);
+                let det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let l1 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / det;
+                let l2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / det;
+                let l = [l1, l2, 1. - l1 - l2];
+                if want.is_some_and(|w| w != self.labels[t]) {
+                    continue;
+                }
+                if l.iter().all(|&l| l >= -1e-7) {
+                    return Some((t, l));
+                }
+                if want.is_none() {
+                    continue;
+                }
+                let k = l.map(|l| l.max(0.));
+                let total = k.iter().sum::<f64>();
+                let k = k.map(|k| k / total);
+                let px = k[0] * a[0] + k[1] * b[0] + k[2] * c[0];
+                let py = k[0] * a[1] + k[1] * b[1] + k[2] * c[1];
+                let d = (px - x).hypot(py - y);
+                if d < best_d {
+                    best_d = d;
+                    best = Some((t, k));
+                }
+            }
+            None
+        };
+        if let Some(found) = visit(cell) {
+            return Some(found);
+        }
+        if want.is_some() {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if (dx != 0 || dy != 0)
+                        && cell.0 + dx >= 0
+                        && cell.1 + dy >= 0
+                        && let Some(found) = visit((cell.0 + dx, cell.1 + dy))
+                    {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        best.or_else(|| {
+            if want.is_some() {
+                self.find(x, y, None)
+            } else {
+                None
+            }
+        })
+    }
+    pub fn label_at(&self, x: f64, y: f64) -> Option<u8> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        self.find(x - self.file.r#box[0], y - self.file.r#box[1], None)
+            .map(|(t, _)| self.labels[t])
+    }
+    pub fn sample(&self, x: f64, y: f64, side: Option<u8>, reference: f64) -> Option<f64> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let lx = x - self.file.r#box[0];
+        let ly = y - self.file.r#box[1];
+        if lx < 0. || ly < 0. || x > self.file.r#box[2] || y > self.file.r#box[3] {
+            return None;
+        }
+        if let Some(want) = side {
+            let mut best = None;
+            let mut distance = 0.3;
+            for &s in self
+                .step_cells
+                .get(&((lx / 4.).floor() as i32, (ly / 4.).floor() as i32))
+                .into_iter()
+                .flatten()
+            {
+                let [a, b, l, r] = self.file.segs[s];
+                if want as u32 != l && want as u32 != r {
+                    continue;
+                }
+                let p = self.file.xy[a as usize];
+                let q = self.file.xy[b as usize];
+                let dx = q[0] - p[0];
+                let dy = q[1] - p[1];
+                let len2 = dx * dx + dy * dy;
+                let u = (((lx - p[0]) * dx + (ly - p[1]) * dy)
+                    / if len2 == 0. { 1. } else { len2 })
+                .clamp(0., 1.);
+                let d = (p[0] + dx * u - lx).hypot(p[1] + dy * u - ly);
+                if d < distance {
+                    distance = d;
+                    best = Some(
+                        self.height(a, want, want) * (1. - u) + self.height(b, want, want) * u
+                            - reference,
+                    );
+                }
+            }
+            if best.is_some_and(f64::is_finite) {
+                return best;
+            }
+        }
+        self.find(lx, ly, side).map(|(t, l)| {
+            let own = self.labels[t];
+            let want = side.unwrap_or(own);
+            let tri = self.triangles[t];
+            (0..3)
+                .map(|i| l[i] * self.height(tri[i], want, own))
+                .sum::<f64>()
+                - reference
+        })
+    }
+    fn height(&self, v: u32, want: u8, own: u8) -> f64 {
+        let h = &self.file.h[v as usize];
+        h.iter()
+            .find(|&&(s, _)| s == want)
+            .or_else(|| h.iter().find(|&&(s, _)| s == own))
+            .unwrap_or(&h[0])
+            .1
+    }
+    pub fn mesh(&self, reference: f64) -> Mesh {
+        let mut mesh = Mesh::default();
+        for (tri, &label) in self.triangles.iter().zip(&self.labels) {
+            let mut points = tri.map(|v| {
+                let p = self.file.xy[v as usize];
+                sop_core::render_position(
+                    self.file.r#box[0] + p[0],
+                    self.file.r#box[1] + p[1],
+                    self.height(v, label, label) - reference,
+                )
+            });
+            points.swap(1, 2);
+            mesh.triangle(
+                points,
+                [crate::linear(145), crate::linear(158), crate::linear(122)],
+            );
+        }
+        mesh
+    }
+    pub fn constraint_edges(&self) -> BTreeSet<(u32, u32)> {
+        self.file
+            .segs
+            .iter()
+            .map(|s| (s[0].min(s[1]), s[0].max(s[1])))
+            .collect()
+    }
+}
