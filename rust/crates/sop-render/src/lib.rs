@@ -6,6 +6,7 @@ use wgpu::util::DeviceExt;
 pub mod actors;
 mod hud;
 use actors::{Actor, Pose};
+pub mod canopy;
 pub mod capabilities;
 pub mod diagnostics;
 mod pages;
@@ -40,6 +41,7 @@ pub struct Renderer {
     pages: std::collections::BTreeMap<sop_world::streaming::Ticket, pages::Page>,
     world_view: (bool, bool),
     tunnel_materials: Option<tunnel_materials::TunnelMaterials>,
+    canopy: Option<canopy::Canopy>,
 }
 struct Hud {
     pipeline: wgpu::RenderPipeline,
@@ -185,6 +187,7 @@ impl Renderer {
             double_sided_pipeline: None,
             world_view: (false, false),
             tunnel_materials: None,
+            canopy: None,
             camera,
             bind,
             vertices,
@@ -532,6 +535,7 @@ impl Renderer {
     }
     pub fn retained_buffer_bytes(&self) -> u64 {
         self.camera.size()
+            + self.retained_canopy_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -665,6 +669,16 @@ impl Renderer {
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)
                 .unwrap_or(0.);
             let actors_start = profile.then(Instant::now);
+            if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
+                pass.set_bind_group(1, &canopy.bind, &[]);
+                for (i, vertices) in [&canopy.wing, &canopy.cords].into_iter().enumerate() {
+                    pass.set_pipeline(&canopy.pipelines[i]);
+                    pass.set_vertex_buffer(0, vertices.slice(..));
+                    pass.draw(0..if i == 0 { 84 } else { 8 }, 0..1);
+                    stats.actor_draws += 1;
+                }
+                stats.triangles += 28;
+            }
             if let Some(pipeline) = &self.actor_pipeline {
                 pass.set_pipeline(pipeline);
                 for (index, actor) in self.actors.iter().enumerate() {

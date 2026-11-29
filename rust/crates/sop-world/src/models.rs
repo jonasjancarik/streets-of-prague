@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 mod action;
+mod parachute;
 pub use action::{ActionAtlas, ActionSample, BakedSample};
+pub use parachute::Parachute;
 
 pub type BonePalette = [[[f32; 4]; 4]; 64];
 /// One foreground instance's reusable evaluation storage. Construct at asset
