@@ -42,9 +42,17 @@ Extend those before admitting dependent city agents.
 World meshes now retain independent `MaterialRange` entries (`FlatLit`,
 `TunnelWall`, `TunnelSoffit`). Spatial chunks and GPU pages retain the family;
 append and tunnel clipping preserve it independently of visibility/sidedness.
-The vertex stride stays 44 bytes. This is a preparation contract for the tunnel
-texture lane: existing builders still produce `FlatLit` until the retained
-texture/pipeline readiness and source finish tagging are integrated together.
+The vertex stride stays 44 bytes. Tunnel shell builders tag wall/soffit families,
+and native prepares their retained textures and pipelines before installing pages.
+The other current builders use `FlatLit`.
+
+The formed-car lane uses a bounded native meshopt decoder. The installed portable
+C++ compiler has no wasm32 target; the first unconditional dependency check failed
+before code generation. `meshopt` is therefore a native target dependency, while
+the ordinary shared Wasm world/app/render checks remain usable. The old native
+codec spike reports explicit unavailability on Wasm. Browser compressed-model
+decoding and qualification remain an independent required gate; this is not a
+claim of formed-car browser readiness.
 
 `Ground` exposes collision/support, point readiness and revision without references
 into retired tiles. `Support` preserves actor-local level selection. Native holds

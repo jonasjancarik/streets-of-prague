@@ -1,6 +1,10 @@
 //! Stage 1 format compatibility spike; not the shipping model/texture loader yet.
+#[cfg(not(target_arch = "wasm32"))]
 use crate::MAX_ASSET_BYTES;
-use anyhow::{Context, Result, bail, ensure};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::{Context, ensure};
+use anyhow::{Result, bail};
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 
 #[derive(Debug, Default)]
@@ -9,6 +13,7 @@ pub struct CodecReport {
     pub meshopt_streams: usize,
     pub images: usize,
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn number(value: &Value, key: &str) -> Result<usize> {
     usize::try_from(
         value[key]
@@ -17,11 +22,19 @@ fn number(value: &Value, key: &str) -> Result<usize> {
     )
     .context("offset overflow")
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn span(bytes: &[u8], start: usize, len: usize) -> Result<&[u8]> {
     bytes
         .get(start..start.checked_add(len).context("range overflow")?)
         .context("GLB range out of bounds")
 }
+#[cfg(target_arch = "wasm32")]
+pub fn probe_glb(_bytes: &[u8]) -> Result<CodecReport> {
+    bail!(
+        "native C++ codec probe is unavailable in Wasm; browser codec qualification remains a separate gate"
+    )
+}
+#[cfg(not(target_arch = "wasm32"))]
 pub fn probe_glb(bytes: &[u8]) -> Result<CodecReport> {
     ensure!(bytes.len() <= MAX_ASSET_BYTES, "GLB exceeds probe budget");
     let model = gltf::Gltf::from_slice_without_validation(bytes).context("glTF container")?;
