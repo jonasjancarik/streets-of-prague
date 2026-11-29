@@ -52,4 +52,11 @@ fn owned_extraction_keeps_actor_support_suspension_and_identity_separate() {
     let driving = presentation::extract(&game, &Bridge);
     assert!(!driving.actors[0].visible && driving.actors[1].visible);
     assert_eq!(driving.actors[0].id, PLAYER);
+    game.walker.base_scale = 1.;
+    game.car.door = Some([0.3, 0.2, 0.1, 0., 1.2, 1.2, 0., 0.]);
+    let scaled = presentation::extract(&game, &Bridge);
+    assert_eq!(scaled.actors[1].animation.door_angles, [0.3, 0.2, 0.1, 0.]);
+    let a = scaled.actors[0].transform.axes;
+    assert!((a[0][0].hypot(a[0][1]) - 1. / 1.35).abs() < 1e-12);
+    assert_eq!(a[2][2], 1. / 1.35);
 }

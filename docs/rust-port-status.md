@@ -447,3 +447,30 @@ underside route. Evidence: `docs/evidence/rust-stage4/bridges-smoke/surface-chec
 World tests, Clippy, shared Wasm and native release build pass; the pre-existing
 exact Canvas mask gate remains open. Player ledge flight and canopy integration
 are subsequent slices, not functionality established by these read-only probes.
+
+## Timed hatch boarding and source economy foundations
+
+Native E now runs the source walk/open/sit and open/rise transitions, keeping
+simulation action time separate from per-render hinge easing. Source door angles
+and avatar scale reach the retained renderer; the car palette uses the authored
+hinges, including moving mirrors. The old setup-only instant path is explicitly
+named `interact_quick` in core tests, not substituted for ordinary E. The live
+`rust-boarding-smoke.mjs` check passes entry/exit, walking cancellation, suppressed
+manual jump, pause, door closure and avatar visibility/scale over 161 steps. Nine
+captures cover opening, sitting and rising in TPV/overhead/eye views. Inspected
+views show the transitions, but raw car-detail omissions/handle artifacts and
+first-person body handling remain visual gaps; this is not full car/boarding
+presentation acceptance. Evidence: `docs/evidence/rust-stage5/boarding-smoke/`.
+Source hook fixtures do not fabricate a live driver; eviction, moving bail-out,
+occupants, health/arrest and other vehicle classes remain required work.
+
+Shared Clock/Wallet/PID helpers now reproduce source week wrap, Prague-time input,
+ticket expiry, money rounding and synchronous callback ordering. Fixtures cover
+32 clock cases, 264 constructors, 144 money/PID operations and seven actual resume
+clamp cases. They are preparation for real progression, saves and timetable wiring;
+native does not yet expose a working wallet/ticket/clock UI. Imported ticket metadata
+must remain in the raw save until a source purchase/expiry intentionally replaces it.
+Affected app/core/render tests, authored-door/deformation/allocation checks, Clippy,
+shared Wasm and release build pass. The texture dependency prerequisite has a
+temporary Cargo unused-dependency warning until its consumer lands. No timing or
+release qualification is inferred from these correctness checks.

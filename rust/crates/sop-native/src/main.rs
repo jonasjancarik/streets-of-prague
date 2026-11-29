@@ -450,6 +450,8 @@ impl App {
             return;
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        self.game
+            .advance_presentation(if self.game.paused { 0. } else { dt });
         self.game.refresh_support(&world);
         if self.game.car.physical.is_none()
             && self

@@ -49,7 +49,9 @@ impl ForegroundPoses {
                     mvp.avatar
                         .evaluate(&mut self.avatar, a.elapsed, a.gait_phase, a.walk_blend)?,
                 ),
-                (ModelId::Hatchback, _) => (1, mvp.car.evaluate(&mut self.car, 0., 0., 0.)?),
+                (ModelId::Hatchback, _) => {
+                    (1, mvp.car.evaluate_doors(&mut self.car, a.door_angles)?)
+                }
             };
             renderer.pose(
                 slot,

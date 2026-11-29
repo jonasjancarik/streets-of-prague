@@ -44,6 +44,7 @@ pub struct AnimationInput {
     pub walk_blend: f32,
     pub speed: f64,
     pub steering: f64,
+    pub door_angles: [f32; 4],
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct ActorFrame {
@@ -65,6 +66,7 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
     let w = &game.walker;
     let c = &game.car;
     let (cos, sin) = (w.h.cos(), w.h.sin());
+    let scale = w.base_scale / 1.35;
     ForegroundFrame {
         actors: [
             ActorFrame {
@@ -76,7 +78,11 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
                         w.y,
                         game.walker_support.view(world).height(w.x, w.y) + w.visual_offset(),
                     ],
-                    axes: [[cos, sin, 0.], [-sin, cos, 0.], [0., 0., 1.]],
+                    axes: [
+                        [cos * scale, sin * scale, 0.],
+                        [-sin * scale, cos * scale, 0.],
+                        [0., 0., scale],
+                    ],
                 },
                 horizontal_velocity: [w.vx, w.vy],
                 support_level: game.walker_support.level,
@@ -88,6 +94,7 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
                     walk_blend: w.speed.abs().min(1.) as f32,
                     speed: w.speed,
                     steering: 0.,
+                    door_angles: [0.; 4],
                 },
             },
             ActorFrame {
@@ -107,6 +114,7 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
                     walk_blend: 0.,
                     speed: c.forward(),
                     steering: c.steer,
+                    door_angles: c.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
                 },
             },
         ],
