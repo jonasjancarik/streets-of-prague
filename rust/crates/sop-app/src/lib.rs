@@ -5,6 +5,7 @@ pub mod hud;
 pub mod mvp;
 pub mod persistence;
 pub mod progress;
+pub mod recovery;
 
 /// Prove text/layout/tessellation without choosing final native UI styling.
 #[cfg(feature = "ui-probe")]
