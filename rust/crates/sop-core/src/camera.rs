@@ -1,7 +1,6 @@
 //! Foreground camera state and chase calculation; gameplay retains the Game::camera API.
 use crate::{
     Camera,
-    driving::{HEIGHT, LENGTH},
     play::{Game, Ground, View},
 };
 impl Game {
@@ -17,6 +16,7 @@ impl Game {
         } else {
             (self.walker.x, self.walker.y, self.walker.h)
         };
+        let shape = self.car.dimensions();
         let z = ground.height(x, y);
         // main.ts: the shoulder camera rises partway with a captured jump;
         // eye view follows the full offset. Overhead remains ground-relative.
@@ -61,8 +61,11 @@ impl Game {
         if fresh {
             c.heading.reset(h);
             c.height.reset(z);
-            c.reach
-                .reset(if self.driving { LENGTH / 2. + 5.5 } else { 3.6 });
+            c.reach.reset(if self.driving {
+                shape.length / 2. + 5.5
+            } else {
+                3.6
+            });
             c.wide.reset(0.);
             c.mode = self.driving;
             c.fresh = false;
@@ -98,7 +101,7 @@ impl Game {
         };
         let wide = c.wide.to(fast, dt, 2.);
         let limit = if self.driving {
-            LENGTH / 2. + 5.5 + 1.2 * wide
+            shape.length / 2. + 5.5 + 1.2 * wide
         } else {
             3.6
         };
@@ -132,12 +135,12 @@ impl Game {
         };
         let (sx, sy) = (sa * shoulder, -ca * shoulder);
         let eye_height = if self.driving {
-            HEIGHT + 1.9
+            shape.height + 1.9
         } else {
             let t = ((back - 0.6) / 3.).clamp(0., 1.);
             1.75 + 0.035 + 0.79 * t * t * (3. - 2. * t)
         };
-        let ahead = if self.driving { LENGTH } else { 4. };
+        let ahead = if self.driving { shape.length } else { 4. };
         let into = if self.driving {
             (c.heading.v * 0.12).clamp(-0.3, 0.3)
         } else {
@@ -148,7 +151,7 @@ impl Game {
             target: [
                 x + (aim + into).cos() * ahead + sx,
                 z + if self.driving {
-                    HEIGHT * 0.5
+                    shape.height * 0.5
                 } else {
                     1.75 - 0.55
                 } + self.orbit_pitch.tan() * (back + ahead),

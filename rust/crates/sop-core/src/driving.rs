@@ -12,6 +12,9 @@ pub struct Controls {
     pub jump: bool,
     pub strafe: bool,
     pub aim: Option<Aim>,
+    /// Source Physical control cap. Finite negative values preserve hold/brake
+    /// semantics; callers validate finiteness rather than clamping to zero.
+    pub cap: Option<f64>,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct Aim {
@@ -23,6 +26,14 @@ pub const WIDTH: f64 = 1.75;
 pub const HEIGHT: f64 = 1.45;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Car {
+    #[serde(default)]
+    pub class: crate::vehicle::FourWheelClass,
+    #[serde(default)]
+    pub variant: Option<crate::vehicle::VariantIdentity>,
+    #[serde(default)]
+    pub physical_spec: crate::vehicle::PhysicalSpec,
+    #[serde(default)]
+    pub axles: crate::vehicle::Axles,
     /// Source Float32Array: four current angles, then four target angles.
     #[serde(default)]
     pub door: Option<[f32; 8]>,
@@ -50,6 +61,10 @@ pub struct Car {
 impl Car {
     pub fn new(x: f64, y: f64, h: f64) -> Self {
         Self {
+            class: Default::default(),
+            variant: None,
+            physical_spec: Default::default(),
+            axles: Default::default(),
             interaction_geometry: Default::default(),
             door: None,
             x,
@@ -73,6 +88,40 @@ impl Car {
             ],
             travel: [0.; 4],
             physical: None,
+        }
+    }
+    /// Admission prepares simulation state only. The host must separately ready
+    /// the exact class body, materials and pipelines before spawning/rendering it.
+    pub fn from_profile(profile: crate::vehicle::Profile, x: f64, y: f64, h: f64) -> Option<Self> {
+        if ![x, y, h].iter().all(|n| n.is_finite()) {
+            return None;
+        }
+        let mut car = Self::new(x, y, h);
+        if car.admit_profile(profile) {
+            Some(car)
+        } else {
+            None
+        }
+    }
+    pub fn admit_profile(&mut self, profile: crate::vehicle::Profile) -> bool {
+        if !profile.valid() {
+            return false;
+        }
+        self.class = profile.class;
+        self.variant = profile.variant;
+        self.physical_spec = profile.spec;
+        self.axles = profile.axles;
+        self.interaction_geometry = profile.geometry;
+        self.physical = None;
+        self.door = None;
+        self.travel = [0.; 4];
+        true
+    }
+    pub fn dimensions(&self) -> crate::vehicle::Dimensions {
+        crate::vehicle::Dimensions {
+            length: self.interaction_geometry.length,
+            width: self.interaction_geometry.width,
+            height: self.physical_spec.height,
         }
     }
     pub fn open_door(&mut self, n: u8, on: bool) {
@@ -123,25 +172,41 @@ impl Car {
         self.vx * self.h.cos() + self.vy * self.h.sin()
     }
     pub fn velocity(&mut self, ctl: Controls, ground: &impl Ground, dt: f64) -> f64 {
+        self.velocity_on(ctl, ground, dt, crate::vehicle::RoadConditions::default())
+    }
+    pub fn velocity_on(
+        &mut self,
+        ctl: Controls,
+        ground: &impl Ground,
+        dt: f64,
+        condition: crate::vehicle::RoadConditions,
+    ) -> f64 {
         let mut ph = self
             .physical
             .take()
             .unwrap_or_else(|| Box::new(Physics::new(self, ground)));
-        let landing = ph.advance(self, ctl, dt, ground);
+        let landing = ph.advance_on(
+            self,
+            ctl,
+            dt,
+            ground,
+            condition.multiplier(self.physical_spec),
+        );
         self.physical = Some(ph);
         landing
     }
     pub fn outline(&self) -> impl Iterator<Item = [f64; 2]> {
         let (c, s) = (self.h.cos(), self.h.sin());
-        let nl = (LENGTH / 0.4).ceil() as usize;
-        let nw = (WIDTH / 0.4).ceil() as usize;
+        let shape = self.dimensions();
+        let nl = (shape.length / 0.4).ceil() as usize;
+        let nw = (shape.width / 0.4).ceil() as usize;
         let ends = (0..=nl).flat_map(move |i| {
-            let a = (i as f64 / nl as f64 - 0.5) * LENGTH;
-            [[a, WIDTH / 2.], [a, -WIDTH / 2.]]
+            let a = (i as f64 / nl as f64 - 0.5) * shape.length;
+            [[a, shape.width / 2.], [a, -shape.width / 2.]]
         });
         let sides = (1..nw).flat_map(move |i| {
-            let b = (i as f64 / nw as f64 - 0.5) * WIDTH;
-            [[LENGTH / 2., b], [-LENGTH / 2., b]]
+            let b = (i as f64 / nw as f64 - 0.5) * shape.width;
+            [[shape.length / 2., b], [-shape.length / 2., b]]
         });
         let (x, y) = (self.x, self.y);
         ends.chain(sides)

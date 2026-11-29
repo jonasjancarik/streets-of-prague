@@ -1,0 +1,198 @@
+//! Source ordinary four-wheel profiles. Simulation admission does not qualify a
+//! native body/model; the host must resolve and ready that exact body separately.
+use crate::interaction::{Door, VehicleGeometry};
+use serde::{Deserialize, Serialize};
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FourWheelClass {
+    #[default]
+    Hatch,
+    Sedan,
+    Suv,
+    Van,
+}
+impl FourWheelClass {
+    pub const fn body_key(self) -> &'static str {
+        match self {
+            Self::Hatch => "hatch",
+            Self::Sedan => "sedan",
+            Self::Suv => "suv",
+            Self::Van => "van",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drive {
+    Fwd,
+    Rwd,
+    Awd,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Axles {
+    pub front: f64,
+    pub rear: f64,
+    pub track: f64,
+    pub radius: f64,
+}
+impl Default for Axles {
+    fn default() -> Self {
+        Self {
+            front: 1.15,
+            rear: -1.27,
+            track: 1.46,
+            radius: 0.31,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Dimensions {
+    pub length: f64,
+    pub width: f64,
+    pub height: f64,
+}
+/// Effective source drivingSpec fields consumed by PhysicalHandling. Length and
+/// width stay solely in interaction_geometry; there is no duplicate shape source.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PhysicalSpec {
+    pub height: f64,
+    pub mass: f64,
+    pub accel: f64,
+    pub vmax: f64,
+    pub grip: f64,
+    pub drive: Drive,
+    pub brake: f64,
+    pub radius: f64,
+    pub response: f64,
+    pub drag: f64,
+    pub reverse: f64,
+    pub weather: f64,
+    pub cabin: [f64; 2],
+}
+impl Default for PhysicalSpec {
+    fn default() -> Self {
+        Self {
+            height: 1.45,
+            mass: 1100.,
+            accel: 9.,
+            vmax: 36.,
+            grip: 9.,
+            drive: Drive::Fwd,
+            brake: 17.,
+            radius: 3.2 * 1.65,
+            response: 11. * 15.,
+            drag: 0.6,
+            reverse: 0.3,
+            weather: 1.,
+            cabin: [-1.15, 0.85],
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VariantIdentity {
+    pub id: String,
+    pub name: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Profile {
+    pub class: FourWheelClass,
+    pub variant: Option<VariantIdentity>,
+    pub spec: PhysicalSpec,
+    pub axles: Axles,
+    pub geometry: VehicleGeometry,
+}
+impl Profile {
+    pub fn dimensions(&self) -> Dimensions {
+        Dimensions {
+            length: self.geometry.length,
+            width: self.geometry.width,
+            height: self.spec.height,
+        }
+    }
+    /// Admit only exact exported source records for this bounded catalog. No
+    /// arbitrary dimensions/masses or unsupported chassis reach preparation.
+    pub fn valid(&self) -> bool {
+        let Some(record) = CATALOG.iter().find(|r| {
+            r.class == self.class
+                && r.variant.map(|v| v.1) == self.variant.as_ref().map(|v| v.name.as_str())
+        }) else {
+            return false;
+        };
+        self.spec == record.spec
+            && self.axles == record.axles
+            && self.geometry.length == record.length
+            && self.geometry.width == record.width
+            && self.geometry.doors == record.doors
+            && self.variant.as_ref().map(|v| v.id.as_str()) == record.variant.map(|v| v.0)
+    }
+}
+struct Record {
+    class: FourWheelClass,
+    variant: Option<(&'static str, &'static str)>,
+    spec: PhysicalSpec,
+    axles: Axles,
+    length: f64,
+    width: f64,
+    doors: &'static [Door],
+}
+impl Record {
+    fn owned(&self) -> Profile {
+        Profile {
+            class: self.class,
+            variant: self.variant.map(|(id, name)| VariantIdentity {
+                id: id.into(),
+                name: name.into(),
+            }),
+            spec: self.spec,
+            axles: self.axles,
+            geometry: VehicleGeometry {
+                length: self.length,
+                width: self.width,
+                doors: self.doors.to_vec(),
+            },
+        }
+    }
+}
+include!("vehicle_profiles.rs");
+/// Source identity uses Car.setVariant's exact make|model|engine string. None
+/// selects the base TYPES record, not a random traffic/refit distribution.
+pub fn profile(class: FourWheelClass, variant: Option<&str>) -> Option<Profile> {
+    CATALOG
+        .iter()
+        .find(|r| r.class == class && r.variant.map(|v| v.1) == variant)
+        .map(Record::owned)
+}
+pub fn profiles() -> impl Iterator<Item = Profile> {
+    CATALOG.iter().map(Record::owned)
+}
+/// Actual source weather input, supplied explicitly by a host with that state.
+/// A parked/loose car has driven=false; no weather producer is inferred here.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RoadConditions {
+    pub wet: f64,
+    pub snow: f64,
+    pub street_snow: f64,
+    pub driven: bool,
+}
+impl Default for RoadConditions {
+    fn default() -> Self {
+        Self {
+            wet: 0.,
+            snow: 0.,
+            street_snow: 0.,
+            driven: true,
+        }
+    }
+}
+impl RoadConditions {
+    pub fn multiplier(self, spec: PhysicalSpec) -> f64 {
+        1. - if self.driven {
+            spec.weather
+                * (0.25 * self.wet)
+                    .max(0.45 * self.snow * self.street_snow)
+                    .max(0.25 * self.snow)
+        } else {
+            0.
+        }
+    }
+}
