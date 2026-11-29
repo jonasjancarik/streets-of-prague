@@ -16,6 +16,17 @@ pub enum Clip {
     Getup,
 }
 impl Clip {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Walk => "walk",
+            Self::Jog => "jog",
+            Self::Run => "run",
+            Self::Jump => "jump",
+            Self::Fall => "fall",
+            Self::Getup => "getup",
+        }
+    }
     /// Source FigureKit quantizes these figures.glb clips to 24 fps.
     pub fn duration(self) -> f64 {
         match self {

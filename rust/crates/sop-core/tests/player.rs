@@ -55,6 +55,7 @@ fn source_player_motion_jump_clock_knock_and_getup() {
     for (name, info) in &g.clips {
         let clip: Clip = serde_json::from_value(serde_json::Value::String(name.clone())).unwrap();
         near(clip.duration(), info.duration, name);
+        assert_eq!(clip.as_str(), name);
         assert_eq!(clip.looping(), info.r#loop);
     }
     for [t, h] in g.heights {
