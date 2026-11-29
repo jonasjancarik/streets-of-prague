@@ -1,9 +1,12 @@
 mod assets;
 mod audio;
+mod benchmark;
+mod profiling;
 mod test_server;
 use anyhow::{Context, Result};
 use clap::Parser;
 use glam::{Mat4, Vec3, Vec4};
+use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
 use sop_app::mvp::{Command, Mvp};
 use sop_core::Camera;
@@ -73,6 +76,24 @@ struct Options {
     width: u32,
     #[arg(long, default_value_t = 800)]
     height: u32,
+    /// Write native qualification diagnostics on exit (no blocking readback in play).
+    #[arg(long)]
+    metrics_out: Option<PathBuf>,
+    #[arg(long,default_value="gpu",value_parser=["basic","cpu","gpu"])]
+    diagnostics: String,
+    #[arg(long,value_parser=["walk","drive","transitions"])]
+    benchmark: Option<String>,
+    #[arg(long, default_value_t = 30.)]
+    seconds: f64,
+    /// FIFO is gameplay pacing; immediate measures throughput and must be supported.
+    #[arg(long,default_value="fifo",value_parser=["fifo","immediate"])]
+    present: String,
+    /// Timer calibration only; repeats identical world draws without changing gameplay.
+    #[arg(long, default_value_t = 1)]
+    diagnostic_repeat: u32,
+    /// Qualification-only, one marked main-thread delay to verify hitch accounting.
+    #[arg(long, default_value_t = 0)]
+    diagnostic_stall_ms: u64,
 }
 enum Event {
     Loaded(Arc<Scene>),
@@ -133,6 +154,10 @@ struct App {
     launched: Instant,
     ready_ms: Option<f64>,
     frame_times: Vec<f64>,
+    profiler: Profiler,
+    benchmark: Option<benchmark::Benchmark>,
+    last_redraw: Option<Instant>,
+    injected_stall: bool,
 }
 impl App {
     fn initialize(&mut self) {
@@ -151,8 +176,15 @@ impl App {
         let mvp = self.mvp.clone();
         let proxy = self.proxy.clone();
         let generation = self.generation;
+        let profiling = self.profiler.trace.enabled && self.options.diagnostics != "basic";
+        let immediate = self.options.present == "immediate";
+        let repeat = self.options.diagnostic_repeat;
         let profile = if self.options.profile == "native" {
-            Profile::Native
+            if self.profiler.trace.enabled && self.options.diagnostics == "gpu" {
+                Profile::NativeTimed
+            } else {
+                Profile::Native
+            }
         } else {
             Profile::Portable
         };
@@ -187,7 +219,21 @@ impl App {
                     .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
                     .context("surface capabilities")?;
                 config.format = renderer.format;
-                config.present_mode = wgpu::PresentMode::AutoVsync;
+                if immediate {
+                    anyhow::ensure!(
+                        surface
+                            .get_capabilities(&renderer.adapter)
+                            .present_modes
+                            .contains(&wgpu::PresentMode::Immediate),
+                        "immediate presentation unsupported; no silent FIFO fallback"
+                    );
+                }
+                config.present_mode = if immediate {
+                    wgpu::PresentMode::Immediate
+                } else {
+                    wgpu::PresentMode::Fifo
+                };
+                renderer.set_profiling(profiling, repeat);
                 surface.configure(&renderer.device, &config);
                 let depth = renderer
                     .texture(config.width, config.height, true)
@@ -462,6 +508,7 @@ impl App {
             Command::Input { input } => {
                 if input.throttle.abs() <= 1. && input.steer.abs() <= 1. {
                     self.input = input;
+                    self.profiler.input("api");
                 } else {
                     error = Some("controls must be in -1..1".to_string());
                 }
@@ -601,6 +648,8 @@ impl ApplicationHandler<Event> for App {
                     gpu.resize(window.inner_size());
                     window.request_redraw();
                 }
+                self.profiler.marker("gpu_ready",serde_json::json!({"size":[gpu.config.width,gpu.config.height],"gpu_timing":gpu.renderer.gpu_status().0}));
+                self.profiler.memory("ready", &gpu.renderer);
                 self.gpu = Some(gpu);
                 self.last_frame = Instant::now();
                 self.refresh(0.);
@@ -622,15 +671,20 @@ impl ApplicationHandler<Event> for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
+                let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(size);
+                    self.profiler.trace.span("resize", begin, None);
+                    self.profiler.memory("resize", &gpu.renderer);
                 }
             }
             WindowEvent::Occluded(value) => {
                 self.occluded = value;
+                self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
             }
             WindowEvent::Focused(false) => {
+                self.profiler.marker("focus_lost", serde_json::Value::Null);
                 self.keys.clear();
                 self.input = Controls::default();
                 self.mouse_down = false;
@@ -656,6 +710,7 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::KeyboardInput { event, .. } if self.mvp.is_some() => {
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    self.profiler.input("keyboard");
                     if event.state == ElementState::Pressed {
                         self.keys.insert(key);
                     } else {
@@ -758,23 +813,89 @@ impl ApplicationHandler<Event> for App {
                 {
                     self.frame_times.push(dt * 1000.);
                 }
-                if self.mvp.is_some() {
-                    if !self.options.scripted
-                        && !self.suspended
-                        && !self.occluded
-                        && let Some(mvp) = &self.mvp
-                    {
-                        self.game.tick(&mvp.world, self.input, dt);
+                let frame_interval = self
+                    .last_redraw
+                    .map(|t| now.duration_since(t).as_secs_f64() * 1000.);
+                let mut sample = Frame {
+                    frame: self.frames,
+                    interval_valid: frame_interval.is_some(),
+                    interval_ms: frame_interval.unwrap_or(0.),
+                    simulation_dt_ms: dt.min(0.05) * 1000.,
+                    ..Default::default()
+                };
+                let driver_clock = self.profiler.clock();
+                if self.options.diagnostic_stall_ms > 0
+                    && !self.injected_stall
+                    && self.started.is_some_and(|t| t.elapsed().as_secs_f64() > 1.)
+                {
+                    self.profiler.marker(
+                        "controlled_stall",
+                        serde_json::json!(self.options.diagnostic_stall_ms),
+                    );
+                    std::thread::sleep(Duration::from_millis(self.options.diagnostic_stall_ms));
+                    self.injected_stall = true;
+                }
+                if let Some(bench) = &mut self.benchmark {
+                    let old = bench.phase;
+                    let (input, resize, interact) = bench.update(
+                        &mut self.game,
+                        self.started
+                            .map(|t| t.elapsed().as_secs_f64())
+                            .unwrap_or(0.),
+                        dt,
+                    );
+                    self.input = input;
+                    if old != bench.phase {
+                        self.profiler
+                            .marker("phase", serde_json::json!(bench.phase));
+                        self.profiler.input("benchmark");
                     }
+                    if let Some(size) = resize
+                        && let Some(w) = &self.window
+                    {
+                        let _ = w.request_inner_size(PhysicalSize::new(size[0], size[1]));
+                    }
+                    if interact && let Some(mvp) = &self.mvp {
+                        let success = self.game.interact(&mvp.world);
+                        self.profiler.marker(
+                            "interaction",
+                            serde_json::json!({"success":success,"driving":self.game.driving}),
+                        );
+                    }
+                }
+                if self.profiler.trace.enabled {
+                    sample.phase = self
+                        .benchmark
+                        .as_ref()
+                        .map(|b| b.phase)
+                        .unwrap_or("interactive")
+                        .into();
+                }
+                sample.driver_ms = elapsed(driver_clock);
+                let sim_at = Instant::now();
+                let sim_clock = self.profiler.clock();
+                if !self.options.scripted
+                    && !self.suspended
+                    && !self.occluded
+                    && let Some(mvp) = &self.mvp
+                {
+                    self.game.tick(&mvp.world, self.input, dt);
+                }
+                sample.simulation_ms = elapsed(sim_clock);
+                let extract_clock = self.profiler.clock();
+                if self.mvp.is_some() {
                     self.refresh(if self.options.scripted {
                         0.
                     } else {
                         dt.min(0.05)
                     });
-                    if let Some(sound) = &self.sound {
-                        sound.update(&self.game, self.input);
-                    }
                 }
+                sample.extraction_ms = elapsed(extract_clock);
+                let audio_clock = self.profiler.clock();
+                if let Some(sound) = &self.sound {
+                    sound.update(&self.game, self.input);
+                }
+                sample.audio_ms = elapsed(audio_clock);
                 let Some(window) = &self.window else {
                     return;
                 };
@@ -790,17 +911,53 @@ impl ApplicationHandler<Event> for App {
                 let (Some(gpu), Some(camera)) = (&mut self.gpu, self.camera) else {
                     return;
                 };
+                let acquire_clock = self.profiler.clock();
                 match gpu.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                        gpu.renderer.draw(
+                        sample.acquire_ms = elapsed(acquire_clock);
+                        let profile =
+                            self.profiler.trace.enabled && self.options.diagnostics != "basic";
+                        sample.draw = gpu.renderer.draw_frame(
                             &frame.texture.create_view(&Default::default()),
                             &gpu.depth,
                             camera,
                             gpu.config.width,
                             gpu.config.height,
+                            profile.then_some(self.frames),
                         );
+                        let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);
+                        sample.present_ms = elapsed(present_clock);
+                        sample.cpu_work_ms = sample.driver_ms
+                            + sample.simulation_ms
+                            + sample.extraction_ms
+                            + sample.audio_ms
+                            + sample.draw.total_cpu_ms
+                            + sample.present_ms;
+                        sample.size = [gpu.config.width, gpu.config.height];
+                        if self.profiler.trace.enabled
+                            && let Some(mvp) = &self.mvp
+                        {
+                            let (x, y) = if self.game.driving {
+                                (self.game.car.x, self.game.car.y)
+                            } else {
+                                (self.game.walker.x, self.game.walker.y)
+                            };
+                            sample.position = [x, y];
+                            sample.ground = mvp.world.ground(x, y);
+                            sample.ground_valid =
+                                sample.ground.is_finite() && !mvp.world.blocked(x, y);
+                            sample.camera_clear = !mvp.world.blocked(camera.eye[0], -camera.eye[2]);
+                        }
+                        if self.profiler.trace.enabled {
+                            let poll_clock = self.profiler.clock();
+                            self.profiler.collect_gpu(gpu.renderer.gpu_samples());
+                            sample.diagnostics_ms = elapsed(poll_clock);
+                            sample.cpu_work_ms += sample.diagnostics_ms;
+                        }
+                        self.profiler.frame(sample, sim_at, &gpu.renderer.queue);
+                        self.last_redraw = Some(now);
                         self.frames += 1;
                         self.counter_frames += 1;
                     }
@@ -840,15 +997,22 @@ impl ApplicationHandler<Event> for App {
                     self.counter = Instant::now();
                     self.counter_frames = 0;
                 }
-                let done = if self.options.lifecycle_smoke {
+                let done = if self.benchmark.is_some() {
+                    self.started
+                        .is_some_and(|s| s.elapsed().as_secs_f64() >= self.options.seconds)
+                } else if self.options.lifecycle_smoke {
                     self.smoke_step >= 5
                 } else {
                     self.options.frames > 0 && self.frames >= self.options.frames
                 };
+                if done && self.benchmark.is_some() && self.options.capture.is_none() {
+                    event_loop.exit();
+                }
                 if !self.capture_done
                     && (done
                         || (self.options.capture.is_some()
                             && self.options.frames == 0
+                            && self.benchmark.is_none()
                             && !self.options.lifecycle_smoke))
                 {
                     if let Some(path) = &self.options.capture
@@ -934,6 +1098,25 @@ fn main() -> Result<()> {
         )
         .init();
     let options = Options::parse();
+    let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
+    anyhow::ensure!(
+        options.diagnostic_stall_ms <= 500
+            && (options.diagnostic_stall_ms == 0 || options.benchmark.is_some()),
+        "diagnostic stalls require a benchmark and must be <=500 ms"
+    );
+    anyhow::ensure!(
+        options.seconds.is_finite() && options.seconds > 0. && options.seconds <= 3600.,
+        "--seconds must be in 0..3600"
+    );
+    anyhow::ensure!(
+        (1..=16).contains(&options.diagnostic_repeat),
+        "--diagnostic-repeat must be 1..16"
+    );
+    anyhow::ensure!(
+        options.benchmark.is_none()
+            || (!options.scripted && !options.foundation && options.metrics_out.is_some()),
+        "--benchmark needs --metrics-out and the ordinary MVP frame loop"
+    );
     let (i, j) = options.tile.split_once('_').context("--tile must be i_j")?;
     let (i, j) = (i.parse::<u32>()?, j.parse::<u32>()?);
     anyhow::ensure!(
@@ -957,6 +1140,11 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    let assets = profiling::TrackedAssets {
+        inner: assets,
+        trace: trace.clone(),
+        kind: "data",
+    };
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let loader_proxy = proxy.clone();
@@ -968,7 +1156,12 @@ fn main() -> Result<()> {
             }
         });
     }
-    let model_assets = assets::Assets::new(&options.assets)?;
+    let model_assets = profiling::TrackedAssets {
+        inner: assets::Assets::new(&options.assets)?,
+        trace: trace.clone(),
+        kind: "asset",
+    };
+    let loader_trace = trace.clone();
     let foundation = options.foundation;
     let mute = options.mute;
     runtime.spawn(async move {
@@ -978,12 +1171,16 @@ fn main() -> Result<()> {
                     sop_app::load_scene(&assets, i, j).await?,
                 )))
             } else {
+                let begin = Instant::now();
                 let mvp = sop_app::mvp::load(&assets, &model_assets).await?;
+                loader_trace.span("world_models_prepare", begin, None);
+                let begin = Instant::now();
                 let clips = if mute {
                     Vec::new()
                 } else {
                     audio::clips(&model_assets).await?
                 };
+                loader_trace.span("audio_prepare", begin, None);
                 Ok(Event::LoadedMvp(Arc::new(mvp), clips))
             }
         }
@@ -995,6 +1192,10 @@ fn main() -> Result<()> {
         let _ = loader_proxy.send_event(event);
     });
     let mut app = App {
+        profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
+        benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
+        last_redraw: None,
+        injected_stall: false,
         options,
         runtime,
         display: event_loop.owned_display_handle(),
@@ -1022,11 +1223,24 @@ fn main() -> Result<()> {
         smoke_step: 0,
         capture_done: false,
         failure: None,
-        launched: Instant::now(),
+        launched: trace.start,
         ready_ms: None,
         frame_times: Vec::new(),
     };
     event_loop.run_app(&mut app)?;
+    if let Some(path) = &app.options.metrics_out {
+        if let Some(gpu) = &app.gpu {
+            let _ = gpu.renderer.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(5)),
+            });
+            app.profiler.collect_gpu(gpu.renderer.gpu_samples());
+            app.profiler.memory("final", &gpu.renderer);
+        }
+        let gpu = app.gpu.as_ref();
+        let metadata = serde_json::json!({"handling":"physical","area":app.mvp.as_ref().map(|m|&m.world.index.area),"data_built":app.mvp.as_ref().map(|m|&m.world.index.built),"tiles":app.mvp.as_ref().map(|m|m.world.tiles.len()),"benchmark":app.options.benchmark,"seconds":app.options.seconds,"diagnostics":app.options.diagnostics,"present":app.options.present,"repeat":app.options.diagnostic_repeat,"ready_ms":app.ready_ms,"adapter":gpu.map(|g|format!("{:?}",g.renderer.adapter.get_info())),"profile":gpu.map(|g|format!("{:?}",g.renderer.capabilities.profile)),"enabled_features":gpu.map(|g|format!("{:?}",g.renderer.capabilities.enabled_features())),"gpu_timing":gpu.map(|g|g.renderer.gpu_status()),"preparation_ms":gpu.map(|g|&g.renderer.preparation_ms),"world_triangles":gpu.map(|g|g.renderer.vertex_count/3),"distance":app.benchmark.as_ref().map(|b|b.distance),"game":app.game,"failure":app.failure});
+        app.profiler.write(path, metadata)?;
+    }
     if let Some(error) = app.failure {
         anyhow::bail!(error);
     }

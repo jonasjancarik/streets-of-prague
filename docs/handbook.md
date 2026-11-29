@@ -38,7 +38,9 @@ other platforms, enter `rust/` and run `cargo run -p sop-native --release`.
 Map data stays shared with the existing game. See [Stage 2 controls, packaging,
 test API and acceptance evidence](rust-stage2.md). Pass `--foundation` after Cargo's
 separator for the [Stage 1 tile diagnostic](rust-stage1.md). Browser execution and
-full native performance qualification remain separate milestones.
+full-city native performance remain separate milestones. The [Stage 3 qualification](rust-stage3.md)
+documents reproducible native timing, capability selection, measured MVP headroom
+and remaining pacing/coverage limits. Physical is the only handling mode.
 
 ### Testing
 

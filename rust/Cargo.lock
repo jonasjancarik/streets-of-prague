@@ -2853,6 +2853,7 @@ dependencies = [
  "png",
  "reqwest",
  "rodio",
+ "serde",
  "serde_json",
  "sop-app",
  "sop-core",
@@ -2871,9 +2872,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "serde",
  "sop-core",
  "sop-world",
  "tracing",
+ "web-time",
  "wgpu",
 ]
 

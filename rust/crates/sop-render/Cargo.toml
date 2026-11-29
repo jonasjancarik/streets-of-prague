@@ -10,3 +10,5 @@ anyhow.workspace = true
 bytemuck.workspace = true
 wgpu.workspace = true
 tracing.workspace = true
+serde.workspace = true
+web-time = "=1.1.0"

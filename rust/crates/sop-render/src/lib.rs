@@ -7,7 +7,11 @@ pub mod actors;
 mod hud;
 use actors::{Actor, Pose};
 pub mod capabilities;
+pub mod diagnostics;
 use capabilities::{Capabilities, Profile};
+use diagnostics::{DrawStats, GpuSample, GpuTimer};
+use std::sync::Mutex;
+use web_time::Instant;
 
 pub struct Renderer {
     pub device: wgpu::Device,
@@ -25,6 +29,11 @@ pub struct Renderer {
     actors: Vec<Actor>,
     avatar_visible: bool,
     hud: Option<Hud>,
+    profiling: bool,
+    timer: Mutex<Option<GpuTimer>>,
+    uploads: Mutex<(u64, u64)>,
+    pub preparation_ms: Vec<(&'static str, f64)>,
+    diagnostic_repeat: u32,
 }
 struct Hud {
     pipeline: wgpu::RenderPipeline,
@@ -39,6 +48,7 @@ impl Renderer {
         mesh: &Mesh,
         profile: Profile,
     ) -> Result<Self> {
+        let started = Instant::now();
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -48,16 +58,19 @@ impl Renderer {
             })
             .await
             .context("no compatible GPU adapter")?;
+        let adapter_ready = Instant::now();
         tracing::info!(info=?adapter.get_info(), "GPU adapter");
         let capabilities = Capabilities::inspect(&adapter, profile);
         tracing::info!(
             ?capabilities,
-            "GPU capability profile (optional features not enabled)"
+            enabled_features=?capabilities.enabled_features(),
+            "GPU capability profile"
         );
         let (device, queue) = adapter
             .request_device(&capabilities.device_descriptor())
             .await
             .context("GPU device creation")?;
+        let device_ready = Instant::now();
         device.on_uncaptured_error(std::sync::Arc::new(|error| {
             tracing::error!(%error, "uncaptured GPU error");
         }));
@@ -120,6 +133,7 @@ impl Renderer {
         if let Some(error) = scope.pop().await {
             anyhow::bail!("mesh pipeline validation: {error}");
         }
+        let pipeline_ready = Instant::now();
         let vertex_count = u32::try_from(mesh.vertices.len()).context("too many vertices")?;
         // Bound individual uploads even when a preloaded scene exceeds portable limits.
         let chunk_vertices = ((device.limits().max_buffer_size.min(64 * 1024 * 1024) as usize
@@ -160,6 +174,25 @@ impl Renderer {
             actors: Vec::new(),
             avatar_visible: true,
             hud: None,
+            profiling: false,
+            timer: Mutex::new(None),
+            uploads: Mutex::new((0, 0)),
+            diagnostic_repeat: 1,
+            preparation_ms: vec![
+                ("adapter", (adapter_ready - started).as_secs_f64() * 1000.),
+                (
+                    "device",
+                    (device_ready - adapter_ready).as_secs_f64() * 1000.,
+                ),
+                (
+                    "world_pipeline_cpu",
+                    (pipeline_ready - device_ready).as_secs_f64() * 1000.,
+                ),
+                (
+                    "world_upload_cpu",
+                    pipeline_ready.elapsed().as_secs_f64() * 1000.,
+                ),
+            ],
         })
     }
     pub async fn prepare_foreground(
@@ -167,6 +200,7 @@ impl Renderer {
         avatar: &sop_world::models::Model,
         car: &sop_world::models::Model,
     ) -> Result<()> {
+        let started = Instant::now();
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = self
             .device
@@ -234,6 +268,7 @@ impl Renderer {
                 cache: None,
             },
         ));
+        let pipeline_ready = Instant::now();
         self.actors = vec![
             Actor::new(&self.device, &layout, avatar),
             Actor::new(&self.device, &layout, car),
@@ -245,6 +280,7 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
             });
         let pipeline=self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:self.format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None});
+        let hud_ready = Instant::now();
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained HUD vertices"),
             size: 4 * 1024 * 1024,
@@ -260,12 +296,27 @@ impl Renderer {
         if let Some(error) = scope.pop().await {
             anyhow::bail!("foreground pipeline validation: {error}");
         }
+        self.preparation_ms.extend([
+            (
+                "actor_pipeline_cpu",
+                (pipeline_ready - started).as_secs_f64() * 1000.,
+            ),
+            (
+                "actors_upload_and_hud_pipeline_cpu",
+                (hud_ready - pipeline_ready).as_secs_f64() * 1000.,
+            ),
+        ]);
         Ok(())
     }
     pub fn pose(&mut self, index: usize, pose: &Pose) {
         if let Some(actor) = self.actors.get(index) {
             self.queue
                 .write_buffer(&actor.pose, 0, bytemuck::bytes_of(pose));
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += std::mem::size_of::<Pose>() as u64;
+                u.1 += 1;
+            }
         }
     }
     pub fn avatar_visible(&mut self, visible: bool) {
@@ -284,6 +335,11 @@ impl Renderer {
         }
         self.queue
             .write_buffer(&hud.vertices, 0, bytemuck::cast_slice(&vertices));
+        if self.profiling {
+            let mut u = self.uploads.lock().unwrap();
+            u.0 += std::mem::size_of_val(vertices.as_slice()) as u64;
+            u.1 += 1;
+        }
         hud.count = vertices.len() as u32;
         hud.cache = (lines.to_vec(), width, height);
     }
@@ -319,11 +375,68 @@ impl Renderer {
         width: u32,
         height: u32,
     ) {
+        let _ = self.draw_frame(view, depth, camera, width, height, None);
+    }
+    pub fn set_profiling(&mut self, enabled: bool, repeat: u32) {
+        self.profiling = enabled;
+        self.diagnostic_repeat = repeat.clamp(1, 16);
+        *self.timer.lock().unwrap() = if enabled {
+            GpuTimer::new(&self.device, &self.queue)
+        } else {
+            None
+        };
+    }
+    pub fn gpu_samples(&self) -> Vec<GpuSample> {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.timer
+            .lock()
+            .unwrap()
+            .as_mut()
+            .map(|t| t.collect())
+            .unwrap_or_default()
+    }
+    pub fn gpu_status(&self) -> (bool, u64, u64, u64) {
+        self.timer
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|t| (true, t.sampled, t.skipped, t.errors))
+            .unwrap_or((false, 0, 0, 0))
+    }
+    pub fn retained_buffer_bytes(&self) -> u64 {
+        self.camera.size()
+            + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
+            + self
+                .actors
+                .iter()
+                .map(|a| a.vertices.size() + a.indices.size() + a.pose.size())
+                .sum::<u64>()
+            + self.hud.as_ref().map(|h| h.vertices.size()).unwrap_or(0)
+    }
+    pub fn draw_frame(
+        &self,
+        view: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        camera: Camera,
+        width: u32,
+        height: u32,
+        frame: Option<u64>,
+    ) -> DrawStats {
+        let profile = self.profiling && frame.is_some();
+        let draw_start = profile.then(Instant::now);
+        let mut stats = DrawStats::default();
+        let mut timer = self.timer.lock().unwrap();
+        let slot = if profile {
+            timer.as_mut().and_then(|t| t.acquire())
+        } else {
+            None
+        };
         self.queue.write_buffer(
             &self.camera,
             0,
             bytemuck::cast_slice(&camera.matrix(width as f32 / height as f32)),
         );
+        let encode_start = profile.then(Instant::now);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -354,16 +467,27 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: timer
+                    .as_ref()
+                    .and_then(|t| slot.map(|i| t.writes(i, false))),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind, &[]);
-            for (vertices, count) in &self.vertices {
-                pass.set_vertex_buffer(0, vertices.slice(..));
-                pass.draw(0..*count, 0..1);
+            let world_start = profile.then(Instant::now);
+            for _ in 0..self.diagnostic_repeat {
+                for (vertices, count) in &self.vertices {
+                    pass.set_vertex_buffer(0, vertices.slice(..));
+                    pass.draw(0..*count, 0..1);
+                    stats.world_draws += 1;
+                    stats.triangles += *count as u64 / 3;
+                }
             }
+            stats.world_encode_ms = world_start
+                .map(|t| t.elapsed().as_secs_f64() * 1000.)
+                .unwrap_or(0.);
+            let actors_start = profile.then(Instant::now);
             if let Some(pipeline) = &self.actor_pipeline {
                 pass.set_pipeline(pipeline);
                 for (index, actor) in self.actors.iter().enumerate() {
@@ -374,9 +498,15 @@ impl Renderer {
                     pass.set_vertex_buffer(0, actor.vertices.slice(..));
                     pass.set_index_buffer(actor.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..actor.count, 0, 0..1);
+                    stats.actor_draws += 1;
+                    stats.triangles += actor.count as u64 / 3;
                 }
             }
+            stats.actors_encode_ms = actors_start
+                .map(|t| t.elapsed().as_secs_f64() * 1000.)
+                .unwrap_or(0.);
         }
+        let hud_start = profile.then(Instant::now);
         if let Some(hud) = &self.hud {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HUD"),
@@ -390,14 +520,48 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: timer.as_ref().and_then(|t| slot.map(|i| t.writes(i, true))),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             pass.set_pipeline(&hud.pipeline);
             pass.set_vertex_buffer(0, hud.vertices.slice(..));
             pass.draw(0..hud.count, 0..1);
+            stats.hud_draws += 1;
         }
-        self.queue.submit([encoder.finish()]);
+        stats.hud_encode_ms = hud_start
+            .map(|t| t.elapsed().as_secs_f64() * 1000.)
+            .unwrap_or(0.);
+        if let Some(i) = slot {
+            timer
+                .as_ref()
+                .unwrap()
+                .resolve(i, &mut encoder, self.hud.is_some());
+        }
+        let commands = encoder.finish();
+        stats.encode_ms = encode_start
+            .map(|t| t.elapsed().as_secs_f64() * 1000.)
+            .unwrap_or(0.);
+        let submit_start = profile.then(Instant::now);
+        self.queue.submit([commands]);
+        stats.submit_ms = submit_start
+            .map(|t| t.elapsed().as_secs_f64() * 1000.)
+            .unwrap_or(0.);
+        if let Some(i) = slot {
+            timer
+                .as_mut()
+                .unwrap()
+                .map(i, frame.unwrap(), self.hud.is_some());
+        }
+        if profile {
+            let mut u = self.uploads.lock().unwrap();
+            stats.upload_bytes = u.0 + 64;
+            stats.upload_calls = u.1 + 1;
+            *u = (0, 0);
+        }
+        stats.total_cpu_ms = draw_start
+            .map(|t| t.elapsed().as_secs_f64() * 1000.)
+            .unwrap_or(0.);
+        stats
     }
 }

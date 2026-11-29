@@ -3,8 +3,33 @@
 pub enum Profile {
     /// Native direct/instanced baseline. Optional fast paths require Stage 3 measurements.
     Native,
+    /// Same direct draws/layout, with optional pass timestamps for qualification.
+    NativeTimed,
     /// Diagnostic WebGL2-shaped layout/limit budget, not proof of browser execution.
     Portable,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn timing_is_optional_and_does_not_enable_fast_paths() {
+        let mut c = Capabilities {
+            profile: Profile::NativeTimed,
+            backend: wgpu::Backend::Vulkan,
+            available_features: wgpu::Features::TIMESTAMP_QUERY
+                | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT,
+            available_limits: wgpu::Limits::default(),
+        };
+        assert_eq!(c.enabled_features(), wgpu::Features::TIMESTAMP_QUERY);
+        c.available_features = wgpu::Features::empty();
+        assert!(c.enabled_features().is_empty());
+        c.available_features = wgpu::Features::all();
+        for p in [Profile::Native, Profile::Portable] {
+            c.profile = p;
+            assert!(c.enabled_features().is_empty());
+        }
+    }
 }
 #[derive(Debug)]
 pub struct Capabilities {
@@ -25,12 +50,19 @@ impl Capabilities {
     pub fn device_descriptor(&self) -> wgpu::DeviceDescriptor<'static> {
         wgpu::DeviceDescriptor {
             label: Some("Streets of Prague"),
-            required_features: wgpu::Features::empty(),
+            required_features: self.enabled_features(),
             required_limits: match self.profile {
-                Profile::Native => wgpu::Limits::default(),
+                Profile::Native | Profile::NativeTimed => wgpu::Limits::default(),
                 Profile::Portable => wgpu::Limits::downlevel_webgl2_defaults(),
             },
             ..Default::default()
+        }
+    }
+    pub fn enabled_features(&self) -> wgpu::Features {
+        if self.profile == Profile::NativeTimed {
+            self.available_features & wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
         }
     }
 }

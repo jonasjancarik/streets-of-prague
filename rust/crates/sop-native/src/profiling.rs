@@ -1,0 +1,351 @@
+//! Native qualification records wall-clock intervals independently of simulation dt.
+//! No report serialization or blocking GPU readback occurs in the measured frame.
+use serde::Serialize;
+use serde_json::{Value, json};
+use sop_render::diagnostics::{DrawStats, GpuSample};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+
+#[derive(Serialize)]
+pub struct Span {
+    name: String,
+    start_ms: f64,
+    duration_ms: f64,
+    bytes: Option<usize>,
+}
+pub struct Trace {
+    pub start: Instant,
+    pub enabled: bool,
+    spans: Mutex<Vec<Span>>,
+}
+impl Trace {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            start: Instant::now(),
+            enabled,
+            spans: Mutex::new(Vec::new()),
+        }
+    }
+    pub fn ms(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() * 1000.
+    }
+    pub fn span(&self, name: impl Into<String>, start: Instant, bytes: Option<usize>) {
+        if self.enabled {
+            let mut spans = self.spans.lock().unwrap();
+            if spans.len() < 4096 {
+                spans.push(Span {
+                    name: name.into(),
+                    start_ms: start.duration_since(self.start).as_secs_f64() * 1000.,
+                    duration_ms: start.elapsed().as_secs_f64() * 1000.,
+                    bytes,
+                });
+            }
+        }
+    }
+}
+pub struct TrackedAssets {
+    pub inner: crate::assets::Assets,
+    pub trace: Arc<Trace>,
+    pub kind: &'static str,
+}
+impl sop_world::AssetSource for TrackedAssets {
+    async fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+        let started = Instant::now();
+        let result = self.inner.read(path).await;
+        self.trace.span(
+            format!("{}:{path}", self.kind),
+            started,
+            result.as_ref().ok().map(Vec::len),
+        );
+        result
+    }
+}
+#[derive(Default, Serialize)]
+pub struct Frame {
+    pub frame: u64,
+    pub at_ms: f64,
+    pub phase: String,
+    pub interval_valid: bool,
+    pub interval_ms: f64,
+    pub simulation_dt_ms: f64,
+    pub driver_ms: f64,
+    pub simulation_ms: f64,
+    pub extraction_ms: f64,
+    pub audio_ms: f64,
+    pub acquire_ms: f64,
+    pub draw: DrawStats,
+    pub present_ms: f64,
+    pub diagnostics_ms: f64,
+    pub cpu_work_ms: f64,
+    pub size: [u32; 2],
+    pub position: [f64; 2],
+    pub ground: f64,
+    pub ground_valid: bool,
+    pub camera_clear: bool,
+}
+#[derive(Serialize)]
+pub struct Input {
+    sequence: u64,
+    source: String,
+    received_ms: f64,
+    frame: u64,
+    event_to_sim_ms: f64,
+    event_to_submit_ms: f64,
+}
+#[derive(Serialize)]
+pub struct Completion {
+    pub frame: u64,
+    pub at_ms: f64,
+    pub submit_to_completion_ms: f64,
+}
+pub struct Profiler {
+    pub trace: Arc<Trace>,
+    pub detailed: bool,
+    pub frames: Vec<Frame>,
+    pub gpu: Vec<GpuSample>,
+    pub completions: Arc<Mutex<Vec<Completion>>>,
+    pub events: Vec<Value>,
+    pub memories: Vec<Value>,
+    pub inputs: Vec<Input>,
+    pending: Vec<(u64, String, Instant)>,
+    sequence: u64,
+    pub dropped_frames: u64,
+    pub dropped_gpu_samples: u64,
+    pub dropped_inputs: u64,
+}
+impl Profiler {
+    pub fn new(trace: Arc<Trace>, detailed: bool) -> Self {
+        Self {
+            trace,
+            detailed,
+            frames: Vec::new(),
+            gpu: Vec::new(),
+            completions: Arc::new(Mutex::new(Vec::new())),
+            events: Vec::new(),
+            memories: Vec::new(),
+            inputs: Vec::new(),
+            pending: Vec::new(),
+            sequence: 0,
+            dropped_frames: 0,
+            dropped_gpu_samples: 0,
+            dropped_inputs: 0,
+        }
+    }
+    pub fn clock(&self) -> Option<Instant> {
+        (self.trace.enabled && self.detailed).then(Instant::now)
+    }
+    pub fn input(&mut self, source: &str) {
+        if self.trace.enabled
+            && self.pending.len() < 64
+            && self.inputs.len() + self.pending.len() < 4096
+            && self.frames.len() < 216_000
+        {
+            self.sequence += 1;
+            self.pending
+                .push((self.sequence, source.into(), Instant::now()));
+        } else if self.trace.enabled {
+            self.dropped_inputs += 1;
+        }
+    }
+    pub fn collect_gpu(&mut self, samples: Vec<GpuSample>) {
+        let room = 216_000 - self.gpu.len();
+        self.dropped_gpu_samples += samples.len().saturating_sub(room) as u64;
+        self.gpu.extend(samples.into_iter().take(room));
+    }
+    pub fn marker(&mut self, name: &str, value: Value) {
+        if self.trace.enabled && self.events.len() < 4096 {
+            self.events
+                .push(json!({"name":name,"at_ms":self.trace.ms(),"value":value}));
+        }
+    }
+    pub fn frame(&mut self, mut frame: Frame, sim_at: Instant, queue: &wgpu::Queue) {
+        if !self.trace.enabled {
+            return;
+        }
+        frame.at_ms = self.trace.ms();
+        let submit_at = Instant::now();
+        let completion = frame.frame == 0 || !self.pending.is_empty();
+        for (sequence, source, received) in self.pending.drain(..) {
+            self.inputs.push(Input {
+                sequence,
+                source,
+                received_ms: received.duration_since(self.trace.start).as_secs_f64() * 1000.,
+                frame: frame.frame,
+                event_to_sim_ms: sim_at.saturating_duration_since(received).as_secs_f64() * 1000.,
+                event_to_submit_ms: submit_at.duration_since(received).as_secs_f64() * 1000.,
+            });
+        }
+        if completion {
+            let completions = self.completions.clone();
+            let start = self.trace.start;
+            let index = frame.frame;
+            queue.on_submitted_work_done(move || {
+                let now = Instant::now();
+                let mut c = completions.lock().unwrap();
+                if c.len() < 4096 {
+                    c.push(Completion {
+                        frame: index,
+                        at_ms: now.duration_since(start).as_secs_f64() * 1000.,
+                        submit_to_completion_ms: now.duration_since(submit_at).as_secs_f64()
+                            * 1000.,
+                    });
+                }
+            });
+        }
+        if self.frames.len() < 216_000 {
+            self.frames.push(frame);
+        } else {
+            self.dropped_frames += 1;
+        }
+    }
+    pub fn memory(&mut self, label: &str, renderer: &sop_render::Renderer) {
+        if !self.trace.enabled || self.memories.len() >= 256 {
+            return;
+        }
+        let allocator = renderer.device.generate_allocator_report();
+        self.memories.push(json!({"phase":label,"at_ms":self.trace.ms(),"process":process_memory(),"retained_buffer_bytes":renderer.retained_buffer_bytes(),"gpu_allocator":allocator.map(|a|json!({"allocated_bytes":a.total_allocated_bytes,"reserved_bytes":a.total_reserved_bytes,"allocation_count":a.allocations.len(),"blocks":a.blocks.len()}))}));
+    }
+    pub fn write(&self, path: &Path, metadata: Value) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let values = |get: fn(&Frame) -> f64| {
+            if !self.detailed {
+                Value::Null
+            } else {
+                summary(&self.frames.iter().map(get).collect::<Vec<_>>())
+            }
+        };
+        let report = json!({"schema":1,"metadata":metadata,"startup":self.trace.spans.lock().unwrap().as_slice(),"events":self.events,"memory":self.memories,"inputs":self.inputs,"gpu_completions":self.completions.lock().unwrap().as_slice(),"frames":self.frames,"gpu_samples":self.gpu,"dropped_frames":self.dropped_frames,"dropped_gpu_samples":self.dropped_gpu_samples,"dropped_inputs":self.dropped_inputs,
+            "summary":{"interval_ms":summary(&self.frames.iter().filter(|f|f.interval_valid).map(|f|f.interval_ms).collect::<Vec<_>>()),"driver_ms":values(|f|f.driver_ms),"simulation_ms":values(|f|f.simulation_ms),"extraction_ms":values(|f|f.extraction_ms),"audio_ms":values(|f|f.audio_ms),"acquire_ms":values(|f|f.acquire_ms),"encoding_ms":values(|f|f.draw.encode_ms),"submit_ms":values(|f|f.draw.submit_ms),"present_ms":values(|f|f.present_ms),"cpu_work_ms":values(|f|f.cpu_work_ms),"gpu_scene_ms":summary(&self.gpu.iter().map(|s|s.scene_ms).collect::<Vec<_>>()),"gpu_hud_ms":summary(&self.gpu.iter().filter_map(|s|s.hud_ms).collect::<Vec<_>>())}});
+        std::fs::write(path, serde_json::to_vec(&report)?)?;
+        Ok(())
+    }
+}
+pub fn elapsed(clock: Option<Instant>) -> f64 {
+    clock
+        .map(|t| t.elapsed().as_secs_f64() * 1000.)
+        .unwrap_or(0.)
+}
+pub fn summary(values: &[f64]) -> Value {
+    let mut v: Vec<_> = values
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v >= 0.)
+        .collect();
+    v.sort_by(f64::total_cmp);
+    if v.is_empty() {
+        return Value::Null;
+    }
+    let at = |q: f64| v[((v.len() - 1) as f64 * q).ceil() as usize];
+    json!({"count":v.len(),"mean":v.iter().sum::<f64>()/v.len()as f64,"p50":at(0.5),"p95":at(0.95),"p99":at(0.99),"max":v.last(),"over_50_ms":v.iter().filter(|&&v|v>50.).count(),"over_100_ms":v.iter().filter(|&&v|v>100.).count()})
+}
+#[cfg(windows)]
+fn process_memory() -> Value {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Memory {
+        cb: u32,
+        faults: u32,
+        peak_working: usize,
+        working: usize,
+        peak_paged: usize,
+        paged: usize,
+        peak_nonpaged: usize,
+        nonpaged: usize,
+        pagefile: usize,
+        peak_pagefile: usize,
+        private: usize,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn GetProcessTimes(
+            process: *mut std::ffi::c_void,
+            created: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    #[link(name = "psapi")]
+    unsafe extern "system" {
+        fn GetProcessMemoryInfo(
+            process: *mut std::ffi::c_void,
+            memory: *mut Memory,
+            cb: u32,
+        ) -> i32;
+    }
+    let mut m = Memory {
+        cb: std::mem::size_of::<Memory>() as u32,
+        ..Default::default()
+    };
+    let (mut c, mut e, mut k, mut u) = (
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+        FileTime::default(),
+    );
+    // Read-only process counters; the pseudo handle needs no CloseHandle.
+    unsafe {
+        let process = GetCurrentProcess();
+        if GetProcessMemoryInfo(process, &mut m, std::mem::size_of::<Memory>() as u32) == 0 {
+            return Value::Null;
+        }
+        let cpu = if GetProcessTimes(process, &mut c, &mut e, &mut k, &mut u) != 0 {
+            Some(
+                (((k.high as u64) << 32 | k.low as u64) + ((u.high as u64) << 32 | u.low as u64))
+                    as f64
+                    / 10_000.,
+            )
+        } else {
+            None
+        };
+        json!({"working_set_bytes":m.working,"peak_working_set_bytes":m.peak_working,"private_bytes":m.private,"cpu_total_ms":cpu})
+    }
+}
+#[cfg(not(windows))]
+fn process_memory() -> Value {
+    Value::Null
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn percentiles_keep_stalls_and_empty_is_missing() {
+        assert!(summary(&[]).is_null());
+        let s = summary(&[1., 2., 3., 100., 120., f64::NAN]);
+        assert_eq!(s["count"], 5);
+        assert_eq!(s["p99"], 120.);
+        assert_eq!(s["over_50_ms"], 2);
+        assert_eq!(s["over_100_ms"], 1);
+    }
+    #[test]
+    fn diagnostic_buffers_have_hard_limits() {
+        let mut p = Profiler::new(Arc::new(Trace::new(true)), true);
+        for _ in 0..100 {
+            p.input("test");
+        }
+        assert_eq!(p.pending.len(), 64);
+        assert_eq!(p.dropped_inputs, 36);
+        let sample = GpuSample {
+            frame: 0,
+            scene_ms: 1.,
+            hud_ms: None,
+            readback_latency_ms: 0.,
+        };
+        p.gpu = vec![sample.clone(); 215_999];
+        p.collect_gpu(vec![sample; 3]);
+        assert_eq!(p.gpu.len(), 216_000);
+        assert_eq!(p.dropped_gpu_samples, 2);
+    }
+}

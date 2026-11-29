@@ -2558,3 +2558,46 @@ the ordinary build's public-data copy was blocked by an existing dangling
 `.DS_Store` link in `bridge-joins-preview_now`, so bundling used
 `copyPublicDir: false`. The full pipeline suite and mobile runs were not repeated.
 Raw records and images are under `docs/evidence/street-stutter-2026-11-29/` (ignored).
+
+## 29 November 2026 — Rust Stage 3 native TPV baseline
+
+Read when extending the Rust renderer, diagnostics or streamed content. Physical is
+the only handling mode. Release native, Windows build 26200, Core Ultra 5 225F,
+RTX 5060 Ti 16 GB / NVIDIA 621.40 / Vulkan, 1080p FIFO, sound enabled. This is the
+preloaded 25-tile Újezd MVP (859,201 world triangles, one avatar and hatchback,
+simple daylight), not a full-city comparison against the browser game.
+
+Three 180-second walks and three drives, with the second pair reversed, recorded
+p95/p99 raw intervals 17.075–17.117 / 17.476–17.592 ms. CPU work p95 was
+0.646–0.687 ms; GPU scene-plus-HUD p95 0.547–0.956 ms. No route interval exceeded
+50 ms; no unintended wall contacts or invalid ground/camera occurred. Cold and
+warm laps were recorded separately. All three orbit/retraction, resize and
+entry/exit runs passed, maximum interval 36.4 ms. Timestamp coverage was 100%.
+
+CPU readiness was 807–863 ms; first observed GPU completion 819–874 ms. An example
+walk ended at 343 MiB working set / 642 MiB private commit. Retained renderer
+buffers were 93 MiB, with allocator allocated/reserved memory 102/320 MiB after
+startup staging retired (not physical VRAM residency). All asset reads and model/
+pipeline preparation preceded readiness. No decode/pipeline/upload stall was
+observed during the preloaded routes; unseen streamed variants remain unqualified.
+
+The controls retain one unresolved slow GPU-timed FIFO run: seven intervals over
+50 ms, three over 100 ms, worst 659.434 ms. Nearby measured CPU/GPU stages did not
+explain it. Do not discard this run or attribute it to background work without
+evidence. Trace event-loop dispatch/tail, window operations and scheduler/driver
+activity if reproduced. The long routes alone do not establish universally clean
+pacing. Immediate basic/CPU/GPU reverse controls expose a small instrumentation
+cost; onefold/eightfold/reverse GPU draw controls verify timing response. A marked
+200 ms delay remained visible as a 201.334 ms raw interval despite the 50 ms dt clamp.
+
+The 24-command input probe gave p95 handler-to-submit 17.180 ms and handler-to-
+observed-completion 33.700 ms; conservative client bounds were 33.351/49.385 ms.
+These include observation/dispatch effects and are not key-to-photon measurements.
+Keep ordinary direct/indexed submission: four or five draws do not justify native
+indirect/bindless/compute paths. Carry the 60 Hz/1080p target into Stage 4, comparing
+spatial indexed geometry, readiness and memory against this baseline.
+
+[Methods, individual runs, hardware/hash and limitations](rust-stage3.md) accompany
+the reproducible native runner and asynchronous bounded diagnostics. Workspace
+tests, Physical reference parity, formatting, Clippy, Wasm compilation and native
+PNG checks passed. Local raw evidence is `docs/evidence/rust-stage3/` (ignored).
