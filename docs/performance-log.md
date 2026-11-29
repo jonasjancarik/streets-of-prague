@@ -2626,3 +2626,10 @@ accounting and 32/64 m granularity controls. Do not infer those results from the
 bounded lifecycle test or use missing world content as a speedup. The
 [full remaining-stage ledger](rust-port-status.md) keeps these gates open; working
 records are `docs/evidence/rust-stage4/` (ignored).
+
+The streamed lattice sampler also preserves labelled corners, flat terraces and
+step-line semantics. Its cell lists retain source line order and select the nearest
+piece per line without per-query allocation or a shared mutable map. The TypeScript
+export checks 4,726 samples (ten real/synthetic cases) at 1e-8 m tolerance. This is
+numeric parity for the default sampler, not a terrain-geometry completion or speedup
+claim; step-cut meshes, TINs and road/structure wrappers still need their own checks.

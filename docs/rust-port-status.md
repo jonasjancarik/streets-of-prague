@@ -17,7 +17,7 @@ The final cutover must repeat that source-delta audit and reconcile every new ch
 | 1 | Complete for initial Windows target | [Foundation evidence](rust-stage1.md); other device evidence remains a later release gate |
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
-| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks and camera frustum visibility | Full terrain/road/structure semantics, all world builders, countryside/PMTiles and long fresh-district/reuse tests remain |
+| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility and labelled lattice/step-line collision sampling | Full terrain/road/structure geometry, TINs, all world builders, countryside/PMTiles and long fresh-district/reuse tests remain |
 | 5 | Pending beyond MVP | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
@@ -42,7 +42,7 @@ node scripts/rust-stream-smoke.mjs
 Stage 3 preloaded comparison. Any format-2 index can be addressed, but this is **not
 yet a correct whole-city world**: it currently builds the MVP terrain lattice,
 road/pavement polygons, IPR buildings and barrier panels. It does not yet implement
-terrain step labels, TINs, layered road/bridge/tunnel sampling, all fallback buildings,
+terrain step mesh clipping/walls, TINs, layered road/bridge/tunnel sampling, all fallback buildings,
 landmarks, vegetation/furniture, parked vehicles, signs or countryside. Avoid treating
 a successfully loaded district as proof of those missing semantics.
 
@@ -95,3 +95,12 @@ failure/retry, real tile decoding, seam-safe collision, chunk bounds/index conse
 bounded chunks and conservative frustum cases. Keep the existing Physical and ground
 reference tests alongside these. The next required work is exact terrain/structure
 sampling and builders, followed by fresh-district and warm-return residency captures.
+
+The streamed collision sampler now ports the default `src/terrain.ts` behavior:
+Float32 lattice decode semantics and edge clamp, labelled-side corner weights,
+cornerless-sliver fallback, flat terrace priority and surveyed step-line blending,
+including end facing and disagreement checks. The experimental side-plane option
+remains disabled as in the reference. A committed fixture exported by
+`node scripts/rust-reference-terrain.mjs` compares 4,726 samples across ten synthetic
+and real-tile cases, at 1e-8 m tolerance. These are sampler checks; corresponding
+step-cut render geometry and higher-level road/TIN/structure wrappers remain pending.

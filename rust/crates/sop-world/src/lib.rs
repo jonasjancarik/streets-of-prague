@@ -8,6 +8,7 @@ pub mod chunks;
 pub mod codecs;
 pub mod models;
 pub mod streaming;
+pub mod terrain;
 pub mod tile_job;
 
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
@@ -151,6 +152,10 @@ pub struct TileMetadata {
     pub walls: Vec<bounded::Barrier>,
     #[serde(default)]
     pub fences: Vec<bounded::Barrier>,
+    #[serde(default)]
+    pub terraces: Vec<terrain::Terrace>,
+    #[serde(default, rename = "stepLines")]
+    pub step_lines: Vec<terrain::StepLine>,
 }
 impl TileMetadata {
     pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {

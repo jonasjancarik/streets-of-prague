@@ -41,6 +41,7 @@ pub struct World {
     width: usize,
     height: usize,
     perimeter: bool,
+    terrain_samplers: Vec<crate::terrain::Sampler>,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -128,6 +129,22 @@ impl World {
                 .is_some_and(|n| n <= 16 * 1024 * 1024),
             "collision tile exceeds cell budget"
         );
+        let terrain_samplers = if perimeter {
+            Vec::new()
+        } else {
+            tiles
+                .iter()
+                .map(|t| {
+                    crate::terrain::Sampler::new(
+                        &t.grid,
+                        &t.metadata.terraces,
+                        &t.metadata.step_lines,
+                        index.reference(),
+                        index.terrain.unit,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
         let mut world = Self {
             index,
             tiles,
@@ -140,6 +157,7 @@ impl World {
             width,
             height,
             perimeter,
+            terrain_samplers,
         };
         let mut polys = Vec::new();
         for tile in &world.tiles {
@@ -390,10 +408,15 @@ impl World {
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.tiles
             .iter()
-            .find_map(|t| {
+            .enumerate()
+            .find_map(|(i, t)| {
                 let b = t.metadata.r#box;
-                (x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3])
-                    .then(|| t.grid.sample(x - b[0], y - b[1]))
+                (x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3]).then(|| {
+                    self.terrain_samplers.get(i).map_or_else(
+                        || t.grid.sample(x - b[0], y - b[1]),
+                        |s| s.sample(&t.grid, &t.metadata.terraces, [b[0], b[1]], x, y, None),
+                    )
+                })
             })
             .unwrap_or(0.)
     }
@@ -418,6 +441,10 @@ impl World {
         crate::streaming::checked_bytes([
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.cells.capacity(),
+            self.terrain_samplers
+                .iter()
+                .map(crate::terrain::Sampler::retained_bytes)
+                .sum(),
             self.tiles
                 .iter()
                 .map(|t| {
