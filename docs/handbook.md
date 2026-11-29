@@ -25,9 +25,18 @@ On Windows, the same development command works in Command Prompt or PowerShell.
 Use `npm.cmd` if PowerShell blocks `npm.ps1`. The default port is 5191; set the
 `PORT` environment variable or pass `npm run dev -- --port 5192` to change it. A git
 worktree's dev server has a port of its own (see "Scenes in a busy checkout" below).
-Vite watches browser source, leaving `pipeline/`, `trailer/`, `public/data/` and
+Vite watches browser source, leaving `pipeline/`, `trailer/`, `rust/`, `.local-rust/`, `public/data/` and
 other checkouts under `.claude/worktrees/` unwatched. Rebuild map data as usual;
 reload the page to see it. Dependency discovery starts from the game's `index.html`.
+
+### Rust native foundation
+
+The separate `rust/` workspace currently draws one real Újezd tile. It is the Stage 1
+foundation, before the third-person walk/drive MVP. From PowerShell at the repository
+root, run `./scripts/rust.ps1 run -p sop-native`. With a regular Rust installation on
+other platforms, run `cd rust` then `cargo run -p sop-native`. Map data stays shared
+with the existing game. See [Stage 1 setup, controls and evidence](rust-stage1.md)
+for local/HTTP sources, captures, toolchain prerequisites and validation limits.
 
 ### Testing
 

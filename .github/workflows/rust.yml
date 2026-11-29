@@ -1,0 +1,39 @@
+name: Rust foundation
+on:
+  push:
+  pull_request:
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
+      - name: Linux window and audio development libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libasound2-dev
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo build -p sop-native --locked
+  wasm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+      - run: cargo check --target wasm32-unknown-unknown -p sop-core -p sop-world -p sop-render -p sop-app -p sop-web --features sop-app/ui-probe --locked
+      - run: cargo build --target wasm32-unknown-unknown -p sop-web --release --locked

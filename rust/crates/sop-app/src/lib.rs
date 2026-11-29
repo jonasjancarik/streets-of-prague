@@ -1,0 +1,108 @@
+use anyhow::{Context, Result, ensure};
+use sop_core::Camera;
+use sop_world::{AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata, unpack};
+
+/// Prove text/layout/tessellation without choosing final native UI styling.
+#[cfg(feature = "ui-probe")]
+pub fn probe_ui() -> usize {
+    let context = egui::Context::default();
+    let output = context.run(Default::default(), |context| {
+        egui::CentralPanel::default().show(context, |ui| {
+            ui.heading("Streets of Prague — Újezd");
+            ui.label("Příští zastávka · Settings · 60 km/h");
+            let _ = ui.button("Continue");
+        });
+    });
+    context
+        .tessellate(output.shapes, output.pixels_per_point)
+        .len()
+}
+
+#[cfg(all(test, feature = "ui-probe"))]
+#[test]
+fn native_ui_text_tessellates() {
+    assert!(probe_ui() > 0);
+}
+
+pub struct Scene {
+    pub index: MapIndex,
+    pub tile: TileMetadata,
+    pub grid: HeightGrid,
+    pub mesh: Mesh,
+    pub terrain_triangles: usize,
+    pub building_triangles: usize,
+}
+impl Scene {
+    pub fn camera(&self, eye_height: bool) -> Camera {
+        let b = self.tile.r#box;
+        let (x, y) = ((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5);
+        let height = self.grid.sample(x - b[0], y - b[1]);
+        if eye_height {
+            Camera {
+                eye: [x, height + 1.6, -y],
+                target: [x + 40.0, height + 1.6, -y - 25.0],
+                up: [0.0, 1.0, 0.0],
+            }
+        } else {
+            Camera {
+                eye: [x, height + 290.0, -y + 175.0],
+                target: [x, height, -y],
+                up: [0.0, 1.0, 0.0],
+            }
+        }
+    }
+}
+pub async fn load_scene(source: &impl AssetSource, i: u32, j: u32) -> Result<Scene> {
+    let index = MapIndex::decode(&source.read("index.json").await.context("index.json")?)?;
+    ensure!(
+        index.tiles.iter().any(|t| t[0] == i && t[1] == j),
+        "tile {i}_{j} not in map index"
+    );
+    let key = format!("tiles/{i}_{j}");
+    let tile = TileMetadata::decode(
+        &source
+            .read(&format!("{key}.json"))
+            .await
+            .context(format!("{key}.json"))?,
+        &index,
+        i,
+        j,
+    )
+    .with_context(|| format!("{key}.json"))?;
+    let suffix = if index.gzip { ".gz" } else { "" };
+    let heights = format!("{key}.height.bin{suffix}");
+    let bytes = source
+        .read(&heights)
+        .await
+        .with_context(|| heights.clone())?;
+    let grid = HeightGrid::decode(
+        &unpack(&bytes).with_context(|| heights.clone())?,
+        &index.terrain,
+        index.reference(),
+    )
+    .with_context(|| heights)?;
+    let corner = [tile.r#box[0], tile.r#box[1]];
+    let mut mesh = Mesh::terrain(&grid, corner);
+    let terrain_triangles = mesh.vertices.len() / 3;
+    let mut building_triangles = 0;
+    if let Some(counts) = &tile.ipr {
+        let name = format!("{key}.ipr.bin{suffix}");
+        let ipr = Mesh::ipr(
+            &unpack(&source.read(&name).await.with_context(|| name.clone())?)?,
+            corner,
+            counts,
+        )
+        .with_context(|| name)?;
+        building_triangles = ipr.vertices.len() / 3;
+        mesh.vertices.extend(ipr.vertices);
+    }
+    tracing::info!(area=%index.area, built=%index.built, tile=%key, terrain_triangles, building_triangles, "tile decoded");
+    Ok(Scene {
+        index,
+        tile,
+        grid,
+        mesh,
+        terrain_triangles,
+        building_triangles,
+    })
+}

@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+sop-core = { path = "crates/sop-core" }
+sop-world = { path = "crates/sop-world" }
+sop-render = { path = "crates/sop-render" }
+sop-app = { path = "crates/sop-app" }
+anyhow = "=1.0.100"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+glam = "=0.30.9"
+bytemuck = { version = "=1.24.0", features = ["derive"] }
+flate2 = "=1.1.5"
+wgpu = { version = "=30.0.2", features = ["webgl"] }
+winit = "=0.30.13"
+tracing = "=0.1.41"
+
+[profile.dev]
+opt-level = 1

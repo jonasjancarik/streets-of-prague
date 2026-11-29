@@ -1,0 +1,302 @@
+//! Existing format-2 data, with bounded decoding before allocating geometry.
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use std::{future::Future, io::Read};
+#[cfg(feature = "compat")]
+pub mod codecs;
+
+pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
+pub trait AssetSource {
+    fn read(&self, path: &str) -> impl Future<Output = Result<Vec<u8>>>;
+}
+pub fn validate_path(path: &str) -> Result<()> {
+    ensure!(
+        !path.is_empty()
+            && path.split('/').all(|p| !p.is_empty()
+                && p != "."
+                && p != ".."
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))),
+        "invalid relative asset path: {path}"
+    );
+    Ok(())
+}
+pub fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
+    ensure!(
+        bytes.len() <= MAX_ASSET_BYTES,
+        "asset exceeds encoded byte budget"
+    );
+    if !bytes.starts_with(&[0x1f, 0x8b, 8]) {
+        return Ok(bytes.to_vec());
+    }
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take((MAX_ASSET_BYTES + 1) as u64)
+        .read_to_end(&mut out)
+        .context("invalid gzip payload")?;
+    ensure!(
+        out.len() <= MAX_ASSET_BYTES,
+        "asset exceeds decoded byte budget"
+    );
+    Ok(out)
+}
+fn default_unit() -> f64 {
+    0.1
+}
+fn default_ref() -> f64 {
+    180.0
+}
+#[derive(Debug, Deserialize)]
+pub struct TerrainMetadata {
+    pub n: usize,
+    pub step: f64,
+    #[serde(default = "default_unit")]
+    pub unit: f64,
+}
+#[derive(Debug, Deserialize)]
+pub struct MapIndex {
+    pub format: u32,
+    pub area: String,
+    pub built: String,
+    pub size: [f64; 2],
+    pub origin: [f64; 2],
+    pub tile: f64,
+    pub cols: u32,
+    pub rows: u32,
+    pub tiles: Vec<Vec<u32>>,
+    pub terrain: TerrainMetadata,
+    #[serde(default, rename = "iprRef")]
+    pub ipr_ref: Option<f64>,
+    #[serde(default)]
+    pub gzip: bool,
+}
+impl MapIndex {
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let this: Self =
+            serde_json::from_slice(&unpack(bytes)?).context("invalid map index JSON")?;
+        ensure!(
+            this.format == 2,
+            "unsupported map format {} (expected 2)",
+            this.format
+        );
+        ensure!(
+            this.cols > 0 && this.rows > 0 && this.cols <= 10000 && this.rows <= 10000,
+            "invalid map dimensions"
+        );
+        ensure!(
+            this.tile.is_finite() && this.tile > 0.0 && this.tile <= 10000.0,
+            "invalid tile size"
+        );
+        ensure!(
+            this.size.iter().all(|v| v.is_finite() && *v > 0.0)
+                && this.origin.iter().all(|v| v.is_finite()),
+            "invalid map coordinates"
+        );
+        ensure!(
+            (2..=1024).contains(&this.terrain.n),
+            "terrain grid n must be 2..1024"
+        );
+        ensure!(
+            this.terrain.step.is_finite()
+                && this.terrain.step > 0.0
+                && (this.terrain.step * (this.terrain.n - 1) as f64 - this.tile).abs() < 0.01,
+            "terrain grid does not span nominal tile"
+        );
+        ensure!(
+            this.terrain.unit.is_finite() && this.terrain.unit > 0.0 && this.terrain.unit <= 1.0,
+            "invalid terrain height unit"
+        );
+        ensure!(this.reference().is_finite(), "invalid height reference");
+        let mut keys = std::collections::HashSet::new();
+        for t in &this.tiles {
+            ensure!(
+                (3..=4).contains(&t.len()) && t[0] < this.cols && t[1] < this.rows,
+                "invalid tile index entry"
+            );
+            ensure!(keys.insert((t[0], t[1])), "duplicate tile index entry");
+        }
+        Ok(this)
+    }
+    pub fn reference(&self) -> f64 {
+        self.ipr_ref.unwrap_or_else(default_ref)
+    }
+}
+#[derive(Debug, Deserialize)]
+pub struct IprCounts {
+    pub triangles: u32,
+    pub buildings: u32,
+}
+#[derive(Debug, Deserialize)]
+pub struct TileMetadata {
+    pub i: u32,
+    pub j: u32,
+    pub r#box: [f64; 4],
+    pub ipr: Option<IprCounts>,
+}
+impl TileMetadata {
+    pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {
+        let t: Self = serde_json::from_slice(&unpack(bytes)?).context("invalid tile JSON")?;
+        ensure!(
+            t.i == i && t.j == j,
+            "tile coordinates disagree with requested {i}_{j}"
+        );
+        let x = i as f64 * index.tile - index.origin[0];
+        let y = j as f64 * index.tile - index.origin[1];
+        for (actual, expected) in t.r#box.iter().zip([x, y, x + index.tile, y + index.tile]) {
+            ensure!(
+                actual.is_finite() && (actual - expected).abs() < 0.02,
+                "tile box disagrees with map origin/scale"
+            );
+        }
+        Ok(t)
+    }
+}
+#[derive(Debug)]
+pub struct HeightGrid {
+    pub n: usize,
+    pub step: f64,
+    pub heights: Vec<f64>,
+    pub labels: Option<Vec<u8>>,
+}
+impl HeightGrid {
+    pub fn decode(bytes: &[u8], meta: &TerrainMetadata, reference: f64) -> Result<Self> {
+        ensure!(
+            (2..=1024).contains(&meta.n)
+                && meta.step.is_finite()
+                && meta.step > 0.0
+                && meta.unit.is_finite()
+                && meta.unit > 0.0
+                && reference.is_finite(),
+            "invalid terrain metadata"
+        );
+        let points = meta.n * meta.n;
+        ensure!(
+            bytes.len() == 2 * points || bytes.len() == 3 * points,
+            "invalid terrain length: expected {} or {}, got {}",
+            points * 2,
+            points * 3,
+            bytes.len()
+        );
+        let heights = bytes[..2 * points]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|v| u16::from_le_bytes([v[0], v[1]]) as f64 * meta.unit + 100.0 - reference)
+            .collect();
+        Ok(Self {
+            n: meta.n,
+            step: meta.step,
+            heights,
+            labels: (bytes.len() == 3 * points).then(|| bytes[2 * points..].to_vec()),
+        })
+    }
+    pub fn sample(&self, east: f64, north: f64) -> f64 {
+        let x = (east / self.step).clamp(0.0, (self.n - 1) as f64);
+        let y = (north / self.step).clamp(0.0, (self.n - 1) as f64);
+        let i = (x.floor() as usize).min(self.n - 2);
+        let j = (y.floor() as usize).min(self.n - 2);
+        let (u, v) = (x - i as f64, y - j as f64);
+        let h = |a, b| self.heights[b * self.n + a];
+        (h(i, j) * (1.0 - u) + h(i + 1, j) * u) * (1.0 - v)
+            + (h(i, j + 1) * (1.0 - u) + h(i + 1, j + 1) * u) * v
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+}
+#[derive(Default, Debug)]
+pub struct Mesh {
+    pub vertices: Vec<Vertex>,
+}
+fn linear(c: u8) -> f32 {
+    let s = c as f32 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+impl Mesh {
+    fn triangle(&mut self, points: [[f32; 3]; 3], color: [f32; 3]) {
+        let [a, b, c] = points.map(glam::Vec3::from);
+        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+        self.vertices.extend(points.map(|position| Vertex {
+            position,
+            normal,
+            color,
+        }));
+    }
+    pub fn terrain(grid: &HeightGrid, corner: [f64; 2]) -> Self {
+        let mut mesh = Self::default();
+        let at = |x: usize, y: usize| {
+            sop_core::render_position(
+                corner[0] + x as f64 * grid.step,
+                corner[1] + y as f64 * grid.step,
+                grid.heights[y * grid.n + x],
+            )
+        };
+        for y in 0..grid.n - 1 {
+            for x in 0..grid.n - 1 {
+                let color = [linear(145), linear(158), linear(122)];
+                mesh.triangle([at(x, y), at(x + 1, y), at(x, y + 1)], color);
+                mesh.triangle([at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)], color);
+            }
+        }
+        mesh
+    }
+    pub fn ipr(bytes: &[u8], corner: [f64; 2], counts: &IprCounts) -> Result<Self> {
+        ensure!(bytes.len() >= 8, "IPR needs an 8-byte header");
+        let triangles = u32::from_le_bytes(bytes[..4].try_into()?) as usize;
+        let buildings = u32::from_le_bytes(bytes[4..8].try_into()?);
+        ensure!(
+            triangles == counts.triangles as usize && buildings == counts.buildings,
+            "IPR header counts disagree with tile JSON"
+        );
+        let color_at = (8_usize
+            .checked_add(triangles.checked_mul(18).context("IPR count overflow")?)
+            .context("IPR offset overflow")?
+            + 3)
+            & !3;
+        let legacy = color_at
+            .checked_add(triangles * 3)
+            .context("IPR color overflow")?;
+        ensure!(
+            bytes.len() <= MAX_ASSET_BYTES
+                && (bytes.len() == legacy || bytes.len() == legacy + triangles),
+            "invalid IPR length: expected {} or {}, got {}",
+            legacy,
+            legacy + triangles,
+            bytes.len()
+        );
+        if triangles == 0 && bytes.len() != 8 {
+            bail!("empty IPR must be exactly 8 bytes");
+        }
+        let mut mesh = Self {
+            vertices: Vec::with_capacity(triangles * 3),
+        };
+        for t in 0..triangles {
+            let mut points = [[0.0; 3]; 3];
+            for (v, point) in points.iter_mut().enumerate() {
+                let at = 8 + t * 18 + v * 6;
+                let word =
+                    |o| i16::from_le_bytes([bytes[at + o], bytes[at + o + 1]]) as f64 / 100.0;
+                // IPR height already uses the map reference: do not subtract it again.
+                *point =
+                    sop_core::render_position(corner[0] + word(0), corner[1] + word(4), word(2));
+            }
+            mesh.triangle(
+                points,
+                [
+                    linear(bytes[color_at + t * 3]),
+                    linear(bytes[color_at + t * 3 + 1]),
+                    linear(bytes[color_at + t * 3 + 2]),
+                ],
+            );
+        }
+        Ok(mesh)
+    }
+}

@@ -1,0 +1,27 @@
+[package]
+name = "sop-native"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[features]
+compat = ["sop-app/compat", "sop-world/compat"]
+[[example]]
+name = "compatibility"
+required-features = ["compat"]
+[dependencies]
+sop-core.workspace = true
+sop-world.workspace = true
+sop-app.workspace = true
+sop-render.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
+tokio = { version = "=1.48.0", features = ["rt-multi-thread", "fs", "io-util", "macros", "net", "time"] }
+reqwest = { version = "=0.12.24", default-features = false, features = ["rustls-tls", "stream"] }
+tracing-subscriber = { version = "=0.3.20", features = ["env-filter", "json"] }
+clap = { version = "=4.5.51", features = ["derive"] }
+png = "=0.18.0"
+[dev-dependencies]
+rodio = { version = "=0.23.0", default-features = false, features = ["playback", "wav"] }

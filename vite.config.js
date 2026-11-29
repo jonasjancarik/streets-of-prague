@@ -16,7 +16,7 @@ const port = devPort(here);
 if (!port) console.warn('This worktree has no dev server port of its own yet: run node scripts/worktree-setup.mjs (docs/handbook.md, "Scenes in a busy checkout").');
 // These folders are not browser source. Map builds and trailer exports can contain
 // hundreds of thousands of files; watching them also hits locked files on Windows.
-const unwatched = ['pipeline', 'trailer', 'public/data', '.claude/worktrees']
+const unwatched = ['pipeline', 'trailer', 'rust', '.local-rust', 'public/data', '.claude/worktrees']
   .map((path) => join(import.meta.dirname, path).replaceAll('\\', '/'));
 
 // The libraries in the build (three.js, proj4, Leaflet…) want their licence text kept

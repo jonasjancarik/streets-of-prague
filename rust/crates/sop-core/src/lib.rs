@@ -1,0 +1,27 @@
+//! Shared coordinates. Keep map/simulation arithmetic double precision until extraction.
+pub fn render_position(east: f64, north: f64, height: f64) -> [f32; 3] {
+    [east as f32, height as f32, -north as f32]
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Camera {
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+}
+impl Camera {
+    pub fn matrix(self, aspect: f32) -> [[f32; 4]; 4] {
+        let view = glam::DMat4::look_at_rh(self.eye.into(), self.target.into(), self.up.into());
+        let projection =
+            glam::DMat4::perspective_rh(55_f64.to_radians(), aspect as f64, 0.1, 4000.0);
+        (projection * view).as_mat4().to_cols_array_2d()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn axes() {
+        assert_eq!(super::render_position(12.5, 8.0, 6.0), [12.5, 6.0, -8.0]);
+    }
+}

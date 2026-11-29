@@ -1,4 +1,6 @@
 node_modules
+.local-rust/
+rust/target/
 dist
 .DS_Store
 __pycache__

@@ -1,0 +1,12 @@
+[package]
+name = "sop-render"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+sop-core.workspace = true
+sop-world.workspace = true
+anyhow.workspace = true
+bytemuck.workspace = true
+wgpu.workspace = true
+tracing.workspace = true
