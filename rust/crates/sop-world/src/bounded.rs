@@ -958,9 +958,20 @@ impl World {
                 .filter(|e| e.level == k)
                 .map(|e| e.pts.clone())
                 .collect::<Vec<_>>();
-            let shell = crate::tunnel_interior::interior(
+            let mut shell = crate::tunnel_interior::interior(
                 &s.polys, &floor, &ways, m.r#box, terrain, height,
             )?;
+            for (mesh, family) in [
+                (&mut shell.roof, crate::MaterialFamily::TunnelSoffit),
+                (&mut shell.walls, crate::MaterialFamily::TunnelWall),
+            ] {
+                if !mesh.vertices.is_empty() {
+                    mesh.materials.push(crate::MaterialRange {
+                        vertices: 0..mesh.vertices.len(),
+                        family,
+                    });
+                }
+            }
             let mut sides = Mesh::default();
             let color = [crate::linear(165), crate::linear(159), crate::linear(147)];
             for side in

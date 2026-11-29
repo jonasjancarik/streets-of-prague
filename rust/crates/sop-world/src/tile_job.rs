@@ -164,6 +164,8 @@ impl TileBytes {
                 .iter()
                 .map(crate::chunks::Chunk::retained_bytes)
                 .sum(),
+            chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>(),
+            std::mem::size_of::<PreparedTile>(),
             metadata_budget,
             std::mem::size_of::<World>(),
         ])?;

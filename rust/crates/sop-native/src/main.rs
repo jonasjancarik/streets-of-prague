@@ -240,6 +240,9 @@ impl App {
                     renderer.prepare_streaming().await?;
                 }
                 if let Some(mvp) = &mvp {
+                    if let Some([wall, soffit]) = &mvp.tunnel_finishes {
+                        renderer.prepare_tunnel_finishes(wall, soffit).await?;
+                    }
                     renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
                 }
                 let mut config = surface
@@ -424,6 +427,9 @@ impl App {
             record["pose_cpu_bytes"] = poses.retained_bytes().into();
         }
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
+        record["tunnel_texture_gpu_bytes"] = r.retained_tunnel_texture_bytes().into();
+        record["tunnel_preparation_chain_bytes"] = r.tunnel_preparation_chain_bytes().into();
+        record["world_material_chunks"] = serde_json::to_value(r.world_material_chunks())?;
         if let Some(mvp) = &self.mvp {
             record["actor_atlas_cpu_bytes"] =
                 (mvp.avatar.retained_atlas_bytes() + mvp.car.retained_atlas_bytes()).into();
@@ -1441,6 +1447,12 @@ fn main() -> Result<()> {
             metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
+        metadata["tunnel_texture_gpu_bytes"] = gpu
+            .map(|g| g.renderer.retained_tunnel_texture_bytes())
+            .into();
+        metadata["tunnel_preparation_chain_bytes"] = gpu
+            .map(|g| g.renderer.tunnel_preparation_chain_bytes())
+            .into();
         metadata["actor_texture_gpu_bytes"] = gpu
             .map(|g| g.renderer.retained_actor_texture_bytes())
             .into();

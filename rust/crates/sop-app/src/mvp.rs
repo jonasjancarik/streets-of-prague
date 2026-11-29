@@ -12,6 +12,7 @@ pub struct Mvp {
     pub world: Arc<World>,
     pub avatar: Model,
     pub car: Model,
+    pub tunnel_finishes: Option<[Vec<u8>; 2]>,
 }
 pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<Mvp> {
     let index = MapIndex::decode(&data.read("index.json").await?)?;
@@ -70,6 +71,7 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
         world: Arc::new(world),
         avatar,
         car,
+        tunnel_finishes: None,
     })
 }
 /// Start from one tile; independently completed jobs expand residency later.
@@ -95,6 +97,10 @@ pub async fn load_streamed(
         world: tile.world.clone(),
         avatar,
         car,
+        tunnel_finishes: Some([
+            assets.read("tunnel-wall.webp").await?,
+            assets.read("tunnel-soffit.webp").await?,
+        ]),
     };
     Ok((mvp, tile))
 }

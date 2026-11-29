@@ -474,3 +474,37 @@ Affected app/core/render tests, authored-door/deformation/allocation checks, Cli
 shared Wasm and release build pass. The texture dependency prerequisite has a
 temporary Cargo unused-dependency warning until its consumer lands. No timing or
 release qualification is inferred from these correctness checks.
+
+## Prepared native tunnel finishes
+
+Streamed tunnel shells now tag wall and soffit material families while keeping
+visibility, sidedness and the 44-byte vertex layout independent. Native reads the
+two existing WebP assets and prepares their shared textures, bindings and two
+sidedness pipelines before readiness. No texture decode, mip build or binding
+creation occurs in the draw path. Tile retirement and view changes reuse them.
+The source unlit shader uses sRGB decoding/output, flipped V, repeated U, clamped
+V and anisotropy four. Full mip chains total 8,388,600 GPU texture bytes; the same
+decoded RGBA payload is transient and dropped after upload, not reported as peak
+process memory. Capture/profiling records distinguish actor/tunnel textures from
+buffers. Prepared-tile CPU budgeting also includes the retained chunk-record vector.
+
+Source material/sampler fixtures, real WebP decoding/mips, capability failures,
+Naga/UV validation and material/visibility/sidedness composition checks pass.
+The live native Divadelní walking/Physical route still passes 51 source/layer
+checks and six views, with both material families present and exact texture byte
+counts recorded. Inspected TPV and eye views show upright wall tiles and ceiling
+panels/lights; overhead hides the lining and preserves the street above. Evidence
+is in `docs/evidence/rust-stage4/tunnels-smoke/`. Ceiling/portal geometry fitting,
+height-aware TPV camera collision, road materials/paint and other surveyed fits
+remain acceptance work. This closes the flat-color lining gap for this native
+route, not complete tunnel or presentation parity. Affected tests, Clippy, shared
+Wasm and release build pass; the temporary unused texture-dependency warning is
+resolved. Device/browser qualification and serialized performance captures remain
+open.
+
+Tram/metro readers and clock-only schedule helpers are also integrated as an
+independent Stage 7 preparation slice: 64 source parser cases, 672 schedule samples,
+19 scheduling-prefix steps and four real documents pass. Parsed source shape and
+runnable hourly tables are separate checks, with explicit JSON/resource limits.
+No transit movement, passengers, boarding or native schedule service is produced
+by those helpers; see [timetable boundaries](rust-transit-timetables.md).

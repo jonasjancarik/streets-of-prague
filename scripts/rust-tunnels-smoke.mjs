@@ -64,7 +64,12 @@ try{
      const p=driving?s.game.car:s.game.walker,d=(p.x-a[0])*direction[0]+(p.y-a[1])*direction[1];
      if(s.level===structure.level){entered=true;}
      if(!captured&&s.level===structure.level&&s.terrain-s.ground>3){
-       for(const view of ['third','overhead','eye']){await command({op:'view',view});await command({op:'capture',path:join(out,`${driving?'drive':'walk'}-${view}.png`)});}
+       for(const view of ['third','overhead','eye']){
+         await command({op:'view',view});const path=join(out,`${driving?'drive':'walk'}-${view}.png`);await command({op:'capture',path});
+         const meta=JSON.parse(readFileSync(path.replace(/\.png$/,'.json')));
+         assert.equal(meta.tunnel_texture_gpu_bytes,8388600);assert.equal(meta.tunnel_preparation_chain_bytes,8388600);
+         assert(meta.world_material_chunks[1]>0&&meta.world_material_chunks[2]>0,'lining material families lost before GPU readiness');
+       }
        await command({op:'view',view:'third'});captured=true;
      }
      if(d>outside.d+0.5)break;
