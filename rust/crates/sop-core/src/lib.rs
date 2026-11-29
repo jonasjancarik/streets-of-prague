@@ -3,6 +3,7 @@ pub mod boarding;
 pub mod camera;
 pub mod clock;
 pub mod driving;
+pub mod health;
 pub mod interaction;
 pub mod money;
 pub mod physical;
