@@ -1,0 +1,254 @@
+use anyhow::{Result, bail};
+use sop_world::{
+    MapIndex,
+    streaming::{Budget, Cache, Coverage, Demand, Readiness, TileId},
+    tile_job::TileBytes,
+};
+use std::{path::PathBuf, sync::Arc};
+
+fn demand(i: u32, required: bool) -> Demand {
+    Demand {
+        tile: TileId(i, 0),
+        priority: i as u64,
+        required,
+    }
+}
+fn cache() -> Cache<&'static str> {
+    Cache::new(Budget {
+        tiles: 3,
+        jobs: 2,
+        cpu_bytes: 100,
+        gpu_bytes: 100,
+    })
+    .unwrap()
+}
+#[test]
+fn pending_uploads_consume_budget_and_device_reset_keeps_collision() {
+    let mut c = cache();
+    c.reconcile([demand(0, true), demand(1, true)]).unwrap();
+    let jobs = c.requests();
+    for t in &jobs {
+        assert!(c.finish(*t, Ok(("tile", 10))));
+    }
+    assert!(c.reserve_upload(jobs[0], 70));
+    assert!(!c.reserve_upload(jobs[1], 40));
+    assert!(!c.playable(jobs[0].tile));
+    assert!(c.coarse_ready(jobs[0], 70));
+    assert!(c.fine_ready(jobs[0], 10));
+    assert_eq!(c.counts().gpu_bytes, 80);
+    c.reset_render();
+    assert_eq!(c.counts().gpu_bytes, 0);
+    assert_eq!(c.counts().collision_ready, 2);
+    assert!(!c.playable(jobs[0].tile));
+    assert!(c.reserve_upload(jobs[1], 100));
+    assert!(c.coarse_ready(jobs[1], 100));
+}
+
+#[test]
+fn streamed_collision_has_no_artificial_tile_border() {
+    let index=Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[20,10],"origin":[10,0],"tile":10,"cols":2,"rows":1,"tiles":[[0,0,0],[1,0,0]],"terrain":{"n":2,"step":10}}"#).unwrap());
+    let mut worlds = Vec::new();
+    for i in 0..2 {
+        let x = i as f64 * 10. - 10.;
+        let m = sop_world::TileMetadata::decode(
+            serde_json::json!({"i":i,"j":0,"box":[x,0.,x+10.,10.]})
+                .to_string()
+                .as_bytes(),
+            &index,
+            i,
+            0,
+        )
+        .unwrap();
+        let grid = sop_world::HeightGrid {
+            n: 2,
+            step: 10.,
+            heights: vec![1.; 4],
+            labels: None,
+        };
+        worlds.push(
+            sop_world::bounded::World::streamed_tile(
+                index.clone(),
+                sop_world::bounded::Tile { metadata: m, grid },
+                sop_world::Mesh::default(),
+                0,
+                0,
+            )
+            .unwrap(),
+        );
+    }
+    assert!(!worlds[0].blocked(-0.01, 5.));
+    assert!(!worlds[1].blocked(0., 5.));
+    assert_eq!(worlds[0].ground(0., 5.), worlds[1].ground(0., 5.));
+}
+
+#[test]
+fn teleport_rejects_stale_completion_and_preserves_job_backpressure() {
+    let mut c = cache();
+    c.reconcile([demand(0, true), demand(1, false)]).unwrap();
+    let old = c.requests();
+    assert_eq!(old.len(), 2);
+    assert_eq!(c.reconcile([demand(10, true)]).unwrap().len(), 2);
+    assert!(c.requests().is_empty()); // cancelled jobs still occupy worker slots
+    assert!(!c.finish(old[0], Ok(("stale", 10))));
+    let fresh = c.requests()[0];
+    assert_eq!(fresh.tile, TileId(10, 0));
+    assert!(c.finish(fresh, Ok(("current", 10))));
+    assert!(!c.finish(old[1], Ok(("also stale", 10))));
+    assert_eq!(c.counts().stale_results, 2);
+    assert_eq!(c.resident(TileId(10, 0)).unwrap().payload, Some("current"));
+    assert!(!c.playable(TileId(10, 0))); // collision alone never opens required ground
+    assert!(c.coarse_ready(fresh, 20));
+    assert!(c.playable(TileId(10, 0)));
+    assert!(c.fine_ready(fresh, 5));
+    assert_eq!(c.counts().gpu_bytes, 25);
+    assert!(!c.coarse_ready(old[0], 1));
+}
+
+#[test]
+fn revisiting_same_tile_never_accepts_previous_generation() {
+    let mut c = cache();
+    c.reconcile([demand(0, true)]).unwrap();
+    let old = c.requests()[0];
+    c.reconcile([demand(1, true)]).unwrap();
+    c.reconcile([demand(0, true)]).unwrap();
+    let new = c.requests()[0];
+    assert_ne!(old, new);
+    assert!(!c.finish(old, Ok(("old", 1))));
+    assert!(c.finish(new, Ok(("new", 1))));
+    assert!(!c.fine_ready(old, 1));
+    assert!(c.coarse_ready(new, 10));
+    assert_eq!(c.counts().required_missing, 0);
+}
+
+#[test]
+fn readiness_budgets_failures_retry_and_retirement_are_separate() {
+    let mut c = cache();
+    c.reconcile([demand(0, true), demand(1, false)]).unwrap();
+    let jobs = c.requests();
+    assert!(c.finish(jobs[0], Ok(("tile", 60))));
+    assert!(c.finish(jobs[1], Ok(("too large", 60))));
+    assert_eq!(c.counts().failed, 1);
+    assert_eq!(c.counts().cpu_bytes, 60);
+    assert!(!c.coarse_ready(jobs[0], 101));
+    assert_eq!(c.counts().required_missing, 1);
+    assert!(c.coarse_ready(jobs[0], 90));
+    assert!(!c.fine_ready(jobs[0], 11));
+    assert_eq!(
+        c.resident(TileId(0, 0)).unwrap().readiness,
+        Readiness::Coarse
+    );
+    c.reconcile([demand(1, true)]).unwrap();
+    assert_eq!(c.counts().gpu_bytes, 0);
+    assert!(c.retry(TileId(1, 0)));
+    let job = c.requests()[0];
+    assert!(c.finish(job, Err(anyhow::anyhow!("404 missing tile"))));
+    assert!(
+        c.resident(job.tile)
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("404")
+    );
+    assert!(c.retry(job.tile));
+    let job = c.requests()[0];
+    assert!(c.finish(job, Ok(("recovered", 60))));
+    assert!(c.coarse_ready(job, 60));
+    assert_eq!(c.counts().required_missing, 0);
+}
+
+#[test]
+fn required_priority_duplicates_and_failed_reconcile_preserve_playable_set() {
+    let mut c = cache();
+    let mut far = demand(9, true);
+    far.priority = 999;
+    c.reconcile([
+        demand(0, false),
+        demand(0, true),
+        far,
+        demand(2, false),
+        demand(3, false),
+    ])
+    .unwrap();
+    assert_eq!(c.counts().wanted, 3);
+    let jobs = c.requests();
+    assert_eq!(jobs[0].tile, TileId(0, 0));
+    assert_eq!(jobs[1].tile, TileId(9, 0));
+    assert!(c.reconcile((0..4).map(|i| demand(i, true))).is_err());
+    assert!(c.resident(TileId(9, 0)).is_some());
+}
+
+fn index() -> MapIndex {
+    MapIndex::decode(br#"{"format":2,"area":"test","built":"fixture","size":[110,100],"origin":[50,50],"tile":100,"cols":2,"rows":1,"tiles":[[0,0,0],[1,0,0]],"terrain":{"n":2,"step":100}}"#).unwrap()
+}
+#[test]
+fn camera_and_prediction_demand_respect_partial_bounds_and_missing_tiles() {
+    let coverage = Coverage::new(&index());
+    assert_eq!(coverage.at([-50., -50.]), Some(TileId(0, 0)));
+    assert_eq!(coverage.at([59.99, 49.99]), Some(TileId(1, 0)));
+    for point in [[60., 0.], [-50.01, 0.], [0., 50.], [f64::NAN, 0.]] {
+        assert_eq!(coverage.at(point), None);
+    }
+    let d = coverage
+        .demand([-40., 0.], [55., 0.], [20., 0.], 2)
+        .unwrap();
+    assert!(d.iter().any(|d| d.tile == TileId(1, 0)));
+    assert!(coverage.demand([0., 0.], [0., 0.], [0., 0.], 9).is_err());
+}
+
+struct Files(PathBuf);
+impl sop_world::AssetSource for Files {
+    async fn read(&self, path: &str) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(path))?)
+    }
+}
+// Futures here contain only immediate fixture reads; production scheduling belongs
+// to each host, not to sop-world or a mandatory native executor dependency.
+fn immediate<F: std::future::Future>(future: F) -> F::Output {
+    let mut f = std::pin::pin!(future);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match f.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(x) => x,
+        _ => panic!("fixture read unexpectedly pending"),
+    }
+}
+#[test]
+fn real_tile_build_is_owned_seam_safe_and_missing_payload_fails() -> Result<()> {
+    let source =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&std::fs::read(
+        source.0.join("index.json"),
+    )?)?);
+    let bytes = immediate(TileBytes::fetch(&source, &index, TileId(2, 1)))?;
+    let prepared = bytes.build(index.clone())?;
+    let w = &prepared.world;
+    let b = w.bounds;
+    assert_eq!(w.tiles.len(), 1);
+    assert!(
+        prepared
+            .chunks
+            .iter()
+            .map(|c| c.indices.len())
+            .sum::<usize>()
+            > 10_000
+    );
+    assert!(prepared.cpu_budget_bytes > w.retained_bytes()?);
+    assert!(w.terrain_triangles > 0 && w.building_triangles > 0 && w.surface_triangles > 0);
+    // There are no orange MVP perimeter panels in a streamed tile.
+    assert!(
+        !prepared
+            .chunks
+            .iter()
+            .flat_map(|c| &c.vertices)
+            .any(|v| v.color == [0.8, 0.40, 0.025])
+    );
+    assert!(w.ground(b[0] + 1., b[1] + 1.).is_finite());
+    struct Missing;
+    impl sop_world::AssetSource for Missing {
+        async fn read(&self, _: &str) -> Result<Vec<u8>> {
+            bail!("missing payload")
+        }
+    }
+    assert!(immediate(TileBytes::fetch(&Missing, &index, TileId(2, 1))).is_err());
+    Ok(())
+}

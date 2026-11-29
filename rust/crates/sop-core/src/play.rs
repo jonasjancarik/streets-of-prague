@@ -8,6 +8,14 @@ pub trait Ground {
     fn height(&self, x: f64, y: f64) -> f64;
     fn solid(&self, x: f64, y: f64) -> bool;
 }
+impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
+    fn height(&self, x: f64, y: f64) -> f64 {
+        (**self).height(x, y)
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        (**self).solid(x, y)
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Walker {
     pub x: f64,

@@ -41,6 +41,8 @@ separator for the [Stage 1 tile diagnostic](rust-stage1.md). Browser execution a
 full-city native performance remain separate milestones. The [Stage 3 qualification](rust-stage3.md)
 documents reproducible native timing, capability selection, measured MVP headroom
 and remaining pacing/coverage limits. Physical is the only handling mode.
+The [remaining-stage ledger](rust-port-status.md) tracks the full port and the
+in-progress `--stream` path, including its current geometry and acceptance limits.
 
 ### Testing
 

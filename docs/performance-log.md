@@ -2601,3 +2601,28 @@ spatial indexed geometry, readiness and memory against this baseline.
 the reproducible native runner and asynchronous bounded diagnostics. Workspace
 tests, Physical reference parity, formatting, Clippy, Wasm compilation and native
 PNG checks passed. Local raw evidence is `docs/evidence/rust-stage3/` (ignored).
+
+## 29 November 2026 — Rust streaming lifecycle and indexed chunks
+
+The first Stage 4 path is opt-in with `--stream`; the preloaded Stage 3 baseline
+remains available. It separates generation-tagged tile jobs, collision/coarse/fine
+readiness and render visibility. Two jobs bound preparation concurrency; the native
+host admits up to 4 MiB of world uploads per presented frame. Provisional 64 m render
+cells use indexed geometry, at most 8,192 triangles per chunk and conservative
+camera-matrix frustum visibility. Shared pipelines/bindings are retained. This is
+architecture implementation, not a measured whole-city frame-rate improvement.
+
+An actual native HTTP test delayed metadata, injected missing/corrupt height files,
+rejected two stale completions after travel, retried failures and converged required
+ground before walking/entering/accelerating. Third-person, normal overhead and eye
+captures were inspected. Tests cover bounded upload chunks, index/triangle/normal
+conservation, frustum edge cases, job/backpressure and independent readiness. Work
+timing now includes stream installation; counters distinguish tested/culled chunks,
+logical GPU bytes and conservative CPU residency accounting.
+
+Still required: terrain labels/TINs and layered structures, remaining world builders,
+fresh-district/warm-return memory and frame-tail measurements, scratch/retirement
+accounting and 32/64 m granularity controls. Do not infer those results from the
+bounded lifecycle test or use missing world content as a speedup. The
+[full remaining-stage ledger](rust-port-status.md) keeps these gates open; working
+records are `docs/evidence/rust-stage4/` (ignored).

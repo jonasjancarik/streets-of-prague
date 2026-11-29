@@ -2,6 +2,7 @@
 use crate::{HeightGrid, MapIndex, Mesh, TileMetadata};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
+use std::sync::Arc;
 fn point(p: [f64; 2], h: f64) -> [f32; 3] {
     sop_core::render_position(p[0], p[1], h)
 }
@@ -29,7 +30,7 @@ pub struct Tile {
     pub grid: HeightGrid,
 }
 pub struct World {
-    pub index: MapIndex,
+    pub index: Arc<MapIndex>,
     pub tiles: Vec<Tile>,
     pub mesh: Mesh,
     pub terrain_triangles: usize,
@@ -39,6 +40,7 @@ pub struct World {
     cells: Vec<u8>,
     width: usize,
     height: usize,
+    perimeter: bool,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -75,8 +77,57 @@ impl World {
             (index.size[0] - index.origin[0]).min(135.),
             (index.size[1] - index.origin[1]).min(440.),
         ];
+        Self::build(
+            Arc::new(index),
+            tiles,
+            mesh,
+            terrain_triangles,
+            building_triangles,
+            bounds,
+            true,
+        )
+    }
+    /// Build one collision/render tile away from the frame thread. Streamed tiles
+    /// have no artificial play-area panels or solid half-metre seams.
+    pub fn streamed_tile(
+        index: Arc<MapIndex>,
+        tile: Tile,
+        mesh: Mesh,
+        terrain_triangles: usize,
+        building_triangles: usize,
+    ) -> Result<Self> {
+        let bounds = tile.metadata.r#box;
+        Self::build(
+            index,
+            vec![tile],
+            mesh,
+            terrain_triangles,
+            building_triangles,
+            bounds,
+            false,
+        )
+    }
+    fn build(
+        index: Arc<MapIndex>,
+        tiles: Vec<Tile>,
+        mesh: Mesh,
+        terrain_triangles: usize,
+        building_triangles: usize,
+        bounds: [f64; 4],
+        perimeter: bool,
+    ) -> Result<Self> {
+        ensure!(
+            bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
+            "invalid collision bounds"
+        );
         let width = ((bounds[2] - bounds[0]) * 2.).ceil() as usize;
         let height = ((bounds[3] - bounds[1]) * 2.).ceil() as usize;
+        ensure!(
+            width
+                .checked_mul(height)
+                .is_some_and(|n| n <= 16 * 1024 * 1024),
+            "collision tile exceeds cell budget"
+        );
         let mut world = Self {
             index,
             tiles,
@@ -88,6 +139,7 @@ impl World {
             cells: vec![0; width * height],
             width,
             height,
+            perimeter,
         };
         let mut polys = Vec::new();
         for tile in &world.tiles {
@@ -224,12 +276,16 @@ impl World {
         world.surface_triangles = mesh.vertices.len() / 3;
         world.mesh.vertices.extend(mesh.vertices);
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
-        for (a, b) in [
-            ([bounds[0], bounds[1]], [bounds[2], bounds[1]]),
-            ([bounds[2], bounds[1]], [bounds[2], bounds[3]]),
-            ([bounds[2], bounds[3]], [bounds[0], bounds[3]]),
-            ([bounds[0], bounds[3]], [bounds[0], bounds[1]]),
-        ] {
+        for (a, b) in if perimeter {
+            vec![
+                ([bounds[0], bounds[1]], [bounds[2], bounds[1]]),
+                ([bounds[2], bounds[1]], [bounds[2], bounds[3]]),
+                ([bounds[2], bounds[3]], [bounds[0], bounds[3]]),
+                ([bounds[0], bounds[3]], [bounds[0], bounds[1]]),
+            ]
+        } else {
+            Vec::new()
+        } {
             let len = (b[0] - a[0]).hypot(b[1] - a[1]);
             let steps = (len / 2.).ceil() as usize;
             for n in 0..steps {
@@ -342,18 +398,33 @@ impl World {
             .unwrap_or(0.)
     }
     pub fn blocked(&self, x: f64, y: f64) -> bool {
+        let margin = if self.perimeter { 0.5 } else { 0. };
         if !x.is_finite()
             || !y.is_finite()
-            || x < self.bounds[0] + 0.5
-            || y < self.bounds[1] + 0.5
-            || x >= self.bounds[2] - 0.5
-            || y >= self.bounds[3] - 0.5
+            || x < self.bounds[0] + margin
+            || y < self.bounds[1] + margin
+            || x >= self.bounds[2] - margin
+            || y >= self.bounds[3] - margin
         {
             return true;
         }
         let col = ((x - self.bounds[0]) * 2.) as usize;
         let row = ((y - self.bounds[1]) * 2.) as usize;
         row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
+    }
+    pub fn retained_bytes(&self) -> Result<usize> {
+        // Shared MapIndex is counted by the host once. Metadata's serde buffers are
+        // estimated by serialised source bytes in PreparedTile, not omitted here.
+        crate::streaming::checked_bytes([
+            self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
+            self.cells.capacity(),
+            self.tiles
+                .iter()
+                .map(|t| {
+                    t.grid.heights.capacity() * 8 + t.grid.labels.as_ref().map_or(0, Vec::capacity)
+                })
+                .sum(),
+        ])
     }
 }
 impl sop_core::play::Ground for World {

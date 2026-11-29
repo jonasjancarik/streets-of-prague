@@ -1,0 +1,421 @@
+//! Host-independent tile lifetime. Jobs return owned data and generation tickets;
+//! the application installs at a frame boundary, never from a worker callback.
+use crate::{MAX_ASSET_BYTES, MapIndex};
+use anyhow::{Result, ensure};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct TileId(pub u32, pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Ticket {
+    pub tile: TileId,
+    pub generation: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Demand {
+    pub tile: TileId,
+    /// Lower values load first. Collision/coarse readiness outranks fine detail.
+    pub priority: u64,
+    pub required: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Budget {
+    pub tiles: usize,
+    pub jobs: usize,
+    pub cpu_bytes: usize,
+    pub gpu_bytes: usize,
+}
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            tiles: 64,
+            jobs: 2,
+            cpu_bytes: 256 * 1024 * 1024,
+            gpu_bytes: 256 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Readiness {
+    Queued,
+    Loading,
+    Collision,
+    Coarse,
+    Fine,
+    Failed,
+}
+
+pub struct Resident<T> {
+    pub ticket: Ticket,
+    pub readiness: Readiness,
+    pub payload: Option<T>,
+    pub cpu_bytes: usize,
+    pub gpu_bytes: usize,
+    pub error: Option<String>,
+    demand: Demand,
+}
+impl<T> Resident<T> {
+    pub fn required(&self) -> bool {
+        self.demand.required
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Counts {
+    pub wanted: usize,
+    pub pending_jobs: usize,
+    pub collision_ready: usize,
+    pub coarse_ready: usize,
+    pub fine_ready: usize,
+    pub failed: usize,
+    pub required_missing: usize,
+    pub cpu_bytes: usize,
+    pub gpu_bytes: usize,
+    pub stale_results: u64,
+}
+
+pub struct Cache<T> {
+    budget: Budget,
+    entries: BTreeMap<TileId, Resident<T>>,
+    // Includes superseded jobs until their host acknowledges completion. Teleport
+    // cannot create unlimited background work by repeatedly freeing visible slots.
+    in_flight: BTreeSet<Ticket>,
+    generation: u64,
+    stale_results: u64,
+}
+impl<T> Cache<T> {
+    pub fn new(budget: Budget) -> Result<Self> {
+        ensure!(
+            budget.tiles > 0 && budget.jobs > 0 && budget.jobs <= budget.tiles,
+            "invalid tile/job budget"
+        );
+        ensure!(
+            budget.cpu_bytes > 0 && budget.gpu_bytes > 0,
+            "invalid residency budget"
+        );
+        Ok(Self {
+            budget,
+            entries: BTreeMap::new(),
+            in_flight: BTreeSet::new(),
+            generation: 0,
+            stale_results: 0,
+        })
+    }
+    /// Return retired tickets so the renderer can remove resources independently.
+    /// A rejected demand leaves the previous playable set unchanged.
+    pub fn reconcile(&mut self, demands: impl IntoIterator<Item = Demand>) -> Result<Vec<Ticket>> {
+        let mut wanted = BTreeMap::<TileId, Demand>::new();
+        for d in demands {
+            wanted
+                .entry(d.tile)
+                .and_modify(|old| {
+                    old.required |= d.required;
+                    old.priority = old.priority.min(d.priority);
+                })
+                .or_insert(d);
+        }
+        ensure!(
+            wanted.values().filter(|d| d.required).count() <= self.budget.tiles,
+            "required tiles exceed residency slots"
+        );
+        let mut ranked: Vec<_> = wanted.into_values().collect();
+        ranked.sort_by_key(|d| (!d.required, d.priority, d.tile));
+        ranked.truncate(self.budget.tiles);
+        let wanted: BTreeMap<_, _> = ranked.into_iter().map(|d| (d.tile, d)).collect();
+        let retired: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(id, _)| !wanted.contains_key(id))
+            .map(|(_, e)| e.ticket)
+            .collect();
+        for ticket in &retired {
+            self.entries.remove(&ticket.tile);
+        }
+        for (id, demand) in wanted {
+            if let Some(entry) = self.entries.get_mut(&id) {
+                entry.demand = demand;
+            } else {
+                self.generation = self
+                    .generation
+                    .checked_add(1)
+                    .expect("tile generation exhausted");
+                self.entries.insert(
+                    id,
+                    Resident {
+                        ticket: Ticket {
+                            tile: id,
+                            generation: self.generation,
+                        },
+                        readiness: Readiness::Queued,
+                        payload: None,
+                        cpu_bytes: 0,
+                        gpu_bytes: 0,
+                        error: None,
+                        demand,
+                    },
+                );
+            }
+        }
+        Ok(retired)
+    }
+    /// Claim bounded work. The caller must eventually finish even a cancelled job.
+    pub fn requests(&mut self) -> Vec<Ticket> {
+        let room = self.budget.jobs.saturating_sub(self.in_flight.len());
+        let mut queued: Vec<_> = self
+            .entries
+            .values()
+            .filter(|e| e.readiness == Readiness::Queued)
+            .map(|e| (e.demand, e.ticket))
+            .collect();
+        queued.sort_by_key(|(d, _)| (!d.required, d.priority, d.tile));
+        queued
+            .into_iter()
+            .take(room)
+            .map(|(_, ticket)| {
+                self.entries.get_mut(&ticket.tile).unwrap().readiness = Readiness::Loading;
+                self.in_flight.insert(ticket);
+                ticket
+            })
+            .collect()
+    }
+    /// Stale completions are dropped without replacing newer collision/geometry.
+    /// CPU budget rejection remains visible and requires explicit retry/backpressure.
+    pub fn finish(&mut self, ticket: Ticket, result: Result<(T, usize)>) -> bool {
+        if !self.in_flight.remove(&ticket) {
+            return false;
+        }
+        if self
+            .entries
+            .get(&ticket.tile)
+            .is_none_or(|e| e.ticket != ticket)
+        {
+            self.stale_results += 1;
+            return false;
+        }
+        let used: usize = self.entries.values().map(|e| e.cpu_bytes).sum();
+        let entry = self.entries.get_mut(&ticket.tile).unwrap();
+        match result {
+            Ok((payload, bytes)) if bytes <= self.budget.cpu_bytes.saturating_sub(used) => {
+                entry.payload = Some(payload);
+                entry.cpu_bytes = bytes;
+                entry.readiness = Readiness::Collision;
+            }
+            Ok(_) => {
+                entry.readiness = Readiness::Failed;
+                entry.error = Some("CPU residency budget exhausted".into());
+            }
+            Err(error) => {
+                entry.readiness = Readiness::Failed;
+                entry.error = Some(format!("{error:#}"));
+            }
+        }
+        true
+    }
+    pub fn retry(&mut self, id: TileId) -> bool {
+        if let Some(e) = self.entries.get_mut(&id)
+            && e.readiness == Readiness::Failed
+        {
+            e.error = None;
+            e.readiness = Readiness::Queued;
+            return true;
+        }
+        false
+    }
+    pub fn resident(&self, id: TileId) -> Option<&Resident<T>> {
+        self.entries.get(&id)
+    }
+    pub fn residents(&self) -> impl Iterator<Item = &Resident<T>> {
+        self.entries.values()
+    }
+    /// Called only after the renderer has installed a complete, usable coarse mesh.
+    /// A failed reservation leaves collision data available and coarse readiness false.
+    pub fn coarse_ready(&mut self, ticket: Ticket, gpu_bytes: usize) -> bool {
+        let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
+        let Some(e) = self.entries.get_mut(&ticket.tile) else {
+            return false;
+        };
+        if e.ticket != ticket
+            || e.readiness != Readiness::Collision
+            || gpu_bytes > self.budget.gpu_bytes.saturating_sub(used - e.gpu_bytes)
+        {
+            return false;
+        }
+        e.gpu_bytes = gpu_bytes;
+        e.readiness = Readiness::Coarse;
+        true
+    }
+    /// Pending GPU allocations consume the budget before becoming playable.
+    pub fn reserve_upload(&mut self, ticket: Ticket, bytes: usize) -> bool {
+        let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
+        let Some(e) = self.entries.get_mut(&ticket.tile) else {
+            return false;
+        };
+        if e.ticket != ticket
+            || e.readiness != Readiness::Collision
+            || bytes > self.budget.gpu_bytes.saturating_sub(used - e.gpu_bytes)
+        {
+            return false;
+        }
+        e.gpu_bytes = bytes;
+        true
+    }
+    /// Fine completion has its own generation gate; keep coarse visible until this.
+    pub fn fine_ready(&mut self, ticket: Ticket, additional_gpu_bytes: usize) -> bool {
+        let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
+        let Some(e) = self.entries.get_mut(&ticket.tile) else {
+            return false;
+        };
+        if e.ticket != ticket
+            || e.readiness != Readiness::Coarse
+            || additional_gpu_bytes > self.budget.gpu_bytes.saturating_sub(used)
+        {
+            return false;
+        }
+        e.gpu_bytes += additional_gpu_bytes;
+        e.readiness = Readiness::Fine;
+        true
+    }
+    pub fn playable(&self, id: TileId) -> bool {
+        self.entries
+            .get(&id)
+            .is_some_and(|e| matches!(e.readiness, Readiness::Coarse | Readiness::Fine))
+    }
+    /// Device recovery retains CPU/collision data and reinstalls all GPU pages.
+    pub fn reset_render(&mut self) {
+        for e in self.entries.values_mut() {
+            if matches!(e.readiness, Readiness::Coarse | Readiness::Fine) {
+                e.readiness = Readiness::Collision;
+            }
+            e.gpu_bytes = 0;
+        }
+    }
+    pub fn counts(&self) -> Counts {
+        let mut c = Counts {
+            wanted: self.entries.len(),
+            pending_jobs: self.in_flight.len(),
+            stale_results: self.stale_results,
+            ..Default::default()
+        };
+        for e in self.entries.values() {
+            if e.payload.is_some() {
+                c.collision_ready += 1;
+            }
+            if matches!(e.readiness, Readiness::Coarse | Readiness::Fine) {
+                c.coarse_ready += 1;
+            }
+            if e.readiness == Readiness::Fine {
+                c.fine_ready += 1;
+            }
+            if e.readiness == Readiness::Failed {
+                c.failed += 1;
+            }
+            if e.demand.required && !self.playable(e.ticket.tile) {
+                c.required_missing += 1;
+            }
+            c.cpu_bytes += e.cpu_bytes;
+            c.gpu_bytes += e.gpu_bytes;
+        }
+        c
+    }
+}
+
+/// Indexed tile membership avoids scanning the entire city every redraw.
+pub struct Coverage {
+    available: BTreeSet<TileId>,
+    tile: f64,
+    origin: [f64; 2],
+    size: [f64; 2],
+}
+impl Coverage {
+    pub fn new(index: &MapIndex) -> Self {
+        Self {
+            available: index.tiles.iter().map(|t| TileId(t[0], t[1])).collect(),
+            tile: index.tile,
+            origin: index.origin,
+            size: index.size,
+        }
+    }
+    pub fn at(&self, point: [f64; 2]) -> Option<TileId> {
+        if point.iter().any(|p| !p.is_finite()) {
+            return None;
+        }
+        if (0..2).any(|a| point[a] < -self.origin[a] || point[a] >= self.size[a] - self.origin[a]) {
+            return None;
+        }
+        let i = ((point[0] + self.origin[0]) / self.tile).floor();
+        let j = ((point[1] + self.origin[1]) / self.tile).floor();
+        if i < 0. || j < 0. || i > u32::MAX as f64 || j > u32::MAX as f64 {
+            return None;
+        }
+        let id = TileId(i as u32, j as u32);
+        self.available.contains(&id).then_some(id)
+    }
+    /// Separate player/occupied-vehicle ground from camera-driven render demand.
+    /// Supply prediction in metres; a distant orbit or teleport changes demand now.
+    pub fn demand(
+        &self,
+        player: [f64; 2],
+        eye: [f64; 2],
+        predicted: [f64; 2],
+        radius: u32,
+    ) -> Result<Vec<Demand>> {
+        ensure!(
+            radius <= 8,
+            "streaming radius exceeds bounded request window"
+        );
+        ensure!(
+            [player, eye, predicted]
+                .iter()
+                .flatten()
+                .all(|p| p.is_finite()),
+            "nonfinite streaming position"
+        );
+        let mut out = Vec::new();
+        for (point, required, tier) in [(player, true, 0), (predicted, true, 1), (eye, false, 2)] {
+            let Some(center) = self.at(point) else {
+                continue;
+            };
+            let reach = if required { 1 } else { radius as i64 };
+            for dj in -reach..=reach {
+                for di in -reach..=reach {
+                    let i = center.0 as i64 + di;
+                    let j = center.1 as i64 + dj;
+                    if i < 0 || j < 0 || i > u32::MAX as i64 || j > u32::MAX as i64 {
+                        continue;
+                    }
+                    let id = TileId(i as u32, j as u32);
+                    if self.available.contains(&id) {
+                        out.push(Demand {
+                            tile: id,
+                            required,
+                            priority: tier * 1000 + (di * di + dj * dj) as u64,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Bound the sum of retained components before adding to the cache. Encoded reads
+/// are separately bounded by AssetSource; a host also limits concurrent builders.
+pub fn checked_bytes(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
+    let mut bytes = 0usize;
+    for part in parts {
+        bytes = bytes
+            .checked_add(part)
+            .ok_or_else(|| anyhow::anyhow!("tile byte count overflow"))?;
+    }
+    ensure!(
+        bytes <= MAX_ASSET_BYTES * 4,
+        "prepared tile exceeds decoded byte budget"
+    );
+    Ok(bytes)
+}

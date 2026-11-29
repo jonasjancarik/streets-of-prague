@@ -72,6 +72,7 @@ pub struct Frame {
     pub interval_ms: f64,
     pub simulation_dt_ms: f64,
     pub driver_ms: f64,
+    pub stream_install_ms: f64,
     pub simulation_ms: f64,
     pub extraction_ms: f64,
     pub audio_ms: f64,
@@ -220,7 +221,7 @@ impl Profiler {
             }
         };
         let report = json!({"schema":1,"metadata":metadata,"startup":self.trace.spans.lock().unwrap().as_slice(),"events":self.events,"memory":self.memories,"inputs":self.inputs,"gpu_completions":self.completions.lock().unwrap().as_slice(),"frames":self.frames,"gpu_samples":self.gpu,"dropped_frames":self.dropped_frames,"dropped_gpu_samples":self.dropped_gpu_samples,"dropped_inputs":self.dropped_inputs,
-            "summary":{"interval_ms":summary(&self.frames.iter().filter(|f|f.interval_valid).map(|f|f.interval_ms).collect::<Vec<_>>()),"driver_ms":values(|f|f.driver_ms),"simulation_ms":values(|f|f.simulation_ms),"extraction_ms":values(|f|f.extraction_ms),"audio_ms":values(|f|f.audio_ms),"acquire_ms":values(|f|f.acquire_ms),"encoding_ms":values(|f|f.draw.encode_ms),"submit_ms":values(|f|f.draw.submit_ms),"present_ms":values(|f|f.present_ms),"cpu_work_ms":values(|f|f.cpu_work_ms),"gpu_scene_ms":summary(&self.gpu.iter().map(|s|s.scene_ms).collect::<Vec<_>>()),"gpu_hud_ms":summary(&self.gpu.iter().filter_map(|s|s.hud_ms).collect::<Vec<_>>())}});
+            "summary":{"interval_ms":summary(&self.frames.iter().filter(|f|f.interval_valid).map(|f|f.interval_ms).collect::<Vec<_>>()),"driver_ms":values(|f|f.driver_ms),"stream_install_ms":values(|f|f.stream_install_ms),"simulation_ms":values(|f|f.simulation_ms),"extraction_ms":values(|f|f.extraction_ms),"audio_ms":values(|f|f.audio_ms),"acquire_ms":values(|f|f.acquire_ms),"encoding_ms":values(|f|f.draw.encode_ms),"submit_ms":values(|f|f.draw.submit_ms),"present_ms":values(|f|f.present_ms),"cpu_work_ms":values(|f|f.cpu_work_ms),"gpu_scene_ms":summary(&self.gpu.iter().map(|s|s.scene_ms).collect::<Vec<_>>()),"gpu_hud_ms":summary(&self.gpu.iter().filter_map(|s|s.hud_ms).collect::<Vec<_>>())}});
         std::fs::write(path, serde_json::to_vec(&report)?)?;
         Ok(())
     }

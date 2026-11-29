@@ -1,0 +1,260 @@
+//! Native workers and bounded installation; shared cache owns readiness.
+use crate::{
+    Event,
+    assets::Assets,
+    profiling::{Trace, TrackedAssets},
+};
+use anyhow::Result;
+use sop_core::play::Ground;
+use sop_render::Renderer;
+use sop_world::{
+    MapIndex,
+    bounded::World,
+    streaming::{Budget, Cache, Coverage, Readiness, Ticket},
+    tile_job::{PreparedTile, TileBytes},
+};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use winit::event_loop::EventLoopProxy;
+
+pub struct Streaming {
+    pub cache: Cache<PreparedTile>,
+    pub coverage: Coverage,
+    index: Arc<MapIndex>,
+    source: Arc<TrackedAssets>,
+    uploads: BTreeMap<Ticket, usize>,
+    last_demand: Option<Instant>,
+    ready: bool,
+}
+impl Streaming {
+    pub fn new(seed: PreparedTile, location: &str, trace: Arc<Trace>) -> Result<Self> {
+        let index = seed.world.index.clone();
+        let coverage = Coverage::new(&index);
+        let mut cache = Cache::new(Budget {
+            tiles: 49,
+            jobs: 2,
+            cpu_bytes: 768 * 1024 * 1024,
+            gpu_bytes: 512 * 1024 * 1024,
+        })?;
+        let tile = &seed.world.tiles[0].metadata;
+        cache.reconcile([sop_world::streaming::Demand {
+            tile: sop_world::streaming::TileId(tile.i, tile.j),
+            priority: 0,
+            required: true,
+        }])?;
+        let ticket = cache.requests()[0];
+        let bytes = seed.cpu_budget_bytes;
+        cache.finish(ticket, Ok((seed, bytes)));
+        Ok(Self {
+            cache,
+            coverage,
+            index,
+            source: Arc::new(TrackedAssets {
+                inner: Assets::new(location)?,
+                trace,
+                kind: "stream",
+            }),
+            uploads: BTreeMap::new(),
+            last_demand: None,
+            ready: false,
+        })
+    }
+    pub fn invalidate(&mut self) {
+        self.last_demand = None;
+    }
+    pub fn update(
+        &mut self,
+        game: &mut sop_core::play::Game,
+        eye: [f64; 2],
+        renderer: &mut Renderer,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &EventLoopProxy<Event>,
+    ) -> Result<()> {
+        if self
+            .last_demand
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
+        {
+            let (p, v) = if game.driving {
+                ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
+            } else {
+                (
+                    [game.walker.x, game.walker.y],
+                    [
+                        game.walker.h.cos() * game.walker.speed,
+                        game.walker.h.sin() * game.walker.speed,
+                    ],
+                )
+            };
+            let mut demand =
+                self.coverage
+                    .demand(p, eye, [p[0] + v[0] * 3., p[1] + v[1] * 3.], 2)?;
+            if !game.driving {
+                demand.extend(self.coverage.demand(
+                    [game.car.x, game.car.y],
+                    eye,
+                    [game.car.x, game.car.y],
+                    0,
+                )?);
+            }
+            for ticket in self.cache.reconcile(demand)? {
+                self.uploads.remove(&ticket);
+                renderer.retire_tile(ticket);
+            }
+            self.last_demand = Some(Instant::now());
+        }
+        for ticket in self.cache.requests() {
+            let source = self.source.clone();
+            let index = self.index.clone();
+            let proxy = proxy.clone();
+            runtime.spawn(async move {
+                let result = async {
+                    let bytes = TileBytes::fetch(&*source, &index, ticket.tile).await?;
+                    let trace = source.trace.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let begin = Instant::now();
+                        let result = bytes.build(index);
+                        trace.span(
+                            format!("tile_build_{}_{}", ticket.tile.0, ticket.tile.1),
+                            begin,
+                            result.as_ref().ok().map(|p| p.cpu_budget_bytes),
+                        );
+                        result
+                    })
+                    .await?
+                }
+                .await;
+                let _ = proxy.send_event(Event::StreamTile(
+                    ticket,
+                    result.map_err(|e: anyhow::Error| format!("{e:#}")),
+                ));
+            });
+        }
+        let mut bytes_left = 4 * 1024 * 1024;
+        let mut ready: Vec<_> = self
+            .cache
+            .residents()
+            .filter(|e| e.readiness == Readiness::Collision)
+            .map(|e| e.ticket)
+            .collect();
+        ready.sort_by_key(|t| (!self.cache.resident(t.tile).unwrap().required(), *t));
+        for ticket in ready {
+            let tile = self
+                .cache
+                .resident(ticket.tile)
+                .unwrap()
+                .payload
+                .as_ref()
+                .unwrap();
+            let total = tile.chunks.iter().map(|c| c.bytes()).sum();
+            if !self.cache.reserve_upload(ticket, total) {
+                continue;
+            }
+            let tile = self
+                .cache
+                .resident(ticket.tile)
+                .unwrap()
+                .payload
+                .as_ref()
+                .unwrap();
+            let at = self.uploads.entry(ticket).or_default();
+            while let Some(chunk) = tile.chunks.get(*at) {
+                if chunk.bytes() > bytes_left {
+                    break;
+                }
+                renderer.upload_chunk(ticket, chunk);
+                bytes_left -= chunk.bytes();
+                *at += 1;
+            }
+            if *at == tile.chunks.len() {
+                renderer.commit_tile(ticket);
+                self.cache.coarse_ready(ticket, total);
+                self.uploads.remove(&ticket);
+            }
+            if bytes_left == 0 {
+                break;
+            }
+        }
+        let ready = self.can_tick(game);
+        if ready && !self.ready {
+            game.camera.fresh = true;
+        }
+        self.ready = ready;
+        Ok(())
+    }
+    fn world(&self, x: f64, y: f64) -> Option<&World> {
+        self.coverage
+            .at([x, y])
+            .and_then(|id| self.cache.resident(id))
+            .and_then(|e| e.payload.as_ref())
+            .map(|p| p.world.as_ref())
+    }
+    pub fn ground(&self, x: f64, y: f64) -> f64 {
+        self.world(x, y).map_or(0., |w| w.ground(x, y))
+    }
+    pub fn blocked(&self, x: f64, y: f64) -> bool {
+        self.coverage
+            .at([x, y])
+            .is_none_or(|id| !self.cache.playable(id))
+            || self.world(x, y).is_none_or(|w| w.blocked(x, y))
+    }
+    pub fn can_tick(&self, g: &sop_core::play::Game) -> bool {
+        let points = [[g.car.x, g.car.y], [g.walker.x, g.walker.y]];
+        points[..if g.driving { 1 } else { 2 }].iter().all(|p| {
+            [-8., 8.].into_iter().all(|x| {
+                [-8., 8.].into_iter().all(|y| {
+                    self.coverage
+                        .at([p[0] + x, p[1] + y])
+                        .is_some_and(|id| self.cache.playable(id))
+                })
+            })
+        })
+    }
+    pub fn retry(&mut self) {
+        let ids: Vec<_> = self
+            .cache
+            .residents()
+            .filter(|e| e.readiness == Readiness::Failed)
+            .map(|e| e.ticket.tile)
+            .collect();
+        for id in ids {
+            self.cache.retry(id);
+        }
+    }
+    pub fn device_reset(&mut self) {
+        self.uploads.clear();
+        self.cache.reset_render();
+    }
+}
+
+pub enum GroundView<'a> {
+    Bounded(&'a World),
+    Stream(&'a Streaming),
+}
+impl<'a> GroundView<'a> {
+    pub fn new(bounded: &'a World, stream: Option<&'a Streaming>) -> Self {
+        stream.map_or(Self::Bounded(bounded), Self::Stream)
+    }
+    pub fn ground(&self, x: f64, y: f64) -> f64 {
+        match self {
+            Self::Bounded(w) => w.ground(x, y),
+            Self::Stream(w) => w.ground(x, y),
+        }
+    }
+    pub fn blocked(&self, x: f64, y: f64) -> bool {
+        match self {
+            Self::Bounded(w) => w.blocked(x, y),
+            Self::Stream(w) => w.blocked(x, y),
+        }
+    }
+}
+impl Ground for GroundView<'_> {
+    fn height(&self, x: f64, y: f64) -> f64 {
+        self.ground(x, y)
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.blocked(x, y)
+    }
+}

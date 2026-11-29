@@ -7,8 +7,9 @@ use sop_world::{
     models::Model,
     unpack,
 };
+use std::sync::Arc;
 pub struct Mvp {
-    pub world: World,
+    pub world: Arc<World>,
     pub avatar: Model,
     pub car: Model,
 }
@@ -62,7 +63,34 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
         car_vertices = car.vertices.len(),
         "native MVP ready"
     );
-    Ok(Mvp { world, avatar, car })
+    Ok(Mvp {
+        world: Arc::new(world),
+        avatar,
+        car,
+    })
+}
+/// Start from one tile; independently completed jobs expand residency later.
+pub async fn load_streamed(
+    data: &impl AssetSource,
+    assets: &impl AssetSource,
+    at: [f64; 2],
+) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
+    let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
+    let coverage = sop_world::streaming::Coverage::new(&index);
+    let id = coverage
+        .at(at)
+        .context("initial position outside available map tiles")?;
+    let tile = sop_world::tile_job::TileBytes::fetch(data, &index, id)
+        .await?
+        .build(index)?;
+    let avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
+    let car = Model::decode(&assets.read("cars.glb").await?, false)?;
+    let mvp = Mvp {
+        world: tile.world.clone(),
+        avatar,
+        car,
+    };
+    Ok((mvp, tile))
 }
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -101,5 +129,12 @@ pub enum Command {
     Capture {
         path: String,
     },
+    /// Hold simulation until the streamed destination has collision/coarse data.
+    Travel {
+        x: f64,
+        y: f64,
+        h: f64,
+    },
+    RetryTiles,
     Shutdown,
 }

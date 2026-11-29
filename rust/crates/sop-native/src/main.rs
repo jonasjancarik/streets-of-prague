@@ -2,6 +2,7 @@ mod assets;
 mod audio;
 mod benchmark;
 mod profiling;
+mod streaming;
 mod test_server;
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -22,6 +23,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use streaming::{GroundView, Streaming};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -63,6 +65,9 @@ struct Options {
     /// Run the Stage 1 single-tile diagnostic instead of the playable MVP
     #[arg(long)]
     foundation: bool,
+    /// Stage 4 tile streaming; the bounded Stage 3 baseline stays the default.
+    #[arg(long)]
+    stream: bool,
     #[arg(long, default_value = "../public")]
     assets: String,
     #[arg(long)]
@@ -97,7 +102,15 @@ struct Options {
 }
 enum Event {
     Loaded(Arc<Scene>),
-    LoadedMvp(Arc<Mvp>, Vec<audio::Clip>),
+    LoadedMvp(
+        Arc<Mvp>,
+        Vec<audio::Clip>,
+        Option<Box<sop_world::tile_job::PreparedTile>>,
+    ),
+    StreamTile(
+        sop_world::streaming::Ticket,
+        Result<sop_world::tile_job::PreparedTile, String>,
+    ),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
@@ -131,6 +144,7 @@ struct App {
     window: Option<Arc<Window>>,
     scene: Option<Arc<Scene>>,
     mvp: Option<Arc<Mvp>>,
+    streaming: Option<Streaming>,
     game: Game,
     input: Controls,
     keys: std::collections::HashSet<KeyCode>,
@@ -393,6 +407,11 @@ impl App {
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
         record["profile"] = format!("{:?}", r.capabilities.profile).into();
         record["lifecycle_step"] = self.smoke_step.into();
+        if let Some(stream) = &self.streaming {
+            record["streaming"] = serde_json::to_value(stream.cache.counts())?;
+            record["tiles"] = stream.cache.counts().coarse_ready.into();
+            record["world_triangles"] = r.world_triangles().into();
+        }
         std::fs::write(
             path.with_extension("json"),
             serde_json::to_vec_pretty(&record)?,
@@ -404,17 +423,23 @@ impl App {
         let Some(mvp) = &self.mvp else {
             return;
         };
-        if self.game.car.physical.is_none() {
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        if self.game.car.physical.is_none()
+            && self
+                .streaming
+                .as_ref()
+                .is_none_or(|s| s.can_tick(&self.game))
+        {
             self.game.car.velocity(
                 Controls {
                     handbrake: true,
                     ..Default::default()
                 },
-                &mvp.world,
+                &world,
                 1. / 240.,
             );
         }
-        self.camera = Some(self.game.camera(&mvp.world, dt));
+        self.camera = Some(self.game.camera(&world, dt));
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -422,7 +447,7 @@ impl App {
         let w = &g.walker;
         let model = Mat4::from_translation(Vec3::new(
             w.x as f32,
-            mvp.world.ground(w.x, w.y) as f32,
+            world.ground(w.x, w.y) as f32,
             -w.y as f32,
         )) * Mat4::from_rotation_y(w.h as f32);
         gpu.renderer.pose(
@@ -458,8 +483,11 @@ impl App {
         gpu.renderer.hud(
             &[
                 format!(
-                    "UJEZD - {}  {}",
-                    if g.paused {
+                    "{} - {}  {}",
+                    mvp.world.index.area.to_uppercase(),
+                    if self.streaming.as_ref().is_some_and(|s| !s.can_tick(g)) {
+                        "LOADING"
+                    } else if g.paused {
                         "PAUSED"
                     } else if g.driving {
                         "PHYSICAL"
@@ -502,6 +530,7 @@ impl App {
         let Some(mvp) = &self.mvp else {
             return serde_json::json!({"ready":false});
         };
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let mut error = None;
         let mut camera_dt = 0.;
         match command {
@@ -523,14 +552,22 @@ impl App {
                     && input.steer.abs() <= 1.
                 {
                     self.input = input;
-                    self.game.tick(&mvp.world, input, dt);
+                    if self
+                        .streaming
+                        .as_ref()
+                        .is_none_or(|s| s.can_tick(&self.game))
+                    {
+                        self.game.tick(&world, input, dt);
+                    } else {
+                        error = Some("streamed ground is preparing".into());
+                    }
                     camera_dt = dt;
                 } else {
                     error = Some("invalid step or controls".into());
                 }
             }
             Command::Interact => {
-                if !self.game.interact(&mvp.world) {
+                if !self.game.interact(&world) {
                     error = Some("interaction blocked, too far away or moving".into());
                 }
             }
@@ -551,7 +588,7 @@ impl App {
                 }
             }
             Command::Place { x, y, h, driving } => {
-                if h.is_finite() && !mvp.world.blocked(x, y) {
+                if h.is_finite() && !world.blocked(x, y) {
                     self.game.reset();
                     self.game.driving = driving;
                     if driving {
@@ -571,6 +608,28 @@ impl App {
                     error = Some(format!("{e:#}"));
                 }
             }
+            Command::Travel { x, y, h } => {
+                if let Some(stream) = &mut self.streaming {
+                    if h.is_finite() && stream.coverage.at([x, y]).is_some() {
+                        self.game.reset();
+                        self.game.walker.x = x;
+                        self.game.walker.y = y;
+                        self.game.walker.h = h;
+                        self.game.car = sop_core::driving::Car::new(x - 2., y + 5., h);
+                        self.input = Controls::default();
+                        stream.invalidate();
+                    } else {
+                        error = Some("destination outside map or nonfinite".into());
+                    }
+                } else {
+                    error = Some("travel requires --stream".into());
+                }
+            }
+            Command::RetryTiles => {
+                if let Some(s) = &mut self.streaming {
+                    s.retry();
+                }
+            }
             Command::Status | Command::Shutdown | Command::Metrics => {}
         }
         if let Some(error) = error {
@@ -578,12 +637,13 @@ impl App {
         }
         self.refresh(camera_dt);
         let mvp = self.mvp.as_ref().unwrap();
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let (x, y) = if self.game.driving {
             (self.game.car.x, self.game.car.y)
         } else {
             (self.game.walker.x, self.game.walker.y)
         };
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"ground":mvp.world.ground(x,y),"blocked":mvp.world.blocked(x,y),"camera_blocked":self.camera.map(|c|mvp.world.blocked(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"ground":world.ground(x,y),"blocked":world.blocked(x,y),"camera_blocked":self.camera.map(|c|world.blocked(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -622,7 +682,25 @@ impl ApplicationHandler<Event> for App {
                 let value = self.command(command, event_loop);
                 let _ = reply.send(value);
             }
-            Event::LoadedMvp(mvp, clips) => {
+            Event::LoadedMvp(mvp, clips, seed) => {
+                if let Some(seed) = seed {
+                    match Streaming::new(*seed, &self.options.data, self.profiler.trace.clone()) {
+                        Ok(stream) => self.streaming = Some(stream),
+                        Err(e) => {
+                            self.fail(event_loop, format!("{e:#}"));
+                            return;
+                        }
+                    }
+                    if self.options.at.len() == 2 {
+                        self.game.walker.x = self.options.at[0];
+                        self.game.walker.y = self.options.at[1];
+                        self.game.car = sop_core::driving::Car::new(
+                            self.options.at[0] - 2.,
+                            self.options.at[1] + 5.,
+                            self.game.walker.h,
+                        );
+                    }
+                }
                 self.game.tick(&mvp.world, Controls::default(), 1. / 60.);
                 self.mvp = Some(mvp);
                 if !self.options.mute {
@@ -632,6 +710,20 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 self.initialize();
+            }
+            Event::StreamTile(ticket, result) => {
+                if let Some(stream) = &mut self.streaming {
+                    let accepted = stream.cache.finish(
+                        ticket,
+                        result
+                            .map(|t| {
+                                let bytes = t.cpu_budget_bytes;
+                                (t, bytes)
+                            })
+                            .map_err(anyhow::Error::msg),
+                    );
+                    self.profiler.marker("tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));
+                }
             }
             Event::Loaded(scene) => {
                 self.scene = Some(scene);
@@ -644,6 +736,10 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 self.initializing = false;
+                if let Some(stream) = &mut self.streaming {
+                    gpu.renderer.begin_streaming();
+                    stream.device_reset();
+                }
                 if let Some(window) = &self.window {
                     gpu.resize(window.inner_size());
                     window.request_redraw();
@@ -737,7 +833,10 @@ impl ApplicationHandler<Event> for App {
                             KeyCode::Escape => event_loop.exit(),
                             KeyCode::KeyE => {
                                 if let Some(mvp) = &self.mvp {
-                                    self.game.interact(&mvp.world);
+                                    self.game.interact(&GroundView::new(
+                                        &mvp.world,
+                                        self.streaming.as_ref(),
+                                    ));
                                 }
                             }
                             KeyCode::KeyP => self.game.paused = !self.game.paused,
@@ -856,7 +955,9 @@ impl ApplicationHandler<Event> for App {
                         let _ = w.request_inner_size(PhysicalSize::new(size[0], size[1]));
                     }
                     if interact && let Some(mvp) = &self.mvp {
-                        let success = self.game.interact(&mvp.world);
+                        let success = self
+                            .game
+                            .interact(&GroundView::new(&mvp.world, self.streaming.as_ref()));
                         self.profiler.marker(
                             "interaction",
                             serde_json::json!({"success":success,"driving":self.game.driving}),
@@ -872,14 +973,40 @@ impl ApplicationHandler<Event> for App {
                         .into();
                 }
                 sample.driver_ms = elapsed(driver_clock);
+                let stream_clock = self.profiler.clock();
+                if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
+                    let eye = self
+                        .camera
+                        .map(|c| [c.eye[0], -c.eye[2]])
+                        .unwrap_or([self.game.walker.x, self.game.walker.y]);
+                    if let Err(e) = stream.update(
+                        &mut self.game,
+                        eye,
+                        &mut gpu.renderer,
+                        &self.runtime,
+                        &self.proxy,
+                    ) {
+                        self.fail(event_loop, format!("{e:#}"));
+                        return;
+                    }
+                }
+                sample.stream_install_ms = elapsed(stream_clock);
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
                 if !self.options.scripted
                     && !self.suspended
                     && !self.occluded
+                    && self
+                        .streaming
+                        .as_ref()
+                        .is_none_or(|s| s.can_tick(&self.game))
                     && let Some(mvp) = &self.mvp
                 {
-                    self.game.tick(&mvp.world, self.input, dt);
+                    self.game.tick(
+                        &GroundView::new(&mvp.world, self.streaming.as_ref()),
+                        self.input,
+                        dt,
+                    );
                 }
                 sample.simulation_ms = elapsed(sim_clock);
                 let extract_clock = self.profiler.clock();
@@ -930,6 +1057,7 @@ impl ApplicationHandler<Event> for App {
                         gpu.renderer.queue.present(frame);
                         sample.present_ms = elapsed(present_clock);
                         sample.cpu_work_ms = sample.driver_ms
+                            + sample.stream_install_ms
                             + sample.simulation_ms
                             + sample.extraction_ms
                             + sample.audio_ms
@@ -939,16 +1067,16 @@ impl ApplicationHandler<Event> for App {
                         if self.profiler.trace.enabled
                             && let Some(mvp) = &self.mvp
                         {
+                            let world = GroundView::new(&mvp.world, self.streaming.as_ref());
                             let (x, y) = if self.game.driving {
                                 (self.game.car.x, self.game.car.y)
                             } else {
                                 (self.game.walker.x, self.game.walker.y)
                             };
                             sample.position = [x, y];
-                            sample.ground = mvp.world.ground(x, y);
-                            sample.ground_valid =
-                                sample.ground.is_finite() && !mvp.world.blocked(x, y);
-                            sample.camera_clear = !mvp.world.blocked(camera.eye[0], -camera.eye[2]);
+                            sample.ground = world.ground(x, y);
+                            sample.ground_valid = sample.ground.is_finite() && !world.blocked(x, y);
+                            sample.camera_clear = !world.blocked(camera.eye[0], -camera.eye[2]);
                         }
                         if self.profiler.trace.enabled {
                             let poll_clock = self.profiler.clock();
@@ -991,7 +1119,7 @@ impl ApplicationHandler<Event> for App {
                     tracing::info!(
                         frames = self.frames,
                         fps,
-                        triangles = gpu.renderer.vertex_count / 3,
+                        triangles = gpu.renderer.world_triangles(),
                         "frame counters"
                     );
                     self.counter = Instant::now();
@@ -1098,6 +1226,10 @@ fn main() -> Result<()> {
         )
         .init();
     let options = Options::parse();
+    anyhow::ensure!(
+        !options.stream || (!options.foundation && options.benchmark.is_none()),
+        "--stream is separate from the foundation and Stage 3 benchmark baseline"
+    );
     let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
     anyhow::ensure!(
         options.diagnostic_stall_ms <= 500
@@ -1164,6 +1296,12 @@ fn main() -> Result<()> {
     let loader_trace = trace.clone();
     let foundation = options.foundation;
     let mute = options.mute;
+    let streamed = options.stream;
+    let start = if options.at.len() == 2 {
+        [options.at[0], options.at[1]]
+    } else {
+        [2.7, -184.]
+    };
     runtime.spawn(async move {
         let result: Result<Event> = async {
             if foundation {
@@ -1172,7 +1310,13 @@ fn main() -> Result<()> {
                 )))
             } else {
                 let begin = Instant::now();
-                let mvp = sop_app::mvp::load(&assets, &model_assets).await?;
+                let (mvp, seed) = if streamed {
+                    let (mvp, seed) =
+                        sop_app::mvp::load_streamed(&assets, &model_assets, start).await?;
+                    (mvp, Some(Box::new(seed)))
+                } else {
+                    (sop_app::mvp::load(&assets, &model_assets).await?, None)
+                };
                 loader_trace.span("world_models_prepare", begin, None);
                 let begin = Instant::now();
                 let clips = if mute {
@@ -1181,7 +1325,7 @@ fn main() -> Result<()> {
                     audio::clips(&model_assets).await?
                 };
                 loader_trace.span("audio_prepare", begin, None);
-                Ok(Event::LoadedMvp(Arc::new(mvp), clips))
+                Ok(Event::LoadedMvp(Arc::new(mvp), clips, seed))
             }
         }
         .await;
@@ -1203,6 +1347,7 @@ fn main() -> Result<()> {
         window: None,
         scene: None,
         mvp: None,
+        streaming: None,
         game: Game::default(),
         input: Controls::default(),
         keys: std::collections::HashSet::new(),
@@ -1238,7 +1383,10 @@ fn main() -> Result<()> {
             app.profiler.memory("final", &gpu.renderer);
         }
         let gpu = app.gpu.as_ref();
-        let metadata = serde_json::json!({"handling":"physical","area":app.mvp.as_ref().map(|m|&m.world.index.area),"data_built":app.mvp.as_ref().map(|m|&m.world.index.built),"tiles":app.mvp.as_ref().map(|m|m.world.tiles.len()),"benchmark":app.options.benchmark,"seconds":app.options.seconds,"diagnostics":app.options.diagnostics,"present":app.options.present,"repeat":app.options.diagnostic_repeat,"ready_ms":app.ready_ms,"adapter":gpu.map(|g|format!("{:?}",g.renderer.adapter.get_info())),"profile":gpu.map(|g|format!("{:?}",g.renderer.capabilities.profile)),"enabled_features":gpu.map(|g|format!("{:?}",g.renderer.capabilities.enabled_features())),"gpu_timing":gpu.map(|g|g.renderer.gpu_status()),"preparation_ms":gpu.map(|g|&g.renderer.preparation_ms),"world_triangles":gpu.map(|g|g.renderer.vertex_count/3),"distance":app.benchmark.as_ref().map(|b|b.distance),"game":app.game,"failure":app.failure});
+        let mut metadata = serde_json::json!({"handling":"physical","area":app.mvp.as_ref().map(|m|&m.world.index.area),"data_built":app.mvp.as_ref().map(|m|&m.world.index.built),"tiles":app.mvp.as_ref().map(|m|m.world.tiles.len()),"benchmark":app.options.benchmark,"seconds":app.options.seconds,"diagnostics":app.options.diagnostics,"present":app.options.present,"repeat":app.options.diagnostic_repeat,"ready_ms":app.ready_ms,"adapter":gpu.map(|g|format!("{:?}",g.renderer.adapter.get_info())),"profile":gpu.map(|g|format!("{:?}",g.renderer.capabilities.profile)),"enabled_features":gpu.map(|g|format!("{:?}",g.renderer.capabilities.enabled_features())),"gpu_timing":gpu.map(|g|g.renderer.gpu_status()),"preparation_ms":gpu.map(|g|&g.renderer.preparation_ms),"world_triangles":gpu.map(|g|g.renderer.world_triangles()),"distance":app.benchmark.as_ref().map(|b|b.distance),"game":app.game,"failure":app.failure});
+        if let Some(stream) = &app.streaming {
+            metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
+        }
         app.profiler.write(path, metadata)?;
     }
     if let Some(error) = app.failure {

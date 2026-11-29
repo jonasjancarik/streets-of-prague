@@ -3,9 +3,12 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{future::Future, io::Read};
 pub mod bounded;
+pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
 pub mod models;
+pub mod streaming;
+pub mod tile_job;
 
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
@@ -48,14 +51,14 @@ fn default_unit() -> f64 {
 fn default_ref() -> f64 {
     180.0
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct TerrainMetadata {
     pub n: usize,
     pub step: f64,
     #[serde(default = "default_unit")]
     pub unit: f64,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct MapIndex {
     pub format: u32,
     pub area: String,

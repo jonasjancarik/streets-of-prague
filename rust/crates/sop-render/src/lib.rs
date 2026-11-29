@@ -8,6 +8,7 @@ mod hud;
 use actors::{Actor, Pose};
 pub mod capabilities;
 pub mod diagnostics;
+mod pages;
 use capabilities::{Capabilities, Profile};
 use diagnostics::{DrawStats, GpuSample, GpuTimer};
 use std::sync::Mutex;
@@ -34,6 +35,7 @@ pub struct Renderer {
     uploads: Mutex<(u64, u64)>,
     pub preparation_ms: Vec<(&'static str, f64)>,
     diagnostic_repeat: u32,
+    pages: std::collections::BTreeMap<sop_world::streaming::Ticket, pages::Page>,
 }
 struct Hud {
     pipeline: wgpu::RenderPipeline,
@@ -178,6 +180,7 @@ impl Renderer {
             timer: Mutex::new(None),
             uploads: Mutex::new((0, 0)),
             diagnostic_repeat: 1,
+            pages: Default::default(),
             preparation_ms: vec![
                 ("adapter", (adapter_ready - started).as_secs_f64() * 1000.),
                 (
@@ -405,6 +408,7 @@ impl Renderer {
     }
     pub fn retained_buffer_bytes(&self) -> u64 {
         self.camera.size()
+            + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
                 .actors
@@ -431,11 +435,9 @@ impl Renderer {
         } else {
             None
         };
-        self.queue.write_buffer(
-            &self.camera,
-            0,
-            bytemuck::cast_slice(&camera.matrix(width as f32 / height as f32)),
-        );
+        let camera_matrix = camera.matrix(width as f32 / height as f32);
+        self.queue
+            .write_buffer(&self.camera, 0, bytemuck::cast_slice(&camera_matrix));
         let encode_start = profile.then(Instant::now);
         let mut encoder = self
             .device
@@ -481,7 +483,22 @@ impl Renderer {
                     pass.set_vertex_buffer(0, vertices.slice(..));
                     pass.draw(0..*count, 0..1);
                     stats.world_draws += 1;
+                    stats.world_chunks += 1;
                     stats.triangles += *count as u64 / 3;
+                }
+                for page in self.pages.values().filter(|p| p.ready) {
+                    for chunk in &page.chunks {
+                        stats.world_chunks += 1;
+                        if !chunk.visible(camera_matrix) {
+                            stats.world_culled += 1;
+                            continue;
+                        }
+                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                        pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..chunk.count, 0, 0..1);
+                        stats.world_draws += 1;
+                        stats.triangles += chunk.count as u64 / 3;
+                    }
                 }
             }
             stats.world_encode_ms = world_start
