@@ -43,6 +43,17 @@ include the new fields in keyboard control literals, use `visual_offset()` in ac
 extraction and copy the source animation snapshot to the retained pose evaluator.
 The player lane does not alter native application wiring or renderer ownership.
 
+The following controller correction composes view behavior in `Game::tick`, as
+the actual source host does. Both TPV and eye view strafe on A/D; looking turns the
+body on simulation steps while the player is not down. A stick aim is converted
+to screen-relative forward/sideways input before the Walker update, including the
+source run threshold. Overhead retains tank/aim controls. Driving input is unchanged.
+The source main-loop statements are extracted directly for 108 fixtures covering
+all three views, aim thresholds and deferred look while down. Replay route drivers
+must use look/orbit to turn an on-foot street-view player rather than applying
+steer as a tank turn. Pure Walker fixtures above intentionally test its lower-level
+controller; they do not substitute for this host-composition check.
+
 Still required: `leaveLedge`/freefall/parachute and landing/water/rooftop contracts,
 health/damage outcomes, skeletal foot IK, stairs and perching producers, dynamic
 fence semantics, full entry/exit/theft/passenger transitions, complete cameras and

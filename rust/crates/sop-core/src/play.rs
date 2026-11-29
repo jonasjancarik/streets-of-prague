@@ -292,6 +292,7 @@ impl Game {
             self.car_support.track(ground, self.car.x, self.car.y);
         }
         if !self.driving {
+            let ctl = self.on_foot_controls(ctl);
             let walk_ground = self.walker_support.view(ground);
             let w = &mut self.walker;
             let car_solid = |x: f64, y: f64| {
@@ -326,6 +327,25 @@ impl Game {
                 self.walker_support.track(ground, w.x, w.y);
             }
         }
+    }
+    /// Source host composition shared by keyboard, touch, gamepad and replay.
+    /// Street views move across the screen; looking turns the on-foot body.
+    pub fn on_foot_controls(&mut self, mut ctl: Controls) -> Controls {
+        if self.view == View::Overhead {
+            return ctl;
+        }
+        if let Some(aim) = ctl.aim {
+            ctl.throttle = aim.h.sin() * aim.mag;
+            ctl.steer = -aim.h.cos() * aim.mag;
+            ctl.run |= aim.mag > 0.9;
+            ctl.aim = None;
+        }
+        if self.orbit_yaw != 0. && self.walker.down <= 0. {
+            self.walker.h += self.orbit_yaw;
+            self.orbit_yaw = 0.;
+        }
+        ctl.strafe = true;
+        ctl
     }
 }
 fn foot_blocked(g: &impl Ground, x: f64, y: f64) -> bool {
