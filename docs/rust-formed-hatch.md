@@ -65,3 +65,10 @@ reversal and triangulation, rather than choosing a different mesh for the same
 outline. Wheel mounts are validated before construction. This is CPU piece parity;
 the cabin/full assembly and native replacement remain gated. The expanded fixture
 contains 84 cases, including the actual steel template and vent.
+
+All 65 source hatch cabin pieces (3,170 vertices) now match source topology exactly
+and positions/normals/colors/lining markers within 2e-5. This includes rounded seat
+layers, reclines, dashboard, steering shaft/ring/spokes, interior mirrors, sun
+visors and center controls. Layout dimensions/seat widths are validated before
+construction. These helpers remain test-only until the complete model preparation
+assembles the source shell, trim, canonical pivots, plate faces and underside.

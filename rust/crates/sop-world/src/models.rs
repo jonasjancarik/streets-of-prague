@@ -7,6 +7,8 @@ mod action;
 mod appearance;
 mod decoder;
 #[cfg(test)]
+mod hatch_cabin;
+#[cfg(test)]
 mod hatch_geometry;
 #[cfg(test)]
 mod hatch_wheels;
