@@ -7,6 +7,7 @@ use sop_core::{
 #[derive(Deserialize)]
 struct Case {
     view: View,
+    flight: bool,
     down: f64,
     yaw: f64,
     input: Controls,
@@ -29,6 +30,18 @@ fn source_street_views_compose_aim_strafe_and_deferred_look() {
         g.view = c.view;
         g.walker.h = 0.7;
         g.walker.down = c.down;
+        if c.flight {
+            g.walker.flight = Some(sop_core::flight::Flight {
+                height: 10.,
+                peak: 10.,
+                vz: 1.,
+                inflation: 0.,
+                open: false,
+                from_x: 0.,
+                from_y: 0.,
+                deck: 0,
+            });
+        }
         g.orbit(c.yaw, 0.);
         let actual = g.on_foot_controls(c.input);
         assert!((g.walker.h - c.h).abs() < 1e-12);

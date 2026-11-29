@@ -54,7 +54,9 @@ must use look/orbit to turn an on-foot street-view player rather than applying
 steer as a tank turn. Pure Walker fixtures above intentionally test its lower-level
 controller; they do not substitute for this host-composition check.
 
-Still required: `leaveLedge`/freefall/parachute and landing/water/rooftop contracts,
+[Ledge/flight](rust-player-flight.md) and [timed boarding](rust-boarding.md) now extend
+this first slice with their own bounded source checks and explicit native gates.
+Still required: live parachute presentation/capability and broader roof coverage,
 health/damage outcomes, skeletal foot IK, stairs and perching producers, dynamic
 fence semantics, full entry/exit/theft/passenger transitions, complete cameras and
 vehicle classes. This slice does not complete Stage 5.

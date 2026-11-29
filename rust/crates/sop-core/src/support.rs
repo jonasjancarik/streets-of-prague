@@ -108,6 +108,13 @@ pub fn surface(world: &impl Ground, x: f64, y: f64, level: i32) -> f64 {
     }
 }
 impl Support {
+    /// Source fly writes level/gz/_tx/_ty before sync so tracking does not
+    /// choose a different surface during the same landing update.
+    pub fn place(&mut self, world: &impl Ground, x: f64, y: f64, level: i32) {
+        self.level = Some(level);
+        self.height = Some(world.level_height(x, y, level));
+        self.previous = Some([x, y]);
+    }
     pub fn track(&mut self, world: &impl Ground, x: f64, y: f64) -> i32 {
         let numeric = match self.hint {
             Some(Hint::Number(l)) => Some(l),

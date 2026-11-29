@@ -108,6 +108,8 @@ pub struct Game {
     pub car_support: crate::support::Support,
     #[serde(default)]
     pub boarding: crate::boarding::Boarding,
+    #[serde(skip)]
+    pub player_outcomes: crate::flight::PlayerOutcomes,
     pub driving: bool,
     pub paused: bool,
     pub elapsed: f64,
@@ -138,6 +140,7 @@ impl Default for Game {
             walker_support: Default::default(),
             car_support: Default::default(),
             boarding: Default::default(),
+            player_outcomes: Default::default(),
             driving: false,
             paused: false,
             elapsed: 0.,
@@ -210,7 +213,7 @@ impl Game {
         self.boarding_camera_transition();
     }
     fn interact_mode(&mut self, ground: &impl Ground, quick: bool) -> bool {
-        if self.paused {
+        if self.paused || self.walker.flight.is_some() {
             return false;
         }
         if self.boarding.active() {
@@ -288,6 +291,7 @@ impl Game {
     pub fn interaction_plan(&self, ground: &impl Ground) -> Option<crate::interaction::Plan> {
         use crate::interaction::{Plan, reachable};
         if self.paused
+            || self.walker.flight.is_some()
             || self.boarding.active()
             || !ground.ready(self.car.x, self.car.y)
             || !self.car.interaction_geometry.valid()
@@ -343,6 +347,7 @@ impl Game {
         }
     }
     pub fn tick(&mut self, ground: &impl Ground, ctl: Controls, dt: f64) {
+        self.player_outcomes = Default::default();
         if self.paused || !dt.is_finite() || dt <= 0. {
             return;
         }
@@ -468,16 +473,17 @@ impl Game {
         }
         if !self.driving && !scripted {
             let ctl = self.on_foot_controls(ctl);
-            let walk_ground = self.walker_support.view(ground);
+            let collision_support = self.walker_support.clone();
+            let walk_ground = collision_support.view(ground);
             let w = &mut self.walker;
+            let car_apart = self
+                .walker_support
+                .height
+                .zip(self.car_support.height)
+                .is_some_and(|(a, b)| (a - b).abs() > 3.);
             let car_solid = |x: f64, y: f64| {
                 // main.ts apart(): traffic on another deck cannot touch a walker.
-                if self
-                    .walker_support
-                    .height
-                    .zip(self.car_support.height)
-                    .is_some_and(|(a, b)| (a - b).abs() > 3.)
-                {
+                if car_apart {
                     return false;
                 }
                 let (c, s) = (self.car.h.cos(), self.car.h.sin());
@@ -486,15 +492,21 @@ impl Game {
                     && (-dx * s + dy * c).abs() < WIDTH / 2. + 0.25
             };
             let before = [w.x, w.y];
-            w.update(
+            self.player_outcomes = w.update_world(
                 dt,
                 ctl,
-                if self.view == View::Overhead {
-                    1.35
-                } else {
-                    1.
-                },
+                &mut self.walker_support,
+                ground,
                 |x, y| foot_blocked(&walk_ground, x, y) || car_solid(x, y),
+                crate::flight::MotionOptions {
+                    figure_size: if self.view == View::Overhead {
+                        1.35
+                    } else {
+                        1.
+                    },
+                    // Deployment needs the actual rendered canopy.
+                    allow_deploy: false,
+                },
             );
             let distance = (w.x - before[0]).hypot(w.y - before[1]);
             self.distance_walked += distance;
@@ -509,7 +521,9 @@ impl Game {
         if self.view == View::Overhead {
             return ctl;
         }
-        if let Some(aim) = ctl.aim {
+        if self.walker.flight.is_none()
+            && let Some(aim) = ctl.aim
+        {
             ctl.throttle = aim.h.sin() * aim.mag;
             ctl.steer = -aim.h.cos() * aim.mag;
             ctl.run |= aim.mag > 0.9;

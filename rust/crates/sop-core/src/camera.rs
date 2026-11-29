@@ -20,8 +20,14 @@ impl Game {
         let z = ground.height(x, y);
         // main.ts: the shoulder camera rises partway with a captured jump;
         // eye view follows the full offset. Overhead remains ground-relative.
-        let z = if !self.driving && self.view != View::Overhead {
-            z + self.walker.perch + self.walker.z * if self.view == View::Eye { 1. } else { 0.35 }
+        let z = if !self.driving && (self.view != View::Overhead || self.walker.flight.is_some()) {
+            z + self.walker.perch
+                + self.walker.z
+                    * if self.view == View::Eye || self.walker.flight.is_some() {
+                        1.
+                    } else {
+                        0.35
+                    }
         } else {
             z
         };
@@ -96,10 +102,15 @@ impl Game {
         } else {
             3.6
         };
+        // Source main disables the ground-wall test when on a roof/in flight:
+        // the wall below an airborne camera is not an obstacle at its height.
+        let ground_collision = self.driving
+            || (self.walker.flight.is_none()
+                && self.walker_support.level != Some(crate::support::ROOFTOP));
         let mut back = limit;
         let mut d = 0.1;
         while d <= limit {
-            if ground.solid(x - ca * d, y - sa * d) {
+            if ground_collision && ground.solid(x - ca * d, y - sa * d) {
                 back = (d - 0.4_f64).max(0.1);
                 break;
             }
@@ -111,12 +122,14 @@ impl Game {
             c.reach.to(back, dt, if self.driving { 3. } else { 5. });
         }
         back = c.reach.x;
-        let shoulder =
-            if self.driving || ground.solid(x - ca * back + sa * 0.65, y - sa * back - ca * 0.65) {
-                0.
-            } else {
-                0.35 * (back / 3.6).clamp(0., 1.)
-            };
+        let shoulder = if self.driving
+            || (ground_collision
+                && ground.solid(x - ca * back + sa * 0.65, y - sa * back - ca * 0.65))
+        {
+            0.
+        } else {
+            0.35 * (back / 3.6).clamp(0., 1.)
+        };
         let (sx, sy) = (sa * shoulder, -ca * shoulder);
         let eye_height = if self.driving {
             HEIGHT + 1.9
@@ -164,7 +177,7 @@ impl Game {
         let steps = (len / 0.1).ceil().max(1.) as usize;
         for i in 1..=steps {
             let t = i as f64 / steps as f64;
-            if ground.solid(x + dx * t, y + dy * t) {
+            if ground_collision && ground.solid(x + dx * t, y + dy * t) {
                 let safe = ((i as f64 - 3.).max(0.) / steps as f64).max(0.);
                 result.eye[0] = x + dx * safe;
                 result.eye[2] = -(y + dy * safe);

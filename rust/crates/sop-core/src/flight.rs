@@ -1,0 +1,307 @@
+//! Source people.ts ledge takeoff/freefall/wing equations. Helicopter ejection
+//! and its nearest-bank search require their own producer and are not synthesized.
+use crate::{
+    driving::Controls,
+    interaction::distance,
+    play::Ground,
+    player::{Clip, Walker},
+    support::{self, Support},
+};
+use serde::{Deserialize, Serialize};
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Flight {
+    pub height: f64,
+    pub peak: f64,
+    pub vz: f64,
+    pub inflation: f64,
+    pub open: bool,
+    pub from_x: f64,
+    pub from_y: f64,
+    pub deck: i32,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FlightPose {
+    /// Source Three Euler XYZ and local translation, before the world heading.
+    pub body_rotation: [f64; 3],
+    pub body_position: [f64; 3],
+    pub canopy_scale: [f64; 3],
+    pub canopy_visible: bool,
+}
+impl Default for FlightPose {
+    fn default() -> Self {
+        Self {
+            body_rotation: [0.; 3],
+            body_position: [0.; 3],
+            canopy_scale: [1.; 3],
+            canopy_visible: false,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct PlayerOutcomes {
+    pub landed: bool,
+    pub splash: bool,
+    pub hurt_points: f64,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct MotionOptions {
+    pub figure_size: f64,
+    pub allow_deploy: bool,
+}
+type Waiting = [f64; 2];
+fn ready(world: &impl Ground, x: f64, y: f64) -> Result<(), Waiting> {
+    if world.ready(x, y) {
+        Ok(())
+    } else {
+        Err([x, y])
+    }
+}
+fn water_surface(world: &impl Ground, x: f64, y: f64) -> Result<f64, Waiting> {
+    let h = world.water_height(x, y);
+    if h.is_finite() { Ok(h) } else { Err([x, y]) }
+}
+impl Walker {
+    pub fn end_flight(&mut self) {
+        self.flight = None;
+        self.z = 0.;
+        self.flight_pose.canopy_visible = false;
+        self.flight_pose.body_rotation = [0.; 3];
+        self.flight_pose.body_position = [0.; 3];
+    }
+    /// Source grounded update plus real ledge/flight queries. Live callers keep
+    /// `allow_deploy` false until the actual canopy is available in presentation.
+    /// Unready queries roll back the small owned player/support state atomically.
+    pub fn update_world(
+        &mut self,
+        dt: f64,
+        ctl: Controls,
+        support: &mut Support,
+        world: &impl Ground,
+        blocked: impl Fn(f64, f64) -> bool,
+        options: MotionOptions,
+    ) -> PlayerOutcomes {
+        let previous = self.clone();
+        let previous_support = support.clone();
+        let result = (|| {
+            ready(world, self.x, self.y)?;
+            let outcomes = if self.flight.is_some() {
+                self.fly(dt, ctl, world, support, options.allow_deploy)?
+            } else {
+                let waiting = std::cell::Cell::new(None);
+                self.update_with_ledge(
+                    dt,
+                    ctl,
+                    options.figure_size,
+                    |x, y| {
+                        if [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
+                            .iter()
+                            .any(|d| !world.ready(x + d[0], y + d[1]))
+                        {
+                            waiting.set(Some([x, y]));
+                            true
+                        } else {
+                            blocked(x, y)
+                        }
+                    },
+                    |w| {
+                        if support.level.unwrap_or(0) < 0 {
+                            return false;
+                        }
+                        match w.leave_ledge(dt, support, world) {
+                            Ok(started) => started,
+                            Err(point) => {
+                                waiting.set(Some(point));
+                                true
+                            }
+                        }
+                    },
+                );
+                if let Some(point) = waiting.get() {
+                    return Err(point);
+                }
+                PlayerOutcomes::default()
+            };
+            ready(world, self.x, self.y)?;
+            support.track(world, self.x, self.y);
+            let ground = support.view(world).height(self.x, self.y);
+            if let Some(f) = self.flight {
+                self.z = f.height - ground;
+            }
+            self.phase = self.animation.phase;
+            Ok(outcomes)
+        })();
+        match result {
+            Ok(events) => events,
+            Err(_point) => {
+                *self = previous;
+                *support = previous_support;
+                PlayerOutcomes::default()
+            }
+        }
+    }
+    fn leave_ledge(
+        &mut self,
+        dt: f64,
+        support: &Support,
+        world: &impl Ground,
+    ) -> Result<bool, Waiting> {
+        let speed = distance(self.vx, self.vy);
+        if speed < 1. {
+            return Ok(false);
+        }
+        let deck = support.level.unwrap_or(0);
+        let height = support.height.unwrap_or(0.);
+        for distance in [0.38, 0.85, 1.45, 2.2] {
+            let reach = dt + distance / speed;
+            let x = self.x + self.vx * reach;
+            let y = self.y + self.vy * reach;
+            ready(world, x, y)?;
+            let water = world.water_at(x, y) == Some(true);
+            let ahead = if deck == 0 && water {
+                water_surface(world, x, y)?
+            } else {
+                world.level_height(x, y, deck)
+            };
+            if ahead >= height - 1.5 {
+                continue;
+            }
+            let below = support::landing(world, x, y, height);
+            let surface = if below.level == 0 && water {
+                water_surface(world, x, y)?
+            } else {
+                below.height
+            };
+            if height - surface <= 1.5 || world.rooftop_at(x, y) > height + self.z {
+                continue;
+            }
+            if !water && world.cell_at(x, y, below.level, below.height) != 0 {
+                continue;
+            }
+            self.flight = Some(Flight {
+                height: height + self.z,
+                peak: height + self.z,
+                vz: 1.,
+                inflation: 0.,
+                open: false,
+                from_x: self.x,
+                from_y: self.y,
+                deck,
+            });
+            self.x = x;
+            self.y = y;
+            self.h = self.vy.atan2(self.vx);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn fly(
+        &mut self,
+        dt: f64,
+        ctl: Controls,
+        world: &impl Ground,
+        support: &mut Support,
+        allow_deploy: bool,
+    ) -> Result<PlayerOutcomes, Waiting> {
+        let mut f = self.flight.expect("active flight");
+        if ctl.jump && allow_deploy && !f.open {
+            f.open = true;
+            self.flight_pose.canopy_visible = true;
+        }
+        let mut turn = ctl.steer;
+        let mut move_by = ctl.throttle;
+        if let Some(aim) = ctl.aim {
+            turn = ((aim.h - self.h).sin().atan2((aim.h - self.h).cos()) * 2.).clamp(-1., 1.);
+            if move_by == 0. {
+                move_by = aim.mag;
+            }
+        }
+        self.h += turn * (if f.open { 1.25 } else { 2. }) * dt;
+        let dive = move_by.max(0.);
+        let flare = (-move_by).max(0.);
+        let speed = if f.open {
+            7. + 6. * dive - 4.5 * flare
+        } else {
+            4. + 10. * dive - 3. * flare
+        };
+        let grip = 1. - (-dt * if f.open { 2.6 } else { 1.4 }).exp();
+        self.vx += (speed * self.h.cos() - self.vx) * grip;
+        self.vy += (speed * self.h.sin() - self.vy) * grip;
+        if f.open {
+            f.inflation = (f.inflation + dt / 0.35).min(1.);
+            self.flight_pose.canopy_scale = [
+                0.55 + 0.45 * f.inflation,
+                0.8 + 0.2 * f.inflation,
+                0.2 + 0.8 * f.inflation,
+            ];
+            let rotation = &mut self.flight_pose.body_rotation;
+            rotation[0] += (-turn * 0.35 - rotation[0]) * grip;
+            rotation[2] += ((0.1 + 0.18 * flare - 0.3 * dive) * f.inflation - rotation[2]) * grip;
+            let q =
+                glam::DQuat::from_euler(glam::EulerRot::XYZ, rotation[0], rotation[1], rotation[2]);
+            let position = q * glam::DVec3::new(0., -1.2, 0.) + glam::DVec3::new(0., 1.2, 0.);
+            self.flight_pose.body_position = position.to_array();
+            let sink = 2.8 + 3.8 * dive - flare + turn.abs() * 0.6;
+            f.vz += (-sink - f.vz) * (1. - (-4. * f.inflation * dt).exp());
+        } else {
+            f.vz = (f.vz - (9.81 + 6. * dive) * dt).max(-48.);
+        }
+        let nx = self.x + self.vx * dt;
+        let ny = self.y + self.vy * dt;
+        ready(world, nx, ny)?;
+        let mut under = support::landing(world, nx, ny, f.height);
+        let mut wet = under.level == 0 && world.water_at(nx, ny) == Some(true);
+        let clear = wet
+            || (under.height <= f.height + 0.6
+                && world.cell_at(nx, ny, under.level, under.height) == 0);
+        if clear && world.rooftop_at(nx, ny) <= f.height + 0.6 {
+            self.x = nx;
+            self.y = ny;
+        } else {
+            ready(world, self.x, self.y)?;
+            under = support::landing(world, self.x, self.y, f.height);
+            wet = under.level == 0 && world.water_at(self.x, self.y) == Some(true);
+        }
+        let surface = if wet {
+            water_surface(world, self.x, self.y)?
+        } else {
+            under.height
+        };
+        f.height += f.vz * dt;
+        f.peak = f.peak.max(f.height);
+        let mut outcomes = PlayerOutcomes::default();
+        if f.height <= surface {
+            self.end_flight();
+            outcomes.landed = true;
+            let level = if wet {
+                ready(world, f.from_x, f.from_y)?;
+                self.x = f.from_x;
+                self.y = f.from_y;
+                outcomes.splash = true;
+                f.deck
+            } else {
+                under.level
+            };
+            support.place(world, self.x, self.y, level);
+            self.speed = 0.;
+            self.side = 0.;
+            self.vx = 0.;
+            self.vy = 0.;
+            self.animation.play(Clip::Idle, true, 0.1);
+            if !wet && !f.open {
+                let drop = f.peak - surface;
+                let speed_height = (-f.vz).max(0.).powi(2) / (2. * 9.81);
+                let severity =
+                    ((speed_height - 6.).min((drop - 6.) * 1.5) / (25. - 6.)).clamp(0., 0.95);
+                if drop >= 25. {
+                    outcomes.hurt_points = 100.;
+                } else if severity > 0. {
+                    outcomes.hurt_points = 100. * severity;
+                }
+            }
+        } else {
+            self.flight = Some(f);
+        }
+        Ok(outcomes)
+    }
+}

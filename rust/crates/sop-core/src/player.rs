@@ -207,6 +207,8 @@ pub struct Walker {
     pub animation: AnimationState,
     /// Source Walker.base uniform scale, before the global street-view size.
     pub base_scale: f64,
+    pub flight: Option<crate::flight::Flight>,
+    pub flight_pose: crate::flight::FlightPose,
 }
 impl Default for Walker {
     fn default() -> Self {
@@ -224,6 +226,8 @@ impl Default for Walker {
             perch: 0.,
             animation: Default::default(),
             base_scale: 1.35,
+            flight: None,
+            flight_pose: Default::default(),
         }
     }
 }
@@ -238,7 +242,7 @@ impl Walker {
         self.visual_offset() > 0.5
     }
     pub fn knock(&mut self, vx: f64, vy: f64) {
-        self.z = 0.;
+        self.end_flight();
         self.down = 2.2;
         self.vx = vx;
         self.vy = vy;
@@ -253,6 +257,20 @@ impl Walker {
         ctl: Controls,
         figure_size: f64,
         blocked: impl Fn(f64, f64) -> bool,
+    ) {
+        // This compatibility entry point has no world queries for flight.
+        if self.flight.is_some() {
+            return;
+        }
+        self.update_with_ledge(dt, ctl, figure_size, blocked, |_| false);
+    }
+    pub(crate) fn update_with_ledge(
+        &mut self,
+        dt: f64,
+        ctl: Controls,
+        figure_size: f64,
+        blocked: impl Fn(f64, f64) -> bool,
+        mut leave_ledge: impl FnMut(&mut Self) -> bool,
     ) {
         if self.down > 0. {
             self.down -= dt;
@@ -327,6 +345,9 @@ impl Walker {
         let s = self.h.sin();
         self.vx = c * self.speed - s * self.side;
         self.vy = s * self.speed + c * self.side;
+        if self.jumping() && self.z > 0.45 && leave_ledge(self) {
+            return;
+        }
         if !blocked(self.x + self.vx * dt, self.y) {
             self.x += self.vx * dt;
         }
