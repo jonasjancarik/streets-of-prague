@@ -298,7 +298,7 @@ pub fn js_round(n: f64) -> f64 {
     if n - floor < 0.5 { floor } else { floor + 1.0 }
 }
 
-fn js_min(a: f64, b: f64) -> f64 {
+pub(crate) fn js_min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else if a == 0.0 && b == 0.0 {
@@ -311,7 +311,7 @@ fn js_min(a: f64, b: f64) -> f64 {
         a.min(b)
     }
 }
-fn js_max(a: f64, b: f64) -> f64 {
+pub(crate) fn js_max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else if a == 0.0 && b == 0.0 {

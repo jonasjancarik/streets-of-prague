@@ -18,6 +18,7 @@ pub mod streaming;
 pub mod terrain;
 pub mod terrain_cut;
 pub mod tile_job;
+pub mod timetables;
 pub mod tin;
 pub mod tunnel_earth;
 pub mod tunnel_interior;

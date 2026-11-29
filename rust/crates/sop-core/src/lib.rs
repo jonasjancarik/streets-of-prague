@@ -10,6 +10,7 @@ pub mod play;
 pub mod player;
 pub mod presentation;
 pub mod support;
+pub mod timetables;
 pub fn render_position(east: f64, north: f64, height: f64) -> [f32; 3] {
     [east as f32, height as f32, -north as f32]
 }
