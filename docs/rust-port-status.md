@@ -11,6 +11,12 @@ Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 che
 are recorded per test; do not assume the Újezd and Praha builds have the same date.
 The final cutover must repeat that source-delta audit and reconcile every new change.
 
+The user's updated plan treats Stages 5–9 as overlapping completion milestones.
+Three feature worktrees now run alongside the integration owner; their scopes,
+first contracts and measurement isolation are recorded in
+[parallel implementation](rust-parallel-work.md). Component commits are merged in
+small slices; their presence does not close the remaining stage/release gates.
+
 | Stage | Implementation | Acceptance / outstanding work |
 | --- | --- | --- |
 | 0 | Partial: pinned source, Stage 2 traces, Stage 3 diagnostics | Expand the plan's feature inventory into individual behavior/scenario rows; archive full reference scenes, defaults, asset versions and randomness/event ordering |
@@ -18,11 +24,11 @@ The final cutover must repeat that source-delta audit and reconcile every new ch
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
 | 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Close exact mask boundary parity; finish deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
-| 5 | Pending beyond MVP | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
+| 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
 | 8 | Pending beyond MVP | Material/effect ledger, full weather/lighting/detail, all audio semantics/mixing, complete localized UI/maps/accessibility |
-| 9 native | Pending | Save v1/v2 migration, atomic persistence, services, input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
+| 9 native | Save reader/migration work started in a separate worktree; other product work pending | Integrated save v1/v2 migration, atomic persistence, services, input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
 | 10 native | Pending | Final reconciled ledger, scenarios, visual/audio/save/recovery/long sessions, matched complete scenes and release artifact |
 | 10 overall | Pending | Browser parity, compatibility/VR acceptance, deployment/rollback and maintenance ownership; retain TypeScript until every required runtime capability works |
@@ -336,3 +342,21 @@ Wasm and release build pass. HTTP fault/retry, the bridge seam/underside check a
 fits, full source height-aware sight collision, adaptive terrain and the remaining
 Stage 4 builders still gate acceptance. Stage 5–9 work can proceed in the user's
 authorized parallel worktrees once its small shared contracts are committed.
+
+## Geographic save coordinates
+
+`MapIndex` now retains optional `bbox_wgs84`; malformed geographic references fail
+decode. Older partial fixtures without it still load, but cannot invent geographic
+locations. `MapIndex::projection()` constructs the same WGS84 transverse Mercator
+frame used by source `main.ts`/`dev.ts`, centred on the geographic box with zero
+false offsets. The map's tile-grid `origin` is not added to that CRS. Projection,
+inverse projection, strict bbox containment and compass conversion are shared Rust
+code with the copied Proj4js MIT notice; no native-only projection dependency.
+
+`rust-reference-geo.mjs` records actual installed Proj4js outputs/version/hashes:
+910 forward/inverse pairs across Újezd, Praha, both hemispheres, equator, Arctic
+and near-dateline frames, plus 15 source compass conversions. Rust matches within
+1e-6 m forward / 1e-11 degree inverse; round trips and invalid/missing-reference
+behavior pass. World tests and Clippy pass with the pre-existing exact-mask gate
+still ignored. This is the coordinate boundary for native save integration, not
+proof of a working save UI, country loading or arbitrary-location runtime.

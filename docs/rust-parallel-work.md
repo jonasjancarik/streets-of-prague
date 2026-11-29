@@ -9,6 +9,15 @@ maintains native wiring, application update order, shared contracts/exports,
 Cargo dependencies/lockfile and the combined acceptance ledger. Each feature
 starts from a named tested commit and returns small runnable commits.
 
+First-wave base: `6ad4c105` (core/reference tests, Clippy, release build and live
+native bridge seam/underside check). Active worktrees are under
+`.claude/worktrees/rust-player-vehicles`, `rust-presentation` and `rust-save-ui`.
+They have separate `rust/target` outputs and local lane metadata under ignored
+`.codex-attachments/lane.json`. Node packages resolve from the main checkout;
+the existing portable toolchain and map data are deliberate junctions. No installs
+or map builds were needed. The camera-only refactor was integrated separately as
+`a6ec3982` after verifying the moved method's source was unchanged.
+
 | Initial lane | Owned first slice | Boundary / integration |
 | --- | --- | --- |
 | `codex/rust-player-vehicles` | Source player footing/jump/fall and camera/player module separation; Physical only | `Ground`, `Support`, `Game`; presentation changes coordinated through extraction |

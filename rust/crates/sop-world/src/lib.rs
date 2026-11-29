@@ -8,6 +8,7 @@ pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
 pub mod drape;
+pub mod geo;
 pub mod levels;
 pub mod models;
 pub mod roads;
@@ -76,6 +77,8 @@ pub struct MapIndex {
     pub built: String,
     pub size: [f64; 2],
     pub origin: [f64; 2],
+    #[serde(default)]
+    pub bbox_wgs84: Option<[f64; 4]>,
     pub tile: f64,
     pub cols: u32,
     pub rows: u32,
@@ -130,6 +133,9 @@ impl MapIndex {
             "invalid terrain height unit"
         );
         ensure!(this.reference().is_finite(), "invalid height reference");
+        if let Some(bbox) = this.bbox_wgs84 {
+            geo::LocalProjection::new(bbox)?;
+        }
         let mut keys = std::collections::HashSet::new();
         for t in &this.tiles {
             ensure!(
@@ -171,6 +177,9 @@ impl MapIndex {
     }
     pub fn reference(&self) -> f64 {
         self.ipr_ref.unwrap_or_else(default_ref)
+    }
+    pub fn projection(&self) -> Result<geo::LocalProjection> {
+        geo::LocalProjection::new(self.bbox_wgs84.context("map has no geographic reference")?)
     }
 }
 #[derive(Debug, Deserialize)]
