@@ -30,6 +30,20 @@ const recalculate=new THREE.CircleGeometry(.527,24);for(let i=0;i<recalculate.at
 buildStreetWheels('hatch',mounts).forEach((g,i)=>add('wheel'+i,g));
 passengerCabin('hatch',layout).forEach((g,i)=>add('cabin'+i,g));
 const full=bodyGeometry('hatch',undefined,true,{shell:scene.getObjectByName('hatch'),trim:scene.getObjectByName('hatch_street_trim')});add('complete',full);
+const carSource=readFileSync(new URL('src/car.ts',root),'utf8');
+const swingSource=carSource.match(/vec2 swing\(vec2 p\) \{([\s\S]*?)\n\}/)?.[1],closeGuard=carSource.match(/replace\('if \(hinge.z < \.5\) return p;', '(if \(hinge.z < \.5 \|\| hinge.z > 4.5\) return p;)'\)/)?.[1];
+if(!swingSource||!closeGuard)throw Error('source street swing changed');
+const swing=new Function('p','hinge','doors',swingSource.replace('if (hinge.z < .5) return p;',closeGuard).replaceAll(/\bfloat\b/g,'let').replaceAll(/\bvec2\(([^;]+)\)/g,'[$1]').replaceAll('return p;','return [p.x,p.y];').replaceAll('cos(','Math.cos(').replaceAll('sin(','Math.sin('));
+const samples=[];
+for(const input of[[0,0,0,0],[.17,.73,.42,.98],[1.1,1.1,1.1,1.1]]){
+ const angles=[...Float32Array.from(input)],doors=Object.fromEntries(['x','y','z','w'].map((k,i)=>[k,angles[i]])),vertices=[];
+ const p=full.attributes.position,n=full.attributes.normal,h=full.attributes.hinge;
+ for(let i=0;i<p.count;i++){
+  const hinge={x:h.getX(i),y:h.getY(i),z:h.getZ(i)},v=swing({x:p.getX(i)-hinge.x,y:p.getZ(i)-hinge.y},hinge,doors),normal=swing({x:n.getX(i),y:n.getZ(i)},hinge,doors);
+  vertices.push([v[0]+hinge.x,p.getY(i),v[1]+hinge.y,normal[0],n.getY(i),normal[1]]);
+ }samples.push({angles,vertices});
+}
+writeFileSync(new URL('rust/tests/fixtures/formed-hatch-poses.json.gz',root),gzipSync(JSON.stringify({source:'actual car.ts GLSL swing plus streetWheelMaterial close guard',samples})));
 const pivots=Array.from({length:4},(_,i)=>baseScene.getObjectByName('hatch_door'+(i+1)).getWorldPosition(new THREE.Vector3()).toArray());
 const hash=b=>createHash('sha256').update(b).digest('hex'),source=['src/car.ts','src/streetWheels.ts','src/passengerCabin.ts','src/registrationPlates.ts'];
 writeFileSync(new URL('rust/tests/fixtures/formed-hatch.json.gz',root),gzipSync(JSON.stringify({hashes:Object.fromEntries(source.map(f=>[f,hash(readFileSync(new URL(f,root)))])),base_hash:hash(base),formed_hash:hash(formed),layout,mounts,pivots,headlamp:scene.getObjectByName('hatch_street_trim').userData.headlamp,cases})));

@@ -6,12 +6,11 @@ use std::sync::Arc;
 mod action;
 mod appearance;
 mod decoder;
-#[cfg(test)]
+mod hatch;
 mod hatch_cabin;
-#[cfg(test)]
 mod hatch_geometry;
-#[cfg(test)]
 mod hatch_wheels;
+pub use hatch::{HatchDraw, HatchFittings, HatchSurface, HatchVertex, PreparedHatch};
 mod parachute;
 pub use action::{ActionAtlas, ActionSample, BakedSample};
 pub use appearance::fallback_hatch_paint;

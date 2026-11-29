@@ -116,3 +116,30 @@ fn rigid_doors_allocate_neither_on_first_use_nor_reordered_restore() {
     assert_eq!(count, 0);
     assert_eq!(bytes, evaluator.retained_bytes());
 }
+#[test]
+fn complete_formed_hatch_palette_first_and_reordered_updates_allocate_zero() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let prepared = Model::prepare_formed_hatch(
+        &std::fs::read(root.join("cars.glb")).unwrap(),
+        &std::fs::read(root.join("hatch-street.glb")).unwrap(),
+    )
+    .unwrap();
+    let retained = prepared.retained_bytes();
+    let mut evaluator = prepared.model.evaluator();
+    let scratch = evaluator.retained_bytes();
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        let phase = if i % 2 == 0 { i } else { 2048 - i };
+        let angle = (phase % 12) as f32 * 0.1;
+        std::hint::black_box(
+            prepared
+                .model
+                .evaluate_doors(&mut evaluator, [angle, 0., 1.1 - angle, 0.])
+                .unwrap(),
+        );
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(evaluator.retained_bytes(), scratch);
+    assert_eq!(prepared.retained_bytes(), retained);
+}
