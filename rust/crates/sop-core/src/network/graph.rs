@@ -1,0 +1,811 @@
+use super::*;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
+    },
+};
+#[derive(Clone, Copy, Debug)]
+pub struct GraphLimits {
+    pub edges: usize,
+    pub points: usize,
+    pub bytes: usize,
+    pub references: usize,
+    pub batch_edges: usize,
+    pub edge_points: usize,
+    pub text_bytes: usize,
+    pub candidates: usize,
+}
+impl Default for GraphLimits {
+    fn default() -> Self {
+        Self {
+            edges: 250_000,
+            points: 2_000_000,
+            bytes: 256 * 1024 * 1024,
+            references: 1_000_000,
+            batch_edges: 65_536,
+            edge_points: 16_384,
+            text_bytes: 4096,
+            candidates: 250_000,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct BudgetUsage {
+    pub edges: usize,
+    pub points: usize,
+    pub bytes: usize,
+    pub references: usize,
+}
+#[derive(Debug)]
+struct Budget {
+    limits: GraphLimits,
+    edges: AtomicUsize,
+    points: AtomicUsize,
+    bytes: AtomicUsize,
+    references: AtomicUsize,
+}
+#[derive(Clone, Debug)]
+pub struct GraphBudget(Arc<Budget>);
+impl GraphBudget {
+    pub fn new(limits: GraphLimits) -> Self {
+        Self(Arc::new(Budget {
+            limits,
+            edges: AtomicUsize::new(0),
+            points: AtomicUsize::new(0),
+            bytes: AtomicUsize::new(0),
+            references: AtomicUsize::new(0),
+        }))
+    }
+    pub fn usage(&self) -> BudgetUsage {
+        BudgetUsage {
+            edges: self.0.edges.load(Relaxed),
+            points: self.0.points.load(Relaxed),
+            bytes: self.0.bytes.load(Relaxed),
+            references: self.0.references.load(Relaxed),
+        }
+    }
+    fn acquire(
+        &self,
+        edges: usize,
+        points: usize,
+        bytes: usize,
+        references: usize,
+    ) -> Result<Lease, NetworkError> {
+        // Reservations are bounded even across graph owners sharing this budget.
+        // A failed multi-counter acquisition returns every partial reservation.
+        let pairs = [
+            (&self.0.edges, edges, self.0.limits.edges),
+            (&self.0.points, points, self.0.limits.points),
+            (&self.0.bytes, bytes, self.0.limits.bytes),
+            (&self.0.references, references, self.0.limits.references),
+        ];
+        for (reserved, (counter, n, max)) in pairs.into_iter().enumerate() {
+            if counter
+                .try_update(Relaxed, Relaxed, |used| {
+                    used.checked_add(n).filter(|v| *v <= max)
+                })
+                .is_err()
+            {
+                for (counter, n, _) in &pairs[..reserved] {
+                    counter.fetch_sub(*n, Relaxed);
+                }
+                return Err(NetworkError::Limit("retained graph budget"));
+            }
+        }
+        Ok(Lease {
+            budget: self.clone(),
+            edges,
+            points,
+            bytes,
+            references,
+        })
+    }
+}
+#[derive(Debug)]
+struct Lease {
+    budget: GraphBudget,
+    edges: usize,
+    points: usize,
+    bytes: usize,
+    references: usize,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let b = &self.budget.0;
+        b.edges.fetch_sub(self.edges, Relaxed);
+        b.points.fetch_sub(self.points, Relaxed);
+        b.bytes.fetch_sub(self.bytes, Relaxed);
+        b.references.fetch_sub(self.references, Relaxed);
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct EdgeSerial(pub u64);
+#[derive(Debug)]
+pub struct DriveEdge {
+    raw: RawStreetEdge,
+    path: Polyline,
+    lane_offset: f64,
+    lane_levels: Option<Vec<(f64, i32)>>,
+    speed: f64,
+    n: EdgeSerial,
+    refs: AtomicU32,
+    twin: AtomicU64,
+    twin_ref: Mutex<Weak<DriveEdge>>,
+    owner: Arc<()>,
+    _lease: Lease,
+}
+impl DriveEdge {
+    fn set_twin(&self, edge: Option<&Arc<Self>>) {
+        self.twin.store(edge.map_or(0, |e| e.n.0), Relaxed);
+        *self.twin_ref.lock().expect("graph twin mutation") =
+            edge.map_or_else(Weak::new, Arc::downgrade);
+    }
+    pub fn raw(&self) -> &RawStreetEdge {
+        &self.raw
+    }
+    pub fn path(&self) -> &Polyline {
+        &self.path
+    }
+    pub fn lane_offset(&self) -> f64 {
+        self.lane_offset
+    }
+    pub fn lane_levels(&self) -> Option<&[(f64, i32)]> {
+        self.lane_levels.as_deref()
+    }
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+    pub fn serial(&self) -> EdgeSerial {
+        self.n
+    }
+    pub fn refs(&self) -> u32 {
+        self.refs.load(Relaxed)
+    }
+    pub fn twin(&self) -> Option<EdgeSerial> {
+        match self.twin.load(Relaxed) {
+            0 => None,
+            n => Some(EdgeSerial(n)),
+        }
+    }
+}
+#[derive(Debug)]
+pub struct WalkEdge {
+    raw: RawStreetEdge,
+    path: Polyline,
+    side: f64,
+    n: EdgeSerial,
+    refs: AtomicU32,
+    owner: Arc<()>,
+    _lease: Lease,
+}
+impl WalkEdge {
+    pub fn raw(&self) -> &RawStreetEdge {
+        &self.raw
+    }
+    pub fn path(&self) -> &Polyline {
+        &self.path
+    }
+    pub fn side(&self) -> f64 {
+        self.side
+    }
+    pub fn serial(&self) -> EdgeSerial {
+        self.n
+    }
+    pub fn refs(&self) -> u32 {
+        self.refs.load(Relaxed)
+    }
+}
+#[derive(Debug)]
+#[must_use = "retain the receipt and release it through its owning graph"]
+pub struct DriveBatch {
+    owner: Arc<()>,
+    edges: Vec<Arc<DriveEdge>>,
+    _lease: Lease,
+}
+impl DriveBatch {
+    pub fn edges(&self) -> &[Arc<DriveEdge>] {
+        &self.edges
+    }
+}
+#[derive(Debug)]
+#[must_use = "retain the receipt and release it through its owning graph"]
+pub struct WalkBatch {
+    owner: Arc<()>,
+    edges: Vec<Arc<WalkEdge>>,
+    fresh: Vec<Arc<WalkEdge>>,
+    _lease: Lease,
+}
+impl WalkBatch {
+    pub fn edges(&self) -> &[Arc<WalkEdge>] {
+        &self.edges
+    }
+    pub fn fresh(&self) -> &[Arc<WalkEdge>] {
+        &self.fresh
+    }
+}
+#[derive(Debug)]
+pub struct ReleaseError<B> {
+    pub batch: B,
+}
+fn text_cost(e: &RawStreetEdge) -> usize {
+    e.id.capacity()
+        + e.u.capacity()
+        + e.v.capacity()
+        + e.hw.capacity()
+        + e.name.as_ref().map_or(0, String::capacity)
+        + e.surface.as_ref().map_or(0, String::capacity)
+}
+fn edge_bytes(e: &RawStreetEdge) -> Result<usize, NetworkError> {
+    let fixed = 1024_usize
+        .checked_add(
+            text_cost(e)
+                .checked_mul(3)
+                .ok_or(NetworkError::Limit("edge bytes"))?,
+        )
+        .ok_or(NetworkError::Limit("edge bytes"))?;
+    fixed
+        .checked_add(
+            e.pts
+                .capacity()
+                .checked_mul(16)
+                .ok_or(NetworkError::Limit("edge bytes"))?,
+        )
+        // Path points plus both geometrically growing scalar arrays; 64 bytes
+        // per input point bounds their capacity, not just their current lengths.
+        .and_then(|v| v.checked_add(e.pts.len().checked_mul(64)?))
+        .and_then(|v| {
+            v.checked_add(
+                e.levels
+                    .as_ref()
+                    .map_or(0, |l| l.capacity())
+                    .checked_mul(32)?,
+            )
+        })
+        .and_then(|v| {
+            v.checked_add(
+                e.deck
+                    .as_ref()
+                    .map_or(0, |l| l.capacity())
+                    .checked_mul(32)?,
+            )
+        })
+        .ok_or(NetworkError::Limit("edge bytes"))
+}
+fn validate(list: &[RawStreetEdge], l: GraphLimits) -> Result<(), NetworkError> {
+    if list.len() > l.batch_edges {
+        return Err(NetworkError::Limit("batch edges"));
+    }
+    let mut points = 0_usize;
+    let mut bytes = 0_usize;
+    for e in list {
+        if e.id.is_empty()
+            || e.u.is_empty()
+            || e.v.is_empty()
+            || e.hw.is_empty()
+            || !e.width.is_finite()
+            || e.width <= 0.
+        {
+            return Err(NetworkError::Invalid("edge identity/width"));
+        }
+        if e.pts.len() < 2 {
+            return Err(NetworkError::Invalid("edge points"));
+        }
+        if e.pts.len() > l.edge_points {
+            return Err(NetworkError::Limit("edge points"));
+        }
+        for s in [&e.id, &e.u, &e.v, &e.hw]
+            .into_iter()
+            .chain(e.name.iter())
+            .chain(e.surface.iter())
+        {
+            if s.len() > l.text_bytes {
+                return Err(NetworkError::Limit("edge text"));
+            }
+        }
+        if e.pts.iter().flatten().any(|v| !v.is_finite())
+            || e.lanes.is_some_and(|v| !v.is_finite() || v < 0.)
+            || e.maxspeed.is_some_and(|v| !v.is_finite() || v < 0.)
+            || e.kerb
+                .is_some_and(|k| k.into_iter().flatten().any(|v| !v.is_finite() || v < 0.))
+        {
+            return Err(NetworkError::Invalid("edge numbers"));
+        }
+        if let Some(spans) = &e.levels {
+            if spans.len() > l.edge_points {
+                return Err(NetworkError::Limit("level spans"));
+            }
+            if spans.iter().any(|(s, _)| !s.is_finite() || *s < 0.)
+                || spans.windows(2).any(|s| s[0].0 > s[1].0)
+            {
+                return Err(NetworkError::Invalid("level spans"));
+            }
+        }
+        if let Some(deck) = &e.deck {
+            if deck.len() > l.edge_points {
+                return Err(NetworkError::Limit("deck points"));
+            }
+            if deck.iter().flatten().any(|v| !v.is_finite()) {
+                return Err(NetworkError::Invalid("deck points"));
+            }
+        }
+        points = points
+            .checked_add(e.pts.len())
+            .ok_or(NetworkError::Limit("batch points"))?;
+        bytes = bytes
+            .checked_add(edge_bytes(e)?)
+            .ok_or(NetworkError::Limit("batch bytes"))?;
+        if points > l.points || bytes > l.bytes {
+            return Err(NetworkError::Limit("batch preparation"));
+        }
+    }
+    Ok(())
+}
+fn serial(count: u64, add: usize) -> Result<u64, NetworkError> {
+    count
+        .checked_add(add as u64)
+        .filter(|n| *n <= 9_007_199_254_740_991)
+        .ok_or(NetworkError::Limit("source edge counter"))
+}
+#[derive(Debug)]
+pub struct DriveGraph {
+    budget: GraphBudget,
+    owner: Arc<()>,
+    by_id: HashMap<String, Arc<DriveEdge>>,
+    out: HashMap<String, Vec<Arc<DriveEdge>>>,
+    edges: Vec<Arc<DriveEdge>>,
+    count: u64,
+}
+impl Default for DriveGraph {
+    fn default() -> Self {
+        Self::with_budget(GraphBudget::new(GraphLimits::default()))
+    }
+}
+impl DriveGraph {
+    pub fn with_budget(budget: GraphBudget) -> Self {
+        Self {
+            budget,
+            owner: Arc::new(()),
+            by_id: HashMap::new(),
+            out: HashMap::new(),
+            edges: vec![],
+            count: 0,
+        }
+    }
+    pub fn budget(&self) -> &GraphBudget {
+        &self.budget
+    }
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+    pub fn edges(&self) -> &[Arc<DriveEdge>] {
+        &self.edges
+    }
+    pub fn get(&self, id: &str) -> Option<&Arc<DriveEdge>> {
+        self.by_id.get(id)
+    }
+    pub fn outgoing(&self, node: &str) -> &[Arc<DriveEdge>] {
+        self.out.get(node).map_or(&[], Vec::as_slice)
+    }
+    pub fn add_batch(&mut self, list: Vec<RawStreetEdge>) -> Result<DriveBatch, NetworkError> {
+        validate(&list, self.budget.0.limits)?;
+        let receipt = self.budget.acquire(
+            0,
+            0,
+            list.len()
+                .checked_mul(16)
+                .ok_or(NetworkError::Limit("receipt"))?,
+            list.len(),
+        )?;
+        let mut pending = HashMap::<String, Arc<DriveEdge>>::new();
+        let mut fresh = Vec::new();
+        let mut edges = Vec::with_capacity(list.len());
+        let mut increments = HashMap::<EdgeSerial, u32>::new();
+        for raw in list {
+            let e = if let Some(e) = self.by_id.get(&raw.id).or_else(|| pending.get(&raw.id)) {
+                e.clone()
+            } else {
+                let n = EdgeSerial(serial(self.count, fresh.len() + 1)?);
+                let off = lane_offset(&raw);
+                let path = Polyline::new(offset_line(&raw.pts, off))?;
+                let levels = raw
+                    .levels
+                    .as_ref()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|_| lane_levels(&raw, &path));
+                let speed = drive_speed(&raw);
+                let lease = self.budget.acquire(
+                    1,
+                    raw.pts
+                        .len()
+                        .checked_mul(2)
+                        .ok_or(NetworkError::Limit("edge points"))?,
+                    edge_bytes(&raw)?,
+                    0,
+                )?;
+                let e = Arc::new(DriveEdge {
+                    raw,
+                    path,
+                    lane_offset: off,
+                    lane_levels: levels,
+                    speed,
+                    n,
+                    refs: AtomicU32::new(0),
+                    twin: AtomicU64::new(0),
+                    twin_ref: Mutex::new(Weak::new()),
+                    owner: self.owner.clone(),
+                    _lease: lease,
+                });
+                pending.insert(e.raw.id.clone(), e.clone());
+                fresh.push(e.clone());
+                e
+            };
+            let inc = increments.entry(e.n).or_default();
+            *inc = inc
+                .checked_add(1)
+                .filter(|n| e.refs().checked_add(*n).is_some())
+                .ok_or(NetworkError::Limit("edge references"))?;
+            edges.push(e);
+        }
+        for e in &fresh {
+            self.by_id.insert(e.raw.id.clone(), e.clone());
+            self.edges.push(e.clone());
+            self.out.entry(e.raw.u.clone()).or_default().push(e.clone());
+            if let Some(t) = self.outgoing(&e.raw.v).iter().find(|f| f.raw.v == e.raw.u) {
+                e.set_twin(Some(t));
+                if t.twin().is_none() {
+                    t.set_twin(Some(e));
+                }
+            }
+        }
+        for e in &edges {
+            e.refs.fetch_add(1, Relaxed);
+        }
+        self.count += fresh.len() as u64;
+        Ok(DriveBatch {
+            owner: self.owner.clone(),
+            edges,
+            _lease: receipt,
+        })
+    }
+    pub fn release(
+        &mut self,
+        batch: DriveBatch,
+    ) -> Result<Vec<Arc<DriveEdge>>, ReleaseError<DriveBatch>> {
+        if !Arc::ptr_eq(&self.owner, &batch.owner) {
+            return Err(ReleaseError { batch });
+        }
+        let mut gone = Vec::new();
+        for e in &batch.edges {
+            if !self.by_id.get(&e.raw.id).is_some_and(|v| Arc::ptr_eq(v, e))
+                || e.refs.fetch_sub(1, Relaxed) > 1
+            {
+                continue;
+            }
+            self.by_id.remove(&e.raw.id);
+            if let Some(out) = self.out.get_mut(&e.raw.u) {
+                out.retain(|f| !Arc::ptr_eq(f, e));
+                if out.is_empty() {
+                    self.out.remove(&e.raw.u);
+                }
+            }
+            let twin = e.twin_ref.lock().expect("graph twin mutation").upgrade();
+            if let Some(t) = twin
+                && t.twin() == Some(e.n)
+            {
+                let next = self.outgoing(&t.raw.v).iter().find(|f| f.raw.v == t.raw.u);
+                t.set_twin(next);
+            }
+            gone.push(e.clone());
+        }
+        let removed: HashSet<_> = gone.iter().map(|e| e.n).collect();
+        self.edges.retain(|e| !removed.contains(&e.n));
+        Ok(gone)
+    }
+    pub fn next_edge(
+        &self,
+        e: &DriveEdge,
+        random: f64,
+        main: bool,
+        lean: bool,
+    ) -> Result<Option<Arc<DriveEdge>>, NetworkError> {
+        if !Arc::ptr_eq(&self.owner, &e.owner) {
+            return Err(NetworkError::Invalid("foreign graph edge"));
+        }
+        if !random.is_finite() || !(0. ..1.).contains(&random) {
+            return Err(NetworkError::Invalid("random sample"));
+        }
+        let all = self.outgoing(&e.raw.v);
+        if all.len() > self.budget.0.limits.candidates {
+            return Err(NetworkError::Limit("next edge candidates"));
+        }
+        let has_forward = all.iter().any(|f| Some(f.n) != e.twin());
+        let prefer = main
+            && all
+                .iter()
+                .any(|f| Some(f.n) != e.twin() && main_road(&f.raw.hw));
+        let eligible = |f: &&Arc<DriveEdge>| {
+            (!has_forward || Some(f.n) != e.twin()) && (!prefer || main_road(&f.raw.hw))
+        };
+        if !lean {
+            let count = all.iter().filter(eligible).count();
+            return Ok(all
+                .iter()
+                .filter(eligible)
+                .nth((random * count as f64).floor() as usize)
+                .cloned());
+        }
+        let total: f64 = all
+            .iter()
+            .filter(eligible)
+            .map(|f| road_weight(&f.raw.hw).sqrt())
+            .sum();
+        let mut x = random * total;
+        let mut last = None;
+        for f in all.iter().filter(eligible) {
+            last = Some(f);
+            x -= road_weight(&f.raw.hw).sqrt();
+            if x < 0. {
+                return Ok(last.cloned());
+            }
+        }
+        Ok(last.cloned())
+    }
+}
+#[derive(Debug)]
+pub struct WalkGraph {
+    budget: GraphBudget,
+    owner: Arc<()>,
+    by_id: HashMap<String, Arc<WalkEdge>>,
+    adj: HashMap<String, Vec<(Arc<WalkEdge>, bool)>>,
+    edges: Vec<Arc<WalkEdge>>,
+    count: u64,
+}
+impl Default for WalkGraph {
+    fn default() -> Self {
+        Self::with_budget(GraphBudget::new(GraphLimits::default()))
+    }
+}
+fn no_strolling(hw: &str) -> bool {
+    matches!(
+        hw,
+        "trunk" | "trunk_link" | "primary" | "primary_link" | "motorway" | "motorway_link"
+    )
+}
+impl WalkGraph {
+    pub fn with_budget(budget: GraphBudget) -> Self {
+        Self {
+            budget,
+            owner: Arc::new(()),
+            by_id: HashMap::new(),
+            adj: HashMap::new(),
+            edges: vec![],
+            count: 0,
+        }
+    }
+    pub fn budget(&self) -> &GraphBudget {
+        &self.budget
+    }
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+    pub fn edges(&self) -> &[Arc<WalkEdge>] {
+        &self.edges
+    }
+    pub fn get(&self, id: &str) -> Option<&Arc<WalkEdge>> {
+        self.by_id.get(id)
+    }
+    pub fn adjacent(&self, node: &str) -> &[(Arc<WalkEdge>, bool)] {
+        self.adj.get(node).map_or(&[], Vec::as_slice)
+    }
+    pub fn add_batch(&mut self, list: Vec<RawStreetEdge>) -> Result<WalkBatch, NetworkError> {
+        validate(&list, self.budget.0.limits)?;
+        let list: Vec<_> = list.into_iter().filter(|e| !no_strolling(&e.hw)).collect();
+        let receipt = self.budget.acquire(
+            0,
+            0,
+            list.len()
+                .checked_mul(64)
+                .ok_or(NetworkError::Limit("receipt"))?,
+            list.len(),
+        )?;
+        let mut pending = HashMap::<String, Arc<WalkEdge>>::new();
+        let mut fresh = Vec::new();
+        let mut edges = Vec::with_capacity(list.len());
+        let mut increments = HashMap::<EdgeSerial, u32>::new();
+        for raw in list {
+            let e = if let Some(e) = self.by_id.get(&raw.id).or_else(|| pending.get(&raw.id)) {
+                e.clone()
+            } else {
+                let n = EdgeSerial(serial(self.count, fresh.len() + 1)?);
+                let path = Polyline::new(raw.pts.clone())?;
+                let side = if matches!(
+                    raw.hw.as_str(),
+                    "residential"
+                        | "tertiary"
+                        | "secondary"
+                        | "primary"
+                        | "service"
+                        | "unclassified"
+                        | "living_street"
+                        | "busway"
+                ) {
+                    (raw.width / 2. - 0.9).max(0.)
+                } else {
+                    0.
+                };
+                let lease = self.budget.acquire(
+                    1,
+                    raw.pts
+                        .len()
+                        .checked_mul(2)
+                        .ok_or(NetworkError::Limit("edge points"))?,
+                    edge_bytes(&raw)?,
+                    0,
+                )?;
+                let e = Arc::new(WalkEdge {
+                    raw,
+                    path,
+                    side,
+                    n,
+                    refs: AtomicU32::new(0),
+                    owner: self.owner.clone(),
+                    _lease: lease,
+                });
+                pending.insert(e.raw.id.clone(), e.clone());
+                fresh.push(e.clone());
+                e
+            };
+            let inc = increments.entry(e.n).or_default();
+            *inc = inc
+                .checked_add(1)
+                .filter(|n| e.refs().checked_add(*n).is_some())
+                .ok_or(NetworkError::Limit("edge references"))?;
+            edges.push(e);
+        }
+        for e in &fresh {
+            self.by_id.insert(e.raw.id.clone(), e.clone());
+            self.edges.push(e.clone());
+            self.adj
+                .entry(e.raw.u.clone())
+                .or_default()
+                .push((e.clone(), true));
+            self.adj
+                .entry(e.raw.v.clone())
+                .or_default()
+                .push((e.clone(), false));
+        }
+        for e in &edges {
+            e.refs.fetch_add(1, Relaxed);
+        }
+        self.count += fresh.len() as u64;
+        Ok(WalkBatch {
+            owner: self.owner.clone(),
+            edges,
+            fresh,
+            _lease: receipt,
+        })
+    }
+    pub fn release(
+        &mut self,
+        batch: WalkBatch,
+    ) -> Result<Vec<Arc<WalkEdge>>, ReleaseError<WalkBatch>> {
+        if !Arc::ptr_eq(&self.owner, &batch.owner) {
+            return Err(ReleaseError { batch });
+        }
+        let mut gone = Vec::new();
+        for e in &batch.edges {
+            if !self.by_id.get(&e.raw.id).is_some_and(|v| Arc::ptr_eq(v, e))
+                || e.refs.fetch_sub(1, Relaxed) > 1
+            {
+                continue;
+            }
+            self.by_id.remove(&e.raw.id);
+            for node in [&e.raw.u, &e.raw.v] {
+                if let Some(adj) = self.adj.get_mut(node) {
+                    adj.retain(|(f, _)| !Arc::ptr_eq(e, f));
+                    if adj.is_empty() {
+                        self.adj.remove(node);
+                    }
+                }
+            }
+            gone.push(e.clone());
+        }
+        let removed: HashSet<_> = gone.iter().map(|e| e.n).collect();
+        self.edges.retain(|e| !removed.contains(&e.n));
+        Ok(gone)
+    }
+    pub fn nearest(
+        &self,
+        candidates: &[Arc<WalkEdge>],
+        p: Point,
+        level: Option<i32>,
+        radius: f64,
+        access: impl Fn(Point, Point, i32) -> bool,
+    ) -> Result<Option<(Arc<WalkEdge>, Projection)>, NetworkError> {
+        if candidates.len() > self.budget.0.limits.candidates {
+            return Err(NetworkError::Limit("nearest candidates"));
+        }
+        if !radius.is_finite() || radius <= 0. || p.iter().any(|v| !v.is_finite()) {
+            return Err(NetworkError::Invalid("nearest query"));
+        }
+        let mut seen = HashSet::new();
+        let mut best: Option<(Arc<WalkEdge>, Projection)> = None;
+        for e in candidates {
+            if !Arc::ptr_eq(&self.owner, &e.owner) {
+                return Err(NetworkError::Invalid("foreign graph edge"));
+            }
+            if !seen.insert(e.n) || e.path.length < 0.01 {
+                continue;
+            }
+            let hit = project(&e.path, p[0], p[1], 0., e.path.length);
+            if let Some(level) = level {
+                let mut edge_level = e.raw.level;
+                if let Some(spans) = &e.raw.levels {
+                    for &(start, span) in spans {
+                        if start > hit.s {
+                            break;
+                        }
+                        edge_level = Some(span);
+                    }
+                }
+                if edge_level.map_or_else(
+                    || {
+                        level.signum()
+                            != if e.raw.bridge {
+                                1
+                            } else if e.raw.tunnel {
+                                -1
+                            } else {
+                                0
+                            }
+                    },
+                    |l| l != level,
+                ) {
+                    continue;
+                }
+            }
+            if hit.d >= radius || best.as_ref().is_some_and(|(_, b)| hit.d >= b.d) {
+                continue;
+            }
+            let q = e.path.at(hit.s);
+            if access(p, [q.x, q.y], level.unwrap_or(0)) {
+                best = Some((e.clone(), hit));
+            }
+        }
+        Ok(best)
+    }
+}
+impl DriveGraph {
+    pub fn start_on(
+        &self,
+        candidates: &[Arc<DriveEdge>],
+        p: Point,
+        h: f64,
+    ) -> Result<Option<(Arc<DriveEdge>, Projection)>, NetworkError> {
+        if candidates.len() > self.budget.0.limits.candidates {
+            return Err(NetworkError::Limit("start candidates"));
+        }
+        if !h.is_finite() || p.iter().any(|v| !v.is_finite()) {
+            return Err(NetworkError::Invalid("start query"));
+        }
+        let mut best = None;
+        let mut score = f64::INFINITY;
+        for e in candidates {
+            if !Arc::ptr_eq(&self.owner, &e.owner) {
+                return Err(NetworkError::Invalid("foreign graph edge"));
+            }
+            let hit = project(&e.path, p[0], p[1], 0., e.path.length);
+            if hit.d > 25. {
+                continue;
+            }
+            let s = hit.d + turn_of(h, hit.ang).abs() * 6.;
+            if s < score {
+                score = s;
+                best = Some((e.clone(), hit));
+            }
+        }
+        Ok(best)
+    }
+}

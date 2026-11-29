@@ -7,6 +7,7 @@ pub mod flight;
 pub mod health;
 pub mod interaction;
 pub mod money;
+pub mod network;
 pub mod physical;
 pub mod play;
 pub mod player;

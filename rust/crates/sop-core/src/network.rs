@@ -1,0 +1,376 @@
+//! Owned source street graph preparation and queries. No traffic/movement policy.
+use crate::interaction::distance;
+use serde::{Deserialize, Serialize};
+mod graph;
+pub use graph::{
+    BudgetUsage, DriveBatch, DriveEdge, DriveGraph, EdgeSerial, GraphBudget, GraphLimits,
+    ReleaseError, WalkBatch, WalkEdge, WalkGraph,
+};
+pub type Point = [f64; 2];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ParkingOrientation {
+    Parallel,
+    Diagonal,
+    Perpendicular,
+    No,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RawStreetEdge {
+    pub id: String,
+    pub u: String,
+    pub v: String,
+    pub hw: String,
+    pub pts: Vec<Point>,
+    pub width: f64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub lanes: Option<f64>,
+    #[serde(default)]
+    pub oneway: bool,
+    #[serde(default)]
+    pub maxspeed: Option<f64>,
+    #[serde(default)]
+    pub bridge: bool,
+    #[serde(default)]
+    pub tunnel: bool,
+    #[serde(default)]
+    pub level: Option<i32>,
+    #[serde(default)]
+    pub levels: Option<Vec<(f64, i32)>>,
+    #[serde(default)]
+    pub surface: Option<String>,
+    #[serde(default)]
+    pub park: Option<[Option<ParkingOrientation>; 2]>,
+    #[serde(default)]
+    pub kerb: Option<[Option<f64>; 2]>,
+    #[serde(default)]
+    pub deck: Option<Vec<[f64; 4]>>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkError {
+    Invalid(&'static str),
+    Limit(&'static str),
+}
+impl std::fmt::Display for NetworkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for NetworkError {}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PathPoint {
+    pub x: f64,
+    pub y: f64,
+    pub ang: f64,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Polyline {
+    pts: Vec<Point>,
+    cum: Vec<f64>,
+    angs: Vec<f64>,
+    length: f64,
+}
+impl Polyline {
+    pub fn new(pts: Vec<Point>) -> Result<Self, NetworkError> {
+        if pts.len() < 2 || pts.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(NetworkError::Invalid("polyline"));
+        }
+        if pts.len() > 65_536 {
+            return Err(NetworkError::Limit("polyline points"));
+        }
+        let mut cum = vec![0.];
+        let mut angs = vec![0.];
+        for p in pts.windows(2) {
+            let dx = p[1][0] - p[0][0];
+            let dy = p[1][1] - p[0][1];
+            if !(dx * dx + dy * dy).is_finite() {
+                return Err(NetworkError::Invalid("polyline segment"));
+            }
+            cum.push(cum[cum.len() - 1] + distance(dx, dy));
+            angs.push(dy.atan2(dx));
+        }
+        let length = cum[cum.len() - 1];
+        if !length.is_finite() {
+            return Err(NetworkError::Invalid("polyline length"));
+        }
+        Ok(Self {
+            pts,
+            cum,
+            angs,
+            length,
+        })
+    }
+    pub fn pts(&self) -> &[Point] {
+        &self.pts
+    }
+    pub fn cum(&self) -> &[f64] {
+        &self.cum
+    }
+    pub fn angs(&self) -> &[f64] {
+        &self.angs
+    }
+    pub fn length(&self) -> f64 {
+        self.length
+    }
+    pub fn at(&self, s: f64) -> PathPoint {
+        let s = clamp(s, 0., self.length);
+        let mut lo = 1;
+        let mut hi = self.cum.len() - 1;
+        while lo < hi {
+            let mid = (lo + hi) >> 1;
+            if self.cum[mid] < s {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        let a = self.pts[lo - 1];
+        let b = self.pts[lo];
+        let den = self.cum[lo] - self.cum[lo - 1];
+        let t = (s - self.cum[lo - 1]) / if den == 0. { 1. } else { den };
+        PathPoint {
+            x: a[0] + (b[0] - a[0]) * t,
+            y: a[1] + (b[1] - a[1]) * t,
+            ang: self.angs[lo],
+        }
+    }
+}
+pub fn clamp(v: f64, a: f64, b: f64) -> f64 {
+    a.max(b.min(v))
+}
+pub fn offset_line(pts: &[Point], d: f64) -> Vec<Point> {
+    pts.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if d == 0. {
+                return *p;
+            }
+            let a = pts[i.saturating_sub(1)];
+            let b = pts[(i + 1).min(pts.len() - 1)];
+            let length = distance(b[0] - a[0], b[1] - a[1]);
+            let length = if length == 0. { 1. } else { length };
+            [
+                p[0] + (b[1] - a[1]) / length * d,
+                p[1] - (b[0] - a[0]) / length * d,
+            ]
+        })
+        .collect()
+}
+pub fn lane_offset(e: &RawStreetEdge) -> f64 {
+    let n = e.lanes.unwrap_or(0.);
+    let w = carriageway(e);
+    let off = if narrow(e) {
+        (w / 2. - 0.95).max(0.5)
+    } else if e.oneway {
+        let lanes = (if n == 0. { 1. } else { n }).max(1.);
+        let lw = w / lanes;
+        w / 2. - lw * (((lanes - 1.) / 2.).floor() + 0.5)
+    } else {
+        let per = ((if n == 0. { 2. } else { n }).max(2.) / 2.)
+            .floor()
+            .max(1.);
+        let lw = w / (2. * per);
+        clamp(lw * (per - 0.5), 1.6, w / 2. - 1.)
+    };
+    e.kerb
+        .and_then(|k| k[0])
+        .map_or(off, |right| off.min((right - 1.).max(0.5)))
+}
+fn carriageway(e: &RawStreetEdge) -> f64 {
+    e.kerb
+        .and_then(|k| k[0].zip(k[1]))
+        .map_or(e.width, |(a, b)| e.width.min(a + b))
+}
+fn narrow(e: &RawStreetEdge) -> bool {
+    !e.oneway && carriageway(e) < 4.6
+}
+pub fn drive_speed(e: &RawStreetEdge) -> f64 {
+    let class = match e.hw.as_str() {
+        "motorway" => 22.,
+        "trunk" => 17.,
+        "primary" => 14.,
+        "secondary" => 13.,
+        "tertiary" | "motorway_link" => 12.,
+        "trunk_link" => 11.,
+        "primary_link" => 10.,
+        "secondary_link" | "tertiary_link" | "residential" | "unclassified" => 9.,
+        "living_street" | "service" => 5.,
+        _ => 9.,
+    };
+    let speed = e
+        .maxspeed
+        .filter(|v| *v != 0.)
+        .map_or(class, |v| (v / 3.6).min(class));
+    if narrow(e) { speed.min(5.) } else { speed }
+}
+pub fn lane_levels(e: &RawStreetEdge, lane: &Polyline) -> Option<Vec<(f64, i32)>> {
+    let spans = e.levels.as_ref()?;
+    if spans.is_empty() || lane_offset(e) == 0. {
+        return Some(spans.clone());
+    }
+    let mut i = 1;
+    let mut start = 0.;
+    let mut end = distance(e.pts[1][0] - e.pts[0][0], e.pts[1][1] - e.pts[0][1]);
+    Some(
+        spans
+            .iter()
+            .map(|&(s, level)| {
+                while s > end && i < e.pts.len() - 1 {
+                    start = end;
+                    end += distance(e.pts[i + 1][0] - e.pts[i][0], e.pts[i + 1][1] - e.pts[i][1]);
+                    i += 1;
+                }
+                let den = end - start;
+                let f = clamp((s - start) / if den == 0. { 1. } else { den }, 0., 1.);
+                (lane.cum[i - 1] + f * (lane.cum[i] - lane.cum[i - 1]), level)
+            })
+            .collect(),
+    )
+}
+pub fn level_on_lane(e: &DriveEdge, s: f64) -> Option<i32> {
+    if let Some(spans) = e.lane_levels().or(e.raw().levels.as_deref()) {
+        for &(start, level) in spans.iter().rev() {
+            if start <= s {
+                return Some(level);
+            }
+        }
+    }
+    e.raw().level
+}
+pub fn road_hint(e: &DriveEdge, s: f64) -> crate::support::Hint {
+    use crate::support::{Hint, Kind};
+    level_on_lane(e, s)
+        .map(Hint::Number)
+        .unwrap_or(Hint::Kind(if e.raw().bridge {
+            Kind::Bridge
+        } else if e.raw().tunnel {
+            Kind::Tunnel
+        } else {
+            Kind::Ground
+        }))
+}
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Projection {
+    pub s: f64,
+    pub d: f64,
+    pub ang: f64,
+}
+pub fn project(path: &Polyline, x: f64, y: f64, s0: f64, s1: f64) -> Projection {
+    let mut best = Projection {
+        s: 0.,
+        d: f64::INFINITY,
+        ang: 0.,
+    };
+    for (i, p) in path.pts.windows(2).enumerate() {
+        if path.cum[i + 1] < s0 || path.cum[i] > s1 {
+            continue;
+        }
+        let dx = p[1][0] - p[0][0];
+        let dy = p[1][1] - p[0][1];
+        let len2 = dx * dx + dy * dy;
+        let len2 = if len2 == 0. { 1. } else { len2 };
+        let t = clamp(((x - p[0][0]) * dx + (y - p[0][1]) * dy) / len2, 0., 1.);
+        let d = distance(x - p[0][0] - dx * t, y - p[0][1] - dy * t);
+        if d < best.d {
+            best = Projection {
+                s: path.cum[i] + t * len2.sqrt(),
+                d,
+                ang: dy.atan2(dx),
+            };
+        }
+    }
+    best
+}
+pub fn seg_dist(x: f64, y: f64, a: Point, b: Point) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let den = dx * dx + dy * dy;
+    let t = clamp(
+        ((x - a[0]) * dx + (y - a[1]) * dy) / if den == 0. { 1. } else { den },
+        0.,
+        1.,
+    );
+    distance(x - a[0] - dx * t, y - a[1] - dy * t)
+}
+pub fn slice_path(poly: &Polyline, s0: f64, s1: f64) -> Vec<Point> {
+    let a = poly.at(s0);
+    let b = poly.at(s1);
+    let mut out = vec![[a.x, a.y]];
+    if s1 >= s0 {
+        for (i, p) in poly.pts.iter().enumerate() {
+            if poly.cum[i] > s0 && poly.cum[i] < s1 {
+                out.push(*p);
+            }
+        }
+    } else {
+        for (i, p) in poly.pts.iter().enumerate().rev() {
+            if poly.cum[i] < s0 && poly.cum[i] > s1 {
+                out.push(*p);
+            }
+        }
+    }
+    out.push([b.x, b.y]);
+    out
+}
+pub fn turn_of(a: f64, b: f64) -> f64 {
+    (b - a).sin().atan2((b - a).cos())
+}
+pub fn road_weight(hw: &str) -> f64 {
+    match hw {
+        "motorway" | "trunk" | "primary" => 3.,
+        "secondary" => 2.5,
+        "tertiary" | "motorway_link" | "trunk_link" | "primary_link" | "secondary_link" => 2.,
+        "tertiary_link" => 1.5,
+        "living_street" | "service" => 0.3,
+        _ => 1.,
+    }
+}
+fn main_road(hw: &str) -> bool {
+    matches!(
+        hw,
+        "trunk"
+            | "primary"
+            | "secondary"
+            | "tertiary"
+            | "trunk_link"
+            | "primary_link"
+            | "secondary_link"
+            | "tertiary_link"
+            | "busway"
+    )
+}
+pub fn junction_trim(e: &DriveEdge, f: &DriveEdge, main: bool) -> f64 {
+    (if main { 11_f64 } else { 7. })
+        .min(e.path().length / 3.)
+        .min(f.path().length / 3.)
+}
+pub fn junction_curve(a: PathPoint, b: PathPoint) -> Result<Polyline, NetworkError> {
+    let da = [a.ang.cos(), a.ang.sin()];
+    let db = [b.ang.cos(), b.ang.sin()];
+    let den = da[0] * db[1] - da[1] * db[0];
+    let mid = [(a.x + b.x) / 2., (a.y + b.y) / 2.];
+    let corner = if den.abs() < 0.2 {
+        mid
+    } else {
+        let t = ((b.x - a.x) * db[1] - (b.y - a.y) * db[0]) / den;
+        let gap = distance(b.x - a.x, b.y - a.y);
+        if t < 0. || t > gap * 1.5 {
+            mid
+        } else {
+            [a.x + da[0] * t, a.y + da[1] * t]
+        }
+    };
+    let pts = (0..=8)
+        .map(|i| {
+            let t = i as f64 / 8.;
+            let u = 1. - t;
+            [
+                u * u * a.x + 2. * u * t * corner[0] + t * t * b.x,
+                u * u * a.y + 2. * u * t * corner[1] + t * t * b.y,
+            ]
+        })
+        .collect();
+    Polyline::new(pts)
+}

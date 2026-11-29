@@ -1,0 +1,379 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sop_core::network::*;
+use std::{collections::HashMap, sync::Arc};
+#[derive(Deserialize)]
+struct Fixture {
+    scenarios: Vec<Scenario>,
+    polylines: Vec<Value>,
+    curves: Vec<Value>,
+}
+#[derive(Deserialize)]
+struct Scenario {
+    name: String,
+    events: Vec<Event>,
+}
+#[derive(Deserialize)]
+struct Event {
+    add: Option<String>,
+    remove: Option<String>,
+    #[serde(default)]
+    drive: Vec<RawStreetEdge>,
+    #[serde(default)]
+    walk: Vec<RawStreetEdge>,
+    expected: Value,
+}
+fn compare(a: &Value, b: &Value, path: &str) {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => assert!(
+            (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-9,
+            "{path}: {a}!={b}"
+        ),
+        (Value::Object(a), Value::Object(b)) => {
+            assert_eq!(a.len(), b.len(), "{path} fields");
+            for (k, a) in a {
+                compare(a, &b[k], &format!("{path}.{k}"));
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{path} count");
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                compare(a, b, &format!("{path}[{i}]"));
+            }
+        }
+        _ => assert_eq!(a, b, "{path}"),
+    }
+}
+fn drive(e: &DriveEdge) -> Value {
+    json!({"raw":e.raw(),"n":e.serial(),"refs":e.refs(),"twin":e.twin(),"lane_offset":e.lane_offset(),"lane_levels":e.lane_levels(),"speed":e.speed(),"path":e.path(),"hint":([-1.,0.,5.,10.,20.,1e4].map(|s|json!({"s":s,"level":level_on_lane(e,s),"hint":road_hint(e,s)})))})
+}
+fn walk(e: &WalkEdge) -> Value {
+    json!({"raw":e.raw(),"n":e.serial(),"refs":e.refs(),"side":e.side(),"path":e.path()})
+}
+#[test]
+fn actual_source_graph_streams_preserve_seams_refs_twins_queries_and_path_choices() {
+    let fixture: Fixture =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/network.json")).unwrap();
+    for scenario in fixture.scenarios {
+        let mut dg = DriveGraph::default();
+        let mut wg = WalkGraph::default();
+        let mut db = HashMap::new();
+        let mut wb = HashMap::new();
+        let mut retired_d = vec![];
+        let mut retired_w = vec![];
+        for (i, event) in scenario.events.into_iter().enumerate() {
+            let label = format!("{} event{i}", scenario.name);
+            let (gone_d, gone_w, fresh) = if let Some(key) = event.add {
+                let d = dg.add_batch(event.drive).unwrap();
+                let w = wg.add_batch(event.walk).unwrap();
+                let fresh = w.fresh().iter().map(|e| e.serial()).collect::<Vec<_>>();
+                db.insert(key.clone(), d);
+                wb.insert(key, w);
+                (vec![], vec![], fresh)
+            } else {
+                let key = event.remove.unwrap();
+                let d = dg.release(db.remove(&key).unwrap()).unwrap();
+                let w = wg.release(wb.remove(&key).unwrap()).unwrap();
+                let ds = d.iter().map(|e| e.serial()).collect();
+                let ws = w.iter().map(|e| e.serial()).collect();
+                retired_d.extend(d);
+                retired_w.extend(w);
+                (ds, ws, vec![])
+            };
+            let ex = &event.expected;
+            compare(
+                &json!(dg.edges().iter().map(|e| drive(e)).collect::<Vec<_>>()),
+                &ex["drive"],
+                &label,
+            );
+            compare(
+                &json!(wg.edges().iter().map(|e| walk(e)).collect::<Vec<_>>()),
+                &ex["walk"],
+                &label,
+            );
+            compare(
+                &json!(retired_d.iter().map(|e| drive(e)).collect::<Vec<_>>()),
+                &ex["retired_drive"],
+                &label,
+            );
+            compare(
+                &json!(retired_w.iter().map(|e| walk(e)).collect::<Vec<_>>()),
+                &ex["retired_walk"],
+                &label,
+            );
+            assert_eq!(json!(dg.count()), ex["drive_count"]);
+            assert_eq!(json!(wg.count()), ex["walk_count"]);
+            assert_eq!(json!(gone_d), ex["gone_drive"]);
+            assert_eq!(json!(gone_w), ex["gone_walk"]);
+            assert_eq!(json!(fresh), ex["fresh"]);
+            for out in ex["drive_out"].as_array().unwrap() {
+                let node = out[0].as_str().unwrap();
+                assert_eq!(
+                    json!(
+                        dg.outgoing(node)
+                            .iter()
+                            .map(|e| e.serial())
+                            .collect::<Vec<_>>()
+                    ),
+                    out[1]
+                );
+            }
+            for adj in ex["walk_adj"].as_array().unwrap() {
+                let node = adj[0].as_str().unwrap();
+                assert_eq!(
+                    json!(
+                        wg.adjacent(node)
+                            .iter()
+                            .map(|(e, f)| json!([e.serial(), f]))
+                            .collect::<Vec<_>>()
+                    ),
+                    adj[1]
+                );
+            }
+            for choice in ex["choices"].as_array().unwrap() {
+                let n = choice["edge"].as_u64().unwrap();
+                let e = dg
+                    .edges()
+                    .iter()
+                    .chain(&retired_d)
+                    .find(|e| e.serial().0 == n)
+                    .unwrap();
+                let next = dg
+                    .next_edge(
+                        e,
+                        choice["random"].as_f64().unwrap(),
+                        choice["main"].as_bool().unwrap(),
+                        choice["lean"].as_bool().unwrap(),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    json!(next.map(|e| e.serial())),
+                    choice["next"],
+                    "{label} next {choice}"
+                );
+            }
+            for q in ex["starts"].as_array().unwrap() {
+                let point = [
+                    q["point"][0].as_f64().unwrap(),
+                    q["point"][1].as_f64().unwrap(),
+                ];
+                let hit = dg
+                    .start_on(dg.edges(), point, q["h"].as_f64().unwrap())
+                    .unwrap();
+                assert_eq!(
+                    json!(hit.as_ref().map(|(e, _)| e.serial())),
+                    q["edge"],
+                    "{label} start {q}"
+                );
+                compare(&json!(hit.map(|(_, p)| p.s)), &q["s"], &label);
+            }
+            for q in ex["walks"].as_array().unwrap() {
+                let point = [
+                    q["point"][0].as_f64().unwrap(),
+                    q["point"][1].as_f64().unwrap(),
+                ];
+                let level = q["level"].as_i64().map(|n| n as i32);
+                let blocked = q["blocked"].as_bool().unwrap();
+                let mut candidates = wg.edges().to_vec();
+                candidates.extend(wg.edges().iter().take(3).cloned());
+                let hit = wg
+                    .nearest(&candidates, point, level, 30., |_, b, _| {
+                        !blocked || b[0] < 13.
+                    })
+                    .unwrap();
+                assert_eq!(
+                    json!(hit.as_ref().map(|(e, _)| e.serial())),
+                    q["edge"],
+                    "{label} walk {q}"
+                );
+                compare(&json!(hit.as_ref().map(|(_, p)| p.s)), &q["s"], &label);
+                compare(&json!(hit.map(|(_, p)| p.d)), &q["d"], &label);
+            }
+        }
+    }
+}
+#[test]
+fn actual_polyline_projection_slice_and_junction_helpers() {
+    let f: Fixture =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/network.json")).unwrap();
+    for c in f.polylines {
+        let pts = serde_json::from_value(c["pts"].clone()).unwrap();
+        let p = Polyline::new(pts).unwrap();
+        compare(&json!(&p), &c["path"], "path");
+        for q in c["at"].as_array().unwrap() {
+            compare(&json!(p.at(q["s"].as_f64().unwrap())), &q["p"], "at");
+        }
+        for q in c["projects"].as_array().unwrap() {
+            compare(
+                &json!(project(
+                    &p,
+                    q["x"].as_f64().unwrap(),
+                    q["y"].as_f64().unwrap(),
+                    q["s0"].as_f64().unwrap(),
+                    q["s1"].as_f64().unwrap()
+                )),
+                &q["result"],
+                "project",
+            );
+        }
+        for q in c["slices"].as_array().unwrap() {
+            compare(
+                &json!(slice_path(
+                    &p,
+                    q["s0"].as_f64().unwrap(),
+                    q["s1"].as_f64().unwrap()
+                )),
+                &q["result"],
+                "slice",
+            );
+        }
+    }
+    for c in f.curves {
+        let a = serde_json::from_value(c["a"].clone()).unwrap();
+        let b = serde_json::from_value(c["b"].clone()).unwrap();
+        compare(&json!(junction_curve(a, b).unwrap()), &c["result"], "curve");
+    }
+}
+fn raw(id: &str) -> RawStreetEdge {
+    serde_json::from_value(
+        json!({"id":id,"u":"a","v":"b","hw":"residential","width":6.,"pts":[[0.,0.],[10.,0.]]}),
+    )
+    .unwrap()
+}
+#[test]
+fn retained_geometry_is_charged_shared_budget_and_foreign_receipt_is_returned() {
+    let limits = GraphLimits {
+        edges: 1,
+        points: 4,
+        ..Default::default()
+    };
+    let budget = GraphBudget::new(limits);
+    let mut a = DriveGraph::with_budget(budget.clone());
+    let mut b = DriveGraph::with_budget(budget.clone());
+    let mut w = WalkGraph::with_budget(budget.clone());
+    let receipt = a.add_batch(vec![raw("one")]).unwrap();
+    let held = receipt.edges()[0].clone();
+    let before = budget.usage();
+    assert_eq!(before.edges, 1);
+    assert_eq!(before.points, 4);
+    let foreign = b.release(receipt).unwrap_err().batch;
+    assert_eq!(a.get("one").unwrap().refs(), 1);
+    assert_eq!(budget.usage().references, 1);
+    let gone = a.release(foreign).unwrap();
+    drop(gone);
+    assert_eq!(budget.usage().edges, 1);
+    assert_eq!(held.refs(), 0);
+    assert_eq!(held.path().at(5.).x, 5.);
+    assert!(w.add_batch(vec![raw("walk")]).is_err());
+    assert!(b.add_batch(vec![raw("two")]).is_err());
+    assert_eq!(b.count(), 0);
+    assert!(b.edges().is_empty());
+    drop(held);
+    assert_eq!(budget.usage().edges, 0);
+    assert_eq!(budget.usage().points, 0);
+    assert_eq!(budget.usage().bytes, 0);
+    assert_eq!(budget.usage().references, 0);
+    let receipt = w.add_batch(vec![raw("walk")]).unwrap();
+    drop(w.release(receipt).unwrap());
+    assert_eq!(budget.usage().edges, 0);
+}
+#[test]
+fn admission_failure_is_atomic_counters_bounded_and_readded_ids_get_new_identity() {
+    let mut g = DriveGraph::default();
+    let first = g.add_batch(vec![raw("edge")]).unwrap();
+    let held = first.edges()[0].clone();
+    let usage = g.budget().usage();
+    let mut bad = raw("bad");
+    bad.pts.truncate(1);
+    assert!(g.add_batch(vec![raw("edge"), raw("new"), bad]).is_err());
+    assert_eq!(g.count(), 1);
+    assert_eq!(held.refs(), 1);
+    assert_eq!(g.budget().usage().edges, usage.edges);
+    assert_eq!(g.budget().usage().references, usage.references);
+    drop(g.release(first).unwrap());
+    let second = g.add_batch(vec![raw("edge")]).unwrap();
+    assert_ne!(held.serial(), second.edges()[0].serial());
+    assert!(!Arc::ptr_eq(&held, &second.edges()[0]));
+    let limits = GraphLimits {
+        bytes: 1,
+        ..Default::default()
+    };
+    let mut tight = DriveGraph::with_budget(GraphBudget::new(limits));
+    assert!(tight.add_batch(vec![raw("x")]).is_err());
+    assert_eq!(tight.budget().usage().edges, 0);
+    assert_eq!(tight.budget().usage().references, 0);
+    let mut bad = raw("nan");
+    bad.kerb = Some([Some(f64::NAN), None]);
+    assert!(g.add_batch(vec![bad]).is_err());
+    let no_reverse = g.get("edge").unwrap().clone();
+    assert!(g.outgoing("b").is_empty());
+    assert!(
+        g.next_edge(&no_reverse, 0.5, false, false)
+            .unwrap()
+            .is_none()
+    );
+    let other = DriveGraph::default();
+    assert!(other.next_edge(&no_reverse, 0.5, false, false).is_err());
+    assert!(g.next_edge(&no_reverse, 1., false, false).is_err());
+    drop(g.release(second).unwrap());
+}
+#[test]
+fn preparation_and_query_caps_reject_before_graph_mutation() {
+    for limits in [
+        GraphLimits {
+            batch_edges: 0,
+            ..Default::default()
+        },
+        GraphLimits {
+            edge_points: 1,
+            ..Default::default()
+        },
+        GraphLimits {
+            text_bytes: 0,
+            ..Default::default()
+        },
+        GraphLimits {
+            points: 3,
+            ..Default::default()
+        },
+        GraphLimits {
+            references: 0,
+            ..Default::default()
+        },
+    ] {
+        let mut graph = DriveGraph::with_budget(GraphBudget::new(limits));
+        assert!(graph.add_batch(vec![raw("bounded")]).is_err());
+        assert_eq!(graph.count(), 0);
+        assert!(graph.edges().is_empty());
+        let u = graph.budget().usage();
+        assert_eq!((u.edges, u.points, u.bytes, u.references), (0, 0, 0, 0));
+    }
+    let budget = GraphBudget::new(GraphLimits {
+        candidates: 0,
+        ..Default::default()
+    });
+    let mut d = DriveGraph::with_budget(budget.clone());
+    let mut w = WalkGraph::with_budget(budget);
+    let mut back = raw("back");
+    back.u = "b".into();
+    back.v = "a".into();
+    let b = d.add_batch(vec![raw("a"), back]).unwrap();
+    assert!(d.start_on(d.edges(), [0., 0.], 0.).is_err());
+    assert!(d.next_edge(&b.edges()[1], 0.5, false, false).is_err());
+    let b = w.add_batch(vec![raw("walk")]).unwrap();
+    assert!(
+        w.nearest(b.edges(), [0., 0.], None, 30., |_, _, _| true)
+            .is_err()
+    );
+    drop(w.release(b).unwrap());
+    let mut other = WalkGraph::default();
+    let foreign = other.add_batch(vec![raw("foreign")]).unwrap();
+    let mut wrong = WalkGraph::default();
+    let returned = wrong.release(foreign).unwrap_err().batch;
+    drop(other.release(returned).unwrap());
+    let mut bad = raw("huge");
+    bad.pts[1] = [f64::MAX, f64::MAX];
+    let mut graph = DriveGraph::default();
+    assert!(graph.add_batch(vec![bad]).is_err());
+    assert_eq!(graph.count(), 0);
+}
