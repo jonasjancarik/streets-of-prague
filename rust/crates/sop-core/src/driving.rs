@@ -23,6 +23,8 @@ pub const WIDTH: f64 = 1.75;
 pub const HEIGHT: f64 = 1.45;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Car {
+    #[serde(default)]
+    pub interaction_geometry: crate::interaction::VehicleGeometry,
     pub x: f64,
     pub y: f64,
     pub h: f64,
@@ -45,6 +47,7 @@ pub struct Car {
 impl Car {
     pub fn new(x: f64, y: f64, h: f64) -> Self {
         Self {
+            interaction_geometry: Default::default(),
             x,
             y,
             h,
@@ -70,6 +73,15 @@ impl Car {
     }
     pub fn speed(&self) -> f64 {
         self.vx.hypot(self.vy)
+    }
+    pub fn interaction_vehicle(&self) -> crate::interaction::Vehicle<'_> {
+        crate::interaction::Vehicle {
+            x: self.x,
+            y: self.y,
+            h: self.h,
+            speed: crate::interaction::distance(self.vx, self.vy),
+            geometry: &self.interaction_geometry,
+        }
     }
     pub fn forward(&self) -> f64 {
         self.vx * self.h.cos() + self.vy * self.h.sin()

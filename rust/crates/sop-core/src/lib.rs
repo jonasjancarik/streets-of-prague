@@ -1,6 +1,7 @@
 //! Shared coordinates. Keep map/simulation arithmetic double precision until extraction.
 pub mod camera;
 pub mod driving;
+pub mod interaction;
 pub mod physical;
 pub mod play;
 pub mod player;

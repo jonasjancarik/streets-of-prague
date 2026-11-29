@@ -157,50 +157,35 @@ impl Game {
         self.orbit_age = 0.;
     }
     pub fn interact(&mut self, ground: &impl Ground) -> bool {
-        if self.paused || self.car.speed() > 1. {
-            return false;
-        }
-        if !ground.ready(self.car.x, self.car.y) || !ground.ready(self.walker.x, self.walker.y) {
+        if self.paused {
             return false;
         }
         self.refresh_support(ground);
-        if !self.driving {
-            if (self.walker.x - self.car.x).hypot(self.walker.y - self.car.y) > 4.5
-                || self
-                    .walker_support
-                    .height
-                    .zip(self.car_support.height)
-                    .is_some_and(|(a, b)| (a - b).abs() > 3.)
-            {
-                return false;
+        let Some(plan) = self.interaction_plan(ground) else {
+            return false;
+        };
+        match plan {
+            crate::interaction::Plan::Enter { .. } => {
+                self.walker.perch = 0.;
+                self.walker.z = 0.;
+                self.driving = true;
             }
-            self.driving = true;
-        } else {
-            let (c, s) = (self.car.h.cos(), self.car.h.sin());
-            let mut exit = None;
-            for side in [1., -1.] {
-                for along in [0., -1.5, 1.5] {
-                    let x = self.car.x + c * along - s * side * (WIDTH / 2. + 0.75);
-                    let y = self.car.y + s * along + c * side * (WIDTH / 2. + 0.75);
-                    if !foot_blocked(&self.car_support.view(ground), x, y) {
-                        exit = Some((x, y));
-                        break;
-                    }
-                }
-                if exit.is_some() {
-                    break;
-                }
+            crate::interaction::Plan::Exit { approach, .. } => {
+                let [x, y] = approach.beside;
+                self.walker.x = x;
+                self.walker.y = y;
+                self.walker.h = self.car.h;
+                self.walker.speed = 0.;
+                self.walker.vx = 0.;
+                self.walker.vy = 0.;
+                self.walker.z = 0.;
+                self.walker
+                    .animation
+                    .play(crate::player::Clip::Idle, false, 0.2);
+                self.walker_support = self.car_support.clone();
+                self.walker_support.track(ground, x, y);
+                self.driving = false;
             }
-            let Some((x, y)) = exit else {
-                return false;
-            };
-            self.walker.x = x;
-            self.walker.y = y;
-            self.walker.h = self.car.h;
-            self.walker.speed = 0.;
-            self.walker_support = self.car_support.clone();
-            self.walker_support.track(ground, x, y);
-            self.driving = false;
         }
         self.orbit_yaw = 0.;
         self.orbit_pitch = 0.;
@@ -208,6 +193,67 @@ impl Game {
         self.camera.blend_time = 0.;
         self.camera.fresh = true;
         true
+    }
+    /// Source selection/approach geometry shared with later timed boarding.
+    /// It returns owned values and never retains tile/world references.
+    pub fn interaction_plan(&self, ground: &impl Ground) -> Option<crate::interaction::Plan> {
+        use crate::interaction::{Plan, reachable};
+        if self.paused
+            || !ground.ready(self.car.x, self.car.y)
+            || !self.car.interaction_geometry.valid()
+        {
+            return None;
+        }
+        let mut car_support = self.car_support.clone();
+        car_support.track(ground, self.car.x, self.car.y);
+        let vehicle = self.car.interaction_vehicle();
+        let ready = |x: f64, y: f64| {
+            [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
+                .iter()
+                .all(|d| ground.ready(x + d[0], y + d[1]))
+        };
+        if self.driving {
+            let view = car_support.view(ground);
+            let door = vehicle.exit_door(|[x, y]| !ready(x, y) || foot_blocked(&view, x, y))?;
+            let mut approach = vehicle.approach(door, [self.car.x, self.car.y]);
+            approach.goal = approach.beside;
+            Some(Plan::Exit {
+                approach,
+                support_level: car_support.level,
+            })
+        } else {
+            // The instant MVP path cannot yet make a moving car stop while the
+            // player walks to its door. Keep that explicit gate until GetIn timing.
+            if vehicle.speed > 1.
+                || self.walker.down > 0.
+                || self.walker_support.level == Some(crate::support::ROOFTOP)
+                || !ground.ready(self.walker.x, self.walker.y)
+            {
+                return None;
+            }
+            let mut walker_support = self.walker_support.clone();
+            walker_support.track(ground, self.walker.x, self.walker.y);
+            if walker_support.level == Some(crate::support::ROOFTOP)
+                || !reachable(
+                    vehicle,
+                    [self.walker.x, self.walker.y],
+                    walker_support.height,
+                    car_support.height,
+                )
+            {
+                return None;
+            }
+            let view = walker_support.view(ground);
+            let approach = vehicle
+                .entry_door([self.walker.x, self.walker.y], |[x, y]| {
+                    !ready(x, y) || foot_blocked(&view, x, y)
+                })
+                .map(|door| vehicle.approach(door, [self.walker.x, self.walker.y]));
+            Some(Plan::Enter {
+                approach,
+                support_level: car_support.level,
+            })
+        }
     }
     pub fn tick(&mut self, ground: &impl Ground, ctl: Controls, dt: f64) {
         if self.paused || !dt.is_finite() || dt <= 0. {
