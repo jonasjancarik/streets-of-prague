@@ -17,7 +17,11 @@ pub struct Building {
 }
 #[derive(Debug, Deserialize)]
 pub struct Structure {
+    pub level: i32,
+    pub kind: crate::levels::Kind,
     pub polys: Vec<Polygon>,
+    #[serde(default)]
+    pub ramps: Vec<crate::levels::Ramp>,
 }
 #[derive(Debug, Deserialize)]
 pub struct Barrier {
@@ -30,6 +34,11 @@ pub struct Barrier {
 pub struct Tile {
     pub metadata: TileMetadata,
     pub grid: HeightGrid,
+}
+#[derive(Default)]
+pub struct TileSurfaces {
+    pub tin: Option<crate::tin::Tin>,
+    pub levels: Vec<crate::levels::Level>,
 }
 pub struct World {
     pub index: Arc<MapIndex>,
@@ -46,6 +55,8 @@ pub struct World {
     perimeter: bool,
     terrain_samplers: Vec<crate::terrain::Sampler>,
     tin: Option<crate::tin::Tin>,
+    levels: Vec<crate::levels::Level>,
+    grades: crate::levels::Grades,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -89,7 +100,7 @@ impl World {
             (terrain_triangles, building_triangles),
             bounds,
             true,
-            None,
+            TileSurfaces::default(),
         )
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
@@ -118,6 +129,26 @@ impl World {
         building_triangles: usize,
         tin: Option<crate::tin::Tin>,
     ) -> Result<Self> {
+        Self::streamed_tile_with_surfaces(
+            index,
+            tile,
+            mesh,
+            terrain_triangles,
+            building_triangles,
+            TileSurfaces {
+                tin,
+                levels: Vec::new(),
+            },
+        )
+    }
+    pub fn streamed_tile_with_surfaces(
+        index: Arc<MapIndex>,
+        tile: Tile,
+        mesh: Mesh,
+        terrain_triangles: usize,
+        building_triangles: usize,
+        surfaces: TileSurfaces,
+    ) -> Result<Self> {
         let bounds = tile.metadata.r#box;
         Self::build(
             index,
@@ -126,7 +157,7 @@ impl World {
             (terrain_triangles, building_triangles),
             bounds,
             false,
-            tin,
+            surfaces,
         )
     }
     fn build(
@@ -136,7 +167,7 @@ impl World {
         counts: (usize, usize),
         bounds: [f64; 4],
         perimeter: bool,
-        tin: Option<crate::tin::Tin>,
+        surfaces: TileSurfaces,
     ) -> Result<Self> {
         ensure!(
             bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
@@ -166,6 +197,26 @@ impl World {
                 })
                 .collect::<Result<Vec<_>>>()?
         };
+        let grades = crate::levels::Grades::new(if perimeter {
+            &[]
+        } else {
+            &tiles[0].metadata.magistrala
+        })?;
+        ensure!(
+            surfaces.levels.is_empty()
+                || surfaces.levels.len() == tiles[0].metadata.structures.len(),
+            "level grids disagree with ordered structures"
+        );
+        let mut numbers = std::collections::BTreeSet::new();
+        for s in &tiles[0].metadata.structures {
+            ensure!(
+                s.level != 0
+                    && s.level.unsigned_abs() < sop_core::support::ROOFTOP as u32
+                    && numbers.insert(s.level)
+                    && ((s.level > 0) == (s.kind == crate::levels::Kind::Bridge)),
+                "invalid or duplicate structure level"
+            );
+        }
         let mut world = Self {
             index,
             tiles,
@@ -180,7 +231,9 @@ impl World {
             height,
             perimeter,
             terrain_samplers,
-            tin,
+            tin: surfaces.tin,
+            levels: surfaces.levels,
+            grades,
         };
         let mut cut_index = if !perimeter && world.tin.is_none() {
             let t = &world.tiles[0].metadata;
@@ -212,8 +265,10 @@ impl World {
                 polys.extend(&m.solid);
             }
             polys.extend(m.areas.get("water").into_iter().flatten());
-            for s in &m.structures {
-                polys.extend(&s.polys);
+            if perimeter || world.levels.is_empty() {
+                for s in &m.structures {
+                    polys.extend(&s.polys);
+                }
             }
         }
         // Rasterize source rings with holes using even-odd scan lines, like Grid in geo.ts.
@@ -555,6 +610,19 @@ impl World {
     /// Explicit terrain-side sampling keeps opposite banks/terraces distinct at
     /// their shared outline. This precedes the road/structure height wrappers.
     pub fn ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
+        if self.perimeter {
+            return self.raw_ground_on(x, y, side);
+        }
+        self.grades.sample(
+            &self.tiles[0].metadata.magistrala,
+            || self.raw_ground_on(x, y, side),
+            [x, y],
+            0,
+            side,
+            self.index.reference(),
+        )
+    }
+    fn raw_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         if let Some(tin) = &self.tin
             && let Some(h) = tin.sample(x, y, side, self.index.reference())
         {
@@ -629,6 +697,83 @@ impl World {
         let row = ((y - self.bounds[1]) * 2.) as usize;
         row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
     }
+    pub fn level_height(&self, x: f64, y: f64, number: i32) -> f64 {
+        if number == 0 {
+            return self.ground(x, y);
+        }
+        let h = self.raw_level_height(x, y, number);
+        if h.is_finite() {
+            return h;
+        }
+        if self
+            .levels
+            .iter()
+            .zip(&self.tiles[0].metadata.structures)
+            .any(|(l, s)| s.level == number && l.mask.at(x, y))
+        {
+            self.ground(x, y)
+        } else {
+            f64::NAN
+        }
+    }
+    pub fn raw_level_height(&self, x: f64, y: f64, number: i32) -> f64 {
+        if number == 0 {
+            return self.ground(x, y);
+        }
+        let meta = &self.tiles[0].metadata;
+        for (l, s) in self.levels.iter().zip(&meta.structures) {
+            if s.level != number || !l.mask.at(x, y) {
+                continue;
+            }
+            let h = self.grades.sample(
+                &meta.magistrala,
+                || {
+                    l.ramps.sample(
+                        &s.ramps,
+                        || l.grid.sample(x, y),
+                        x,
+                        y,
+                        self.index.reference(),
+                    )
+                },
+                [x, y],
+                number,
+                None,
+                self.index.reference(),
+            );
+            return h;
+        }
+        f64::NAN
+    }
+    pub fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
+            if l.mask.at(x, y) {
+                visit(s.level, self.level_height(x, y, s.level));
+            }
+        }
+    }
+    pub fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        let cell = if self.blocked(x, y) { 255 } else { 0 };
+        if level == 0 && cell == 0 {
+            return 0;
+        }
+        let mut open = false;
+        self.each_level(x, y, &mut |_, h| {
+            open |= (h - z).abs() < 1.5;
+        });
+        if open {
+            return 0;
+        }
+        if level != 0 {
+            if cell == 0 && (self.ground(x, y) - z).abs() < 1.5 {
+                0
+            } else {
+                255
+            }
+        } else {
+            cell
+        }
+    }
     pub fn retained_bytes(&self) -> Result<usize> {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
@@ -637,6 +782,12 @@ impl World {
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),
             self.cells.capacity(),
             self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),
+            self.levels
+                .iter()
+                .map(crate::levels::Level::retained_bytes)
+                .sum(),
+            self.levels.capacity() * std::mem::size_of::<crate::levels::Level>(),
+            self.grades.retained_bytes(),
             self.terrain_samplers
                 .iter()
                 .map(crate::terrain::Sampler::retained_bytes)
@@ -656,6 +807,21 @@ impl sop_core::play::Ground for World {
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         self.blocked(x, y)
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.level_height(x, y, level)
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.raw_level_height(x, y, level)
+    }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        self.each_level(x, y, visit)
+    }
+    fn has_levels(&self, _x: f64, _y: f64) -> bool {
+        !self.levels.is_empty()
+    }
+    fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        self.cell_at(x, y, level, z)
     }
 }
 trait MapThree<T> {

@@ -17,7 +17,7 @@ The final cutover must repeat that source-delta audit and reconcile every new ch
 | 1 | Complete for initial Windows target | [Foundation evidence](rust-stage1.md); other device evidence remains a later release gate |
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
-| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut lattice surfaces, retaining faces, guarded parapets and garden wall strips | Adaptive ground, full layered road/structure geometry, remaining world builders, countryside/PMTiles and long fresh-district/reuse tests remain |
+| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, required bridge/tunnel grids and source support-selection helpers | Connect actor support to playable movement and level rendering; close exact mask boundary parity; finish adaptive ground, layered geometry, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | Pending beyond MVP | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
@@ -169,3 +169,60 @@ streamed walls cannot use it until layered tunnel floors and portal selection ar
 ported. Layer-aware collision, ramps/grades/kerbs, complete ground materials and
 adaptive meshes remain required Stage 4 work. The current column collision raster
 also remains an MVP approximation outside the checked step stamping behavior.
+
+## Layered surface data and support selection
+
+Declared `.levels.bin[.gz]` files are now required tile inputs. The worker checks
+their exact ordered lattice count/length, decodes centimetre heights through the
+source Float32 conversion, and preserves zero samples as NaN. Missing or malformed
+declared files fail the tile rather than silently replacing decks with terrain.
+Level manifests allow bounded partial maps; duplicate/out-of-range keys and invalid
+or duplicate structure levels fail explicitly. Grids, ramp indexes, masks and grade
+indexes enter residency accounting before collision/coarse readiness.
+
+The shared world exposes terrain, raw/named level heights, ordered level visits
+and height-aware collision queries. Source stair profiles preserve square ends,
+closest-piece ordering and measured-before-fallback behavior. Surveyed `magistrala`
+grades preserve camber, merge scoring, shoulders, named-level filtering and water-side
+exclusion. Applying all these wrappers to every rendered ground layer, bridge decks
+and tunnel floors remains pending alongside kerbs, underpass fits and optional trials.
+
+The `sop-core` support selector ports the source's bridge/tunnel/ground guesses,
+named route hints, transitions at joins, missing-level behavior, teleport reset,
+grounded policy, overboard selection and rooftop callback. Its actor-local height/
+collision view and below/overhead-deck queries are shared across native and Wasm.
+**The selector is not yet wired into the playable `Game` or rendered level bodies.**
+The existing MVP movement therefore does not yet qualify bridge/tunnel traversal.
+
+`node scripts/rust-reference-levels.mjs` exports six cases: 16,400 source height
+samples and ten masks made by the actual `ground.ts levelMask` in Chrome. It records
+source hashes, browser/platform and real-map provenance. Tests match level decode,
+NaN propagation, ramp and grade samples at 1e-8 m. `node scripts/rust-reference-support.mjs`
+extracts the actual `TileWorld` method bodies with the TypeScript AST; fourteen
+deterministic traces match 90 transitions and 306 below/collision queries. These
+component fixtures are independent of a running gameplay scene.
+
+Exact Canvas mask parity is an **open failing gate**. The tiny-skia prototype
+missed 122 cells on the first real bridge mask and was removed. The current bounded
+area-coverage raster preserves holes and avoids centre-only mask shrinkage, but its
+coverage quantization differs from Chrome: 110 of 1,120,816 fixture cells differ,
+all in cells crossing source outlines (within 0.355 m of a boundary). Synthetic
+cases match exactly; per-real-level differences are 60, 16, 8, 15 and 11 cells.
+This is a measured difference, not proof of gameplay equivalence. Ordinary tests
+check that the disagreement stays on the boundary; the separately named exact gate
+remains ignored in the default suite and fails when explicitly run:
+
+```powershell
+./scripts/rust.ps1 test -p sop-world --test levels exact_canvas_mask_parity_gate --locked '--' --ignored
+```
+
+Close that gate and validate edge/parapet behavior before Stage 4 acceptance. The
+failure record is `docs/evidence/rust-stage4/levels/exact-mask-gate.log` (ignored).
+
+Native adds read-only `surface {x,y,level?}` queries and per-tile error details in
+`status`. The HTTP integration now injects three payload failures, including a
+missing declared level file; it observes that error, retries, converges 20 tiles,
+and checks 33 interior source heights/open collision cells across five bridge/tunnel
+levels. Two stale completions remain rejected, and the ordinary Physical MVP drive
+still passes. A 25-tile Praha TIN check also passes. This qualifies data readiness
+and queries, **not** playable layered movement, complete geometry or performance.

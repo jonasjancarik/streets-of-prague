@@ -6,6 +6,7 @@ pub mod bounded;
 pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
+pub mod levels;
 pub mod models;
 pub mod roads;
 pub mod steps;
@@ -62,6 +63,7 @@ pub struct TerrainMetadata {
     pub step: f64,
     #[serde(default = "default_unit")]
     pub unit: f64,
+    pub structures: Option<Vec<String>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct MapIndex {
@@ -132,6 +134,20 @@ impl MapIndex {
             );
             ensure!(keys.insert((t[0], t[1])), "duplicate tile index entry");
         }
+        if let Some(structures) = &this.terrain.structures {
+            let mut seen = std::collections::BTreeSet::new();
+            for key in structures {
+                let (i, j) = key.split_once('_').context("invalid level tile key")?;
+                let pair = (
+                    i.parse::<u32>().context("invalid level east index")?,
+                    j.parse::<u32>().context("invalid level north index")?,
+                );
+                ensure!(
+                    pair.0 < this.cols && pair.1 < this.rows && seen.insert(pair),
+                    "out-of-range or duplicate level tile key"
+                );
+            }
+        }
         if let Some(tin) = &this.tin {
             ensure!(tin.format == 1, "unsupported TIN index format");
             let mut seen = std::collections::BTreeSet::new();
@@ -186,6 +202,8 @@ pub struct TileMetadata {
     pub drive: Vec<roads::Street>,
     #[serde(default)]
     pub walk: Vec<roads::Street>,
+    #[serde(default)]
+    pub magistrala: Vec<levels::Grade>,
 }
 impl TileMetadata {
     pub fn decode(bytes: &[u8], index: &MapIndex, i: u32, j: u32) -> Result<Self> {

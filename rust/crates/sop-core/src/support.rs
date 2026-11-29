@@ -1,0 +1,259 @@
+//! Actor-local support selection: an overpass does not lift an actor below it.
+//! Ordered transitions follow TileWorld.track/surfaceAt/below in the reference.
+use crate::play::Ground;
+use serde::{Deserialize, Serialize};
+pub const CLIMB: f64 = 1.5;
+pub const ROOFTOP: i32 = 10000;
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Bridge,
+    Tunnel,
+    Ground,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Hint {
+    Number(i32),
+    Kind(Kind),
+}
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct EdgeHint {
+    #[serde(default)]
+    pub bridge: bool,
+    #[serde(default)]
+    pub tunnel: bool,
+    pub level: Option<i32>,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct Overboard {
+    pub level: i32,
+    pub z: f64,
+    #[serde(default)]
+    pub down: bool,
+}
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Support {
+    pub level: Option<i32>,
+    #[serde(rename = "gz")]
+    pub height: Option<f64>,
+    pub hint: Option<Hint>,
+    #[serde(rename = "roadLevel")]
+    pub road_level: Option<i32>,
+    pub grounded: bool,
+    pub overboard: Option<Overboard>,
+    #[serde(rename = "e")]
+    pub edge: Option<EdgeHint>,
+    #[serde(skip)]
+    previous: Option<[f64; 2]>,
+    #[serde(skip)]
+    road_revision: u64,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Below {
+    pub level: i32,
+    pub height: f64,
+    pub roof: f64,
+}
+pub fn below(world: &impl Ground, x: f64, y: f64, z: f64) -> Below {
+    let mut b = Below {
+        level: 0,
+        height: world.terrain_height(x, y),
+        roof: f64::INFINITY,
+    };
+    world.each_level(x, y, &mut |level, h| {
+        if level <= 0 {
+            return;
+        }
+        if h > z + CLIMB {
+            b.roof = b.roof.min(h);
+        } else if h > b.height {
+            b.level = level;
+            b.height = h;
+        }
+    });
+    b
+}
+pub fn lowest_bridge(world: &impl Ground, x: f64, y: f64) -> Option<(i32, f64)> {
+    let mut best = None;
+    world.each_level(x, y, &mut |level, h| {
+        if level > 0 && best.is_none_or(|(l, _)| level < l) {
+            best = Some((level, h));
+        }
+    });
+    best
+}
+pub fn guess(world: &impl Ground, x: f64, y: f64) -> (i32, f64) {
+    let g = world.terrain_height(x, y);
+    lowest_bridge(world, x, y)
+        .filter(|&(_, h)| h - g < CLIMB || world.base_cell(x, y) != 0)
+        .unwrap_or((0, g))
+}
+pub fn surface(world: &impl Ground, x: f64, y: f64, level: i32) -> f64 {
+    let h = world.level_height(x, y, level);
+    if h.is_finite() {
+        h
+    } else {
+        world.terrain_height(x, y)
+    }
+}
+impl Support {
+    pub fn track(&mut self, world: &impl Ground, x: f64, y: f64) -> i32 {
+        let numeric = match self.hint {
+            Some(Hint::Number(l)) => Some(l),
+            _ => None,
+        };
+        let road = self.road_level.or(numeric);
+        if let Some(current) = self.level
+            && self.previous == Some([x, y])
+            && numeric.is_none()
+            && road
+                .is_none_or(|l| Some(l) == self.level && self.road_revision == world.revision(x, y))
+            && (!self.grounded || self.level == Some(0))
+        {
+            return current;
+        }
+        if self
+            .previous
+            .is_some_and(|p| (x - p[0]).abs() + (y - p[1]).abs() > 12.)
+        {
+            self.level = None;
+        }
+        self.previous = Some([x, y]);
+        if let Some(over) = self.overboard {
+            let level = if over.down {
+                below(world, x, y, over.z - 1.2 - CLIMB).level
+            } else {
+                self.level.unwrap_or(over.level)
+            };
+            self.level = Some(level);
+            self.height = Some(surface(world, x, y, level));
+            return level;
+        }
+        if self.level == Some(ROOFTOP) {
+            let top = world.level_height(x, y, ROOFTOP);
+            if top.is_finite() {
+                self.height = Some(top);
+                return ROOFTOP;
+            }
+            self.level = None;
+        }
+        if let Some(road) = road {
+            self.hint = None;
+            self.road_revision = world.revision(x, y);
+            if road != 0 {
+                let h = world.raw_level_height(x, y, road);
+                if h.is_finite() {
+                    self.level = Some(road);
+                    self.height = Some(h);
+                    return road;
+                }
+            }
+            self.level = Some(0);
+            self.height = Some(world.terrain_height(x, y));
+            return 0;
+        }
+        if !world.has_levels(x, y) || self.grounded {
+            self.level = Some(0);
+            self.height = Some(world.terrain_height(x, y));
+            return 0;
+        }
+        if self.level.is_none() {
+            let hint = self.hint.take().or_else(|| {
+                self.edge.map(|e| {
+                    Hint::Kind(if e.tunnel {
+                        Kind::Tunnel
+                    } else if e.bridge {
+                        Kind::Bridge
+                    } else {
+                        Kind::Ground
+                    })
+                })
+            });
+            let mut level = match hint {
+                Some(Hint::Kind(Kind::Ground)) => Some(0),
+                None => Some(guess(world, x, y).0),
+                _ => None,
+            };
+            if level.is_none()
+                && let Some(named) = self.edge.and_then(|e| e.level)
+            {
+                world.each_level(x, y, &mut |l, _| {
+                    if l == named {
+                        level = Some(named);
+                    }
+                });
+            }
+            if level.is_none() {
+                let mut found = 0;
+                world.each_level(x, y, &mut |l, _| {
+                    if (hint == Some(Hint::Kind(Kind::Bridge))) == (l > 0)
+                        && (found == 0 || l.abs() < i32::abs(found))
+                    {
+                        found = l;
+                    }
+                });
+                level = Some(found);
+            }
+            self.level = level;
+        } else {
+            let g = world.terrain_height(x, y);
+            let z = self.height.unwrap_or(g);
+            let here = world.level_height(x, y, self.level.unwrap());
+            let mut reach = None;
+            let mut reach_d = CLIMB;
+            let mut near = 0;
+            let mut near_d = f64::INFINITY;
+            let level = self.level.unwrap();
+            let mut consider = |l: i32, h: f64| {
+                let d = (h - z).abs();
+                let at = if level == 0 { d.min((h - g).abs()) } else { d };
+                if at < reach_d && l != 0 {
+                    reach = Some(l);
+                    reach_d = at;
+                }
+                if d < near_d {
+                    near = l;
+                    near_d = d;
+                }
+            };
+            consider(0, g);
+            world.each_level(x, y, &mut consider);
+            if level == 0 {
+                if let Some(reach) = reach {
+                    self.level = Some(reach);
+                } else if world.base_cell(x, y) == 255
+                    && let Some((l, _)) = lowest_bridge(world, x, y)
+                {
+                    self.level = Some(l);
+                }
+            } else if here.is_nan() || (here - z).abs() > 2. * CLIMB {
+                self.level = Some(reach.unwrap_or(if (g - z).abs() < CLIMB { 0 } else { near }));
+            }
+        }
+        let level = self.level.unwrap_or(0);
+        self.height = Some(surface(world, x, y, level));
+        level
+    }
+    pub fn view<'a, G: Ground>(&'a self, world: &'a G) -> View<'a, G> {
+        View {
+            world,
+            level: self.level.unwrap_or(0),
+            height: self.height.unwrap_or(0.),
+        }
+    }
+}
+pub struct View<'a, G: Ground> {
+    pub world: &'a G,
+    pub level: i32,
+    pub height: f64,
+}
+impl<G: Ground> Ground for View<'_, G> {
+    fn height(&self, x: f64, y: f64) -> f64 {
+        surface(self.world, x, y, self.level)
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.world.cell_at(x, y, self.level, self.height) != 0
+    }
+}

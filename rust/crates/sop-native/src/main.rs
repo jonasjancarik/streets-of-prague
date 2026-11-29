@@ -13,7 +13,7 @@ use sop_app::mvp::{Command, Mvp};
 use sop_core::Camera;
 use sop_core::{
     driving::Controls,
-    play::{Game, View},
+    play::{Game, Ground, View},
 };
 use sop_render::Renderer;
 use sop_render::actors::Pose;
@@ -538,6 +538,21 @@ impl App {
         let mut error = None;
         let mut camera_dt = 0.;
         match command {
+            Command::Surface { x, y, level } => {
+                if !x.is_finite() || !y.is_finite() {
+                    return serde_json::json!({"error":"nonfinite surface point"});
+                }
+                let mut layers = Vec::new();
+                world.each_level(x,y,&mut|l,h|layers.push(serde_json::json!({"level":l,"height":h,"raw":world.raw_level_height(x,y,l)})));
+                let guessed = sop_core::support::guess(&world, x, y);
+                let number = level.unwrap_or(guessed.0);
+                let h = sop_core::support::surface(&world, x, y, number);
+                let ready = self
+                    .streaming
+                    .as_ref()
+                    .is_none_or(|s| s.coverage.at([x, y]).is_some_and(|id| s.cache.playable(id)));
+                return serde_json::json!({"ready":ready,"terrain":world.ground(x,y),"level":number,"height":h,"level_height":world.level_height(x,y,number),"cell":world.cell_at(x,y,number,h),"base_cell":world.base_cell(x,y),"layers":layers});
+            }
             Command::Input { input } => {
                 if input.throttle.abs() <= 1. && input.steer.abs() <= 1. {
                     self.input = input;
@@ -647,7 +662,7 @@ impl App {
         } else {
             (self.game.walker.x, self.game.walker.y)
         };
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"ground":world.ground(x,y),"blocked":world.blocked(x,y),"camera_blocked":self.camera.map(|c|world.blocked(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"ground":world.ground(x,y),"blocked":world.blocked(x,y),"camera_blocked":self.camera.map(|c|world.blocked(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);

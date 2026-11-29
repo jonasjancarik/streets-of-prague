@@ -97,6 +97,12 @@ pub async fn load_streamed(
 pub enum Command {
     Status,
     Metrics,
+    /// Read-only layer/height/collision probe; never repositions the player.
+    Surface {
+        x: f64,
+        y: f64,
+        level: Option<i32>,
+    },
     Input {
         #[serde(default)]
         input: Controls,

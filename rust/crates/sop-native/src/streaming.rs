@@ -223,6 +223,16 @@ impl Streaming {
             self.cache.retry(id);
         }
     }
+    pub fn errors(&self) -> Vec<serde_json::Value> {
+        self.cache
+            .residents()
+            .filter_map(|r| {
+                r.error
+                    .as_ref()
+                    .map(|e| serde_json::json!({"ticket":r.ticket,"error":e}))
+            })
+            .collect()
+    }
     pub fn device_reset(&mut self) {
         self.uploads.clear();
         self.cache.reset_render();
@@ -256,5 +266,81 @@ impl Ground for GroundView<'_> {
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         self.blocked(x, y)
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        match self {
+            Self::Bounded(w) => w.level_height(x, y, level),
+            Self::Stream(w) => w.level_height(x, y, level),
+        }
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        match self {
+            Self::Bounded(w) => w.raw_level_height(x, y, level),
+            Self::Stream(w) => w.raw_level_height(x, y, level),
+        }
+    }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        match self {
+            Self::Bounded(w) => w.each_level(x, y, visit),
+            Self::Stream(w) => w.each_level(x, y, visit),
+        }
+    }
+    fn has_levels(&self, x: f64, y: f64) -> bool {
+        match self {
+            Self::Bounded(w) => w.has_levels(x, y),
+            Self::Stream(w) => w.has_levels(x, y),
+        }
+    }
+    fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        match self {
+            Self::Bounded(w) => w.cell_at(x, y, level, z),
+            Self::Stream(w) => w.cell_at(x, y, level, z),
+        }
+    }
+    fn revision(&self, x: f64, y: f64) -> u64 {
+        match self {
+            Self::Bounded(w) => w.revision(x, y),
+            Self::Stream(w) => w.revision(x, y),
+        }
+    }
+}
+impl Ground for Streaming {
+    fn height(&self, x: f64, y: f64) -> f64 {
+        self.ground(x, y)
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.blocked(x, y)
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.world(x, y)
+            .map_or(f64::NAN, |w| w.level_height(x, y, level))
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.world(x, y)
+            .map_or(f64::NAN, |w| w.raw_level_height(x, y, level))
+    }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        if let Some(w) = self.world(x, y) {
+            w.each_level(x, y, visit);
+        }
+    }
+    fn has_levels(&self, x: f64, y: f64) -> bool {
+        self.world(x, y).is_some_and(|w| w.has_levels(x, y))
+    }
+    fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        if self
+            .coverage
+            .at([x, y])
+            .is_none_or(|id| !self.cache.playable(id))
+        {
+            return 255;
+        }
+        self.world(x, y).map_or(255, |w| w.cell_at(x, y, level, z))
+    }
+    fn revision(&self, x: f64, y: f64) -> u64 {
+        self.coverage
+            .at([x, y])
+            .and_then(|id| self.cache.resident(id))
+            .map_or(0, |r| r.ticket.generation)
     }
 }

@@ -7,6 +7,32 @@ use serde::{Deserialize, Serialize};
 pub trait Ground {
     fn height(&self, x: f64, y: f64) -> f64;
     fn solid(&self, x: f64, y: f64) -> bool;
+    fn terrain_height(&self, x: f64, y: f64) -> f64 {
+        self.height(x, y)
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        if level == 0 {
+            self.height(x, y)
+        } else {
+            f64::NAN
+        }
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.level_height(x, y, level)
+    }
+    fn each_level(&self, _x: f64, _y: f64, _visit: &mut dyn FnMut(i32, f64)) {}
+    fn has_levels(&self, _x: f64, _y: f64) -> bool {
+        false
+    }
+    fn base_cell(&self, x: f64, y: f64) -> u8 {
+        if self.solid(x, y) { 255 } else { 0 }
+    }
+    fn cell_at(&self, x: f64, y: f64, _level: i32, _z: f64) -> u8 {
+        self.base_cell(x, y)
+    }
+    fn revision(&self, _x: f64, _y: f64) -> u64 {
+        0
+    }
 }
 impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     fn height(&self, x: f64, y: f64) -> f64 {
@@ -14,6 +40,30 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         (**self).solid(x, y)
+    }
+    fn terrain_height(&self, x: f64, y: f64) -> f64 {
+        (**self).terrain_height(x, y)
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        (**self).level_height(x, y, level)
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        (**self).raw_level_height(x, y, level)
+    }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        (**self).each_level(x, y, visit)
+    }
+    fn has_levels(&self, x: f64, y: f64) -> bool {
+        (**self).has_levels(x, y)
+    }
+    fn base_cell(&self, x: f64, y: f64) -> u8 {
+        (**self).base_cell(x, y)
+    }
+    fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        (**self).cell_at(x, y, level, z)
+    }
+    fn revision(&self, x: f64, y: f64) -> u64 {
+        (**self).revision(x, y)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

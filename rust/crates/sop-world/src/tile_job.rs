@@ -16,6 +16,7 @@ pub struct TileBytes {
     heights: Vec<u8>,
     ipr: Option<Vec<u8>>,
     tin: Option<Vec<u8>>,
+    levels: Option<Vec<u8>>,
     pub encoded_bytes: usize,
 }
 pub struct PreparedTile {
@@ -55,11 +56,35 @@ impl TileBytes {
         } else {
             None
         };
+        let levels = if index
+            .terrain
+            .structures
+            .as_ref()
+            .is_some_and(|keys| keys.contains(&format!("{}_{}", id.0, id.1)))
+        {
+            ensure!(
+                !tile.structures.is_empty(),
+                "declared levels tile has no structures"
+            );
+            Some(
+                source
+                    .read(&format!("{key}.levels.bin{suffix}"))
+                    .await
+                    .context("required level height payload")?,
+            )
+        } else {
+            ensure!(
+                index.terrain.structures.is_none() || tile.structures.is_empty(),
+                "structure tile missing from levels manifest"
+            );
+            None
+        };
         let encoded_bytes = checked_bytes([
             metadata.len(),
             heights.len(),
             ipr.as_ref().map_or(0, Vec::len),
             tin.as_ref().map_or(0, Vec::len),
+            levels.as_ref().map_or(0, Vec::len),
         ])?;
         Ok(Self {
             id,
@@ -67,6 +92,7 @@ impl TileBytes {
             heights,
             ipr,
             tin,
+            levels,
             encoded_bytes,
         })
     }
@@ -84,6 +110,24 @@ impl TileBytes {
             .as_ref()
             .map(|bytes| crate::tin::File::decode(&unpack(bytes)?, tile.r#box)?.build())
             .transpose()?;
+        let levels = self
+            .levels
+            .as_ref()
+            .map(|bytes| {
+                crate::levels::decode(
+                    &unpack(bytes)?,
+                    &index.terrain,
+                    tile.structures.len(),
+                    index.reference(),
+                    [tile.r#box[0], tile.r#box[1]],
+                )?
+                .into_iter()
+                .zip(&tile.structures)
+                .map(|(grid, s)| crate::levels::Level::new(grid, s, tile.r#box))
+                .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
         let mut mesh = tin
             .as_ref()
             .map_or_else(Mesh::default, |tin| tin.mesh(index.reference()));
@@ -98,7 +142,7 @@ impl TileBytes {
             building_triangles = ipr.vertices.len() / 3;
             mesh.vertices.extend(ipr.vertices);
         }
-        let mut world = World::streamed_tile_with_tin(
+        let mut world = World::streamed_tile_with_surfaces(
             index,
             Tile {
                 metadata: tile,
@@ -107,7 +151,7 @@ impl TileBytes {
             mesh,
             terrain_triangles,
             building_triangles,
-            tin,
+            crate::bounded::TileSurfaces { tin, levels },
         )?;
         let chunks = crate::chunks::partition(&world.mesh, 64.)?;
         world.mesh = Mesh::default();

@@ -2668,3 +2668,25 @@ These are correctness/integration checks, not timing controls: screenshot readba
 scripted placement and incomplete world content prevent performance conclusions.
 Layered roads/structures, complete ground layers/builders, source collision parity
 and the long fresh/warm streaming measurements remain required.
+
+Required bridge/tunnel lattices now participate in worker preparation and readiness,
+with their retained grids/masks/ramp indexes accounted before installation. Source
+sampler fixtures cover 16,400 level/ramp/grade queries; support-selection fixtures
+cover 90 transitions and 306 below/collision queries. The actor-local selector is
+not yet connected to playable movement or rendered level bodies, so these do not
+qualify bridge traversal or native TPV performance.
+
+The source's Canvas level masks include any nonzero coverage rather than testing
+only pixel centres. An older tiny-skia AA prototype differed on 122 cells of one
+real bridge mask and was removed. A bounded area-coverage implementation reduces
+that to 60 on the same mask; over ten fixtures, 110/1,120,816 cells differ, all at
+outline cells. Exact mask parity remains a separately recorded failing gate; its
+test is explicitly ignored in the ordinary suite. No actor-edge equivalence or
+performance benefit is inferred from the reduced discrepancy.
+
+Native HTTP integration verifies missing required level data fails and recovers,
+all wanted tiles converge, and 33 interior heights/collision probes match the
+source across five levels. This is a short correctness check; PNG captures and
+incomplete world content still rule out performance comparisons. See the
+[remaining-stage ledger](rust-port-status.md#layered-surface-data-and-support-selection)
+for boundaries and the unresolved exact-mask gate.
