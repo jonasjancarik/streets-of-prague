@@ -428,6 +428,7 @@ impl App {
             return;
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        self.game.refresh_support(&world);
         if self.game.car.physical.is_none()
             && self
                 .streaming
@@ -439,7 +440,7 @@ impl App {
                     handbrake: true,
                     ..Default::default()
                 },
-                &world,
+                &self.game.car_support.view(&world),
                 1. / 240.,
             );
         }
@@ -451,7 +452,7 @@ impl App {
         let w = &g.walker;
         let model = Mat4::from_translation(Vec3::new(
             w.x as f32,
-            world.ground(w.x, w.y) as f32,
+            g.walker_support.view(&world).height(w.x, w.y) as f32,
             -w.y as f32,
         )) * Mat4::from_rotation_y(w.h as f32);
         gpu.renderer.pose(
@@ -606,16 +607,29 @@ impl App {
                     error = Some("nonfinite camera".into());
                 }
             }
-            Command::Place { x, y, h, driving } => {
-                if h.is_finite() && !world.blocked(x, y) {
+            Command::Place {
+                x,
+                y,
+                h,
+                driving,
+                level,
+            } => {
+                let mut support = sop_core::support::Support::default();
+                support.hint = level.map(sop_core::support::Hint::Number);
+                if world.ready(x, y) && h.is_finite() && x.is_finite() && y.is_finite() {
+                    support.track(&world, x, y);
+                }
+                if h.is_finite() && world.ready(x, y) && !support.view(&world).solid(x, y) {
                     self.game.reset();
                     self.game.driving = driving;
                     if driving {
                         self.game.car = sop_core::driving::Car::new(x, y, h);
+                        self.game.car_support = support;
                     } else {
                         self.game.walker.x = x;
                         self.game.walker.y = y;
                         self.game.walker.h = h;
+                        self.game.walker_support = support;
                     }
                 } else {
                     error = Some("placement is outside safe ground".into());
@@ -627,7 +641,7 @@ impl App {
                     error = Some(format!("{e:#}"));
                 }
             }
-            Command::Travel { x, y, h } => {
+            Command::Travel { x, y, h, level } => {
                 if let Some(stream) = &mut self.streaming {
                     if h.is_finite() && stream.coverage.at([x, y]).is_some() {
                         self.game.reset();
@@ -635,6 +649,8 @@ impl App {
                         self.game.walker.y = y;
                         self.game.walker.h = h;
                         self.game.car = sop_core::driving::Car::new(x - 2., y + 5., h);
+                        self.game.walker_support.hint = level.map(sop_core::support::Hint::Number);
+                        self.game.car_support.hint = level.map(sop_core::support::Hint::Number);
                         self.input = Controls::default();
                         stream.invalidate();
                     } else {
@@ -662,7 +678,8 @@ impl App {
         } else {
             (self.game.walker.x, self.game.walker.y)
         };
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"ground":world.ground(x,y),"blocked":world.blocked(x,y),"camera_blocked":self.camera.map(|c|world.blocked(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        let support = self.game.active_ground(&world);
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -1093,9 +1110,10 @@ impl ApplicationHandler<Event> for App {
                                 (self.game.walker.x, self.game.walker.y)
                             };
                             sample.position = [x, y];
-                            sample.ground = world.ground(x, y);
-                            sample.ground_valid = sample.ground.is_finite() && !world.blocked(x, y);
-                            sample.camera_clear = !world.blocked(camera.eye[0], -camera.eye[2]);
+                            let support = self.game.active_ground(&world);
+                            sample.ground = support.height(x, y);
+                            sample.ground_valid = sample.ground.is_finite() && !support.solid(x, y);
+                            sample.camera_clear = !support.solid(camera.eye[0], -camera.eye[2]);
                         }
                         if self.profiler.trace.enabled {
                             let poll_clock = self.profiler.clock();

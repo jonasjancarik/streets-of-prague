@@ -131,6 +131,7 @@ pub enum Command {
         h: f64,
         #[serde(default)]
         driving: bool,
+        level: Option<i32>,
     },
     Capture {
         path: String,
@@ -140,6 +141,7 @@ pub enum Command {
         x: f64,
         y: f64,
         h: f64,
+        level: Option<i32>,
     },
     RetryTiles,
     Shutdown,

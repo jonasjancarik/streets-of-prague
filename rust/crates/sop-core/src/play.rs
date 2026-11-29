@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 pub trait Ground {
     fn height(&self, x: f64, y: f64) -> f64;
     fn solid(&self, x: f64, y: f64) -> bool;
+    fn ready(&self, _x: f64, _y: f64) -> bool {
+        true
+    }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         self.height(x, y)
     }
@@ -40,6 +43,9 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     }
     fn solid(&self, x: f64, y: f64) -> bool {
         (**self).solid(x, y)
+    }
+    fn ready(&self, x: f64, y: f64) -> bool {
+        (**self).ready(x, y)
     }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         (**self).terrain_height(x, y)
@@ -86,6 +92,10 @@ pub enum View {
 pub struct Game {
     pub walker: Walker,
     pub car: Car,
+    #[serde(default)]
+    pub walker_support: crate::support::Support,
+    #[serde(default)]
+    pub car_support: crate::support::Support,
     pub driving: bool,
     pub paused: bool,
     pub elapsed: f64,
@@ -112,6 +122,8 @@ impl Default for Game {
                 phase: 0.,
             },
             car: Car::new(1., -179., std::f64::consts::FRAC_PI_2),
+            walker_support: Default::default(),
+            car_support: Default::default(),
             driving: false,
             paused: false,
             elapsed: 0.,
@@ -128,6 +140,22 @@ impl Default for Game {
     }
 }
 impl Game {
+    pub fn refresh_support(&mut self, ground: &impl Ground) {
+        if ground.ready(self.car.x, self.car.y) {
+            self.car_support.track(ground, self.car.x, self.car.y);
+        }
+        if ground.ready(self.walker.x, self.walker.y) {
+            self.walker_support
+                .track(ground, self.walker.x, self.walker.y);
+        }
+    }
+    pub fn active_ground<'a, G: Ground>(&'a self, world: &'a G) -> crate::support::View<'a, G> {
+        if self.driving {
+            self.car_support.view(world)
+        } else {
+            self.walker_support.view(world)
+        }
+    }
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -140,8 +168,18 @@ impl Game {
         if self.paused || self.car.speed() > 1. {
             return false;
         }
+        if !ground.ready(self.car.x, self.car.y) || !ground.ready(self.walker.x, self.walker.y) {
+            return false;
+        }
+        self.refresh_support(ground);
         if !self.driving {
-            if (self.walker.x - self.car.x).hypot(self.walker.y - self.car.y) > 4.5 {
+            if (self.walker.x - self.car.x).hypot(self.walker.y - self.car.y) > 4.5
+                || self
+                    .walker_support
+                    .height
+                    .zip(self.car_support.height)
+                    .is_some_and(|(a, b)| (a - b).abs() > 3.)
+            {
                 return false;
             }
             self.driving = true;
@@ -152,7 +190,7 @@ impl Game {
                 for along in [0., -1.5, 1.5] {
                     let x = self.car.x + c * along - s * side * (WIDTH / 2. + 0.75);
                     let y = self.car.y + s * along + c * side * (WIDTH / 2. + 0.75);
-                    if !foot_blocked(ground, x, y) {
+                    if !foot_blocked(&self.car_support.view(ground), x, y) {
                         exit = Some((x, y));
                         break;
                     }
@@ -168,6 +206,8 @@ impl Game {
             self.walker.y = y;
             self.walker.h = self.car.h;
             self.walker.speed = 0.;
+            self.walker_support = self.car_support.clone();
+            self.walker_support.track(ground, x, y);
             self.driving = false;
         }
         self.orbit_yaw = 0.;
@@ -185,6 +225,7 @@ impl Game {
         self.elapsed += dt;
         self.orbit_age += dt;
         self.last_impact = 0.;
+        self.refresh_support(ground);
         let landing = self.car.velocity(
             if self.driving {
                 ctl
@@ -194,7 +235,7 @@ impl Game {
                     ..Default::default()
                 }
             },
-            ground,
+            &self.car_support.view(ground),
             dt,
         );
         if landing > 0.8 {
@@ -206,15 +247,19 @@ impl Game {
         for _ in 0..steps {
             self.car.x += self.car.vx * dt / steps as f64;
             self.car.y += self.car.vy * dt / steps as f64;
+            if ground.ready(self.car.x, self.car.y) {
+                self.car_support.track(ground, self.car.x, self.car.y);
+            }
+            let car_ground = self.car_support.view(ground);
             let mut normal = [0., 0.];
             let mut count = 0.;
             let mut centre = [0., 0.];
             for [x, y] in self.car.outline() {
-                if ground.solid(x, y) {
-                    normal[0] += (ground.solid(x - 0.7, y) as u8 as f64)
-                        - (ground.solid(x + 0.7, y) as u8 as f64);
-                    normal[1] += (ground.solid(x, y - 0.7) as u8 as f64)
-                        - (ground.solid(x, y + 0.7) as u8 as f64);
+                if car_ground.solid(x, y) {
+                    normal[0] += (car_ground.solid(x - 0.7, y) as u8 as f64)
+                        - (car_ground.solid(x + 0.7, y) as u8 as f64);
+                    normal[1] += (car_ground.solid(x, y - 0.7) as u8 as f64)
+                        - (car_ground.solid(x, y + 0.7) as u8 as f64);
                     centre[0] += x;
                     centre[1] += y;
                     count += 1.;
@@ -233,7 +278,7 @@ impl Game {
             for _ in 0..30 {
                 self.car.x += normal[0] * 0.06;
                 self.car.y += normal[1] * 0.06;
-                if !self.car.outline().any(|[x, y]| ground.solid(x, y)) {
+                if !self.car.outline().any(|[x, y]| car_ground.solid(x, y)) {
                     break;
                 }
             }
@@ -251,7 +296,11 @@ impl Game {
             }
         }
         self.distance_driven += (self.car.x - before[0]).hypot(self.car.y - before[1]);
+        if ground.ready(self.car.x, self.car.y) {
+            self.car_support.track(ground, self.car.x, self.car.y);
+        }
         if !self.driving {
+            let walk_ground = self.walker_support.view(ground);
             let w = &mut self.walker;
             w.h += ctl.steer * (if ctl.run { 3.6 } else { 4.2 }) * dt;
             let target = if ctl.throttle > 0. {
@@ -262,24 +311,42 @@ impl Game {
             w.speed += (target - w.speed) * (dt * 10.).min(1.);
             let (dx, dy) = (w.h.cos() * w.speed * dt, w.h.sin() * w.speed * dt);
             let car_solid = |x: f64, y: f64| {
+                // main.ts apart(): traffic on another deck cannot touch a walker.
+                if self
+                    .walker_support
+                    .height
+                    .zip(self.car_support.height)
+                    .is_some_and(|(a, b)| (a - b).abs() > 3.)
+                {
+                    return false;
+                }
                 let (c, s) = (self.car.h.cos(), self.car.h.sin());
                 let (dx, dy) = (x - self.car.x, y - self.car.y);
                 (dx * c + dy * s).abs() < LENGTH / 2. + 0.25
                     && (-dx * s + dy * c).abs() < WIDTH / 2. + 0.25
             };
             let before = [w.x, w.y];
-            if !foot_blocked(ground, w.x + dx, w.y) && !car_solid(w.x + dx, w.y) {
+            if !foot_blocked(&walk_ground, w.x + dx, w.y) && !car_solid(w.x + dx, w.y) {
                 w.x += dx;
             }
-            if !foot_blocked(ground, w.x, w.y + dy) && !car_solid(w.x, w.y + dy) {
+            if !foot_blocked(&walk_ground, w.x, w.y + dy) && !car_solid(w.x, w.y + dy) {
                 w.y += dy;
             }
             let distance = (w.x - before[0]).hypot(w.y - before[1]);
             self.distance_walked += distance;
             w.phase += distance / 1.6;
+            if ground.ready(w.x, w.y) {
+                self.walker_support.track(ground, w.x, w.y);
+            }
         }
     }
     pub fn camera(&mut self, ground: &impl Ground, dt: f64) -> Camera {
+        let view = if self.driving {
+            self.car_support.view(ground)
+        } else {
+            self.walker_support.view(ground)
+        };
+        let ground = &view;
         let (x, y, h) = if self.driving {
             (self.car.x, self.car.y, self.car.h)
         } else {

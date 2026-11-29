@@ -402,7 +402,7 @@ impl Cutter {
         Ok(())
     }
 }
-pub(super) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> Result<Vec<usize>> {
+pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> Result<Vec<usize>> {
     ensure!(
         data.len() <= 65_536 && data.iter().flatten().all(|v| v.is_finite()),
         "invalid terrain triangulation vertices"

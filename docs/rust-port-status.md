@@ -17,7 +17,7 @@ The final cutover must repeat that source-delta audit and reconcile every new ch
 | 1 | Complete for initial Windows target | [Foundation evidence](rust-stage1.md); other device evidence remains a later release gate |
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
-| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, required bridge/tunnel grids and source support-selection helpers | Connect actor support to playable movement and level rendering; close exact mask boundary parity; finish adaptive ground, layered geometry, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
+| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, required level grids, actor support and bridge slabs/parapets | Close exact mask boundary parity; finish deck surfacing, tunnels/underpasses, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | Pending beyond MVP | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
@@ -38,14 +38,16 @@ Use the existing release build and data folders:
 node scripts/rust-stream-smoke.mjs
 node scripts/rust-tin-smoke.mjs
 node scripts/rust-steps-smoke.mjs
+node scripts/rust-bridges-smoke.mjs
 ```
 
 `--stream` opts into the in-progress world path; ordinary launch preserves the
 Stage 3 preloaded comparison. Any format-2 index can be addressed, but this is **not
 yet a correct whole-city world**: it currently builds step-cut lattice/TIN terrain,
 road/pavement polygons, IPR buildings, retaining faces, parapets, garden wall strips
-and simplified fence panels. It does not yet implement adaptive ground density,
-layered road/bridge/tunnel sampling, all fallback buildings,
+and simplified fence panels, plus draped bridge slabs/fascia/parapets. Actor support
+uses level-local heights and collision. It does not yet implement adaptive ground density,
+complete deck surfacing, tunnel/underpass geometry, all fallback buildings,
 landmarks, vegetation/furniture, parked vehicles, signs or countryside. Avoid treating
 a successfully loaded district as proof of those missing semantics.
 
@@ -191,8 +193,9 @@ The `sop-core` support selector ports the source's bridge/tunnel/ground guesses,
 named route hints, transitions at joins, missing-level behavior, teleport reset,
 grounded policy, overboard selection and rooftop callback. Its actor-local height/
 collision view and below/overhead-deck queries are shared across native and Wasm.
-**The selector is not yet wired into the playable `Game` or rendered level bodies.**
-The existing MVP movement therefore does not yet qualify bridge/tunnel traversal.
+The selector now drives playable walking, Physical suspension/collision, avatar
+height and camera support. The bridge checkpoint below qualifies a seam crossing;
+tunnel traversal and complete fall/edge/camera behavior remain unqualified.
 
 `node scripts/rust-reference-levels.mjs` exports six cases: 16,400 source height
 samples and ten masks made by the actual `ground.ts levelMask` in Chrome. It records
@@ -225,4 +228,52 @@ missing declared level file; it observes that error, retries, converges 20 tiles
 and checks 33 interior source heights/open collision cells across five bridge/tunnel
 levels. Two stale completions remain rejected, and the ordinary Physical MVP drive
 still passes. A 25-tile Praha TIN check also passes. This qualifies data readiness
-and queries, **not** playable layered movement, complete geometry or performance.
+and queries; the later bridge checkpoint separately qualifies layered movement.
+
+## Playable bridge support and slab geometry
+
+`Game` retains independent walker/car support. It refreshes only where collision
+and coarse ground are ready, tracks walking and Physical movement through level
+joins, and passes the selected height/collision view to suspension, actor poses and
+the current camera. Exiting inherits the car's support. Source `apart` semantics
+(over 3 m in support height) prevent entering a car on another deck or colliding
+with a parked car below. Four integration regressions cover a ramp, water crossing,
+return to ground, deck exit, an under-flyover car and unready initialization.
+This does not implement the remaining on-foot/vehicle behaviors of Stage 5.
+
+Streamed bridge meshes now port source `ground.ts` polygon triangulation, upward
+winding, shared midpoint subdivision (2 m, bounded to twelve passes), source height
+fallback and flat upward drape normals. Slabs keep the source 1.2 m fascia, ordinary
+parapets, surveyed low lips/steel lightwell rails, and `most Legií` stone balusters,
+pillars and balls. Named road levels and the older most-sampled-level rule select
+stone rails. Level masks constrain open sides; tile-border edges are omitted.
+Geometry samples the unmasked lattice/ramp/grade wrapper before Float32 upload,
+not the masked collision query. All slab faces retain double-sided chunk state;
+they use the precreated streaming pipeline, without per-frame material allocation.
+Preparation bounds reject excessive geometry rather than replacing it silently.
+
+`node scripts/rust-reference-bridges.mjs` executes the actual private source builder
+through an in-memory test export, using recorded Chrome masks and independent
+analytic curved heights. Fourteen synthetic/real-outline cases match **159,839
+oriented triangles**, including positions, normals, colors and diagonals at the
+uploaded precision (1e-5 quantization), including hole winding and ground joins.
+Source hashes travel with the fixture.
+The test deliberately uses source masks so the separate open Canvas boundary gate
+cannot be mistaken for closed mask parity.
+
+The native `rust-bridges-smoke.mjs` check walks and drives the real Legii bridge
+across the 141.55 m tile seam (`2_2` to `3_2`) without collisions. Twenty-eight
+independent TypeScript lattice/ramp/grade height checks match at 1e-8 m; a walker
+on the island stays at ground level beneath the bridge. Nine captures cover
+walking, driving and underside views in TPV/overhead/eye modes; inspected views
+show a continuous slab and readable balustrades from above and street height.
+Evidence: `docs/evidence/rust-stage4/bridges-smoke/` (ignored). This is correctness
+evidence, not a benchmark or device/release acceptance.
+
+The full workspace suite passes with the existing exact-mask gate still ignored;
+Clippy, formatting, shared Wasm checks and release build pass. HTTP cancellation/
+three-payload recovery (20 tiles, two stale completions, 33 level probes) and the
+25-tile Praha TIN Physical check still pass. Complete deck carriageway/pavements,
+kerbs, tram rails/paint/shaders, water, tunnel bores/lining/portals, source actor
+edge/fall rules and height-aware sight collision remain required work. The gray
+deck and green riverbed in these captures are explicit presentation gaps.

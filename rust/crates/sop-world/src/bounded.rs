@@ -22,6 +22,8 @@ pub struct Structure {
     pub polys: Vec<Polygon>,
     #[serde(default)]
     pub ramps: Vec<crate::levels::Ramp>,
+    #[serde(default, rename = "deckSurface")]
+    pub deck_surface: Option<crate::bridges::DeckSurface>,
 }
 #[derive(Debug, Deserialize)]
 pub struct Barrier {
@@ -48,6 +50,7 @@ pub struct World {
     pub building_triangles: usize,
     pub surface_triangles: usize,
     pub step_triangles: usize,
+    pub structure_triangles: usize,
     pub bounds: [f64; 4],
     cells: Vec<u8>,
     width: usize,
@@ -225,6 +228,7 @@ impl World {
             building_triangles: counts.1,
             surface_triangles: 0,
             step_triangles: 0,
+            structure_triangles: 0,
             bounds,
             cells: vec![0; width * height],
             width,
@@ -409,6 +413,7 @@ impl World {
         world.mesh.vertices.extend(mesh.vertices);
         if !perimeter {
             world.add_steps()?;
+            world.add_bridges()?;
         }
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
         for (a, b) in if perimeter {
@@ -725,25 +730,62 @@ impl World {
             if s.level != number || !l.mask.at(x, y) {
                 continue;
             }
-            let h = self.grades.sample(
-                &meta.magistrala,
-                || {
-                    l.ramps.sample(
-                        &s.ramps,
-                        || l.grid.sample(x, y),
-                        x,
-                        y,
-                        self.index.reference(),
-                    )
-                },
-                [x, y],
-                number,
-                None,
-                self.index.reference(),
-            );
-            return h;
+            return self.unmasked_level_height(l, s, x, y);
         }
         f64::NAN
+    }
+    // Geometry samples the original sampler at polygon vertices, including their
+    // outward edge. The collision mask applies to queries, not to mesh draping.
+    fn unmasked_level_height(
+        &self,
+        l: &crate::levels::Level,
+        s: &Structure,
+        x: f64,
+        y: f64,
+    ) -> f64 {
+        self.grades.sample(
+            &self.tiles[0].metadata.magistrala,
+            || {
+                l.ramps.sample(
+                    &s.ramps,
+                    || l.grid.sample(x, y),
+                    x,
+                    y,
+                    self.index.reference(),
+                )
+            },
+            [x, y],
+            s.level,
+            None,
+            self.index.reference(),
+        )
+    }
+    fn add_bridges(&mut self) -> Result<()> {
+        let tile = &self.tiles[0].metadata;
+        let mut mesh = Mesh::default();
+        let stone = crate::bridges::stone_levels(tile, &self.levels)?;
+        for (l, s) in self.levels.iter().zip(&tile.structures) {
+            if s.kind != crate::levels::Kind::Bridge {
+                continue;
+            }
+            let terrain = |x, y| self.ground(x, y);
+            let height = |x, y| {
+                let h = self.unmasked_level_height(l, s, x, y);
+                if h.is_nan() { terrain(x, y) } else { h }
+            };
+            mesh.append(crate::bridges::slab(
+                &s.polys,
+                tile.r#box,
+                &l.mask,
+                height,
+                terrain,
+                stone.contains(&s.level),
+                s.deck_surface.as_ref(),
+            )?);
+        }
+        self.structure_triangles = mesh.vertices.len() / 3;
+        self.mesh.append(mesh);
+        Ok(())
     }
     pub fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
         for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {

@@ -8,6 +8,8 @@ pub struct Street {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
     pub hw: String,
     pub pts: Vec<[f64; 2]>,
     pub width: Option<f64>,

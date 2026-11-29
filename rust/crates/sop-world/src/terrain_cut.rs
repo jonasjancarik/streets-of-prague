@@ -4,7 +4,7 @@
 use crate::bounded::{Polygon, cross};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
-mod earcut;
+pub(crate) mod earcut;
 const EPS: f64 = 1e-7;
 const CELL: f64 = 16.;
 const MAX_PARTS: usize = 65_536;

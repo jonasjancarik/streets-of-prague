@@ -261,6 +261,12 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn ready(&self, x: f64, y: f64) -> bool {
+        match self {
+            Self::Bounded(w) => w.ready(x, y),
+            Self::Stream(w) => w.ready(x, y),
+        }
+    }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.ground(x, y)
     }
@@ -305,6 +311,11 @@ impl Ground for GroundView<'_> {
     }
 }
 impl Ground for Streaming {
+    fn ready(&self, x: f64, y: f64) -> bool {
+        self.coverage
+            .at([x, y])
+            .is_some_and(|id| self.cache.playable(id))
+    }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.ground(x, y)
     }

@@ -3,9 +3,11 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{future::Future, io::Read};
 pub mod bounded;
+pub mod bridges;
 pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
+pub mod drape;
 pub mod levels;
 pub mod models;
 pub mod roads;
