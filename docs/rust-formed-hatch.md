@@ -43,3 +43,17 @@ produced 29,999 vertices and 126,840 indices: 121,872 solid and 4,968 glazing in
 Full fitting/procedural preparation, fresh retained GPU resources, materials,
 lighting and native visual verification remain separate open work. No model swap,
 other-car renderer support or stage completion is claimed by the decoder slice.
+
+## Procedural geometry foundation
+
+`scripts/rust-reference-formed-hatch.mjs` executes actual source `bodyGeometry`,
+`buildStreetWheels`, `passengerCabin` and Three geometry constructors on CPU. The
+fixture contains 82 primitive, wheel, cabin and complete-car cases, together with
+canonical base pivots, wheel mounts and cabin layout. No shader or GPU is run.
+
+The first Rust primitive foundation preserves source Box, RoundedBox, Circle,
+Lathe, Cylinder and Torus vertex/index order, plus the source float-buffer
+transform, normal accumulation and vertex merging behavior. Positions/normals
+match at 2e-6 and indices match exactly in the primitive cases. This module is
+currently test-only until the complete procedural preparation consumes it. It
+does not enable formed native geometry or claim wheel/cabin/model parity yet.
