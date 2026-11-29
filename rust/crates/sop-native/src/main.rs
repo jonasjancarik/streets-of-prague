@@ -6,7 +6,6 @@ mod streaming;
 mod test_server;
 use anyhow::{Context, Result};
 use clap::Parser;
-use glam::{Mat4, Vec3, Vec4};
 use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
 use sop_app::mvp::{Command, Mvp};
@@ -458,42 +457,25 @@ impl App {
             g.view != sop_core::play::View::Overhead,
             level.is_some_and(|l| l < 0),
         );
-        let w = &g.walker;
-        let model = Mat4::from_translation(Vec3::new(
-            w.x as f32,
-            g.walker_support.view(&world).height(w.x, w.y) as f32,
-            -w.y as f32,
-        )) * Mat4::from_rotation_y(w.h as f32);
-        gpu.renderer.pose(
-            0,
-            &Pose {
-                model: model.to_cols_array_2d(),
-                bones: mvp
-                    .avatar
-                    .bones(g.elapsed, w.phase, w.speed.abs().min(1.) as f32),
-            },
-        );
+        let extracted = sop_core::presentation::extract(g, &world);
+        for actor in &extracted.actors {
+            let a = actor.animation;
+            let (slot, bones) = match actor.model {
+                sop_core::presentation::ModelId::Avatar => {
+                    (0, mvp.avatar.bones(a.elapsed, a.gait_phase, a.walk_blend))
+                }
+                sop_core::presentation::ModelId::Hatchback => (1, mvp.car.bones(0., 0., 0.)),
+            };
+            gpu.renderer.pose(
+                slot,
+                &Pose {
+                    model: actor.transform.render_matrix(),
+                    bones,
+                },
+            );
+        }
         let c = &g.car;
-        let axis = |a: [f64; 3]| Vec4::new(a[0] as f32, a[2] as f32, -a[1] as f32, 0.);
-        let model = Mat4::from_cols(
-            axis(c.axes[0]),
-            axis(c.axes[2]),
-            -axis(c.axes[1]),
-            Vec4::new(
-                c.origin[0] as f32,
-                c.origin[2] as f32,
-                -c.origin[1] as f32,
-                1.,
-            ),
-        );
-        gpu.renderer.pose(
-            1,
-            &Pose {
-                model: model.to_cols_array_2d(),
-                bones: mvp.car.bones(0., 0., 0.),
-            },
-        );
-        gpu.renderer.avatar_visible(!g.driving);
+        gpu.renderer.avatar_visible(extracted.actors[0].visible);
         gpu.renderer.hud(
             &[
                 format!(

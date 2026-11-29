@@ -1,0 +1,49 @@
+use sop_core::{
+    play::{Game, Ground},
+    presentation::{self, ModelId, PLAYER, PLAYER_CAR},
+};
+struct Bridge;
+impl Ground for Bridge {
+    fn height(&self, _: f64, _: f64) -> f64 {
+        2.
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        false
+    }
+    fn level_height(&self, _: f64, _: f64, level: i32) -> f64 {
+        if level == 1 { 9. } else { 2. }
+    }
+}
+#[test]
+fn owned_extraction_keeps_actor_support_suspension_and_identity_separate() {
+    let mut game = Game::default();
+    game.walker_support.level = Some(1);
+    game.car_support.level = Some(0);
+    game.walker.x = 12.;
+    game.walker.y = -8.;
+    game.walker.h = 1.37;
+    game.walker.speed = 3.;
+    game.walker.phase = 0.42;
+    game.elapsed = 17.;
+    game.car.origin = [10., -6., 3.2];
+    game.car.axes = [[0.98, 0., 0.2], [0., 1., 0.], [-0.2, 0., 0.98]];
+    let frame = presentation::extract(&game, &Bridge);
+    let [w, c] = frame.actors;
+    assert_eq!((w.id, c.id), (PLAYER, PLAYER_CAR));
+    assert_eq!((w.model, c.model), (ModelId::Avatar, ModelId::Hatchback));
+    assert_eq!(w.transform.origin, [12., -8., 9.]);
+    assert_eq!(w.support_level, Some(1));
+    assert_eq!(c.transform.origin, game.car.origin);
+    assert_eq!(c.transform.axes, game.car.axes);
+    let model = glam::Mat4::from_cols_array_2d(&w.transform.render_matrix());
+    let reference = glam::Mat4::from_translation(glam::Vec3::new(12., 9., 8.))
+        * glam::Mat4::from_rotation_y(1.37);
+    assert!(model.abs_diff_eq(reference, 1e-6));
+    game.driving = true;
+    game.walker.x = 90.;
+    assert!(frame.actors[0].visible);
+    assert_eq!(frame.actors[0].transform.origin[0], 12.);
+    let driving = presentation::extract(&game, &Bridge);
+    assert!(!driving.actors[0].visible && driving.actors[1].visible);
+    assert_eq!(driving.actors[0].id, PLAYER);
+}

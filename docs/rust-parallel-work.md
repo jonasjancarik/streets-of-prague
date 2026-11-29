@@ -1,0 +1,64 @@
+# Rust parallel implementation
+
+The user authorized parallel worktrees on 2026-11-29 after updating plan 042.
+Stages 5–9 are completion milestones. Stage 4 and all unverified release gates
+remain open; starting a lane does not mark its stage complete.
+
+The integration branch is `codex/rust-engine-completion`. The integration owner
+maintains native wiring, application update order, shared contracts/exports,
+Cargo dependencies/lockfile and the combined acceptance ledger. Each feature
+starts from a named tested commit and returns small runnable commits.
+
+| Initial lane | Owned first slice | Boundary / integration |
+| --- | --- | --- |
+| `codex/rust-player-vehicles` | Source player footing/jump/fall and camera/player module separation; Physical only | `Ground`, `Support`, `Game`; presentation changes coordinated through extraction |
+| `codex/rust-presentation` | Foreground animation/model evaluation and retained renderer inputs, followed by materials/avatars | `presentation::ForegroundFrame`, model assets, renderer GPU ownership |
+| `codex/rust-save-ui` | Source v1/v2 save decode/migration/validation and lossless compatibility; UI later | Source `SaveData` v2 is the external schema; integration owner adds native commands/storage wiring |
+
+Audio follows once its first recorded-event fields/order have real producers.
+Traffic, transit and responders must consume the established movement/interaction
+contracts; they may not create competing boarding or player transition logic.
+
+## First shared contracts
+
+`sop-core::presentation::extract` is called by native refresh. It returns a fixed
+owned foreground frame, with map-space double transforms, horizontal velocity,
+support level, model identity, visibility and animation inputs. It retains no tile
+references and creates no GPU resources. The renderer owns upload buffers,
+skeleton palettes and bindings. The current IDs identify the player and foreground
+car within one `Game` lifetime; **dynamic actor allocation, lifetime generations,
+traffic ownership and save actor references are not yet implemented contracts**.
+Extend those before admitting dependent city agents.
+
+`Ground` exposes collision/support, point readiness and revision without references
+into retired tiles. `Support` preserves actor-local level selection. Native holds
+movement where required ground is not playable. Player work must preserve the
+source fixture tests and checked bridge/tunnel routes.
+
+Simulation currently advances synchronously in `Game::tick`: car velocity, car
+position/collision, walker movement/support, then host render extraction. UI and
+audio are not authorized to mutate that order. There is no asynchronous event bus.
+The first sound/interaction outcome events need explicit timestamp, ordering,
+delivery and reset semantics before an audio/response lane consumes them.
+
+Save migration begins at the existing TypeScript v1/v2 schema, geographic player
+location and validator semantics. Do not serialize `Game` as a replacement format,
+discard unsupported progression/vehicle fields, or treat fixture readers as a
+complete live save flow. Native geography, storage and restore are integrated by
+the main branch after the reader contract is verified.
+
+## Workspace and validation discipline
+
+Every lane uses its own branch/worktree, Cargo target directory, generated fixtures,
+save/cache sandbox and capture directory. The installed portable Rust toolchain and
+map data can be reused through deliberate read-only paths/links. No concurrent
+toolchain installs, shared executable overwrites or map rebuilds.
+
+CPU fixture/unit checks may overlap. GPU scene checks take the project game lock.
+Performance captures additionally require all other builds and rendering processes
+on the device to stop; the integration owner schedules those explicitly. Never
+infer combined performance from separate feature fixtures or the older Stage 3
+baseline. Merges require affected-unit checks and a live cross-system check.
+
+Local evidence stays under ignored `docs/evidence/` / `screenshots/`. Worktree-only
+component evidence and integrated/native/browser/device acceptance are distinct.
