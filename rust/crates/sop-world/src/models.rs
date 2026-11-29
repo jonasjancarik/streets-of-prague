@@ -2,6 +2,25 @@
 //! Static geometry stays resident; only a compact skeleton palette changes per frame.
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
+use std::sync::Arc;
+
+pub type BonePalette = [[[f32; 4]; 4]; 64];
+/// One foreground instance's reusable evaluation storage. Construct at asset
+/// readiness; share the resulting palette across all passes of that instance.
+pub struct PoseEvaluator {
+    identity: Arc<()>,
+    idle: Vec<Transform>,
+    walk: Vec<Transform>,
+    globals: Vec<Mat4>,
+    palette: BonePalette,
+}
+impl PoseEvaluator {
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + (self.idle.capacity() + self.walk.capacity()) * std::mem::size_of::<Transform>()
+            + self.globals.capacity() * std::mem::size_of::<Mat4>()
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ActorVertex {
@@ -43,9 +62,11 @@ pub struct Model {
     pub indices: Vec<u32>,
     rest: Vec<Transform>,
     parents: Vec<Option<usize>>,
+    order: Vec<usize>,
     joints: Vec<usize>,
     inverse: Vec<Mat4>,
     clips: Vec<Clip>,
+    animation_identity: Arc<()>,
 }
 impl Model {
     pub fn decode(bytes: &[u8], avatar: bool) -> Result<Self> {
@@ -93,7 +114,8 @@ impl Model {
                 }
             })
             .collect();
-        let world = global_matrices(&rest, &parents);
+        let order = hierarchy_order(&parents);
+        let world = global_matrices(&rest, &parents, &order);
         let selected = |i: usize| {
             let mut node = Some(i);
             while let Some(i) = node {
@@ -260,41 +282,86 @@ impl Model {
             indices,
             rest,
             parents,
+            order,
             joints,
             inverse,
             clips,
+            animation_identity: Arc::new(()),
         })
     }
-    pub fn bones(&self, idle_time: f64, walk_phase: f64, blend: f32) -> [[[f32; 4]; 4]; 64] {
-        let mut output = [Mat4::IDENTITY.to_cols_array_2d(); 64];
-        if self.joints.is_empty() {
-            return output;
+    pub fn evaluator(&self) -> PoseEvaluator {
+        let animated = !self.joints.is_empty();
+        PoseEvaluator {
+            identity: self.animation_identity.clone(),
+            idle: if animated {
+                self.rest.clone()
+            } else {
+                Vec::new()
+            },
+            walk: if animated {
+                self.rest.clone()
+            } else {
+                Vec::new()
+            },
+            globals: if animated {
+                vec![Mat4::IDENTITY; self.rest.len()]
+            } else {
+                Vec::new()
+            },
+            palette: [Mat4::IDENTITY.to_cols_array_2d(); 64],
         }
-        let mut idle = self.rest.clone();
-        let mut walk = self.rest.clone();
+    }
+    /// No allocation on the valid path. Reset local poses each sample, so time
+    /// jumps, reverse/reordered inspection and transitions cannot retain old keys.
+    pub fn evaluate<'a>(
+        &self,
+        evaluator: &'a mut PoseEvaluator,
+        idle_time: f64,
+        walk_phase: f64,
+        blend: f32,
+    ) -> Result<&'a BonePalette> {
+        ensure!(
+            Arc::ptr_eq(&self.animation_identity, &evaluator.identity),
+            "pose evaluator belongs to another model"
+        );
+        ensure!(
+            idle_time.is_finite()
+                && walk_phase.is_finite()
+                && blend.is_finite()
+                && (0.0..=1.).contains(&blend),
+            "invalid animation inputs"
+        );
+        if self.joints.is_empty() {
+            return Ok(&evaluator.palette);
+        }
+        evaluator.idle.copy_from_slice(&self.rest);
+        evaluator.walk.copy_from_slice(&self.rest);
         for clip in &self.clips {
             let locals = if clip.name == "walk" {
-                &mut walk
+                &mut evaluator.walk
             } else {
-                &mut idle
+                &mut evaluator.idle
             };
             let t = if clip.name == "walk" {
-                walk_phase as f32 * clip.duration
+                walk_phase * clip.duration as f64
             } else {
-                idle_time as f32
+                idle_time
             };
-            let t = t.rem_euclid(clip.duration.max(0.001));
+            ensure!(t.is_finite(), "animation time overflow");
+            let t = if clip.duration > 0. {
+                t.rem_euclid(clip.duration as f64)
+            } else {
+                0.
+            };
             for channel in &clip.channels {
-                let upper = channel
-                    .times
-                    .partition_point(|v| *v <= t)
-                    .min(channel.times.len() - 1);
-                let lower = upper.saturating_sub(1);
-                let d = channel.times[upper] - channel.times[lower];
+                let next = channel.times.partition_point(|v| (*v as f64) <= t);
+                let lower = next.saturating_sub(1);
+                let upper = next.min(channel.times.len() - 1);
+                let d = channel.times[upper] as f64 - channel.times[lower] as f64;
                 let k = if channel.step || d <= 0. {
                     0.
                 } else {
-                    ((t - channel.times[lower]) / d).clamp(0., 1.)
+                    ((t - channel.times[lower] as f64) / d).clamp(0., 1.) as f32
                 };
                 let tr = &mut locals[channel.node];
                 match &channel.values {
@@ -304,43 +371,52 @@ impl Model {
                 }
             }
         }
-        let locals: Vec<_> = idle
-            .iter()
-            .zip(&walk)
-            .map(|(a, b)| Transform {
+        for &i in &self.order {
+            let a = evaluator.idle[i];
+            let b = evaluator.walk[i];
+            let local = Transform {
                 translation: a.translation.lerp(b.translation, blend),
                 rotation: a.rotation.slerp(b.rotation, blend),
                 scale: a.scale.lerp(b.scale, blend),
-            })
-            .collect();
-        let globals = global_matrices(&locals, &self.parents);
-        for (i, &joint) in self.joints.iter().enumerate() {
-            output[i] = (globals[joint] * self.inverse[i]).to_cols_array_2d();
+            }
+            .matrix();
+            evaluator.globals[i] = self.parents[i].map_or(local, |p| evaluator.globals[p] * local);
         }
-        output
+        for (i, &joint) in self.joints.iter().enumerate() {
+            evaluator.palette[i] = (evaluator.globals[joint] * self.inverse[i]).to_cols_array_2d();
+        }
+        Ok(&evaluator.palette)
+    }
+    /// Compatibility helper for one-off queries. Live actors retain an evaluator.
+    pub fn bones(&self, idle_time: f64, walk_phase: f64, blend: f32) -> BonePalette {
+        *self
+            .evaluate(&mut self.evaluator(), idle_time, walk_phase, blend)
+            .expect("finite animation inputs and matching evaluator")
     }
 }
-fn global_matrices(locals: &[Transform], parents: &[Option<usize>]) -> Vec<Mat4> {
-    fn at(
-        i: usize,
-        locals: &[Transform],
-        parents: &[Option<usize>],
-        cache: &mut [Option<Mat4>],
-    ) -> Mat4 {
-        if let Some(m) = cache[i] {
-            return m;
+fn hierarchy_order(parents: &[Option<usize>]) -> Vec<usize> {
+    fn visit(i: usize, parents: &[Option<usize>], seen: &mut [bool], order: &mut Vec<usize>) {
+        if seen[i] {
+            return;
         }
-        let local = locals[i].matrix();
-        let m = if let Some(p) = parents[i] {
-            at(p, locals, parents, cache) * local
-        } else {
-            local
-        };
-        cache[i] = Some(m);
-        m
+        if let Some(p) = parents[i] {
+            visit(p, parents, seen, order);
+        }
+        seen[i] = true;
+        order.push(i);
     }
-    let mut cache = vec![None; locals.len()];
-    (0..locals.len())
-        .map(|i| at(i, locals, parents, &mut cache))
-        .collect()
+    let mut order = Vec::with_capacity(parents.len());
+    let mut seen = vec![false; parents.len()];
+    for i in 0..parents.len() {
+        visit(i, parents, &mut seen, &mut order);
+    }
+    order
+}
+fn global_matrices(locals: &[Transform], parents: &[Option<usize>], order: &[usize]) -> Vec<Mat4> {
+    let mut globals = vec![Mat4::IDENTITY; locals.len()];
+    for &i in order {
+        let local = locals[i].matrix();
+        globals[i] = parents[i].map_or(local, |p| globals[p] * local);
+    }
+    globals
 }
