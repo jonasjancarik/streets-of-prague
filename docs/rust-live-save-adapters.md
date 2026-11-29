@@ -2,8 +2,9 @@
 
 `sop-app::persistence::live` connects the lossless source `SaveData`,
 `MapIndex::projection()` and shared Clock/Wallet/Health state without depending
-on Game, a native entry point, storage or UI. It cannot create a fresh save and
-does not invent weather, jobs, reputation or vehicle metadata.
+on Game, a native entry point, storage or UI. The existing-document adapters do
+not invent weather, jobs, reputation or vehicle metadata. The separately added
+[fresh factory](rust-fresh-save-capture.md) requires complete caller-owned inputs.
 
 The caller retains the authoritative raw SaveData. Both adapters require its
 area to match the map index. They return owned results and never mutate that
@@ -88,6 +89,7 @@ Whole-document UTF-8 Value views deliberately fail for these fixtures; the
 lossless raw APIs remain usable.
 
 This is an existing-save adapter slice, not native save acceptance. It does not
-provide fresh-game capture, complete restoration, storage/UI flows, new-car
-serialization, live model qualification, gameplay scenarios or GPU/performance
-evidence. Raw SaveData validation and its resource limits remain authoritative.
+provide native fresh-game policy, complete restoration, storage/UI flows, live
+model qualification, gameplay scenarios or GPU/performance evidence. Explicit
+caller-owned new-car composition is covered by the fresh factory. Raw SaveData
+validation and its resource limits remain authoritative.

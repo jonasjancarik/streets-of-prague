@@ -1,6 +1,11 @@
-//! Pure adapters for an existing authoritative source SaveData. These functions
+//! Pure source SaveData adapters, preserving existing authoritative raw state or
+//! composing a fresh document from complete caller-owned inputs. These functions
 //! never stream tiles, change a Game, choose a model or write a storage slot.
+mod fresh;
 use super::{DecodeError, SaveData, SavePatch};
+pub use fresh::{
+    FreshCaptureInput, FreshCar, FreshTicket, QualifiedCarInput, capture_fresh, capture_new_vehicle,
+};
 use serde_json::{Value, json, value::RawValue};
 use sop_core::{
     clock::Clock,

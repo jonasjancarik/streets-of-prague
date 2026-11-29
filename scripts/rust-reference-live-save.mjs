@@ -75,3 +75,42 @@ for(const [name,change,otherFrame]of [['normal',()=>{}],['supported-car-candidat
 for(const c of restores){c.expected.held=c.expected.held?{from:c.expected.held.from,minutes:c.expected.held.minutes}:null;}
 writeFileSync(new URL('rust/tests/fixtures/live-save.json',root),JSON.stringify({source:'actual main capture function and selected resume scalar blocks; actual dev CRS conversion statements; source Clock/Wallet/Health classes',hashes:Object.fromEntries(Object.entries(sources).map(([n,s])=>[n,createHash('sha256').update(s).digest('hex')])),captures,restores})+'\n');
 console.log(`Exported ${captures.length} actual source captures and ${restores.length} restore scalar plans`);
+
+// Fresh source captures use the full actual result, including optional undefined
+// omission. All subsystem values here are explicit fixture inputs, never product
+// new-game defaults. Source schema acceptance is checked by actual save.ts.
+const saveSource=readFileSync(new URL('src/save.ts',root),'utf8');
+const saveAst=ts.createSourceFile('save.ts',saveSource,ts.ScriptTarget.Latest,true);
+const saveBody=saveAst.statements.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText(saveAst)).join('\n');
+const saveJS=ts.transpileModule(saveBody,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/^export\s+/gm,'');
+const upgrade=new Function(saveJS+'\nreturn upgrade;')();
+const fresh=[];
+function freshCase(name,context,input,map,ticket_mode){
+ const actual=ref.captureReference(input,map,context),raw=JSON.stringify(actual),qualified=input.car&&!input.car.burnt;
+ const who=qualified?input.car:input.walker;
+ fresh.push({name,frame:map,at:input.at,pose:{east:who.x,north:who.y,heading:who.h},clock:input.clock,money:input.money,health:input.health,
+ heat:context.heat,season:context.season??null,street_raw:JSON.stringify(actual.street),weather_raw:JSON.stringify(actual.weather),jobs_raw:JSON.stringify(actual.jobs),rep_raw:JSON.stringify(actual.rep),car_raw:JSON.stringify(actual.car),ticket_raw:JSON.stringify(actual.ticket),
+ held:input.ticket?{from:input.ticket.from,minutes:input.ticket.minutes}:null,descriptor:qualified?{type_key:input.car.type,paint:input.car.paint,model:input.car.modelName}:null,ticket_mode,expected_raw:raw,accepted:upgrade(JSON.parse(raw))!==null});
+}
+for(const c of captures){
+ const context=JSON.parse(c.baseline_raw),input=JSON.parse(c.input_raw);
+ freshCase(c.name,context,input,c.frame,c.ticket_mode==='purchased'?'purchased':input.ticket?'held':'absent');
+}
+const driving=captures.find(c=>c.car_mode==='occupied');
+for(const [name,mutate]of [
+ ['all-car-optionals',(_b,i)=>{i.car.courier='parcel';i.car.modelName=null;i.car.radio=108.1;i.car.ram=false;}],
+ ['undefined-optionals-omitted',(b,i)=>{delete b.season;delete i.car.courier;delete i.car.radio;delete i.car.broken;delete i.car.ram;}],
+ ['invalid-weather-kind',(b)=>b.weather.kind='future-weather'],
+ ['invalid-jobs-done',(b)=>b.jobs.done=[]],
+ ['invalid-reputation',(b)=>b.rep=[]],
+ ['invalid-street',(b)=>b.street=7],
+ ['invalid-car-radio',(_b,i)=>i.car.radio='loud'],
+ ['invalid-blow',(_b,i)=>i.car.blows=[null]],
+ ['invalid-ticket',(_b,i)=>i.ticket={from:1,minutes:0}],
+ ['invalid-week-clock',(_b,i)=>i.clock=604800],
+ ]){
+ const context=JSON.parse(driving.baseline_raw),input=JSON.parse(driving.input_raw);mutate(context,input);
+ freshCase(name,context,input,driving.frame,input.ticket?'held':'absent');
+}
+writeFileSync(new URL('rust/tests/fixtures/fresh-save.json',root),JSON.stringify({source:'complete actual main capture output with source undefined omission, actual dev CRS/source classes; actual save.ts upgrade acceptance; explicit fixture-owned subsystem inputs',hashes:{...Object.fromEntries(Object.entries(sources).map(([n,s])=>[n,createHash('sha256').update(s).digest('hex')])),save:createHash('sha256').update(saveSource).digest('hex')},cases:fresh})+'\n');
+console.log(`Exported ${fresh.length} full fresh captures (${fresh.filter(c=>c.accepted).length} source-admitted)`);
