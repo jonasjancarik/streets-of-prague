@@ -1,5 +1,6 @@
 //! Source-compatible save validation with lossless raw payloads and host-independent slots.
 mod json;
+pub mod live;
 mod lossless;
 pub use lossless::{
     Check, DecodeError, DecodeLimits, GeographicPosition, SaveData, SavePatch, check, decode,
