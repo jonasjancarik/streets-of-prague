@@ -74,7 +74,7 @@ fn physical_car_and_exit_keep_the_selected_deck() {
     g.car = Car::new(-3., 0., 0.);
     g.walker.x = -3.;
     g.walker.y = -2.;
-    assert!(g.interact(&Bridge));
+    assert!(g.interact_quick(&Bridge));
     let mut deck = false;
     for _ in 0..600 {
         g.tick(
@@ -100,10 +100,38 @@ fn physical_car_and_exit_keep_the_selected_deck() {
     g.car_support = Default::default();
     g.car_support.hint = Some(Hint::Number(1));
     g.refresh_support(&Bridge);
-    assert!(g.interact(&Bridge));
+    assert!(g.interact_quick(&Bridge));
     assert!(!g.driving);
     assert_eq!(g.walker_support.level, Some(1));
     assert_eq!(g.walker_support.height, Some(5.));
+}
+#[test]
+fn timed_door_exit_inherits_deck_and_retires_hidden_walker_support_at_left_hook() {
+    let mut g = game();
+    g.car = Car::new(12., 0., 0.);
+    g.car_support.hint = Some(Hint::Number(1));
+    g.driving = true;
+    g.refresh_support(&Bridge);
+    assert_eq!(g.car_support.level, Some(1));
+    assert!(g.interact(&Bridge));
+    assert!(g.driving);
+    for _ in 0..9 {
+        g.tick(&Bridge, Controls::default(), 1. / 60.);
+    }
+    assert!(g.driving);
+    g.tick(&Bridge, Controls::default(), 1. / 60.);
+    assert!(!g.driving);
+    assert_eq!(g.walker_support.level, Some(1));
+    for _ in 0..30 {
+        if !g.boarding.active() {
+            break;
+        }
+        g.tick(&Bridge, Controls::default(), 1. / 60.);
+        assert_eq!(g.walker_support.level, Some(1));
+        assert_eq!(g.walker_support.height, Some(5.));
+    }
+    assert!(!g.boarding.active());
+    assert!(!g.walker_support.view(&Bridge).solid(g.walker.x, g.walker.y));
 }
 struct Flyover;
 impl Ground for Flyover {
@@ -133,7 +161,7 @@ fn car_below_a_flyover_cannot_be_entered_or_block_a_walker_above() {
     g.car = Car::new(0., 0., 0.);
     g.walker.x = -4.;
     g.walker_support.hint = Some(Hint::Number(1));
-    assert!(!g.interact(&Flyover));
+    assert!(!g.interact_quick(&Flyover));
     assert!(!g.driving);
     assert_eq!(g.car_support.level, Some(0));
     assert_eq!(g.walker_support.level, Some(1));
@@ -168,5 +196,5 @@ fn unloaded_actor_locations_do_not_initialize_support_or_allow_entry() {
     let mut g = game();
     g.refresh_support(&Unready);
     assert!(g.car_support.level.is_none() && g.walker_support.level.is_none());
-    assert!(!g.interact(&Unready));
+    assert!(!g.interact_quick(&Unready));
 }

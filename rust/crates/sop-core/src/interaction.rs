@@ -1,5 +1,5 @@
 //! Shared source vehicle interaction geometry, independent of ownership, transit
-//! or render instances. Timed GetIn transitions consume this same plan later.
+//! or render instances. Timed GetIn transitions consume this same plan.
 use serde::{Deserialize, Serialize};
 pub type Point = [f64; 2];
 // Match the source's scaled two-component distance. Native libm hypot can round

@@ -1,7 +1,8 @@
 # Shared vehicle interaction geometry
 
 The first interaction slice replaces MVP reach/exit guesses with source helpers.
-It does not complete entry animation, ownership/theft, passengers or moving bail-out.
+Timed entry now builds on this geometry; see [timed boarding](rust-boarding.md).
+Ownership/theft, passengers and moving bail-out remain pending.
 
 `interaction::VehicleGeometry` carries source length, width and door records;
 `Door` retains number, side, hinge front, panel back and whether it is a real door.
@@ -33,9 +34,8 @@ reject entry just because both door approaches are blocked. A normal source exit
 with no door or excessive speed instead uses `leaveCar`/`fallOut` and possibly
 nearest-walkable fallback. Those behaviors are not fabricated here: only the safe
 door branch is implemented. Safe exits now accept up to 2.5 m/s as the source helper
-does; the old MVP rejected over 1 m/s. Entry retains the explicit 1 m/s MVP gate
-until timed `GetIn` can stop the car while the player approaches. Immediate transitions
-and absent open-door rendering are still acceptance gaps. Downed entry cannot finish
+does; the old MVP rejected over 1 m/s. Timed `GetIn` now stops the car while the player
+approaches, removing the temporary 1 m/s entry gate. Downed entry cannot finish
 until source get-up, matching the source's cancellation of active entry while down.
 
 `rust-reference-interaction.mjs` loads the actual hatch asset and executes actual
@@ -58,7 +58,8 @@ was added to alter the source eligibility rule.
 
 Checks: source exporter, affected core tests, Physical/support/player regressions,
 Clippy and shared-core Wasm. Native scenes and timing remain scheduled by the
-integration owner. Full source `GetIn` phase transitions, rendered doors/seat poses,
+integration owner. Timed `GetIn` phases are now fixture checked separately;
+rendered doors/seat poses,
 `DriverExit` pelvis/standing blend, moving bail-out/damage, theft/ownership and
 transit/passenger integration remain required work. Source burnt/overturned entry
 gates also need the corresponding live vehicle/fire/rollover state; they are not

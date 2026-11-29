@@ -149,13 +149,13 @@ fn game_consumes_door_plans_and_preserves_source_reach_and_exit_order() {
         ..Default::default()
     };
     assert!(g.interaction_plan(&clear).is_none());
-    assert!(!g.interact(&clear));
+    assert!(!g.interact_quick(&clear));
     g.walker.x = 3.75;
     assert!(matches!(
         g.interaction_plan(&clear),
         Some(interaction::Plan::Enter { .. })
     ));
-    assert!(g.interact(&clear));
+    assert!(g.interact_quick(&clear));
     let only_right = Street {
         left_wall: true,
         right_wall: false,
@@ -165,7 +165,7 @@ fn game_consumes_door_plans_and_preserves_source_reach_and_exit_order() {
         panic!("not exit");
     };
     assert_eq!(approach.door.n, 2);
-    assert!(g.interact(&only_right));
+    assert!(g.interact_quick(&only_right));
     point([g.walker.x, g.walker.y], approach.beside);
     assert!(!only_right.solid(g.walker.x, g.walker.y));
     near(
@@ -178,7 +178,7 @@ fn game_consumes_door_plans_and_preserves_source_reach_and_exit_order() {
         right_wall: true,
     };
     assert!(g.interaction_plan(&blocked).is_none());
-    assert!(!g.interact(&blocked));
+    assert!(!g.interact_quick(&blocked));
     // Safe doors use the source 2.5 m/s limit; the earlier MVP rejected >1 m/s.
     g.car.vx = 2.5;
     assert!(g.interaction_plan(&clear).is_some());
@@ -219,13 +219,13 @@ fn exit_uses_occupied_car_support_without_loading_the_hidden_walker_location() {
         g.interaction_plan(&Loaded),
         Some(interaction::Plan::Exit { .. })
     ));
-    assert!(g.interact(&Loaded));
+    assert!(g.interact_quick(&Loaded));
     assert!(g.walker.x >= 0.);
     assert_eq!(g.walker_support.height, Some(3.));
 }
 
 #[test]
-fn enter_represents_source_no_door_fallback_and_keeps_pending_moving_entry_guard() {
+fn enter_source_no_door_fallback_accepts_moving_car_with_down_gate() {
     use sop_core::{
         driving::Car,
         play::{Game, Ground},
@@ -250,10 +250,10 @@ fn enter_represents_source_no_door_fallback_and_keeps_pending_moving_entry_guard
         g.interaction_plan(&Boxed),
         Some(interaction::Plan::Enter { approach: None, .. })
     ));
-    assert!(g.interact(&Boxed));
+    assert!(g.interact_quick(&Boxed));
     g.driving = false;
     g.car.vx = 1.01;
-    assert!(g.interaction_plan(&Boxed).is_none());
+    assert!(g.interaction_plan(&Boxed).is_some());
     g.car.vx = 0.;
     g.walker.down = 1.;
     assert!(g.interaction_plan(&Boxed).is_none());

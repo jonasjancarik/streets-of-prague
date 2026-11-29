@@ -106,6 +106,8 @@ pub struct Game {
     pub walker_support: crate::support::Support,
     #[serde(default)]
     pub car_support: crate::support::Support,
+    #[serde(default)]
+    pub boarding: crate::boarding::Boarding,
     pub driving: bool,
     pub paused: bool,
     pub elapsed: f64,
@@ -135,6 +137,7 @@ impl Default for Game {
             car: Car::new(1., -179., std::f64::consts::FRAC_PI_2),
             walker_support: Default::default(),
             car_support: Default::default(),
+            boarding: Default::default(),
             driving: false,
             paused: false,
             elapsed: 0.,
@@ -175,49 +178,117 @@ impl Game {
         self.orbit_pitch = pitch.clamp(-0.65, 0.8);
         self.orbit_age = 0.;
     }
+    /// Source player's E: doors and approach are played out.
     pub fn interact(&mut self, ground: &impl Ground) -> bool {
-        if self.paused {
-            return false;
-        }
-        self.refresh_support(ground);
-        let Some(plan) = self.interaction_plan(ground) else {
-            return false;
-        };
-        match plan {
-            crate::interaction::Plan::Enter { .. } => {
-                self.walker.perch = 0.;
-                self.walker.z = 0.;
-                self.driving = true;
-            }
-            crate::interaction::Plan::Exit { approach, .. } => {
-                let [x, y] = approach.beside;
-                self.walker.x = x;
-                self.walker.y = y;
-                self.walker.h = self.car.h;
-                self.walker.speed = 0.;
-                self.walker.vx = 0.;
-                self.walker.vy = 0.;
-                self.walker.z = 0.;
-                self.walker
-                    .animation
-                    .play(crate::player::Clip::Idle, false, 0.2);
-                self.walker_support = self.car_support.clone();
-                self.walker_support.track(ground, x, y);
-                self.driving = false;
+        self.interact_mode(ground, false)
+    }
+    /// Source internal/test enterOrExit(quick=true), explicitly requested by caller.
+    pub fn interact_quick(&mut self, ground: &impl Ground) -> bool {
+        self.interact_mode(ground, true)
+    }
+    fn sync_boarding_doors(&mut self, previous: u8) {
+        for n in 1..=4 {
+            let on = self.boarding.open_doors.contains(&n);
+            if on != (previous & (1 << (n - 1)) != 0) {
+                self.car.open_door(n, on);
             }
         }
+    }
+    fn boarding_camera_transition(&mut self) {
         self.orbit_yaw = 0.;
         self.orbit_pitch = 0.;
         self.camera.blend = self.camera.last;
         self.camera.blend_time = 0.;
         self.camera.fresh = true;
+    }
+    fn leave_car(&mut self, ground: &impl Ground, at: [f64; 2]) {
+        [self.walker.x, self.walker.y] = at;
+        self.walker.h = self.car.h;
+        self.walker_support = self.car_support.clone();
+        self.walker_support.track(ground, at[0], at[1]);
+        self.driving = false;
+        self.boarding_camera_transition();
+    }
+    fn interact_mode(&mut self, ground: &impl Ground, quick: bool) -> bool {
+        if self.paused {
+            return false;
+        }
+        if self.boarding.active() {
+            if quick || self.boarding.walking() {
+                let previous = self.boarding.door_mask();
+                self.boarding.cancel(&self.car, &mut self.walker);
+                self.sync_boarding_doors(previous);
+            }
+            if !quick {
+                return true;
+            }
+        }
+        self.refresh_support(ground);
+        let Some(plan) = self.interaction_plan(ground) else {
+            return false;
+        };
+        let previous = self.boarding.door_mask();
+        match plan {
+            crate::interaction::Plan::Enter { approach, .. } => {
+                if !quick && let Some(approach) = approach {
+                    // There is no produced occupant in the foreground hatch yet.
+                    self.boarding.enter(&self.walker, approach.door, false);
+                } else {
+                    self.walker.perch = 0.;
+                    self.driving = true;
+                    self.boarding_camera_transition();
+                }
+            }
+            crate::interaction::Plan::Exit { approach, .. } => {
+                if !quick {
+                    self.boarding.exit(&self.car, approach.door);
+                } else {
+                    self.leave_car(ground, approach.beside);
+                }
+            }
+        }
+        self.sync_boarding_doors(previous);
         true
     }
-    /// Source selection/approach geometry shared with later timed boarding.
+    /// Source CarPool.render door clock; never advances player/physics clocks.
+    /// Returns source door-shut events for an eventual audio consumer.
+    pub fn advance_presentation(&mut self, dt: f64) -> u8 {
+        if !dt.is_finite() || dt < 0. {
+            return 0;
+        }
+        self.car.swing_doors(dt)
+    }
+    fn boarding_ready(&self, ground: &impl Ground) -> bool {
+        let Some(play) = self.boarding.play else {
+            return true;
+        };
+        let v = self.car.interaction_vehicle();
+        let door = play.door();
+        let seat = v.seat(door);
+        let beside = v.beside(door, 0.55);
+        let points = if matches!(play, crate::boarding::Play::In { .. }) {
+            [
+                seat,
+                beside,
+                [self.walker.x, self.walker.y],
+                v.goal(door, [self.walker.x, self.walker.y]),
+            ]
+        } else {
+            [seat, beside, seat, beside]
+        };
+        ground.ready(self.car.x, self.car.y)
+            && points.iter().all(|p| {
+                [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
+                    .iter()
+                    .all(|d| ground.ready(p[0] + d[0], p[1] + d[1]))
+            })
+    }
+    /// Source selection/approach geometry consumed by timed and quick boarding.
     /// It returns owned values and never retains tile/world references.
     pub fn interaction_plan(&self, ground: &impl Ground) -> Option<crate::interaction::Plan> {
         use crate::interaction::{Plan, reachable};
         if self.paused
+            || self.boarding.active()
             || !ground.ready(self.car.x, self.car.y)
             || !self.car.interaction_geometry.valid()
         {
@@ -241,10 +312,7 @@ impl Game {
                 support_level: car_support.level,
             })
         } else {
-            // The instant MVP path cannot yet make a moving car stop while the
-            // player walks to its door. Keep that explicit gate until GetIn timing.
-            if vehicle.speed > 1.
-                || self.walker.down > 0.
+            if self.walker.down > 0.
                 || self.walker_support.level == Some(crate::support::ROOFTOP)
                 || !ground.ready(self.walker.x, self.walker.y)
             {
@@ -279,10 +347,52 @@ impl Game {
             return;
         }
         let dt = dt.min(0.05);
+        let scripted = self.boarding.active();
+        // Native streaming gate: never move an actor into an unready door/seat.
+        if scripted && self.walker.down <= 0. && !self.boarding_ready(ground) {
+            return;
+        }
         self.elapsed += dt;
         self.orbit_age += dt;
         self.last_impact = 0.;
         self.refresh_support(ground);
+        let ctl = if scripted {
+            let previous = self.boarding.door_mask();
+            if self.walker.down > 0. {
+                self.boarding.cancel(&self.car, &mut self.walker);
+            } else {
+                let events = self.boarding.update(
+                    &mut self.car,
+                    &mut self.walker,
+                    dt,
+                    if self.view == View::Overhead {
+                        1.35
+                    } else {
+                        1.
+                    },
+                    |_| false,
+                );
+                if let Some(at) = events.left {
+                    self.leave_car(ground, at);
+                }
+                if events.seated {
+                    self.walker.perch = 0.;
+                    self.driving = true;
+                    self.boarding_camera_transition();
+                }
+            }
+            self.sync_boarding_doors(previous);
+            if !self.driving && ground.ready(self.walker.x, self.walker.y) {
+                self.walker_support
+                    .track(ground, self.walker.x, self.walker.y);
+            }
+            Controls {
+                handbrake: true,
+                ..Default::default()
+            }
+        } else {
+            ctl
+        };
         let landing = self.car.velocity(
             if self.driving {
                 ctl
@@ -356,7 +466,7 @@ impl Game {
         if ground.ready(self.car.x, self.car.y) {
             self.car_support.track(ground, self.car.x, self.car.y);
         }
-        if !self.driving {
+        if !self.driving && !scripted {
             let ctl = self.on_foot_controls(ctl);
             let walk_ground = self.walker_support.view(ground);
             let w = &mut self.walker;

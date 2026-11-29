@@ -14,6 +14,16 @@ pub enum Clip {
     Jump,
     Fall,
     Getup,
+    Getin,
+    #[serde(rename = "latchLeft")]
+    LatchLeft,
+    #[serde(rename = "latchRight")]
+    LatchRight,
+    #[serde(rename = "seatLeft")]
+    SeatLeft,
+    #[serde(rename = "seatRight")]
+    SeatRight,
+    Pull,
 }
 impl Clip {
     pub const fn as_str(self) -> &'static str {
@@ -25,6 +35,12 @@ impl Clip {
             Self::Jump => "jump",
             Self::Fall => "fall",
             Self::Getup => "getup",
+            Self::Getin => "getin",
+            Self::LatchLeft => "latchLeft",
+            Self::LatchRight => "latchRight",
+            Self::SeatLeft => "seatLeft",
+            Self::SeatRight => "seatRight",
+            Self::Pull => "pull",
         }
     }
     /// Source FigureKit quantizes these figures.glb clips to 24 fps.
@@ -35,6 +51,10 @@ impl Clip {
             Self::Jump => 22. / 24.,
             Self::Fall => 1.,
             Self::Getup => 1.25,
+            Self::Getin => 13. / 24.,
+            Self::LatchLeft | Self::LatchRight => 9. / 24.,
+            Self::SeatLeft | Self::SeatRight => 15. / 24.,
+            Self::Pull => 17. / 24.,
         }
     }
     pub fn looping(self) -> bool {
@@ -185,6 +205,8 @@ pub struct Walker {
     pub down: f64,
     pub perch: f64,
     pub animation: AnimationState,
+    /// Source Walker.base uniform scale, before the global street-view size.
+    pub base_scale: f64,
 }
 impl Default for Walker {
     fn default() -> Self {
@@ -201,6 +223,7 @@ impl Default for Walker {
             down: 0.,
             perch: 0.,
             animation: Default::default(),
+            base_scale: 1.35,
         }
     }
 }

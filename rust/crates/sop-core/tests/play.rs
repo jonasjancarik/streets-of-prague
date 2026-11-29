@@ -17,7 +17,7 @@ fn wall_collision_braking_and_safe_exit() {
     g.car = Car::new(0., 0., 0.);
     g.walker.x = 0.;
     g.walker.y = -2.;
-    assert!(g.interact(&Street));
+    assert!(g.interact_quick(&Street));
     for _ in 0..180 {
         g.tick(
             &Street,
@@ -41,7 +41,7 @@ fn wall_collision_braking_and_safe_exit() {
         );
     }
     assert!(g.car.speed() < 1.);
-    assert!(g.interact(&Street));
+    assert!(g.interact_quick(&Street));
     assert!(!Street.solid(g.walker.x, g.walker.y));
     let old = (g.car.x, g.car.y, g.elapsed);
     g.paused = true;
@@ -73,7 +73,7 @@ fn orbit_and_entry_transition_do_not_put_camera_through_wall() {
     }
     g.driving = false;
     g.camera(&Street, 1. / 60.);
-    assert!(g.interact(&Street));
+    assert!(g.interact_quick(&Street));
     for _ in 0..30 {
         let c = g.camera(&Street, 1. / 60.);
         assert!(!Street.solid(c.eye[0], -c.eye[2]));

@@ -23,6 +23,9 @@ pub const WIDTH: f64 = 1.75;
 pub const HEIGHT: f64 = 1.45;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Car {
+    /// Source Float32Array: four current angles, then four target angles.
+    #[serde(default)]
+    pub door: Option<[f32; 8]>,
     #[serde(default)]
     pub interaction_geometry: crate::interaction::VehicleGeometry,
     pub x: f64,
@@ -48,6 +51,7 @@ impl Car {
     pub fn new(x: f64, y: f64, h: f64) -> Self {
         Self {
             interaction_geometry: Default::default(),
+            door: None,
             x,
             y,
             h,
@@ -70,6 +74,38 @@ impl Car {
             travel: [0.; 4],
             physical: None,
         }
+    }
+    pub fn open_door(&mut self, n: u8, on: bool) {
+        if !(1..=4).contains(&n) || (!on && self.door.is_none()) {
+            return;
+        }
+        self.door.get_or_insert([0.; 8])[3 + n as usize] = if on { 1.1 } else { 0. };
+    }
+    /// Source Car.swing, called once per rendered frame rather than physics step.
+    /// Returns the real number of ordinary hatch door-shut events this frame.
+    pub fn swing_doors(&mut self, dt: f64) -> u8 {
+        let speed = self.interaction_vehicle().speed;
+        let Some(d) = &mut self.door else {
+            return 0;
+        };
+        let mut open = 0.;
+        let mut shut = 0;
+        for i in 0..4 {
+            if speed > 1.5 {
+                d[4 + i] = 0.;
+            }
+            let was = d[i];
+            d[i] =
+                (d[i] as f64 + (d[4 + i] as f64 - d[i] as f64).clamp(-5.5 * dt, 5.5 * dt)) as f32;
+            if was > 0. && d[i] <= 0. {
+                shut += 1;
+            }
+            open += d[i] as f64 + d[4 + i] as f64;
+        }
+        if open == 0. {
+            self.door = None;
+        }
+        shut
     }
     pub fn speed(&self) -> f64 {
         self.vx.hypot(self.vy)
