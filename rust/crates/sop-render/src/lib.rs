@@ -382,11 +382,11 @@ impl Renderer {
     }
     pub fn pose(&mut self, index: usize, pose: &Pose) {
         if let Some(actor) = self.actors.get(index) {
-            self.queue
-                .write_buffer(&actor.pose, 0, bytemuck::bytes_of(pose));
+            let bytes = pose.upload_bytes();
+            self.queue.write_buffer(&actor.pose, 0, bytes);
             if self.profiling {
                 let mut u = self.uploads.lock().unwrap();
-                u.0 += std::mem::size_of::<Pose>() as u64;
+                u.0 += bytes.len() as u64;
                 u.1 += 1;
             }
         }

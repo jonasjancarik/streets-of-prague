@@ -94,3 +94,17 @@ decode, copy the owned source `AnimationState` into `ActionSample`, populate
 the changed Pose contract requires its matching native call-site update. Actual
 native/Portable pipeline creation, TPV/overhead jumping/falls/entry captures, cold
 startup/memory and serialized performance qualification remain integrated gates.
+
+## Compact atlas pose uploads
+
+The shared Rust/WGSL uniform order is model, sample, then bones. Its retained binding
+still occupies 4,192 bytes. An enabled atlas actor uploads only the contiguous
+96-byte transform/sample prefix in one write; legacy actors upload all 4,192 bytes.
+Upload diagnostics use the exact byte slice passed to the queue. A CPU layout and
+transition regression verifies that atlas updates leave the unused palette alone,
+and returning to palette skinning restores every matrix in a full write.
+
+This removes **4,096 uploaded bytes per atlas pose update**. The current atlas avatar
+plus legacy car sends 4,288 pose bytes instead of 8,384, with the same two writes.
+These are exact byte counts, not an FPS or frame-pacing result. Device validation
+and serialized performance checks remain with the integration owner.

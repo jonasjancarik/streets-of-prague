@@ -5,8 +5,20 @@ use wgpu::util::DeviceExt;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Pose {
     pub model: [[f32; 4]; 4],
-    pub bones: [[[f32; 4]; 4]; 64],
     pub sample: BakedSample,
+    pub bones: [[[f32; 4]; 4]; 64],
+}
+impl Pose {
+    /// Match the shader's atlas branch. The retained binding remains full-sized;
+    /// baked instances need only their contiguous transform/sample prefix.
+    pub fn upload_bytes(&self) -> &[u8] {
+        let bytes = bytemuck::bytes_of(self);
+        if self.sample.mix[3] > 0.5 {
+            &bytes[..std::mem::offset_of!(Self, bones)]
+        } else {
+            bytes
+        }
+    }
 }
 pub struct Actor {
     pub vertices: wgpu::Buffer,

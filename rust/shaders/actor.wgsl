@@ -1,5 +1,5 @@
 struct Camera { view_projection:mat4x4<f32> };
-struct Actor { model:mat4x4<f32>,bones:array<mat4x4<f32>,64>,sample_rows:vec4<u32>,sample_mix:vec4<f32> };
+struct Actor { model:mat4x4<f32>,sample_rows:vec4<u32>,sample_mix:vec4<f32>,bones:array<mat4x4<f32>,64> };
 @group(0) @binding(0) var<uniform> camera:Camera;
 @group(1) @binding(0) var<uniform> actor:Actor;
 @group(1) @binding(1) var position_frames:texture_2d<f32>;
