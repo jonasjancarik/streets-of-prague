@@ -1,0 +1,71 @@
+{
+  "source_hash": "03b2db8857ab5bf0533034dc38afc0de3fa533d554f5bb151042b0b1aebf1617",
+  "three_hashes": {
+    "src/textures/Texture.js": "b84dfe7dfd1a69565e3dff3e7ff178faed642e5a4a2371c9204422bdd9f5b461",
+    "src/renderers/webgpu/utils/WebGPUTexturePassUtils.js": "d15c9b19468eac2c89457e1606af85fe5f9221afbb78cd8717f27ead9e59bf38"
+  },
+  "before": {
+    "wall": {
+      "type": "MeshBasicMaterial",
+      "color": [
+        0.09084171117479915,
+        0.07818742179702069,
+        0.061246054224174035
+      ],
+      "side": 2,
+      "visible": false
+    },
+    "soffit": {
+      "type": "MeshBasicMaterial",
+      "color": [
+        0.061246054224174035,
+        0.057805430183792694,
+        0.04817182422013895
+      ],
+      "side": 0,
+      "visible": false
+    }
+  },
+  "after": {
+    "wall": {
+      "type": "MeshBasicMaterial",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "side": 2,
+      "visible": true,
+      "colorSpace": "srgb",
+      "wrapS": 1000,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "flipY": true
+    },
+    "soffit": {
+      "type": "MeshBasicMaterial",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "side": 0,
+      "visible": true,
+      "colorSpace": "srgb",
+      "wrapS": 1000,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "flipY": true
+    }
+  },
+  "hidden": [
+    true,
+    true
+  ]
+}

@@ -77,6 +77,10 @@ impl Renderer {
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.
     pub fn upload_chunk(&mut self, ticket: Ticket, chunk: &Chunk) {
+        assert!(
+            chunk.material == sop_world::MaterialFamily::FlatLit || self.tunnel_materials.is_some(),
+            "prepare tunnel texture bindings before accepting textured chunks"
+        );
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {

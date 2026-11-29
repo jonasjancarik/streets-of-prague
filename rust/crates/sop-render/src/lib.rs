@@ -9,6 +9,7 @@ use actors::{Actor, Pose};
 pub mod capabilities;
 pub mod diagnostics;
 mod pages;
+pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
 use diagnostics::{DrawStats, GpuSample, GpuTimer};
 use std::sync::Mutex;
@@ -38,6 +39,7 @@ pub struct Renderer {
     diagnostic_repeat: u32,
     pages: std::collections::BTreeMap<sop_world::streaming::Ticket, pages::Page>,
     world_view: (bool, bool),
+    tunnel_materials: Option<tunnel_materials::TunnelMaterials>,
 }
 struct Hud {
     pipeline: wgpu::RenderPipeline,
@@ -80,7 +82,7 @@ impl Renderer {
         profile: Profile,
     ) -> Result<Self> {
         anyhow::ensure!(
-            mesh.double_sided.is_empty() && mesh.visibility.is_empty(),
+            mesh.double_sided.is_empty() && mesh.visibility.is_empty() && mesh.materials.is_empty(),
             "resident mesh has streamed material ranges; install it through prepared spatial pages"
         );
         let started = Instant::now();
@@ -182,6 +184,7 @@ impl Renderer {
             pipeline,
             double_sided_pipeline: None,
             world_view: (false, false),
+            tunnel_materials: None,
             camera,
             bind,
             vertices,
@@ -233,6 +236,58 @@ impl Renderer {
             started.elapsed().as_secs_f64() * 1000.,
         ));
         Ok(())
+    }
+    /// Readiness-only preparation. Assets remain host-owned; decoded CPU mip
+    /// chains are dropped once their shared textures/bindings are installed.
+    pub async fn prepare_tunnel_finishes(
+        &mut self,
+        wall_webp: &[u8],
+        soffit_webp: &[u8],
+    ) -> Result<()> {
+        anyhow::ensure!(
+            self.tunnel_materials.is_none(),
+            "tunnel finishes already prepared"
+        );
+        let started = Instant::now();
+        tunnel_materials::validate_capabilities(
+            self.adapter
+                .get_texture_format_features(tunnel_materials::TEXTURE_FORMAT),
+            self.adapter.get_downlevel_capabilities().flags,
+        )?;
+        let max_dimension = self.device.limits().max_texture_dimension_2d;
+        let chains = [
+            tunnel_materials::TextureChain::decode_webp(wall_webp, max_dimension)?,
+            tunnel_materials::TextureChain::decode_webp(soffit_webp, max_dimension)?,
+        ];
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let materials = tunnel_materials::TunnelMaterials::new(
+            &self.device,
+            &self.queue,
+            &self.camera_layout,
+            self.format,
+            &chains,
+        );
+        if let Some(error) = scope.pop().await {
+            anyhow::bail!("tunnel material preparation: {error}");
+        }
+        self.tunnel_materials = Some(materials);
+        self.preparation_ms.push((
+            "tunnel_textures_and_pipelines_cpu",
+            started.elapsed().as_secs_f64() * 1000.,
+        ));
+        Ok(())
+    }
+    pub fn retained_tunnel_texture_bytes(&self) -> u64 {
+        self.tunnel_materials
+            .as_ref()
+            .map_or(0, |m| m.texture_bytes())
+    }
+    /// Transient decoded RGBA mip payload at preparation; not retained CPU bytes
+    /// or a claim about peak process/decoder allocation.
+    pub fn tunnel_preparation_chain_bytes(&self) -> u64 {
+        self.tunnel_materials
+            .as_ref()
+            .map_or(0, |m| m.preparation_chain_bytes)
     }
     pub async fn prepare_foreground(
         &mut self,
@@ -560,7 +615,7 @@ impl Renderer {
                     stats.world_chunks += 1;
                     stats.triangles += *count as u64 / 3;
                 }
-                let mut sided = false;
+                let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
                 for page in self.pages.values().filter(|p| p.ready) {
                     for chunk in &page.chunks {
                         stats.world_chunks += 1;
@@ -575,16 +630,28 @@ impl Renderer {
                             stats.world_culled += 1;
                             continue;
                         }
-                        if chunk.double_sided != sided {
-                            let pipeline = if chunk.double_sided {
-                                self.double_sided_pipeline
-                                    .as_ref()
-                                    .expect("streamed pipelines prepared before readiness")
+                        let state = (chunk.material, chunk.double_sided);
+                        if state != material_state {
+                            if chunk.material == sop_world::MaterialFamily::FlatLit {
+                                let pipeline = if chunk.double_sided {
+                                    self.double_sided_pipeline
+                                        .as_ref()
+                                        .expect("streamed pipelines prepared before readiness")
+                                } else {
+                                    &self.pipeline
+                                };
+                                pass.set_pipeline(pipeline);
                             } else {
-                                &self.pipeline
-                            };
-                            pass.set_pipeline(pipeline);
-                            sided = chunk.double_sided;
+                                let materials = self
+                                    .tunnel_materials
+                                    .as_ref()
+                                    .expect("tunnel finishes prepared before readiness");
+                                pass.set_pipeline(
+                                    &materials.pipelines[usize::from(chunk.double_sided)],
+                                );
+                                pass.set_bind_group(1, materials.bind(chunk.material), &[]);
+                            }
+                            material_state = state;
                         }
                         pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
