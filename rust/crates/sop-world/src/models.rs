@@ -4,9 +4,11 @@ use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 mod action;
+mod appearance;
 mod decoder;
 mod parachute;
 pub use action::{ActionAtlas, ActionSample, BakedSample};
+pub use appearance::fallback_hatch_paint;
 pub use parachute::Parachute;
 
 pub type BonePalette = [[[f32; 4]; 4]; 64];

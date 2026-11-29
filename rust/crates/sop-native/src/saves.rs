@@ -1,0 +1,238 @@
+//! Bounded native save work. Snapshot small live state on the event thread;
+//! encode, projection, schema validation and atomic file writes run on a worker.
+use anyhow::{Context, Result, ensure};
+use sop_app::{
+    persistence::{
+        self, FileStorage, SaveData, Storage,
+        live::{self, LocalPose},
+    },
+    progress::Progress,
+};
+use sop_core::{play::Game, vehicle::FourWheelClass};
+use sop_world::MapIndex;
+use std::{path::PathBuf, sync::Arc};
+
+pub struct Session {
+    root: Option<PathBuf>,
+    base: Option<Arc<SaveData>>,
+    busy: bool,
+    pub interval: f64,
+    pub message: String,
+    pub last_slot: Option<String>,
+    pub completed: u64,
+}
+pub struct Snapshot {
+    at: f64,
+    pose: LocalPose,
+    progress: Progress,
+    car: Option<NativeHatch>,
+}
+struct NativeHatch {
+    paint: String,
+    damage: f64,
+}
+pub struct WriteJob {
+    root: PathBuf,
+    index: Arc<MapIndex>,
+    base: Option<Arc<SaveData>>,
+    snapshot: Snapshot,
+    pub slot: String,
+}
+pub struct Written {
+    pub slot: String,
+    pub result: Result<Arc<SaveData>, String>,
+}
+impl Session {
+    pub fn new(root: Option<PathBuf>) -> Self {
+        Self {
+            message: if root.is_some() {
+                "F5 SAVE"
+            } else {
+                "SAVING OFF"
+            }
+            .into(),
+            root,
+            base: None,
+            busy: false,
+            interval: 0.,
+            last_slot: None,
+            completed: 0,
+        }
+    }
+    pub fn enabled(&self) -> bool {
+        self.root.is_some()
+    }
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"enabled":self.enabled(),"busy":self.busy,"message":self.message,"last_slot":self.last_slot,"completed":self.completed})
+    }
+    pub fn snapshot(at: f64, game: &Game, progress: &Progress, paint: &str) -> Result<Snapshot> {
+        ensure!(!progress.health.dead(), "cannot save while dead");
+        let (pose, car) = if game.driving {
+            ensure!(
+                game.car.class == FourWheelClass::Hatch && game.car.variant.is_none(),
+                "vehicle model is not prepared for save capture"
+            );
+            (
+                LocalPose {
+                    east: game.car.x,
+                    north: game.car.y,
+                    heading: game.car.h,
+                },
+                Some(NativeHatch {
+                    paint: paint.to_owned(),
+                    damage: game.car.damage,
+                }),
+            )
+        } else {
+            (
+                LocalPose {
+                    east: game.walker.x,
+                    north: game.walker.y,
+                    heading: game.walker.h,
+                },
+                None,
+            )
+        };
+        Ok(Snapshot {
+            at,
+            pose,
+            progress: progress.clone(),
+            car,
+        })
+    }
+    pub fn begin(
+        &mut self,
+        index: Arc<MapIndex>,
+        snapshot: Snapshot,
+        slot: Option<String>,
+    ) -> Result<WriteJob> {
+        let root = self.root.clone().context("saving requires --save-dir")?;
+        ensure!(!self.busy, "save worker is busy");
+        let slot = slot.unwrap_or_else(|| persistence::new_slot(snapshot.at as u64));
+        ensure!(
+            slot == "auto"
+                || slot.strip_prefix("hand:").is_some_and(|n| !n.is_empty()
+                    && n.len() <= 20
+                    && n.bytes().all(|b| b.is_ascii_digit())),
+            "invalid source save slot"
+        );
+        self.busy = true;
+        self.message = "SAVING...".into();
+        Ok(WriteJob {
+            root,
+            index,
+            base: self.base.clone(),
+            snapshot,
+            slot,
+        })
+    }
+    pub fn finish(&mut self, written: Written) {
+        self.busy = false;
+        match written.result {
+            Ok(data) => {
+                self.base = Some(data);
+                self.last_slot = Some(written.slot);
+                self.completed += 1;
+                self.message = "SAVED   F5 SAVE AGAIN".into();
+            }
+            Err(error) => {
+                tracing::warn!(%error,"native save failed; previous slot retained");
+                self.message = "SAVE FAILED   F5 RETRY".into();
+            }
+        }
+    }
+}
+impl WriteJob {
+    pub fn run(self) -> Written {
+        let result = (|| -> Result<Arc<SaveData>> {
+            let data = self.capture()?;
+            let encoded = persistence::encode(&data)?;
+            let mut storage = FileStorage::open(&self.root)?;
+            storage.set_item(&persistence::key(&self.slot), &encoded)?;
+            Ok(Arc::new(data))
+        })()
+        .map_err(|e| format!("{e:#}"));
+        Written {
+            slot: self.slot,
+            result,
+        }
+    }
+    fn capture(&self) -> Result<SaveData> {
+        let s = &self.snapshot;
+        let p = &s.progress;
+        let descriptor = s.car.as_ref().map(|c| live::QualifiedCarDescriptor {
+            type_key: "hatch",
+            paint: &c.paint,
+            model: None,
+        });
+        let car = s
+            .car
+            .as_ref()
+            .map(|c| {
+                serde_json::value::to_raw_value(&serde_json::json!({
+                    "type":"hatch", "paint":c.paint, "variant":null,
+                    "damage":c.damage, "broken":0, "blows":[]
+                }))
+            })
+            .transpose()?;
+        let car_input = descriptor
+            .zip(car.as_deref())
+            .map(|(descriptor, raw)| live::QualifiedCarInput { descriptor, raw });
+        if let Some(base) = self.base.as_deref() {
+            let input = live::CaptureInput {
+                at: s.at,
+                pose: s.pose,
+                clock: &p.clock,
+                wallet: &p.wallet,
+                health: &p.health,
+                ticket: p.ticket_capture,
+                car: match descriptor {
+                    Some(descriptor) => live::CarCapture::Occupied {
+                        descriptor,
+                        damage: s.car.as_ref().unwrap().damage,
+                    },
+                    None => live::CarCapture::Exited,
+                },
+            };
+            let baseline_on_foot = base
+                .field_raw(&["car"])?
+                .is_some_and(|raw| raw.get().trim() == "null");
+            let new_vehicle = car_input.filter(|_| baseline_on_foot);
+            return Ok(if let Some(car) = new_vehicle {
+                live::capture_new_vehicle(base, &self.index, input, car)?
+            } else {
+                live::capture_existing(base, &self.index, input)?
+            });
+        }
+        // These describe this fresh MVP session. They must never replace raw
+        // state belonging to an imported document.
+        let street = serde_json::value::RawValue::from_string("null".into())?;
+        let weather =
+            serde_json::value::RawValue::from_string(r#"{"kind":"clear","fixed":true}"#.into())?;
+        let jobs = serde_json::value::RawValue::from_string(
+            r#"{"done":{},"failed":0,"earned":0}"#.into(),
+        )?;
+        let rep = serde_json::value::RawValue::from_string("{}".into())?;
+        Ok(live::capture_fresh(
+            &self.index,
+            live::FreshCaptureInput {
+                at: s.at,
+                pose: s.pose,
+                clock: &p.clock,
+                wallet: &p.wallet,
+                health: &p.health,
+                street: &street,
+                heat: 0.,
+                season: Some(p.season_day),
+                weather: &weather,
+                jobs: &jobs,
+                rep: &rep,
+                car: car_input.map_or(live::FreshCar::OnFoot, live::FreshCar::Occupied),
+                ticket: live::FreshTicket::Absent,
+            },
+        )?)
+    }
+}

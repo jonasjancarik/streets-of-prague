@@ -4,6 +4,7 @@ mod benchmark;
 mod civil_time;
 mod presentation;
 mod profiling;
+mod saves;
 mod streaming;
 mod test_server;
 use anyhow::{Context, Result};
@@ -77,6 +78,9 @@ struct Options {
     scripted: bool,
     #[arg(long)]
     mute: bool,
+    /// Opt-in native save profile. Diagnostics never touch a user's saves by default.
+    #[arg(long)]
+    save_dir: Option<PathBuf>,
     #[arg(long, default_value_t = 1280)]
     width: u32,
     #[arg(long, default_value_t = 800)]
@@ -114,6 +118,7 @@ enum Event {
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
+    Saved(saves::Written),
 }
 struct Gpu {
     renderer: Renderer,
@@ -149,6 +154,9 @@ struct App {
     input: Controls,
     progress: sop_app::progress::Progress,
     civil_clock: civil_time::PragueClock,
+    saves: saves::Session,
+    exit_requested: bool,
+    exit_write_started: bool,
     poses: Option<presentation::ForegroundPoses>,
     keys: std::collections::HashSet<KeyCode>,
     last_frame: Instant,
@@ -187,6 +195,68 @@ fn valid_controls(input: &Controls) -> bool {
             .is_none_or(|a| a.h.is_finite() && a.mag.is_finite() && (0. ..=1.).contains(&a.mag))
 }
 impl App {
+    fn advance_progress(&mut self, dt: f64) {
+        self.progress.advance(dt);
+        if self.saves.enabled() {
+            self.saves.interval += dt;
+        }
+    }
+    fn request_save(&mut self, slot: Option<String>) -> Result<()> {
+        let mvp = self.mvp.as_ref().context("game is not ready")?;
+        anyhow::ensure!(
+            self.gpu.is_some()
+                && self
+                    .streaming
+                    .as_ref()
+                    .is_none_or(|s| s.can_tick(&self.game)),
+            "streamed ground is preparing"
+        );
+        let snapshot = saves::Session::snapshot(
+            self.civil_clock.now()?.at_millis as f64,
+            &self.game,
+            &self.progress,
+            &mvp.car_paint,
+        )?;
+        let job = self.saves.begin(mvp.world.index.clone(), snapshot, slot)?;
+        let proxy = self.proxy.clone();
+        self.runtime.spawn_blocking(move || {
+            let _ = proxy.send_event(Event::Saved(job.run()));
+        });
+        Ok(())
+    }
+    fn maybe_autosave(&mut self) {
+        if self.saves.enabled()
+            && !self.saves.busy()
+            && self.saves.interval > 5.
+            && !self.exit_requested
+        {
+            self.saves.interval = 0.;
+            if let Err(error) = self.request_save(Some("auto".into())) {
+                tracing::warn!(%error,"autosave unavailable");
+            }
+        }
+    }
+    fn start_exit_save(&mut self, event_loop: &ActiveEventLoop) {
+        self.exit_write_started = true;
+        if let Err(error) = self.request_save(Some("auto".into())) {
+            tracing::warn!(%error,"final autosave unavailable");
+            event_loop.exit();
+        }
+    }
+    fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
+        if self.exit_requested {
+            return;
+        }
+        if !self.saves.enabled() || self.options.foundation {
+            event_loop.exit();
+            return;
+        }
+        self.exit_requested = true;
+        self.game.paused = true;
+        if !self.saves.busy() {
+            self.start_exit_save(event_loop);
+        }
+    }
     fn initialize(&mut self) {
         if self.suspended || self.initializing || self.gpu.is_some() {
             return;
@@ -558,6 +628,7 @@ impl App {
                         String::new()
                     }
                 ),
+                self.saves.message.clone(),
             ],
             gpu.config.width,
             gpu.config.height,
@@ -565,8 +636,14 @@ impl App {
     }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
         if matches!(command, Command::Shutdown) {
-            event_loop.exit();
+            self.request_exit(event_loop);
             return serde_json::json!({"ok":true});
+        }
+        if let Command::Save { slot } = command {
+            return match self.request_save(slot) {
+                Ok(()) => serde_json::json!({"save":self.saves.status()}),
+                Err(error) => serde_json::json!({"error":format!("{error:#}")}),
+            };
         }
         if matches!(command, Command::Metrics) {
             let mut sorted = self.frame_times.clone();
@@ -632,7 +709,7 @@ impl App {
                             },
                         );
                         if self.game.elapsed > elapsed_before {
-                            self.progress.advance(dt.min(0.05));
+                            self.advance_progress(dt.min(0.05));
                         }
                         self.input.jump = false;
                     } else {
@@ -727,11 +804,12 @@ impl App {
                     s.retry();
                 }
             }
-            Command::Status | Command::Shutdown | Command::Metrics => {}
+            Command::Status | Command::Shutdown | Command::Metrics | Command::Save { .. } => {}
         }
         if let Some(error) = error {
             return serde_json::json!({"error":error});
         }
+        self.maybe_autosave();
         self.refresh(camera_dt);
         let mvp = self.mvp.as_ref().unwrap();
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -741,7 +819,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"save":self.saves.status(),"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -776,6 +854,16 @@ impl ApplicationHandler<Event> for App {
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
+            Event::Saved(written) => {
+                self.saves.finish(written);
+                if self.exit_requested {
+                    if self.exit_write_started {
+                        event_loop.exit();
+                    } else {
+                        self.start_exit_save(event_loop);
+                    }
+                }
+            }
             Event::Command(command, reply) => {
                 let value = self.command(command, event_loop);
                 let _ = reply.send(value);
@@ -869,7 +957,7 @@ impl ApplicationHandler<Event> for App {
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => self.request_exit(event_loop),
             WindowEvent::Resized(size) => {
                 let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
@@ -939,7 +1027,12 @@ impl ApplicationHandler<Event> for App {
                             KeyCode::Space if !self.game.driving && !self.game.paused => {
                                 self.input.jump = true
                             }
-                            KeyCode::Escape => event_loop.exit(),
+                            KeyCode::Escape => self.request_exit(event_loop),
+                            KeyCode::F5 => {
+                                if let Err(error) = self.request_save(None) {
+                                    tracing::warn!(%error,"manual save unavailable");
+                                }
+                            }
                             KeyCode::KeyE => {
                                 if let Some(mvp) = &self.mvp {
                                     self.game.interact(&GroundView::new(
@@ -1124,11 +1217,12 @@ impl ApplicationHandler<Event> for App {
                         },
                     );
                     if self.game.elapsed > elapsed_before {
-                        self.progress.advance(dt.min(0.05));
+                        self.advance_progress(dt.min(0.05));
                     }
                     self.input.jump = false;
                 }
                 sample.simulation_ms = elapsed(sim_clock);
+                self.maybe_autosave();
                 let extract_clock = self.profiler.clock();
                 if self.mvp.is_some() {
                     self.refresh(if self.options.scripted {
@@ -1460,6 +1554,7 @@ fn main() -> Result<()> {
     let civil_now = civil_clock.now()?;
     let progress =
         sop_app::progress::Progress::new(civil_now.time, f64::from(civil_now.season_day))?;
+    let saves = saves::Session::new(options.save_dir.clone());
     tracing::info!(
         at_millis = civil_now.at_millis,
         prague_day = civil_now.time.day,
@@ -1483,6 +1578,9 @@ fn main() -> Result<()> {
         input: Controls::default(),
         progress,
         civil_clock,
+        saves,
+        exit_requested: false,
+        exit_write_started: false,
         poses: None,
         keys: std::collections::HashSet::new(),
         last_frame: Instant::now(),

@@ -10,6 +10,7 @@ use sop_core::{
     health::Health,
     money::Wallet,
 };
+#[derive(Clone)]
 pub struct Progress {
     pub clock: Clock,
     pub wallet: Wallet,

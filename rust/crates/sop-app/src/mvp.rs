@@ -12,6 +12,9 @@ pub struct Mvp {
     pub world: Arc<World>,
     pub avatar: Model,
     pub car: Model,
+    /// Paint of the actual fallback hatch asset. Formed rendering must replace
+    /// this qualification together with its genuinely applied appearance.
+    pub car_paint: String,
     pub tunnel_finishes: Option<[Vec<u8>; 2]>,
 }
 pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<Mvp> {
@@ -56,8 +59,9 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
     avatar
         .prepare_actions()
         .context("source foreground action bank")?;
-    let car =
-        Model::decode(&assets.read("cars.glb").await?, false).context("existing hatchback")?;
+    let car_bytes = assets.read("cars.glb").await?;
+    let car = Model::decode(&car_bytes, false).context("existing hatchback")?;
+    let car_paint = sop_world::models::fallback_hatch_paint(&car_bytes)?;
     tracing::info!(
         tiles = world.tiles.len(),
         terrain_triangles,
@@ -71,6 +75,7 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
         world: Arc::new(world),
         avatar,
         car,
+        car_paint,
         tunnel_finishes: None,
     })
 }
@@ -92,11 +97,14 @@ pub async fn load_streamed(
     avatar
         .prepare_actions()
         .context("source foreground action bank")?;
-    let car = Model::decode(&assets.read("cars.glb").await?, false)?;
+    let car_bytes = assets.read("cars.glb").await?;
+    let car = Model::decode(&car_bytes, false)?;
+    let car_paint = sop_world::models::fallback_hatch_paint(&car_bytes)?;
     let mvp = Mvp {
         world: tile.world.clone(),
         avatar,
         car,
+        car_paint,
         tunnel_finishes: Some([
             assets.read("tunnel-wall.webp").await?,
             assets.read("tunnel-soffit.webp").await?,
@@ -108,6 +116,10 @@ pub async fn load_streamed(
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
+    /// Manual save, or explicit source slot in an opt-in native profile.
+    Save {
+        slot: Option<String>,
+    },
     Metrics,
     /// Read-only layer/height/collision probe; never repositions the player.
     Surface {

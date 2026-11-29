@@ -566,3 +566,17 @@ The live native smoke checks 0.55 admitted seconds, pause and render-only holds;
 shared Wasm and strict workspace Clippy pass. See [native progress](rust-native-progress.md).
 Time-of-day lighting, injury/recovery, live save/session UI and final localized
 HUD remain gates. This is not performance or complete progression acceptance.
+
+### Native source-format save writes
+
+An explicit native `--save-dir` enables F5 manual slots, strict five-second
+autosave and a final write before Escape/window close. Small live snapshots are
+captured on the event thread; one worker owns composition/encoding/atomic writes.
+Native failures retain prior slots and show a retry state. Actual asset material
+factors qualify the fallback hatch paint rather than guessing vehicle identity.
+The live save scene passes source save.ts validation, actual Proj4js coordinates,
+ordinary timed boarding/exit, paused manual writes, autosave and shutdown flush.
+All 24 app tests, native strict Clippy and shared Wasm checks pass. See
+[native saves](rust-native-saves.md). Native loading/imported-state application,
+full save menus, platform profiles and the remaining Stage 9 UI/services remain
+open; saves are disabled without an explicit profile during this checkpoint.
