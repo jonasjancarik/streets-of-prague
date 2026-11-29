@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use sop_core::Camera;
 use sop_world::{AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata, unpack};
 pub mod mvp;
+pub mod persistence;
 
 /// Prove text/layout/tessellation without choosing final native UI styling.
 #[cfg(feature = "ui-probe")]
