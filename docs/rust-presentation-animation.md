@@ -138,3 +138,31 @@ resources and full 4,192-byte car pose upload are reused without additions.
 This is the existing hatch door slice. Full source close-car geometry/material
 parity, other car types, source eye-view body visibility and final live boarding
 captures remain integrated work. No GPU run or performance measurement is claimed.
+
+### Authored fallback hardware gap
+
+The integration owner's 161-step boarding smoke captured an open door/mirror,
+seating and rising in nine views. Inspection of `sit-third.png` identified a
+floating exterior handle and a dark strip passing the avatar's legs. CPU projection
+of the actual `cars.glb` through that capture's recorded camera/actor transform
+identifies the handle at pixel (1172,900) as `DoorSeam` triangle 5 and `DoorTrim`
+under `hatch_door2`; pixel (1184,905) also intersects `DoorPaint`. The strip at
+(916,918) and (942,900) is static hatch-body `Trim` triangle 70.
+
+These are not duplicate-mirror omission cases. Source `bodyGeometry(closeCar)`
+retains all four material names; `assets/cars/build.py` explicitly leaves the black
+lower sill on the body. The existing door fixture matches those source-deformed
+vertices too. Deleting their materials or attaching the entire sill to a door
+would change source semantics and remove legitimate hardware.
+
+The closed fallback handle triangle's center is approximately
+(-0.5387800,0.7984600,0.8811195), 0.109245 m beyond its nearest painted door face,
+whose rear edge is x=-0.4300000. `door_fittings.py` places the pull relative to the
+minimum X of all original door faces, including the slanted upper frame, rather
+than the lower painted panel alone. The native palette does not introduce that
+separation. The source's compressed `hatch-street.glb` has a different sculpted
+door and hardware layout; source loading also supplies canonical base-car pivots,
+street wheels and cabin/glazing preparation. That full replacement path remains
+unported. This diagnosis leaves assets/hardware intact and does not claim full
+car or boarding visual parity. Evidence remains in the integration owner's local
+`docs/evidence/rust-stage5/boarding-smoke/` records.
