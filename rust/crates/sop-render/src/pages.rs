@@ -12,6 +12,7 @@ pub(super) struct GpuChunk {
     pub count: u32,
     pub double_sided: bool,
     pub visibility: sop_world::Visibility,
+    pub material: sop_world::MaterialFamily,
     bounds: [[f32; 3]; 2],
 }
 impl GpuChunk {
@@ -22,6 +23,7 @@ impl GpuChunk {
             bounds: self.bounds,
             double_sided: self.double_sided,
             visibility: self.visibility,
+            material: self.material,
         }
         .visible(matrix)
     }
@@ -35,6 +37,18 @@ impl Page {
     }
 }
 impl Renderer {
+    pub fn world_material_chunks(&self) -> [usize; 3] {
+        let mut counts = [0; 3];
+        for c in self
+            .pages
+            .values()
+            .filter(|p| p.ready)
+            .flat_map(|p| &p.chunks)
+        {
+            counts[c.material as usize] += 1;
+        }
+        counts
+    }
     pub fn world_view(&mut self, street: bool, underground: bool) {
         self.world_view = (street, underground);
     }
@@ -88,6 +102,7 @@ impl Renderer {
             bounds: chunk.bounds,
             double_sided: chunk.double_sided,
             visibility: chunk.visibility,
+            material: chunk.material,
         });
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();

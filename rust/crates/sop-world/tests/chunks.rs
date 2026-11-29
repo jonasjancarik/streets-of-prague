@@ -72,6 +72,29 @@ fn indexing_preserves_uv_seams_and_rejects_nonfinite_coordinates() {
     assert!(partition(&mesh, 64.).is_err());
 }
 #[test]
+fn material_families_append_and_partition_independently_of_other_draw_state() {
+    use sop_world::{MaterialFamily as F, MaterialRange};
+    let mut m = triangle(0.);
+    for family in [F::TunnelWall, F::TunnelSoffit] {
+        let mut t = triangle(0.);
+        t.materials.push(MaterialRange {
+            vertices: 0..3,
+            family,
+        });
+        m.append(t);
+    }
+    assert_eq!(m.materials[0].vertices, 3..6);
+    assert_eq!(m.materials[1].vertices, 6..9);
+    let chunks = partition(&m, 64.).unwrap();
+    assert_eq!(chunks.len(), 3);
+    assert_eq!(chunks.iter().map(|c| c.indices.len()).sum::<usize>(), 9);
+    for f in [F::FlatLit, F::TunnelWall, F::TunnelSoffit] {
+        assert_eq!(chunks.iter().filter(|c| c.material == f).count(), 1);
+    }
+    m.materials[1].vertices = 3..9;
+    assert!(partition(&m, 64.).is_err());
+}
+#[test]
 fn spatial_indexing_preserves_material_sidedness_without_duplicating_triangles() {
     let mut mesh = triangle(0.);
     let mut parapet = triangle(0.);
@@ -108,6 +131,7 @@ fn frustum_is_conservative_for_near_crossings_and_camera_inside_bounds() {
         bounds,
         double_sided: false,
         visibility: Default::default(),
+        material: Default::default(),
     };
     assert!(c([[-1., 1., -20.], [1., 3., -10.]]).visible(m));
     assert!(c([[-1., 1., -1.], [1., 3., 1.]]).visible(m));

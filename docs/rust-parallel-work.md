@@ -39,6 +39,13 @@ car within one `Game` lifetime; **dynamic actor allocation, lifetime generations
 traffic ownership and save actor references are not yet implemented contracts**.
 Extend those before admitting dependent city agents.
 
+World meshes now retain independent `MaterialRange` entries (`FlatLit`,
+`TunnelWall`, `TunnelSoffit`). Spatial chunks and GPU pages retain the family;
+append and tunnel clipping preserve it independently of visibility/sidedness.
+The vertex stride stays 44 bytes. This is a preparation contract for the tunnel
+texture lane: existing builders still produce `FlatLit` until the retained
+texture/pipeline readiness and source finish tagging are integrated together.
+
 `Ground` exposes collision/support, point readiness and revision without references
 into retired tiles. `Support` preserves actor-local level selection. Native holds
 movement where required ground is not playable. Player work must preserve the

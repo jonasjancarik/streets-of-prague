@@ -100,6 +100,10 @@ fn cut_visibility_combines_with_sidedness_and_survives_partition() {
     let mut mesh = Mesh::default();
     mesh.triangle([[-8., 1., 8.], [8., 1., 8.], [0., 1., -8.]], [0.5; 3]);
     mesh.double_sided.push(0..3);
+    mesh.materials.push(sop_world::MaterialRange {
+        vertices: 0..3,
+        family: sop_world::MaterialFamily::TunnelWall,
+    });
     mesh.visibility.push(VisibilityRange {
         vertices: 0..3,
         policy: Visibility {
@@ -111,6 +115,11 @@ fn cut_visibility_combines_with_sidedness_and_survives_partition() {
     let index = Index::new(tunnel_earth::prisms(&polys, |_, _| 0.).unwrap()).unwrap();
     let mesh = tunnel_earth::split(mesh, &index).unwrap();
     let chunks = sop_world::chunks::partition(&mesh, 64.).unwrap();
+    assert!(
+        chunks
+            .iter()
+            .all(|c| c.material == sop_world::MaterialFamily::TunnelWall)
+    );
     assert!(chunks.iter().any(|c| c.visibility.earth_bore));
     assert!(chunks.iter().all(|c| c.double_sided
         && c.visibility.above_only

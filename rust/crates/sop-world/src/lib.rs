@@ -311,6 +311,19 @@ pub struct Mesh {
     pub double_sided: Vec<std::ops::Range<usize>>,
     /// Source aboveOnly/outsideTunnel policy, retained independently of material.
     pub visibility: Vec<VisibilityRange>,
+    pub materials: Vec<MaterialRange>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MaterialFamily {
+    #[default]
+    FlatLit,
+    TunnelWall,
+    TunnelSoffit,
+}
+#[derive(Debug)]
+pub struct MaterialRange {
+    pub vertices: std::ops::Range<usize>,
+    pub family: MaterialFamily,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Visibility {
@@ -338,6 +351,21 @@ fn linear(c: u8) -> f32 {
     }
 }
 impl Mesh {
+    pub fn validate_materials(&self) -> Result<()> {
+        let mut end = 0;
+        for r in &self.materials {
+            ensure!(
+                r.vertices.start >= end
+                    && r.vertices.start < r.vertices.end
+                    && r.vertices.end <= self.vertices.len()
+                    && r.vertices.start.is_multiple_of(3)
+                    && r.vertices.end.is_multiple_of(3),
+                "invalid mesh material ranges"
+            );
+            end = r.vertices.end;
+        }
+        Ok(())
+    }
     pub fn append(&mut self, other: Self) {
         let offset = self.vertices.len();
         self.double_sided.extend(
@@ -350,6 +378,11 @@ impl Mesh {
             .extend(other.visibility.into_iter().map(|r| VisibilityRange {
                 vertices: r.vertices.start + offset..r.vertices.end + offset,
                 policy: r.policy,
+            }));
+        self.materials
+            .extend(other.materials.into_iter().map(|r| MaterialRange {
+                vertices: r.vertices.start + offset..r.vertices.end + offset,
+                family: r.family,
             }));
         self.vertices.extend(other.vertices);
     }

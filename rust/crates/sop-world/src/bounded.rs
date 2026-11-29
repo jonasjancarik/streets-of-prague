@@ -1046,6 +1046,7 @@ impl World {
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
+            self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.cells.capacity(),
             self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),
             self.levels

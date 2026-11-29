@@ -12,3 +12,6 @@ wgpu.workspace = true
 tracing.workspace = true
 serde.workspace = true
 web-time = "=1.1.0"
+image = { version = "=0.25.8", default-features = false, features = ["webp"] }
+[dev-dependencies]
+serde_json.workspace = true

@@ -2878,7 +2878,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "image",
  "serde",
+ "serde_json",
  "sop-core",
  "sop-world",
  "tracing",

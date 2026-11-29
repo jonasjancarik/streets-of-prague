@@ -198,8 +198,15 @@ struct Face {
     ids: [usize; 3],
     sided: bool,
     policy: Visibility,
+    material: crate::MaterialFamily,
 }
-fn fan(r: &[usize], to: &mut Vec<Face>, sided: bool, policy: Visibility) -> Result<()> {
+fn fan(
+    r: &[usize],
+    to: &mut Vec<Face>,
+    sided: bool,
+    policy: Visibility,
+    material: crate::MaterialFamily,
+) -> Result<()> {
     ensure!(
         to.len().saturating_add(r.len().saturating_sub(2)) <= MAX_FACES,
         "tunnel cuts exceed face budget"
@@ -209,11 +216,13 @@ fn fan(r: &[usize], to: &mut Vec<Face>, sided: bool, policy: Visibility) -> Resu
             ids: [r[0], r[i], r[i + 1]],
             sided,
             policy,
+            material,
         });
     }
     Ok(())
 }
 pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
+    mesh.validate_materials()?;
     if index.prisms.is_empty() {
         return Ok(mesh);
     }
@@ -249,6 +258,7 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
     let mut work = 0_usize;
     let mut sided = mesh.double_sided.iter().peekable();
     let mut policies = mesh.visibility.iter().peekable();
+    let mut materials = mesh.materials.iter().peekable();
     for start in (0..mesh.vertices.len()).step_by(3) {
         while sided.peek().is_some_and(|r| r.end <= start) {
             sided.next();
@@ -261,6 +271,13 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
             .peek()
             .filter(|r| r.vertices.start <= start)
             .map_or(Visibility::default(), |r| r.policy);
+        while materials.peek().is_some_and(|r| r.vertices.end <= start) {
+            materials.next();
+        }
+        let material = materials
+            .peek()
+            .filter(|r| r.vertices.start <= start)
+            .map_or(crate::MaterialFamily::default(), |r| r.family);
         let ids = [start, start + 1, start + 2];
         let [a, b, c] = ids.map(|i| points[i]);
         let bounds = [
@@ -346,6 +363,7 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
                             earth_bore: true,
                             ..policy
                         },
+                        material,
                     )?;
                     rest.extend(saved);
                 }
@@ -357,7 +375,7 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
             }
         }
         for part in parts.unwrap_or_else(|| vec![ids.to_vec()]) {
-            fan(&part, &mut outside, sided, policy)?;
+            fan(&part, &mut outside, sided, policy, material)?;
         }
     }
     if inside.is_empty() {
@@ -393,6 +411,20 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
                 out.visibility.push(VisibilityRange {
                     vertices: start..start + 3,
                     policy: face.policy,
+                });
+            }
+        }
+        if face.material != crate::MaterialFamily::default() {
+            if let Some(last) = out
+                .materials
+                .last_mut()
+                .filter(|r| r.vertices.end == start && r.family == face.material)
+            {
+                last.vertices.end = start + 3;
+            } else {
+                out.materials.push(crate::MaterialRange {
+                    vertices: start..start + 3,
+                    family: face.material,
                 });
             }
         }
