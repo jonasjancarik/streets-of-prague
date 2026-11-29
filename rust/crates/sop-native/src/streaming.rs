@@ -82,10 +82,7 @@ impl Streaming {
             } else {
                 (
                     [game.walker.x, game.walker.y],
-                    [
-                        game.walker.h.cos() * game.walker.speed,
-                        game.walker.h.sin() * game.walker.speed,
-                    ],
+                    [game.walker.vx, game.walker.vy],
                 )
             };
             let mut demand =

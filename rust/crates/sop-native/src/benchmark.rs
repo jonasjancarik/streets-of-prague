@@ -4,6 +4,7 @@ use sop_core::{
     play::{Game, View},
 };
 const ROUTE: [[f64; 2]; 4] = [[-1., 47.], [-62., 40.], [-62., -96.], [-1., -96.]];
+pub const DRIVER_VERSION: u32 = 2;
 pub struct Benchmark {
     pub name: String,
     pub phase: &'static str,
@@ -82,8 +83,11 @@ impl Benchmark {
                     ..Default::default()
                 },
                 1 | 2 => {
+                    let heading = std::f64::consts::PI + (t * 3.).sin() * 1.4;
                     g.orbit(
-                        std::f64::consts::FRAC_PI_2 + (t * 3.).sin() * 1.4,
+                        (heading - g.walker.h)
+                            .sin()
+                            .atan2((heading - g.walker.h).cos()),
                         0.15 * (t * 2.).sin(),
                     );
                     Controls::default()
@@ -128,9 +132,11 @@ impl Benchmark {
                     ..Default::default()
                 }
             } else {
+                // Street-view walking steers sideways. Turn the look heading via
+                // the same orbit input that the ordinary source controller uses.
+                g.orbit(err * 2. * dt.min(0.05), g.orbit_pitch);
                 Controls {
                     throttle: if err.abs() < 0.9 { 1. } else { 0. },
-                    steer: (err * 2. / 4.2).clamp(-1., 1.),
                     ..Default::default()
                 }
             }
@@ -187,5 +193,34 @@ impl Benchmark {
             i = (i + 1) % 4;
         }
         at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Flat;
+    impl sop_core::play::Ground for Flat {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    #[test]
+    fn tpv_walk_driver_completes_a_route_using_source_look_controls() {
+        let mut game = Game::default();
+        let mut driver = Benchmark::new("walk".into());
+        for step in 0..36_000 {
+            let (input, _, _) = driver.update(&mut game, step as f64 / 60., 1. / 60.);
+            game.tick(&Flat, input, 1. / 60.);
+        }
+        assert!(
+            driver.laps >= 1,
+            "street walk driver did not finish a circuit"
+        );
+        assert!(driver.distance > 800.);
+        assert_eq!(game.collisions, 0);
     }
 }

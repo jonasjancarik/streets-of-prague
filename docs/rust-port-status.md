@@ -360,3 +360,60 @@ and near-dateline frames, plus 15 source compass conversions. Rust matches withi
 behavior pass. World tests and Clippy pass with the pre-existing exact-mask gate
 still ignored. This is the coordinate boundary for native save integration, not
 proof of a working save UI, country loading or arbitrary-location runtime.
+
+## Parallel player, pose and save integration
+
+The three authorized feature worktrees are active; their ownership and shared
+contracts are in [rust-parallel-work.md](rust-parallel-work.md). Stage 4 remains
+in progress. Starting player, presentation and persistence slices does not mark
+Stages 5, 8 or 9 accepted.
+
+Native now consumes the source Walker grounded motion, gait blending, captured
+jump and knock/get-up state through owned foreground extraction. Street views
+compose deferred look, strafe and aim using the source controller; overhead keeps
+its tank controls. Space is an edge-triggered jump on foot and a handbrake while
+driving. Streaming prediction uses actual walker velocity, including strafe.
+The benchmark route controller follows the new look contract (driver version 2);
+its CPU regression completes a lap rather than walking into a wall. This changes
+the driver and is not comparable timing evidence for the earlier driver version.
+
+Model-bound evaluators are prepared before readiness. The avatar uses the source
+24 fps deformed action bank, including named actions and outgoing-row crossfades;
+all 30 shipped clips occupy 753 rows for 506 vertices. The two RGBA32Float textures
+use 12,192,576 bytes; the legacy car fallback adds 32 texture bytes. Atlas poses
+write their 96-byte transform/sample prefix into a retained 4,192-byte binding;
+legacy poses write the full binding. Both retain one queue write per actor. This
+qualifies upload accounting and correctness, not a measured FPS improvement.
+Actual source deformation fixtures, shader layout validation and first/reordered
+sampling allocation checks pass. See [animation evidence](rust-presentation-animation.md).
+
+The integrated release passes the bridge seam/underside route (28 source-height
+checks, nine views) and tunnel route (51 source-height checks, six views), with
+source walking controls and Physical driving. `rust-player-smoke.mjs` passes 213
+control/jump steps, checking sideways movement without heading changes, pending
+look, the actual TypeScript jump-height curve, one-step jump completion and pause
+preservation. Six captures retain action state and resource accounting. Inspected
+TPV run/jump poses are readable, overhead preserves the scene and eye-height views
+retain the bridge. First-person body/head handling, model materials/detail and
+normal overhead avatar readability still require source parity work. Evidence is
+under ignored `docs/evidence/rust-stage5/player-smoke/`; captures are correctness
+records, not performance captures.
+
+Shared interaction geometry now uses the actual hatch doors, source body reach,
+stable approach ordering and height separation. The live transition is still
+instant at this checkpoint; timed entry/exit is the next player slice. Burnt and
+overturned vehicle admission, occupants and moving bail-out remain explicit gaps.
+
+The save reader preserves opaque JSON subtrees, including unpaired UTF-16 strings
+and keys, while typed access and transactional patches touch only named fields.
+The former surrogate gate now passes. All 171 source validation cases, 24 slot
+operations and four real Windows file checks pass, including failed replacement
+and opaque load/edit/export. Iterative scanning/storage enforce byte, depth and
+member limits and avoid recursive drop on hostile deep inputs. The app suite has
+no ignored save gate. [Save compatibility](rust-save-compatibility.md) records
+the source depth audit and limits. Live restore, save menus/autosave and runtime
+progression state are not yet wired; lossless storage alone is not save parity.
+
+Affected core/world/render tests, app tests, Clippy and the native release build
+pass. The existing exact Canvas level-mask gate remains open. No combined native
+performance qualification or browser/device/release gate is claimed by this slice.

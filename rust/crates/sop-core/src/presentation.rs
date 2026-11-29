@@ -38,6 +38,7 @@ impl Transform {
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct AnimationInput {
+    pub action: Option<crate::player::AnimationState>,
     pub elapsed: f64,
     pub gait_phase: f64,
     pub walk_blend: f32,
@@ -70,13 +71,18 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
                 id: PLAYER,
                 model: ModelId::Avatar,
                 transform: Transform {
-                    origin: [w.x, w.y, game.walker_support.view(world).height(w.x, w.y)],
+                    origin: [
+                        w.x,
+                        w.y,
+                        game.walker_support.view(world).height(w.x, w.y) + w.visual_offset(),
+                    ],
                     axes: [[cos, sin, 0.], [-sin, cos, 0.], [0., 0., 1.]],
                 },
-                horizontal_velocity: [w.speed * cos, w.speed * sin],
+                horizontal_velocity: [w.vx, w.vy],
                 support_level: game.walker_support.level,
                 visible: !game.driving,
                 animation: AnimationInput {
+                    action: Some(w.animation),
                     elapsed: game.elapsed,
                     gait_phase: w.phase,
                     walk_blend: w.speed.abs().min(1.) as f32,
@@ -95,6 +101,7 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
                 support_level: game.car_support.level,
                 visible: true,
                 animation: AnimationInput {
+                    action: None,
                     elapsed: game.elapsed,
                     gait_phase: 0.,
                     walk_blend: 0.,

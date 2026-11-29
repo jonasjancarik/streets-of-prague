@@ -57,6 +57,7 @@ try{
        const target=Math.min(length,along+4),desired=Math.atan2(p[1]+dy*target/length-actor.y,p[0]+dx*target/length-actor.x),error=Math.atan2(Math.sin(desired-actor.h),Math.cos(desired-actor.h));
        steer=Math.max(-1,Math.min(1,error*2));
      }
+     if(!driving && steer!==0){await command({op:'orbit',yaw:steer/2,pitch:0});steer=0;}
      s=await command({op:'step',dt:1/60,input:{throttle:driving?0.4:1,steer,run:!driving}});
      if(i%15===0)verify(s,driving);
      if(s.game.collisions&&!states.some(p=>p.collisions)){writeFileSync(join(out,'collision.json'),JSON.stringify({driving,step:i,state:s,states},null,2));}

@@ -1,6 +1,7 @@
 mod assets;
 mod audio;
 mod benchmark;
+mod presentation;
 mod profiling;
 mod streaming;
 mod test_server;
@@ -15,7 +16,6 @@ use sop_core::{
     play::{Game, Ground, View},
 };
 use sop_render::Renderer;
-use sop_render::actors::Pose;
 use sop_render::capabilities::Profile;
 use std::{
     path::{Path, PathBuf},
@@ -146,6 +146,7 @@ struct App {
     streaming: Option<Streaming>,
     game: Game,
     input: Controls,
+    poses: Option<presentation::ForegroundPoses>,
     keys: std::collections::HashSet<KeyCode>,
     last_frame: Instant,
     sound: Option<audio::Sound>,
@@ -171,6 +172,15 @@ struct App {
     benchmark: Option<benchmark::Benchmark>,
     last_redraw: Option<Instant>,
     injected_stall: bool,
+}
+fn valid_controls(input: &Controls) -> bool {
+    input.throttle.is_finite()
+        && input.throttle.abs() <= 1.
+        && input.steer.is_finite()
+        && input.steer.abs() <= 1.
+        && input
+            .aim
+            .is_none_or(|a| a.h.is_finite() && a.mag.is_finite() && (0. ..=1.).contains(&a.mag))
 }
 impl App {
     fn initialize(&mut self) {
@@ -410,6 +420,19 @@ impl App {
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
         record["profile"] = format!("{:?}", r.capabilities.profile).into();
         record["lifecycle_step"] = self.smoke_step.into();
+        if let Some(poses) = &self.poses {
+            record["pose_cpu_bytes"] = poses.retained_bytes().into();
+        }
+        record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
+        if let Some(mvp) = &self.mvp {
+            record["actor_atlas_cpu_bytes"] =
+                (mvp.avatar.retained_atlas_bytes() + mvp.car.retained_atlas_bytes()).into();
+        }
+        if let Some(mvp) = &self.mvp {
+            let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+            record["foreground"] =
+                serde_json::to_value(sop_core::presentation::extract(&self.game, &world))?;
+        }
         if let Some(stream) = &self.streaming {
             record["streaming"] = serde_json::to_value(stream.cache.counts())?;
             record["tiles"] = stream.cache.counts().coarse_ready.into();
@@ -458,24 +481,12 @@ impl App {
             level.is_some_and(|l| l < 0),
         );
         let extracted = sop_core::presentation::extract(g, &world);
-        for actor in &extracted.actors {
-            let a = actor.animation;
-            let (slot, bones) = match actor.model {
-                sop_core::presentation::ModelId::Avatar => {
-                    (0, mvp.avatar.bones(a.elapsed, a.gait_phase, a.walk_blend))
-                }
-                sop_core::presentation::ModelId::Hatchback => (1, mvp.car.bones(0., 0., 0.)),
-            };
-            gpu.renderer.pose(
-                slot,
-                &Pose {
-                    model: actor.transform.render_matrix(),
-                    bones,
-                },
-            );
+        if let Some(poses) = &mut self.poses {
+            poses
+                .update(&mut gpu.renderer, mvp, extracted)
+                .expect("foreground evaluator/input ownership checked at readiness");
         }
         let c = &g.car;
-        gpu.renderer.avatar_visible(extracted.actors[0].visible);
         gpu.renderer.hud(
             &[
                 format!(
@@ -496,7 +507,10 @@ impl App {
                         String::new()
                     }
                 ),
-                "WASD MOVE   SHIFT RUN   SPACE HANDBRAKE".into(),
+                format!(
+                    "WASD MOVE   SHIFT RUN   SPACE {}",
+                    if g.driving { "HANDBRAKE" } else { "JUMP" }
+                ),
                 format!(
                     "E {}   P PAUSE   R RESET",
                     if g.driving { "EXIT CAR" } else { "ENTER CAR" }
@@ -546,22 +560,17 @@ impl App {
                 return serde_json::json!({"ready":ready,"terrain":world.ground(x,y),"level":number,"height":h,"level_height":world.level_height(x,y,number),"cell":world.cell_at(x,y,number,h),"base_cell":world.base_cell(x,y),"layers":layers});
             }
             Command::Input { input } => {
-                if input.throttle.abs() <= 1. && input.steer.abs() <= 1. {
+                if valid_controls(&input) {
                     self.input = input;
                     self.profiler.input("api");
                 } else {
-                    error = Some("controls must be in -1..1".to_string());
+                    error = Some("controls/aim must be finite and within input ranges".to_string());
                 }
             }
             Command::Step { dt, input } => {
                 if !self.options.scripted {
                     error = Some("step requires --scripted".into());
-                } else if dt.is_finite()
-                    && dt > 0.
-                    && dt <= 0.05
-                    && input.throttle.abs() <= 1.
-                    && input.steer.abs() <= 1.
-                {
+                } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
                     self.input = input;
                     if self
                         .streaming
@@ -569,6 +578,7 @@ impl App {
                         .is_none_or(|s| s.can_tick(&self.game))
                     {
                         self.game.tick(&world, input, dt);
+                        self.input.jump = false;
                     } else {
                         error = Some("streamed ground is preparing".into());
                     }
@@ -710,6 +720,12 @@ impl ApplicationHandler<Event> for App {
                 let _ = reply.send(value);
             }
             Event::LoadedMvp(mvp, clips, seed) => {
+                let poses = presentation::ForegroundPoses::new(&mvp);
+                tracing::info!(
+                    pose_cpu_bytes = poses.retained_bytes(),
+                    "foreground evaluators ready"
+                );
+                self.poses = Some(poses);
                 if let Some(seed) = seed {
                     match Streaming::new(*seed, &self.options.data, self.profiler.trace.clone()) {
                         Ok(stream) => self.streaming = Some(stream),
@@ -852,11 +868,16 @@ impl ApplicationHandler<Event> for App {
                             - (self.keys.contains(&KeyCode::KeyD)
                                 || self.keys.contains(&KeyCode::ArrowRight))
                                 as u8 as f64,
-                        handbrake: self.keys.contains(&KeyCode::Space),
+                        handbrake: self.game.driving && self.keys.contains(&KeyCode::Space),
                         run: self.keys.contains(&KeyCode::ShiftLeft),
+                        jump: self.input.jump,
+                        ..Default::default()
                     };
                     if event.state == ElementState::Pressed && !event.repeat {
                         match key {
+                            KeyCode::Space if !self.game.driving && !self.game.paused => {
+                                self.input.jump = true
+                            }
                             KeyCode::Escape => event_loop.exit(),
                             KeyCode::KeyE => {
                                 if let Some(mvp) = &self.mvp {
@@ -1034,6 +1055,7 @@ impl ApplicationHandler<Event> for App {
                         self.input,
                         dt,
                     );
+                    self.input.jump = false;
                 }
                 sample.simulation_ms = elapsed(sim_clock);
                 let extract_clock = self.profiler.clock();
@@ -1378,6 +1400,7 @@ fn main() -> Result<()> {
         streaming: None,
         game: Game::default(),
         input: Controls::default(),
+        poses: None,
         keys: std::collections::HashSet::new(),
         last_frame: Instant::now(),
         sound: None,
@@ -1414,6 +1437,17 @@ fn main() -> Result<()> {
         let mut metadata = serde_json::json!({"handling":"physical","area":app.mvp.as_ref().map(|m|&m.world.index.area),"data_built":app.mvp.as_ref().map(|m|&m.world.index.built),"tiles":app.mvp.as_ref().map(|m|m.world.tiles.len()),"benchmark":app.options.benchmark,"seconds":app.options.seconds,"diagnostics":app.options.diagnostics,"present":app.options.present,"repeat":app.options.diagnostic_repeat,"ready_ms":app.ready_ms,"adapter":gpu.map(|g|format!("{:?}",g.renderer.adapter.get_info())),"profile":gpu.map(|g|format!("{:?}",g.renderer.capabilities.profile)),"enabled_features":gpu.map(|g|format!("{:?}",g.renderer.capabilities.enabled_features())),"gpu_timing":gpu.map(|g|g.renderer.gpu_status()),"preparation_ms":gpu.map(|g|&g.renderer.preparation_ms),"world_triangles":gpu.map(|g|g.renderer.world_triangles()),"distance":app.benchmark.as_ref().map(|b|b.distance),"game":app.game,"failure":app.failure});
         if let Some(stream) = &app.streaming {
             metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
+        }
+        metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
+        metadata["actor_texture_gpu_bytes"] = gpu
+            .map(|g| g.renderer.retained_actor_texture_bytes())
+            .into();
+        if let Some(mvp) = &app.mvp {
+            metadata["actor_atlas_cpu_bytes"] =
+                (mvp.avatar.retained_atlas_bytes() + mvp.car.retained_atlas_bytes()).into();
+        }
+        if let Some(poses) = &app.poses {
+            metadata["pose_cpu_bytes"] = poses.retained_bytes().into();
         }
         app.profiler.write(path, metadata)?;
     }

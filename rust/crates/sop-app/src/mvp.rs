@@ -50,8 +50,11 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
         tiles.push(Tile { metadata: m, grid });
     }
     let world = World::new(index, tiles, mesh, terrain_triangles, building_triangles)?;
-    let avatar = Model::decode(&assets.read("figures.glb").await?, true)
+    let mut avatar = Model::decode(&assets.read("figures.glb").await?, true)
         .context("existing walking avatar")?;
+    avatar
+        .prepare_actions()
+        .context("source foreground action bank")?;
     let car =
         Model::decode(&assets.read("cars.glb").await?, false).context("existing hatchback")?;
     tracing::info!(
@@ -83,7 +86,10 @@ pub async fn load_streamed(
     let tile = sop_world::tile_job::TileBytes::fetch(data, &index, id)
         .await?
         .build(index)?;
-    let avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
+    let mut avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
+    avatar
+        .prepare_actions()
+        .context("source foreground action bank")?;
     let car = Model::decode(&assets.read("cars.glb").await?, false)?;
     let mvp = Mvp {
         world: tile.world.clone(),

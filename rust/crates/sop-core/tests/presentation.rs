@@ -23,6 +23,10 @@ fn owned_extraction_keeps_actor_support_suspension_and_identity_separate() {
     game.walker.y = -8.;
     game.walker.h = 1.37;
     game.walker.speed = 3.;
+    game.walker.vx = 1.2;
+    game.walker.vy = -0.4;
+    game.walker.z = 0.5;
+    game.walker.perch = 0.2;
     game.walker.phase = 0.42;
     game.elapsed = 17.;
     game.car.origin = [10., -6., 3.2];
@@ -31,12 +35,14 @@ fn owned_extraction_keeps_actor_support_suspension_and_identity_separate() {
     let [w, c] = frame.actors;
     assert_eq!((w.id, c.id), (PLAYER, PLAYER_CAR));
     assert_eq!((w.model, c.model), (ModelId::Avatar, ModelId::Hatchback));
-    assert_eq!(w.transform.origin, [12., -8., 9.]);
+    assert_eq!(w.transform.origin, [12., -8., 9.7]);
+    assert_eq!(w.horizontal_velocity, [1.2, -0.4]);
+    assert!(w.animation.action.is_some());
     assert_eq!(w.support_level, Some(1));
     assert_eq!(c.transform.origin, game.car.origin);
     assert_eq!(c.transform.axes, game.car.axes);
     let model = glam::Mat4::from_cols_array_2d(&w.transform.render_matrix());
-    let reference = glam::Mat4::from_translation(glam::Vec3::new(12., 9., 8.))
+    let reference = glam::Mat4::from_translation(glam::Vec3::new(12., 9.7, 8.))
         * glam::Mat4::from_rotation_y(1.37);
     assert!(model.abs_diff_eq(reference, 1e-6));
     game.driving = true;
