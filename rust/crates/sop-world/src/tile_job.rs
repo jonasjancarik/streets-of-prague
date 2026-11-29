@@ -128,10 +128,10 @@ impl TileBytes {
             })
             .transpose()?
             .unwrap_or_default();
-        let mut mesh = tin
-            .as_ref()
-            .map_or_else(Mesh::default, |tin| tin.mesh(index.reference()));
-        let terrain_triangles = mesh.vertices.len() / 3;
+        // The world builder keeps survey buildings separate from earth cuts.
+        // Terrain is built there from the retained TIN/lattice, before any bore.
+        let mut mesh = Mesh::default();
+        let terrain_triangles = 0;
         let mut building_triangles = 0;
         if let Some(counts) = &tile.ipr {
             let ipr = Mesh::ipr(

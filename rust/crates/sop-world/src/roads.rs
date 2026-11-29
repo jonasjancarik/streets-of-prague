@@ -31,6 +31,77 @@ pub struct Crosser {
     pub half: Option<f64>,
     pub hw: String,
 }
+pub struct LevelLine {
+    pub source: usize,
+    pub level: usize,
+    pub pts: Vec<[f64; 2]>,
+}
+/// ground.ts paintOn: named levels first, then most 3 m samples, preserving
+/// candidate insertion order when counts tie. Split multi-level roads first.
+pub fn level_lines(
+    tile: &crate::TileMetadata,
+    levels: &[crate::levels::Level],
+) -> anyhow::Result<Vec<LevelLine>> {
+    let mut out = Vec::new();
+    let mut work = 0_usize;
+    for (source, e) in tile.drive.iter().enumerate() {
+        for span in by_level(e) {
+            if !e.tunnel && !span.level.map_or(e.bridge, |l| l > 0) {
+                continue;
+            }
+            for pts in clip_line(&span.pts, tile.r#box) {
+                let selected = span
+                    .level
+                    .and_then(|number| tile.structures.iter().position(|s| s.level == number));
+                let selected = if selected.is_some() {
+                    selected
+                } else {
+                    let mut counts = Vec::<(usize, usize)>::new();
+                    for pair in pts.windows(2) {
+                        let a = pair[0];
+                        let b = pair[1];
+                        let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / 3.).ceil().max(1.) as usize;
+                        work = work.saturating_add(n.saturating_mul(levels.len().max(1)));
+                        anyhow::ensure!(
+                            work <= 16_777_216,
+                            "level road selection exceeds preparation budget"
+                        );
+                        for k in 0..n {
+                            let x = a[0] + (b[0] - a[0]) * k as f64 / n as f64;
+                            let y = a[1] + (b[1] - a[1]) * k as f64 / n as f64;
+                            for (i, (s, l)) in tile.structures.iter().zip(levels).enumerate() {
+                                if (s.kind == crate::levels::Kind::Tunnel) == e.tunnel
+                                    && l.mask.at(x, y)
+                                {
+                                    if let Some((_, count)) =
+                                        counts.iter_mut().find(|(at, _)| *at == i)
+                                    {
+                                        *count += 1;
+                                    } else {
+                                        counts.push((i, 1));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let mut best = None;
+                    let mut most = 0;
+                    for (i, n) in counts {
+                        if n > most {
+                            most = n;
+                            best = Some(i);
+                        }
+                    }
+                    best
+                };
+                if let Some(level) = selected {
+                    out.push(LevelLine { source, level, pts });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
 pub fn by_level(edge: &Street) -> Vec<Span> {
     let Some(levels) = edge.levels.as_ref().filter(|l| l.len() >= 2) else {
         return vec![Span {

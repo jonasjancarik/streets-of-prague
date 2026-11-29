@@ -119,6 +119,7 @@ impl Geometry {
                     position: positions[i],
                     normal: [0., 1., 0.],
                     color,
+                    uv: [0.; 2],
                 })
                 .collect(),
             ..Default::default()

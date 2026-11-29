@@ -11,6 +11,7 @@ pub struct Chunk {
     pub indices: Vec<u32>,
     pub bounds: [[f32; 3]; 2],
     pub double_sided: bool,
+    pub visibility: crate::Visibility,
 }
 impl Chunk {
     pub fn bytes(&self) -> usize {
@@ -65,19 +66,41 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
         end = range.end;
     }
     let mut sided = mesh.double_sided.iter().peekable();
-    let mut groups = BTreeMap::<(bool, i32, i32), Vec<&[Vertex; 3]>>::new();
+    let mut end = 0;
+    for range in &mesh.visibility {
+        let r = &range.vertices;
+        ensure!(
+            r.start >= end
+                && r.start < r.end
+                && r.end <= mesh.vertices.len()
+                && r.start.is_multiple_of(3)
+                && r.end.is_multiple_of(3),
+            "invalid mesh visibility ranges"
+        );
+        end = r.end;
+    }
+    let mut policies = mesh.visibility.iter().peekable();
+    let mut groups = BTreeMap::<(crate::Visibility, bool, i32, i32), Vec<&[Vertex; 3]>>::new();
     for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
         let first = i * 3;
         while sided.peek().is_some_and(|r| r.end <= first) {
             sided.next();
         }
         let double_sided = sided.peek().is_some_and(|r| r.start <= first);
+        while policies.peek().is_some_and(|r| r.vertices.end <= first) {
+            policies.next();
+        }
+        let visibility = policies
+            .peek()
+            .filter(|r| r.vertices.start <= first)
+            .map_or(crate::Visibility::default(), |r| r.policy);
         ensure!(
             tri.iter().all(|v| v
                 .position
                 .iter()
                 .chain(&v.normal)
                 .chain(&v.color)
+                .chain(&v.uv)
                 .all(|x| x.is_finite())),
             "nonfinite render vertex"
         );
@@ -87,6 +110,7 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
             / 3.;
         groups
             .entry((
+                visibility,
                 double_sided,
                 (c.x / cell).floor() as i32,
                 (c.z / cell).floor() as i32,
@@ -95,23 +119,25 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
             .push(tri);
     }
     let mut chunks = Vec::new();
-    for ((double_sided, _, _), group) in groups {
+    for ((visibility, double_sided, _, _), group) in groups {
         for batch in group.chunks(MAX_CHUNK_TRIANGLES) {
             let mut chunk = Chunk {
                 vertices: Vec::new(),
                 indices: Vec::with_capacity(batch.len() * 3),
                 bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
                 double_sided,
+                visibility,
             };
-            let mut lookup = HashMap::<[u32; 9], u32>::new();
+            let mut lookup = HashMap::<[u32; 11], u32>::new();
             for tri in batch {
                 for v in *tri {
-                    let mut key = [0; 9];
+                    let mut key = [0; 11];
                     for (i, x) in v
                         .position
                         .iter()
                         .chain(&v.normal)
                         .chain(&v.color)
+                        .chain(&v.uv)
                         .enumerate()
                     {
                         key[i] = if *x == 0. { 0 } else { x.to_bits() };

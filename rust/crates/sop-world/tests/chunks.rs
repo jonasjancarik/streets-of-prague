@@ -57,6 +57,21 @@ fn dense_cells_split_with_bounded_upload_size() {
     assert!(partition(&mesh, f32::NAN).is_err());
 }
 #[test]
+fn indexing_preserves_uv_seams_and_rejects_nonfinite_coordinates() {
+    let mut mesh = triangle(0.);
+    let mut other = triangle(0.);
+    for v in &mut other.vertices {
+        v.uv = [1., 0.5];
+    }
+    mesh.append(other);
+    let chunks = partition(&mesh, 64.).unwrap();
+    assert_eq!(chunks.len(), 1);
+    assert_eq!(chunks[0].vertices.len(), 6);
+    assert!(chunks[0].vertices.iter().any(|v| v.uv == [1., 0.5]));
+    mesh.vertices[0].uv[0] = f32::NAN;
+    assert!(partition(&mesh, 64.).is_err());
+}
+#[test]
 fn spatial_indexing_preserves_material_sidedness_without_duplicating_triangles() {
     let mut mesh = triangle(0.);
     let mut parapet = triangle(0.);
@@ -92,6 +107,7 @@ fn frustum_is_conservative_for_near_crossings_and_camera_inside_bounds() {
         indices: vec![],
         bounds,
         double_sided: false,
+        visibility: Default::default(),
     };
     assert!(c([[-1., 1., -20.], [1., 3., -10.]]).visible(m));
     assert!(c([[-1., 1., -1.], [1., 3., 1.]]).visible(m));

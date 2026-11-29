@@ -11,6 +11,7 @@ pub(super) struct GpuChunk {
     pub indices: wgpu::Buffer,
     pub count: u32,
     pub double_sided: bool,
+    pub visibility: sop_world::Visibility,
     bounds: [[f32; 3]; 2],
 }
 impl GpuChunk {
@@ -20,6 +21,7 @@ impl GpuChunk {
             indices: Vec::new(),
             bounds: self.bounds,
             double_sided: self.double_sided,
+            visibility: self.visibility,
         }
         .visible(matrix)
     }
@@ -33,6 +35,9 @@ impl Page {
     }
 }
 impl Renderer {
+    pub fn world_view(&mut self, street: bool, underground: bool) {
+        self.world_view = (street, underground);
+    }
     pub fn world_triangles(&self) -> u64 {
         self.vertex_count as u64 / 3
             + self
@@ -82,6 +87,7 @@ impl Renderer {
             count: chunk.indices.len() as u32,
             bounds: chunk.bounds,
             double_sided: chunk.double_sided,
+            visibility: chunk.visibility,
         });
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();

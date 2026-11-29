@@ -17,7 +17,7 @@ The final cutover must repeat that source-delta audit and reconcile every new ch
 | 1 | Complete for initial Windows target | [Foundation evidence](rust-stage1.md); other device evidence remains a later release gate |
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
-| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, required level grids, actor support and bridge slabs/parapets | Close exact mask boundary parity; finish deck surfacing, tunnels/underpasses, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
+| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Close exact mask boundary parity; finish deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | Pending beyond MVP | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
@@ -39,6 +39,7 @@ node scripts/rust-stream-smoke.mjs
 node scripts/rust-tin-smoke.mjs
 node scripts/rust-steps-smoke.mjs
 node scripts/rust-bridges-smoke.mjs
+node scripts/rust-tunnels-smoke.mjs
 ```
 
 `--stream` opts into the in-progress world path; ordinary launch preserves the
@@ -47,7 +48,7 @@ yet a correct whole-city world**: it currently builds step-cut lattice/TIN terra
 road/pavement polygons, IPR buildings, retaining faces, parapets, garden wall strips
 and simplified fence panels, plus draped bridge slabs/fascia/parapets. Actor support
 uses level-local heights and collision. It does not yet implement adaptive ground density,
-complete deck surfacing, tunnel/underpass geometry, all fallback buildings,
+complete deck/tunnel surfacing, all underpass fits, all fallback buildings,
 landmarks, vegetation/furniture, parked vehicles, signs or countryside. Avoid treating
 a successfully loaded district as proof of those missing semantics.
 
@@ -166,9 +167,9 @@ broad coplanar overlap found during inspection. Local records are under
 driving and the original foundation/lifecycle checks also passed. No performance
 gain or complete visual parity is claimed by these short screenshot checks.
 
-Tunnel opening/lintel generation is reference-tested as a geometry helper only;
-streamed walls cannot use it until layered tunnel floors and portal selection are
-ported. Layer-aware collision, ramps/grades/kerbs, complete ground materials and
+At the retaining-wall checkpoint, tunnel opening/lintel generation was a helper
+only. The tunnel checkpoint below now connects it to streamed floors and portal
+selection. Complete actor collision, all road wrappers/kerbs, ground materials and
 adaptive meshes remain required Stage 4 work. The current column collision raster
 also remains an MVP approximation outside the checked step stamping behavior.
 
@@ -194,8 +195,8 @@ named route hints, transitions at joins, missing-level behavior, teleport reset,
 grounded policy, overboard selection and rooftop callback. Its actor-local height/
 collision view and below/overhead-deck queries are shared across native and Wasm.
 The selector now drives playable walking, Physical suspension/collision, avatar
-height and camera support. The bridge checkpoint below qualifies a seam crossing;
-tunnel traversal and complete fall/edge/camera behavior remain unqualified.
+height and camera support. The bridge and tunnel checkpoints below qualify checked
+routes; complete fall/edge/camera behavior remains unqualified.
 
 `node scripts/rust-reference-levels.mjs` exports six cases: 16,400 source height
 samples and ten masks made by the actual `ground.ts levelMask` in Chrome. It records
@@ -276,4 +277,62 @@ three-payload recovery (20 tiles, two stale completions, 33 level probes) and th
 25-tile Praha TIN Physical check still pass. Complete deck carriageway/pavements,
 kerbs, tram rails/paint/shaders, water, tunnel bores/lining/portals, source actor
 edge/fall rules and height-aware sight collision remain required work. The gray
-deck and green riverbed in these captures are explicit presentation gaps.
+deck and green riverbed in these captures are explicit presentation gaps. The
+following tunnel checkpoint supersedes the tunnel geometry items in this paragraph.
+
+## Tunnel bores, portals and lining
+
+Workers build source tunnel floor prisms and a bounded 16 m lookup index. Earth
+faces are clipped through the union of bores with source plane tolerances/order,
+preserving normals, colors and UVs. Intersections retain double precision across
+successive prisms until Float32 upload. Ordinary overhead surfaces keep both halves;
+only an underground street view hides the inside portion. Source above-only portal
+fills and street-only lining are separate retained chunk policies. View changes do
+not rebuild geometry, pipelines or bindings; diagnostics count `world_hidden` apart
+from frustum culling. Source buildings, garden walls and fence props are kept outside
+earth clipping. A regression places a survey face inside a bore and proves it remains
+unchanged and visible.
+
+Tunnel floors use the same unmasked lattice/ramp/grade sampler and source 2 m
+refinement as bridge slabs. Portals select matching tunnel ways, distinguish mouths
+from side walls and cut retaining faces into lintels plus overhead-only dark fill.
+The shell ports source cross-section fitting, tile-edge continuation, nearest-guide
+selection, shallow-cover/approach clipping, downward soffits, inward lining and UVs.
+Inward ordinary walls stop 0.5 m below the terrain above. Lining wall faces remain
+double-sided; soffits stay one-sided and lining is hidden overhead.
+
+World vertices now retain two UV components (44 bytes, previously 36); index welding
+includes UVs. Existing non-textured builders set zero UVs. Residency/upload accounting
+uses the new actual stride. This prepares finish shaders without dropping source
+attributes, but **the current color shader does not sample tunnel finish textures**.
+Its flat colors and lighting are presentation gaps, not visual parity. Earlier
+Stage 3 timing/memory results do not qualify this expanded vertex/world path.
+
+Reference exports execute the actual source code and retain hashes:
+
+- `rust-reference-tunnel-earth.mjs`: seven cases, 2,734 oriented faces with outside/
+  bore classification and interpolated normals/colors/UVs, compared at 1e-5 upload
+  quantization; overlapping prisms, holes, thin/near-plane cases and real outlines.
+- `rust-reference-tunnel-interior.mjs`: nine cases, 10,306 lining faces with ordered
+  positions/normals/UVs at 1e-5; shallow ramps, offset guides, fallback, continued tile
+  edges, holes and the Divadelní outline.
+- `rust-reference-level-roads.mjs`: the actual `paintOn` source block and `mostlyOn`,
+  four cases/nine clipped spans, including named, absent and unknown levels plus a
+  multi-level road. Recorded Chrome masks isolate this test from the open mask gate.
+
+The real native Divadelní route enters from level 0, walks/drives through level -1,
+follows the mapped bend beyond the mouth and returns to ordinary ground. Both actor
+types complete without collisions; 51 layer/source-height checks pass, and retained
+view hiding is observed in frame diagnostics. The initial straight-axis continuation
+hit a roadside wall after the mouth; the runner now follows the actual street edge.
+Six TPV/overhead/eye captures were recorded; inspected views preserve the street above
+and show an open lane below. Evidence: `docs/evidence/rust-stage4/tunnels-smoke/`.
+This is one correctness route, not complete tunnel/camera/material acceptance.
+
+Workspace tests pass with the existing exact-mask gate still explicitly ignored.
+The new clipping/building-separation, UV seam and level-road tests pass; Clippy, shared
+Wasm and release build pass. HTTP fault/retry, the bridge seam/underside check and the
+25-tile Praha TIN route also pass. Finish textures/materials, road paint, all surveyed
+fits, full source height-aware sight collision, adaptive terrain and the remaining
+Stage 4 builders still gate acceptance. Stage 5–9 work can proceed in the user's
+authorized parallel worktrees once its small shared contracts are committed.

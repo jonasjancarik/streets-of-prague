@@ -278,6 +278,7 @@ fn quad(mesh: &mut Mesh, ps: [[f64; 3]; 4], normal: [f64; 3], color: [f32; 3]) -
             position: sop_core::render_position(p[0], p[1], p[2]),
             normal: [normal[0] as f32, normal[2] as f32, -normal[1] as f32],
             color,
+            uv: [0.; 2],
         });
     }
     Ok(())

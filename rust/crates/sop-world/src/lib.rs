@@ -17,6 +17,8 @@ pub mod terrain;
 pub mod terrain_cut;
 pub mod tile_job;
 pub mod tin;
+pub mod tunnel_earth;
+pub mod tunnel_interior;
 
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
@@ -286,6 +288,7 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
+    pub uv: [f32; 2],
 }
 #[derive(Default, Debug)]
 pub struct Mesh {
@@ -293,6 +296,25 @@ pub struct Mesh {
     /// Sorted, non-overlapping triangle-aligned vertex ranges. All other faces
     /// use ordinary back-face culling. Spatial partitioning retains this state.
     pub double_sided: Vec<std::ops::Range<usize>>,
+    /// Source aboveOnly/outsideTunnel policy, retained independently of material.
+    pub visibility: Vec<VisibilityRange>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Visibility {
+    pub earth_bore: bool,
+    pub above_only: bool,
+    pub street_only: bool,
+}
+impl Visibility {
+    pub fn visible(self, street: bool, underground: bool) -> bool {
+        !((self.street_only && !street)
+            || (street && (self.above_only || (underground && self.earth_bore))))
+    }
+}
+#[derive(Debug)]
+pub struct VisibilityRange {
+    pub vertices: std::ops::Range<usize>,
+    pub policy: Visibility,
 }
 fn linear(c: u8) -> f32 {
     let s = c as f32 / 255.0;
@@ -311,6 +333,11 @@ impl Mesh {
                 .into_iter()
                 .map(|r| r.start + offset..r.end + offset),
         );
+        self.visibility
+            .extend(other.visibility.into_iter().map(|r| VisibilityRange {
+                vertices: r.vertices.start + offset..r.vertices.end + offset,
+                policy: r.policy,
+            }));
         self.vertices.extend(other.vertices);
     }
     pub fn terrain_clipped(grid: &HeightGrid, b: [f64; 4]) -> Self {
@@ -340,6 +367,7 @@ impl Mesh {
             position,
             normal,
             color,
+            uv: [0.; 2],
         }));
     }
     pub fn terrain(grid: &HeightGrid, corner: [f64; 2]) -> Self {

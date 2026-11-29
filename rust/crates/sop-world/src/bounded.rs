@@ -108,6 +108,7 @@ impl World {
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
     /// have no artificial play-area panels or solid half-metre seams.
+    /// `mesh` contains buildings only; terrain is built from the supplied data.
     pub fn streamed_tile(
         index: Arc<MapIndex>,
         tile: Tile,
@@ -153,6 +154,10 @@ impl World {
         surfaces: TileSurfaces,
     ) -> Result<Self> {
         let bounds = tile.metadata.r#box;
+        ensure!(
+            terrain_triangles == 0,
+            "streamed terrain must be built separately from buildings"
+        );
         Self::build(
             index,
             vec![tile],
@@ -239,6 +244,11 @@ impl World {
             levels: surfaces.levels,
             grades,
         };
+        let mut buildings = if perimeter {
+            None
+        } else {
+            Some(std::mem::take(&mut world.mesh))
+        };
         let mut cut_index = if !perimeter && world.tin.is_none() {
             let t = &world.tiles[0].metadata;
             crate::steps::Sides::new(
@@ -250,8 +260,12 @@ impl World {
         } else {
             None
         };
-        if !perimeter && world.tin.is_none() {
-            let terrain = world.lattice_mesh(&mut cut_index)?;
+        if !perimeter {
+            let terrain = if let Some(tin) = &world.tin {
+                tin.mesh(world.index.reference())
+            } else {
+                world.lattice_mesh(&mut cut_index)?
+            };
             world.terrain_triangles = terrain.vertices.len() / 3;
             world.mesh.append(terrain);
         }
@@ -356,12 +370,16 @@ impl World {
                 }
             }
         }
-        world.mesh.vertices.extend(barriers.vertices);
+        if let Some(props) = &mut buildings {
+            props.append(barriers);
+        } else {
+            world.mesh.append(barriers);
+        }
         if !perimeter {
             for tile in &world.tiles {
                 let walls =
                     crate::steps::garden_walls(&tile.metadata.walls, |x, y| world.ground(x, y))?;
-                world.mesh.append(walls);
+                buildings.as_mut().unwrap().append(walls);
             }
         }
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
@@ -413,7 +431,11 @@ impl World {
         world.mesh.vertices.extend(mesh.vertices);
         if !perimeter {
             world.add_steps()?;
+            let bores = world.tunnel_index()?;
+            world.mesh = crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?;
             world.add_bridges()?;
+            world.add_tunnels()?;
+            world.mesh.append(buildings.unwrap());
         }
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
         for (a, b) in if perimeter {
@@ -657,6 +679,7 @@ impl World {
             .unwrap_or(0.)
     }
     fn add_steps(&mut self) -> Result<()> {
+        let doors = self.door_lines();
         for tile in &self.tiles {
             let metadata = &tile.metadata;
             let water = metadata.areas.get("water").map_or(&[][..], Vec::as_slice);
@@ -671,11 +694,11 @@ impl World {
                 bounds,
                 &crate::roads::crossers(tile),
             )?;
-            let walls = crate::steps::walls(
+            let mut walls = crate::steps::walls(
                 &sides,
                 |x, y, s| crate::steps::edge_height(raw, bounds, 2., x, y, Some(s)),
                 bounds,
-                |_, _, _, _| f64::NAN,
+                |x, y, ux, uy| self.door_height(&doors, x, y, ux, uy),
             )?;
             let parapets = crate::steps::parapets(&edges)?;
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
@@ -684,6 +707,16 @@ impl World {
             })?;
             self.mesh.append(walls.faces);
             self.mesh.append(parapets);
+            if !walls.door_fills.vertices.is_empty() {
+                walls.door_fills.visibility.push(crate::VisibilityRange {
+                    vertices: 0..walls.door_fills.vertices.len(),
+                    policy: crate::Visibility {
+                        above_only: true,
+                        ..Default::default()
+                    },
+                });
+                self.mesh.append(walls.door_fills);
+            }
         }
         Ok(())
     }
@@ -787,6 +820,146 @@ impl World {
         self.mesh.append(mesh);
         Ok(())
     }
+    fn level_floor(&self, l: &crate::levels::Level, s: &Structure, x: f64, y: f64) -> f64 {
+        let h = self.unmasked_level_height(l, s, x, y);
+        if h.is_nan() { self.ground(x, y) } else { h }
+    }
+    fn tunnel_index(&self) -> Result<crate::tunnel_earth::Index> {
+        let mut bores = Vec::new();
+        for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
+            if s.kind == crate::levels::Kind::Tunnel {
+                bores.extend(crate::tunnel_earth::prisms(&s.polys, |x, y| {
+                    self.level_floor(l, s, x, y)
+                })?);
+            }
+        }
+        crate::tunnel_earth::Index::new(bores)
+    }
+    fn door_lines(&self) -> Vec<Vec<Vec<[f64; 2]>>> {
+        let m = &self.tiles[0].metadata;
+        m.structures
+            .iter()
+            .map(|s| {
+                if s.kind != crate::levels::Kind::Tunnel {
+                    return Vec::new();
+                }
+                m.drive
+                    .iter()
+                    .filter(|e| e.tunnel)
+                    .flat_map(crate::roads::by_level)
+                    .filter(|span| span.level.is_none_or(|l| l == s.level))
+                    .flat_map(|span| crate::roads::clip_line(&span.pts, m.r#box))
+                    .collect()
+            })
+            .collect()
+    }
+    fn door_height(&self, ways: &[Vec<Vec<[f64; 2]>>], x: f64, y: f64, ux: f64, uy: f64) -> f64 {
+        for (k, (l, s)) in self
+            .levels
+            .iter()
+            .zip(&self.tiles[0].metadata.structures)
+            .enumerate()
+        {
+            if s.kind != crate::levels::Kind::Tunnel || !s.polys.iter().any(|p| in_polygon(p, x, y))
+            {
+                continue;
+            }
+            let floor = self.unmasked_level_height(l, s, x, y);
+            if floor.is_nan() {
+                continue;
+            }
+            let mut best = f64::INFINITY;
+            let mut direction = [0., 0.];
+            for pts in &ways[k] {
+                for pair in pts.windows(2) {
+                    let a = pair[0];
+                    let dx = pair[1][0] - a[0];
+                    let dy = pair[1][1] - a[1];
+                    let len2 = dx * dx + dy * dy;
+                    if len2 < 1e-9 {
+                        continue;
+                    }
+                    let u = (((x - a[0]) * dx + (y - a[1]) * dy) / len2).clamp(0., 1.);
+                    let d = (x - a[0] - dx * u).powi(2) + (y - a[1] - dy * u).powi(2);
+                    if d < best {
+                        best = d;
+                        let len = len2.sqrt();
+                        direction = [dx / len, dy / len];
+                    }
+                }
+            }
+            if best.is_finite() && (ux * direction[0] + uy * direction[1]).abs() < 0.42 {
+                return floor;
+            }
+        }
+        f64::NAN
+    }
+    fn add_tunnels(&mut self) -> Result<()> {
+        let m = &self.tiles[0].metadata;
+        let lines = crate::roads::level_lines(m, &self.levels)?;
+        let mut mesh = Mesh::default();
+        for (k, (l, s)) in self.levels.iter().zip(&m.structures).enumerate() {
+            if s.kind != crate::levels::Kind::Tunnel {
+                continue;
+            }
+            let height = |x, y| self.level_floor(l, s, x, y);
+            let terrain = |x, y| self.ground(x, y);
+            let mut floor = crate::drape::polygons(
+                &s.polys,
+                2.,
+                height,
+                [crate::linear(70), crate::linear(72), crate::linear(76)],
+            )?;
+            let ways = lines
+                .iter()
+                .filter(|e| e.level == k)
+                .map(|e| e.pts.clone())
+                .collect::<Vec<_>>();
+            let shell = crate::tunnel_interior::interior(
+                &s.polys, &floor, &ways, m.r#box, terrain, height,
+            )?;
+            let mut sides = Mesh::default();
+            let color = [crate::linear(165), crate::linear(159), crate::linear(147)];
+            for side in
+                crate::bridges::open_sides(&s.polys, m.r#box, &l.mask, &height, &terrain, None)?
+            {
+                let crate::bridges::Side {
+                    a,
+                    b,
+                    ha,
+                    hb,
+                    out: [ox, oy],
+                } = side;
+                let top = |p: [f64; 2], h: f64| h.max((h + 5.5).min(terrain(p[0], p[1]) - 0.5));
+                let ps = [
+                    point(b, hb),
+                    point(a, ha),
+                    point(a, top(a, ha)),
+                    point(b, top(b, hb)),
+                ];
+                for i in [0, 1, 2, 0, 2, 3] {
+                    sides.vertices.push(crate::Vertex {
+                        position: ps[i],
+                        normal: [-ox as f32, 0., oy as f32],
+                        color,
+                        uv: [0.; 2],
+                    });
+                }
+            }
+            for p in [&mut floor, &mut sides] {
+                if !p.vertices.is_empty() {
+                    p.double_sided.push(0..p.vertices.len());
+                }
+            }
+            mesh.append(floor);
+            mesh.append(sides);
+            mesh.append(shell.roof);
+            mesh.append(shell.walls);
+        }
+        self.structure_triangles += mesh.vertices.len() / 3;
+        self.mesh.append(mesh);
+        Ok(())
+    }
     pub fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
         for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
             if l.mask.at(x, y) {
@@ -822,6 +995,7 @@ impl World {
         crate::streaming::checked_bytes([
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),
+            self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.cells.capacity(),
             self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),
             self.levels

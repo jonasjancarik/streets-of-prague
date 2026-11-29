@@ -449,6 +449,15 @@ impl App {
             return;
         };
         let g = &self.game;
+        let level = if g.driving {
+            g.car_support.level
+        } else {
+            g.walker_support.level
+        };
+        gpu.renderer.world_view(
+            g.view != sop_core::play::View::Overhead,
+            level.is_some_and(|l| l < 0),
+        );
         let w = &g.walker;
         let model = Mat4::from_translation(Vec3::new(
             w.x as f32,

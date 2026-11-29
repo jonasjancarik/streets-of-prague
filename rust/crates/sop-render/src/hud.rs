@@ -14,6 +14,7 @@ pub fn vertices(lines: &[String], width: u32, height: u32) -> Vec<Vertex> {
             p(x + w, y + h),
         ] {
             out.push(Vertex {
+                uv: [0.; 2],
                 position: pos,
                 normal: [0., 1., 0.],
                 color,

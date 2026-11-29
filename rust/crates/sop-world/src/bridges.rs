@@ -197,6 +197,7 @@ fn quad(mesh: &mut Mesh, mut p: [[f64; 3]; 4], n: [f64; 3], color: [f32; 3]) -> 
             position: p[i].map(|x| x as f32),
             normal: n.map(|x| x as f32),
             color,
+            uv: [0.; 2],
         });
     }
     Ok(())

@@ -37,6 +37,7 @@ pub struct Renderer {
     pub preparation_ms: Vec<(&'static str, f64)>,
     diagnostic_repeat: u32,
     pages: std::collections::BTreeMap<sop_world::streaming::Ticket, pages::Page>,
+    world_view: (bool, bool),
 }
 struct Hud {
     pipeline: wgpu::RenderPipeline,
@@ -79,7 +80,7 @@ impl Renderer {
         profile: Profile,
     ) -> Result<Self> {
         anyhow::ensure!(
-            mesh.double_sided.is_empty(),
+            mesh.double_sided.is_empty() && mesh.visibility.is_empty(),
             "resident mesh has streamed material ranges; install it through prepared spatial pages"
         );
         let started = Instant::now();
@@ -180,6 +181,7 @@ impl Renderer {
             capabilities,
             pipeline,
             double_sided_pipeline: None,
+            world_view: (false, false),
             camera,
             bind,
             vertices,
@@ -525,6 +527,13 @@ impl Renderer {
                 for page in self.pages.values().filter(|p| p.ready) {
                     for chunk in &page.chunks {
                         stats.world_chunks += 1;
+                        if !chunk
+                            .visibility
+                            .visible(self.world_view.0, self.world_view.1)
+                        {
+                            stats.world_hidden += 1;
+                            continue;
+                        }
                         if !chunk.visible(camera_matrix) {
                             stats.world_culled += 1;
                             continue;
