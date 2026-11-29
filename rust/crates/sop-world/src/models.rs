@@ -8,6 +8,8 @@ mod appearance;
 mod decoder;
 #[cfg(test)]
 mod hatch_geometry;
+#[cfg(test)]
+mod hatch_wheels;
 mod parachute;
 pub use action::{ActionAtlas, ActionSample, BakedSample};
 pub use appearance::fallback_hatch_paint;

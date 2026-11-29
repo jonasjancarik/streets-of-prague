@@ -57,3 +57,11 @@ transform, normal accumulation and vertex merging behavior. Positions/normals
 match at 2e-6 and indices match exactly in the primitive cases. This module is
 currently test-only until the complete procedural preparation consumes it. It
 does not enable formed native geometry or claim wheel/cabin/model parity yet.
+
+The steel wheel template and all eight hatch wheel/well pieces now match source
+indices exactly and positions/normals/colors within 2e-5. Source hinge/paint markers
+match exactly. The vent's closed-path endpoint order is preserved before winding
+reversal and triangulation, rather than choosing a different mesh for the same
+outline. Wheel mounts are validated before construction. This is CPU piece parity;
+the cabin/full assembly and native replacement remain gated. The expanded fixture
+contains 84 cases, including the actual steel template and vent.

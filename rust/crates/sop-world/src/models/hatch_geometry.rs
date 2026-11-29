@@ -7,6 +7,40 @@ pub(super) struct Geometry {
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
 }
+#[derive(Clone)]
+pub(super) struct Piece {
+    pub geometry: Geometry,
+    pub colors: Vec<[f32; 3]>,
+    pub hinges: Vec<[f32; 3]>,
+    pub painted: Vec<f32>,
+}
+impl Piece {
+    pub fn new(geometry: Geometry, color: [f32; 3]) -> Self {
+        let n = geometry.positions.len();
+        Self {
+            geometry,
+            colors: vec![color; n],
+            hinges: vec![[0.; 3]; n],
+            painted: vec![0.; n],
+        }
+    }
+    pub fn append(&mut self, mut other: Self) {
+        let base = self.geometry.positions.len() as u32;
+        self.geometry
+            .indices
+            .extend(other.geometry.indices.into_iter().map(|i| i + base));
+        self.geometry
+            .positions
+            .append(&mut other.geometry.positions);
+        self.geometry.normals.append(&mut other.geometry.normals);
+        self.colors.append(&mut other.colors);
+        self.hinges.append(&mut other.hinges);
+        self.painted.append(&mut other.painted);
+    }
+}
+pub(super) fn rgb(value: u32) -> [f32; 3] {
+    [(value >> 16) as u8, (value >> 8) as u8, value as u8].map(crate::linear)
+}
 impl Geometry {
     pub fn vertex(&mut self, p: DVec3, n: DVec3) {
         self.positions.push(p.as_vec3().to_array());
@@ -238,6 +272,45 @@ pub(super) fn torus(radius: f64, tube: f64, radial: usize, tubular: usize) -> Ge
     }
     g
 }
+pub(super) fn steel_vent() -> Geometry {
+    let delta = std::f64::consts::PI / 10.;
+    let x = delta.cos();
+    let y = delta.sin();
+    let mut outer = vec![[0.27 * x, -0.27 * y], [0.62 * x, -0.62 * y]];
+    for i in 1..=8 {
+        let a = -delta + i as f64 / 8. * (2. * delta);
+        outer.push([0.62 * a.cos(), 0.62 * a.sin()]);
+    }
+    outer.push([0.27 * x, 0.27 * y]);
+    outer.reverse();
+    // closePath's repeated starting point becomes first after winding reversal;
+    // ShapeUtils then removes the duplicate endpoint, preserving this order.
+    outer.insert(0, [0.27 * x, -0.27 * y]);
+    outer.pop();
+    let mut hole = Vec::new();
+    for i in 0..=8 {
+        let a = -(i as f64 / 8.) * TAU;
+        hole.push([0.477 + 0.085 * a.cos(), 0.088 * a.sin()]);
+    }
+    hole.reverse();
+    let hole_start = outer.len();
+    outer.extend(hole);
+    let flat: Vec<_> = outer.iter().flatten().copied().collect();
+    let indices =
+        earcutr::earcut(&flat, &[hole_start], 2).expect("source fixed wheel vent polygon");
+    let mut g = Geometry::default();
+    for p in outer {
+        // ShapeGeometry stores positions in Float32 before the radial pressing.
+        let x = p[0] as f32;
+        let y = p[1] as f32;
+        let r = (x as f64).hypot(y as f64);
+        g.positions
+            .push([x, y, (0.24 + 0.12 * ((r - 0.46) / 0.23).powi(2)) as f32]);
+    }
+    g.indices = indices.into_iter().map(|i| i as u32).collect();
+    g.compute_normals();
+    g
+}
 
 #[cfg(test)]
 mod tests {
@@ -274,6 +347,7 @@ mod tests {
         }
         recomputed.compute_normals();
         for (name, g) in [
+            ("steel-vent", steel_vent()),
             ("rounded-merged", merged),
             ("recomputed", recomputed),
             ("box", box_geometry(0.49, 0.15, 0.42, 1)),
