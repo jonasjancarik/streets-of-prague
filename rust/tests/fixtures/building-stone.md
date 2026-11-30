@@ -65,7 +65,63 @@ result. The immutable candidate pixels support later device recreation.
 The CPU candidate type cannot authorize GPU admission. The mip algorithm follows
 Three WebGPUTexturePassUtils destination-center linear sampling, including odd
 dimensions, but deliberately calls out actual-device rounding as a later gate.
-The source facade atlas/shop textures are separate resources; removing those
-dependencies for codes 2–4 still requires executed color/emissive specialization
-proof. Whole facade materials, source lamps/shadows/AO producers and native
-visual/performance acceptance remain open.
+The source facade atlas/shop textures are separate resources. Whole facade
+materials, source lamps/shadows/AO producers and native visual/performance
+acceptance remain open.
+
+## Inactive stone math
+
+`building-stone-material.json.gz` runs the actual TSL callback bodies from
+`src/webgpu/buildings.ts` and `common.ts` in GPU-disabled Chrome 158.0.8127.89.
+The fixture records source/Three hashes. Actual `buildingMaterial`/`shadeBuildings`
+and street material factories execute using Three r187: both are opaque,
+front-sided, fog-enabled **MeshLambertMaterial**, white material colour, black
+emissive and vertex colours. There is no Standard/F0/roughness substitute.
+
+The 1,386 cases cover kinds 2/3/4, dirt on/off, wet endpoints, two-tone, footprint
+branch/fade boundaries, negative/ground/high facade heights, contact clamps,
+plaster/ambient endpoints and strict cutaway comparisons. Explicit sampled
+plaster values and derivatives are boundary inputs. The CPU TSL adapter executes
+source arithmetic/If bodies; it is not a compiled GPU shader or hardware sampler.
+It performs repeat-linear sampling of the actual executed source LATTICE, which
+matches the retained R8 SHA256
+`9d0e2c6d0549dc4b2adce364288b8580e5513bb76e1bcdd2756517b5ce2dc805`.
+
+Four deliberately contradictory initial `facadeModules` outputs, varying the
+unused bay count and close-relief uniform, give identical final colour, normal,
+AO, UV and mask for each case. This proves the source stone overwrite removes
+those dependencies; it does not execute/qualify the full facade atlas family.
+Actual `streetGlassLight` returns exactly zero throughout this admitted kind
+domain. The source normal result is qualified at its world-space boundary;
+`transformNormalToView` is an identity adapter here for the static identity-model
+mesh. Camera/model normal transforms still require the actual GPU family test.
+
+`building_stone_material.rs` has an explicit 32-byte StoneFrame (cutaway vec4,
+wet/dirt/padding vec4), finite/range validation, no Default and no native caller.
+Source detail, facade, sky, colour, unit world normal, derivatives and already
+sampled plaster must be supplied. It returns colour, relief normal, indirect-only
+sky AO, mask, UV, footprint and a fixed eight-read diagnostic. It does not return
+invented lighting or emissive radiance. Repeated valid CPU evaluation requests
+zero heap allocations. At most eight lattice samples occur; source dirt/y/width
+branches are retained. There is no per-frame geometry mutation/resource creation.
+
+The new inactive WGSL is parsed and fully validated by Naga and its actual pure
+IR is executed against the same fixture. It takes explicit sampled grime inputs;
+a later GPU resource consumer must preserve the source branch-guarded texture
+fetches. No entry point, pipeline, bind layout or production module registration
+is installed. Source `distance(a,b)` is expressed as `length(a-b)` in the pure
+mask helper. Its strict height/radius predicates are unchanged.
+
+Maximum observed CPU colour absolute error is 1.44906242e-7 against the source
+JavaScript callback; maximum sampled-noise error is 5.31463646e-6 from f32 math.
+These are arithmetic fixture results, not shader/device precision acceptance or
+FPS. Lambert illumination uses the already separate source light-model contract;
+sky AO scales only indirect light and cloud factor scales only sun. Local lamps,
+geometric shadows, complete wall-family readiness, actual texture upload/mips,
+real native producers and overhead/TPV/eye GPU views remain explicit gates.
+
+Reproduce source callbacks without changing fixtures:
+`node scripts/rust-reference-building-stone.mjs --check` and
+`node scripts/rust-reference-building-stone-material.mjs --check`.
+Focused Rust tests are `building_stone` in sop-world and
+`building_stone_texture`/`building_stone_material` in sop-render.
