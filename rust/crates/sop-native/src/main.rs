@@ -19,6 +19,7 @@ use sop_core::{
 };
 use sop_render::Renderer;
 use sop_render::capabilities::Profile;
+use sop_world::AssetSource;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -81,6 +82,9 @@ struct Options {
     /// Opt-in native save profile. Diagnostics never touch a user's saves by default.
     #[arg(long)]
     save_dir: Option<PathBuf>,
+    /// Resume a source slot from the explicit profile (for example auto).
+    #[arg(long, requires = "save_dir")]
+    resume: Option<String>,
     #[arg(long, default_value_t = 1280)]
     width: u32,
     #[arg(long, default_value_t = 800)]
@@ -110,6 +114,7 @@ enum Event {
         Arc<Mvp>,
         Vec<audio::Clip>,
         Option<Box<sop_world::tile_job::PreparedTile>>,
+        Option<saves::restore::Resume>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -119,6 +124,7 @@ enum Event {
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
     Saved(saves::Written),
+    RestorePlaced(Result<[f64; 2], String>),
 }
 struct Gpu {
     renderer: Renderer,
@@ -157,6 +163,8 @@ struct App {
     saves: saves::Session,
     exit_requested: bool,
     exit_write_started: bool,
+    exit_previous_pause: bool,
+    pending_restore: Option<saves::restore::Resume>,
     poses: Option<presentation::ForegroundPoses>,
     keys: std::collections::HashSet<KeyCode>,
     last_frame: Instant,
@@ -204,12 +212,8 @@ impl App {
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
         let mvp = self.mvp.as_ref().context("game is not ready")?;
         anyhow::ensure!(
-            self.gpu.is_some()
-                && self
-                    .streaming
-                    .as_ref()
-                    .is_none_or(|s| s.can_tick(&self.game)),
-            "streamed ground is preparing"
+            self.started.is_some() && self.pending_restore.is_none(),
+            "game is preparing or restoring"
         );
         let snapshot = saves::Session::snapshot(
             self.civil_clock.now()?.at_millis as f64,
@@ -236,26 +240,81 @@ impl App {
             }
         }
     }
-    fn start_exit_save(&mut self, event_loop: &ActiveEventLoop) {
+    fn start_exit_save(&mut self) {
         self.exit_write_started = true;
         if let Err(error) = self.request_save(Some("auto".into())) {
             tracing::warn!(%error,"final autosave unavailable");
-            event_loop.exit();
+            self.saves.message = "EXIT NOT SAVED   F5 RETRY".into();
+            self.cancel_exit();
         }
+    }
+    fn cancel_exit(&mut self) {
+        self.exit_requested = false;
+        self.exit_write_started = false;
+        self.game.paused = self.exit_previous_pause;
+        self.keys.clear();
+        self.input = Controls::default();
     }
     fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
         if self.exit_requested {
             return;
         }
-        if !self.saves.enabled() || self.options.foundation {
+        if !self.saves.enabled()
+            || self.options.foundation
+            || self.started.is_none()
+            || self.pending_restore.is_some()
+        {
             event_loop.exit();
             return;
         }
         self.exit_requested = true;
+        self.exit_previous_pause = self.game.paused;
         self.game.paused = true;
         if !self.saves.busy() {
-            self.start_exit_save(event_loop);
+            self.start_exit_save();
         }
+    }
+    fn maybe_prepare_restore(&mut self) {
+        let Some(resume) = self.pending_restore.as_mut() else {
+            return;
+        };
+        if resume.placing || self.gpu.is_none() {
+            return;
+        }
+        let Some(mvp) = &self.mvp else { return };
+        let worlds = if let Some(stream) = &self.streaming {
+            let c = stream.cache.counts();
+            if c.wanted == 0 || c.pending_jobs != 0 || c.coarse_ready != c.wanted {
+                return;
+            }
+            stream
+                .cache
+                .residents()
+                .filter_map(|r| r.payload.as_ref().map(|p| (r.ticket.tile, p.world.clone())))
+                .collect()
+        } else {
+            mvp.world
+                .tiles
+                .iter()
+                .map(|t| {
+                    (
+                        sop_world::streaming::TileId(t.metadata.i, t.metadata.j),
+                        mvp.world.clone(),
+                    )
+                })
+                .collect()
+        };
+        let snapshot = saves::restore::CollisionSnapshot {
+            coverage: sop_world::streaming::Coverage::new(&mvp.world.index),
+            worlds,
+        };
+        let target = resume.target;
+        resume.placing = true;
+        let proxy = self.proxy.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = snapshot.place(target).map_err(|e| format!("{e:#}"));
+            let _ = proxy.send_event(Event::RestorePlaced(result));
+        });
     }
     fn initialize(&mut self) {
         if self.suspended || self.initializing || self.gpu.is_some() {
@@ -639,6 +698,28 @@ impl App {
             self.request_exit(event_loop);
             return serde_json::json!({"ok":true});
         }
+        if self.exit_requested
+            && !matches!(
+                command,
+                Command::Status
+                    | Command::Metrics
+                    | Command::Surface { .. }
+                    | Command::Capture { .. }
+            )
+        {
+            return serde_json::json!({"error":"final save is in progress"});
+        }
+        if self.pending_restore.is_some()
+            && !matches!(
+                command,
+                Command::Status
+                    | Command::Metrics
+                    | Command::Surface { .. }
+                    | Command::Capture { .. }
+            )
+        {
+            return serde_json::json!({"error":"saved game is restoring"});
+        }
         if let Command::Save { slot } = command {
             return match self.request_save(slot) {
                 Ok(()) => serde_json::json!({"save":self.saves.status()}),
@@ -819,7 +900,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"save":self.saves.status(),"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -855,12 +936,17 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
             Event::Saved(written) => {
-                self.saves.finish(written);
+                let (saved, retired) = self.saves.finish(written);
+                if let Some(retired) = retired {
+                    self.runtime.spawn_blocking(move || drop(retired));
+                }
                 if self.exit_requested {
-                    if self.exit_write_started {
+                    if !saved {
+                        self.cancel_exit();
+                    } else if self.exit_write_started {
                         event_loop.exit();
                     } else {
-                        self.start_exit_save(event_loop);
+                        self.start_exit_save();
                     }
                 }
             }
@@ -868,7 +954,25 @@ impl ApplicationHandler<Event> for App {
                 let value = self.command(command, event_loop);
                 let _ = reply.send(value);
             }
-            Event::LoadedMvp(mvp, clips, seed) => {
+            Event::RestorePlaced(result) => {
+                let Some(resume) = self.pending_restore.take() else {
+                    return;
+                };
+                let result = (|| -> Result<()> {
+                    let foot = result.map_err(anyhow::Error::msg)?;
+                    let mvp = self.mvp.as_ref().context("resume model not ready")?;
+                    let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+                    let data = resume.apply(&mut self.game, &mut self.progress, foot, &world)?;
+                    self.saves.install_restored(data)?;
+                    self.game.paused = false;
+                    self.input = Controls::default();
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    self.fail(event_loop, format!("resume failed: {error:#}"));
+                }
+            }
+            Event::LoadedMvp(mvp, clips, seed, resume) => {
                 let poses = presentation::ForegroundPoses::new(&mvp);
                 tracing::info!(
                     pose_cpu_bytes = poses.retained_bytes(),
@@ -883,17 +987,23 @@ impl ApplicationHandler<Event> for App {
                             return;
                         }
                     }
-                    if self.options.at.len() == 2 {
-                        self.game.walker.x = self.options.at[0];
-                        self.game.walker.y = self.options.at[1];
-                        self.game.car = sop_core::driving::Car::new(
-                            self.options.at[0] - 2.,
-                            self.options.at[1] + 5.,
-                            self.game.walker.h,
-                        );
+                    let at = resume.as_ref().map(|r| r.target).or_else(|| {
+                        (self.options.at.len() == 2)
+                            .then(|| [self.options.at[0], self.options.at[1]])
+                    });
+                    if let Some(at) = at {
+                        self.game.walker.x = at[0];
+                        self.game.walker.y = at[1];
+                        self.game.car =
+                            sop_core::driving::Car::new(at[0] - 2., at[1] + 5., self.game.walker.h);
                     }
                 }
-                self.game.tick(&mvp.world, Controls::default(), 1. / 60.);
+                if resume.is_some() {
+                    self.game.paused = true;
+                } else {
+                    self.game.tick(&mvp.world, Controls::default(), 1. / 60.);
+                }
+                self.pending_restore = resume;
                 self.mvp = Some(mvp);
                 if !self.options.mute {
                     match audio::Sound::open(clips) {
@@ -983,9 +1093,15 @@ impl ApplicationHandler<Event> for App {
                 button: MouseButton::Right,
                 ..
             } => {
+                if self.exit_requested || self.pending_restore.is_some() {
+                    return;
+                }
                 self.mouse_down = state == ElementState::Pressed;
             }
             WindowEvent::CursorMoved { position, .. } => {
+                if self.exit_requested || self.pending_restore.is_some() {
+                    return;
+                }
                 if self.mouse_down
                     && let Some((x, y)) = self.mouse_position
                 {
@@ -997,6 +1113,17 @@ impl ApplicationHandler<Event> for App {
                 self.mouse_position = Some((position.x, position.y));
             }
             WindowEvent::KeyboardInput { event, .. } if self.mvp.is_some() => {
+                if self.exit_requested {
+                    return;
+                }
+                if self.pending_restore.is_some() {
+                    if event.state == ElementState::Pressed
+                        && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+                    {
+                        self.request_exit(event_loop);
+                    }
+                    return;
+                }
                 if let PhysicalKey::Code(key) = event.physical_key {
                     self.profiler.input("keyboard");
                     if event.state == ElementState::Pressed {
@@ -1193,6 +1320,7 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 sample.stream_install_ms = elapsed(stream_clock);
+                self.maybe_prepare_restore();
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
                 if !self.options.scripted
@@ -1445,6 +1573,11 @@ fn main() -> Result<()> {
         !options.stream || (!options.foundation && options.benchmark.is_none()),
         "--stream is separate from the foundation and Stage 3 benchmark baseline"
     );
+    anyhow::ensure!(
+        options.resume.is_none()
+            || (!options.foundation && options.benchmark.is_none() && options.at.is_empty()),
+        "--resume is separate from --at, foundation and benchmarks"
+    );
     let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
     anyhow::ensure!(
         options.diagnostic_stall_ms <= 500
@@ -1512,6 +1645,7 @@ fn main() -> Result<()> {
     let foundation = options.foundation;
     let mute = options.mute;
     let streamed = options.stream;
+    let resume_input = options.resume.clone().zip(options.save_dir.clone());
     let start = if options.at.len() == 2 {
         [options.at[0], options.at[1]]
     } else {
@@ -1525,6 +1659,18 @@ fn main() -> Result<()> {
                 )))
             } else {
                 let begin = Instant::now();
+                let resume = if let Some((slot, root)) = resume_input {
+                    let index = sop_world::MapIndex::decode(&assets.read("index.json").await?)?;
+                    Some(
+                        tokio::task::spawn_blocking(move || {
+                            saves::restore::Resume::read(&root, &slot, &index)
+                        })
+                        .await??,
+                    )
+                } else {
+                    None
+                };
+                let start = resume.as_ref().map_or(start, |r| r.target);
                 let (mvp, seed) = if streamed {
                     let (mvp, seed) =
                         sop_app::mvp::load_streamed(&assets, &model_assets, start).await?;
@@ -1532,6 +1678,9 @@ fn main() -> Result<()> {
                 } else {
                     (sop_app::mvp::load(&assets, &model_assets).await?, None)
                 };
+                if let Some(resume) = &resume {
+                    resume.qualify(&mvp.car_paint)?;
+                }
                 loader_trace.span("world_models_prepare", begin, None);
                 let begin = Instant::now();
                 let clips = if mute {
@@ -1540,7 +1689,7 @@ fn main() -> Result<()> {
                     audio::clips(&model_assets).await?
                 };
                 loader_trace.span("audio_prepare", begin, None);
-                Ok(Event::LoadedMvp(Arc::new(mvp), clips, seed))
+                Ok(Event::LoadedMvp(Arc::new(mvp), clips, seed, resume))
             }
         }
         .await;
@@ -1581,6 +1730,8 @@ fn main() -> Result<()> {
         saves,
         exit_requested: false,
         exit_write_started: false,
+        exit_previous_pause: false,
+        pending_restore: None,
         poses: None,
         keys: std::collections::HashSet::new(),
         last_frame: Instant::now(),

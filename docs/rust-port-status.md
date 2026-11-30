@@ -580,3 +580,32 @@ All 24 app tests, native strict Clippy and shared Wasm checks pass. See
 [native saves](rust-native-saves.md). Native loading/imported-state application,
 full save menus, platform profiles and the remaining Stage 9 UI/services remain
 open; saves are disabled without an explicit profile during this checkpoint.
+
+### Native supported-state resume and save failure recovery
+
+An explicit profile/slot can now resume source saves after area/schema and live
+model/weather/heat admission. Destination tile availability is distinct from
+cache readiness; owned collision snapshots support source 150 m pavement search
+on a worker. Actual source fixtures cover 288 placement cases. Native restores
+source money/health/season/ticket rules, preserves on-foot heading semantics and
+uses ordinary timed E boarding for the supported saved hatch. Opaque jobs/rep,
+UTF-16 metadata and an 8 MiB unknown payload survive the next capture. Source
+progress archives remain dormant until their actual gameplay consumers arrive.
+
+The live resume scene also proves final-save mutation gates and failed-write
+survival/retry. Final failure keeps the live game open; suspended capture does
+not require a surface. Old document destruction is worker-owned. Six captured
+views check placement/HUD, without claiming full scene/cabin visual parity.
+Unsupported paint and other unported live systems are explicit admission gates;
+source files are not rewritten on rejection. Native strict Clippy, placement and
+shared Wasm checks pass. See [native saves](rust-native-saves.md). Full save UI,
+platform profiles, weather/vehicle/response restoration and Stage 9 acceptance
+remain open.
+
+The complete formed hatch CPU preparation is merged: 29,999 source vertices,
+126,840 indices, canonical fittings, cabin, wheels and deformed doors match the
+actual source oracle. Retained evaluator/ownership checks pass in its lane.
+The live fallback remains until complete prepared renderer resources, appearance,
+wheel inputs and native view checks qualify replacement. Source recovery/hospital
+selection is also merged and fixture-qualified, with explicit effect/readiness
+contracts; native injury/death/recovery remains an integration gate.

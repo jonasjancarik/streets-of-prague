@@ -11,6 +11,7 @@ use sop_app::{
 use sop_core::{play::Game, vehicle::FourWheelClass};
 use sop_world::MapIndex;
 use std::{path::PathBuf, sync::Arc};
+pub mod restore;
 
 pub struct Session {
     root: Option<PathBuf>,
@@ -67,6 +68,13 @@ impl Session {
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"enabled":self.enabled(),"busy":self.busy,"message":self.message,"last_slot":self.last_slot,"completed":self.completed})
+    }
+    pub fn install_restored(&mut self, data: Arc<SaveData>) -> Result<()> {
+        ensure!(!self.busy, "save worker is busy");
+        self.base = Some(data);
+        self.interval = 0.;
+        self.message = "RESUMED   F5 SAVE".into();
+        Ok(())
     }
     pub fn snapshot(at: f64, game: &Game, progress: &Progress, paint: &str) -> Result<Snapshot> {
         ensure!(!progress.health.dead(), "cannot save while dead");
@@ -129,18 +137,21 @@ impl Session {
             slot,
         })
     }
-    pub fn finish(&mut self, written: Written) {
+    /// Return retired raw state to the host for worker-thread destruction.
+    pub fn finish(&mut self, written: Written) -> (bool, Option<Arc<SaveData>>) {
         self.busy = false;
         match written.result {
             Ok(data) => {
-                self.base = Some(data);
+                let retired = self.base.replace(data);
                 self.last_slot = Some(written.slot);
                 self.completed += 1;
                 self.message = "SAVED   F5 SAVE AGAIN".into();
+                (true, retired)
             }
             Err(error) => {
                 tracing::warn!(%error,"native save failed; previous slot retained");
                 self.message = "SAVE FAILED   F5 RETRY".into();
+                (false, None)
             }
         }
     }
@@ -148,7 +159,10 @@ impl Session {
 impl WriteJob {
     pub fn run(self) -> Written {
         let result = (|| -> Result<Arc<SaveData>> {
-            let data = self.capture()?;
+            let data = self.capture()?.patched([persistence::SavePatch::set(
+                &["season"],
+                serde_json::json!(self.snapshot.progress.season_day),
+            )])?;
             let encoded = persistence::encode(&data)?;
             let mut storage = FileStorage::open(&self.root)?;
             storage.set_item(&persistence::key(&self.slot), &encoded)?;
