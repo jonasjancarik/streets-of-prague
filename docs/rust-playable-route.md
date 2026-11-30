@@ -17,8 +17,10 @@ The harness owns one native child at a time and verifies its dynamically allocat
 localhost port. It takes the exclusive game/device lock, uses a fresh isolated
 profile, records the executable hash, captures views and retains failure logs
 under ignored `docs/evidence/rust-playable-route/`. It walks from the ordinary
-spawn, uses timed interaction to board, drives north across the 2_1/2_2 boundary,
-returns around the block, stops and exits. F10's installed settings action pauses
+spawn, uses timed interaction to board, makes a slow three-point parking turn,
+then follows connected directed roads: Zborovská south, Petřínská east, Janáčkovo
+nábřeží north, Vítězná west and Zborovská south. It crosses the 2_1/2_2 boundary
+and returns, stops and exits. F10's installed settings action pauses
 the game, edits Engine volume and restores the previous pause state. A manual save
 and a fresh process verify on-foot resume and persisted audio preferences. The
 script uses the same command handlers as the keyboard controls; it does not inject
@@ -78,3 +80,42 @@ all four audio-settings tests and shared app/render Wasm compilation. The lanes
 also passed the actual two-cache tile-worker regressions and renderer packet/page
 checks. Earlier failed cold-launch evidence is preserved separately. Capture
 draw counters were added after this run for the next visual/device checks.
+
+## Corrected road loop and four-sample recovery
+
+The first benchmark rectangle crossed actual pedestrian stairs beyond
+Všehrdova's road end and drove north against Zborovská's mapped direction. Its
+successful controls test remains recorded above; it did not qualify a continuous
+road route. [The source-height diagnosis](rust-native-stairs.md) preserves the
+real descent and explains the missing native stair presentation.
+
+The corrected road loop and ordinary three-point turn passed in local evidence
+`docs/evidence/rust-playable-route/1796051562724-14544/` with the same first
+executable. No teleport/reset/placement shortcut was used. The native renderer
+then gained coherent four-sample HDR antialiasing, resolving the scene before the
+existing grade/HUD pass. Thin actual recess faces caused the shopfront dotted
+lines at one sample; they were retained rather than removed or displaced.
+
+The next complete run, `docs/evidence/rust-playable-route/1796051904766-23308/`,
+passed the corrected loop, settings/save/reload and actual device destruction and
+recreation on Vulkan. Executable SHA256:
+`d0327d06fee1f9c03487d1bc7338651f53b089e71e711a653f47f8e84c4200d1`.
+Actual window/capture sample counts were four. Cold eye-height capture recorded
+63 stone draws with zero FlatLit fallbacks; overhead recorded zero fine stone
+draws. Gameplay/progress and prepared facade ownership survived the actual
+`Destroyed` callback and recreation. TPV/eye/overhead images were inspected;
+thin recess edges read more continuously. Several material families remain flat
+fallbacks and complete visual acceptance remains open.
+
+This run used a separate, larger derived cache for the corrected route:
+
+```powershell
+node scripts/rust-prepare-facade-route.mjs --out .codex-attachments/cache/facade-directed-route --budget-mib 32 --groups 48 --tile 2_1 --tile 2_2 --point 1,-179 --point 0,-217 --point 75,-212 --point 72,-115 --point 68,-48 --point 66,-26 --point -3,-29 --point -4,-96
+node scripts/rust-route-smoke.mjs --facade-cache=.codex-attachments/cache/facade-directed-route --device-loss
+```
+
+Generated caches and earlier evidence are separate working records. Four-sample
+targets require actual RGBA16F resolve and Depth32Float four-sample capabilities;
+the existing 128MiB target admission counts resolved color, multisampled color and
+depth. A 1080p target fits; a 1440p four-sample target is explicitly outside that
+budget. These are correctness/appearance checks, not native timing qualification.

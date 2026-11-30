@@ -8,6 +8,7 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_follow;
+mod native_traffic;
 mod native_tram;
 mod navigation;
 mod presentation;
@@ -37,7 +38,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use streaming::{GroundView, Streaming};
+use streaming::{GroundView, PreparedGround, Streaming};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -85,6 +86,9 @@ struct Options {
     /// Optional offline source facade cache directory or URL; missing tiles keep coarse buildings.
     #[arg(long, requires = "stream")]
     facade_cache: Option<String>,
+    /// Preview ordinary city traffic with the currently connected native actors.
+    #[arg(long, requires = "stream")]
+    traffic: bool,
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_lighting: bool,
@@ -266,6 +270,10 @@ struct App {
     camera: Option<Camera>,
     native_follow: native_follow::NativeFollow,
     follow_error: Option<sop_core::follow_camera::Error>,
+    city_ids: Option<sop_core::city_identity::CityIds>,
+    city_traffic: Option<native_traffic::NativeTraffic>,
+    city_nearby: sop_world::streaming::NearbyTiles,
+    city_waiting_graph: bool,
     eye_camera: sop_core::camera::EyeCamera,
     eye_error: Option<&'static str>,
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
@@ -658,6 +666,7 @@ impl App {
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
+        self.update_city_traffic(dt)?;
         if self.saves.enabled() {
             self.saves.interval += dt;
         }
@@ -665,6 +674,95 @@ impl App {
             self.begin_hospital();
         }
         Ok(true)
+    }
+    fn update_city_traffic(&mut self, dt: f64) -> Result<()> {
+        if !self.options.traffic || self.game.paused {
+            return Ok(());
+        }
+        let (Some(stream), Some(mvp), Some(camera), Some(window), Some(gpu)) = (
+            &self.streaming,
+            &self.mvp,
+            self.camera,
+            &self.window,
+            &self.gpu,
+        ) else {
+            return Ok(());
+        };
+        if !gpu.renderer.city_cars_ready() {
+            return Ok(());
+        }
+        let at = if self.game.driving {
+            [self.game.car.x, self.game.car.y]
+        } else {
+            [self.game.walker.x, self.game.walker.y]
+        };
+        // Population does not invent an empty graph while tile receipts arrive.
+        stream.coverage.around(at, 330., &mut self.city_nearby)?;
+        self.city_waiting_graph = stream.navigation.near(&self.city_nearby).is_err();
+        if self.city_waiting_graph {
+            return Ok(());
+        }
+        let graph = &stream.navigation.drive;
+        if self.city_traffic.is_none() {
+            let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1024)?;
+            self.city_traffic = Some(native_traffic::NativeTraffic::new(
+                graph,
+                ids.clone(),
+                Default::default(),
+            )?);
+            self.city_ids = Some(ids);
+        }
+        let traffic = self.city_traffic.as_mut().expect("city owner prepared");
+        if let Some(error) = traffic.fault() {
+            return Err(error.into());
+        }
+        let size = window.inner_size();
+        // Source offscreen() is a camera-centred radius, not frustum visibility.
+        // The current native overhead camera has a fixed 100m height/zoom1.
+        let aspect = f64::from(size.width.max(1)) / f64::from(size.height.max(1));
+        let radius = 100. * (camera.fov.to_radians() / 2.).tan() * 1f64.hypot(aspect) + 15.;
+        let mut offscreen = |x: f64, y: f64| (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius;
+        let initial_edges = (!traffic.initialized())
+            .then(|| {
+                stream
+                    .navigation
+                    .traffic_edges(&stream.coverage, at, &mut self.city_nearby)
+            })
+            .transpose()?;
+        let mut query = || {
+            stream
+                .navigation
+                .traffic_edges(&stream.coverage, at, &mut self.city_nearby)
+        };
+        let mut frame = native_traffic::Frame {
+            game: &self.game,
+            dt,
+            clock: self.progress.clock.t,
+            density: native_traffic::Density {
+                graphics: 1.,
+                country: 1.,
+                quiet: false,
+            },
+            edges: match &initial_edges {
+                Some(edges) => native_traffic::Candidates::Ready(edges),
+                None => native_traffic::Candidates::Query(&mut query),
+            },
+            offscreen: &mut offscreen,
+            profile: native_traffic::Profile::NativeKnownActors,
+        };
+        let mut random = || self.random.draw();
+        let mut body_ready = |class| {
+            mvp.traffic_bodies
+                .as_ref()
+                .is_some_and(|b| b.get(class).is_some())
+        };
+        let world = GroundView::new(&mvp.world, Some(stream));
+        if traffic.initialized() {
+            traffic.step(graph, &world, &mut frame, &mut random, &mut body_ready)?;
+        } else {
+            traffic.initialize(graph, &world, &mut frame, &mut random, &mut body_ready)?;
+        }
+        Ok(())
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
         anyhow::ensure!(
@@ -891,11 +989,12 @@ impl App {
         if self.camera.is_none()
             && let Some(mvp) = &self.mvp
         {
-            self.game.refresh_support(&mvp.world);
+            let prepared = PreparedGround::new(&mvp.world, self.streaming.as_ref());
+            self.game.refresh_support(&prepared);
             if self.game.view == View::Third || (self.game.view == View::Eye && self.game.driving) {
                 match self
                     .native_follow
-                    .frame(&mut self.game, &*mvp.world, None, 0.)
+                    .frame(&mut self.game, &prepared, None, 0.)
                 {
                     Ok(camera) => self.camera = Some(camera),
                     Err(error) => {
@@ -904,7 +1003,7 @@ impl App {
                     }
                 }
             } else {
-                self.camera = Some(self.game.camera(&mvp.world, 0.));
+                self.camera = Some(self.game.camera(&prepared, 0.));
             }
         }
         if self.options.source_atmosphere {
@@ -976,6 +1075,7 @@ impl App {
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
         let material_assets = self.options.assets.clone();
+        let prepare_city = self.options.traffic;
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let encoded_sky = self.sky_encoded.clone();
@@ -1072,6 +1172,9 @@ impl App {
                         renderer.install_hatch(ready, &source.model, &pose)?;
                     }
                 }
+                if prepare_city {
+                    renderer.prepare_city_cars(mvp.as_ref().and_then(|m|m.traffic_bodies.as_deref()).context("ordinary traffic bodies absent")?).await?;
+                }
                 let mut config = surface
                     .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
                     .context("surface capabilities")?;
@@ -1124,7 +1227,7 @@ impl App {
                                     initial_wet,
                                     true,
                                 )?;
-                                renderer.prepare_native_stone(&base, &frame).await
+                                renderer.prepare_native_stone_with_samples(&base, &frame, 4).await
                             }
                             .await;
                             if let Err(error) = stone {
@@ -1135,7 +1238,9 @@ impl App {
                     } else {
                         SourceProfile::BaseLightingNoPost
                     };
-                    let ready = renderer.prepare_source_scene(profile, &packet).await?;
+                    let ready = renderer.prepare_source_scene_with_samples(
+                        profile, &packet, if source_atmosphere { 4 } else { 1 },
+                    ).await?;
                     let target = renderer
                         .prepare_source_target(
                             &ready,
@@ -1246,7 +1351,50 @@ impl App {
             self.camera = Some(camera);
         }
     }
-    fn capture(&self, path: &Path) -> Result<()> {
+    fn update_city_view(
+        gpu: Option<&mut Gpu>,
+        traffic: Option<&native_traffic::NativeTraffic>,
+        camera: Option<Camera>,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        let Some(gpu) = gpu else {
+            return Ok(());
+        };
+        if !gpu.renderer.city_cars_ready() {
+            return Ok(());
+        }
+        gpu.renderer.update_city_cars(
+            camera.context("city render camera absent")?,
+            width.max(1) as f32 / height.max(1) as f32,
+            traffic
+                .iter()
+                .flat_map(|t| t.poses())
+                .map(|p| sop_render::city_cars::Instance {
+                    class: p.class,
+                    paint: p.paint,
+                    model: (glam::Mat4::from_translation(glam::Vec3::new(
+                        p.x as f32,
+                        p.height as f32,
+                        -p.y as f32,
+                    )) * glam::Mat4::from_rotation_y(p.h as f32))
+                    .to_cols_array_2d(),
+                }),
+        )
+    }
+    fn capture(&mut self, path: &Path) -> Result<()> {
+        let dimensions = self
+            .gpu
+            .as_ref()
+            .map(|g| (g.config.width, g.config.height))
+            .context("GPU not ready")?;
+        Self::update_city_view(
+            self.gpu.as_deref_mut(),
+            self.city_traffic.as_ref(),
+            self.camera,
+            dimensions.0,
+            dimensions.1,
+        )?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         let (width, height) = (gpu.config.width, gpu.config.height);
@@ -1398,10 +1546,24 @@ impl App {
         record["camera"] = serde_json::json!({"eye":camera.eye,"target":camera.target,"up":camera.up,"fov":camera.fov,"near":camera.near});
         record["size"] = serde_json::json!([width, height]);
         record["frames"] = self.frames.into();
+        record["traffic"] = serde_json::json!({"state":self.city_traffic.as_ref().map(|t|t.status()),
+            "poses":self.city_traffic.as_ref().map(|t|t.poses()),"render":r.city_car_status(),
+            "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
         record["profile"] = format!("{:?}", r.capabilities.profile).into();
         record["capture_draw"] = serde_json::to_value(capture_draw)?;
         record["stone_material"] = serde_json::json!({"ready":r.native_stone_ready(),"gpu_bytes":r.retained_native_stone_bytes(),"chunks":r.world_stone_chunks()});
+        record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
+        record["capture_samples"] = source_capture_target
+            .as_ref()
+            .map(|s| s.sample_count())
+            .into();
+        record["traffic_bodies_cpu_bytes"] = self
+            .mvp
+            .as_ref()
+            .and_then(|m| m.traffic_bodies.as_ref())
+            .map(|b| b.retained_bytes())
+            .into();
         record["lifecycle_step"] = self.smoke_step.into();
         if let Some(poses) = &self.poses {
             record["pose_cpu_bytes"] = poses.retained_bytes().into();
@@ -1464,6 +1626,8 @@ impl App {
             "grade_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_source_scene_buffer_bytes()),
             "hdr_target_bytes":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|t.texture_bytes()),
             "hdr_extent":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|[t.extent().width(),t.extent().height()]),
+            "hdr_samples":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|t.sample_count()),
+            "stone_samples":self.gpu.as_ref().and_then(|g|g.renderer.native_stone_samples()),
             "static_source_bytes":sop_render::shared_lighting::STATIC_SOURCE_BYTES,"atmosphere":{
  "requested":self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_atmosphere_bytes()>0),
  "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_atmosphere_buffer_bytes()),"texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_atmosphere_texture_bytes()),
@@ -1824,6 +1988,10 @@ impl App {
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["hospital_error"] = serde_json::json!(self.hospital_error);
+            value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
+                "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
+                "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
+                "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["stone_material"] = self
@@ -2728,6 +2896,10 @@ impl ApplicationHandler<Event> for App {
                     if let Err(e) = stream.update(
                         &mut self.game,
                         eye,
+                        self.city_traffic
+                            .iter()
+                            .flat_map(|t| t.poses())
+                            .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.])),
                         &mut gpu.renderer,
                         &self.runtime,
                         &self.proxy,
@@ -2789,6 +2961,21 @@ impl ApplicationHandler<Event> for App {
                 // Early redraws can precede asynchronous map/model/light input
                 // preparation. No source packet is required before GPU readiness.
                 if self.gpu.is_none() || self.camera.is_none() {
+                    return;
+                }
+                let dimensions = self
+                    .gpu
+                    .as_ref()
+                    .map(|g| (g.config.width, g.config.height))
+                    .expect("checked GPU");
+                if let Err(error) = Self::update_city_view(
+                    self.gpu.as_deref_mut(),
+                    self.city_traffic.as_ref(),
+                    self.camera,
+                    dimensions.0,
+                    dimensions.1,
+                ) {
+                    self.fail(event_loop, format!("city render extraction: {error:#}"));
                     return;
                 }
                 let source_packet = if self.options.source_lighting {
@@ -2986,8 +3173,8 @@ impl ApplicationHandler<Event> for App {
                             && self.benchmark.is_none()
                             && !self.options.lifecycle_smoke))
                 {
-                    if let Some(path) = &self.options.capture
-                        && let Err(e) = self.capture(path)
+                    if let Some(path) = self.options.capture.clone()
+                        && let Err(e) = self.capture(&path)
                     {
                         self.fail(event_loop, format!("{e:#}"));
                         return;
@@ -3344,6 +3531,11 @@ fn main() -> Result<()> {
         camera: None,
         native_follow: native_follow::NativeFollow::new(1).expect("nonzero native camera host"),
         follow_error: None,
+        city_ids: None,
+        city_traffic: None,
+        city_nearby: sop_world::streaming::NearbyTiles::new(4096)
+            .expect("bounded city nearby tiles"),
+        city_waiting_graph: false,
         eye_camera: Default::default(),
         eye_error: None,
         lighting_state: None,

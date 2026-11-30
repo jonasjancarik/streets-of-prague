@@ -37,6 +37,37 @@ impl Default for Navigation {
     }
 }
 impl Navigation {
+    /// Source tile order and duplicates, queried only when population needs a
+    /// fresh sampler. Validate every receipt before cloning any edge references.
+    pub fn traffic_edges(
+        &self,
+        coverage: &Coverage,
+        at: [f64; 2],
+        nearby: &mut NearbyTiles,
+    ) -> Result<Vec<std::sync::Arc<sop_core::network::DriveEdge>>, sop_core::network::NetworkError>
+    {
+        use sop_core::network::NetworkError;
+        coverage
+            .around(at, 330., nearby)
+            .map_err(|_| NetworkError::Limit("traffic nearby tiles"))?;
+        self.near(nearby)
+            .map_err(|_| NetworkError::Invalid("traffic graph receipts unavailable"))?;
+        let mut count = 0usize;
+        for &(_, tile) in nearby.entries() {
+            count = count
+                .checked_add(self.receipt(tile).unwrap().0.edges().len())
+                .filter(|&n| n <= self.drive.budget().limits().candidates)
+                .ok_or(NetworkError::Limit("traffic candidate references"))?;
+        }
+        let mut edges = Vec::new();
+        edges
+            .try_reserve_exact(count)
+            .map_err(|_| NetworkError::Limit("traffic candidate allocation"))?;
+        for &(_, tile) in nearby.entries() {
+            edges.extend(self.receipt(tile).unwrap().0.edges().iter().cloned());
+        }
+        Ok(edges)
+    }
     pub fn revision(&self) -> u64 {
         self.revision
     }

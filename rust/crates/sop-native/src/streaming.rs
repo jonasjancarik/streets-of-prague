@@ -202,6 +202,7 @@ impl Streaming {
         &mut self,
         game: &mut sop_core::play::Game,
         eye: [f64; 2],
+        city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
         renderer: &mut Renderer,
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
@@ -228,6 +229,28 @@ impl Streaming {
                     [game.car.x, game.car.y],
                     0,
                 )?);
+            }
+            // Collision/coarse interest follows actual city actors too. Unknown
+            // coordinates outside the declared map never become invented tiles.
+            for (n, (position, predicted)) in city.into_iter().enumerate() {
+                anyhow::ensure!(n < 1024, "city streaming interest budget");
+                for (tier, point) in [(1500, position), (2500, predicted)] {
+                    anyhow::ensure!(
+                        point.into_iter().all(f64::is_finite),
+                        "invalid city streaming point"
+                    );
+                    for x in [-8., 8.] {
+                        for y in [-8., 8.] {
+                            if let Some(tile) = self.coverage.at([point[0] + x, point[1] + y]) {
+                                demand.push(sop_world::streaming::Demand {
+                                    tile,
+                                    priority: tier,
+                                    required: false,
+                                });
+                            }
+                        }
+                    }
+                }
             }
             for ticket in self.cache.reconcile(demand)? {
                 self.geometry_changed();
@@ -399,6 +422,76 @@ impl Streaming {
     pub fn device_reset(&mut self) {
         self.uploads.clear();
         self.cache.reset_render();
+    }
+}
+
+/// Read-only CPU collision/support for presentation bootstrap before GPU pages
+/// are installed. Gameplay continues to use GroundView's playable readiness.
+pub struct PreparedGround<'a> {
+    bounded: &'a World,
+    stream: Option<&'a Streaming>,
+}
+impl<'a> PreparedGround<'a> {
+    pub fn new(bounded: &'a World, stream: Option<&'a Streaming>) -> Self {
+        Self { bounded, stream }
+    }
+    fn world(&self, x: f64, y: f64) -> Option<&World> {
+        if let Some(stream) = self.stream {
+            stream.world(x, y)
+        } else {
+            let b = self.bounded.bounds;
+            (x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3]).then_some(self.bounded)
+        }
+    }
+}
+impl Ground for PreparedGround<'_> {
+    fn ready(&self, x: f64, y: f64) -> bool {
+        self.world(x, y).is_some()
+    }
+    fn height(&self, x: f64, y: f64) -> f64 {
+        self.world(x, y).map_or(f64::NAN, |w| w.ground(x, y))
+    }
+    fn terrain_height(&self, x: f64, y: f64) -> f64 {
+        self.world(x, y)
+            .map_or(f64::NAN, |w| w.terrain_height(x, y))
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.world(x, y).is_none_or(|w| w.blocked(x, y))
+    }
+    fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        self.world(x, y).map_or(255, |w| w.cell_at(x, y, level, z))
+    }
+    fn base_cell(&self, x: f64, y: f64) -> u8 {
+        self.world(x, y).map_or(255, |w| w.base_cell(x, y))
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.world(x, y)
+            .map_or(f64::NAN, |w| w.level_height(x, y, level))
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.world(x, y)
+            .map_or(f64::NAN, |w| w.raw_level_height(x, y, level))
+    }
+    fn rooftop_at(&self, x: f64, y: f64) -> f64 {
+        self.stream
+            .map_or_else(|| self.bounded.rooftop_at(x, y), |s| s.rooftop_at(x, y))
+    }
+    fn water_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world(x, y).and_then(|w| w.water_at(x, y))
+    }
+    fn water_height(&self, x: f64, y: f64) -> f64 {
+        self.world(x, y).map_or(f64::NAN, |w| w.water_height(x, y))
+    }
+    fn has_levels(&self, x: f64, y: f64) -> bool {
+        self.world(x, y).is_some_and(|w| w.has_levels(x, y))
+    }
+    fn each_level(&self, x: f64, y: f64, f: &mut dyn FnMut(i32, f64)) {
+        if let Some(w) = self.world(x, y) {
+            w.each_level(x, y, f)
+        }
+    }
+    fn revision(&self, x: f64, y: f64) -> u64 {
+        self.stream.map_or(0, |s| s.revision(x, y))
     }
 }
 

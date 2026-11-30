@@ -33,6 +33,12 @@ boundary and back, F10 audio pause/settings and process save/reload. Real prepar
 facades, avatar, HUD and audio are connected. Visual ground and remaining material
 defects are recorded there and remain open; this does not close a stage.
 
+The [live traffic preview](rust-native-traffic.md) now connects ten actual source
+cars, shared eight-class instancing, individual terrain holds, pause and real GPU
+recovery. Unsupported pending population, full world/actor inputs, impacts and
+traffic audio remain explicit gaps. The initial boundary-support failure is
+preserved alongside the successful repair; no density or performance claim follows.
+
 | Stage | Implementation | Acceptance / outstanding work |
 | --- | --- | --- |
 | 0 | Partial: pinned source, Stage 2 traces, Stage 3 diagnostics | Expand the plan's feature inventory into individual behavior/scenario rows; archive full reference scenes, defaults, asset versions and randomness/event ordering |

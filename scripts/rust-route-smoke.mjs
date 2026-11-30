@@ -15,6 +15,8 @@ const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
 const facadeCache = option('facade-cache');
+const deviceLoss = process.argv.includes('--device-loss');
+const expectedSamples = Number(option('samples') ?? 4);
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out), 'fresh evidence only');
 mkdirSync(out, {recursive: true});
@@ -44,6 +46,7 @@ const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walke
 const speed = s => Math.hypot(s.game.car.vx, s.game.car.vy);
 function valid(s) {
   assert.equal(s.handling, 'physical');
+  assert.equal(s.shared_lighting.hdr_samples, expectedSamples, 'unexpected live HDR sample count');
   assert(s.ground_ready, 'active actor ground became unavailable');
   assert(!s.blocked && Number.isFinite(s.ground), 'active actor entered blocked/invalid ground');
   assert(s.follow_camera, 'current native follow-camera diagnostics are required');
@@ -140,6 +143,13 @@ async function capture(name, view) {
     await steps({handbrake: true}, 30); // Settle source camera transitions, not just a zero-dt screenshot.
   }
   await call({op: 'capture', path: join(out, `${name}.png`)});
+  const captured=JSON.parse(readFileSync(join(out,`${name}.json`)));
+  assert.equal(captured.capture_samples,expectedSamples,'capture used a different HDR sample count');
+  if (facadeCache && name==='cold-third') {
+    assert(captured.capture_draw.world_stone_draws>0,'prepared stone geometry was not actually drawn');
+    assert.equal(captured.capture_draw.world_stone_fallback_draws,0,'stone material unexpectedly used FlatLit');
+  }
+  if(view==='overhead')assert.equal(captured.capture_draw.world_stone_draws,0,'fine stone leaked into overhead');
 }
 async function saved(name) {
   await call({op: 'save', slot: name});
@@ -154,7 +164,36 @@ async function saved(name) {
   }
   throw Error('manual save did not complete');
 }
-const route = [[-1, 42], [-62, 40], [-62, -96], [-1, -96], [-1, -176]];
+// Actual connected directed drive edges: Zborovska S -> Petrinska E ->
+// Janackovo N -> Vitezna W -> Zborovska S. The old benchmark rectangle
+// crossed the pedestrian steps at Vsehrdova and is retained only as old evidence.
+const route = [[0.06,-209.74],[0.34,-217.46],[10.62,-216.71],[70.15,-212.37],
+  [75.16,-212.19],[71.71,-115.05],[68.18,-47.98],[67.31,-35.66],
+  [66.81,-28.14],[66.7,-26.44],[-3.25,-29.31],[-3.51,-31.21],
+  [-5.49,-39.22],[-5.63,-50.81],[-4.02,-95.91],[-2.4,-147.98],
+  [-1.91,-155.23],[-1.05,-179]];
+const wrap = n => Math.atan2(Math.sin(n),Math.cos(n));
+async function parkingTurn(s) {
+  // The ordinary parked hatch faces north on this southbound street. A slow
+  // three-point turn changes heading through real Physical controls, not Place.
+  const initial=s.game.car.h;
+  let turned=0,lastHeading=initial;
+  for (const [target,direction,steer] of [[1.2,1,1],[2.5,-1,-1],[Math.PI,1,1]]) {
+    for(let frame=0;frame<2400 && turned<target;frame++) {
+      const c=s.game.car,forward=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);
+      s=await steps({throttle:Math.max(-.5,Math.min(.5,(direction*.75-forward)*1.2)),steer});
+      turned+=wrap(s.game.car.h-lastHeading);lastHeading=s.game.car.h;
+      assert(turned>-.2,'parking steering turned against the planned manoeuvre');
+    }
+    assert(turned>=target,'bounded Physical parking turn did not reach heading');
+    s=await steps({handbrake:true},180);
+    // Braking can finish a small part of the turn; keep measuring actual pose.
+    turned+=wrap(s.game.car.h-lastHeading);lastHeading=s.game.car.h;
+    record(`parking-turn-${direction}-${target.toFixed(2)}`,s);
+  }
+  assert(Math.abs(wrap(s.game.car.h-(initial+Math.PI)))<.15,'parking manoeuvre did not face south');
+  return s;
+}
 function pursuit(s, segment, start) {
   const c = s.game.car, a = segment ? route[segment - 1] : start, b = route[segment];
   const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
@@ -190,6 +229,17 @@ try {
   assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');
   assert(Math.hypot(s.game.car.x - 1, s.game.car.y + 179) < .01, 'default hatch spawn changed');
   await capture('cold-third');
+  if(deviceLoss) {
+    const before={game:s.game,progress:s.progress,facades:s.facades};
+    const generation=s.graphics.generation;
+    await call({op:'gpu_destroy'});
+    s=await ready('recreated-pages-and-material');
+    assert.equal(s.graphics.generation,generation+1);
+    assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
+    assert.deepEqual({game:s.game,progress:s.progress,facades:s.facades},before,'GPU recreation changed retained gameplay/world');
+    assert(s.stone_material.ready && s.audio.device && s.audio_context.running);
+    await capture('recreated-third');
+  }
   await capture('cold-eye', 'eye');
   await capture('cold-top', 'overhead');
   await call({op: 'view', view: 'third'});
@@ -206,6 +256,7 @@ try {
   }
   assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
   record('occupied-physical-hatch', s);
+  s=await parkingTurn(s);
   const routeStart = [s.game.car.x, s.game.car.y];
   let segment = 0, peakSpeed = 0;
   for (let frame = 0; frame < 24000 && segment < route.length; frame++) {
@@ -215,7 +266,7 @@ try {
     assert(s.game.driving && !s.game.boarding.play, 'route lost occupied vehicle');
     peakSpeed = Math.max(peakSpeed, speed(s));
     if (frame % 600 === 0) { record(`drive-step-${frame}`, s); console.log(`route ${frame / 60}s: segment ${segment}, ${s.game.car.x.toFixed(1)},${s.game.car.y.toFixed(1)}`); }
-    if (segment === 1 && !existsSync(join(out, 'drive-eye.png'))) {
+    if (s.game.car.y > -48 && s.game.car.x > 55 && !existsSync(join(out, 'drive-eye.png'))) {
       await capture('drive-eye', 'eye'); await capture('drive-top', 'overhead');
       await call({op: 'view', view: 'third'}); s = await steps({}, 30);
     }
@@ -269,7 +320,8 @@ try {
   await stop();
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
-    binary, binary_sha256: binaryHash, route, tiles: [...tiles], peak_speed: peakSpeed,
+    binary, binary_sha256: binaryHash, route, device_loss:deviceLoss, hdr_samples:expectedSamples,
+    tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
   console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);
 } finally {
