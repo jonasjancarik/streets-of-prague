@@ -2,11 +2,13 @@
 
 Run native play with `--save-dir <profile-directory>` to enable file saves. F5
 creates a source `hand:<Date.now()>` slot; an admitted simulation interval strictly
-greater than five seconds creates `auto`. Escape/window close wait for the final
+greater than five seconds creates `auto`. Quit game/window close wait for the final
 auto write. If another write is active, shutdown waits for it and then takes a
 fresh final snapshot. Paused manual saving is allowed. Saving is disabled by
 default while the native session/start-screen flow is still being integrated;
 test scenes without an explicit profile cannot overwrite real user data.
+Escape/P now opens the connected [pause menu](rust-native-menu.md), including its
+manual save and same-process load actions.
 
 The event thread copies only the live pose, clock, wallet, health and small vehicle
 state. A single worker owns projection, source-v2 composition/patching, validation,
@@ -52,8 +54,8 @@ app/render Wasm checks pass. This is correctness evidence, not a timing run.
 source slot on a worker. Area/schema validation and separate live-state admission
 happen before activation or any automatic write. Native currently admits clear
 fixed weather, zero police heat, on-foot saves, and the actually prepared hatch
-paint/no variant with supported damage state. Courier boxes/radio/armour/broken
-parts/dents and other vehicle models/paints remain named admission gates. This
+paint/no variant with supported damage state. Courier boxes/radio/armour and other
+vehicle models/paints remain named admission gates. This
 does not classify a decoder-valid unsupported save as corrupt or clear its file.
 Live capture also refuses an active bridge fall, fatal bridge/provider state or
 poisoned Physical rim query. A partly advanced failing actor cannot overwrite a
@@ -169,5 +171,5 @@ Three focused CPU tests cover V1 migration and opaque UTF-16 preservation, raw
 auto equality despite candidate vitals clamps, missing/IO/unsupported error kinds,
 late candidate entry failure and a real FileStorage quota failure. Original live
 Game/Progress and the previous auto file stay unchanged on either failure. This
-is the data/application boundary; keyboard, menu, scene retirement and live load
-acceptance remain host integration work.
+is the data/application boundary. The connected keyboard/menu, scene retirement
+and live foot/hatch load receipt are documented in [native pause/load](rust-native-menu.md).

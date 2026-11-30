@@ -1,0 +1,182 @@
+use super::*;
+fn idle() -> Snapshot {
+    Snapshot {
+        enabled: true,
+        operation: Operation::Idle,
+    }
+}
+fn entry(n: usize, readable: bool) -> Entry {
+    Entry {
+        slot: format!("hand:{n}"),
+        at: n as f64,
+        clock: 43200.,
+        money: 500.,
+        in_car: n.is_multiple_of(2),
+        readable,
+    }
+}
+fn catalog(n: usize) -> Catalog {
+    Catalog {
+        entries: (0..n).map(|n| entry(n, true)).collect(),
+        issue: None,
+    }
+}
+#[test]
+fn source_three_second_load_delete_confirmation_is_slot_and_operation_specific() {
+    let mut p = Panel::default();
+    assert_eq!(p.open(), Action::Refresh);
+    assert!(p.is_open());
+    p.install(catalog(2));
+    let t = Duration::from_secs(1);
+    assert_eq!(p.input(Key::Activate, idle(), t), Action::Consumed);
+    assert!(p.status().confirming);
+    // Three-second timer has expired; a second press starts a new confirmation.
+    assert_eq!(
+        p.input(Key::Activate, idle(), t + CONFIRM),
+        Action::Consumed
+    );
+    assert_eq!(
+        p.input(
+            Key::Activate,
+            idle(),
+            t + CONFIRM + Duration::from_millis(1)
+        ),
+        Action::Load {
+            slot: "hand:0".into()
+        }
+    );
+    assert!(!p.status().confirming);
+    p.input(Key::Delete, idle(), t);
+    // Load cannot confirm a pending delete.
+    assert_eq!(p.input(Key::Activate, idle(), t), Action::Consumed);
+    assert_eq!(
+        p.input(Key::Activate, idle(), t),
+        Action::Load {
+            slot: "hand:0".into()
+        }
+    );
+    p.input(Key::Delete, idle(), t);
+    p.input(Key::Down, idle(), t);
+    assert!(!p.status().confirming);
+    assert_eq!(p.input(Key::Delete, idle(), t), Action::Consumed);
+    assert_eq!(
+        p.input(Key::Delete, idle(), t),
+        Action::Delete {
+            slot: "hand:1".into()
+        }
+    );
+}
+#[test]
+fn refresh_preserves_identity_and_source_unchanged_buttons_but_new_content_resets_confirmation() {
+    let mut p = Panel::default();
+    p.open();
+    p.install(catalog(7));
+    p.input(Key::Right, idle(), Duration::ZERO);
+    assert_eq!(p.status().selected, 5);
+    assert_eq!(p.status().page, 1);
+    p.input(Key::Activate, idle(), Duration::ZERO);
+    p.install(catalog(7));
+    assert!(p.status().confirming);
+    let mut changed = catalog(7);
+    changed.entries.reverse();
+    p.install(changed);
+    assert_eq!(p.status().selected, 1); // hand:5 survived the reorder.
+    assert_eq!(p.status().selected_slot, Some("hand:5"));
+    assert!(!p.status().confirming);
+    p.input(Key::Left, idle(), Duration::ZERO);
+    assert_eq!(p.status().selected, 0);
+    let mut bad = catalog(1);
+    bad.entries[0].readable = false;
+    p.install(bad);
+    assert_eq!(
+        p.input(Key::Activate, idle(), Duration::ZERO),
+        Action::Consumed
+    );
+    assert!(!p.status().confirming);
+    p.input(Key::Delete, idle(), Duration::ZERO);
+    assert_eq!(
+        p.input(Key::Delete, idle(), Duration::ZERO),
+        Action::Delete {
+            slot: "hand:0".into()
+        }
+    );
+}
+#[test]
+fn cached_rows_distinguish_missing_partial_and_error_and_busy_cannot_deliver_actions() {
+    let mut p = Panel::default();
+    p.open();
+    assert!(
+        p.rows(idle(), Duration::ZERO)
+            .iter()
+            .any(|s| s == "NO SAVED GAMES YET")
+    );
+    p.install(Catalog {
+        entries: vec![],
+        issue: Some(Issue::Read),
+    });
+    assert!(
+        p.rows(idle(), Duration::ZERO)
+            .iter()
+            .any(|s| s == "SAVE LIST IS INCOMPLETE")
+    );
+    p.install(catalog(7));
+    let mut fractional = catalog(7);
+    fractional.entries[0].money = 500.5;
+    p.install(fractional);
+    assert_eq!(p.rows(idle(), Duration::ZERO)[3], "  501 KC");
+    p.rows(idle(), Duration::ZERO);
+    let revision = p.status().revision;
+    let ptrs: Vec<_> = p
+        .rows(idle(), Duration::from_secs(100))
+        .iter()
+        .map(|s| s.as_ptr())
+        .collect();
+    assert_eq!(p.status().revision, revision);
+    assert_eq!(
+        ptrs,
+        p.rows(idle(), Duration::from_secs(200))
+            .iter()
+            .map(|s| s.as_ptr())
+            .collect::<Vec<_>>()
+    );
+    for operation in [Operation::Reading, Operation::Deleting, Operation::Loading] {
+        let busy = Snapshot {
+            operation,
+            ..idle()
+        };
+        for key in [Key::Activate, Key::Delete, Key::Refresh, Key::Back] {
+            assert_eq!(p.input(key, busy, Duration::ZERO), Action::Consumed);
+        }
+        assert!(p.is_open());
+    }
+    let disabled = Snapshot {
+        enabled: false,
+        ..idle()
+    };
+    assert_eq!(
+        p.input(Key::Refresh, disabled, Duration::ZERO),
+        Action::Consumed
+    );
+    for notice in [
+        Notice::Deleted,
+        Notice::ReadFailed,
+        Notice::WriteFailed,
+        Notice::Unsupported,
+        Notice::NoSave,
+    ] {
+        p.report(notice);
+        assert!(
+            p.rows(idle(), Duration::ZERO)
+                .iter()
+                .all(|s| s.is_ascii() && s.len() <= WIDTH)
+        );
+    }
+    p.input(Key::Up, idle(), Duration::ZERO);
+    assert_eq!(p.status().selected, 6);
+    assert_eq!(
+        p.input(Key::Refresh, idle(), Duration::ZERO),
+        Action::Refresh
+    );
+    assert_eq!(p.input(Key::Back, idle(), Duration::ZERO), Action::Back);
+    assert!(!p.is_open());
+}

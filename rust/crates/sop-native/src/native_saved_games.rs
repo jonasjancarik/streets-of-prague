@@ -1,0 +1,313 @@
+//! Cached saved-games UI. The host owns pause, worker jobs and scene replacement.
+use crate::saves::catalog::{Catalog, Entry, Issue};
+use std::{fmt::Write, time::Duration};
+const ROWS: usize = 14;
+const WIDTH: usize = 48;
+const PAGE: usize = 5;
+const CONFIRM: Duration = Duration::from_secs(3);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Operation {
+    Idle,
+    Reading,
+    Deleting,
+    Loading,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub enabled: bool,
+    pub operation: Operation,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+    Delete,
+    Refresh,
+    Back,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Consumed,
+    Refresh,
+    Load { slot: String },
+    Delete { slot: String },
+    Back,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Notice {
+    None,
+    Deleted,
+    ReadFailed,
+    WriteFailed,
+    Unsupported,
+    NoSave,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Intent {
+    Load,
+    Delete,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Confirmation {
+    slot: String,
+    intent: Intent,
+    until: Duration,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Status<'a> {
+    pub open: bool,
+    pub selected: usize,
+    pub selected_slot: Option<&'a str>,
+    pub entries: usize,
+    pub page: usize,
+    pub issue: Option<Issue>,
+    pub notice: Notice,
+    pub confirming: bool,
+    pub revision: u64,
+}
+pub struct Panel {
+    open: bool,
+    entries: Vec<Entry>,
+    selected: usize,
+    issue: Option<Issue>,
+    notice: Notice,
+    confirm: Option<Confirmation>,
+    lines: [String; ROWS],
+    cache: Option<Snapshot>,
+    dirty: bool,
+    revision: u64,
+}
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            open: false,
+            entries: Vec::new(),
+            selected: 0,
+            issue: None,
+            notice: Notice::None,
+            confirm: None,
+            lines: std::array::from_fn(|_| String::with_capacity(WIDTH)),
+            cache: None,
+            dirty: true,
+            revision: 0,
+        }
+    }
+}
+impl Panel {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn status(&self) -> Status<'_> {
+        Status {
+            open: self.open,
+            selected: self.selected,
+            selected_slot: self.entries.get(self.selected).map(|e| e.slot.as_str()),
+            entries: self.entries.len(),
+            page: self.selected / PAGE,
+            issue: self.issue,
+            notice: self.notice,
+            confirming: self.confirm.is_some(),
+            revision: self.revision,
+        }
+    }
+    pub fn open(&mut self) -> Action {
+        self.open = true;
+        self.notice = Notice::None;
+        self.confirm = None;
+        self.dirty = true;
+        Action::Refresh
+    }
+    pub fn dismiss(&mut self) {
+        self.open = false;
+        self.confirm = None;
+        self.dirty = true;
+    }
+    /// Catalog is already bounded and source-validated on the worker. Stable
+    /// identity survives refresh/reorder; changed contents reset source buttons.
+    pub fn install(&mut self, catalog: Catalog) {
+        let slot = self.entries.get(self.selected).map(|e| e.slot.as_str());
+        let selected = slot
+            .and_then(|slot| catalog.entries.iter().position(|e| e.slot == slot))
+            .unwrap_or(self.selected.min(catalog.entries.len().saturating_sub(1)));
+        if self.entries != catalog.entries || self.issue != catalog.issue {
+            self.confirm = None;
+        }
+        self.entries = catalog.entries;
+        self.issue = catalog.issue;
+        self.selected = selected;
+        self.dirty = true;
+    }
+    pub fn report(&mut self, notice: Notice) {
+        self.notice = notice;
+        self.confirm = None;
+        self.dirty = true;
+    }
+    fn expire(&mut self, now: Duration) {
+        if self.confirm.as_ref().is_some_and(|c| now >= c.until) {
+            self.confirm = None;
+            self.dirty = true;
+        }
+    }
+    pub fn input(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
+        self.expire(now);
+        if !self.open {
+            return Action::Consumed;
+        }
+        if snapshot.operation != Operation::Idle {
+            return Action::Consumed;
+        }
+        if key == Key::Back {
+            self.dismiss();
+            return Action::Back;
+        }
+        if !snapshot.enabled {
+            return Action::Consumed;
+        }
+        if key == Key::Refresh {
+            return Action::Refresh;
+        }
+        if matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) {
+            let n = self.entries.len();
+            if n == 0 {
+                return Action::Consumed;
+            }
+            self.selected = match key {
+                Key::Up => (self.selected + n - 1) % n,
+                Key::Down => (self.selected + 1) % n,
+                Key::Left => self.selected.saturating_sub(PAGE),
+                Key::Right => (self.selected + PAGE).min(n - 1),
+                _ => unreachable!(),
+            };
+            self.confirm = None;
+            self.notice = Notice::None;
+            self.dirty = true;
+            return Action::Consumed;
+        }
+        let Some(entry) = self.entries.get(self.selected) else {
+            return Action::Consumed;
+        };
+        let intent = if key == Key::Delete {
+            Intent::Delete
+        } else {
+            Intent::Load
+        };
+        if intent == Intent::Load && !entry.readable {
+            return Action::Consumed;
+        }
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|c| c.slot == entry.slot && c.intent == intent)
+        {
+            let slot = entry.slot.clone();
+            self.confirm = None;
+            self.notice = Notice::None;
+            self.dirty = true;
+            return match intent {
+                Intent::Load => Action::Load { slot },
+                Intent::Delete => Action::Delete { slot },
+            };
+        }
+        self.confirm = Some(Confirmation {
+            slot: entry.slot.clone(),
+            intent,
+            until: now.saturating_add(CONFIRM),
+        });
+        self.notice = Notice::None;
+        self.dirty = true;
+        Action::Consumed
+    }
+    /// Only confirmation expiry changes with time; identical rows retain their
+    /// storage. No relative-time labels, JSON or file reads on a frame.
+    pub fn rows(&mut self, snapshot: Snapshot, now: Duration) -> &[String] {
+        self.expire(now);
+        if !self.dirty && self.cache == Some(snapshot) {
+            return &self.lines;
+        }
+        self.dirty = false;
+        self.cache = Some(snapshot);
+        self.revision = self.revision.saturating_add(1);
+        for line in &mut self.lines {
+            line.clear();
+        }
+        self.lines[0].push_str("SAVED GAMES");
+        if self.issue.is_some() {
+            self.lines[0].push_str(" - INCOMPLETE");
+        }
+        let first = self.selected / PAGE * PAGE;
+        if self.entries.is_empty() {
+            self.lines[2].push_str(if self.issue.is_some() {
+                "SAVE LIST IS INCOMPLETE"
+            } else {
+                "NO SAVED GAMES YET"
+            });
+        } else {
+            write!(
+                self.lines[1],
+                "{}-{} OF {} - NEWEST FIRST",
+                first + 1,
+                (first + PAGE).min(self.entries.len()),
+                self.entries.len()
+            )
+            .unwrap();
+        }
+        for (index, entry) in self.entries.iter().enumerate().skip(first).take(PAGE) {
+            let row = 2 + (index - first) * 2;
+            let mark = if index == self.selected { ">" } else { " " };
+            if entry.readable {
+                let clock = (entry.clock % 86400.) as u32;
+                write!(
+                    self.lines[row],
+                    "{mark} SAVE {} - {:02}:{:02} - {}",
+                    index + 1,
+                    clock / 3600,
+                    clock / 60 % 60,
+                    if entry.in_car { "CAR" } else { "ON FOOT" }
+                )
+                .unwrap();
+                let money = sop_core::money::js_round(entry.money);
+                if money.abs() < 1e9 {
+                    write!(self.lines[row + 1], "  {money:.0} KC").unwrap();
+                } else {
+                    write!(self.lines[row + 1], "  {money:.2e} KC").unwrap();
+                }
+            } else {
+                write!(self.lines[row], "{mark} SAVE {} - CANNOT OPEN", index + 1).unwrap();
+                self.lines[row + 1].push_str("  DELETE AVAILABLE");
+            }
+        }
+        let message = match snapshot.operation {
+            Operation::Reading => "READING SAVED GAMES",
+            Operation::Deleting => "DELETING SAVE",
+            Operation::Loading => "LOADING GAME",
+            Operation::Idle if !snapshot.enabled => "SAVING IS OFF FOR THIS RUN",
+            Operation::Idle => match self.confirm.as_ref().map(|c| c.intent) {
+                Some(Intent::Load) => "SURE? ENTER AGAIN TO LOAD",
+                Some(Intent::Delete) => "SURE? D AGAIN TO DELETE",
+                None => match self.notice {
+                    Notice::Deleted => "SAVE DELETED",
+                    Notice::ReadFailed => "COULD NOT READ THE SAVES",
+                    Notice::WriteFailed => "COULD NOT UPDATE SAVED GAMES",
+                    Notice::Unsupported => "THIS SAVE IS NOT SUPPORTED YET",
+                    Notice::NoSave => "THIS SAVE IS NO LONGER AVAILABLE",
+                    Notice::None => match self.issue {
+                        Some(Issue::Read) => "INCOMPLETE LIST - READ FAILED",
+                        Some(Issue::Resource) => "SOME SAVES COULD NOT BE LISTED",
+                        None => "LEFT RIGHT PAGE - R REFRESH",
+                    },
+                },
+            },
+        };
+        self.lines[12].push_str(message);
+        self.lines[13].push_str("UP DOWN - ENTER LOAD - D DELETE - ESC BACK");
+        debug_assert!(self.lines.iter().all(|l| l.len() <= WIDTH && l.is_ascii()));
+        &self.lines
+    }
+}
+
+#[cfg(test)]
+#[path = "native_saved_games_tests.rs"]
+mod tests;

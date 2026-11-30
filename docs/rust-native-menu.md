@@ -80,3 +80,21 @@ bounds, not a process-heap guarantee: lossless decoding scratch and a just-read
 value up to FileStorage's existing 16 MiB cap are separate transient costs.
 Raw SaveData owners are released on the worker after summarization. No catalog
 read or formatting is scheduled per simulation/render frame.
+
+The separately prepared `native_saved_games::Panel` consumes that bounded
+catalog without changing the existing connected Menu API. It has five entries
+per page in fourteen cached ASCII rows, Up/Down selection, Left/Right paging,
+Enter to load, D to delete, R to refresh and Escape to return. Load and Delete
+require a second matching press on the same slot within three seconds, following
+source `settings.ts`'s confirmation policy. Unreadable entries cannot load but
+can be deleted. Unchanged catalog refresh retains confirmation; changed contents
+or selection clear it. An incomplete heading remains visible even while another
+notice is shown. UI time is injected independently of the frozen game clock.
+
+The host receives typed Refresh/Load/Delete/Back actions and owns their actual
+worker operations, pause/input routing and transaction receipts. Busy snapshots
+prevent conflicting actions. The panel neither performs file I/O nor invents
+successful outcomes. Its short numerical/foot-or-car summaries leave full source
+street descriptions, relative-time localization and Unicode fonts open. Actual
+multi-slot keyboard wiring and switching Save game to source timestamped new
+slots remain the next integration checkpoint; the hand:1 receipt above is unchanged.

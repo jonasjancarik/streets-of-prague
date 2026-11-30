@@ -2,6 +2,9 @@ use super::super::tests::{capture, game, root};
 use super::*;
 use serde_json::json;
 use sop_app::persistence::SavePatch;
+// Temporary carrier until the integration host declares its real panel module.
+#[path = "../native_saved_games.rs"]
+mod saved_games;
 
 fn put(store: &mut FileStorage, slot: &str, at: f64, area: &str, foot: bool) -> String {
     let mut game = game();
