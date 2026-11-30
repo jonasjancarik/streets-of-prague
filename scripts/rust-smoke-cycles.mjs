@@ -79,6 +79,15 @@ export async function checkCycles({call, step, mark, shot}) {
   assert.equal(receipt.observations.filter(o => o.captured).length, 2,
     `bounded natural population did not show both Bike and Moto: ${JSON.stringify(s.traffic.state)}`);
   await call({op: 'view', view: 'third'});
+  s = await call({op: 'status'});
+  const walked = s.game.distance_walked;
+  // The actual default walker starts outside source interaction reach. Restore
+  // the same north-facing ordinary approach used by the existing car smoke;
+  // the cycle inspection above deliberately changed the camera orbit.
+  await call({op: 'orbit', yaw: Math.PI / 2 - s.game.walker.h, pitch: 0});
+  s = await step({throttle: 1}, 45);
+  assert(s.game.distance_walked - walked > 1, 'ordinary hatch approach did not walk');
+  mark('cycle-hatch-approach', s);
   s = await call({op: 'interact'});
   assert(s.game.boarding.play, 'cycle encounter must use ordinary timed hatch entry');
   for (let i = 0; i < 360 && (!s.game.driving || s.game.boarding.play); i++) { s = await step(); observe(); }
