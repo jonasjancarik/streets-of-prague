@@ -22,6 +22,7 @@ pub mod season;
 pub mod support;
 pub mod timetables;
 pub mod traffic;
+pub mod tree_escape;
 pub mod two_wheel;
 pub mod vehicle;
 pub mod weather;
