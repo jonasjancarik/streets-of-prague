@@ -109,9 +109,12 @@ contract checks, not a CPU timing or FPS claim.
 shift/count, forward differencing, both snap branches, inverse/division behavior,
 zero-height skipping and segment updates. Its dense QuadState is exactly
 44 bytes on native and Wasm. The 32-byte Segment is temporary stack state;
-existing Edge storage is unchanged. This helper requires finite controls already
-clipped into [0,4096] and monotonic quantized Y, matching its future bounded
-canvas placement; it does not clip or silently alter unsupported inputs.
+existing Edge storage is unchanged. This helper requires finite controls with
+actual source FDot6 integer coordinates in [0,4096*256] and monotonic quantized
+Y. Source conic arithmetic can drift a control a fraction of a quantum beyond
+the oval's float boundary; source integer conversion is validated directly.
+There is no added float clamp or epsilon. A separate 64-case/192-state compiled
+source fixture qualifies those small control excursions at both canvas edges.
 
 The pinned Chromium Skia BUILD.gn points at the pinned SkUserConfig.h; neither
 enables legacy-alpha or even-rounding variants. The CPU oracle compiles actual
@@ -159,8 +162,48 @@ node scripts/rust-reference-canvas-quad-clipping.mjs --source-dir CACHE --compil
 scripts/rust.ps1 test -p sop-world --test canvas_quad_clipping_private --locked --offline
 ```
 
-Walker integration and pixel admission are still pending. All admitted cases
-must match raw Chrome bytes, including
+## Private mixed renderer qualification
+
+A cfg(test)-private mixed path now connects the agreed arena and shared walkers.
+Preflight executes bounded source geometry/counts without heap allocation, then
+allocates one prepared metadata sequence, the shared six raster buffers and one
+dense state sidecar. Circles are separate source fills. Existing fills, owned
+source strokes and circles interleave in order using that same kit.
+
+All 117 admitted ArcPaint cases from the original 149-case reference match every
+raw red byte, including nine actual tree cases and ordered fill/stroke/circle
+composition. The other 32 negative/zero/tiny-radius inputs return explicit
+Invalid/Unsupported within this scoped API. The original reference is unchanged.
+
+An additional 1,522 actual GPU-disabled Chrome 158 cases retain 5,340,160 pixels:
+curve/clip and subdivision-power boundaries, 4096-pixel canvas edges, overlapping
+fills, all 256 red paint values over five red backgrounds, and actual white paint.
+Default and forced ArcPaint-enabled bytes match exactly. Rust matches every
+admitted byte; disabled ArcPaint differs in two geometry cases, as recorded.
+The first 239 boundary cases' pixels were verified unchanged when paint coverage
+was appended. The new full raw-red SHA256 is
+`b7fb56b1c45cf3a0b258f762e83b4f5d5bde4b17578cc3a4ffef393ac61a2a4c`.
+
+```text
+node scripts/rust-reference-canvas-circles.mjs --boundary-fixture --scalar-exe SCALAR_EXE
+node scripts/rust-reference-canvas-quadratic-edges.mjs --quantum-fixture --source-dir CACHE --compiler CXX --output-dir CACHE
+scripts/rust.ps1 test -p sop-world --lib canvas_lines::curve --locked --offline
+```
+
+Both one and one hundred circles use exactly eight heap allocation requests:
+prepared metadata, the six shared raster buffers, and the optional arena. Every
+injected allocation failure releases all earlier allocations; no failed output
+is returned. Mixed owned open/closed strokes exercise all their additional
+allocation failures and cleanup as well. A minimum shared scratch-cap search
+bounds measured requested-heap peak bytes; cap-1 fails before any allocation.
+The same scratch cap also charges caller wrapper metadata overlap and typed
+temporary buffers, including bounded source recursion. Compiler call-frame and
+allocator overhead are outside these logical/requested-byte metrics. The old
+line entry retains exactly six allocation requests. No timing/FPS claim follows.
+
+The public curve entry is still unadmitted while final checks are completed.
+Full furniture zone production and its native wiring remain separate. All
+admitted cases must continue matching raw Chrome bytes, including
 new curve/clip boundaries and composed red fringes. Unsupported small-radius
 fallbacks must fail explicitly rather than being relabelled as the oval branch.
 The actual worker reserved-lamp producer remains a source-input qualification

@@ -98,6 +98,7 @@ fn update_line(
     true
 }
 
+#[cfg(test)]
 impl Segment {
     pub fn go(&mut self, y: i32) {
         if y == self.y.wrapping_add(ONE) {
@@ -124,11 +125,20 @@ impl QuadState {
         // Quadratic setup follows source clipping to the bounded canvas. This
         // private scalar admission prevents float->int and coefficient overflow
         // outside the intended future 4096px canvas domain.
-        if points.iter().flatten().any(|v| *v < 0.0 || *v > 4096.0) {
+        if points.iter().flatten().any(|v| v.abs() > 8192.0) {
             return Err(Error::Limit);
         }
         let [[mut x0, mut y0], [x1, y1], [mut x2, mut y2]] =
             points.map(|p| p.map(|v| (v * 256.0) as i32));
+        // Source conic float operations can drift a control by less than one
+        // FDot6 quantum outside the original oval bound. Validate the actual
+        // source integer conversion; do not insert a float clamp/epsilon.
+        if [x0, y0, x1, y1, x2, y2]
+            .iter()
+            .any(|v| *v < 0 || *v > 4096 * 256)
+        {
+            return Err(Error::Limit);
+        }
         let mut edge = Segment {
             winding: 1,
             ..Segment::default()

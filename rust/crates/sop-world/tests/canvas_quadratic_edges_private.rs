@@ -104,7 +104,7 @@ fn pinned_analytic_states_match_setup_updates_and_continuity() {
     .read_to_end(&mut bytes)
     .unwrap();
     assert!(bytes.len() <= 64 * 1024 * 1024);
-    let f: Fixture = serde_json::from_slice(&bytes).unwrap();
+    let mut f: Fixture = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(f.samples.len(), 5010);
     assert_eq!(
         f.samples
@@ -113,6 +113,26 @@ fn pinned_analytic_states_match_setup_updates_and_continuity() {
             .sum::<usize>(),
         14298
     );
+    let mut boundary = Vec::new();
+    GzDecoder::new(
+        include_bytes!("../../../tests/fixtures/canvas-quadratic-quantum-boundaries.json.gz")
+            .as_slice(),
+    )
+    .take(1024 * 1024 + 1)
+    .read_to_end(&mut boundary)
+    .unwrap();
+    assert!(boundary.len() <= 1024 * 1024);
+    let boundary: Fixture = serde_json::from_slice(&boundary).unwrap();
+    assert_eq!(boundary.samples.len(), 64);
+    assert_eq!(
+        boundary
+            .samples
+            .iter()
+            .map(|s| s.expected.states.len())
+            .sum::<usize>(),
+        192
+    );
+    f.samples.extend(boundary.samples);
     for sample in f.samples.iter().chain(f.samples.iter().rev()) {
         ALLOCS.with(|n| n.set(0));
         TRACK.with(|v| v.set(true));
@@ -186,7 +206,7 @@ fn all_bounded_update_work_failures_and_invalid_inputs_are_explicit() {
             Err(Error::Limit)
         );
     }
-    for value in [-1.0, 4096.0005] {
+    for value in [-1.0, 4096.004] {
         let mut bad = points;
         bad[0][0] = value;
         assert_eq!(QuadState::setup(bad, &mut |_| Ok(())), Err(Error::Limit));

@@ -9,6 +9,7 @@ import {chromium} from 'playwright';
 import ts from 'typescript';
 
 const root = new URL('../', import.meta.url);
+const boundaryOnly = process.argv.includes('--boundary-fixture');
 const hash = b => createHash('sha256').update(b).digest('hex');
 const scalarExe = process.argv[process.argv.indexOf('--scalar-exe') + 1];
 if (!process.argv.includes('--scalar-exe') || !scalarExe) throw Error('--scalar-exe required');
@@ -56,6 +57,27 @@ for (const c of treeFixture.cases.filter(c => c.name.startsWith('real:'))) {
 // Survey-lamp loop inputs are explicitly synthetic Float32 values here; the
 // upstream tree fixture does not contain worker-produced reserved lamps.
 cases.push({name:'source-reserved:synthetic-f32',geo:base,scale:1,red:40,commands:[],reserved:[1/3,2/3,31.999999,32.000001,63.9,63.8]});
+if(boundaryOnly){
+  cases.length=0;
+  const fbits=v=>{const b=Buffer.alloc(4);b.writeFloatLE(v);return b.readUInt32LE();};
+  const frombits=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b.readFloatLE();};
+  const addExtent=(name,size,commands,red=120)=>cases.push({name,geo:{size,origin:[0,0]},scale:1,red,commands:commands.map(([u,v,r])=>[u,size[1]-v,r])});
+  for(const r of [1,1.6,4,16,42.2])for(const d of [-1e-6,0,1e-6])for(const [u,v] of [[-r+d,32],[r+d,32],[64-r+d,32],[64+r+d,32],[32,-r+d],[32,r+d],[32,64-r+d],[32,64+r+d],[32.125+d,32.375],[32.249999+d,32.500001]])add(`curve-clip:${r}:${d}:${u}:${v}`,[[u,v,r]],[40,80,120][cases.length%3]);
+  for(let power=0;power<5;power++){
+    const boundary=.25*4**power/(Math.abs((Math.SQRT1_2-1)/(4*(1+Math.SQRT1_2)))*Math.SQRT2),b=fbits(boundary);
+    for(const delta of [-2,-1,0,1,2])for(const side of [-1,1]){
+      const r=frombits(b+delta);add(`curve-power:${power}:${delta}:${side}`,[[(side<0?-r:64+r)+side*.0001,31.875,r]],120);
+    }
+  }
+  for(const offset of [-1/65536,0,1/65536])for(const radius of [1,1.6,4,16])for(const axis of [0,1]){
+    const size=axis===0?[4096,32]:[32,4096];const center=axis===0?[4096-radius+offset,16]:[16,4096-radius+offset];addExtent(`curve-canvas-max:${axis}:${radius}:${offset}`,size,[[...center,radius]],80);
+  }
+  for(const r of [1,4,16])for(const d of [-1/256,-1e-7,0,1e-7,1/256])add(`curve-compose:${r}:${d}`,[[16+d,32.125,r],[16+r+d,32.125,r],[16,32.125,r]],40);
+  for(const red of [0,40,80,120,255])for(let paint=0;paint<256;paint++){
+    addExtent(`curve-paint:${red}:${paint}`,[32,32],[[16.125,15.875,4]],red);cases.at(-1).paint=paint;
+  }
+  for(const red of [0,120,255]){addExtent(`curve-white:${red}`,[32,32],[[16.125,15.875,4]],red);cases.at(-1).paint_white=true;}
+}
 
 const launchArgs = ['--disable-gpu', '--disable-software-rasterizer'];
 const profiles = [{name:'default',flag:[]},{name:'enabled',flag:['--enable-blink-features=CanvasUsesArcPaintOp']},{name:'disabled',flag:['--disable-blink-features=CanvasUsesArcPaintOp']}];
@@ -76,6 +98,7 @@ for (const profile of profiles) {
         ctx.fillStyle=`rgb(${c.red},0,0)`;ctx.fillRect(0,0,canvas.width,canvas.height);
         if(c.ordered){ctx.fillStyle='rgb(40,0,0)';ctx.fillRect(0,0,36.25,64);ctx.strokeStyle='#000';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(0,26.75);ctx.lineTo(64,26.75);ctx.stroke();}
         ctx.fillStyle='#000';
+        if(c.paint_white)ctx.fillStyle='#fff';else if(c.paint!==undefined)ctx.fillStyle=`rgb(${c.paint},0,0)`;
         const args=[],errors=[];
         const arc=ctx.arc.bind(ctx);
         ctx.arc=(...a)=>{args.push(a.slice(0,3));try{arc(...a);}catch(e){errors.push(e.name);throw e;}};
@@ -86,7 +109,7 @@ for (const profile of profiles) {
         if(c.after_fill){ctx.fillStyle='rgb(120,0,0)';ctx.fillRect(32.25,0,31.75,64);}
         const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
         const red=new Uint8Array(canvas.width*canvas.height);
-        for(let i=0;i<red.length;i++){if(rgba[i*4+3]!==255||rgba[i*4+1]||rgba[i*4+2])throw Error('nonopaque/red source');red[i]=rgba[i*4];}
+        for(let i=0;i<red.length;i++){if(rgba[i*4+3]!==255||(!c.paint_white&&(rgba[i*4+1]||rgba[i*4+2])))throw Error('nonopaque/red source');red[i]=rgba[i*4];}
         return{width:canvas.width,height:canvas.height,red:Array.from(red),args,errors};
       },{program,c});
       if(profile.name==='default') Object.assign(c,{pixels:result.red,width:result.width,height:result.height,args:result.args,errors:result.errors,pixel_sha256:hash(Buffer.from(result.red)),profiles:{}});
@@ -106,10 +129,10 @@ if(traces.length!==samples.length)throw Error('scalar trace count');
 samples.forEach((s,i)=>s.trace=traces[i]);
 const rawHash=createHash('sha256');for(const c of cases)rawHash.update(Buffer.from(c.pixels));
 const scalarSource=readFileSync(new URL('scripts/reference-canvas-circle-scalars.cpp',root));
-const value={scope:'isolated full-circle opaque identity dispatch/scalars; actual Chrome red pixels retained for FUTURE AA qualification; no native circle raster admission',engines,node:process.versions,
+const value={scope:boundaryOnly?'additional raw full-circle curve/clip/power/4096-canvas composition boundaries; same actual source helper, no renderer admission':'isolated full-circle opaque identity dispatch/scalars; actual Chrome red pixels retained for FUTURE AA qualification; no native circle raster admission',engines,node:process.versions,
   source_hashes:Object.fromEntries(Object.entries(sources).map(([p,s])=>[p,hash(s)])),tree_fixture:{path:treePath,sha256:hash(treeBytes),browser:treeFixture.browser,hashes:treeFixture.hashes},
   scalar_adapter:{source:'scripts/reference-canvas-circle-scalars.cpp',sha256:hash(scalarSource),compiler:process.env.CIRCLE_SCALAR_COMPILER??'UNRECORDED',flags:'-std=c++20 -O2 -ffp-contract=off -static; source-derived isolated adapter, not internal instrumentation'},
   raw_red_sha256:rawHash.digest('hex'),circle_body:circle,cases:cases.map(({tree_words,...c})=>c),samples};
 const bytes=Buffer.from(JSON.stringify(value));if(bytes.length>32*1024*1024)throw Error('fixture 32MiB cap '+bytes.length);
-writeFileSync(new URL('rust/tests/fixtures/canvas-circles-audit.json.gz',root),gzipSync(bytes));
+writeFileSync(new URL(boundaryOnly?'rust/tests/fixtures/canvas-circle-boundaries.json.gz':'rust/tests/fixtures/canvas-circles-audit.json.gz',root),gzipSync(bytes));
 console.log(JSON.stringify({cases:cases.length,samples:samples.length,pixels:cases.reduce((n,c)=>n+c.pixels.length,0),decoded_bytes:bytes.length,raw_red_sha256:value.raw_red_sha256,enabled_changed:cases.filter(c=>c.profiles.enabled.changed).length,disabled_changed:cases.filter(c=>c.profiles.disabled.changed).length}));

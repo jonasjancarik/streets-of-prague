@@ -7,6 +7,8 @@
 //! BSD terms: rust/third_party/skia/LICENSE. See docs/rust-canvas-lines.md.
 //! This is data preparation, not a general Canvas/color/curve renderer.
 mod blit;
+#[cfg(test)]
+mod curve;
 mod edge;
 mod path;
 mod scan;
