@@ -27,7 +27,7 @@ pub struct PreparedTile {
     pub chunks: Vec<crate::chunks::Chunk>,
     /// Immutable CPU cache survives GPU loss; the host prepares GPU resources.
     pub facades: Option<Arc<crate::facade_route::PreparedTile>>,
-    pub stone_chunks: Vec<crate::facade_route::StoneChunk>,
+    pub facade_chunks: Vec<crate::facade_route::FacadeChunk>,
     /// Optional presentation failure never certifies absent source geometry.
     pub facade_error: Option<String>,
     /// Missing legacy graph fields do not masquerade as an empty graph, and
@@ -220,7 +220,7 @@ impl TileBytes {
         let mut building_triangles = 0;
         let mut roofs = crate::roof_surface::RoofSurface::default();
         let mut facades = None;
-        let mut stone_chunks = Vec::new();
+        let mut facade_chunks = Vec::new();
         let mut facade_error = self.facades.as_ref().err().cloned();
         if let Some(counts) = &tile.ipr {
             let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
@@ -245,13 +245,13 @@ impl TileBytes {
                         self.ipr.as_ref().context("facade IPR input missing")?,
                     )?;
                     // apply is transactional and accepts only this pristine IPR.
-                    let chunks = prepared.apply(&mut ipr)?;
+                    let chunks = prepared.apply_families(&mut ipr)?;
                     Ok((Arc::new(prepared), chunks))
                 })();
                 match result {
                     Ok((owner, chunks)) => {
                         facades = Some(owner);
-                        stone_chunks = chunks;
+                        facade_chunks = chunks;
                     }
                     Err(error) => facade_error = Some(format!("{error:#}")),
                 }
@@ -296,17 +296,17 @@ impl TileBytes {
                     + std::mem::size_of::<crate::facade_route::PreparedTile>()
                     + 2 * std::mem::size_of::<usize>() // Arc strong/weak counters
             }),
-            stone_chunks
+            facade_chunks
                 .iter()
-                .map(crate::facade_route::StoneChunk::retained_bytes)
+                .map(crate::facade_route::FacadeChunk::retained_bytes)
                 .sum(),
-            stone_chunks.capacity() * std::mem::size_of::<crate::facade_route::StoneChunk>(),
+            facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
         ])?;
         Ok(PreparedTile {
             world: Arc::new(world),
             chunks,
             facades,
-            stone_chunks,
+            facade_chunks,
             facade_error,
             navigation,
             sound,

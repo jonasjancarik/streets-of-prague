@@ -14,6 +14,28 @@ pub const MAX_RETAINED_BYTES: usize = 192 * 1024 * 1024;
 pub const MAX_PREPARATION_BYTES: usize = 256 * 1024 * 1024;
 pub const MAX_WORK: usize = 200_000_000;
 const HEADER: usize = 64;
+mod display;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FacadeFamily {
+    Stone,
+    Display,
+}
+/// Both streams and the FlatLit fallback travel under one tile ticket.
+pub struct FacadeChunk {
+    pub family: FacadeFamily,
+    pub geometry: StoneChunk,
+}
+impl FacadeChunk {
+    pub fn bytes(&self) -> usize {
+        self.geometry.bytes()
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.geometry.retained_bytes()
+    }
+    pub fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
+        self.geometry.visible(matrix)
+    }
+}
 #[derive(Deserialize)]
 pub struct Provenance {
     pub version: u32,
@@ -79,6 +101,19 @@ impl PreparedTile {
     /// Only the ORIGINAL Mesh::ipr is accepted. All derived allocations and
     /// validation finish before mutation; rejected caches leave coarse intact.
     pub fn apply(&self, coarse: &mut Mesh) -> Result<Vec<StoneChunk>> {
+        Ok(self
+            .apply_kinds(coarse, false)?
+            .into_iter()
+            .map(|c| c.geometry)
+            .collect())
+    }
+    /// Complete live primary wall: stone2..4 and display9 get typed streams;
+    /// remaining kinds retain ordinary fine FlatLit geometry. Every typed
+    /// stream also keeps its44/index fallback. Cache v1 stays unchanged.
+    pub fn apply_families(&self, coarse: &mut Mesh) -> Result<Vec<FacadeChunk>> {
+        self.apply_kinds(coarse, true)
+    }
+    fn apply_kinds(&self, coarse: &mut Mesh, displays: bool) -> Result<Vec<FacadeChunk>> {
         ensure!(
             coarse.vertices.len() == self.provenance.ipr_triangles * 3
                 && coarse.visibility.is_empty()
@@ -86,7 +121,11 @@ impl PreparedTile {
                 && coarse.double_sided.is_empty(),
             "facade apply needs pristine IPR mesh"
         );
-        let max_output = self.primary_triangles * 3 * (44 + 36 + 4) + coarse.vertices.len() * 44;
+        // Expanded worst case includes BOTH typed streams, index and display
+        // sorting scratch; the old stone subset can remain independently owned.
+        let max_output = self.primary_triangles
+            * (3 * (44 + 36 + 4) + 16 + size_of::<FacadeChunk>())
+            + coarse.vertices.len() * 44;
         ensure!(
             max_output + self.retained <= MAX_PREPARATION_BYTES,
             "facade apply peak budget"
@@ -102,7 +141,7 @@ impl PreparedTile {
                     .counts
                     .iter()
                     .enumerate()
-                    .filter(|(k, _)| !(2..=4).contains(k))
+                    .filter(|(k, _)| !(2..=4).contains(k) && !(displays && *k == 9))
                     .map(|(_, n)| n * 3)
                     .sum::<usize>(),
         )?;
@@ -130,7 +169,8 @@ impl PreparedTile {
         for g in &self.groups {
             let f = g.facade.complete().input();
             for t in 0..f.position.len() / 9 {
-                if (2..=4).contains(&(f.detail[t * 12 + 2] as usize)) {
+                let kind = f.detail[t * 12 + 2] as usize;
+                if (2..=4).contains(&kind) || (displays && kind == 9) {
                     continue;
                 }
                 for v in t * 3..t * 3 + 3 {
@@ -142,7 +182,22 @@ impl PreparedTile {
                     });
                 }
             }
-            chunks.extend(partition(g.facade.stone())?);
+            chunks.extend(
+                partition(g.facade.stone())?
+                    .into_iter()
+                    .map(|geometry| FacadeChunk {
+                        family: FacadeFamily::Stone,
+                        geometry,
+                    }),
+            );
+            if displays {
+                chunks.extend(display::partition(g.facade.complete())?.into_iter().map(
+                    |geometry| FacadeChunk {
+                        family: FacadeFamily::Display,
+                        geometry,
+                    },
+                ));
+            }
         }
         if fine_start < next.vertices.len() {
             next.visibility.push(VisibilityRange {

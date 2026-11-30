@@ -179,9 +179,9 @@ fn cache_applies_visibility_after_roofs_and_keeps_cpu_owner() {
     let t = b.build(i).unwrap();
     assert!(t.facade_error.is_none(), "{:?}", t.facade_error);
     assert_eq!(
-        t.stone_chunks
+        t.facade_chunks
             .iter()
-            .map(|c| c.indices.len())
+            .map(|c| c.geometry.indices.len())
             .sum::<usize>(),
         3
     );
@@ -196,6 +196,36 @@ fn cache_applies_visibility_after_roofs_and_keeps_cpu_owner() {
     assert!(owner.upgrade().is_none());
 }
 #[test]
+fn display_is_typed_once_and_joinery_stays_ordinary_fallback() {
+    for (kind, typed) in [(9., true), (5., false), (1., false)] {
+        let (i, s) = inputs();
+        let mut caches = Memory::default();
+        caches
+            .files
+            .insert("tiles/0_0.facades.bin".into(), cache(&s, kind));
+        let mut b = bytes(&s, &i);
+        immediate(b.fetch_facades(&caches, &s));
+        let t = b.build(i).unwrap();
+        assert!(t.facade_error.is_none(), "{:?}", t.facade_error);
+        let fine = t
+            .chunks
+            .iter()
+            .filter(|c| c.visibility.street_only)
+            .map(|c| c.indices.len())
+            .sum::<usize>();
+        assert_eq!(fine, if typed { 0 } else { 3 });
+        assert_eq!(t.facade_chunks.len(), usize::from(typed));
+        if typed {
+            let c = &t.facade_chunks[0];
+            assert_eq!(c.family, sop_world::facade_route::FacadeFamily::Display);
+            assert_eq!(c.geometry.indices, [0, 1, 2]);
+            assert!(c.geometry.attributes.iter().all(|a| a.detail[2] == 9.));
+            assert_eq!(c.bytes(), 3 * (44 + 36 + 4));
+        }
+        assert!(t.chunks.iter().any(|c| c.visibility.above_only));
+    }
+}
+#[test]
 fn flat_primary_fallback_keeps_genuine_street_range_through_merge() {
     let (i, s) = inputs();
     let mut caches = Memory::default();
@@ -206,7 +236,7 @@ fn flat_primary_fallback_keeps_genuine_street_range_through_merge() {
     immediate(b.fetch_facades(&caches, &s));
     let t = b.build(i).unwrap();
     assert!(t.facades.is_some());
-    assert!(t.stone_chunks.is_empty());
+    assert!(t.facade_chunks.is_empty());
     assert!(t.chunks.iter().any(|c| c.visibility.street_only));
     assert!(t.chunks.iter().any(|c| c.visibility.above_only));
 }
@@ -236,7 +266,7 @@ fn stale_raw_inputs_or_corruption_fall_back_atomically() {
         let mut b = bytes(&s, &i);
         immediate(b.fetch_facades(&caches, &s));
         let t = b.build(i).unwrap();
-        assert!(t.facades.is_none() && t.stone_chunks.is_empty(), "{key}");
+        assert!(t.facades.is_none() && t.facade_chunks.is_empty(), "{key}");
         assert!(t.facade_error.is_some(), "{key}");
         assert_eq!(shape(&t), shape(&base), "{key}");
     }
@@ -322,7 +352,7 @@ fn actual_source_route_cache_prepares_real_fetched_tiles() -> Result<()> {
         let t = b.build(index.clone())?;
         assert!(t.facade_error.is_none(), "{:?}", t.facade_error);
         assert!(t.facades.is_some());
-        assert!(!t.stone_chunks.is_empty());
+        assert!(!t.facade_chunks.is_empty());
         assert!(t.chunks.iter().any(|c| c.visibility.above_only));
         assert!(t.cpu_budget_bytes > baseline.cpu_budget_bytes);
     }
