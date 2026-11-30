@@ -88,10 +88,10 @@ not GPU texture/filtering/precision evidence. Source float mod uses
 The CPU bilinear sampler separately checks texel centers, repeat seams and clamp
 edges without color transfer or alpha modification.
 
-Full skyAt composition, cloudy deck/fbm, glow/disc/stars, source fallback bank
-loading state and degenerate direction behavior remain later gates. In
-particular descending star smoothstep and zenith normalize are not silently
-redefined here. Actual host graphics/showDome/camera inputs, coherent fog/dome
+The [next pure composition/ray checkpoint](rust-sky-composition.md) qualifies
+full sampled skyAt math separately. Current WGSL defines descending star
+smoothstep; source zenith normalize remains explicitly degenerate. Neither
+behavior is silently redefined here. Actual host graphics/showDome/camera inputs, coherent fog/dome
 bindings, complete owner/resource readiness, resize/recreation, source GPU atlas
 sampling and overhead/TPV/eye views remain required before activation.
 

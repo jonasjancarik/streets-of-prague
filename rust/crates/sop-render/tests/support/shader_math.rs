@@ -189,6 +189,13 @@ impl Eval<'_> {
                     M::Floor => a.map(f32::floor),
                     M::Fract => a.map(|x| x - x.floor()),
                     M::Atan2 => a.zip(b.as_ref().unwrap(), f32::atan2),
+                    M::Step => a.zip(
+                        b.as_ref().unwrap(),
+                        |edge, x| if x >= edge { 1. } else { 0. },
+                    ),
+                    M::Length => {
+                        Value::Float(a.components().iter().map(|x| x * x).sum::<f32>().sqrt())
+                    }
                     M::Min => a.zip(b.as_ref().unwrap(), f32::min),
                     M::Max => a.zip(b.as_ref().unwrap(), f32::max),
                     M::Clamp => a

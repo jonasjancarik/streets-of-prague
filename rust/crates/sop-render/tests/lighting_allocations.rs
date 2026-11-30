@@ -80,6 +80,20 @@ fn first_repeated_reordered_source_lighting_uses_no_heap() {
         )
         .unwrap();
         std::hint::black_box(sky);
+        let ray = sop_render::sky_composition::SkyRay {
+            direction: [0.3, 0.2, -0.7],
+            over: [83.7, -133.9],
+        };
+        let samples = sop_render::sky_composition::SkySamples {
+            deck_noise: [0.12, 0.38, 0.73, 0.24],
+            bank: [[0.3, 0.2, 0.6, 0.45]; 4],
+            cloud: [0.74, 0.28, 0.71],
+            bank_ready: k % 2 == 0,
+        };
+        std::hint::black_box(
+            sop_render::sky_composition::SkySamplePlan::new(&sky, ray, samples.bank_ready).unwrap(),
+        );
+        std::hint::black_box(sop_render::sky_composition::compose_sky(&sky, ray, samples).unwrap());
     }
     let allocations = COUNT.with(|n| n.replace(None)).unwrap();
     assert_eq!(allocations, 0);
