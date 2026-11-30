@@ -1614,6 +1614,18 @@ impl App {
         self.audio_events.before_walk(foot_view);
         let foot_before = [self.game.walker.x, self.game.walker.y];
         self.game.tick_with_options(&world, ctl, dt, play_options);
+        // Bind genuine notifications to the occupied actor before a fall/exit
+        // returns that same body to loose ownership and restores the hatch.
+        let impacts = self.game.take_native_impacts();
+        let key = self.car_key();
+        self.audio_events
+            .crashes(
+                impacts,
+                key,
+                traffic_listener(&self.game, self.camera, key),
+                self.sound.as_mut(),
+            )
+            .map_err(anyhow::Error::msg)?;
         if let Some(fall) = self.player_vehicle.controller_fall(&self.game) {
             let (motion, _) = self
                 .city_motion
