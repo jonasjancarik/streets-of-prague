@@ -6,6 +6,8 @@ use wgpu::util::DeviceExt;
 pub mod actors;
 pub mod atmosphere;
 pub mod avatar;
+pub mod building_plaster_base;
+pub mod building_plaster_mips;
 mod canonical_hash;
 pub mod hatch;
 mod hud;
@@ -22,6 +24,7 @@ mod source_shaders;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
+pub mod device_loss;
 pub mod diagnostics;
 pub mod grade;
 mod pages;
@@ -63,6 +66,7 @@ pub struct Renderer {
     detailed_avatar: Option<avatar::ReadyAvatar>,
     detailed_avatar_visible: bool,
     lighting_owner: std::sync::Arc<()>,
+    device_loss: device_loss::DeviceLossState,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
     shared_atmosphere: Option<shared_atmosphere::ReadyAtmosphere>,
     source_generation: u64,
@@ -158,6 +162,9 @@ impl Renderer {
         device.on_uncaptured_error(std::sync::Arc::new(|error| {
             tracing::error!(%error, "uncaptured GPU error");
         }));
+        let lighting_owner = std::sync::Arc::new(());
+        let device_loss =
+            device_loss::DeviceLossState::install_at_creation(&device, &lighting_owner);
         let format = surface
             .map(|s| {
                 s.get_capabilities(&adapter)
@@ -239,7 +246,8 @@ impl Renderer {
             hatch: None,
             detailed_avatar: None,
             detailed_avatar_visible: false,
-            lighting_owner: std::sync::Arc::new(()),
+            lighting_owner,
+            device_loss,
             shared_lighting: None,
             shared_atmosphere: None,
             source_generation: 0,
@@ -277,6 +285,32 @@ impl Renderer {
                 ),
             ],
         })
+    }
+    pub async fn prepare_stone_plaster(
+        &self,
+        base: &building_plaster_base::CanonicalPlasterBase,
+    ) -> Result<building_plaster_mips::ReadyPlaster> {
+        building_plaster_mips::prepare(
+            &self.device,
+            &self.queue,
+            &self.lighting_owner,
+            &self.device_loss,
+            base,
+            self.adapter
+                .get_texture_format_features(building_plaster_mips::FORMAT),
+            self.adapter.get_downlevel_capabilities().flags,
+        )
+        .await
+    }
+    pub fn check_stone_plaster(&self, ready: &building_plaster_mips::ReadyPlaster) -> Result<()> {
+        ready.check_owner(&self.lighting_owner)
+    }
+    pub fn device_loss(&self) -> &device_loss::DeviceLossState {
+        &self.device_loss
+    }
+    pub fn poll_device_loss(&self) -> Result<()> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)
     }
     /// Prepare every streamed world material variant before the host signals
     /// readiness. No tile upload or draw creates pipelines.

@@ -1005,3 +1005,12 @@ forced mute. Actual transit snapshots/global producer order and whole constructo
 randomness remain gates. See [tram bank](rust-tram-bank-audio.md),
 [tram DSP](rust-tram-dsp-audio.md), [tram facade](rust-tram-facade-audio.md) and
 [native attachment](rust-native-tram-audio.md).
+
+Source plaster texture preparation now matches all ten actual Chrome mip levels
+exactly on Native/Portable-shaped native limits and after device recreation.
+Actual loss callback/error/owner checks pass; material/whole-wall admission remains
+open. See [plaster resources](rust-plaster-mips.md). Native also recovers three
+actual scripted device destructions while retaining CPU game/world/save state,
+including two pending-work surface-fault drains. General hardware/platform loss
+and complete-scene performance remain gates; see
+[native device recovery](rust-native-device-loss.md).

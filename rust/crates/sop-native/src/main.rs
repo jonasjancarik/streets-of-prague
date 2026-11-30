@@ -253,6 +253,8 @@ struct App {
     gpu: Option<Box<Gpu>>,
     initializing: bool,
     generation: u64,
+    last_device_fault: Option<serde_json::Value>,
+    surface_fault_drains: u64,
     suspended: bool,
     occluded: bool,
     camera: Option<Camera>,
@@ -792,6 +794,27 @@ impl App {
             let result = snapshot.place(target.local).map_err(|e| format!("{e:#}"));
             let _ = proxy.send_event(Event::HospitalPlaced(epoch, result));
         });
+    }
+    fn recover_observed_device_loss(&mut self) -> bool {
+        let fault = self.gpu.as_ref().and_then(|gpu| {
+            let polled = gpu.renderer.poll_device_loss();
+            let loss = gpu.renderer.device_loss().snapshot()?;
+            Some(serde_json::json!({
+                "generation": self.generation,
+                "error": polled.err().map(|error| format!("{error:#}")),
+                "callback": { "reason": format!("{:?}", loss.reason), "message": loss.message },
+            }))
+        });
+        let Some(fault) = fault else { return false };
+        self.profiler.marker("device_lost", fault.clone());
+        self.last_device_fault = Some(fault);
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .expect("GPU generation exhausted");
+        self.gpu = None;
+        self.initialize();
+        true
     }
     fn initialize(&mut self) {
         if self.suspended || self.initializing || self.gpu.is_some() {
@@ -1614,8 +1637,19 @@ impl App {
         );
     }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
+        // A command may arrive before the next redraw after actual destruction.
+        // Retire the observed device before capture/refresh or any upload.
+        self.recover_observed_device_loss();
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
+            value["graphics"] = serde_json::json!({
+                "generation": self.generation,
+                "ready": self.gpu.is_some(),
+                "initializing": self.initializing,
+                "observed_lost": self.gpu.as_ref().is_some_and(|g| g.renderer.device_loss().is_lost()),
+                "last_fault": self.last_device_fault,
+                "surface_fault_drains": self.surface_fault_drains,
+            });
             value["recovery"] = self.recovery.status(&self.random);
             value["hospital_error"] = serde_json::json!(self.hospital_error);
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
@@ -1677,6 +1711,16 @@ impl App {
                     .unwrap_or(0.)
             };
             return serde_json::json!({"ready_ms":self.ready_ms,"size":self.gpu.as_ref().map(|g|[g.config.width,g.config.height]),"p95_ms":at(0.95),"p99_ms":at(0.99),"max_ms":sorted.last(),"over_50_ms":sorted.iter().filter(|&&t|t>50.).count(),"raw_frame_ms":self.frame_times});
+        }
+        if matches!(command, Command::GpuDestroy) {
+            if !self.options.scripted {
+                return serde_json::json!({"error":"device destruction requires the opt-in scripted lifecycle harness"});
+            }
+            let Some(gpu) = &self.gpu else {
+                return serde_json::json!({"error":"no ready device to destroy"});
+            };
+            gpu.renderer.device.destroy();
+            return serde_json::json!({"destroy_requested":true,"generation":self.generation});
         }
         let Some(mvp) = &self.mvp else {
             return serde_json::json!({"ready":false});
@@ -1870,7 +1914,11 @@ impl App {
                     s.retry();
                 }
             }
-            Command::Status | Command::Shutdown | Command::Metrics | Command::Save { .. } => {}
+            Command::Status
+            | Command::Shutdown
+            | Command::Metrics
+            | Command::Save { .. }
+            | Command::GpuDestroy => {}
         }
         if let Some(error) = error {
             return serde_json::json!({"error":error});
@@ -2358,6 +2406,11 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                // Poll delivers the actual callback even when an idle lost
+                // device reports QueueEmpty. Retire before streaming uploads.
+                if self.recover_observed_device_loss() {
+                    return;
+                }
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f64();
                 self.last_frame = now;
@@ -2624,6 +2677,14 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     wgpu::CurrentSurfaceTexture::Lost => {
+                        self.surface_fault_drains = self.surface_fault_drains.saturating_add(1);
+                        let _ = gpu.renderer.device.poll(wgpu::PollType::Wait {
+                            submission_index: None,
+                            timeout: Some(Duration::from_secs(5)),
+                        });
+                        if self.recover_observed_device_loss() {
+                            return;
+                        }
                         self.generation += 1;
                         self.gpu = None;
                         self.initialize();
@@ -2632,7 +2693,19 @@ impl ApplicationHandler<Event> for App {
                     wgpu::CurrentSurfaceTexture::Timeout
                     | wgpu::CurrentSurfaceTexture::Occluded => return,
                     wgpu::CurrentSurfaceTexture::Validation => {
-                        self.fail(event_loop, "surface validation error".into());
+                        // Device destruction invalidates the surface before its
+                        // loss callback is delivered if prior work is pending.
+                        // Drain only this fault path, with a finite timeout;
+                        // without an actual loss observation validation stays fatal.
+                        self.surface_fault_drains = self.surface_fault_drains.saturating_add(1);
+                        let drained = gpu.renderer.device.poll(wgpu::PollType::Wait {
+                            submission_index: None,
+                            timeout: Some(Duration::from_secs(5)),
+                        });
+                        if self.recover_observed_device_loss() {
+                            return;
+                        }
+                        self.fail(event_loop, format!("surface validation error without observed device loss after bounded drain: {drained:?}"));
                         return;
                     }
                 }
@@ -3016,6 +3089,8 @@ fn main() -> Result<()> {
         gpu: None,
         initializing: false,
         generation: 0,
+        last_device_fault: None,
+        surface_fault_drains: 0,
         suspended: false,
         occluded: false,
         camera: None,

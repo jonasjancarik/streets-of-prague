@@ -169,6 +169,8 @@ pub enum Command {
         slot: Option<String>,
     },
     Metrics,
+    /// Opt-in scripted native lifecycle harness; destroys this app's actual device.
+    GpuDestroy,
     /// Source on/mute toggle; distinct from pausing the audio clock.
     Audio {
         on: bool,
