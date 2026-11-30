@@ -20,6 +20,7 @@ pub mod raster;
 pub mod rims;
 pub mod roads;
 pub mod roof_surface;
+pub mod solid_stamp;
 pub mod sound_surface;
 mod source_math;
 pub mod steps;

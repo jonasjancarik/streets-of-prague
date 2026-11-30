@@ -888,6 +888,14 @@ source distinction between direct real-blitter writes and additive IR bounds.
 See [tree land](rust-tree-land.md). Complete placement, effective worker inputs,
 height/bridge-room and native tree/trunk admission are separate gates.
 
+Complete tree placement now matches 11,978 source instances and 23,956 ordered
+room/height callbacks, including all Float32 bits. Combined land-to-instance
+checks, bounded peaks and provider-failure cleanup pass; see
+[tree instances](rust-tree-instances.md). Source furniture/sign-post collision
+stamping also preserves exact cells, ordered shared owners and source Map
+enumeration in 178 cases. Actual placement and native admission remain gated;
+see [solid stamping](rust-solid-stamping.md).
+
 Pure sampled sky composition and perspective-ray reconstruction now pass 2,400
 source cases, 48 Three camera/sphere cases and 4,096 separate hash probes. Actual
 GPU star precision remains open. Actual
