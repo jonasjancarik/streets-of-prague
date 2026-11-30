@@ -94,8 +94,15 @@ clock in a fresh evidence profile, and resumes it at noon before ordinary walkin
 `docs/evidence/rust-stairs-smoke/1796056184479-41804` records the current binary,
 eleven TPV, eye-height (including downward), and overhead captures, finite support,
 camera readiness and an 8.5 m walk through the flight. No terrain height was
-changed. The downward views expose the authored step strips, but broad diagonal
-surfaces still need a source-geometry review; this is not full visual acceptance.
+changed. The source-geometry review explains the broad diagonal strips: this
+flight's thirteen tops progress east across x -2.69 to 3.00 while spanning
+y 38.10 to 41.32, with skew noses running roughly (+1.3,+2.2). The northward walk
+crosses its width rather than ascending all thirteen treads. Those diagonal stone
+strips are authored steps, and the reviewed captures show no obvious ordinary
+ground plane covering their tops. Retained green landing/outside wedges lie
+outside the actual footprint. This qualifies the narrow missing-stair/layer repair
+at these views, not surrounding adaptive terrain, stone-pattern material or full
+scene fidelity. Do not replace this flight with northward rectangular steps.
 The earlier failed noon launch (resume combined with `--at`) and the first upward
 pitch captures remain separate evidence. The harness now omits `--at` on resume
 and uses negative pitch for downward views.
