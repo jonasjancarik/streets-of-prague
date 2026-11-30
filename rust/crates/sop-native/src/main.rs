@@ -15,6 +15,7 @@ mod native_motion;
 mod native_motion_bridge;
 mod native_pause_menu;
 mod native_person_contacts;
+mod native_saved_games;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
@@ -29,7 +30,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
-use sop_app::mvp::{AudioSettingsAction, Command, Mvp, PauseMenuAction};
+use sop_app::mvp::{AudioSettingsAction, Command, Mvp, PauseMenuAction, SavedGamesAction};
 use sop_core::Camera;
 use sop_core::{
     driving::Controls,
@@ -171,6 +172,8 @@ enum Event {
         u64,
         Result<Arc<sop_app::persistence::SaveData>, saves::load::Error>,
     ),
+    SaveCatalog(u64, saves::catalog::Catalog),
+    SaveDeleted(u64, Result<(), String>),
 }
 struct MenuCandidate {
     prepared: saves::load::Prepared,
@@ -278,6 +281,9 @@ struct App {
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_settings: native_audio_settings::Panel,
     pause_menu: native_pause_menu::Menu,
+    saved_games: native_saved_games::Panel,
+    saved_io: Option<(u64, native_saved_games::Operation)>,
+    saved_serial: u64,
     menu_loading: bool,
     menu_load_serial: u64,
     menu_candidate: Option<Box<MenuCandidate>>,
@@ -392,13 +398,14 @@ impl App {
     }
     fn pause_snapshot(&self) -> native_pause_menu::Snapshot {
         use native_pause_menu::{Gate, Operation, Snapshot};
-        let operation = if self.menu_loading || self.pending_restore.is_some() {
-            Operation::Loading
-        } else if self.saves.busy() {
-            Operation::Saving
-        } else {
-            Operation::Idle
-        };
+        let operation =
+            if self.menu_loading || self.pending_restore.is_some() || self.saved_io.is_some() {
+                Operation::Loading
+            } else if self.saves.busy() {
+                Operation::Saving
+            } else {
+                Operation::Idle
+            };
         let gate = if !self.saves.enabled() {
             Gate::ProfileDisabled
         } else if self.started.is_none() || self.mvp.is_none() || self.exit_requested {
@@ -436,7 +443,19 @@ impl App {
         action: PauseMenuAction,
         event_loop: &ActiveEventLoop,
     ) -> Result<()> {
-        use native_pause_menu::{Action, Key, MANUAL_SLOT, Notice, Transition};
+        use native_pause_menu::{Action, Key, Notice, Transition};
+        if self.saved_games.is_open() {
+            return match action {
+                PauseMenuAction::Sound => self.settings_action(AudioSettingsAction::Toggle),
+                _ => self.saved_action(match action {
+                    PauseMenuAction::Toggle | PauseMenuAction::Close => SavedGamesAction::Back,
+                    PauseMenuAction::Up => SavedGamesAction::Up,
+                    PauseMenuAction::Down => SavedGamesAction::Down,
+                    PauseMenuAction::Activate => SavedGamesAction::Activate,
+                    PauseMenuAction::Sound => unreachable!(),
+                }),
+            };
+        }
         let snapshot = self.pause_snapshot();
         if matches!(action, PauseMenuAction::Toggle) {
             match self.pause_menu.toggle(self.game.paused, snapshot.operation) {
@@ -462,12 +481,15 @@ impl App {
                     self.clear_play_input();
                 }
                 Action::SaveManual => {
-                    if let Err(error) = self.request_save(Some(MANUAL_SLOT.into())) {
+                    if let Err(error) = self.request_save(None) {
                         self.pause_menu.report(Notice::WriteFailed);
                         tracing::warn!(%error,"manual menu save unavailable");
                     }
                 }
-                Action::LoadManual => self.begin_menu_load()?,
+                Action::LoadManual => {
+                    self.saved_games.open();
+                    self.refresh_saved_catalog()?;
+                }
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
                 Action::Quit => self.request_exit(event_loop),
                 Action::Ignored | Action::Consumed => {}
@@ -476,9 +498,93 @@ impl App {
         self.sync_audio_state();
         Ok(())
     }
-    fn begin_menu_load(&mut self) -> Result<()> {
+    fn saved_snapshot(&self) -> native_saved_games::Snapshot {
+        use native_saved_games::{Operation, Snapshot};
+        Snapshot {
+            enabled: self.saves.enabled() && self.started.is_some() && !self.exit_requested,
+            operation: if self.menu_loading || self.pending_restore.is_some() {
+                Operation::Loading
+            } else if let Some((_, op)) = self.saved_io {
+                op
+            } else if self.saves.busy() {
+                Operation::Saving
+            } else {
+                Operation::Idle
+            },
+        }
+    }
+    fn refresh_saved_catalog(&mut self) -> Result<()> {
+        use native_saved_games::Operation;
         anyhow::ensure!(
-            !self.menu_loading && self.pending_restore.is_none() && !self.saves.busy(),
+            self.saved_snapshot().operation == Operation::Idle,
+            "profile operation is busy"
+        );
+        let root = self.options.save_dir.clone().context("saving is off")?;
+        let area = self
+            .mvp
+            .as_ref()
+            .context("game is preparing")?
+            .world
+            .index
+            .area
+            .clone();
+        self.saved_serial = self
+            .saved_serial
+            .checked_add(1)
+            .context("catalog lifetime exhausted")?;
+        let serial = self.saved_serial;
+        self.saved_io = Some((serial, Operation::Reading));
+        let proxy = self.proxy.clone();
+        self.runtime.spawn_blocking(move || {
+            let _ = proxy.send_event(Event::SaveCatalog(
+                serial,
+                saves::catalog::read(&root, &area),
+            ));
+        });
+        Ok(())
+    }
+    fn saved_action(&mut self, action: SavedGamesAction) -> Result<()> {
+        use native_saved_games::{Action, Key, Operation};
+        let key = match action {
+            SavedGamesAction::Up => Key::Up,
+            SavedGamesAction::Down => Key::Down,
+            SavedGamesAction::Left => Key::Left,
+            SavedGamesAction::Right => Key::Right,
+            SavedGamesAction::Activate => Key::Activate,
+            SavedGamesAction::Delete => Key::Delete,
+            SavedGamesAction::Refresh => Key::Refresh,
+            SavedGamesAction::Back => Key::Back,
+        };
+        let action = self
+            .saved_games
+            .input(key, self.saved_snapshot(), self.launched.elapsed());
+        match action {
+            Action::Refresh => self.refresh_saved_catalog()?,
+            Action::Load { slot } => self.begin_menu_load(slot)?,
+            Action::Delete { slot } => {
+                let root = self.options.save_dir.clone().context("saving is off")?;
+                self.saved_serial = self
+                    .saved_serial
+                    .checked_add(1)
+                    .context("catalog lifetime exhausted")?;
+                let serial = self.saved_serial;
+                self.saved_io = Some((serial, Operation::Deleting));
+                let proxy = self.proxy.clone();
+                self.runtime.spawn_blocking(move || {
+                    let result = saves::catalog::remove(&root, &slot).map_err(|e| e.to_string());
+                    let _ = proxy.send_event(Event::SaveDeleted(serial, result));
+                });
+            }
+            Action::Back | Action::Consumed => {}
+        }
+        Ok(())
+    }
+    fn begin_menu_load(&mut self, slot: String) -> Result<()> {
+        anyhow::ensure!(
+            !self.menu_loading
+                && self.pending_restore.is_none()
+                && !self.saves.busy()
+                && self.saved_io.is_none(),
             "profile operation is busy"
         );
         let root = self.options.save_dir.clone().context("saving is off")?;
@@ -498,8 +604,7 @@ impl App {
         self.game.paused = true;
         let proxy = self.proxy.clone();
         self.runtime.spawn_blocking(move || {
-            let result = saves::load::read(&root, native_pause_menu::MANUAL_SLOT, &index, &paint)
-                .map(Box::new);
+            let result = saves::load::read(&root, &slot, &index, &paint).map(Box::new);
             let _ = proxy.send_event(Event::MenuLoadRead(serial, result));
         });
         Ok(())
@@ -515,6 +620,12 @@ impl App {
             saves::load::Kind::Read => Notice::ReadFailed,
             saves::load::Kind::Unsupported => Notice::UnsupportedSave,
             saves::load::Kind::Write => Notice::WriteFailed,
+        });
+        self.saved_games.report(match kind {
+            saves::load::Kind::NoSave => native_saved_games::Notice::NoSave,
+            saves::load::Kind::Read => native_saved_games::Notice::ReadFailed,
+            saves::load::Kind::Unsupported => native_saved_games::Notice::Unsupported,
+            saves::load::Kind::Write => native_saved_games::Notice::WriteFailed,
         });
         self.sync_audio_state();
     }
@@ -617,6 +728,7 @@ impl App {
             .reset(self.scene_epoch, self.sound.as_mut());
         self.audio_settings.dismiss();
         self.pause_menu.dismiss();
+        self.saved_games.dismiss();
         self.pause_menu.report(native_pause_menu::Notice::Loaded);
         self.menu_loading = false;
         self.clear_play_input();
@@ -1300,6 +1412,7 @@ impl App {
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
         anyhow::ensure!(!self.menu_loading, "saved game is restoring");
+        anyhow::ensure!(self.saved_io.is_none(), "saved games operation is busy");
         anyhow::ensure!(
             self.save_settled(),
             "cannot save during death or hospital placement"
@@ -1326,6 +1439,7 @@ impl App {
     fn maybe_autosave(&mut self) {
         if self.saves.enabled()
             && !self.menu_loading
+            && self.saved_io.is_none()
             && !self.saves.busy()
             && self.saves.interval > 5.
             && !self.exit_requested
@@ -2294,6 +2408,7 @@ impl App {
     }
     fn refresh(&mut self, dt: f64) {
         let pause_snapshot = self.pause_snapshot();
+        let saved_snapshot = self.saved_snapshot();
         self.sync_audio_state();
         if self.audio_events.horn_held() && !self.game.driving {
             self.audio_events
@@ -2550,6 +2665,11 @@ impl App {
                 last: self.audio_preference_receipt,
             });
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+        } else if self.saved_games.is_open() {
+            let rows = self
+                .saved_games
+                .rows(saved_snapshot, self.launched.elapsed());
+            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
@@ -2641,6 +2761,7 @@ impl App {
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
+            value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || self.pending_restore.is_some()).into();
             value["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
             value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
@@ -2823,6 +2944,11 @@ impl App {
             Command::AudioSettings { action } => {
                 if let Err(e) = self.settings_action(action) {
                     error = Some(e.to_string());
+                }
+            }
+            Command::SavedGames { action } => {
+                if let Err(e) = self.saved_action(action) {
+                    error = Some(format!("{e:#}"));
                 }
             }
             Command::PauseMenu { action } => {
@@ -3016,8 +3142,31 @@ impl ApplicationHandler<Event> for App {
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
+            Event::SaveCatalog(serial, catalog) => {
+                if self.saved_io == Some((serial, native_saved_games::Operation::Reading)) {
+                    self.saved_io = None;
+                    self.saved_games.install(catalog);
+                }
+            }
+            Event::SaveDeleted(serial, result) => {
+                if self.saved_io == Some((serial, native_saved_games::Operation::Deleting)) {
+                    self.saved_io = None;
+                    if let Err(error) = result {
+                        self.saved_games
+                            .report(native_saved_games::Notice::WriteFailed);
+                        tracing::warn!(%error,"saved game deletion failed");
+                    } else {
+                        self.saved_games.report(native_saved_games::Notice::Deleted);
+                        if let Err(error) = self.refresh_saved_catalog() {
+                            self.saved_games
+                                .report(native_saved_games::Notice::ReadFailed);
+                            tracing::warn!(%error,"saved games refresh unavailable");
+                        }
+                    }
+                }
+            }
             Event::Saved(written) => {
-                let manual = written.slot == native_pause_menu::MANUAL_SLOT;
+                let manual = written.slot.starts_with("hand:");
                 let (saved, retired) = self.saves.finish(written);
                 if manual {
                     self.pause_menu.report(if saved {
@@ -3410,6 +3559,28 @@ impl ApplicationHandler<Event> for App {
                                 && let Err(error) = self.settings_action(action)
                             {
                                 tracing::warn!(%error,"audio setting unavailable");
+                            }
+                        }
+                        self.window.as_ref().unwrap().request_redraw();
+                        return;
+                    }
+                    if self.saved_games.is_open() {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            let action = match key {
+                                KeyCode::Escape | KeyCode::KeyP => Some(SavedGamesAction::Back),
+                                KeyCode::ArrowUp => Some(SavedGamesAction::Up),
+                                KeyCode::ArrowDown => Some(SavedGamesAction::Down),
+                                KeyCode::ArrowLeft => Some(SavedGamesAction::Left),
+                                KeyCode::ArrowRight => Some(SavedGamesAction::Right),
+                                KeyCode::Enter => Some(SavedGamesAction::Activate),
+                                KeyCode::KeyD | KeyCode::Delete => Some(SavedGamesAction::Delete),
+                                KeyCode::KeyR => Some(SavedGamesAction::Refresh),
+                                _ => None,
+                            };
+                            if let Some(action) = action
+                                && let Err(error) = self.saved_action(action)
+                            {
+                                tracing::warn!(%error,"saved games action unavailable");
                             }
                         }
                         self.window.as_ref().unwrap().request_redraw();
@@ -4312,6 +4483,9 @@ fn main() -> Result<()> {
         audio_preference_receipt: None,
         audio_settings: Default::default(),
         pause_menu: native_pause_menu::Menu::default(),
+        saved_games: Default::default(),
+        saved_io: None,
+        saved_serial: 0,
         menu_loading: false,
         menu_load_serial: 0,
         menu_candidate: None,

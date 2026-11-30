@@ -14,6 +14,7 @@ import {checkIn} from './game-lock.mjs';
 import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 import {encounter} from './rust-smoke-impact.mjs';
 import {checkMenu} from './rust-smoke-menu.mjs';
+import {perch} from './rust-smoke-person.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -25,6 +26,9 @@ const displays=process.argv.includes('--display-check');
 const atlas=process.argv.includes('--atlas-check');
 const menu=process.argv.includes('--menu-check');
 const crowd=process.argv.includes('--crowd');
+const person=process.argv.includes('--person-check');
+assert(!person||crowd,'--person-check requires --crowd and the actual person pass');
+assert(!(person&&(impact||honk||menu)),'parked-person route is a separate scenario');
 assert(!(menu&&impact),'menu foot/car loop and impact/process resume are separate scenarios');
 assert(!honk||audio,'--honk requires --audio for the actual producer/output');
 assert(!(honk&&impact),'honk walking and driving impact are separate scenarios');
@@ -44,6 +48,7 @@ let child, done, port, hardTimer, confirmed = false, exited = false, log = '', l
 let logName=noon?'native-initial.log':'native.log',noonSeed=null,runNumber=-1;
 let approaches = 0, stoppedNearPlayer = 0, nearest = Infinity;
 let impactReceipt=null;
+let personReceipt=null;
 let honkCaptured=false;
 const slot = await checkIn('bench', 'Exclusive native moving/drawn traffic correctness (no timing)'); await slot.take();
 async function within(promise, ms, label) {
@@ -212,8 +217,18 @@ try {
     firstCivilian=structuredClone(s.crowd.state.poses[0]);
     mark('civilian-admitted',s);
     for(const view of ['third','eye','overhead'])await shot(`civilian-initial-${view}`,view);
+    // Look at the actual walker using ordinary orbit, without relocating either
+    // actor. Draw submission alone does not establish street-level appearance.
+    for(const view of ['third','eye']){
+      s=await call({op:'status'});const p=s.crowd.state.poses[0],w=s.game.walker;
+      const yaw=Math.atan2(p.y-w.y,p.x-w.x)-w.h;
+      await shot(`civilian-facing-${view}`,view,yaw);
+    }
     await call({op:'view',view:'third'});
+    s=await call({op:'status'});
+    await call({op:'orbit',yaw:Math.PI/2-s.game.walker.h,pitch:0});s=await step();
   }
+  if(person){const result=await perch({call,step,mark,shot});s=result.state;personReceipt=result.receipt;}
   // Small real player approach; never place, reset or teleport a traffic actor.
   for(let i=0;i<45;i++)s=await step({throttle:1});
   assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
@@ -298,7 +313,12 @@ try {
     const damage=d=>({damage:d.damage,broken:d.broken??0,ram:!!d.ram,blows:(d.blows??[]).map(b=>({
       x:b.x,y:b.y??.5,z:b.z,dx:b.dx,dy:b.dy??0,dz:b.dz,depth:b.depth,r:b.r,landed:!!b.landed}))});
     assert(s.vehicle_damage.blows.length>0,'actual impact did not retain its owned dent state');
-    if(audio){assert(s.contact_audio.total.queued>0,'actual impact produced no shared crash output');assert.equal(s.contact_audio.total.invalid,0);}
+    if(audio){
+      assert(s.contact_audio.total.queued>0,'actual impact produced no shared crash output');
+      assert.equal(s.contact_audio.total.invalid,0);
+      assert(s.contact_audio.recordings?.common_car_complete,'qualified common car recording bank was not attached');
+      assert(s.contact_audio.total.recorded>0,'actual impact did not select a qualified recorded crash');
+    }
     const expected=damage(s.vehicle_damage),pose=[s.game.car.x,s.game.car.y,s.game.car.h];
     await call({op:'save',slot:'hand:2'});
     const until=Date.now()+15000;
@@ -321,7 +341,7 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
-    visual_review_required:true,civilian_checked:crowd,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{

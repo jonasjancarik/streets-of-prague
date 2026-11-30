@@ -187,4 +187,38 @@ Native CPU checks compare source fields, animation and ordered hurt/crash/shake,
 and check held IDs and fatal partial-record failure. These are direct
 current-frame callback fixtures; they do not claim the complete source spatial
 population or native GPU scene. Default Game, flight and Physical goldens remain
-unchanged. The real Prague approach/jump/hit scenario is root-owned follow-up.
+unchanged. Live player injury from a moving car remains a separate encounter.
+
+## Installed native checkpoint, 30 November
+
+`--stream --traffic --crowd` now connects one real nearest-footway civilian to
+the running native game. Its actual first appearance is M013/male-adult-07,
+with the source Look resolved to a stable outfit without gameplay RNG. It has
+its own retained civilian controller and shares the host CityIds allocator
+with cars. The actual pre-Crowd people feed Traffic; ordered car/body and person
+passes precede the final poses. Loaded saves retire the old cohort while GPU
+recovery retains it. This remains an explicit one-person preview, with full
+population, source world providers and overhead figure LOD still outstanding.
+
+The owned noon run `docs/evidence/rust-traffic-smoke/1796063133367-7700`
+passed movement, pause, three camera modes and actual GPU destruction/recreation.
+The same slot 0/generation 1 civilian survived, with its pose/controller frozen
+during pause/recovery. The original north-facing street captures placed it
+outside the camera; ordinary camera orbit then produced the inspected
+`civilian-facing-third.png` and `civilian-facing-eye.png`. The real pedestrian
+walks beside the foreground player with its authored textures and skeleton.
+The overhead capture also contains it, using the temporary detailed-model path.
+
+The night run `docs/evidence/rust-traffic-smoke/1796063192788-21944` additionally
+passed the ordinary parked-hatch route: 23.89 m walked, a Space jump, 1.45 m
+maximum perch, retained foreground carrier key 2, then step-off to perch 0 and
+no carrier. Health stayed 100. TPV, eye and overhead roof views and the night
+civilian were reviewed. Both runs used binary SHA-256
+`79b52a20bd3060d5d8f16670c51d4c645469c30d6cfc87cb38c779eab747a0d2`.
+The civilian bank retains 263,840 GPU buffer bytes and 38,098,248 texture bytes;
+the same 41,933,969-byte prepared CPU avatar is reused on recovery.
+
+The automation is `rust-traffic-smoke.mjs --crowd`, with `--person-check` for
+the parked route. These are correctness and visible integration receipts,
+not full density, global source RNG, moving-car injury or performance results.
+Night local lights/shadows and the surrounding source ground finish remain gaps.

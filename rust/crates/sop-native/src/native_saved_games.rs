@@ -9,6 +9,7 @@ const CONFIRM: Duration = Duration::from_secs(3);
 pub enum Operation {
     Idle,
     Reading,
+    Saving,
     Deleting,
     Loading,
 }
@@ -281,6 +282,7 @@ impl Panel {
         }
         let message = match snapshot.operation {
             Operation::Reading => "READING SAVED GAMES",
+            Operation::Saving => "SAVING GAME",
             Operation::Deleting => "DELETING SAVE",
             Operation::Loading => "LOADING GAME",
             Operation::Idle if !snapshot.enabled => "SAVING IS OFF FOR THIS RUN",

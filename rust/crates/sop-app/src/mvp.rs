@@ -214,6 +214,9 @@ pub enum Command {
     PauseMenu {
         action: PauseMenuAction,
     },
+    SavedGames {
+        action: SavedGamesAction,
+    },
     /// Same held/release input as the source foreground horn key.
     Horn {
         on: bool,
@@ -296,4 +299,16 @@ pub enum PauseMenuAction {
     Down,
     Activate,
     Sound,
+}
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedGamesAction {
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+    Delete,
+    Refresh,
+    Back,
 }

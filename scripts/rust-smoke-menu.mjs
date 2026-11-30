@@ -6,6 +6,16 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export async function checkMenu({call,step,shot,mark,profile,audio}) {
   const file=slot=>join(profile,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
   const receipts=[];
+  async function catalog(){
+    const until=Date.now()+15000;let s;
+    while(Date.now()<until){s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')return s;await sleep(30);}
+    assert.fail('saved games worker did not finish');
+  }
+  async function selectSlot(slot){
+    let s=await catalog();
+    for(let i=0;i<s.saved_games.state.entries&&s.saved_games.state.selected_slot!==slot;i++)s=await call({op:'saved_games',action:'down'});
+    assert.equal(s.saved_games.state.selected_slot,slot,'manual source slot missing from real catalog');return s;
+  }
   async function choose(index){
     let s=await call({op:'status'});
     for(let i=0;i<5&&s.pause_menu.state.selected!==index;i++)s=await call({op:'pause_menu',action:'down'});
@@ -19,10 +29,12 @@ export async function checkMenu({call,step,shot,mark,profile,audio}) {
     const frozen={game:s.game,progress:s.progress};
     await choose(2);await call({op:'pause_menu',action:'activate'});
     const until=Date.now()+15000;
-    while(Date.now()<until){s=await call({op:'status'});if(!s.restoring)break;await sleep(30);}
-    assert.equal(s.pause_menu.state.notice,'NoSave');
-    assert.deepEqual({game:s.game,progress:s.progress},frozen,'failed load changed the live scene');
-    await shot('menu-no-save','third');mark('menu-no-save-retained',s);
+    s=await catalog();
+    assert.equal(s.saved_games.state.entries,0);assert.equal(s.saved_games.state.issue,null);
+    s=await call({op:'saved_games',action:'activate'});
+    assert.deepEqual({game:s.game,progress:s.progress},frozen,'empty catalog changed the live scene');
+    await shot('menu-no-save','third');mark('menu-empty-saves-retained',s);
+    await call({op:'saved_games',action:'back'});
     await call({op:'pause_menu',action:'close'});
   }
   async function phase(label){
@@ -44,8 +56,10 @@ export async function checkMenu({call,step,shot,mark,profile,audio}) {
     await call({op:'pause_menu',action:'activate'});
     const until=Date.now()+15000;
     while(Date.now()<until){s=await call({op:'status'});if(!s.save.busy)break;await sleep(30);}
-    assert(!s.save.busy&&s.save.last_slot==='hand:1'&&s.pause_menu.state.notice==='Saved','menu did not finish its actual manual save');
-    const raw=readFileSync(file('hand:1'),'utf8'),saved=JSON.parse(raw);
+    assert(!s.save.busy&&s.save.last_slot.startsWith('hand:')&&s.save.last_slot!=='hand:1'&&s.pause_menu.state.notice==='Saved','menu did not finish its timestamped manual save');
+    const slot=s.save.last_slot;
+    assert(!receipts.some(r=>r.slot===slot),'new manual save overwrote an earlier timestamped slot');
+    const raw=readFileSync(file(slot),'utf8'),saved=JSON.parse(raw);
     const pose=driving?[s.game.car.x,s.game.car.y]:[s.game.walker.x,s.game.walker.y];
     const epoch=s.pause_menu.scene_epoch,serial=s.pause_menu.load_serial,generation=s.graphics.generation;
     s=await call({op:'pause_menu',action:'close'});
@@ -57,6 +71,13 @@ export async function checkMenu({call,step,shot,mark,profile,audio}) {
     await call({op:'pause_menu',action:'toggle'});
     await choose(2);
     await call({op:'pause_menu',action:'activate'});
+    s=await selectSlot(slot);
+    const beforeConfirm=s.pause_menu.scene_epoch;
+    s=await call({op:'saved_games',action:'activate'});
+    assert(s.saved_games.state.confirming&&!s.restoring&&s.game.paused,'first load press must only confirm');
+    assert.equal(s.pause_menu.scene_epoch,beforeConfirm);
+    await shot(`menu-confirm-${label}`,'third');mark(`menu-${label}-confirmed`,s);
+    s=await call({op:'saved_games',action:'activate'});
     const loadedUntil=Date.now()+90000;
     while(Date.now()<loadedUntil){
       s=await call({op:'status'});
@@ -77,7 +98,7 @@ export async function checkMenu({call,step,shot,mark,profile,audio}) {
       assert(s.game.driving&&!s.game.boarding.play,'loaded hatch timed entry failed');
     }
     await shot(`menu-loaded-${label}`,'third');mark(`menu-${label}-loaded`,s);
-    receipts.push({label,driving,pose,epoch_before:epoch,epoch_after:s.pause_menu.scene_epoch,device_generation:generation});
+    receipts.push({label,driving,slot,pose,epoch_before:epoch,epoch_after:s.pause_menu.scene_epoch,device_generation:generation});
     return s;
   }
   let s=await phase('foot');
@@ -87,5 +108,20 @@ export async function checkMenu({call,step,shot,mark,profile,audio}) {
   for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await step();
   assert(s.game.driving&&!s.game.boarding.play);
   await phase('driving');
+  // Ordinary two-press deletion removes only the selected manual save, while
+  // the exact loaded auto and the running scene remain owned and unchanged.
+  s=await call({op:'pause_menu',action:'toggle'});await choose(2);
+  await call({op:'pause_menu',action:'activate'});s=await selectSlot(receipts[0].slot);
+  const autoBefore=readFileSync(file('auto'),'utf8'),frozen={game:s.game,progress:s.progress};
+  s=await call({op:'saved_games',action:'delete'});
+  assert(s.saved_games.state.confirming&&existsSync(file(receipts[0].slot)),'first delete press removed a save');
+  await shot('menu-delete-confirm','third');
+  await call({op:'saved_games',action:'delete'});s=await catalog();
+  assert(!existsSync(file(receipts[0].slot))&&existsSync(file(receipts[1].slot)),'deletion changed the wrong manual save');
+  assert.equal(s.saved_games.state.notice,'Deleted');
+  assert.equal(readFileSync(file('auto'),'utf8'),autoBefore,'manual deletion changed the loaded auto');
+  assert.deepEqual({game:s.game,progress:s.progress},frozen,'manual deletion changed gameplay');
+  await shot('menu-save-deleted','third');mark('menu-selected-save-deleted',s);
+  await call({op:'saved_games',action:'back'});await call({op:'pause_menu',action:'close'});
   return receipts;
 }

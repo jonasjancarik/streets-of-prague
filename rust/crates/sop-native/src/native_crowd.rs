@@ -578,7 +578,7 @@ impl NativeCrowd {
         serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"active":self.poses.len(),"steps":self.steps,
             "pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
-            "fault":self.fault().map(|e|format!("{e:?}")),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","car_person_capsule_contacts","umbrellas"]})
+            "fault":self.fault().map(|e|format!("{e:?}")),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","umbrellas"]})
     }
 }
 fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {

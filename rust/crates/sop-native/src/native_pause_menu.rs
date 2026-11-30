@@ -3,6 +3,8 @@
 const ROWS: usize = 12;
 const WIDTH: usize = 48;
 const ITEMS: u8 = 5;
+#[cfg(test)] // Frozen first-menu API checks; runtime uses source timestamped slots.
+#[allow(dead_code)] // Used by the separately compiled original menu harness.
 pub const MANUAL_SLOT: &str = "hand:1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Gate {
