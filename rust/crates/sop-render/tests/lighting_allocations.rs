@@ -1,4 +1,5 @@
 //! Allocation accounting only; not a timing or device performance claim.
+use sop_render::atmosphere::{SourceAtmosphereInput, source_sky};
 use sop_render::grade::GradeUniform;
 use sop_render::lighting::{
     GradeTune, LightTune, LightingWeather, SourceLightingInput, source_lighting,
@@ -42,24 +43,20 @@ fn first_repeated_reordered_source_lighting_uses_no_heap() {
     COUNT.with(|n| n.set(Some(0)));
     for i in 0..4096 {
         let k = if i % 2 == 0 { i } else { 4096 - i };
-        let snapshot = source_lighting(
-            SourceLightingInput {
-                sec_of_day: f64::from(k * 17 % 86400),
-                day_of_year: f64::from(k % 365 + 1),
-                weather: LightingWeather {
-                    cloud: f64::from(k % 101) / 100.,
-                    mist: 0.2,
-                    cover: 0.3,
-                    flash: if k % 7 == 0 { 1.7 } else { 0. },
-                },
-                street: k % 2 == 0,
-                real_seconds: f64::from(k) * 0.125,
-                curve: k % 3 != 0,
+        let input = SourceLightingInput {
+            sec_of_day: f64::from(k * 17 % 86400),
+            day_of_year: f64::from(k % 365 + 1),
+            weather: LightingWeather {
+                cloud: f64::from(k % 101) / 100.,
+                mist: 0.2,
+                cover: 0.3,
+                flash: if k % 7 == 0 { 1.7 } else { 0. },
             },
-            LightTune::SOURCE,
-            GradeTune::SOURCE,
-        )
-        .unwrap();
+            street: k % 2 == 0,
+            real_seconds: f64::from(k) * 0.125,
+            curve: k % 3 != 0,
+        };
+        let snapshot = source_lighting(input, LightTune::SOURCE, GradeTune::SOURCE).unwrap();
         let packet = LightingUniform::from_snapshot(&snapshot).unwrap();
         std::hint::black_box(packet.bytes());
         let grade = GradeUniform::current_from_snapshot(&snapshot, k % 2 == 0).unwrap();
@@ -67,6 +64,22 @@ fn first_repeated_reordered_source_lighting_uses_no_heap() {
         let frame =
             SourceFramePacket::from_snapshot(&snapshot, k % 2 == 0, [0.38, 0.55, 0.72]).unwrap();
         std::hint::black_box(frame);
+        let sky = source_sky(
+            SourceAtmosphereInput {
+                lighting: input,
+                rain: 0.,
+                storm: 0.,
+                snow: 0.,
+                sky_height: if input.street { 300. } else { 100. },
+                eye_reach: 1050.,
+                mist_haze: 0.06,
+                show_dome: k % 2 == 0,
+            },
+            LightTune::SOURCE,
+            GradeTune::SOURCE,
+        )
+        .unwrap();
+        std::hint::black_box(sky);
     }
     let allocations = COUNT.with(|n| n.replace(None)).unwrap();
     assert_eq!(allocations, 0);

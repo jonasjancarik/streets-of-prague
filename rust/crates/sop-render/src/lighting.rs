@@ -165,13 +165,13 @@ const LIT: [f64; 24] = [
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     (1. - t) * a + t * b
 }
-fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+pub(crate) fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
-fn scale(a: [f64; 3], k: f64) -> [f64; 3] {
+pub(crate) fn scale(a: [f64; 3], k: f64) -> [f64; 3] {
     a.map(|x| x * k)
 }
-fn step(x: f64, a: f64, b: f64) -> f64 {
+pub(crate) fn step(x: f64, a: f64, b: f64) -> f64 {
     let t = ((x - a) / (b - a)).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
@@ -184,14 +184,14 @@ fn linear(c: f64) -> f64 {
         (c * 0.9478672986 + 0.0521327014).powf(2.4)
     }
 }
-fn srgb(c: f64) -> f64 {
+pub(crate) fn srgb(c: f64) -> f64 {
     if c < 0.0031308 {
         c * 12.92
     } else {
         1.055 * c.powf(0.41666) - 0.055
     }
 }
-fn color(hex: u32) -> [f64; 3] {
+pub(crate) fn color(hex: u32) -> [f64; 3] {
     [hex >> 16, (hex >> 8) & 255, hex & 255].map(|x| linear(f64::from(x) / 255.))
 }
 fn mood_mix(a: u32, b: u32, t: f64) -> [f64; 3] {
@@ -289,6 +289,13 @@ pub fn source_lighting(
     light: LightTune,
     grade: GradeTune,
 ) -> Result<SourceLightingSnapshot> {
+    Ok(source_light_parts(input, light, grade)?.0)
+}
+pub(crate) fn source_light_parts(
+    input: SourceLightingInput,
+    light: LightTune,
+    grade: GradeTune,
+) -> Result<(SourceLightingSnapshot, [f64; 3])> {
     let w = input.weather;
     ensure!(
         input.sec_of_day.is_finite() && (0. ..86400.).contains(&input.sec_of_day),
@@ -438,5 +445,5 @@ pub fn source_lighting(
             .all(f64::is_finite),
         "lighting output is not finite"
     );
-    Ok(out)
+    Ok((out, sun))
 }

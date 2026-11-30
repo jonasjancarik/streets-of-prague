@@ -4,6 +4,7 @@ use sop_core::Camera;
 use sop_world::{Mesh, Vertex};
 use wgpu::util::DeviceExt;
 pub mod actors;
+pub mod atmosphere;
 pub mod avatar;
 pub mod hatch;
 mod hud;
