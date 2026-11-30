@@ -28,7 +28,8 @@ pub fn ready(car: &Car, world: &impl Ground, dt: f64) -> bool {
         return false;
     }
     let radius =
-        car.dimensions().length / 2. + car.dimensions().width / 2. + car.speed() * dt + 2.5;
+        (car.dimensions().length / 2. + car.dimensions().width / 2. + car.speed() * dt + 2.5)
+            .max(8.);
     if radius > 16. {
         return false;
     }
@@ -130,7 +131,7 @@ pub fn advance(
         support.track(ground, car.x, car.y);
     }
 
-    if controls.is_none() && !was_roll && car.physical.is_none() {
+    if controls.is_none() && !was_roll && car.rollover().is_none() && car.physical.is_none() {
         native_coast::stopped(car, across).map_err(Error::Motion)?;
     }
     body_contact::validate(car).map_err(Error::Motion)?;
