@@ -1,0 +1,37 @@
+{
+  "version": "0.187.0",
+  "license": "LICENSE",
+  "scope": "source tree Color HSL/sRGB and yaw/Matrix4 compose arithmetic",
+  "sources": [
+    {
+      "path": "LICENSE",
+      "sha256": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
+      "url": "https://github.com/mrdoob/three.js/blob/r187/LICENSE"
+    },
+    {
+      "path": "src/math/Color.js",
+      "sha256": "ca85450a15795f2c0963dc3589d8a7d9e83f2f857190771a8a993f9ceaf96d46",
+      "url": "https://github.com/mrdoob/three.js/blob/r187/src/math/Color.js"
+    },
+    {
+      "path": "src/math/ColorManagement.js",
+      "sha256": "3b579a8c4dc7c048567aae6948246b93c317a19b392287606091103a8045f462",
+      "url": "https://github.com/mrdoob/three.js/blob/r187/src/math/ColorManagement.js"
+    },
+    {
+      "path": "src/math/MathUtils.js",
+      "sha256": "dcb68bacb1d970686b1f19504fbebbe2388b36494380cf946e375705789c90f4",
+      "url": "https://github.com/mrdoob/three.js/blob/r187/src/math/MathUtils.js"
+    },
+    {
+      "path": "src/math/Quaternion.js",
+      "sha256": "6c18e09a14f2d2fa7813e23bb257b3a9df542c5f7ad605f79ab8a99fa3bd8497",
+      "url": "https://github.com/mrdoob/three.js/blob/r187/src/math/Quaternion.js"
+    },
+    {
+      "path": "src/math/Matrix4.js",
+      "sha256": "f37121b58e71b0b9fb05a69a2a8e5d76e7d1751fd24320d650bdf1a0c6f9ae83",
+      "url": "https://github.com/mrdoob/three.js/blob/r187/src/math/Matrix4.js"
+    }
+  ]
+}

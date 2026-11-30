@@ -1,7 +1,100 @@
-//! Source tree placement preparation. This first checkpoint qualifies inputs,
-//! local randomness and canopy lookup, not a live world tree producer.
+//! Complete source tree placement on explicit recorded/qualified res1 rasters.
+//! Preparing instances does not admit live world land/height/deck providers.
 pub use crate::raster::Geo;
 use serde::Deserialize;
+mod compose;
+mod placement;
+use placement::{Budget, Tree};
+
+pub struct Input<'a> {
+    pub raster: &'a Raster<'a>,
+    pub trees: &'a [Vec<f64>],
+    pub shrubs: &'a [[f64; 2]],
+    /// None certifies that the source tile has no canopy layer.
+    pub canopy: Option<&'a DecodedCanopy>,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Room {
+    NoDeck,
+    Clearance(f64),
+}
+/// Providers must be pure/source-qualified; unavailable data is an error. Source
+/// order is room then height once for each final grouped instance, even if room
+/// shrinks its scale to zero. No hidden zero ground or infinite-room fallback.
+pub trait Environment {
+    fn room(&mut self, x: f64, y: f64) -> Result<Room, Error>;
+    fn height(&mut self, x: f64, y: f64) -> Result<f64, Error>;
+}
+pub struct Instances {
+    pub matrices: Vec<[f32; 16]>,
+    pub colours: Vec<[f32; 3]>,
+    pub yearly: Vec<f32>,
+    pub outlines: Vec<[f32; 8]>,
+    pub big: usize,
+    pub shrubs: usize,
+    pub conifers: usize,
+    pub work: u64,
+}
+impl Instances {
+    pub fn count(&self) -> usize {
+        self.matrices.len()
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.matrices.capacity() * 64
+            + self.colours.capacity() * 12
+            + self.yearly.capacity() * 4
+            + self.outlines.capacity() * 32
+    }
+    pub fn trunks(&self) -> crate::tree_trunks::Trees<'_> {
+        crate::tree_trunks::Trees {
+            matrices: &self.matrices,
+            big: self.big,
+            shrubs: self.shrubs,
+            conifers: self.conifers,
+        }
+    }
+}
+pub fn prepare(
+    input: Input<'_>,
+    environment: &mut impl Environment,
+    limits: Limits,
+) -> Result<Instances, Error> {
+    valid_limits(limits)?;
+    if input.trees.len() > limits.trees || input.shrubs.len() > limits.trees {
+        return Err(Error::Limit);
+    }
+    let mut budget = Budget::new(limits);
+    if input.raster.cells.len() > limits.cells
+        || input.canopy.is_some_and(|c| c.cells.len() > limits.cells)
+    {
+        return Err(Error::Limit);
+    }
+    // Charge the resident explicit input arrays as well as all newly owned
+    // placement/output memory. Environment/world ownership remains the host's.
+    let mut bytes = input.raster.cells.len();
+    if let Young::Cells(v) = input.raster.young {
+        bytes = bytes.checked_add(v.len()).ok_or(Error::Limit)?;
+    }
+    if let Some(c) = input.canopy {
+        bytes = bytes.checked_add(c.retained_bytes()).ok_or(Error::Limit)?;
+    }
+    bytes = bytes
+        .checked_add(input.shrubs.len().checked_mul(16).ok_or(Error::Limit)?)
+        .ok_or(Error::Limit)?;
+    for t in input.trees {
+        bytes = bytes
+            .checked_add(
+                t.capacity()
+                    .checked_mul(8)
+                    .and_then(|n| n.checked_add(std::mem::size_of::<Vec<f64>>()))
+                    .ok_or(Error::Limit)?,
+            )
+            .ok_or(Error::Limit)?;
+    }
+    budget.bytes(bytes)?;
+    let (trees, random) = placement::place(&input, &mut budget)?;
+    compose::compose(trees, random, environment, &mut budget)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
