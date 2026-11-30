@@ -3,6 +3,8 @@ use crate::{physical::Physics, play::Ground};
 use serde::{Deserialize, Serialize};
 #[path = "driving_chassis.rs"]
 mod chassis;
+#[path = "motion.rs"]
+pub mod motion;
 use chassis::Chassis;
 pub use chassis::{FourWheelState, TwoWheelState, VehicleKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +33,7 @@ pub const LENGTH: f64 = 3.9;
 pub const WIDTH: f64 = 1.75;
 pub const HEIGHT: f64 = 1.45;
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "chassis::BodyWire")]
 pub struct Car {
     #[serde(flatten)]
     chassis: Chassis,

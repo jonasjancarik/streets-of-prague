@@ -311,10 +311,24 @@ fn tagged_bikes_have_no_four_wheel_state_and_legacy_helpers_refuse_atomically() 
         let restored: Car = serde_json::from_value(before.clone()).unwrap();
         assert_eq!(restored.kind(), car.kind());
         assert_eq!(serde_json::to_value(restored).unwrap(), before);
+        let mut old = before.clone();
+        old.as_object_mut().unwrap().remove("interaction_geometry");
+        let restored: Car = serde_json::from_value(old).unwrap();
+        assert_eq!(restored.dimensions(), p.dimensions());
+        assert!(restored.interaction_geometry.doors.is_empty());
         for (field, value) in [
             ("two", json!("truck")),
+            ("two", Value::Null),
             ("physical_spec", json!(vehicle::PhysicalSpec::default())),
             ("class", json!("hatch")),
+            (
+                "interaction_geometry",
+                json!(
+                    vehicle::profile(FourWheelClass::Hatch, None)
+                        .unwrap()
+                        .geometry
+                ),
+            ),
             ("two_state", json!({"tipped": 0})),
             ("two_state", json!({"wheels": {"squeeze": 2}})),
         ] {

@@ -19,6 +19,7 @@ pub struct Spec {
     pub radius: f64,
     pub drag: f64,
     pub weather: f64,
+    pub toughness: f64,
 }
 #[derive(Clone, Copy, Debug)]
 struct Ride {

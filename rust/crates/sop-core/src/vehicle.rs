@@ -126,6 +126,7 @@ pub struct Profile {
     pub variant: Option<VariantIdentity>,
     pub spec: PhysicalSpec,
     pub axles: Axles,
+    pub toughness: f64,
     pub geometry: VehicleGeometry,
 }
 impl Profile {
@@ -151,6 +152,7 @@ impl Profile {
         };
         self.spec == record.spec
             && self.axles == record.axles
+            && self.toughness == record.toughness
             && self.geometry.length == record.length
             && self.geometry.width == record.width
             && self.geometry.doors == record.doors
@@ -163,6 +165,7 @@ struct Record {
     variant: Option<(&'static str, &'static str)>,
     spec: PhysicalSpec,
     axles: Axles,
+    toughness: f64,
     length: f64,
     width: f64,
     doors: &'static [Door],
@@ -178,6 +181,7 @@ impl Record {
             }),
             spec: self.spec,
             axles: self.axles,
+            toughness: self.toughness,
             geometry: VehicleGeometry {
                 length: self.length,
                 width: self.width,

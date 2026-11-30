@@ -15,9 +15,10 @@ pub struct FourWheelState {
     pub variant: Option<vehicle::VariantIdentity>,
     pub physical_spec: vehicle::PhysicalSpec,
     pub axles: vehicle::Axles,
+    pub toughness: f64,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TwoWheelState {
     pub wheels: Option<two_wheel::TwoWheel>,
@@ -47,6 +48,7 @@ impl Chassis {
             variant: p.variant,
             physical_spec: p.spec,
             axles: p.axles,
+            toughness: p.toughness,
         })
     }
 }
@@ -57,7 +59,10 @@ impl Chassis {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Wire {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_kind"
+    )]
     two: Option<two_wheel::Kind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     two_state: Option<TwoWheelState>,
@@ -71,6 +76,11 @@ struct Wire {
     physical_spec: Option<vehicle::PhysicalSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     axles: Option<vehicle::Axles>,
+}
+fn present_kind<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<two_wheel::Kind>, D::Error> {
+    two_wheel::Kind::deserialize(d).map(Some)
 }
 impl TryFrom<Wire> for Chassis {
     type Error = &'static str;
@@ -126,5 +136,76 @@ impl From<Chassis> for Wire {
                 ..Self::default()
             },
         }
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct BodyWire {
+    #[serde(flatten)]
+    chassis: Chassis,
+    #[serde(default)]
+    interaction_geometry: Option<crate::interaction::VehicleGeometry>,
+    #[serde(default)]
+    door: Option<[f32; 8]>,
+    x: f64,
+    y: f64,
+    h: f64,
+    vx: f64,
+    vy: f64,
+    w: f64,
+    braking: bool,
+    skid_front: f64,
+    skid_back: f64,
+    damage: f64,
+    steer: f64,
+    roll: f64,
+    pitch: f64,
+    origin: [f64; 3],
+    axes: [[f64; 3]; 3],
+    travel: [f64; 4],
+}
+impl TryFrom<BodyWire> for super::Car {
+    type Error = &'static str;
+    fn try_from(w: BodyWire) -> Result<Self, Self::Error> {
+        let geometry = match &w.chassis {
+            Chassis::FourWheel(c) => {
+                vehicle::profile_with_style(
+                    c.class,
+                    c.body_style,
+                    c.variant.as_ref().map(|v| v.name.as_str()),
+                )
+                .ok_or("unknown four-wheel geometry")?
+                .geometry
+            }
+            Chassis::TwoWheel(k, _) => {
+                let d = two_wheel::profile(*k).dimensions();
+                crate::interaction::VehicleGeometry {
+                    length: d.length,
+                    width: d.width,
+                    doors: Vec::new(),
+                }
+            }
+        };
+        if w.interaction_geometry.as_ref().is_some_and(|g| {
+            g.length != geometry.length || g.width != geometry.width || g.doors != geometry.doors
+        }) {
+            return Err("vehicle geometry does not match its selected source chassis");
+        }
+        let mut c = Self::body(w.chassis, geometry, w.x, w.y, w.h);
+        c.door = w.door;
+        c.vx = w.vx;
+        c.vy = w.vy;
+        c.w = w.w;
+        c.braking = w.braking;
+        c.skid_front = w.skid_front;
+        c.skid_back = w.skid_back;
+        c.damage = w.damage;
+        c.steer = w.steer;
+        c.roll = w.roll;
+        c.pitch = w.pitch;
+        c.origin = w.origin;
+        c.axes = w.axes;
+        c.travel = w.travel;
+        Ok(c)
     }
 }
