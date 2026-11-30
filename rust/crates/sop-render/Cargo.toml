@@ -8,6 +8,7 @@ sop-core.workspace = true
 sop-world.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
+glam.workspace = true
 wgpu.workspace = true
 tracing.workspace = true
 serde.workspace = true
