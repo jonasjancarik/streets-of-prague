@@ -15,6 +15,7 @@ pub mod play;
 pub mod player;
 pub mod presentation;
 pub mod random;
+pub mod rollover;
 pub mod routing;
 pub mod season;
 pub mod support;
