@@ -1,4 +1,6 @@
 //! Actual device correctness only; execute through the exclusive-lease wrapper.
+#[path = "support/timing_failure.rs"]
+mod timing_failure;
 use anyhow::{Result, ensure};
 use glam::{DMat4, Mat4, Vec3};
 use serde_json::{Value, json};
@@ -476,15 +478,31 @@ fn timing_checks(
         drained.pending == 0
             && drained.sampled == 16
             && drained.skipped == 1
-            && drained.errors == 0,
+            && drained.errors == 0
+            && drained.mapping_errors == 0
+            && drained.unreadable_errors == 0
+            && drained.retired_slots == 0,
         "source drain counters changed"
     );
     ensure!(
         r.source_gpu_samples().is_empty(),
         "source samples collected twice"
     );
+    r.draw_source_frame_profiled(target, attachment(), c, p, 2000)?;
+    r.device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: Some(std::time::Duration::from_secs(20)),
+    })?;
+    let reused = r.source_gpu_samples();
+    ensure!(
+        reused.len() == 1
+            && reused[0].frame == 2000
+            && r.source_gpu_status().sampled == 17
+            && r.source_gpu_status().retired_slots == 0,
+        "successful timestamp slots were not reusable"
+    );
     Ok(
-        json!({"available":true,"saturated":full,"drained":drained,"samples":samples,
+        json!({"available":true,"saturated":full,"drained":drained,"samples":samples,"reuse_samples":reused,
         "mapping_failure_qualified":false,"gpu_timing_qualified":false}),
     )
 }
@@ -764,6 +782,86 @@ async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8, timing: bool) -> 
         "contracts_passed":true,"atmosphere_gpu_bytes":r.retained_atmosphere_bytes(),"independent_target_bytes":independent.texture_bytes()}),
     )
 }
+async fn source_destroy_failure(instance: &wgpu::Instance, a: &Assets) -> Result<Value> {
+    let mut r = Renderer::new(instance, None, &Mesh::default(), Profile::NativeTimed).await?;
+    r.set_profiling(true, 1);
+    if !r.source_gpu_status().available {
+        r.device.destroy();
+        return Ok(json!({"available":false,"unreadable_failure_qualified":false}));
+    }
+    let (send, recv) = std::sync::mpsc::channel();
+    r.device.set_device_lost_callback(move |reason, message| {
+        let _ = send.send((format!("{reason:?}"), message));
+    });
+    let extent = SourceExtent::new(64, 32)?;
+    let c = camera();
+    let frame = sky(43200., true, 0.4)?;
+    let p = packet(&frame, c, extent)?;
+    lighting(&mut r, &frame).await?;
+    a.families(&mut r).await?;
+    let ready = r.prepare_atmosphere(&a.sky, &p).await?;
+    r.install_atmosphere(ready)?;
+    let scene = r.prepare_source_scene(PROFILE, &p).await?;
+    let target = r.prepare_source_target(&scene, extent).await?;
+    r.install_source_scene(scene)?;
+    let out = output(&r, extent, OutputFormat::Rgba8Unorm);
+    let view = out.create_view(&Default::default());
+    r.draw_source_frame_profiled(
+        &target,
+        OutputAttachment {
+            view: &view,
+            extent,
+            format: OutputFormat::Rgba8Unorm,
+        },
+        c,
+        &p,
+        9002,
+    )?;
+    let pending = r.source_gpu_status();
+    ensure!(
+        pending.pending == 1,
+        "source destruction probe did not submit a pending frame"
+    );
+    r.device.destroy();
+    let poll = r.device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: Some(std::time::Duration::from_secs(20)),
+    });
+    let samples = r.source_gpu_samples();
+    let after = r.source_gpu_status();
+    ensure!(
+        r.source_gpu_samples().is_empty() && r.source_gpu_status() == after,
+        "destroyed source failure counted twice"
+    );
+    let outcome = if after.unreadable_errors == 1
+        && after.retired_slots == 1
+        && after.pending == 0
+        && samples.is_empty()
+    {
+        "actual_unreadable_mapped_range"
+    } else if after.mapping_errors == 1
+        && after.retired_slots == 1
+        && after.pending == 0
+        && samples.is_empty()
+    {
+        "actual_map_callback_error"
+    } else if after.pending == 0
+        && after.errors == 0
+        && samples.len() == 1
+        && samples[0].frame == 9002
+    {
+        "mapping_completed_before_destruction"
+    } else {
+        "unresolved_device_loss_outcome"
+    };
+    let loss = recv.try_recv().ok();
+    Ok(
+        json!({"available":true,"adapter":format!("{:?}",r.adapter.get_info()),"frame":9002,
+        "sequence":"actual source profiled draw/map -> device.destroy -> poll -> collect",
+        "outcome":outcome,"before_destroy":pending,"after_collect":after,"samples":samples,
+        "device_loss":loss,"poll":format!("{poll:?}"),"unreadable_failure_qualified":false,"performance_qualified":false}),
+    )
+}
 #[tokio::main]
 async fn main() -> Result<()> {
     ensure!(
@@ -774,6 +872,11 @@ async fn main() -> Result<()> {
     let instance = wgpu::Instance::default();
     let mut cycles = Vec::new();
     let timing = std::env::args().any(|arg| arg == "--timing");
+    let mapping_failure = std::env::args().any(|arg| arg == "--mapping-failure");
+    ensure!(
+        !mapping_failure || timing,
+        "--mapping-failure requires the separate --timing correctness run"
+    );
     for n in 0..2 {
         cycles.push(run(&instance, &assets, n, timing).await?);
     }
@@ -789,9 +892,18 @@ async fn main() -> Result<()> {
         .await
         .err()
         .ok_or_else(|| anyhow::anyhow!("Portable2048 atmosphere unexpectedly admitted"))?;
+    drop(portable);
+    // Deliberate loss is terminal on each fresh device. No later draw or cost
+    // measurement is performed on a destroyed renderer.
+    let failures = if mapping_failure {
+        json!({"callback":timing_failure::callback_error(&instance).await?,
+        "source_pending":source_destroy_failure(&instance,&assets).await?})
+    } else {
+        json!({"requested":false})
+    };
     println!(
         "{}",
-        json!({"profile":"BaseLightingAtmosphereNoPost","cycles":cycles,"portable2048_rejected":error.to_string(),"timing_requested":timing,"gpu_timing_qualified":false,
+        json!({"profile":"BaseLightingAtmosphereNoPost","cycles":cycles,"portable2048_rejected":error.to_string(),"timing_requested":timing,"mapping_failure_requested":mapping_failure,"mapping_failures":failures,"gpu_timing_qualified":false,
         "performance_qualified":false,"full_scene_qualified":false,"star_precision_qualified":false,
         "gates":["star/sphere interpolation needs separate analysis","no glazing hardware fog readback","no native view/lifecycle/performance acceptance"]})
     );

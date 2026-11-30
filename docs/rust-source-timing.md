@@ -28,8 +28,17 @@ leaves the other kind pending; an application that submits both kinds must drain
 both streams. A full ring skips instrumentation rather than waiting or reusing a
 mapped slot. `source_gpu_status()` reports source-only pending/sample/skip/error
 counts. The pre-existing `gpu_status()` counters describe the shared timer.
-Map failure, unreadable data and invalid/nonfinite durations clear the failed slot
-and increment errors. Polling callbacks/readback remains application-owned; no
+Map callback failure and unreadable mapped data clear pending state, increment
+`mapping_errors`/`unreadable_errors` respectively plus aggregate `errors`, and
+permanently retire that slot until timer/device recreation. `retired_slots` is
+lost capacity in the **shared** ring, including failed legacy slots. No `unmap`
+is attempted on these failure paths: the buffer may already be destroyed, and
+even the API map context can contain an inaccessible range. Acquisition excludes
+retired slots and never replaces their resources during a frame. Invalid/nonfinite
+timestamps increment errors but a successfully accessible mapped buffer is still
+unmapped normally. Availability describes initialized timestamp instrumentation,
+not a certificate that a device remains alive or its capacity/error state healthy.
+Polling callbacks/readback remains application-owned; no
 device wait occurs inside a draw or sample collector. Toggling profiling resets
 the timer ring and diagnostics and must be treated as a preparation boundary.
 
@@ -56,8 +65,35 @@ fills16 slots, skips the17th sample, verifies legacy collection does not consume
 source tags, drains exact frame ids with finite separated durations and verifies
 the counters and repeated drain behavior. Without timestamps it checks there is
 no fabricated sample. Ordinary Native explicitly cannot advertise timestamp
-availability. Deterministic actual mapping-failure/device-loss qualification is
-still unresolved; no synthetic CPU result is counted as hardware failure proof.
+availability.
+
+The further guarded option `--timing --mapping-failure` adds two fresh, terminal
+device-destruction probes after ordinary correctness work. No frame or measurement
+is submitted on a destroyed device afterward:
+
+1. The public real `GpuTimer` encodes/resolves two tiny timestamped clear passes,
+   submits them, destroys that device, and then invokes its real `map_source`.
+   In pinned native wgpu30.0.2 a newly requested map checks the invalid device,
+   invokes the actual callback with `BufferAsyncError`, and routes device loss
+   through its dedicated callback. The test requires exactly one mapping error,
+   no returned sample, no unreadable-data error, cleared pending state, one retired
+   slot, no reuse of that slot, and the `Destroyed` loss callback.
+2. A different fresh device prepares the complete actual source profile, submits
+   an actual profiled SourceScene frame and pending map, then destroys/polls it.
+   Native wgpu can finish queued mappings before destroying their resources.
+   Therefore its outcome is reported separately: actual mapped-range failure,
+   actual callback error, completion before destruction, or unresolved loss.
+   Only the first outcome proves the unreadable-range collector branch. No broad
+   assertion turns any device loss into that proof.
+
+Source provenance is pinned in
+`rust/tests/fixtures/wgpu-timer-failure-source.json`. The audit follows native
+`device_destroy`, `Device::maintain`, `Buffer::map_async`/`map`, buffer destruction,
+API map contexts, and backend DeviceLost error routing. In particular, the old
+cleanup call to `unmap` after a destroyed/inaccessible mapped range could itself
+panic or raise a validation error; failure retirement avoids that extra API call.
+The probes are authored and CPU-checked here, with actual execution reserved for
+the integration owner. No fabricated callback is counted as hardware proof.
 
 Both the wrapper and report keep `gpu_timing_qualified=false`; benchmark admission
 and default High/Ultra performance qualification are unchanged. Only after actual

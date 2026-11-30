@@ -1,0 +1,14 @@
+{
+  "wgpu": "30.0.2",
+  "wgpu_core": "30.0.2",
+  "source_hashes": {
+    "wgpu-30.0.2/src/api/device.rs": "6adbd3b5bb966fb20601cd55f0cf1b0cffd48fc615c72029dfe3c116b9c88e8f",
+    "wgpu-30.0.2/src/api/buffer.rs": "a304040166251cb1f1e60d6e1407b2e951dc3836144b40b95852749005095042",
+    "wgpu-30.0.2/src/backend/wgpu_core.rs": "1a9e1f8cb8c7c2dc9d23dce7e22cd9c7b06ce57c3a053189d2fb22aede8860fa",
+    "wgpu-core-30.0.2/src/device/global.rs": "d46a998bda5604173e8f7dfd1608fe5b1a681fc56ab1efc028d3b9dffe3e2c29",
+    "wgpu-core-30.0.2/src/device/resource.rs": "799421ac2873c721eef091b1e0f46464cbc9d0927972f1d93ec52f44466e966b",
+    "wgpu-core-30.0.2/src/device/life.rs": "1c11985bb4a11fd0513a926cd28774fd96c075eea48bf45c89a392974d313157",
+    "wgpu-core-30.0.2/src/resource.rs": "c7e4dd9b0c747f4ee854542d34d10d93c2346142f957cf5101f5894703b684e5"
+  },
+  "qualification": "Pinned local source audit only. Device.destroy invalidates new map requests, while queued mappings may complete before resource destruction; actual backend callback/range-failure probes must be run by the serialized integration owner. No GPU execution or mapping-failure acceptance in this fixture."
+}

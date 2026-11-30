@@ -48,6 +48,10 @@ pub struct SourceGpuTimingStatus {
     pub sampled: u64,
     pub skipped: u64,
     pub errors: u64,
+    pub mapping_errors: u64,
+    pub unreadable_errors: u64,
+    /// Lost capacity in the shared ring, including failed legacy slots.
+    pub retired_slots: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SampleKind {
@@ -78,6 +82,7 @@ struct Slot {
     ready: Receiver<Result<(), wgpu::BufferAsyncError>>,
     send: mpsc::Sender<Result<(), wgpu::BufferAsyncError>>,
     pending: Option<Pending>,
+    retired: bool,
 }
 pub struct GpuTimer {
     slots: Vec<Slot>,
@@ -120,6 +125,7 @@ impl GpuTimer {
                     ready,
                     send,
                     pending: None,
+                    retired: false,
                 }
             })
             .collect();
@@ -136,7 +142,10 @@ impl GpuTimer {
         })
     }
     pub fn acquire(&mut self) -> Option<usize> {
-        let at = self.slots.iter().position(|s| s.pending.is_none());
+        let at = self
+            .slots
+            .iter()
+            .position(|s| !s.retired && s.pending.is_none());
         if at.is_none() {
             self.skipped += 1;
         }
@@ -151,6 +160,7 @@ impl GpuTimer {
     }
     pub fn source_status(&self) -> SourceGpuTimingStatus {
         SourceGpuTimingStatus {
+            retired_slots: self.slots.iter().filter(|s| s.retired).count() as u64,
             pending: self
                 .slots
                 .iter()
@@ -233,8 +243,13 @@ impl GpuTimer {
                         self.errors += 1;
                         if source {
                             self.source_status.errors += 1;
+                            self.source_status.unreadable_errors += 1;
                         }
-                        s.read.unmap();
+                        // The buffer may already be destroyed, or the API's map
+                        // context may have recorded a range before access failed.
+                        // Calling unmap here can itself panic/emit validation.
+                        // Retire bounded capacity until explicit timer recreation.
+                        s.retired = true;
                         s.pending = None;
                         continue;
                     };
@@ -267,8 +282,9 @@ impl GpuTimer {
                     self.errors += 1;
                     if source {
                         self.source_status.errors += 1;
+                        self.source_status.mapping_errors += 1;
                     }
-                    s.read.unmap();
+                    s.retired = true;
                     s.pending = None;
                 }
                 Err(TryRecvError::Empty) => {}
@@ -350,7 +366,10 @@ mod tests {
                 pending: 0,
                 sampled: 0,
                 skipped: 0,
-                errors: 0
+                errors: 0,
+                mapping_errors: 0,
+                unreadable_errors: 0,
+                retired_slots: 0,
             }
         );
     }
