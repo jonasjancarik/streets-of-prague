@@ -44,3 +44,12 @@ Next checkpoints preserve the complete source surveyed/wood/young/gap/edge/
 orchard/garden/canopy/shrub order and all grouped Float32 arrays. Recorded raster
 inputs remain an explicit unqualified-producer boundary until the full land
 paint recipe, actual ground and certified bridge-room callbacks are integrated.
+
+The independent `rust-reference-tree-instances.mjs` oracle now records the actual
+complete TypeScript pipeline and Three r187 in GPU-disabled Chrome. Its 43 cases
+contain 11,789 instances and 23,578 ordered room/height calls, with all output
+Float32 bits (including negative zero), actual land/young grids and source hashes.
+Each case also exposes `land_input` with ordered roads as `[name,polygons]` pairs,
+so the separate land-paint producer can reuse exactly these observations. The
+9,159,000 decoded JSON bytes are capped at 64 MiB. The fixture itself does not
+qualify the Rust placement or native producers before their tests pass.
