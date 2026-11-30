@@ -2,7 +2,7 @@
 //! edit profile. This is not a generic MP4 demuxer or AAC decoder.
 const BOXES: usize = 4096;
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Edit {
+pub(in crate::audio) struct Edit {
     pub movie_timescale: u32,
     pub media_timescale: u32,
     pub segment_duration: u64,
@@ -11,7 +11,7 @@ pub(super) struct Edit {
     pub frames: usize,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Error {
+pub(in crate::audio) enum Error {
     Truncated,
     Unsupported,
     Ambiguous,
@@ -124,7 +124,7 @@ fn samples(value: u64, rate: u32, scale: u32) -> Result<usize, Error> {
     }
     usize::try_from(n / u64::from(scale)).map_err(|_| Error::Budget)
 }
-pub(super) fn edit(bytes: &[u8], rate: u32, max_frames: usize) -> Result<Edit, Error> {
+pub(in crate::audio) fn edit(bytes: &[u8], rate: u32, max_frames: usize) -> Result<Edit, Error> {
     let moov = child(bytes, b"moov")?;
     let movie_timescale = timescale(child(moov, b"mvhd")?, true)?;
     let trak = child(moov, b"trak")?;

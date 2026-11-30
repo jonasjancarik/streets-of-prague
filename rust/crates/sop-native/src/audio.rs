@@ -70,6 +70,11 @@ mod ambience;
 )]
 mod ambience_spatial;
 #[allow(
+    dead_code,
+    reason = "Crash control and recipe checkpoint; audible DSP and actual ordered impacts remain gated"
+)]
+pub mod crash;
+#[allow(
     unused_imports,
     reason = "Integration owner assembles the shared density map from the worker raster"
 )]

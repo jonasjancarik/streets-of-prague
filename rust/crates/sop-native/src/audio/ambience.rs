@@ -5,7 +5,7 @@ use rodio::Source;
 use sop_world::AssetSource;
 use std::{fmt, sync::Arc};
 mod loops;
-mod mp4;
+pub(in crate::audio) mod mp4;
 pub use loops::{Attach, AttachError, Prepared, Stats, Submit, prepare};
 pub(super) use loops::{Control as LoopControl, Dsp as LoopDsp};
 const RATE: u32 = 44100;
