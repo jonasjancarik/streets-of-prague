@@ -858,3 +858,28 @@ qualified against 16,986 frames and 201,617 exact ordered blocked queries, with
 allocation-free prepared updates. Native still needs the proper base-grid
 provider and actual caller inputs before switching its camera owner. See
 [follow camera](rust-follow-camera.md).
+
+### World, sky and retained ambience prerequisites
+
+The source trunk stamper now reproduces 189 grids, including exact loose-owner
+lists, Float32 breakable records, ordered height queries and shared trunk identity.
+Prepared identity lookups allocate/free nothing. It remains a preparation component:
+native still needs the actual tree placements, furniture, fallen-object mutations
+and complete source base grid. See [trunk ownership](rust-tree-trunks.md).
+
+The expanded Canvas corpus records 598 actual-source masks and 7,866,982 cells.
+The production analytic approximation is unchanged at this checkpoint; its exact
+gate remains open until the Rust kernel and world-coordinate adapter are integrated.
+See [mask qualification](rust-canvas-masks.md).
+
+Pure sampled sky composition and perspective-ray reconstruction now pass 2,400
+source cases, 48 Three camera/sphere cases and 4,096 separate hash probes. Actual
+GPU star precision, source image-upload bytes, runtime texture bounds, fog/dome
+resources and host activation remain open. The native base-lighting profile has
+not acquired a sky from these helpers. See [sky composition](rust-sky-composition.md).
+
+The retained seven-loop ambience backend is integrated. All 49 selected native
+audio tests pass, including source callback comparisons and attachment/hold/mute/
+epoch ownership. Full original-AAC City graphs passed in the audio worktree.
+Actual spatial inputs and native attachment remain required; no guessed busy/road
+values enable playback. See [ambience loops](rust-ambience-loops-audio.md).
