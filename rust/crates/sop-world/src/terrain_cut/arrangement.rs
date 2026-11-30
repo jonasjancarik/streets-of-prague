@@ -156,6 +156,207 @@ pub(crate) fn arrange<V: ClipVertex, S: ClipPlane>(
     arrange_in(triangle, planes, &mut b).map_err(|e| anyhow::anyhow!("terrain arrangement: {e:?}"))
 }
 
+type Key = [i64; 2];
+fn key(p: [f64; 2]) -> Key {
+    p.map(|x| {
+        let x = x / EPS;
+        let lo = x.floor();
+        (if x < lo + 0.5 { lo } else { lo + 1. }) as i64
+    })
+}
+#[derive(Clone, Copy)]
+struct Edge<V> {
+    a: V,
+    b: V,
+    from: Key,
+    to: Key,
+}
+fn canonical<V: ClipVertex>(
+    entries: &mut Vec<(Key, V)>,
+    key: Key,
+    value: V,
+    b: &mut Budget,
+) -> Result<V> {
+    for &(k, v) in entries.iter() {
+        b.take(1)?;
+        if k == key {
+            return Ok(v);
+        }
+    }
+    let needed = entries.len().checked_add(1).ok_or(Error::Limit)?;
+    b.reserve(entries, needed, b.limits.vertices)?;
+    b.take(1)?;
+    entries.push((key, value));
+    Ok(value)
+}
+fn lookup<V: Copy>(
+    edges: &[Option<Edge<V>>],
+    from: Key,
+    to: Key,
+    b: &mut Budget,
+) -> Result<Option<usize>> {
+    for (id, e) in edges.iter().enumerate() {
+        b.take(1)?;
+        if e.is_some_and(|e| e.from == from && e.to == to) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+pub(crate) fn simplify_in<V: ClipVertex>(ring: &mut Vec<V>, b: &mut Budget) -> Result<()> {
+    while ring.len() > 3 {
+        let n = ring.len();
+        let mut remove = None;
+        for i in 0..n {
+            b.take(1)?;
+            let a = ring[(i + n - 1) % n].point();
+            let q = ring[i].point();
+            let c = ring[(i + 1) % n].point();
+            let cross = (q[0] - a[0]) * (c[1] - q[1]) - (q[1] - a[1]) * (c[0] - q[0]);
+            if cross.abs()
+                <= EPS
+                    * (crate::source_math::hypot2(q[0] - a[0], q[1] - a[1])
+                        + crate::source_math::hypot2(c[0] - q[0], c[1] - q[1]))
+            {
+                remove = Some(i);
+                break;
+            }
+        }
+        let Some(i) = remove else {
+            break;
+        };
+        b.take(n - i - 1)?;
+        ring.remove(i);
+    }
+    Ok(())
+}
+/// Source Map insertion/deletion semantics, with all probes charged. Linear
+/// lookups avoid hidden tree/hash allocations; pathological joins fail the
+/// shared work limit rather than obtaining an unbounded search allowance.
+pub(crate) fn outline_in<V: ClipVertex>(
+    parts: &[&[V]],
+    sign: f64,
+    b: &mut Budget,
+) -> Result<Arrangement<V>> {
+    let baseline = b.bytes;
+    let result = outline_job(parts, sign, b);
+    b.bytes = baseline + result.as_ref().map_or(0, Arrangement::retained_bytes);
+    result
+}
+fn outline_job<V: ClipVertex>(parts: &[&[V]], sign: f64, b: &mut Budget) -> Result<Arrangement<V>> {
+    if parts.len() > MAX_PARTS || (sign != 1. && sign != -1.) {
+        return Err(Error::Invalid);
+    }
+    b.add(size_of::<Vec<(Key, V)>>() + size_of::<Vec<Option<Edge<V>>>>() + size_of::<Vec<V>>())?;
+    let mut canon = Vec::new();
+    let mut edges: Vec<Option<Edge<V>>> = Vec::new();
+    for part in parts {
+        b.take(1)?;
+        for i in 0..part.len() {
+            b.take(1)?;
+            let (a0, b0) = (part[i], part[(i + 1) % part.len()]);
+            if !a0
+                .point()
+                .iter()
+                .chain(&b0.point())
+                .all(|x| x.is_finite() && x.abs() <= 1e8)
+            {
+                return Err(Error::Invalid);
+            }
+            let (from, to) = (key(a0.point()), key(b0.point()));
+            if from == to {
+                continue;
+            }
+            let a = canonical(&mut canon, from, a0, b)?;
+            let q = canonical(&mut canon, to, b0, b)?;
+            if let Some(id) = lookup(&edges, to, from, b)? {
+                edges[id] = None;
+            } else {
+                let e = Some(Edge { a, b: q, from, to });
+                if let Some(id) = lookup(&edges, from, to, b)? {
+                    edges[id] = e;
+                } else {
+                    let needed = edges.len().checked_add(1).ok_or(Error::Limit)?;
+                    b.reserve(&mut edges, needed, b.limits.vertices)?;
+                    b.take(1)?;
+                    edges.push(e);
+                }
+            }
+        }
+    }
+    let mut result = Arrangement::new(b)?;
+    let mut ring = Vec::new();
+    for start_id in 0..edges.len() {
+        b.take(1)?;
+        let Some(mut edge) = edges[start_id] else {
+            continue;
+        };
+        let (mut id, start) = (start_id, edge.from);
+        ring.clear();
+        loop {
+            b.take(1)?;
+            let needed = ring.len().checked_add(1).ok_or(Error::Limit)?;
+            b.reserve(&mut ring, needed, b.limits.vertices)?;
+            ring.push(edge.a);
+            edges[id] = None;
+            if edge.to == start {
+                break;
+            }
+            let a = edge.a.point();
+            let q = edge.b.point();
+            let (dx, dy) = (q[0] - a[0], q[1] - a[1]);
+            let turn = |e: Edge<V>| {
+                let a = e.a.point();
+                let q = e.b.point();
+                let (ex, ey) = (q[0] - a[0], q[1] - a[1]);
+                sign * (dx * ey - dy * ex).atan2(dx * ex + dy * ey)
+            };
+            let mut best: Option<(usize, Edge<V>)> = None;
+            for (next, e) in edges.iter().enumerate() {
+                b.take(1)?;
+                if let Some(e) = e.filter(|e| e.from == edge.to)
+                    && best.is_none_or(|(_, previous)| turn(e) > turn(previous))
+                {
+                    best = Some((next, e));
+                }
+            }
+            let Some(next) = best else {
+                return Err(Error::Invalid);
+            };
+            (id, edge) = next;
+        }
+        simplify_in(&mut ring, b)?;
+        if ring.len() >= 3 {
+            let start = result.vertices.len();
+            for &v in &ring {
+                result.vertex(v, b)?;
+            }
+            result.finish(start, b)?;
+        }
+    }
+    Ok(result)
+}
+pub(crate) fn outline<V: ClipVertex>(
+    parts: &[Vec<V>],
+    sign: f64,
+) -> anyhow::Result<Arrangement<V>> {
+    let mut b = Budget {
+        limits: Limits::default(),
+        bytes: 0,
+        peak: 0,
+        work: 0,
+    };
+    let mut refs = Vec::new();
+    b.add::<Infallible>(size_of::<Vec<&[V]>>())
+        .map_err(|e| anyhow::anyhow!("terrain outline: {e:?}"))?;
+    b.reserve::<_, Infallible>(&mut refs, parts.len(), MAX_PARTS)
+        .map_err(|e| anyhow::anyhow!("terrain outline: {e:?}"))?;
+    b.take::<Infallible>(parts.len())
+        .map_err(|e| anyhow::anyhow!("terrain outline: {e:?}"))?;
+    refs.extend(parts.iter().map(Vec::as_slice));
+    outline_in(&refs, sign, &mut b).map_err(|e| anyhow::anyhow!("terrain outline: {e:?}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +548,70 @@ mod tests {
             arrange_in(triangle, &[] as &[&Plane], &mut b),
             Err(Error::Limit)
         ));
+    }
+
+    #[test]
+    fn actual_source_outline_order_canonical_identity_and_resource_frontiers() {
+        let fixture: Value = serde_json::from_slice(
+            &crate::unpack(include_bytes!(
+                "../../../../tests/fixtures/ground-outline.json.gz"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let (mut maximum_peak, mut maximum_work) = (0, 0);
+        for c in fixture["cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let sign = number(&c["sign"]);
+            let parts = c["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_array().unwrap().iter().map(vertex).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            let refs = parts.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            let mut b = budget();
+            let result = outline_in(&refs, sign, &mut b);
+            if c["error"] == true {
+                assert!(matches!(result, Err(Error::Invalid)), "{name}");
+                assert_eq!(b.bytes, 321);
+                continue;
+            }
+            let result = result.unwrap();
+            assert_parts(&result, &c["rings"], name);
+            assert_eq!(b.bytes, 321 + result.retained_bytes());
+            maximum_peak = maximum_peak.max(b.peak);
+            maximum_work = maximum_work.max(b.work);
+            let (peak, work) = (b.peak, b.work);
+            let mut exact = budget();
+            exact.limits.bytes = peak;
+            exact.limits.work = work;
+            assert_parts(
+                &outline_in(&refs, sign, &mut exact).unwrap(),
+                &c["rings"],
+                name,
+            );
+            if peak > 999 {
+                let mut low = budget();
+                low.limits.bytes = peak - 1;
+                assert!(
+                    matches!(outline_in(&refs, sign, &mut low), Err(Error::Limit)),
+                    "{name} byte frontier"
+                );
+                assert_eq!(low.bytes, 321);
+            }
+            if work > 123 {
+                let mut low = budget();
+                low.limits.work = work - 1;
+                assert!(
+                    matches!(outline_in(&refs, sign, &mut low), Err(Error::Limit)),
+                    "{name} work frontier"
+                );
+                assert_eq!(low.bytes, 321);
+            }
+        }
+        eprintln!(
+            "source outline maximum charged heap={maximum_peak}, cumulative work={maximum_work}"
+        );
     }
 }

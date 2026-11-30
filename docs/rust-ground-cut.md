@@ -25,7 +25,8 @@ index segment/cell, near-query order, complete indexed output and label query bi
 for bit. Original vertex identity is retained separately from generated-point
 keys, including the source's Float32 alpha-key aliases. Source rounding and the
 source hypot arithmetic replace the older approximate key/length operations.
-The existing expanded native MVP path is unchanged.
+The native MVP continues to use expanded triangles rather than this indexed
+identity contract; shared internal kernels do not promote it to complete ground.
 
 The recorded cutter now consumes the bounded segment/cell index directly; all
 216 source jobs and stamp/query observations remain exact. Its retained-result
@@ -45,11 +46,29 @@ alpha, as do the complete recorded indexed jobs. Exact byte/work frontiers and
 ten allocator failure sites pass. The representative allocation peak is 2,176
 requested bytes within a 2,296-byte logical charge. This is not a full-city bound.
 The MVP adapter still starts a separate per-triangle budget, and subsequent
-label grouping, outline joining and indexed output remain outside this bound.
+label grouping and indexed output remain outside this bound.
 They must join one cumulative layer job before native adaptive-ground admission.
+
+Outline joining now also has a shared `outline_in` budget boundary. Fallible
+canonical entries, ordered edge slots, traversal scratch and flat rings preserve
+source Map insertion, overwrite, cancellation and reinsertion semantics. Every
+lookup, turn candidate, simplification scan and removed-vertex move consumes
+work. Linear probes use no hidden map/tree allocations; pathological input
+refuses at the shared work limit. This is not a claim of optimal join complexity.
+
+Its 168 direct source cases preserve 180 rings and 732 ordered vertices,
+including canonical identity/alpha after erase/reinsert, touching pieces, holes,
+duplicates, rounded keys and opposite windings. Twelve source open-outline
+failures return an atomic error. Exact resource frontiers pass; all six allocation
+failure sites retire partial state. A representative holed join peaks at 4,864
+requested bytes within its 4,936-byte charge. Returned rings remain charged until
+their caller retires them. Native adapters still use per-triangle envelopes and
+copy label/output collections outside these boundaries; complete layer admission
+must compose them rather than add independent budgets.
 
 ```text
 node scripts/rust-reference-ground-arrangement.mjs --check
+node scripts/rust-reference-ground-outline.mjs --check
 scripts/rust.ps1 test -p sop-world --lib arrangement --locked --offline
 ```
 

@@ -184,6 +184,60 @@ fn terrain_arrangement_allocations_are_fallible_and_charged() {
         assert_eq!(b.bytes, 0);
     }
 }
+
+#[test]
+fn terrain_outline_allocations_are_fallible_and_charged() {
+    use crate::ground_subdivision::{Budget, Error as GroundError, Limits};
+    use crate::terrain_cut::{Vertex, arrangement::outline_in};
+    let cells = (0..3)
+        .flat_map(|x| {
+            (0..3).filter_map(move |y| {
+                if x == 1 && y == 1 {
+                    None
+                } else {
+                    Some(
+                        [
+                            [x as f64, y as f64],
+                            [x as f64 + 1., y as f64],
+                            [x as f64 + 1., y as f64 + 1.],
+                            [x as f64, y as f64 + 1.],
+                        ]
+                        .map(|p| Vertex { p, alpha: 0. }),
+                    )
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let refs = cells.iter().map(|p| p.as_slice()).collect::<Vec<_>>();
+    let make = || Budget {
+        limits: Limits::default(),
+        bytes: 0,
+        peak: 0,
+        work: 0,
+    };
+    let mut b = make();
+    let (result, stats) = measure(|| outline_in(&refs, 1., &mut b), 0);
+    let result = result.unwrap();
+    assert_eq!(result.parts().count(), 2);
+    assert!(stats.peak <= b.peak);
+    assert!(stats.live <= result.retained_bytes());
+    assert_eq!(b.bytes, result.retained_bytes());
+    eprintln!(
+        "Outline allocation peak={} <= charged={}, allocations={}",
+        stats.peak, b.peak, stats.allocs
+    );
+    drop(result);
+    for fail in 1..=stats.allocs {
+        let mut b = make();
+        let (result, stats) = measure(|| outline_in(&refs, 1., &mut b), fail);
+        assert!(
+            matches!(result, Err(GroundError::Allocation)),
+            "allocation {fail}"
+        );
+        assert_eq!(stats.live, 0);
+        assert_eq!(b.bytes, 0);
+    }
+}
 #[derive(Deserialize)]
 struct Fixture {
     cases: Vec<Case>,

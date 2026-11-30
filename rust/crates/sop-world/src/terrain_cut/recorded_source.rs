@@ -265,89 +265,9 @@ fn simplify(mut ring: Vec<Vertex>) -> Vec<Vertex> {
     }
     ring
 }
-#[derive(Clone, Copy)]
-struct Edge {
-    a: Vertex,
-    b: Vertex,
-    from: Key,
-    to: Key,
-}
 fn outline(parts: Vec<Vec<Vertex>>, sign: f64) -> Result<Vec<Vec<Vertex>>> {
-    let mut canonical = BTreeMap::new();
-    let mut lookup = BTreeMap::new();
-    let mut edges: Vec<Option<Edge>> = Vec::new();
-    for part in parts {
-        for i in 0..part.len() {
-            let a0 = part[i];
-            let b0 = part[(i + 1) % part.len()];
-            let from = key(a0.p);
-            let to = key(b0.p);
-            if from == to {
-                continue;
-            }
-            let a = *canonical.entry(from).or_insert(a0);
-            let b = *canonical.entry(to).or_insert(b0);
-            if let Some(id) = lookup.remove(&(to, from)) {
-                edges[id] = None;
-            } else {
-                let e = Some(Edge { a, b, from, to });
-                if let Some(&id) = lookup.get(&(from, to)) {
-                    edges[id] = e;
-                } else {
-                    lookup.insert((from, to), edges.len());
-                    edges.push(e);
-                }
-            }
-        }
-    }
-    let mut outgoing = BTreeMap::<Key, Vec<usize>>::new();
-    for (id, e) in edges.iter().enumerate() {
-        if let Some(e) = e {
-            outgoing.entry(e.from).or_default().push(id);
-        }
-    }
-    let mut rings = Vec::new();
-    for start_id in 0..edges.len() {
-        let Some(mut edge) = edges[start_id] else {
-            continue;
-        };
-        let mut id = start_id;
-        let start = edge.from;
-        let mut ring = Vec::new();
-        loop {
-            ring.push(edge.a);
-            edges[id] = None;
-            if edge.to == start {
-                break;
-            }
-            let choices = outgoing
-                .get(&edge.to)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|&id| edges[id].is_some());
-            let dx = edge.b.p[0] - edge.a.p[0];
-            let dy = edge.b.p[1] - edge.a.p[1];
-            let turn = |id: usize| {
-                let q = edges[id].unwrap();
-                let ex = q.b.p[0] - q.a.p[0];
-                let ey = q.b.p[1] - q.a.p[1];
-                sign * (dx * ey - dy * ex).atan2(dx * ex + dy * ey)
-            };
-            let next =
-                choices.reduce(|best, next| if turn(next) > turn(best) { next } else { best });
-            let Some(next) = next else {
-                anyhow::bail!("open terrain cut outline");
-            };
-            id = next;
-            edge = edges[id].unwrap();
-        }
-        let ring = simplify(ring);
-        if ring.len() >= 3 {
-            rings.push(ring);
-        }
-    }
-    Ok(rings)
+    let rings = super::arrangement::outline(&parts, sign)?;
+    Ok(rings.parts().map(<[Vertex]>::to_vec).collect())
 }
 fn area(ring: &[Vertex]) -> f64 {
     let o = ring[0].p;

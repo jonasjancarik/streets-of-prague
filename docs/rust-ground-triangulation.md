@@ -30,8 +30,9 @@ two-ring case peaks at 1,408 requested heap bytes within its 1,512-byte logical
 charge. All five allocation failure sites return `Allocation` and retire every
 partial buffer. These numbers describe that fixture, not arbitrary city jobs.
 
-Arrangement, outline joining and final indexed output still need their own
-fallible storage and the same cumulative job budget. This change does not admit
+Arrangement and outline joining now have fallible internal boundaries too;
+see [terrain cuts](rust-ground-cut.md). Grouping and final indexed output must
+still compose all kernels under the same cumulative job budget. This does not admit
 the recorded cutter, complete native ground layers or cancellation/publication.
 
 ```text
