@@ -254,7 +254,7 @@ fn authored_half_bits_and_source_sampler_coordinates_are_preserved() {
         assert_eq!(bits, v.as_u64().unwrap() as u16);
         assert!(half(bits).is_finite() && half(bits) >= 0.);
     }
-    for texel in DFG_HALF.chunks_exact(4) {
+    for texel in DFG_HALF.as_chunks::<4>().0 {
         let ess = half(u16::from_le_bytes([texel[0], texel[1]]))
             + half(u16::from_le_bytes([texel[2], texel[3]]));
         assert!(ess > 0. && ess.is_finite());

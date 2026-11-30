@@ -2,6 +2,7 @@
 use sop_render::lighting::{
     GradeTune, LightTune, LightingWeather, SourceLightingInput, source_lighting,
 };
+use sop_render::shared_lighting::LightingUniform;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -57,7 +58,8 @@ fn first_repeated_reordered_source_lighting_uses_no_heap() {
             GradeTune::SOURCE,
         )
         .unwrap();
-        std::hint::black_box(snapshot);
+        let packet = LightingUniform::from_snapshot(&snapshot).unwrap();
+        std::hint::black_box(packet.bytes());
     }
     let allocations = COUNT.with(|n| n.replace(None)).unwrap();
     assert_eq!(allocations, 0);

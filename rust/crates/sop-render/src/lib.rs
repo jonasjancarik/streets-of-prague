@@ -9,6 +9,7 @@ pub mod hatch;
 mod hud;
 pub mod lighting;
 pub mod material_closure;
+pub mod shared_lighting;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
@@ -50,6 +51,8 @@ pub struct Renderer {
     hatch_owner: std::sync::Arc<()>,
     detailed_avatar: Option<avatar::ReadyAvatar>,
     detailed_avatar_visible: bool,
+    lighting_owner: std::sync::Arc<()>,
+    shared_lighting: Option<shared_lighting::ReadyLighting>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -222,6 +225,8 @@ impl Renderer {
             hatch: None,
             detailed_avatar: None,
             detailed_avatar_visible: false,
+            lighting_owner: std::sync::Arc::new(()),
+            shared_lighting: None,
             hatch_owner: std::sync::Arc::new(()),
             camera,
             bind,
@@ -577,6 +582,7 @@ impl Renderer {
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
+            + self.retained_lighting_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -590,6 +596,13 @@ impl Renderer {
     pub fn retained_actor_texture_bytes(&self) -> u64 {
         self.actors.iter().map(Actor::texture_bytes).sum::<u64>()
             + self.retained_detailed_avatar_texture_bytes()
+    }
+    /// All retained scene textures; named family line items are included here.
+    pub fn retained_texture_bytes(&self) -> u64 {
+        self.retained_actor_texture_bytes()
+            + self.retained_hatch_texture_bytes()
+            + self.retained_tunnel_texture_bytes()
+            + self.retained_lighting_texture_bytes()
     }
     pub fn draw_frame(
         &self,
