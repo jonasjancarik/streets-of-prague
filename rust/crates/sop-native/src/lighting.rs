@@ -40,3 +40,58 @@ pub fn frame(
     // not stand in for source sky dome, clouds or fog parity.
     sop_render::source_scene::SourceFramePacket::from_snapshot(state, true, [0.38, 0.55, 0.72])
 }
+/// Explicit partial native atmosphere choice: source High's view=400 and the
+/// source MIST.haze=.06. This does not claim the other High graphics settings.
+pub fn sky(
+    progress: &sop_app::progress::Progress,
+    view: View,
+    real_seconds: f64,
+    camera: sop_core::Camera,
+) -> Result<sop_render::atmosphere::SourceSkyFrame> {
+    let w = progress.weather.conditions();
+    sop_render::atmosphere::source_sky(
+        sop_render::atmosphere::SourceAtmosphereInput {
+            lighting: SourceLightingInput {
+                sec_of_day: progress.clock.t % 86400.,
+                day_of_year: progress.season_day,
+                weather: LightingWeather {
+                    cloud: w.cloud,
+                    mist: w.mist,
+                    cover: w.cover,
+                    flash: w.flash,
+                },
+                street: view != View::Overhead,
+                real_seconds,
+                curve: true,
+            },
+            rain: w.rain,
+            storm: w.storm,
+            snow: w.snow,
+            sky_height: if view == View::Overhead {
+                camera.eye[1] - camera.target[1]
+            } else {
+                300.
+            },
+            eye_reach: 400.,
+            mist_haze: 0.06,
+            show_dome: view != View::Overhead,
+        },
+        LightTune::SOURCE,
+        GradeTune::SOURCE,
+    )
+}
+pub fn sky_frame(
+    state: &sop_render::atmosphere::SourceSkyFrame,
+    camera: sop_core::Camera,
+    extent: sop_render::source_scene::SourceExtent,
+) -> Result<sop_render::source_scene::SourceFramePacket> {
+    let aspect = extent.width() as f32 / extent.height() as f32;
+    let (projection, view) = camera.matrices(aspect);
+    let view = sop_render::shared_atmosphere::AtmosphereView::new(
+        sop_render::CameraUniform::new(camera, aspect),
+        projection.inverse().to_cols_array_2d(),
+        view.inverse().to_cols_array_2d(),
+        extent,
+    )?;
+    sop_render::source_scene::SourceFramePacket::from_sky_frame(state, true, view)
+}

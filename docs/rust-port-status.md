@@ -883,14 +883,16 @@ provider admission remain separate; see [grid assembly](rust-grid-flood.md).
 
 Pure sampled sky composition and perspective-ray reconstruction now pass 2,400
 source cases, 48 Three camera/sphere cases and 4,096 separate hash probes. Actual
-GPU star precision, fog/dome resources and host activation remain open. Actual
+GPU star precision remains open. Actual
 source HTMLImage upload now matches all 17,774,400 Rust-decoded atlas bytes;
 canonical encoded/output hashes and a 64 MiB allocation regression gate bound
-native admission. No new raw atlas is needed. The native base-lighting profile
-has not acquired a sky from these helpers. See
+native admission. No new raw atlas is needed. The separate native atmosphere
+profile now passes actual GPU/readback and host/lifecycle checks; see
+[native atmosphere](rust-native-atmosphere.md). Complete scene, stars,
+transparent fog and performance gates remain explicit. See
 [sky composition](rust-sky-composition.md) and [sky admission](rust-sky-admission.md).
 
-The retained seven-loop ambience backend is integrated. All 51 selected native
+The retained seven-loop ambience backend is integrated. All 64 selected native
 audio tests pass, including source callback comparisons and attachment/hold/mute/
 epoch ownership. Full original-AAC City graphs passed in the audio worktree.
 Actual central-area density/nearby-road/clock/season/shelter inputs and one-time
@@ -898,3 +900,10 @@ native attachment now pass 306 device submissions, walking/entry/exit and source
 pause/mute/cadence checks, without guessed busy/road values. Countryside and full
 device/presentation/performance acceptance remain open. See
 [ambience loops](rust-ambience-loops-audio.md) and [native ambience](rust-native-ambience.md).
+
+Retained crash DSP, true 2x resampling and atomic shared-mixer publication now
+pass actual-source offline comparisons and allocation/ownership checks. The
+native source impact producer still requires the complete movement world; the
+MVP's aggregate impact value is not an event substitute. See
+[crash DSP](rust-crash-dsp-audio.md). Source and packaged audio notices cover the
+adapted Chromium compressor and resampling kernels.

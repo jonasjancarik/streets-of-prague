@@ -81,6 +81,9 @@ struct Options {
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_lighting: bool,
+    /// Opt-in source fog/dome plus base lighting (view 400); remaining effects are separate.
+    #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
+    source_atmosphere: bool,
     #[arg(long, default_value = "../public")]
     assets: String,
     #[arg(long)]
@@ -126,6 +129,7 @@ enum Event {
         Vec<audio::Clip>,
         Option<Box<sop_world::tile_job::PreparedTile>>,
         Option<saves::restore::Resume>,
+        Option<Arc<[u8]>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -145,6 +149,7 @@ struct Gpu {
     config: wgpu::SurfaceConfiguration,
     depth: Option<wgpu::TextureView>,
     source_target: Option<ReadySourceTarget>,
+    sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -248,6 +253,9 @@ struct App {
     eye_camera: sop_core::camera::EyeCamera,
     eye_error: Option<&'static str>,
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
+    sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
+    sky_encoded: Option<Arc<[u8]>>,
+    sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
     frames: u64,
     counter: Instant,
     counter_frames: u64,
@@ -706,6 +714,9 @@ impl App {
         if self.suspended || self.initializing || self.gpu.is_some() {
             return;
         }
+        if self.options.source_atmosphere {
+            self.refresh(0.);
+        }
         let Some(window) = &self.window else {
             return;
         };
@@ -722,12 +733,36 @@ impl App {
         let immediate = self.options.present == "immediate";
         let repeat = self.options.diagnostic_repeat;
         let streamed = self.streaming.is_some();
+        let source_atmosphere = self.options.source_atmosphere;
         let initial_lighting = if streamed {
-            match lighting::sample(
-                &self.progress,
-                self.game.view,
-                self.launched.elapsed().as_secs_f64(),
-            ) {
+            let sampled = if source_atmosphere {
+                self.camera
+                    .context("initial atmosphere camera absent")
+                    .and_then(|camera| {
+                        lighting::sky(
+                            &self.progress,
+                            self.game.view,
+                            self.launched.elapsed().as_secs_f64(),
+                            camera,
+                        )
+                    })
+                    .and_then(|sky| {
+                        self.sky_state = Some(sky);
+                        Ok((
+                            sky.lighting,
+                            sop_render::shared_lighting::LightingUniform::from_snapshot(
+                                &sky.lighting,
+                            )?,
+                        ))
+                    })
+            } else {
+                lighting::sample(
+                    &self.progress,
+                    self.game.view,
+                    self.launched.elapsed().as_secs_f64(),
+                )
+            };
+            match sampled {
                 Ok((state, uniform)) => {
                     self.lighting_state = Some(state);
                     Some(uniform)
@@ -744,6 +779,10 @@ impl App {
             None
         };
         let source_lighting = self.options.source_lighting;
+        let initial_sky = self.sky_state;
+        let initial_camera = self.camera;
+        let cached_sky = self.sky_source.clone();
+        let encoded_sky = self.sky_encoded.clone();
         let source_state = self
             .options
             .source_lighting
@@ -841,12 +880,42 @@ impl App {
                     .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
                     .context("surface capabilities")?;
                 config.format = renderer.format;
+                let mut sky_source = cached_sky;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
-                    let packet = lighting::frame(&state)?;
-                    let ready = renderer
-                        .prepare_source_scene(SourceProfile::BaseLightingNoPost, &packet)
-                        .await?;
+                    let extent = SourceExtent::new(config.width, config.height)?;
+                    let packet = if source_atmosphere {
+                        lighting::sky_frame(
+                            initial_sky.as_ref().context("initial sky absent")?,
+                            initial_camera.context("initial sky camera absent")?,
+                            extent,
+                        )?
+                    } else {
+                        lighting::frame(&state)?
+                    };
+                    let profile = if source_atmosphere {
+                        if sky_source.is_none() {
+                            sky_source = Some(Arc::new(
+                                sop_render::sky_admission::CanonicalSkyTextures::decode(
+                                    encoded_sky
+                                        .as_deref()
+                                        .context("canonical sky bytes absent")?,
+                                    renderer.device.limits().max_texture_dimension_2d,
+                                )?,
+                            ));
+                        }
+                        let ready = renderer
+                            .prepare_atmosphere(
+                                sky_source.as_deref().context("canonical sky absent")?,
+                                &packet,
+                            )
+                            .await?;
+                        renderer.install_atmosphere(ready)?;
+                        SourceProfile::BaseLightingAtmosphereNoPost
+                    } else {
+                        SourceProfile::BaseLightingNoPost
+                    };
+                    let ready = renderer.prepare_source_scene(profile, &packet).await?;
                     let target = renderer
                         .prepare_source_target(
                             &ready,
@@ -900,6 +969,7 @@ impl App {
                     config,
                     depth,
                     source_target,
+                    sky_source,
                 })
             }
             .await;
@@ -981,11 +1051,19 @@ impl App {
                 view_formats: &[],
             });
             let view = texture.create_view(&Default::default());
-            let packet = lighting::frame(
-                self.lighting_state
-                    .as_ref()
-                    .context("source frame absent")?,
-            )?;
+            let packet = if self.options.source_atmosphere {
+                lighting::sky_frame(
+                    self.sky_state.as_ref().context("source sky absent")?,
+                    self.camera.context("source sky camera absent")?,
+                    extent,
+                )?
+            } else {
+                lighting::frame(
+                    self.lighting_state
+                        .as_ref()
+                        .context("source frame absent")?,
+                )?
+            };
             r.draw_source_frame(
                 &target,
                 OutputAttachment {
@@ -1149,14 +1227,21 @@ impl App {
         Ok(())
     }
     fn lighting_status(&self) -> serde_json::Value {
-        serde_json::json!({"active":self.gpu.as_ref().is_some_and(|g|g.renderer.source_scene().is_some()),"requested":self.options.source_lighting,"profile":if self.options.source_lighting {Some("BaseLightingNoPost")}else{None},"gpu_timing_qualified":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
+        serde_json::json!({"active":self.gpu.as_ref().is_some_and(|g|g.renderer.source_scene().is_some()),"requested":self.options.source_lighting,"profile":self.gpu.as_ref().and_then(|g|g.renderer.source_scene().map(|s|format!("{:?}",s.profile()))),"gpu_timing_qualified":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
             "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_buffer_bytes()),
             "texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_texture_bytes()),
             "grade_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_source_scene_buffer_bytes()),
             "hdr_target_bytes":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|t.texture_bytes()),
             "hdr_extent":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|[t.extent().width(),t.extent().height()]),
-            "static_source_bytes":sop_render::shared_lighting::STATIC_SOURCE_BYTES,
-            "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":[0.38,0.55,0.72]}))})
+            "static_source_bytes":sop_render::shared_lighting::STATIC_SOURCE_BYTES,"atmosphere":{
+ "requested":self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_atmosphere_bytes()>0),
+ "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_atmosphere_buffer_bytes()),"texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_atmosphere_texture_bytes()),
+ "canonical_cpu_bytes":self.sky_source.as_ref().map(|s|s.retained_cpu_bytes()),"encoded_cpu_bytes":self.sky_encoded.as_ref().map(|s|s.len()),
+ "asset_version":self.sky_source.as_ref().map(|s|s.version().id()),"eye_reach":400.,"mist_haze":0.06,
+ "state":self.sky_state.map(|s|serde_json::json!({"show_dome":s.atmosphere.show_dome,"plain_background":s.atmosphere.plain_background,
+ "fog":{"color":s.atmosphere.fog.color,"near":s.atmosphere.fog.near,"far":s.atmosphere.fog.far,"enabled":s.atmosphere.fog.enabled},
+ "dome":{"zenith":s.atmosphere.dome.zenith,"horizon":s.atmosphere.dome.horizon,"cloud_lit":s.atmosphere.dome.cloud_lit,"cloud_base":s.atmosphere.dome.cloud_base,"disc":s.atmosphere.dome.disc,"glow":s.atmosphere.dome.glow,"dusk":s.atmosphere.dome.dusk,"sun":s.atmosphere.dome.sun,"shade":s.atmosphere.dome.shade,"air":s.atmosphere.dome.air}}))},
+            "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))})
     }
     fn detailed_avatar_status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -1312,18 +1397,30 @@ impl App {
             return;
         };
         if self.streaming.is_some() {
-            let (state, uniform) = lighting::sample(
-                &self.progress,
-                self.game.view,
-                self.launched.elapsed().as_secs_f64(),
-            )
-            .expect("validated source lighting owners");
-            if !self.options.source_lighting {
-                gpu.renderer
-                    .lighting_uniform(&uniform)
-                    .expect("prepared lighting owner");
+            if self.options.source_atmosphere {
+                let sky = lighting::sky(
+                    &self.progress,
+                    self.game.view,
+                    self.launched.elapsed().as_secs_f64(),
+                    self.camera.expect("refreshed actual camera"),
+                )
+                .expect("validated source atmosphere owners");
+                self.lighting_state = Some(sky.lighting);
+                self.sky_state = Some(sky);
+            } else {
+                let (state, uniform) = lighting::sample(
+                    &self.progress,
+                    self.game.view,
+                    self.launched.elapsed().as_secs_f64(),
+                )
+                .expect("validated source lighting owners");
+                if !self.options.source_lighting {
+                    gpu.renderer
+                        .lighting_uniform(&uniform)
+                        .expect("prepared lighting owner");
+                }
+                self.lighting_state = Some(state);
             }
-            self.lighting_state = Some(state);
         }
         let g = &self.game;
         let level = if g.driving {
@@ -1799,7 +1896,8 @@ impl ApplicationHandler<Event> for App {
                 self.ambience.loaded(result.map(|p| *p));
                 self.ambience.attach(self.sound.as_mut());
             }
-            Event::LoadedMvp(mvp, clips, seed, resume) => {
+            Event::LoadedMvp(mvp, clips, seed, resume, sky_encoded) => {
+                self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
                     match Streaming::new(*seed, &self.options.data, self.profiler.trace.clone()) {
                         Ok(stream) => self.streaming = Some(stream),
@@ -1879,6 +1977,11 @@ impl ApplicationHandler<Event> for App {
                 self.initialize();
             }
             Event::Ready(generation, mut gpu) => {
+                // Canonical CPU pixels have asset-version ownership, independent
+                // of a stale/lost renderer. Retain them before rejecting its GPU.
+                if self.sky_source.is_none() {
+                    self.sky_source = gpu.sky_source.clone();
+                }
                 if generation != self.generation || self.suspended {
                     return;
                 }
@@ -2286,12 +2389,22 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 let source_packet = if self.options.source_lighting {
-                    match self
-                        .lighting_state
-                        .as_ref()
-                        .context("source frame absent")
-                        .and_then(lighting::frame)
-                    {
+                    let packet = if self.options.source_atmosphere {
+                        let gpu = self.gpu.as_ref().expect("checked GPU");
+                        SourceExtent::new(gpu.config.width, gpu.config.height).and_then(|extent| {
+                            lighting::sky_frame(
+                                self.sky_state.as_ref().context("source sky absent")?,
+                                self.camera.context("source sky camera absent")?,
+                                extent,
+                            )
+                        })
+                    } else {
+                        self.lighting_state
+                            .as_ref()
+                            .context("source frame absent")
+                            .and_then(lighting::frame)
+                    };
+                    match packet {
                         Ok(packet) => Some(packet),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -2523,7 +2636,10 @@ fn main() -> Result<()> {
             }),
         )
         .init();
-    let options = Options::parse();
+    let mut options = Options::parse();
+    if options.source_atmosphere {
+        options.source_lighting = true;
+    }
     anyhow::ensure!(
         !options.stream || (!options.foundation && options.benchmark.is_none()),
         "--stream is separate from the foundation and Stage 3 benchmark baseline"
@@ -2600,6 +2716,7 @@ fn main() -> Result<()> {
     let foundation = options.foundation;
     let mute = options.mute;
     let streamed = options.stream;
+    let source_atmosphere = options.source_atmosphere;
     if streamed && !mute {
         let data = profiling::TrackedAssets {
             inner: assets::Assets::new(&options.data)?,
@@ -2667,7 +2784,24 @@ fn main() -> Result<()> {
                     audio::clips(&model_assets).await?
                 };
                 loader_trace.span("audio_prepare", begin, None);
-                Ok(Event::LoadedMvp(Arc::new(mvp), clips, seed, resume))
+                let sky_encoded = if source_atmosphere {
+                    let bytes = model_assets.read("cloud-bank.webp").await?;
+                    anyhow::ensure!(
+                        bytes.len()
+                            == sop_render::sky_admission::canonical_version().encoded_bytes(),
+                        "canonical sky encoded length differs"
+                    );
+                    Some(Arc::<[u8]>::from(bytes))
+                } else {
+                    None
+                };
+                Ok(Event::LoadedMvp(
+                    Arc::new(mvp),
+                    clips,
+                    seed,
+                    resume,
+                    sky_encoded,
+                ))
             }
         }
         .await;
@@ -2737,6 +2871,9 @@ fn main() -> Result<()> {
         eye_camera: Default::default(),
         eye_error: None,
         lighting_state: None,
+        sky_state: None,
+        sky_encoded: None,
+        sky_source: None,
         frames: 0,
         counter: Instant::now(),
         counter_frames: 0,
