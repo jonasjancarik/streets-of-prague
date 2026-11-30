@@ -203,6 +203,18 @@ fn key_slot(key: Key) -> usize {
     };
     usize::from(key.kind == Kind::Moto) * 8 + c * 2 + usize::from(key.detail == Detail::Fitted)
 }
+// CarPool.render: front lamps use bit16, normal tail32, braking tail64.
+// A loose stopped picture has neither ignition nor braking lamps. CyclePose
+// currently has no burnt/broken producer; those remain explicit material gaps.
+fn lamp_flags(night: bool, loose: bool, braking: bool, speed: f64) -> u32 {
+    let on = night && !(loose && speed < 0.5);
+    u32::from(on) * 16
+        + if braking && !loose {
+            64
+        } else {
+            u32::from(on) * 32
+        }
+}
 impl CycleView {
     /// Cold controller for the first actual rider ordinal0/seed104729 only.
     /// Other identities retain their source simple figure, even if a future
@@ -529,7 +541,12 @@ impl CycleView {
                 key: selected.key,
                 frame: frame.as_mat4().to_cols_array_2d(),
                 paint: p.paint,
-                lamps: u32::from(input.night) * 32 + u32::from(p.braking) * 64,
+                lamps: lamp_flags(
+                    input.night,
+                    p.loose,
+                    p.braking,
+                    sop_core::interaction::distance(p.vx, p.vy),
+                ),
                 figure_size: size,
                 cranks,
             });

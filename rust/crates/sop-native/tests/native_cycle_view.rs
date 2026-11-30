@@ -18,6 +18,19 @@ mod native_cycle_view {
             cell::Cell,
             sync::OnceLock,
         };
+        #[test]
+        fn source_cycle_lamp_bits_keep_headlights_braking_and_loose_ignition_distinct() {
+            for (night, loose, brake, speed, expected) in [
+                (true, false, false, 0., 48),
+                (true, false, true, 4., 80),
+                (false, false, true, 4., 64),
+                (true, true, true, 0.499, 0),
+                (true, true, true, 0.5, 48),
+                (false, true, true, 4., 0),
+            ] {
+                assert_eq!(lamp_flags(night, loose, brake, speed), expected);
+            }
+        }
         thread_local! {static ALLOCS:Cell<Option<usize>>=const{Cell::new(None)};}
         struct Alloc;
         fn allocated() {
