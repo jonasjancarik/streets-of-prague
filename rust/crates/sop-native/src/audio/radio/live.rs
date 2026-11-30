@@ -8,7 +8,7 @@ use sop_app::persistence::{
     preferences::{self, PersistenceOutcome},
     radio_preferences::{ListenerId, RadioPreferences, ResourceError},
 };
-use std::sync::Arc;
+use std::{any::Any, io, sync::Arc};
 const MAX_CARS: usize = 1025;
 const PREFERENCE_RESERVE: usize = 512 * 1024;
 pub use live_workers::Shutdown;
@@ -73,16 +73,50 @@ pub struct Status {
     pub dns_pending_host: usize,
     pub dns_refused_host: usize,
 }
+fn load_policy<S: Storage>(store: &S) -> Result<RadioPreferences>
+where
+    S::Error: 'static,
+{
+    let raw = match store.get_item(sop_app::persistence::radio_preferences::KEY) {
+        Ok(Some(raw)) => raw,
+        Err(error)
+            if (&error as &dyn Any)
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::FileTooLarge) =>
+        {
+            // FileStorage refuses before returning the policy's bytes. This is
+            // the same native resource gate as parse's MAX_BYTES, not a source
+            // unavailable-storage default that may widen station exclusions.
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "radio policy exceeds the native storage byte limit",
+            )
+            .into());
+        }
+        Ok(None) | Err(_) => return Ok(RadioPreferences::default()),
+    };
+    RadioPreferences::parse(&raw).map_err(|e| anyhow::anyhow!("radio preferences: {e:?}"))
+}
 impl Prepared {
     /// Loads source radio-preferences once; malformed-resource refusal remains
     /// explicit. This allocates workers/rings but draws no RNG or network bytes.
-    pub fn new(store: &impl Storage) -> Result<Self> {
-        Self::with_http(
-            store,
+    pub fn new<S: Storage>(store: &S) -> Result<Self>
+    where
+        S::Error: 'static,
+    {
+        Self::with_policy(
+            load_policy(store)?,
             http::Pool::stations().map_err(|e| anyhow::anyhow!("radio transport: {e:?}"))?,
         )
     }
-    fn with_http(store: &impl Storage, http: http::Pool) -> Result<Self> {
+    #[cfg(test)]
+    fn with_http<S: Storage>(store: &S, http: http::Pool) -> Result<Self>
+    where
+        S::Error: 'static,
+    {
+        Self::with_policy(load_policy(store)?, http)
+    }
+    fn with_policy(prefs: RadioPreferences, http: http::Pool) -> Result<Self> {
         ensure!(
             media::Owner::memory().total
                 + 2 * mp3::DECODER_CAP
@@ -92,8 +126,6 @@ impl Prepared {
                 <= mp3::APPLICATION_CAP,
             "live radio application payload budget"
         );
-        let prefs = RadioPreferences::load(store)
-            .map_err(|e| anyhow::anyhow!("radio preferences: {e:?}"))?;
         ensure!(
             prefs.retained_bytes() + 8 * std::mem::size_of::<ListenerId>() <= PREFERENCE_RESERVE,
             "radio preference payload budget"

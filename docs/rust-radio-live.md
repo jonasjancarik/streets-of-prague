@@ -152,3 +152,11 @@ owner's actual `remembered(key)` for subsequent captures. Do not copy the bootst
 rejected marker into a snapshot or replace an unimplemented backend's raw field.
 The global saved intent and the car's remembered station are separate: source
 entry can restore a car's station even when the constructor read global radio off.
+
+Native policy construction reads `radio-preferences` once before creating the
+transport pool or workers. A typed `std::io::ErrorKind::FileTooLarge` from the
+64 KiB FileStorage boundary refuses construction visibly; it never becomes a
+default policy that widens exclusions. Other caught storage failures and malformed
+JSON retain the source default behavior. The shared storage limit and portable
+preference loader are unchanged. A real FileStorage test covers exactly 64 KiB,
+one byte over, unchanged refused bytes, and an ordinary invalid-UTF8 read failure.

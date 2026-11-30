@@ -88,6 +88,65 @@ fn pump(
     }
 }
 #[test]
+fn native_policy_file_limit_refuses_construction_without_defaulting_exclusions() {
+    use sop_app::persistence::{FileStorage, radio_preferences};
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.codex-attachments/radio-policy-limit")
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+    let mut store = FileStorage::open_with_limit(&root, radio_preferences::MAX_BYTES).unwrap();
+    let mut raw = r#"{"blocked":["wave"]}"#.to_owned();
+    raw.extend(std::iter::repeat_n(
+        ' ',
+        radio_preferences::MAX_BYTES - raw.len(),
+    ));
+    store.set_item(radio_preferences::KEY, &raw).unwrap();
+    let prepared = Prepared::new(&store).unwrap();
+    assert!(!prepared.prefs.policy().allows(0));
+    drop(prepared);
+
+    // Same actual key/profile, one byte beyond the native read boundary. The
+    // writer's admission limit is deliberately not relaxed to create this case.
+    let path = root.join("kv-726164696f2d707265666572656e636573.json");
+    raw.push(' ');
+    fs::write(&path, raw.as_bytes()).unwrap();
+    assert_eq!(
+        store.get_item(radio_preferences::KEY).unwrap_err().kind(),
+        io::ErrorKind::FileTooLarge
+    );
+    let error = Prepared::new(&store)
+        .err()
+        .expect("oversized policy admitted");
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::FileTooLarge
+    );
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        raw.as_bytes(),
+        "refusal rewrote policy"
+    );
+
+    // A genuine ordinary read failure still follows the source caught-read
+    // default. Only the typed native size refusal changes admission.
+    fs::write(&path, [0xff]).unwrap();
+    assert_eq!(
+        store.get_item(radio_preferences::KEY).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    let prepared = Prepared::new(&store).unwrap();
+    assert!(prepared.prefs.policy().allows(0));
+    assert_eq!(fs::read(path).unwrap(), [0xff]);
+}
+#[test]
 fn complete_owned_feed_reaches_actual_voice_then_hold_mute_and_cancel_preserve_source_owner() {
     const MP3: &[u8] = include_bytes!("../../../../../tests/fixtures/radio-mp3/sine440.mp3");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
