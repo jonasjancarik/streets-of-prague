@@ -6,6 +6,7 @@ pub mod clock;
 pub mod damage;
 pub mod driving;
 pub mod flight;
+pub mod follow_camera;
 pub mod health;
 pub mod interaction;
 pub mod money;
