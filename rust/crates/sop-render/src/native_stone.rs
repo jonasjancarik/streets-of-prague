@@ -138,6 +138,8 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     Ok(())
 }
 pub struct ReadyNativeStone {
+    pub(crate) token: Arc<()>,
+    pub(crate) transform_layout: wgpu::BindGroupLayout,
     samples: u32,
     owner: Arc<()>,
     shared: Arc<()>,
@@ -387,6 +389,8 @@ impl ReadyNativeStone {
             "native stone prepare failed: {validation:?} {oom:?}"
         );
         Ok(Self {
+            token: Arc::new(()),
+            transform_layout,
             samples,
             owner: owner.clone(),
             shared: shared_token.clone(),
@@ -432,10 +436,17 @@ impl ReadyNativeStone {
         pass.set_bind_group(1, &self.material, &[]);
         pass.set_bind_group(2, &self.transform, &[]);
     }
+    pub(crate) fn plaster_view(&self) -> wgpu::TextureView {
+        self._plaster.texture().create_view(&Default::default())
+    }
+    pub(crate) fn bind_transform<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        pass.set_bind_group(2, &self.transform, &[]);
+    }
 }
 /// Ready geometry belongs to the same tile ticket as its ordinary chunks.
 /// Host chooses upload ordering and makes the whole page visible atomically.
 pub struct GpuStoneChunk {
+    pub family: sop_world::facade_route::FacadeFamily,
     pub vertices: wgpu::Buffer,
     pub attributes: wgpu::Buffer,
     pub indices: wgpu::Buffer,
@@ -482,6 +493,7 @@ impl GpuStoneChunk {
             })
         };
         Ok(Self {
+            family: sop_world::facade_route::FacadeFamily::Stone,
             vertices: buffer("route stone44", vertex, wgpu::BufferUsages::VERTEX),
             attributes: buffer("route facade36", attribute, wgpu::BufferUsages::VERTEX),
             indices: buffer("route stone index", index, wgpu::BufferUsages::INDEX),

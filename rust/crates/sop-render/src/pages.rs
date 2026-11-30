@@ -66,7 +66,24 @@ impl Renderer {
         self.pages
             .values()
             .filter(|p| p.ready)
-            .map(|p| p.stone.len())
+            .map(|p| {
+                p.stone
+                    .iter()
+                    .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Stone)
+                    .count()
+            })
+            .sum()
+    }
+    pub fn world_display_chunks(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .map(|p| {
+                p.stone
+                    .iter()
+                    .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Display)
+                    .count()
+            })
             .sum()
     }
     pub fn world_triangles(&self) -> u64 {
@@ -158,13 +175,34 @@ impl Renderer {
         ticket: Ticket,
         chunk: &sop_world::facade_route::StoneChunk,
     ) -> anyhow::Result<()> {
+        self.upload_typed_facade(ticket, chunk, sop_world::facade_route::FacadeFamily::Stone)
+    }
+    pub fn upload_facade_chunk(
+        &mut self,
+        ticket: Ticket,
+        chunk: &sop_world::facade_route::FacadeChunk,
+    ) -> anyhow::Result<()> {
+        self.upload_typed_facade(ticket, &chunk.geometry, chunk.family)
+    }
+    fn upload_typed_facade(
+        &mut self,
+        ticket: Ticket,
+        chunk: &sop_world::facade_route::StoneChunk,
+        family: sop_world::facade_route::FacadeFamily,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.pages.get(&ticket).is_none_or(|p| !p.ready),
             "stone upload into committed tile"
         );
+        if family == sop_world::facade_route::FacadeFamily::Display {
+            anyhow::ensure!(
+                chunk.attributes.iter().all(|a| a.detail[2] == 9.),
+                "display chunk contains non-display surfaces"
+            );
+        }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let ready = crate::native_stone::GpuStoneChunk::upload(
+        let mut ready = crate::native_stone::GpuStoneChunk::upload(
             &self.device,
             &chunk.vertices,
             &chunk.attributes,
@@ -172,6 +210,8 @@ impl Renderer {
             chunk.bounds,
             chunk.visibility,
         )?;
+
+        ready.family = family;
         let bytes = ready.bytes();
         self.pages
             .entry(ticket)
@@ -209,6 +249,14 @@ impl Renderer {
             .get_mut(&ticket)
             .ok_or_else(|| anyhow::anyhow!("missing tile upload page"))?;
         page.commit(normal_chunks, stone_chunks)
+    }
+    pub fn commit_tile_with_facades(
+        &mut self,
+        ticket: Ticket,
+        normal_chunks: usize,
+        facade_chunks: usize,
+    ) -> anyhow::Result<()> {
+        self.commit_tile_with_stone(ticket, normal_chunks, facade_chunks)
     }
 }
 #[cfg(test)]

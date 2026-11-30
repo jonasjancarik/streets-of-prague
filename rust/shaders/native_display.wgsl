@@ -1,0 +1,119 @@
+// Source Three187 display9 specialization. MIT source credit: three-LICENSE.
+// Keep actual source mask/derivative order; do not move derivatives before cut.
+diagnostic(off, derivative_uniformity);
+struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};
+@group(0) @binding(0) var<uniform> camera:Camera;
+struct StoneFrame {cut:vec4<f32>,parameters:vec4<f32>};
+@group(1) @binding(0) var<uniform> frame:StoneFrame;
+@group(1) @binding(1) var plaster:texture_2d<f32>;
+@group(1) @binding(2) var plaster_sampler:sampler;
+@group(1) @binding(3) var noise_sampler:sampler;
+@group(1) @binding(4) var shops:texture_2d<f32>;
+@group(1) @binding(5) var shop_sampler:sampler;
+@group(1) @binding(6) var strips:texture_2d<f32>;
+@group(1) @binding(7) var strip_sampler:sampler;
+struct StoneTransforms {projection:mat4x4<f32>,view:mat4x4<f32>,sun_position:vec4<f32>,sun_target:vec4<f32>,model:mat4x4<f32>,geometry_normal:mat3x3<f32>,relief_normal:mat3x3<f32>};
+@group(2) @binding(0) var<uniform> transforms:StoneTransforms;
+struct Light {sun:vec4<f32>,radiance:vec4<f32>,sky:vec4<f32>,ground:vec4<f32>,sky_ref:vec4<f32>,street_ref:vec4<f32>,cloud:vec4<f32>,control:vec4<f32>};
+@group(3) @binding(0) var<uniform> light:Light;
+@group(3) @binding(1) var dfg:texture_2d<f32>;
+@group(3) @binding(2) var dfg_sampler:sampler;
+@group(3) @binding(3) var clouds:texture_2d<f32>;
+@group(3) @binding(4) var cloud_sampler:sampler;
+struct Atmosphere {zenith:vec4<f32>,horizon:vec4<f32>,lit:vec4<f32>,base:vec4<f32>,disc:vec4<f32>,glow:vec4<f32>,dusk:vec4<f32>,sun:vec4<f32>,shade:vec4<f32>,air:vec4<f32>,fog_color:vec4<f32>,fog_control:vec4<f32>,inverse_projection:mat4x4<f32>,rotation:array<vec4<f32>,3>};
+@group(3) @binding(5) var<uniform> atmosphere:Atmosphere;
+@group(3) @binding(6) var cloud_bank:texture_2d<f32>;
+@group(3) @binding(7) var source_noise:texture_2d<f32>;
+struct Output {@location(0) view_position:vec3<f32>,@location(1) world:vec3<f32>,@location(2) geometry_normal:vec3<f32>,@location(3) facade:vec4<f32>,@location(4) detail:vec4<f32>,@location(5) color:vec4<f32>,@location(6) sky:f32,@builtin(position) clip:vec4<f32>};
+@vertex fn vs_main(@location(0) position:vec3<f32>,@location(1) facade:vec4<f32>,@location(2) detail:vec4<f32>,@location(3) color:vec3<f32>,@location(4) normal:vec3<f32>,@location(5) sky:f32)->Output{
+ var out:Output;out.world=(transforms.model*vec4(position,1.)).xyz;out.facade=facade;out.detail=detail;out.color=vec4(color,1.);
+ let first=normalize((transforms.view*vec4(transforms.geometry_normal*normal,0.)).xyz);let normal_view_geometry=normalize(first);
+ out.geometry_normal=normalize((vec4(normal_view_geometry,0.)*transforms.view).xyz);out.sky=sky;
+ let model_view=transforms.view*transforms.model;out.view_position=(model_view*vec4(position,1.)).xyz;
+ out.clip=transforms.projection*vec4(out.view_position,1.);return out;
+}
+fn cut(world:vec3<f32>){if(world.y>frame.cut.y&&distance(world.xz,frame.cut.xz)<frame.cut.w){discard;}}
+fn facade_at(raw:vec4<f32>)->vec4<f32>{return vec4(raw.xy,raw.z-1024.*floor(raw.z/1024.),raw.w);}
+// Pinned Chrome158 Dawn HLSL ddx/ddy -> pinned DXC DerivCoarseX/Y.
+// Plain Vulkan OpDPdx/OpDPdy permits a different implementation choice.
+fn width_at(f:vec4<f32>)->f32{let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);return length(abs(dx.xy)+abs(dy.xy));}
+fn plaster_uv(f:vec4<f32>,d:vec4<f32>)->vec2<f32>{return (f.xy+vec2(.71,.83)*vec2(d.w))*.5;}
+fn scan(f:vec4<f32>,d:vec4<f32>)->vec4<f32>{return textureSample(plaster,plaster_sampler,plaster_uv(f,d));}
+fn fade(width:f32,lower:f32,upper:f32)->f32{return 1.-smoothstep(lower,upper,width);}
+fn vnoise(p:vec2<f32>)->f32{let i=floor(p);let f=fract(p);return textureSampleLevel(source_noise,noise_sampler,((i-256.*floor(i/256.))+f*f*(f*(-2.)+vec2(3.))+vec2(.5))/256.,0.).r;}
+fn fbm2(p:vec2<f32>)->f32{return (vnoise(p)*2.+vnoise(p*2.03+vec2(11.7)))/3.;}
+fn grime(base:vec3<f32>,f:vec4<f32>,width:f32)->vec3<f32>{
+ let seed=fract(f.w)*97.;var c=base*(fbm2(vec2(f.x*.1+seed,f.y*.07))*.34+.76);
+ c=c*(1.-smoothstep(.5,.8,fbm2(vec2(f.x*1.8+seed,f.y*.12)))*.28*fade(width,.08000000000000002,.27999999999999997));c=c*mix(.66,1.,smoothstep(0.,1.4,f.y));
+ if(f.y<.75){let edge=fbm2(vec2(f.x*1.1+seed,3.7))*.55+.16;let splash=(1.-smoothstep(edge*.35,edge,f.y))*fade(width,.1,.35);c=mix(c,c*vec3(.74,.71,.66),splash*.75)*mix(.6,1.,smoothstep(0.,.14,f.y));}
+ if(width<.085){let mottle=(vnoise(vec2(f.x*.9,f.y*1.2)+vec2(seed))-.5)*.2*fade(width,.024,.08399999999999999);let grain=(vnoise(f.xy*47.)-.5)*.09*fade(width,.008,.027999999999999997);c=c*(1.+mottle+grain);}return c;
+}
+fn modulo(a:f32,b:f32)->f32{return a-b*floor(a/b);}
+fn storey(f:vec4<f32>)->vec2<f32>{
+ let style=i32(min(floor(f.w),4.));let ground=array(4.4,4.,3.6,2.9,3.);let floor_height=array(3.7,3.4,3.1,2.85,2.9);
+ let fit=modulo(floor(fract(f.w)*1024.),32.);return vec2(ground[style],floor_height[style]*(fit*(.45/31.)+.8));
+}
+fn bays(raw:vec4<f32>,f:vec4<f32>)->f32{
+ let st=storey(f);let row=select(floor((f.y-st.x)/st.y)+1.,0.,f.y<st.x);
+ let rows=floor(raw.z/1024.);let style=floor(f.w);if(style>=5.||(rows>.5&&row>rows-1.5)){return 0.;}
+ let pitches=array(2.9,3.1,2.6,3.6,2.8);let look=min(modulo(floor(fract(f.w)*32768.),16.),13.);
+ let pitch=select(pitches[i32(min(style,4.))],3.8,look==13.);return floor(f.z/pitch+.5);
+}
+fn pick(seed:f32,column:f32,salt:f32)->f32{let n=modulo(seed*97.+column*53.+salt*181.,997.);return modulo(n*(n+71.)+241.,997.)/997.;}
+fn shutter_at(f:vec4<f32>,b:f32,windows:f32)->f32{
+ let column=floor(f.x/(f.z/b*2.));let seed=floor(fract(f.w)*32768.);
+ return smoothstep(.01,.09,windows)*(1.-step(.33,pick(seed,column,10.)))*step(pick(seed,column,24.),.75);
+}
+fn shutter(f:vec4<f32>,b:f32)->f32{return shutter_at(f,b,light.control.w);}
+fn display_color(height:f32,contact:f32,wet:f32,closed:f32)->vec3<f32>{
+ let steel=mix(vec3(.24,.25,.245),vec3(.38,.39,.385),smoothstep(.18,.32,abs(fract(height*14.)-.5)));
+ return mix(vec3(.010,.014,.016),steel,closed)*(contact*mix(1.,.84,wet));
+}
+fn box_times(face:vec2<f32>,size:vec2<f32>,depth:f32,ray:vec3<f32>)->vec4<f32>{
+ let tx=select(face.x,size.x-face.x,ray.x>0.)/max(.001,abs(ray.x));
+ let ty=select(face.y,size.y-face.y,ray.y>0.)/max(.001,abs(ray.y));let tz=depth/ray.z;
+ return vec4(tx,ty,tz,max(0.,min(tz,min(tx,ty))));
+}
+fn interior(f:vec4<f32>,b:f32,frontage:f32,eye:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{
+ let width=f.z/b*2.;let height=storey(f).x;let column=floor(f.x/width);let seed=floor(fract(f.w)*32768.);
+ let design=select(floor(pick(seed,column,9.)*4.),clamp(floor(frontage)-1.,0.,3.),frontage>=1.);
+ let depth=1.05;let face=vec2(width*(1.-fract(f.x/width)),f.y);
+ let ray=vec3(dot(eye,vec3(n.z,0.,-n.x)),eye.y,max(.001,-dot(eye,n)));
+ let times=box_times(face,vec2(width,height),depth,ray);let tx=times.x;let ty=times.y;let tz=times.z;
+ let hit=vec3(face,0.)+ray*times.w;
+ let u=clamp(hit.x/width,.012,.988);let v=clamp(hit.y/height,.012,.988);
+ let uv=vec2(modulo(design,2.)+u,1.-floor(design/2.)+v)*.5;
+ let lod=clamp(log2(max(distance(camera.eye.xyz,world)/4.,1.)),0.,5.);
+ let stock=textureSampleLevel(shops,shop_sampler,uv,lod).rgb;
+ let trim=mix(vec3(.155,.115,.078),vec3(.30,.265,.213),smoothstep(.12,.16,v));
+ let flat=select(vec3(.125,.081,.055),vec3(.39,.35,.28),ray.y>0.);
+ let lining=select(flat,trim,tx<ty)*mix(1.,.62,hit.z/depth);let rear=step(tz,min(tx,ty)+.0001);
+ let open=step(.33,pick(seed,column,10.));let night=smoothstep(.01,.09,light.control.w);
+ return mix(lining,stock,rear)*mix(.68,mix(.07,.6,open),night);
+}
+fn emission(input:Output,f:vec4<f32>,b:f32,n:vec3<f32>)->vec3<f32>{
+ let view=normalize(camera.eye.xyz-input.world);let ray=reflect(-view,n);let style=floor(f.w);
+ let zone=select(select(select(1.,3.,style==4.),2.,style==3.),0.,style==1.);
+ let height=.806*(1.-ray.y/max(length(ray.xz),.001)/.7);
+ let street=textureSampleLevel(strips,strip_sampler,vec2(atan2(ray.z,ray.x)/6.283185307179586+.5,1.-(zone+clamp(height,.01,.99))/7.),1.5);
+ let fresnel=pow(1.-abs(dot(view,n)),4.)*.48+.10;
+ let reflection=street.rgb*street.a*fresnel*(1.-smoothstep(.42,.77,ray.y))*(1.-light.control.w*.80);
+ let sky=mix(atmosphere.horizon.rgb,atmosphere.zenith.rgb,smoothstep(0.,1.,ray.y))*smoothstep(.01,.40,ray.y)*fresnel*input.sky;
+ let stock=interior(f,b,input.detail.w,-view,n,input.world);
+ return (stock*(1.-fresnel)+reflection+sky)*(1.-shutter(f,b));
+}
+@fragment fn fs_display(input:Output)->@location(0) vec4<f32>{
+ cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let closed=shutter(f,b);
+ let diffuse=display_color(f.y,input.detail.y,frame.parameters.x,closed);
+ let n=normalize(input.geometry_normal);let slope=(scan(f,input.detail).gb-vec2(.5))*(frame.parameters.y*.16);
+ let tangent=vec3(n.z,0.,-n.x);let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);
+ let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
+ let hemi=mix(light.ground.rgb,light.sky.rgb,dot(nw,vec3(0.,1.,0.))*.5+.5);
+ let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
+ let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
+ let direct=(vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud))))*(diffuse*vec3(.3183098861837907));
+ let indirect=(hemi*(diffuse*vec3(.3183098861837907)))*(input.sky*.7+.3);
+ let rgba=max(vec4(direct+indirect+emission(input,f,b,n),1.),vec4(0.));
+ if(atmosphere.fog_control.z<.5){return rgba;}
+ return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
+}

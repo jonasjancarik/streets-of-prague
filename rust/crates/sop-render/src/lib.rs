@@ -29,7 +29,9 @@ pub mod capabilities;
 pub mod city_cars;
 pub mod device_loss;
 pub mod diagnostics;
+pub mod display_textures;
 pub mod grade;
+pub mod native_display;
 pub mod native_stone;
 mod pages;
 pub mod tunnel_materials;
@@ -76,6 +78,7 @@ pub struct Renderer {
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
     native_stone: Option<native_stone::ReadyNativeStone>,
+    native_display: Option<native_display::ReadyNativeDisplay>,
     city_cars: Option<city_cars::CityCars>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
@@ -259,6 +262,7 @@ impl Renderer {
             source_generation: 0,
             source_scene: None,
             native_stone: None,
+            native_display: None,
             city_cars: None,
             hatch_owner: std::sync::Arc::new(()),
             camera,
@@ -748,6 +752,7 @@ impl Renderer {
             + self.retained_atmosphere_buffer_bytes()
             + self.retained_source_scene_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
+            + self.retained_native_display_buffer_bytes()
             + self.retained_city_car_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
@@ -771,6 +776,7 @@ impl Renderer {
             + self.retained_lighting_texture_bytes()
             + self.retained_atmosphere_texture_bytes()
             + self.retained_native_stone_texture_bytes()
+            + self.retained_native_display_texture_bytes()
     }
     pub fn draw_frame(
         &self,
@@ -905,8 +911,13 @@ impl Renderer {
                         }
                         chunk.draw(&mut pass, false);
                         stats.world_draws += 1;
-                        stats.world_stone_draws += 1;
-                        stats.world_stone_fallback_draws += 1;
+                        if chunk.family == sop_world::facade_route::FacadeFamily::Stone {
+                            stats.world_stone_draws += 1;
+                            stats.world_stone_fallback_draws += 1;
+                        } else {
+                            stats.world_display_draws += 1;
+                            stats.world_display_fallback_draws += 1;
+                        }
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }

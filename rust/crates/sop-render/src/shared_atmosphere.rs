@@ -474,6 +474,7 @@ impl Renderer {
             .context("source lighting not installed")?;
         ready.check(&self.lighting_owner, light.atmosphere_resources().3)?;
         self.native_stone = None;
+        self.native_display = None;
         self.shared_atmosphere = Some(ready);
         self.source_generation = generation;
         Ok(())

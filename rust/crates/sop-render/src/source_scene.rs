@@ -77,6 +77,7 @@ pub struct SourceFramePacket {
     background: [f64; 3],
     atmosphere: Option<AtmosphericFrame>,
     native_stone: Option<crate::native_stone::NativeStoneFrame>,
+    native_display: Option<crate::native_display::NativeDisplayFrame>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AtmosphericFrame {
@@ -101,10 +102,12 @@ impl SourceFramePacket {
             background: diagnostic_background_linear,
             atmosphere: None,
             native_stone: None,
+            native_display: None,
         })
     }
     /// Shared lighting/grade/atmosphere packet only. Optional material writes
-    /// add192B/two calls in DrawStats only when a ready native stone kit is used.
+    /// add192B/two calls for ready stone and32B/one call for ready display in
+    /// DrawStats only when the matching optional packets/kits are used.
     pub const fn upload_bytes(&self) -> u64 {
         if self.atmosphere.is_some() { 480 } else { 176 }
     }
@@ -149,7 +152,19 @@ impl SourceFramePacket {
             .view
             .check_camera(frame.camera(), extent)?;
         self.native_stone = Some(frame);
+        self.native_display = None;
         Ok(self)
+    }
+    pub fn with_native_display(mut self, close_relief: bool) -> Result<Self> {
+        self.native_display = Some(crate::native_display::NativeDisplayFrame::new(
+            self.native_stone
+                .context("display packet requires native stone snapshot")?,
+            close_relief,
+        ));
+        Ok(self)
+    }
+    pub fn native_display_frame(&self) -> Option<&crate::native_display::NativeDisplayFrame> {
+        self.native_display.as_ref()
     }
     pub fn native_stone_frame(&self) -> Option<&crate::native_stone::NativeStoneFrame> {
         self.native_stone.as_ref()
@@ -989,6 +1004,15 @@ impl Renderer {
         if let Some(frame) = &packet.native_stone {
             frame.check(&camera, &packet.lighting)?;
         }
+        if let Some(frame) = &packet.native_display {
+            frame.check(&camera, &packet.lighting)?;
+            frame.check_stone(
+                packet
+                    .native_stone
+                    .as_ref()
+                    .context("display missing same stone snapshot")?,
+            )?;
+        }
         if let Some(cars) = &self.city_cars {
             ensure!(
                 source.traffic.is_some(),
@@ -1007,6 +1031,14 @@ impl Renderer {
                 "native stone/source draw sample count mismatch"
             );
             Some((kit, frame, &atmosphere.token))
+        } else {
+            None
+        };
+        let display = if let (Some(kit), Some(frame), Some((stone, _, token))) =
+            (&self.native_display, &packet.native_display, stone)
+        {
+            kit.check(&self.lighting_owner, token, stone)?;
+            Some((kit, frame, stone))
         } else {
             None
         };
@@ -1030,6 +1062,9 @@ impl Renderer {
         }
         if let Some((kit, frame, token)) = stone {
             kit.upload(&self.queue, &self.lighting_owner, token, frame)?;
+        }
+        if let Some((kit, frame, _)) = display {
+            kit.upload(&self.queue, frame);
         }
         let mut encoder = self
             .device
@@ -1141,13 +1176,7 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
-                if let Some((kit, _, _)) = stone {
-                    kit.bind(&mut pass);
-                } else {
-                    pass.set_pipeline(&source.world[0]);
-                    pass.set_bind_group(1, &source.empty, &[]);
-                    pass.set_bind_group(2, &source.empty, &[]);
-                }
+                let mut facade_state = None;
                 for page in self.pages.values().filter(|p| p.ready) {
                     for chunk in &page.stone {
                         stats.world_chunks += 1;
@@ -1162,10 +1191,37 @@ impl Renderer {
                             stats.world_culled += 1;
                             continue;
                         }
-                        chunk.draw(&mut pass, stone.is_some());
+                        let typed = match chunk.family {
+                            sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
+                            sop_world::facade_route::FacadeFamily::Display => display.is_some(),
+                        };
+                        let state = (chunk.family, typed);
+                        if facade_state != Some(state) {
+                            match chunk.family {
+                                sop_world::facade_route::FacadeFamily::Stone if typed => {
+                                    stone.unwrap().0.bind(&mut pass)
+                                }
+                                sop_world::facade_route::FacadeFamily::Display if typed => {
+                                    let (kit, _, stone) = display.unwrap();
+                                    kit.bind(&mut pass, stone);
+                                }
+                                _ => {
+                                    pass.set_pipeline(&source.world[0]);
+                                    pass.set_bind_group(1, &source.empty, &[]);
+                                    pass.set_bind_group(2, &source.empty, &[]);
+                                }
+                            }
+                            facade_state = Some(state);
+                        }
+                        chunk.draw(&mut pass, typed);
                         stats.world_draws += 1;
-                        stats.world_stone_draws += 1;
-                        stats.world_stone_fallback_draws += u64::from(stone.is_none());
+                        if chunk.family == sop_world::facade_route::FacadeFamily::Stone {
+                            stats.world_stone_draws += 1;
+                            stats.world_stone_fallback_draws += u64::from(!typed);
+                        } else {
+                            stats.world_display_draws += 1;
+                            stats.world_display_fallback_draws += u64::from(!typed);
+                        }
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
@@ -1259,6 +1315,11 @@ impl Renderer {
         if self.profiling {
             let mut uploads = self.uploads.lock().unwrap();
             stats.upload_bytes = uploads.0
+                + if display.is_some() {
+                    crate::native_display::FRAME_UPLOAD_BYTES
+                } else {
+                    0
+                }
                 + if stone.is_some() {
                     crate::native_stone::FRAME_UPLOAD_BYTES
                 } else {
@@ -1271,6 +1332,7 @@ impl Renderer {
                     0
                 };
             stats.upload_calls = uploads.1
+                + u64::from(display.is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())
                 + if stone.is_some() { 2 } else { 0 };

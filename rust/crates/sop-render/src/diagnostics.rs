@@ -18,6 +18,8 @@ pub struct DrawStats {
     pub world_draws: u64,
     pub world_stone_draws: u64,
     pub world_stone_fallback_draws: u64,
+    pub world_display_draws: u64,
+    pub world_display_fallback_draws: u64,
     pub world_chunks: u64,
     pub world_culled: u64,
     pub world_hidden: u64,
