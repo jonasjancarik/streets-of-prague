@@ -251,6 +251,7 @@ impl Events {
     }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let mut value = self.base_status(sound);
+        value["mix"]=sound.map(|s|{let m=s.mix_stats();serde_json::json!({"queue_full":m.queue_full,"stale":m.stale,"duplicate":m.duplicate,"ducked":m.ducked,"duck_guard":m.duck_guard})}).into();
         value["feet"] = serde_json::json!({"active":self.gait_active,"contacts":self.contacts,"calls":self.foot_calls,"phase":self.gait.phase,"strength":self.gait.strength,"landing":self.gait.landing,"shelter":self.shelter,"shelter_error":self.shelter_error.map(|e|format!("{e:?}")),"recent":self.feet.iter().map(|r|serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"kind":match r.input.kind{Contact::Step=>"step",Contact::Land=>"land"},"strength":r.input.strength,"footing":r.input.footing,"world_error":r.error.map(|e|format!("{e:?}")),"shelter":r.input.shelter,"delivery":r.result.map_or_else(||"no_device".to_owned(),|s|format!("{s:?}"))})).collect::<Vec<_>>()});
         value
     }

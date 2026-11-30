@@ -97,6 +97,11 @@ impl Session {
                     .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none()),
                 "vehicle model is not prepared for save capture"
             );
+            ensure!(
+                game.car.damage_state().is_some_and(|d| d.undamaged())
+                    && game.car.rollover().is_none(),
+                "vehicle dent/lamp/ram or rollover state is not prepared for native save capture"
+            );
             (
                 LocalPose {
                     east: game.car.x,
@@ -268,5 +273,37 @@ impl WriteJob {
                 ticket: live::FreshTicket::Absent,
             },
         )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unsupported_owned_dents_and_undamaged_rollover_never_lose_state_in_capture() {
+        let mut game = Game::default();
+        game.driving = true;
+        game.car.damage = 7.5;
+        let progress = Progress::new(
+            sop_core::clock::PragueTime {
+                day: 0,
+                seconds: 0.,
+            },
+            110.,
+        )
+        .unwrap();
+        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_ok());
+        game.car.dent_at(0.1, 0.2, 2., None).unwrap();
+        assert!(!game.car.damage_state().unwrap().blows().is_empty());
+        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_err());
+        game.car = sop_core::driving::Car::new(1., -179., 0.);
+        let profile = sop_core::vehicle::profile(FourWheelClass::Hatch, None).unwrap();
+        let rollover = sop_core::rollover::Rollover::lying(&profile, std::f64::consts::PI).unwrap();
+        let mut wire = serde_json::to_value(&game.car).unwrap();
+        wire["rollover"] = serde_json::to_value(rollover.snapshot()).unwrap();
+        game.car = serde_json::from_value(wire).unwrap();
+        assert!(game.car.damage_state().unwrap().undamaged());
+        assert!(game.car.rollover().is_some());
+        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_err());
     }
 }
