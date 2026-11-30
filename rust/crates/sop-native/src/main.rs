@@ -322,6 +322,7 @@ struct App {
     exit_write_started: bool,
     exit_previous_pause: bool,
     pending_restore: Option<saves::restore::Resume>,
+    restore_placed: Option<Result<[f64; 2], String>>,
     poses: Option<presentation::ForegroundPoses>,
     keys: std::collections::HashSet<KeyCode>,
     last_frame: Instant,
@@ -485,6 +486,14 @@ fn departure_hud_line(value: &str) -> String {
     out
 }
 impl App {
+    fn cycle_resources_ready(&self) -> bool {
+        !self.initializing
+            && self.gpu.as_ref().is_some_and(|gpu| {
+                let r = &gpu.renderer;
+                let ready = native_cycle_view::Ready::from_renderer(r);
+                ready.basic() && ready.detailed && r.hatch_active() && r.detailed_avatar_active()
+            })
+    }
     fn play_options(&self) -> sop_core::play::PlayOptions {
         let weather = self.progress.weather.conditions();
         let options = sop_core::play::PlayOptions {
@@ -849,6 +858,7 @@ impl App {
         use native_pause_menu::Notice;
         tracing::warn!(%error,"manual menu load failed; current scene retained");
         self.pending_restore = None;
+        self.restore_placed = None;
         self.menu_candidate = None;
         self.menu_loading = false;
         self.pause_menu.report(match kind {
@@ -2218,6 +2228,16 @@ impl App {
             && self.recovery.pending.is_none()
     }
     fn maybe_prepare_restore(&mut self) {
+        if self.options.cycles
+            && self.pending_restore.as_ref().is_some_and(|r| r.is_cycle())
+            && !self.cycle_resources_ready()
+        {
+            return;
+        }
+        if let Some(result) = self.restore_placed.take() {
+            let _ = self.proxy.send_event(Event::RestorePlaced(result));
+            return;
+        }
         let Some(resume) = self.pending_restore.as_mut() else {
             return;
         };
@@ -4445,6 +4465,17 @@ impl ApplicationHandler<Event> for App {
                 let _ = reply.send(value);
             }
             Event::RestorePlaced(result) => {
+                // The placement worker may complete during device retirement.
+                // Keep its genuine result and source document until the same
+                // renderer resources are restored; this is not Unsupported.
+                if result.is_ok()
+                    && self.options.cycles
+                    && self.pending_restore.as_ref().is_some_and(|r| r.is_cycle())
+                    && !self.cycle_resources_ready()
+                {
+                    self.restore_placed = Some(result);
+                    return;
+                }
                 let Some(resume) = self.pending_restore.take() else {
                     return;
                 };
@@ -5899,6 +5930,7 @@ fn main() -> Result<()> {
         exit_write_started: false,
         exit_previous_pause: false,
         pending_restore: None,
+        restore_placed: None,
         poses: None,
         keys: std::collections::HashSet::new(),
         last_frame: Instant::now(),
