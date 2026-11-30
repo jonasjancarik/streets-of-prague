@@ -72,6 +72,24 @@
       "path": "skia/config/SkUserConfig.h",
       "sha256": "fadc9f4b6a5265745c94f16db9cd5a68e6c551fbf0af46ecb78f0586c0dbb244",
       "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/skia/config/SkUserConfig.h?format=TEXT"
+    },
+    {
+      "project": "skia",
+      "path": "include/private/SkFixed.h",
+      "sha256": "0e70e9096a31bcee59712ec60fe59f695b52bf8b23453759334914d725409507",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/private/SkFixed.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkFDot6.h",
+      "sha256": "ff664c8293a286356b328079a3f75aa4d07e22d140e26cdd148bfcb37d062ced",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkFDot6.h"
+    },
+    {
+      "project": "chromium",
+      "path": "skia/BUILD.gn",
+      "sha256": "d0df40fdd6e3f5d28d2c4df71f4ccfa8b5e5e7ee31a36e1561ee6a0b34896ca4",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/skia/BUILD.gn?format=TEXT"
     }
   ]
 }

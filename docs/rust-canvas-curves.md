@@ -86,8 +86,39 @@ mixed draws reuse one prepared raster kit; calling the allocating old renderer
 once per draw is outside this contract. Allocator/peak/failure cleanup, Edge/Draw
 stride and exact old work regressions are prerequisites to integration.
 
-Actual analytic quadratic setup/update, clipping, walkers and pixel admission
-are still pending. All admitted cases must match raw Chrome bytes, including
+## Private analytic quadratic state checkpoint
+
+`quadratic.rs` now separately preserves source fixed setup, winding, coefficient
+shift/count, forward differencing, both snap branches, inverse/division behavior,
+zero-height skipping and segment updates. Its dense QuadState is exactly
+44 bytes on native and Wasm. The 32-byte Segment is temporary stack state;
+existing Edge storage is unchanged. This helper requires finite controls already
+clipped into [0,4096] and monotonic quantized Y, matching its future bounded
+canvas placement; it does not clip or silently alter unsupported inputs.
+
+The pinned Chromium Skia BUILD.gn points at the pinned SkUserConfig.h; neither
+enables legacy-alpha or even-rounding variants. The CPU oracle compiles actual
+`SkAnalyticQuadraticEdge`/`updateLine`/quick-inverse/division function bodies with
+the recorded minimal fixed/type adapter and the same C++ flags as above.
+Five thousand ten input/mode cases produce 14,298 exact 21-field states, comparing
+setup and both straight/convex-style update sequences and generic-style
+goY/keepContinuous/update sequences. They include zero-height rejection,
+winding reversal, 64-step curves, quarter boundaries and four cases that reach
+the source quick-inverse zero entry (which returns zero). Every field matches
+in forward and reverse case order, with zero measured helper heap allocations.
+Work exhaustion and invalid/domain inputs fail explicitly. `smooth` matches
+the source quadratic QD/QDD predicate while curve count remains positive.
+This is not a walker or trapezoid coverage test.
+
+Reproduce the new private oracle with the same source/compiler/output options:
+
+```text
+node scripts/rust-reference-canvas-quadratic-edges.mjs --source-dir CACHE --compiler CXX --output-dir CACHE
+scripts/rust.ps1 test -p sop-world --test canvas_quadratic_edges_private --locked --offline
+```
+
+Clipping, walker integration and pixel admission are still pending. All admitted
+cases must match raw Chrome bytes, including
 new curve/clip boundaries and composed red fringes. Unsupported small-radius
 fallbacks must fail explicitly rather than being relabelled as the oval branch.
 The actual worker reserved-lamp producer remains a source-input qualification
