@@ -89,6 +89,8 @@ impl Storage for Store {
 struct Permit {
     calls: u16,
     limit: u16,
+    static_starts: u8,
+    opens: u8,
 }
 impl Permit {
     fn take(&mut self) {
@@ -132,6 +134,8 @@ impl Effects for Env {
             Ok(Permit {
                 calls: 0,
                 limit: if b.effects == 0 { 1 } else { 48 },
+                static_starts: b.static_starts,
+                opens: b.opens,
             })
         }
     }
@@ -158,6 +162,8 @@ impl Effects for Env {
                 json!(["owner", key, index])
             }
             Effect::Open { stream } => {
+                assert!(p.opens > 0);
+                p.opens -= 1;
                 self.media.push((stream, true));
                 json!(["open", stream.index(), stream.generation()])
             }
@@ -174,6 +180,8 @@ impl Effects for Env {
                 json!(["stream_gain", stream.generation(), at.frames(), level])
             }
             Effect::StaticStart { voice, at } => {
+                assert!(p.static_starts > 0);
+                p.static_starts -= 1;
                 self.statics += 1;
                 json!(["static_start", voice.generation(), at.frames()])
             }

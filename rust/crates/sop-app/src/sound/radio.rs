@@ -378,7 +378,9 @@ impl Controller {
         {
             return Err(Error::Resource(ResourceError::Generation));
         }
-        let permit = effects.reserve(Budget::ACTION).map_err(Error::Resource)?;
+        let permit = effects
+            .reserve(self.demand(command))
+            .map_err(Error::Resource)?;
         Ok(PreparedAction {
             command,
             revision: self.revision,
@@ -673,6 +675,44 @@ impl Controller {
     }
     pub fn station_index(&self) -> i32 {
         self.tuned
+    }
+    /// Source controller lifetime domain; never persisted or inferred from actors.
+    pub fn context(&self) -> usize {
+        self.identity
+    }
+    fn demand(&self, command: Command) -> Budget {
+        let mut b = Budget::ACTION;
+        let want = if let Command::Update { want, .. } = command {
+            want
+        } else {
+            self.want
+        };
+        if !want {
+            b.static_starts = 0;
+        }
+        if !self.streaming && !matches!(command, Command::SetStreaming(true)) {
+            b.opens = 0;
+            b.static_starts = 0;
+        }
+        let no_open = match command {
+            Command::Set(false) | Command::SetStreaming(false) | Command::Media { .. } => true,
+            Command::Set(true) => self.tuned >= 0,
+            Command::Pick(i) => i < 0 || i == self.tuned || !self.policy.allows(i),
+            Command::Next => !(self.tuned + 1..10).any(|i| self.policy.allows(i)),
+            Command::Prev => !(0..=if self.tuned < 0 { 9 } else { self.tuned - 1 })
+                .any(|i| self.policy.allows(i)),
+            _ => false,
+        };
+        if no_open {
+            b.opens = 0;
+            b.static_starts = 0;
+        }
+        // Successful sync always installs a wanted/current stream. Warm changes
+        // only grace periods; with false want it can open warm media, not static.
+        if matches!(command, Command::Warm { .. }) {
+            b.static_starts = 0;
+        }
+        b
     }
     pub fn station(&self) -> Option<&'static Station> {
         usize::try_from(self.tuned)

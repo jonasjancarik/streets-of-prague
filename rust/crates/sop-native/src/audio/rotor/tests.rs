@@ -2,6 +2,8 @@ use super::*;
 use serde_json::Value;
 use sop_app::sound::{EarRight, Gate};
 use std::sync::Arc;
+#[path = "../radio.rs"]
+mod radio_dsp;
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
         "../../../../../tests/fixtures/rotor-audio.json"

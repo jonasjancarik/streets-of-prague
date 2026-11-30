@@ -6,6 +6,9 @@ Sound/Voice hook, car field, UI control or native main caller. Existing native
 radio intent remains supported as before and still reports RadioUnavailable.
 Station metadata/request state never means a station is decoded or playing.
 
+The subsequent private decoded-PCM speaker/static checkpoint is documented in
+[rust-radio-dsp-audio.md](rust-radio-dsp-audio.md); its live admission remains gated.
+
 ## Shared preferences
 
 `persistence::radio_preferences::RadioPreferences` reads only source key
