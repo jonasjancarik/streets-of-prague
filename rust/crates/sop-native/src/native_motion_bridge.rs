@@ -151,7 +151,7 @@ impl NativeMotionBridge {
         }
         result
     }
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, dead_code)] // Existing no-person harness API.
     pub fn step_traffic(
         &mut self,
         graph: &DriveGraph,

@@ -8,6 +8,8 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_contact_audio;
+mod native_crowd;
+mod native_crowd_view;
 mod native_follow;
 mod native_motion;
 mod native_motion_bridge;
@@ -94,6 +96,9 @@ struct Options {
     /// Preview ordinary city traffic with the currently connected native actors.
     #[arg(long, requires = "stream")]
     traffic: bool,
+    /// First source civilian on the real footway graph, alongside live traffic.
+    #[arg(long, requires = "traffic")]
+    crowd: bool,
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_lighting: bool,
@@ -146,6 +151,7 @@ enum Event {
         Option<Box<sop_world::tile_job::PreparedTile>>,
         Option<saves::restore::Resume>,
         Option<Arc<[u8]>>,
+        Option<Arc<sop_world::models::avatar::PreparedAvatar>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -296,6 +302,8 @@ struct App {
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
     city_ids: Option<sop_core::city_identity::CityIds>,
+    city_crowd: Option<native_crowd::NativeCrowd>,
+    crowd_visuals: Option<native_crowd_view::CivilianView>,
     city_traffic: Option<native_traffic::NativeTraffic>,
     city_motion: Option<(
         native_motion::NativeMotion,
@@ -577,8 +585,15 @@ impl App {
         self.camera = None;
         self.follow_error = None;
         self.presentation_error = None;
-        let retired = (self.city_traffic.take(), self.city_motion.take());
+        let retired = (
+            self.city_traffic.take(),
+            self.city_motion.take(),
+            self.city_crowd.take(),
+        );
         self.runtime.spawn_blocking(move || drop(retired));
+        if let Some(view) = &mut self.crowd_visuals {
+            view.reset();
+        }
         // CityIds remains host-wide; new actors receive fresh generations.
         self.city_waiting_graph = false;
         self.traffic_audio = native_traffic_audio::State::new();
@@ -876,6 +891,9 @@ impl App {
         }
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        if let Some(error) = self.city_crowd.as_ref().and_then(|c| c.fault()) {
+            return Err(error.into());
+        }
         if let Some(error) = self.city_traffic.as_ref().and_then(|t| t.fault()) {
             return Err(error.into());
         }
@@ -924,6 +942,7 @@ impl App {
                     .gpu
                     .as_ref()
                     .is_some_and(|g| g.renderer.canopy_prepared()),
+                ..Default::default()
             },
         );
         self.recovery
@@ -1036,6 +1055,38 @@ impl App {
                     .map_err(|e| anyhow::anyhow!("native motion bridge: {e:?}"))?,
             ));
         }
+        let world = GroundView::new(&mvp.world, Some(stream));
+        if self.options.crowd && gpu.renderer.city_avatars_ready() {
+            if self.city_crowd.is_none() {
+                self.city_crowd = Some(native_crowd::NativeCrowd::new(
+                    &stream.navigation.walk,
+                    self.city_ids
+                        .as_ref()
+                        .context("shared city IDs absent")?
+                        .clone(),
+                    1,
+                )?);
+            }
+            let crowd = self.city_crowd.as_mut().expect("civilian owner prepared");
+            crowd.sync_graph(&stream.navigation.walk, stream.navigation.revision())?;
+            let season = sop_core::season::Season::at(self.progress.season_day)
+                .context("civilian season invalid")?;
+            crowd.prepare_first(
+                &stream.navigation.walk,
+                &world,
+                at,
+                sop_core::crowd::Wardrobe {
+                    cold: season.cold,
+                    warm: season.shares()[1],
+                },
+                &mut || self.random.draw(),
+            )?;
+            let view = self
+                .crowd_visuals
+                .as_ref()
+                .context("civilian CPU input absent")?;
+            crowd.admit(&world, &mut |p| view.ready_person(p))?;
+        }
         let traffic = self.city_traffic.as_mut().expect("city owner prepared");
         if let Some(error) = traffic.fault() {
             return Err(error.into());
@@ -1080,23 +1131,26 @@ impl App {
                 .as_ref()
                 .is_some_and(|b| b.get(class).is_some())
         };
-        let world = GroundView::new(&mvp.world, Some(stream));
         let (motion, bridge) = self
             .city_motion
             .as_mut()
             .context("city motion owner absent")?;
         let initialized = traffic.initialized();
+        if let Some(crowd) = &mut self.city_crowd {
+            crowd.prepare_frame(&world)?;
+        }
         let receipt = if initialized {
             motion
                 .advance_loose_guarded(&world, dt, self.game.paused)
                 .map_err(|e| anyhow::anyhow!("native loose movement: {e:?}"))?;
             bridge
-                .step_traffic(
+                .step_traffic_with_people(
                     graph,
                     &world,
                     traffic,
                     motion,
                     &mut frame,
+                    self.city_crowd.as_ref().map_or(&[], |c| c.pre_traffic()),
                     &mut random,
                     &mut body_ready,
                 )
@@ -1115,6 +1169,28 @@ impl App {
                 listener,
                 self.sound.as_mut(),
             );
+        }
+        if let Some(crowd) = &mut self.city_crowd {
+            crowd.update(
+                &stream.navigation.walk,
+                &world,
+                &self.game,
+                traffic,
+                motion,
+                dt,
+                receipt.updated && initialized,
+                if self.game.view == View::Overhead {
+                    1.35
+                } else {
+                    1.
+                },
+                self.game.view == View::Eye
+                    && !self.game.boarding.active()
+                    && !self.game.driving
+                    && self.game.walker.down <= 0.,
+                &mut random,
+                &mut |x, y| !offscreen(x, y),
+            )?;
         }
         if initialized {
             bridge
@@ -1136,6 +1212,9 @@ impl App {
         bridge
             .refresh_poses(motion, traffic, &world)
             .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
+        if let Some((view, crowd)) = self.crowd_visuals.as_mut().zip(self.city_crowd.as_ref()) {
+            view.update(crowd, camera, dt)?;
+        }
         Ok(())
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
@@ -1453,6 +1532,7 @@ impl App {
         let initial_wet = self.progress.weather.conditions().wet as f32;
         let material_assets = self.options.assets.clone();
         let prepare_city = self.options.traffic;
+        let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
@@ -1707,6 +1787,10 @@ impl App {
                 } else {
                     None
                 };
+                if let Some(source) = civilian_source {
+                    let ready = renderer.prepare_city_avatars(&source, 1).await?;
+                    renderer.install_city_avatars(ready, &source.source)?;
+                }
                 if immediate {
                     anyhow::ensure!(
                         surface
@@ -1843,6 +1927,9 @@ impl App {
             dimensions.0,
             dimensions.1,
         )?;
+        if let Some((view, gpu)) = self.crowd_visuals.as_ref().zip(self.gpu.as_deref_mut()) {
+            view.render(&mut gpu.renderer)?;
+        }
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         let (width, height) = (gpu.config.width, gpu.config.height);
@@ -1998,6 +2085,7 @@ impl App {
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
+        record["crowd"] = self.crowd_status();
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
@@ -2109,6 +2197,15 @@ impl App {
             "pose": self.poses.as_ref().and_then(|p|p.detailed_status()),
             "choice": 0, "outfit": 0,
         })
+    }
+    fn crowd_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.crowd,
+            "state":self.city_crowd.as_ref().map(|c|c.status()),
+            "sequence":self.city_crowd.as_ref().map(|c|c.step_sequence()),
+            "visual":self.crowd_visuals.as_ref().map(|v|v.status()),
+            "render":self.gpu.as_ref().map(|g|g.renderer.city_avatar_status()),
+            "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_buffer_bytes()),
+            "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_texture_bytes())})
     }
     fn refresh(&mut self, dt: f64) {
         let pause_snapshot = self.pause_snapshot();
@@ -2449,6 +2546,7 @@ impl App {
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
+            value["crowd"] = self.crowd_status();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -2944,7 +3042,8 @@ impl ApplicationHandler<Event> for App {
                 self.tram_audio.loaded(result);
                 self.tram_audio.attach(self.sound.as_mut());
             }
-            Event::LoadedMvp(mvp, clips, seed, resume, sky_encoded) => {
+            Event::LoadedMvp(mvp, clips, seed, resume, sky_encoded, civilian_source) => {
+                self.crowd_visuals = civilian_source.map(native_crowd_view::CivilianView::new);
                 self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
                     match Streaming::new(
@@ -3466,7 +3565,19 @@ impl ApplicationHandler<Event> for App {
                             .iter()
                             .flat_map(|t| t.poses())
                             .chain(self.city_motion.iter().flat_map(|(_, b)| b.loose_poses()))
-                            .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.])),
+                            .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.]))
+                            .chain(
+                                self.city_crowd
+                                    .iter()
+                                    .flat_map(|c| c.poses())
+                                    .map(|p| ([p.x, p.y], [p.x, p.y])),
+                            )
+                            .chain(
+                                self.city_crowd
+                                    .iter()
+                                    .filter_map(|c| c.pending())
+                                    .map(|p| ([p.x, p.y], [p.x, p.y])),
+                            ),
                         &mut gpu.renderer,
                         &self.runtime,
                         &self.proxy,
@@ -3544,6 +3655,12 @@ impl ApplicationHandler<Event> for App {
                     dimensions.1,
                 ) {
                     self.fail(event_loop, format!("city render extraction: {error:#}"));
+                    return;
+                }
+                if let Some((view, gpu)) = self.crowd_visuals.as_ref().zip(self.gpu.as_deref_mut())
+                    && let Err(error) = view.render(&mut gpu.renderer)
+                {
+                    self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
                 let source_packet = if self.options.source_lighting {
@@ -3903,6 +4020,7 @@ fn main() -> Result<()> {
     let foundation = options.foundation;
     let mute = options.mute;
     let streamed = options.stream;
+    let prepare_crowd = options.crowd;
     let source_atmosphere = options.source_atmosphere;
     let facade_cache = options
         .facade_cache
@@ -4008,12 +4126,18 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
+                let civilian_source = if prepare_crowd {
+                    Some(native_crowd_view::prepare(&model_assets).await?)
+                } else {
+                    None
+                };
                 Ok(Event::LoadedMvp(
                     Arc::new(mvp),
                     clips,
                     seed,
                     resume,
                     sky_encoded,
+                    civilian_source,
                 ))
             }
         }
@@ -4107,6 +4231,8 @@ fn main() -> Result<()> {
         follow_error: None,
         presentation_error: None,
         city_ids: None,
+        city_crowd: None,
+        crowd_visuals: None,
         city_traffic: None,
         city_motion: None,
         city_nearby: sop_world::streaming::NearbyTiles::new(4096)

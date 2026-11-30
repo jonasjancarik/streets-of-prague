@@ -677,6 +677,7 @@ impl NativeTraffic {
         )
     }
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)] // Existing no-person harness API; host uses the shared snapshot.
     pub fn step_with_external(
         &mut self,
         graph: &DriveGraph,

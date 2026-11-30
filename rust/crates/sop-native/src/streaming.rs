@@ -246,7 +246,9 @@ impl Streaming {
             // Collision/coarse interest follows actual city actors too. Unknown
             // coordinates outside the declared map never become invented tiles.
             for (n, (position, predicted)) in city.into_iter().enumerate() {
-                anyhow::ensure!(n < 1024, "city streaming interest budget");
+                // At most 1024 leased actors plus one unadmitted civilian's
+                // actual pending support target. Pending has no invented ID.
+                anyhow::ensure!(n < 1025, "city streaming interest budget");
                 for (tier, point) in [(1500, position), (2500, predicted)] {
                     anyhow::ensure!(
                         point.into_iter().all(f64::is_finite),

@@ -24,6 +24,7 @@ const honk=process.argv.includes('--honk');
 const displays=process.argv.includes('--display-check');
 const atlas=process.argv.includes('--atlas-check');
 const menu=process.argv.includes('--menu-check');
+const crowd=process.argv.includes('--crowd');
 assert(!(menu&&impact),'menu foot/car loop and impact/process resume are separate scenarios');
 assert(!honk||audio,'--honk requires --audio for the actual producer/output');
 assert(!(honk&&impact),'honk walking and driving impact are separate scenarios');
@@ -100,12 +101,18 @@ function valid(s, population = false) {
     assert(s.window_material?.ready&&s.window_material.chunks>0,'prepared atlas windows/joinery material missing');
     assert(s.window_material.cpu_bytes>0&&s.window_material.gpu_bytes>0,'atlas ownership is unaccounted');
   }
+  if(crowd&&s.crowd?.state){
+    assert.equal(s.crowd.state.fault,null,'actual native civilian controller fault');
+    assert(s.crowd.state.active<=1,'first civilian capacity exceeded');
+    const ids=[...(s.traffic?.poses??[]),...(s.motion?.poses??[]),...s.crowd.state.poses].map(key);
+    assert.equal(new Set(ids).size,ids.length,'civilian and car lifetimes alias');
+  }
   return s;
 }
 function mark(label, s = last) {
   assert(trace.length < 48, 'bounded traffic trace exhausted');
   trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused,driving:s.game.driving,car:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h,damage:s.game.car.damage}},
-    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,motion:s.motion,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
+    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,motion:s.motion,crowd:s.crowd,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
   const until = Date.now()+90000;
@@ -127,6 +134,13 @@ async function shot(name, view, yaw = 0) {
   for (let i=0;i<30;i++) await step();
   await call({op:'capture',path:join(out,`${name}.png`)});
   const metadata = JSON.parse(readFileSync(join(out,`${name}.json`)));
+  if(crowd&&last.crowd?.state?.active){
+    assert.equal(metadata.crowd.state.active,1);
+    assert.equal(metadata.crowd.render.visible,1,'real civilian packet not submitted beside foreground');
+    assert.equal(metadata.crowd.visual.actor.appearance.choice,9,'civilian substituted foreground model');
+    assert.equal(metadata.crowd.visual.model,'male-adult-07');
+    assert(metadata.crowd.gpu_texture_bytes>0&&metadata.crowd.gpu_buffer_bytes>0);
+  }
   assert(metadata.traffic && metadata.traffic.render, 'capture must include actual traffic render metadata');
   const r = metadata.traffic.render;
   const poses=[...metadata.traffic.poses,...(metadata.motion?.poses??[])];
@@ -146,7 +160,7 @@ async function shot(name, view, yaw = 0) {
     assert.equal(metadata.capture_draw.world_atlas_fallback_draws,0,'atlas windows/joinery unexpectedly used flat fallback');
     if(view==='overhead')assert.equal(metadata.capture_draw.world_atlas_draws,0,'fine atlas windows leaked into overhead');
   }
-  captures.push({name, view, yaw, render:r, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
+  captures.push({name, view, yaw, render:r, crowd:metadata.crowd, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
   return metadata;
 }
 async function launch(extra=[]) {
@@ -157,7 +171,7 @@ async function launch(extra=[]) {
   const reservation = createServer();
   await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port = reservation.address().port; await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args = ['--stream','--source-atmosphere','--traffic','--scripted',...(!audio?['--mute']:[]),'--diagnostics','basic',
+  const args = ['--stream','--source-atmosphere','--traffic',...(crowd?['--crowd']:[]),'--scripted',...(!audio?['--mute']:[]),'--diagnostics','basic',
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--facade-cache',facadeCache,
     '--save-dir',profile,'--test-port',String(port),'--width','960','--height','640',...extra];
   child = spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -189,6 +203,15 @@ try {
   }
   for(let i=0;i<600;i++){s=await step();if(s.traffic.state?.active>0&&!s.traffic.waiting_graph)break;if(i%30===0)await sleep(25);}
   valid(s,true); mark('admitted',s);
+  let firstCivilian=null;
+  if(crowd){
+    for(let i=0;i<360&&!s.crowd?.state?.active;i++){s=await step();if(i%30===0)await sleep(30);}
+    assert.equal(s.crowd?.state?.active,1,`first civilian did not admit: ${JSON.stringify(s.crowd)}`);
+    firstCivilian=structuredClone(s.crowd.state.poses[0]);
+    mark('civilian-admitted',s);
+    for(const view of ['third','eye','overhead'])await shot(`civilian-initial-${view}`,view);
+    await call({op:'view',view:'third'});
+  }
   // Small real player approach; never place, reset or teleport a traffic actor.
   for(let i=0;i<45;i++)s=await step({throttle:1});
   assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
@@ -213,6 +236,12 @@ try {
   }
   assert(moved.size>0,`no city ID changed its current map transform over ${seconds} simulation seconds`);
   valid(s,true);
+  if(crowd){
+    const p=s.crowd.state.poses[0];assert.equal(key(p),key(firstCivilian),'first civilian lifetime was replaced');
+    assert(Math.hypot(p.x-firstCivilian.x,p.y-firstCivilian.y)>1,'real civilian did not walk');
+    assert(s.crowd.visual.actor.speed>.05,'independent civilian skeletal controller did not advance');
+    mark('civilian-walked',s);
+  }
   if(audio){
     assert(s.traffic_audio.submitted>0&&s.traffic_audio.max_heard>0,'actual nearby traffic was not submitted to passing output');
     assert.equal(s.traffic_audio.invalid,0,'invalid actual passing source/listener');
@@ -249,16 +278,16 @@ try {
   if(displays)assert(captures.some(c=>c.draw.world_display_draws>0),'no actual display pane draw was submitted');
   if(atlas)assert(captures.some(c=>c.draw.world_atlas_draws>0),'no actual atlas window/joinery draw was submitted');
 
-  s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress};
+  s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:s.crowd};
   for(let i=0;i<30;i++)s=await step({throttle:1});
-  assert.deepEqual({poses:transforms(s),state:s.traffic.state,progress:s.progress},frozen,'paused step advanced traffic/progress');
+  assert.deepEqual({poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:s.crowd},frozen,'paused step advanced traffic/progress/civilian');
   if(audio){assert(!s.audio_context.running);assert.equal(s.traffic_audio.last.passing,'Held');}
   mark('paused-frozen',s);
-  const generation=s.graphics.generation, stable={poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids};
+  const generation=s.graphics.generation, stable={poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:s.crowd};
   const bodyBefore=captures[0].body_cpu_bytes;
   const request=await call({op:'gpu_destroy'});assert(request.destroy_requested);assert.equal(request.generation,generation);
   s=await ready('device-recovered',generation); assert.equal(s.graphics.generation,generation+1);
-  assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids},stable,'device recreation changed actual city lifetimes/core state');
+  assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:s.crowd},stable,'device recreation changed actual city lifetimes/core state');
   const meta=await shot('traffic-recovered','third');assert.equal(meta.traffic_bodies_cpu_bytes,bodyBefore,'device loss replaced/dropped retained body CPU owner');
   s=await call({op:'pause',value:false});for(let i=0;i<30;i++)s=await step();valid(s,true);mark('resumed',s);
   const menuReceipts=menu?await checkMenu({call,step,shot,mark,profile,audio}):null;
@@ -290,7 +319,7 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
-    visual_review_required:true,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,civilian_checked:crowd,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{
