@@ -193,6 +193,9 @@ pub struct Pose {
     pub vx: f64,
     pub vy: f64,
     pub braking: bool,
+    pub angular_velocity: f64,
+    pub loose: bool,
+    pub broken: u8,
     pub transform: Transform,
 }
 struct Pending {
@@ -1239,6 +1242,9 @@ impl NativeTraffic {
                 vx: c.vx,
                 vy: c.vy,
                 braking: c.braking,
+                angular_velocity: c.w,
+                loose: false,
+                broken: c.damage_state().map_or(0, |d| d.broken()),
                 transform,
             });
         }

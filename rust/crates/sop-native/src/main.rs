@@ -13,6 +13,7 @@ mod native_crowd_view;
 mod native_follow;
 mod native_motion;
 mod native_motion_bridge;
+mod native_near_traffic;
 mod native_pause_menu;
 mod native_person_contacts;
 mod native_saved_games;
@@ -101,6 +102,9 @@ struct Options {
     /// First source civilian on the real footway graph, alongside live traffic.
     #[arg(long, requires = "traffic")]
     crowd: bool,
+    /// Optional source-generated close traffic pages; missing/rejected keeps far bodies.
+    #[arg(long, requires = "traffic")]
+    near_traffic_cache: Option<PathBuf>,
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_lighting: bool,
@@ -154,6 +158,7 @@ enum Event {
         Option<saves::restore::Resume>,
         Option<Arc<[u8]>>,
         Option<Arc<sop_world::models::avatar::PreparedAvatar>>,
+        Option<Result<Arc<sop_world::models::near_traffic::PreparedNearTraffic>, String>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -181,6 +186,13 @@ struct MenuCandidate {
     epoch: u32,
     written: bool,
 }
+struct CityView {
+    camera: Option<Camera>,
+    width: u32,
+    height: u32,
+    street: bool,
+    lamps_on: bool,
+}
 struct Gpu {
     renderer: Renderer,
     surface: wgpu::Surface<'static>,
@@ -190,6 +202,7 @@ struct Gpu {
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
+    near_traffic_error: Option<String>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -309,6 +322,9 @@ struct App {
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
     city_ids: Option<sop_core::city_identity::CityIds>,
+    near_traffic_source: Option<Arc<sop_world::models::near_traffic::PreparedNearTraffic>>,
+    near_traffic_error: Option<String>,
+    near_instances: Vec<sop_render::near_city_cars::Instance>,
     city_crowd: Option<native_crowd::NativeCrowd>,
     person_contacts: Option<native_person_contacts::NativePersonContacts>,
     person_crashes: u64,
@@ -1728,6 +1744,7 @@ impl App {
         let material_assets = self.options.assets.clone();
         let prepare_city = self.options.traffic;
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
+        let near_traffic_source = self.near_traffic_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
@@ -1986,6 +2003,17 @@ impl App {
                     let ready = renderer.prepare_city_avatars(&source, 1).await?;
                     renderer.install_city_avatars(ready, &source.source)?;
                 }
+                let mut near_traffic_error=None;
+                if let Some(source)=near_traffic_source {
+                    match renderer.prepare_near_city_cars(&source).await
+                        .and_then(|ready|renderer.install_near_city_cars(ready,&source)) {
+                        Ok(())=>{},
+                        Err(error)=>{
+                            near_traffic_error=Some(format!("{error:#}"));
+                            tracing::warn!(%error,"near traffic GPU bank unavailable; retaining far bodies");
+                        },
+                    }
+                }
                 if immediate {
                     anyhow::ensure!(
                         surface
@@ -2020,6 +2048,7 @@ impl App {
                     sky_source,
                     display_source,
                     facade_atlas_source,
+                    near_traffic_error,
                 })
             }
             .await;
@@ -2080,9 +2109,8 @@ impl App {
         gpu: Option<&mut Gpu>,
         traffic: Option<&native_traffic::NativeTraffic>,
         bridge: Option<&native_motion_bridge::NativeMotionBridge>,
-        camera: Option<Camera>,
-        width: u32,
-        height: u32,
+        scratch: &mut Vec<sop_render::near_city_cars::Instance>,
+        view: CityView,
     ) -> Result<()> {
         let Some(gpu) = gpu else {
             return Ok(());
@@ -2094,9 +2122,51 @@ impl App {
             traffic.is_some() == bridge.is_some(),
             "city presentation owners disagree"
         );
+        let camera = view.camera.context("city render camera absent")?;
+        let aspect = view.width.max(1) as f32 / view.height.max(1) as f32;
+        if gpu.renderer.near_city_cars_ready() {
+            scratch.clear();
+            for p in traffic
+                .zip(bridge)
+                .into_iter()
+                .flat_map(|(t, b)| b.merged_poses(t))
+            {
+                anyhow::ensure!(scratch.len() < 1024, "near traffic host instance budget");
+                let on = view.lamps_on && !(p.loose && p.vx.hypot(p.vy) < 0.5);
+                let lamps = u32::from(p.broken)
+                    + if on { 16 } else { 0 }
+                    + if p.braking && !p.loose {
+                        64
+                    } else if on {
+                        32
+                    } else {
+                        0
+                    };
+                scratch.push(sop_render::near_city_cars::Instance {
+                    id: p.id,
+                    class: p.class,
+                    model: p.transform.render_matrix(),
+                    paint: p.paint,
+                    lamps,
+                    position: [p.x, p.y],
+                    heading: p.h,
+                    forward_speed: p.vx * p.h.cos() + p.vy * p.h.sin(),
+                    angular_velocity: p.angular_velocity,
+                });
+            }
+            return gpu.renderer.update_city_cars_with_near(
+                camera,
+                aspect,
+                sop_render::near_city_cars::NearView {
+                    street: view.street,
+                    reach: 30.,
+                },
+                scratch,
+            );
+        }
         gpu.renderer.update_city_cars(
-            camera.context("city render camera absent")?,
-            width.max(1) as f32 / height.max(1) as f32,
+            camera,
+            aspect,
             traffic
                 .zip(bridge)
                 .into_iter()
@@ -2118,9 +2188,16 @@ impl App {
             self.gpu.as_deref_mut(),
             self.city_traffic.as_ref(),
             self.city_motion.as_ref().map(|(_, b)| b),
-            self.camera,
-            dimensions.0,
-            dimensions.1,
+            &mut self.near_instances,
+            CityView {
+                camera: self.camera,
+                width: dimensions.0,
+                height: dimensions.1,
+                street: self.game.view != View::Overhead,
+                lamps_on: self
+                    .lighting_state
+                    .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
+            },
         )?;
         if let Some((view, gpu)) = self.crowd_visuals.as_ref().zip(self.gpu.as_deref_mut()) {
             view.render(&mut gpu.renderer)?;
@@ -2281,6 +2358,7 @@ impl App {
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["crowd"] = self.crowd_status();
+        record["near_traffic"] = self.near_traffic_status();
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
@@ -2405,6 +2483,17 @@ impl App {
             "render":self.gpu.as_ref().map(|g|g.renderer.city_avatar_status()),
             "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_buffer_bytes()),
             "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_texture_bytes())})
+    }
+    fn near_traffic_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
+            "prepared_cpu_bytes":self.near_traffic_source.as_ref().map(|p|p.retained_bytes()),
+            "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
+            "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.near_city_cars_ready()),
+            "gpu_error":self.gpu.as_ref().and_then(|g|g.near_traffic_error.as_deref()),
+            "render":self.gpu.as_ref().and_then(|g|g.renderer.near_city_car_status()),
+            "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_car_buffer_bytes()),
+            "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_car_texture_bytes()),
+            "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_car_cpu_bytes())})
     }
     fn refresh(&mut self, dt: f64) {
         let pause_snapshot = self.pause_snapshot();
@@ -2774,6 +2863,7 @@ impl App {
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
             value["crowd"] = self.crowd_status();
+            value["near_traffic"] = self.near_traffic_status();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -3297,8 +3387,25 @@ impl ApplicationHandler<Event> for App {
                 self.tram_audio.loaded(result);
                 self.tram_audio.attach(self.sound.as_mut());
             }
-            Event::LoadedMvp(mvp, clips, seed, resume, sky_encoded, civilian_source) => {
+            Event::LoadedMvp(
+                mvp,
+                clips,
+                seed,
+                resume,
+                sky_encoded,
+                civilian_source,
+                near_source,
+            ) => {
                 self.crowd_visuals = civilian_source.map(native_crowd_view::CivilianView::new);
+                if let Some(source) = near_source {
+                    match source {
+                        Ok(source) => self.near_traffic_source = Some(source),
+                        Err(error) => {
+                            tracing::warn!(%error,"near traffic cache unavailable");
+                            self.near_traffic_error = Some(error);
+                        }
+                    }
+                }
                 self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
                     match Streaming::new(
@@ -3927,9 +4034,16 @@ impl ApplicationHandler<Event> for App {
                     self.gpu.as_deref_mut(),
                     self.city_traffic.as_ref(),
                     self.city_motion.as_ref().map(|(_, b)| b),
-                    self.camera,
-                    dimensions.0,
-                    dimensions.1,
+                    &mut self.near_instances,
+                    CityView {
+                        camera: self.camera,
+                        width: dimensions.0,
+                        height: dimensions.1,
+                        street: self.game.view != View::Overhead,
+                        lamps_on: self
+                            .lighting_state
+                            .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
+                    },
                 ) {
                     self.fail(event_loop, format!("city render extraction: {error:#}"));
                     return;
@@ -4298,6 +4412,7 @@ fn main() -> Result<()> {
     let mute = options.mute;
     let streamed = options.stream;
     let prepare_crowd = options.crowd;
+    let near_cache = options.near_traffic_cache.clone();
     let source_atmosphere = options.source_atmosphere;
     let facade_cache = options
         .facade_cache
@@ -4408,6 +4523,15 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
+                let near_source = if let Some(path) = near_cache {
+                    Some(
+                        native_near_traffic::prepare(&path, &model_assets)
+                            .await
+                            .map_err(|e| format!("{e:#}")),
+                    )
+                } else {
+                    None
+                };
                 Ok(Event::LoadedMvp(
                     Arc::new(mvp),
                     clips,
@@ -4415,6 +4539,7 @@ fn main() -> Result<()> {
                     resume,
                     sky_encoded,
                     civilian_source,
+                    near_source,
                 ))
             }
         }
@@ -4511,6 +4636,9 @@ fn main() -> Result<()> {
         follow_error: None,
         presentation_error: None,
         city_ids: None,
+        near_traffic_source: None,
+        near_traffic_error: None,
+        near_instances: Vec::with_capacity(1024),
         city_crowd: None,
         person_contacts: None,
         person_crashes: 0,

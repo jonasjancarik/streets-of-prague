@@ -321,6 +321,9 @@ impl NativeMotionBridge {
                     vx: c.vx,
                     vy: c.vy,
                     braking: c.braking,
+                    angular_velocity: c.w,
+                    loose: true,
+                    broken: c.damage_state().map_or(0, |d| d.broken()),
                     transform,
                 });
             }

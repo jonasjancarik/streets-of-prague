@@ -25,6 +25,9 @@ const honk=process.argv.includes('--honk');
 const displays=process.argv.includes('--display-check');
 const atlas=process.argv.includes('--atlas-check');
 const menu=process.argv.includes('--menu-check');
+const near=option('near-traffic-cache');
+const nearCache=near?resolve(root,near):null;
+if(nearCache)assert(statSync(nearCache).isFile(),'near traffic cache must be an existing file');
 const crowd=process.argv.includes('--crowd');
 const person=process.argv.includes('--person-check');
 assert(!person||crowd,'--person-check requires --crowd and the actual person pass');
@@ -108,6 +111,17 @@ function valid(s, population = false) {
     assert(s.window_material?.ready&&s.window_material.chunks>0,'prepared atlas windows/joinery material missing');
     assert(s.window_material.cpu_bytes>0&&s.window_material.gpu_bytes>0,'atlas ownership is unaccounted');
   }
+  if(near&&s.graphics?.ready&&!s.graphics.initializing){
+    const n=s.near_traffic;
+    assert(n?.ready,`near traffic not ready: ${JSON.stringify(n)}`);
+    assert.equal(n.cache_error,null);assert.equal(n.gpu_error,null);
+    assert(n.prepared_cpu_bytes>0&&n.gpu_buffer_bytes>0,'unaccounted near traffic owner');
+    if(n.render){
+      assert.equal(n.render.near+n.render.far,n.render.candidates);
+      assert.equal(n.render.far,s.traffic.render.candidates);
+      assert.equal(n.render.class_counts.reduce((a,b)=>a+b,0),n.render.near);
+    }
+  }
   if(crowd&&s.crowd?.state){
     assert.equal(s.crowd.state.fault,null,'actual native civilian controller fault');
     assert(s.crowd.state.active<=1,'first civilian capacity exceeded');
@@ -119,7 +133,7 @@ function valid(s, population = false) {
 function mark(label, s = last) {
   assert(trace.length < 48, 'bounded traffic trace exhausted');
   trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused,driving:s.game.driving,car:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h,damage:s.game.car.damage}},
-    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,motion:s.motion,crowd:s.crowd,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
+    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,near_traffic:s.near_traffic,motion:s.motion,crowd:s.crowd,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
   const until = Date.now()+90000;
@@ -151,11 +165,17 @@ async function shot(name, view, yaw = 0) {
   assert(metadata.traffic && metadata.traffic.render, 'capture must include actual traffic render metadata');
   const r = metadata.traffic.render;
   const poses=[...metadata.traffic.poses,...(metadata.motion?.poses??[])];
-  assert.equal(r.candidates,poses.length); assert.equal(r.visible+r.culled,r.candidates);
+  assert.equal(r.candidates+(near?metadata.near_traffic.render.near:0),poses.length); assert.equal(r.visible+r.culled,r.candidates);
   assert.equal(r.class_counts.reduce((a,b)=>a+b,0),r.visible);
   for(const [i,cls]of classes.entries())assert(r.class_counts[i]<=poses.filter(p=>p.class===cls).length);
   assert.equal(metadata.capture_draw.city_car_instances,r.visible,'capture did not draw its retained visible instances');
   assert.equal(metadata.capture_draw.city_car_draws,r.class_counts.filter(n=>n>0).length);
+  if(near){
+    const n=metadata.near_traffic.render;
+    assert.equal(n.candidates,poses.length);assert.equal(n.far,r.candidates);
+    assert.equal(metadata.capture_draw.near_city_car_instances,n.near);
+    if(view==='overhead')assert.equal(n.near,0,'near pages leaked into overhead');
+  }
   assert(metadata.traffic_bodies_cpu_bytes > 0, 'ordinary body CPU owner absent');
   if(displays){
     assert(metadata.display_material.ready);
@@ -167,7 +187,7 @@ async function shot(name, view, yaw = 0) {
     assert.equal(metadata.capture_draw.world_atlas_fallback_draws,0,'atlas windows/joinery unexpectedly used flat fallback');
     if(view==='overhead')assert.equal(metadata.capture_draw.world_atlas_draws,0,'fine atlas windows leaked into overhead');
   }
-  captures.push({name, view, yaw, render:r, crowd:metadata.crowd, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
+  captures.push({name, view, yaw, render:r, near_traffic:metadata.near_traffic, crowd:metadata.crowd, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
   return metadata;
 }
 async function launch(extra=[]) {
@@ -178,7 +198,7 @@ async function launch(extra=[]) {
   const reservation = createServer();
   await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port = reservation.address().port; await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args = ['--stream','--source-atmosphere','--traffic',...(crowd?['--crowd']:[]),'--scripted',...(!audio?['--mute']:[]),'--diagnostics','basic',
+  const args = ['--stream','--source-atmosphere','--traffic',...(crowd?['--crowd']:[]),...(near?['--near-traffic-cache',nearCache]:[]),'--scripted',...(!audio?['--mute']:[]),'--diagnostics','basic',
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--facade-cache',facadeCache,
     '--save-dir',profile,'--test-port',String(port),'--width','960','--height','640',...extra];
   child = spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -288,10 +308,11 @@ try {
   }
   for(const view of ['third','eye','overhead'])await shot(`traffic-${view}`,view);
   for(const [i,yaw]of [Math.PI/2,Math.PI,-Math.PI/2].entries()){
-    if(captures.some(c=>c.draw.city_car_instances>0))break;
+    if(captures.some(c=>c.draw.city_car_instances>0||c.draw.near_city_car_instances>0))break;
     await shot(`traffic-orbit-${i}`,'third',yaw);
   }
-  assert(captures.some(c=>c.draw.city_car_instances>0),'no actual city instance was drawn from any inspected view');
+  assert(captures.some(c=>c.draw.city_car_instances>0||c.draw.near_city_car_instances>0),'no actual city instance was drawn from any inspected view');
+  if(near)assert(captures.some(c=>c.draw.near_city_car_instances>0),'no actual near traffic was submitted in any inspected view');
   if(displays)assert(captures.some(c=>c.draw.world_display_draws>0),'no actual display pane draw was submitted');
   if(atlas)assert(captures.some(c=>c.draw.world_atlas_draws>0),'no actual atlas window/joinery draw was submitted');
 
@@ -341,7 +362,7 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
-    visual_review_required:true,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{

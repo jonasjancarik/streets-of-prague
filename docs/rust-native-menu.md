@@ -8,9 +8,11 @@ before opening. F10 opens the working sound panel over the menu; closing that
 panel keeps the menu's pause. A successfully loaded scene becomes the new pause
 authority instead of inheriting the old menu's state.
 
-Saving is opt-in through `--save-dir`. This first menu uses the real source slot
-`hand:1`: Save game overwrites it, and Load game reads it. It is not yet the
-browser's timestamped multi-save list. The cached twelve-row ASCII panel reports
+Saving is opt-in through `--save-dir`. Save game creates a source timestamped
+manual slot. Load game opens the newest-first saved-games panel: Up/Down selects,
+Left/Right pages, Enter loads, D deletes, R refreshes and Escape returns to the
+pause menu. Load and Delete need a second matching press within three seconds.
+The cached ASCII panels report
 disabled saving, preparation, busy/unsettled state, unsupported capture, missing
 save, read failure and write failure. It reports success only after the actual
 operation. Loading blocks duplicate actions and menu dismissal until its outcome;
@@ -35,7 +37,7 @@ load restarts the page. The host-wide CityIds allocator survives so new actors
 receive fresh lifetimes. Immutable world/assets and the GPU device remain owned;
 loaded car saves use the existing timed entry. This is not whole-city persistence.
 
-## Observed checkpoint, 30 November
+## Initial hand:1 checkpoint, 30 November
 
 Integration commit `bcabe9d1` connects the keyboard, HUD, worker load and atomic
 scene replacement. The owned night run is retained locally at
@@ -54,15 +56,14 @@ foot/car menus and their restored scenes. The automation lives in
 `scripts/rust-smoke-menu.mjs`, called by `rust-traffic-smoke.mjs --menu-check`.
 
 This receipt qualifies the supported foot/default-hatch path, not every save
-transition or vehicle. Multi-slot listing/deletion, localized Unicode text,
+transition or vehicle. Localized Unicode text,
 additional vehicle/progression restore, platform profiles/services and the full
 Stage 9 release matrix remain open. Earlier failed save/exit records remain
 unchanged; later successful receipts do not turn those runs into passes.
 
-## Prepared multi-slot catalog
+## Installed multi-slot catalog
 
-`saves::catalog::read(root, area)` is a worker-side prerequisite for the next UI
-slice; the connected menu above still uses `hand:1`. It runs the shared source
+`saves::catalog::read(root, area)` runs on the listing worker. It uses the shared source
 `list_saves` validator, migration, same-area filter and newest-first ordering.
 Unreadable manual entries stay visible and deletable. The reply contains only
 slot/clock/money/foot-or-car summaries plus an explicit Read/Resource issue for
@@ -81,8 +82,8 @@ value up to FileStorage's existing 16 MiB cap are separate transient costs.
 Raw SaveData owners are released on the worker after summarization. No catalog
 read or formatting is scheduled per simulation/render frame.
 
-The separately prepared `native_saved_games::Panel` consumes that bounded
-catalog without changing the existing connected Menu API. It has five entries
+The connected `native_saved_games::Panel` consumes that bounded
+catalog beneath the pause menu. It has five entries
 per page in fourteen cached ASCII rows, Up/Down selection, Left/Right paging,
 Enter to load, D to delete, R to refresh and Escape to return. Load and Delete
 require a second matching press on the same slot within three seconds, following
@@ -96,5 +97,17 @@ worker operations, pause/input routing and transaction receipts. Busy snapshots
 prevent conflicting actions. The panel neither performs file I/O nor invents
 successful outcomes. Its short numerical/foot-or-car summaries leave full source
 street descriptions, relative-time localization and Unicode fonts open. Actual
-multi-slot keyboard wiring and switching Save game to source timestamped new
-slots remain the next integration checkpoint; the hand:1 receipt above is unchanged.
+multi-slot integration now lives in `44d7e4bc`; the hand:1 receipt above is unchanged.
+
+The owned night run `docs/evidence/rust-traffic-smoke/1796063820726-12324`
+used binary SHA-256
+`52e87cd4e7b02871a9345e5fe070c9f8bbfe19b174db5dfa877995a5721c6049`.
+It passed an empty catalog without changing gameplay, two distinct timestamped
+foot/driving saves, first-press confirmation without loading, confirmed exact-auto
+loads and selected manual deletion. The other manual save and exact loaded auto
+remained untouched. Foot and car loads advanced scene epochs 1→2 and 2→3 while
+GPU generation stayed 1. The live civilian cohort is retired and recreated on
+load through the retained host identity pool; GPU recovery remains independent.
+Visual review found that the first selection marker used an unsupported HUD
+glyph. `2528d329` replaces it with the visible dash used by the pause menu;
+its updated capture is tracked with the following integrated scene check.
