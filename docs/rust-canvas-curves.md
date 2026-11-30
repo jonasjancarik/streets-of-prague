@@ -117,8 +117,33 @@ node scripts/rust-reference-canvas-quadratic-edges.mjs --source-dir CACHE --comp
 scripts/rust.ps1 test -p sop-world --test canvas_quadratic_edges_private --locked --offline
 ```
 
-Clipping, walker integration and pixel admission are still pending. All admitted
-cases must match raw Chrome bytes, including
+## Private quadratic clipping checkpoint
+
+`clip.rs` preserves source quadratic unit-root solving (including the double
+discriminant), float lerp/chop, Y then X extrema and source extrema flattening,
+Y clipping, left/right vertical edge emission, source clamp/failure branches,
+reverse winding and conservative right-cull policy. It uses a fixed source
+54-point/18-verb packet (472 native bytes). Failed work/verb budgets return an
+error; the next call resets its used ranges. No geometry or pixels are published
+by this private helper. Inputs are explicitly finite and bounded, with clipping
+inside the future [0,4096] canvas domain.
+
+An independent compiled-source adapter executes the actual pinned SkGeometry
+and SkEdgeClipper function bodies. Rust matches all verb/control bits across
+11,108 cases, 5,158 verbs and 14,512 points in forward and reverse call order,
+with zero helper heap allocations. The cases include source conic-derived
+quads, both right-cull choices, nonmonotonic extrema, quarter/float clip edges,
+root underflow/degeneracies and winding reversal. Full budget exhaustion,
+packet reuse after errors and invalid bounds/coordinates are exercised. These
+are command/control comparisons, not a claim about the final coverage bytes.
+
+```text
+node scripts/rust-reference-canvas-quad-clipping.mjs --source-dir CACHE --compiler CXX --output-dir CACHE
+scripts/rust.ps1 test -p sop-world --test canvas_quad_clipping_private --locked --offline
+```
+
+Walker integration and pixel admission are still pending. All admitted cases
+must match raw Chrome bytes, including
 new curve/clip boundaries and composed red fringes. Unsupported small-radius
 fallbacks must fail explicitly rather than being relabelled as the oval branch.
 The actual worker reserved-lamp producer remains a source-input qualification
