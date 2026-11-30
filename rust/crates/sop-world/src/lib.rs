@@ -3,6 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{future::Future, io::Read};
 pub mod ambience_spatial;
+pub mod asset_hash;
 pub mod bounded;
 pub mod bridge_walk;
 pub mod bridges;
