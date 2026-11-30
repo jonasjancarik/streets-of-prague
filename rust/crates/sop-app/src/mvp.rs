@@ -87,10 +87,19 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
     })
 }
 /// Start from one tile; independently completed jobs expand residency later.
-pub async fn load_streamed(
-    data: &impl AssetSource,
-    assets: &impl AssetSource,
+pub async fn load_streamed<D: AssetSource, A: AssetSource>(
+    data: &D,
+    assets: &A,
     at: [f64; 2],
+) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
+    load_streamed_with_facades(data, assets, at, None::<&D>).await
+}
+/// Optional versioned native facade cache; absent or rejected tiles retain coarse IPR.
+pub async fn load_streamed_with_facades<D: AssetSource, A: AssetSource, C: AssetSource>(
+    data: &D,
+    assets: &A,
+    at: [f64; 2],
+    facades: Option<&C>,
 ) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
     let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
     let coverage = sop_world::streaming::Coverage::new(&index);
@@ -104,9 +113,11 @@ pub async fn load_streamed(
             Default::default()
         }
     };
-    let tile = sop_world::tile_job::TileBytes::fetch(data, &index, id)
-        .await?
-        .build_with_sources(index, Some(Arc::new(sources)))?;
+    let mut bytes = sop_world::tile_job::TileBytes::fetch(data, &index, id).await?;
+    if let Some(cache) = facades {
+        bytes.fetch_facades(cache, data).await;
+    }
+    let tile = bytes.build_with_sources(index, Some(Arc::new(sources)))?;
     let mut avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
     avatar
         .prepare_actions()
@@ -189,6 +200,10 @@ pub enum Command {
     },
     /// Opt-in harness equivalent of the constructor's actual start gesture.
     AudioStart,
+    /// Same installed keyboard settings actions, for integrated native checks.
+    AudioSettings {
+        action: AudioSettingsAction,
+    },
     /// Same held/release input as the source foreground horn key.
     Horn {
         on: bool,
@@ -247,4 +262,17 @@ pub enum Command {
     },
     RetryTiles,
     Shutdown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSettingsAction {
+    Toggle,
+    Close,
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+    Mute,
 }

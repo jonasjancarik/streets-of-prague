@@ -84,6 +84,7 @@ pub fn sky_frame(
     state: &sop_render::atmosphere::SourceSkyFrame,
     camera: sop_core::Camera,
     extent: sop_render::source_scene::SourceExtent,
+    wet: f32,
 ) -> Result<sop_render::source_scene::SourceFramePacket> {
     let aspect = extent.width() as f32 / extent.height() as f32;
     let (projection, view) = camera.matrices(aspect);
@@ -93,5 +94,6 @@ pub fn sky_frame(
         view.inverse().to_cols_array_2d(),
         extent,
     )?;
-    sop_render::source_scene::SourceFramePacket::from_sky_frame(state, true, view)
+    sop_render::source_scene::SourceFramePacket::from_sky_frame(state, true, view)?
+        .with_native_stone(camera, extent, wet, true)
 }

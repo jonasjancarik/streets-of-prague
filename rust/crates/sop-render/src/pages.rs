@@ -197,6 +197,13 @@ impl Renderer {
         normal_chunks: usize,
         stone_chunks: usize,
     ) -> anyhow::Result<()> {
+        if normal_chunks == 0 && stone_chunks == 0 {
+            self.pages.entry(ticket).or_insert(Page {
+                chunks: Vec::new(),
+                stone: Vec::new(),
+                ready: false,
+            });
+        }
         let page = self
             .pages
             .get_mut(&ticket)

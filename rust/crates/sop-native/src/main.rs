@@ -6,6 +6,8 @@ mod lighting;
 mod native_ambience;
 mod native_audio;
 mod native_audio_preferences;
+mod native_audio_settings;
+mod native_follow;
 mod native_tram;
 mod navigation;
 mod presentation;
@@ -18,7 +20,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
-use sop_app::mvp::{Command, Mvp};
+use sop_app::mvp::{AudioSettingsAction, Command, Mvp};
 use sop_core::Camera;
 use sop_core::{
     driving::Controls,
@@ -80,6 +82,9 @@ struct Options {
     /// Stage 4 tile streaming; the bounded Stage 3 baseline stays the default.
     #[arg(long)]
     stream: bool,
+    /// Optional offline source facade cache directory or URL; missing tiles keep coarse buildings.
+    #[arg(long, requires = "stream")]
+    facade_cache: Option<String>,
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_lighting: bool,
@@ -240,6 +245,7 @@ struct App {
     audio_clock: sop_app::sound::SourceContextClock,
     audio_preferences: native_audio_preferences::Session,
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
+    audio_settings: native_audio_settings::Panel,
     audio_hidden: bool,
     audio_start_listener: bool,
     audio_pending: Option<Vec<audio::Clip>>,
@@ -258,6 +264,8 @@ struct App {
     suspended: bool,
     occluded: bool,
     camera: Option<Camera>,
+    native_follow: native_follow::NativeFollow,
+    follow_error: Option<sop_core::follow_camera::Error>,
     eye_camera: sop_core::camera::EyeCamera,
     eye_error: Option<&'static str>,
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
@@ -294,6 +302,12 @@ impl App {
         (u64::from(self.scene_epoch) << 32) | 2
     }
     fn reset_car_presentation(&mut self) -> Result<()> {
+        self.audio_settings.dismiss();
+        self.native_follow
+            .reset()
+            .map_err(|e| anyhow::anyhow!("camera reset: {e:?}"))?;
+        self.camera = None;
+        self.follow_error = None;
         self.scene_epoch = self
             .scene_epoch
             .checked_add(1)
@@ -449,6 +463,57 @@ impl App {
             "attached":self.audio_preferences.attached(),"profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),"open_error":self.audio_preferences.open_error(),
             "read_failures":d.read_failures,"last_read_error":d.last_read_error,"last_write_error":d.last_write_error,
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
+    }
+    fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
+        use native_audio_settings::{Action, Key, Transition};
+        if self.exit_requested || self.pending_restore.is_some() {
+            anyhow::bail!("settings unavailable during scene transition");
+        }
+        let transition = match action {
+            AudioSettingsAction::Toggle => Some(self.audio_settings.toggle(self.game.paused)),
+            AudioSettingsAction::Close => self
+                .audio_settings
+                .close()
+                .map(|restore_pause| Transition::Closed { restore_pause }),
+            _ => None,
+        };
+        if let Some(transition) = transition {
+            self.keys.clear();
+            self.input = Controls::default();
+            self.mouse_down = false;
+            self.mouse_position = None;
+            self.audio_events
+                .horn(false, &self.game, self.sound.as_mut());
+            self.game.paused = match transition {
+                Transition::Opened => true,
+                Transition::Closed { restore_pause } => restore_pause,
+            };
+            self.sync_audio_state();
+            return Ok(());
+        }
+        let key = match action {
+            AudioSettingsAction::Up => Key::Up,
+            AudioSettingsAction::Down => Key::Down,
+            AudioSettingsAction::Left => Key::Left,
+            AudioSettingsAction::Right => Key::Right,
+            AudioSettingsAction::Activate => Key::Activate,
+            AudioSettingsAction::Mute => Key::Mute,
+            _ => return Ok(()),
+        };
+        match self
+            .audio_settings
+            .input(key, self.audio_preferences.audio())
+        {
+            Action::Sound(on) => {
+                self.set_audio_on(on)?;
+                if on {
+                    self.audio_gesture();
+                }
+            }
+            Action::Edit(edit) => self.audio_preference(edit)?,
+            Action::Ignored | Action::Consumed => {}
+        }
+        Ok(())
     }
     fn sync_audio_state(&mut self) {
         let hidden = self.suspended || self.occluded;
@@ -820,6 +885,28 @@ impl App {
         if self.suspended || self.initializing || self.gpu.is_some() {
             return;
         }
+        // GPU creation needs a camera before streamed pages can become playable.
+        // The seed already owns collision/support; bootstrap only presentation
+        // from it, while simulation stays gated by streamed render readiness.
+        if self.camera.is_none()
+            && let Some(mvp) = &self.mvp
+        {
+            self.game.refresh_support(&mvp.world);
+            if self.game.view == View::Third || (self.game.view == View::Eye && self.game.driving) {
+                match self
+                    .native_follow
+                    .frame(&mut self.game, &*mvp.world, None, 0.)
+                {
+                    Ok(camera) => self.camera = Some(camera),
+                    Err(error) => {
+                        tracing::warn!(?error, "initial follow camera support unavailable");
+                        return;
+                    }
+                }
+            } else {
+                self.camera = Some(self.game.camera(&mvp.world, 0.));
+            }
+        }
         if self.options.source_atmosphere {
             self.refresh(0.);
         }
@@ -887,6 +974,9 @@ impl App {
         let source_lighting = self.options.source_lighting;
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
+        let initial_wet = self.progress.weather.conditions().wet as f32;
+        let material_assets = self.options.assets.clone();
+        let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -995,6 +1085,7 @@ impl App {
                             initial_sky.as_ref().context("initial sky absent")?,
                             initial_camera.context("initial sky camera absent")?,
                             extent,
+                            initial_wet,
                         )?
                     } else {
                         lighting::frame(&state)?
@@ -1017,6 +1108,29 @@ impl App {
                             )
                             .await?;
                         renderer.install_atmosphere(ready)?;
+                        if prepare_stone {
+                            let stone = async {
+                                let encoded = assets::Assets::new(&material_assets)?
+                                    .read("street-plaster.webp")
+                                    .await?;
+                                let base = sop_render::building_plaster_base::CanonicalPlasterBase::decode(
+                                    &encoded,
+                                    renderer.device.limits().max_texture_dimension_2d,
+                                )?;
+                                let frame = sop_render::native_stone::NativeStoneFrame::new(
+                                    initial_camera.context("initial stone camera absent")?,
+                                    extent.width() as f32 / extent.height() as f32,
+                                    initial_lighting.as_ref().context("initial stone lighting absent")?,
+                                    initial_wet,
+                                    true,
+                                )?;
+                                renderer.prepare_native_stone(&base, &frame).await
+                            }
+                            .await;
+                            if let Err(error) = stone {
+                                tracing::warn!(%error, "native stone unavailable; retaining flat facade shading");
+                            }
+                        }
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
                         SourceProfile::BaseLightingNoPost
@@ -1136,7 +1250,8 @@ impl App {
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         let (width, height) = (gpu.config.width, gpu.config.height);
-        let (texture, capture_format, source_capture_target) = if let Some(scene) = r.source_scene()
+        let (texture, capture_format, source_capture_target, capture_draw) = if let Some(scene) =
+            r.source_scene()
         {
             let extent = SourceExtent::new(width, height)?;
             let target = self
@@ -1162,6 +1277,7 @@ impl App {
                     self.sky_state.as_ref().context("source sky absent")?,
                     self.camera.context("source sky camera absent")?,
                     extent,
+                    self.progress.weather.conditions().wet as f32,
                 )?
             } else {
                 lighting::frame(
@@ -1170,7 +1286,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            r.draw_source_frame(
+            let draw = r.draw_source_frame(
                 &target,
                 OutputAttachment {
                     view: &view,
@@ -1185,7 +1301,12 @@ impl App {
                 retained_window_hdr_bytes = gpu.source_target.as_ref().map(|t| t.texture_bytes()),
                 "independent source capture target"
             );
-            (texture, wgpu::TextureFormat::Rgba8Unorm, Some(target))
+            (
+                texture,
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(target),
+                Some(draw),
+            )
         } else {
             let texture = r.texture(width, height, false);
             let depth = r.texture(width, height, true);
@@ -1196,7 +1317,7 @@ impl App {
                 width,
                 height,
             );
-            (texture, r.format, None)
+            (texture, r.format, None, None)
         };
         let stride = (width * 4).div_ceil(256) * 256;
         let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1279,6 +1400,8 @@ impl App {
         record["frames"] = self.frames.into();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
         record["profile"] = format!("{:?}", r.capabilities.profile).into();
+        record["capture_draw"] = serde_json::to_value(capture_draw)?;
+        record["stone_material"] = serde_json::json!({"ready":r.native_stone_ready(),"gpu_bytes":r.retained_native_stone_bytes(),"chunks":r.world_stone_chunks()});
         record["lifecycle_step"] = self.smoke_step.into();
         if let Some(poses) = &self.poses {
             record["pose_cpu_bytes"] = poses.retained_bytes().into();
@@ -1322,6 +1445,7 @@ impl App {
         if let Some(stream) = &self.streaming {
             record["streaming"] = serde_json::to_value(stream.cache.counts())?;
             record["tile_sound"] = stream.sound_status();
+            record["facades"] = stream.facade_status();
             record["tiles"] = stream.cache.counts().coarse_ready.into();
             record["world_triangles"] = r.world_triangles().into();
         }
@@ -1402,7 +1526,33 @@ impl App {
                 .expect("validated native four-wheel foreground");
         }
         let previous_camera = self.camera;
-        self.camera = Some(self.game.camera(&world, dt));
+        let camera_dt = if self.game.paused || self.suspended || self.occluded {
+            0.
+        } else {
+            dt
+        };
+        self.follow_error = None;
+        if self.game.view == View::Third || (self.game.view == View::Eye && self.game.driving) {
+            match self
+                .native_follow
+                .frame(&mut self.game, &world, previous_camera, camera_dt)
+            {
+                Ok(camera) => self.camera = Some(camera),
+                Err(error) => {
+                    self.follow_error = Some(error);
+                    self.camera = previous_camera;
+                    // Keep the last coherent presentation until support is ready.
+                    // A failed frame must not feed invalid heights into eye/pose extraction.
+                    return;
+                }
+            }
+        } else {
+            self.native_follow.rest();
+            self.camera = Some(self.game.camera(&world, camera_dt));
+        }
+        if self.camera.is_none() {
+            return;
+        }
         self.eye_error = None;
         if self.game.view != View::Overhead {
             let g = &self.game;
@@ -1567,74 +1717,95 @@ impl App {
                 .expect("prepared detailed foreground ownership and finite source inputs");
         }
         let c = &g.car;
-        gpu.renderer.hud(
-            &[
-                format!(
-                    "{} - {}  {}",
-                    mvp.world.index.area.to_uppercase(),
-                    if self.streaming.as_ref().is_some_and(|s| !s.can_tick(g)) {
-                        "LOADING"
-                    } else if self.recovery.pending.is_some() {
-                        "HOSPITAL"
-                    } else if g.paused {
-                        "PAUSED"
-                    } else if self.recovery.state.wasted_t > 0. {
-                        "WASTED"
-                    } else if g.driving {
-                        "PHYSICAL"
-                    } else if g.walker.flight.is_some() {
-                        "FLY"
+        if self.audio_settings.is_open() {
+            use native_audio_settings::{Output, Snapshot};
+            let output = if self.audio_error.is_some() {
+                Output::Error
+            } else if self.sound.is_some() {
+                Output::Ready
+            } else if self.audio_pending.is_some() {
+                Output::AwaitingGesture
+            } else {
+                Output::Loading
+            };
+            let rows = self.audio_settings.rows(Snapshot {
+                prefs: self.audio_preferences.audio(),
+                effective_on: self.audio_preferences.effective_on(),
+                output,
+                profile: self.audio_preferences.profile_mode(),
+                last: self.audio_preference_receipt,
+            });
+            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+        } else {
+            gpu.renderer.hud(
+                &[
+                    format!(
+                        "{} - {}  {}",
+                        mvp.world.index.area.to_uppercase(),
+                        if self.streaming.as_ref().is_some_and(|s| !s.can_tick(g)) {
+                            "LOADING"
+                        } else if self.recovery.pending.is_some() {
+                            "HOSPITAL"
+                        } else if g.paused {
+                            "PAUSED"
+                        } else if self.recovery.state.wasted_t > 0. {
+                            "WASTED"
+                        } else if g.driving {
+                            "PHYSICAL"
+                        } else if g.walker.flight.is_some() {
+                            "FLY"
+                        } else {
+                            "WALK"
+                        },
+                        if g.driving {
+                            format!("{:03.0} KM/H", c.speed() * 3.6)
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    if let Some(f) = g.walker.flight {
+                        if f.open {
+                            "W/S DIVE/FLARE   A/D TURN".into()
+                        } else {
+                            "WASD AIR CONTROL   SPACE OPEN PARACHUTE".into()
+                        }
                     } else {
-                        "WALK"
+                        format!(
+                            "WASD MOVE   SHIFT RUN   SPACE {}",
+                            if g.driving { "HANDBRAKE" } else { "JUMP" }
+                        )
                     },
-                    if g.driving {
-                        format!("{:03.0} KM/H", c.speed() * 3.6)
+                    if g.walker.flight.is_some() {
+                        "P PAUSE   R RESET".into()
                     } else {
-                        String::new()
-                    }
-                ),
-                if let Some(f) = g.walker.flight {
-                    if f.open {
-                        "W/S DIVE/FLARE   A/D TURN".into()
+                        format!(
+                            "E {}   P PAUSE   R RESET",
+                            if g.driving { "EXIT CAR" } else { "ENTER CAR" }
+                        )
+                    },
+                    if self.streaming.is_some() {
+                        "Q HORN   M MUTE   F10 AUDIO   1 TPV  2 TOP  3 EYE".into()
                     } else {
-                        "WASD AIR CONTROL   SPACE OPEN PARACHUTE".into()
-                    }
-                } else {
+                        "RIGHT MOUSE ORBIT   C CENTRE   1 TPV  2 TOP  3 EYE".into()
+                    },
                     format!(
-                        "WASD MOVE   SHIFT RUN   SPACE {}",
-                        if g.driving { "HANDBRAKE" } else { "JUMP" }
-                    )
-                },
-                if g.walker.flight.is_some() {
-                    "P PAUSE   R RESET".into()
-                } else {
-                    format!(
-                        "E {}   P PAUSE   R RESET",
-                        if g.driving { "EXIT CAR" } else { "ENTER CAR" }
-                    )
-                },
-                if self.streaming.is_some() {
-                    "Q HORN   M MUTE   RIGHT MOUSE ORBIT   1 TPV  2 TOP  3 EYE".into()
-                } else {
-                    "RIGHT MOUSE ORBIT   C CENTRE   1 TPV  2 TOP  3 EYE".into()
-                },
-                format!(
-                    "{} {:02.0}:{:02.0}   {:.0} KC{}",
-                    ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][clock.day() as usize],
-                    clock.hour(),
-                    clock.minute(),
-                    progress_hud.rounded_money,
-                    if progress_hud.health_visible {
-                        format!("   HP {:.0}", progress_hud.hp)
-                    } else {
-                        String::new()
-                    }
-                ),
-                self.saves.message.clone(),
-            ],
-            gpu.config.width,
-            gpu.config.height,
-        );
+                        "{} {:02.0}:{:02.0}   {:.0} KC{}",
+                        ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][clock.day() as usize],
+                        clock.hour(),
+                        clock.minute(),
+                        progress_hud.rounded_money,
+                        if progress_hud.health_visible {
+                            format!("   HP {:.0}", progress_hud.hp)
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    self.saves.message.clone(),
+                ],
+                gpu.config.width,
+                gpu.config.height,
+            );
+        }
     }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
         // A command may arrive before the next redraw after actual destruction.
@@ -1651,8 +1822,21 @@ impl App {
                 "surface_fault_drains": self.surface_fault_drains,
             });
             value["recovery"] = self.recovery.status(&self.random);
+            value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["hospital_error"] = serde_json::json!(self.hospital_error);
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
+            value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
+            value["stone_material"] = self
+                .gpu
+                .as_ref()
+                .map(|gpu| {
+                    serde_json::json!({
+                        "ready":gpu.renderer.native_stone_ready(),
+                        "gpu_bytes":gpu.renderer.retained_native_stone_bytes(),
+                        "chunks":gpu.renderer.world_stone_chunks(),
+                    })
+                })
+                .into();
         }
         value
     }
@@ -1801,6 +1985,11 @@ impl App {
                 }
             }
             Command::AudioStart => self.audio_gesture(),
+            Command::AudioSettings { action } => {
+                if let Err(e) = self.settings_action(action) {
+                    error = Some(e.to_string());
+                }
+            }
             Command::Horn { on } => self.audio_events.horn(on, &self.game, self.sound.as_mut()),
             Command::Step { dt, input } => {
                 if !self.options.scripted {
@@ -1845,6 +2034,7 @@ impl App {
             Command::Orbit { yaw, pitch } => {
                 if yaw.is_finite() && pitch.is_finite() {
                     self.game.orbit(yaw, pitch);
+                    self.native_follow.looked();
                 } else {
                     error = Some("nonfinite camera".into());
                 }
@@ -1939,7 +2129,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -2034,6 +2224,9 @@ impl ApplicationHandler<Event> for App {
                 self.recovery.pending = None;
                 match result {
                     Ok([x, y]) => {
+                        if let Some(paused) = self.audio_settings.close() {
+                            self.game.paused = paused;
+                        }
                         self.game.walker.x = x;
                         self.game.walker.y = y;
                         if let Some(mvp) = &self.mvp {
@@ -2041,6 +2234,10 @@ impl ApplicationHandler<Event> for App {
                             self.game.walker_support.place(&world, x, y, 0);
                         }
                         self.game.camera.fresh = true;
+                        self.native_follow
+                            .reset()
+                            .expect("native camera lifetime available");
+                        self.camera = None;
                     }
                     Err(error) => {
                         tracing::warn!(%error,"hospital placement failed");
@@ -2060,7 +2257,12 @@ impl ApplicationHandler<Event> for App {
             Event::LoadedMvp(mvp, clips, seed, resume, sky_encoded) => {
                 self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
-                    match Streaming::new(*seed, &self.options.data, self.profiler.trace.clone()) {
+                    match Streaming::new(
+                        *seed,
+                        &self.options.data,
+                        self.options.facade_cache.as_deref(),
+                        self.profiler.trace.clone(),
+                    ) {
                         Ok(stream) => self.streaming = Some(stream),
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
@@ -2240,13 +2442,19 @@ impl ApplicationHandler<Event> for App {
                 button: MouseButton::Right,
                 ..
             } => {
-                if self.exit_requested || self.pending_restore.is_some() {
+                if self.exit_requested
+                    || self.pending_restore.is_some()
+                    || self.audio_settings.is_open()
+                {
                     return;
                 }
                 self.mouse_down = state == ElementState::Pressed;
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.exit_requested || self.pending_restore.is_some() {
+                if self.exit_requested
+                    || self.pending_restore.is_some()
+                    || self.audio_settings.is_open()
+                {
                     return;
                 }
                 if self.mouse_down
@@ -2256,6 +2464,7 @@ impl ApplicationHandler<Event> for App {
                         self.game.orbit_yaw - (position.x - x) * 0.005,
                         self.game.orbit_pitch - (position.y - y) * 0.003,
                     );
+                    self.native_follow.looked();
                 }
                 self.mouse_position = Some((position.x, position.y));
             }
@@ -2273,6 +2482,28 @@ impl ApplicationHandler<Event> for App {
                 }
                 if let PhysicalKey::Code(key) = event.physical_key {
                     self.profiler.input("keyboard");
+                    if key == KeyCode::F10 || self.audio_settings.is_open() {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            let action = match key {
+                                KeyCode::F10 => Some(AudioSettingsAction::Toggle),
+                                KeyCode::Escape => Some(AudioSettingsAction::Close),
+                                KeyCode::ArrowUp => Some(AudioSettingsAction::Up),
+                                KeyCode::ArrowDown => Some(AudioSettingsAction::Down),
+                                KeyCode::ArrowLeft => Some(AudioSettingsAction::Left),
+                                KeyCode::ArrowRight => Some(AudioSettingsAction::Right),
+                                KeyCode::Enter => Some(AudioSettingsAction::Activate),
+                                KeyCode::KeyM => Some(AudioSettingsAction::Mute),
+                                _ => None,
+                            };
+                            if let Some(action) = action
+                                && let Err(error) = self.settings_action(action)
+                            {
+                                tracing::warn!(%error,"audio setting unavailable");
+                            }
+                        }
+                        self.window.as_ref().unwrap().request_redraw();
+                        return;
+                    }
                     if event.state == ElementState::Pressed {
                         self.keys.insert(key);
                     } else {
@@ -2311,11 +2542,15 @@ impl ApplicationHandler<Event> for App {
                                         .horn(true, &self.game, self.sound.as_mut());
                                 } else {
                                     self.game.orbit_yaw += 0.4;
+                                    self.native_follow.looked();
                                 }
                             }
                             KeyCode::KeyM if self.streaming.is_some() => {
-                                if let Err(error) = self.set_audio_on(!self.audio_clock.on()) {
+                                let on = !self.audio_clock.on();
+                                if let Err(error) = self.set_audio_on(on) {
                                     tracing::warn!(%error,"audio setting rejected");
+                                } else if on {
+                                    self.audio_gesture();
                                 }
                             }
                             KeyCode::Space if !self.game.driving && !self.game.paused => {
@@ -2353,6 +2588,7 @@ impl ApplicationHandler<Event> for App {
                             KeyCode::KeyC => {
                                 self.game.orbit_yaw = 0.;
                                 self.game.orbit_pitch = 0.;
+                                self.native_follow.looked();
                             }
                             KeyCode::F12 => {
                                 self.refresh(0.);
@@ -2563,6 +2799,7 @@ impl ApplicationHandler<Event> for App {
                                 self.sky_state.as_ref().context("source sky absent")?,
                                 self.camera.context("source sky camera absent")?,
                                 extent,
+                                self.progress.weather.conditions().wet as f32,
                             )
                         })
                     } else {
@@ -2912,6 +3149,11 @@ fn main() -> Result<()> {
     let mute = options.mute;
     let streamed = options.stream;
     let source_atmosphere = options.source_atmosphere;
+    let facade_cache = options
+        .facade_cache
+        .as_deref()
+        .map(assets::Assets::new)
+        .transpose()?;
     if streamed && !mute {
         let samples = profiling::TrackedAssets {
             inner: assets::Assets::new(&options.assets)?,
@@ -2978,8 +3220,13 @@ fn main() -> Result<()> {
                 };
                 let start = resume.as_ref().map_or(start, |r| r.target);
                 let (mvp, seed) = if streamed {
-                    let (mvp, seed) =
-                        sop_app::mvp::load_streamed(&assets, &model_assets, start).await?;
+                    let (mvp, seed) = sop_app::mvp::load_streamed_with_facades(
+                        &assets,
+                        &model_assets,
+                        start,
+                        facade_cache.as_ref(),
+                    )
+                    .await?;
                     (mvp, Some(Box::new(seed)))
                 } else {
                     (sop_app::mvp::load(&assets, &model_assets).await?, None)
@@ -3076,6 +3323,7 @@ fn main() -> Result<()> {
         audio_clock,
         audio_preferences,
         audio_preference_receipt: None,
+        audio_settings: Default::default(),
         audio_hidden: false,
         audio_start_listener: true,
         audio_pending: None,
@@ -3094,6 +3342,8 @@ fn main() -> Result<()> {
         suspended: false,
         occluded: false,
         camera: None,
+        native_follow: native_follow::NativeFollow::new(1).expect("nonzero native camera host"),
+        follow_error: None,
         eye_camera: Default::default(),
         eye_error: None,
         lighting_state: None,

@@ -14,6 +14,7 @@ const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
+const facadeCache = option('facade-cache');
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out), 'fresh evidence only');
 mkdirSync(out, {recursive: true});
@@ -36,7 +37,8 @@ function record(label, s = last) {
     ground: {ready: s.ground_ready, blocked: s.blocked, height: s.ground},
     follow: s.follow_camera, settings: s.audio_settings, audio: {device: s.audio.device,
       on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
-    preferences: s.audio_preferences, save: s.save, progress: s.progress});
+    preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material,
+    save: s.save, progress: s.progress});
 }
 const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walker.x, s.game.walker.y];
 const speed = s => Math.hypot(s.game.car.vx, s.game.car.vy);
@@ -81,7 +83,8 @@ async function start(extra = []) {
   await new Promise((r, j) => reservation.close(e => e ? j(e) : r()));
   const args = ['--stream', '--source-atmosphere', '--scripted', '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
-    '--save-dir', profile, '--test-port', String(port), '--width', '960', '--height', '640', ...extra];
+    '--save-dir', profile, '--test-port', String(port), '--width', '960', '--height', '640',
+    ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []), ...extra];
   const child = spawn(binary, args, {cwd: root, windowsHide: true,
     env: {...process.env, NO_COLOR: '1', RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
   const a = active = {child, port, args, number: children.length, confirmed: false, exited: false, log: ''};
@@ -113,7 +116,13 @@ async function start(extra = []) {
 async function stop() {
   const a = active;
   await call({op: 'shutdown'});
-  const result = await Promise.race([a.done, sleep(20000).then(() => { throw Error('final save/exit timed out'); })]);
+  let exitTimer;
+  let result;
+  try {
+    result = await Promise.race([a.done, new Promise((_, reject) => {
+      exitTimer = setTimeout(() => reject(Error('final save/exit timed out')), 20000);
+    })]);
+  } finally { clearTimeout(exitTimer); }
   assert.equal(result.code, 0, a.log);
   assert(!/panicked|uncaptured GPU error/i.test(a.log), a.log);
   clearTimeout(a.timer);
@@ -170,11 +179,21 @@ function pursuit(s, segment, start) {
 
 try {
   let s = await start();
+  if (facadeCache) {
+    assert.equal(s.facades?.errors.length, 0, 'derived facade cache was rejected');
+    assert(s.facades.tiles.length >= 2, 'route facade tiles are not resident');
+    assert(s.stone_material?.ready && s.stone_material.chunks > 0, 'live stone material is unavailable');
+    record('prepared-facades-ready', s);
+  }
   assert(!s.game.driving && !s.game.paused);
   assert.equal(tileAt(...actor(s)), '2_1', 'this route requires actual default Zborovska spawn');
   assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');
   assert(Math.hypot(s.game.car.x - 1, s.game.car.y + 179) < .01, 'default hatch spawn changed');
   await capture('cold-third');
+  await capture('cold-eye', 'eye');
+  await capture('cold-top', 'overhead');
+  await call({op: 'view', view: 'third'});
+  s = await steps({}, 30);
   s = await steps({throttle: 1}, 45);
   assert(s.game.distance_walked > 1, 'ordinary walking did not move');
   record('walked-to-hatch', s);
@@ -187,10 +206,10 @@ try {
   }
   assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
   record('occupied-physical-hatch', s);
-  const start = [s.game.car.x, s.game.car.y];
+  const routeStart = [s.game.car.x, s.game.car.y];
   let segment = 0, peakSpeed = 0;
   for (let frame = 0; frame < 24000 && segment < route.length; frame++) {
-    const control = pursuit(s, segment, start);
+    const control = pursuit(s, segment, routeStart);
     if (control.reached) { record(`waypoint-${segment}`, s); segment++; continue; }
     s = await steps(control.input);
     assert(s.game.driving && !s.game.boarding.play, 'route lost occupied vehicle');

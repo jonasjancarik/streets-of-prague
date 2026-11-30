@@ -26,6 +26,7 @@ pub struct Streaming {
     pub navigation: crate::navigation::Navigation,
     index: Arc<MapIndex>,
     source: Arc<TrackedAssets>,
+    facades: Option<Arc<TrackedAssets>>,
     uploads: BTreeMap<Ticket, usize>,
     last_demand: Option<Instant>,
     ready: bool,
@@ -119,7 +120,35 @@ impl Streaming {
             .as_ref()
             .map_or(0, |s| s.retained_bytes() + 2 * std::mem::size_of::<usize>())
     }
-    pub fn new(seed: PreparedTile, location: &str, trace: Arc<Trace>) -> Result<Self> {
+    pub fn facade_status(&self) -> serde_json::Value {
+        let mut tiles = Vec::new();
+        let mut errors = Vec::new();
+        for resident in self.cache.residents() {
+            let Some(tile) = &resident.payload else {
+                continue;
+            };
+            if let Some(facades) = &tile.facades {
+                tiles.push(serde_json::json!({
+                    "ticket":resident.ticket,"readiness":resident.readiness,
+                    "groups":facades.groups().len(),"parents":facades.replacement_parents().count(),
+                    "primary_triangles":facades.primary_triangles(),"kinds":facades.triangle_counts(),
+                    "prepared_cpu_bytes":facades.retained_bytes(),
+                    "stone_chunks":tile.stone_chunks.len(),
+                    "stone_gpu_bytes":tile.stone_chunks.iter().map(|c|c.bytes()).sum::<usize>()
+                }));
+            }
+            if let Some(error) = &tile.facade_error {
+                errors.push(serde_json::json!({"ticket":resident.ticket,"error":error}));
+            }
+        }
+        serde_json::json!({"requested":self.facades.is_some(),"tiles":tiles,"errors":errors})
+    }
+    pub fn new(
+        seed: PreparedTile,
+        location: &str,
+        facade_cache: Option<&str>,
+        trace: Arc<Trace>,
+    ) -> Result<Self> {
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
         let coverage = Coverage::new(&index);
@@ -147,9 +176,18 @@ impl Streaming {
             index,
             source: Arc::new(TrackedAssets {
                 inner: Assets::new(location)?,
-                trace,
+                trace: trace.clone(),
                 kind: "stream",
             }),
+            facades: facade_cache
+                .map(|location| {
+                    Ok::<_, anyhow::Error>(Arc::new(TrackedAssets {
+                        inner: Assets::new(location)?,
+                        trace,
+                        kind: "facade_cache",
+                    }))
+                })
+                .transpose()?,
             uploads: BTreeMap::new(),
             last_demand: None,
             ready: false,
@@ -213,9 +251,13 @@ impl Streaming {
             let index = self.index.clone();
             let proxy = proxy.clone();
             let sources = self.sources.clone();
+            let facades = self.facades.clone();
             runtime.spawn(async move {
                 let result = async {
-                    let bytes = TileBytes::fetch(&*source, &index, ticket.tile).await?;
+                    let mut bytes = TileBytes::fetch(&*source, &index, ticket.tile).await?;
+                    if let Some(cache) = facades {
+                        bytes.fetch_facades(&*cache, &*source).await;
+                    }
                     let trace = source.trace.clone();
                     tokio::task::spawn_blocking(move || {
                         let begin = Instant::now();
@@ -252,7 +294,8 @@ impl Streaming {
                 .payload
                 .as_ref()
                 .unwrap();
-            let total = tile.chunks.iter().map(|c| c.bytes()).sum();
+            let total = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
+                + tile.stone_chunks.iter().map(|c| c.bytes()).sum::<usize>();
             if !self.cache.reserve_upload(ticket, total) {
                 continue;
             }
@@ -264,16 +307,31 @@ impl Streaming {
                 .as_ref()
                 .unwrap();
             let at = self.uploads.entry(ticket).or_default();
-            while let Some(chunk) = tile.chunks.get(*at) {
-                if chunk.bytes() > bytes_left {
+            let count = tile.chunks.len() + tile.stone_chunks.len();
+            while *at < count {
+                let bytes = if *at < tile.chunks.len() {
+                    tile.chunks[*at].bytes()
+                } else {
+                    tile.stone_chunks[*at - tile.chunks.len()].bytes()
+                };
+                if bytes > bytes_left {
                     break;
                 }
-                renderer.upload_chunk(ticket, chunk);
-                bytes_left -= chunk.bytes();
+                if *at < tile.chunks.len() {
+                    renderer.upload_chunk(ticket, &tile.chunks[*at]);
+                } else {
+                    renderer
+                        .upload_stone_chunk(ticket, &tile.stone_chunks[*at - tile.chunks.len()])?;
+                }
+                bytes_left -= bytes;
                 *at += 1;
             }
-            if *at == tile.chunks.len() {
-                renderer.commit_tile(ticket);
+            if *at == count {
+                renderer.commit_tile_with_stone(
+                    ticket,
+                    tile.chunks.len(),
+                    tile.stone_chunks.len(),
+                )?;
                 self.cache.coarse_ready(ticket, total);
                 self.uploads.remove(&ticket);
             }

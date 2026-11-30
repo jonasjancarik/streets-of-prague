@@ -17,6 +17,22 @@ first contracts and measurement isolation are recorded in
 [parallel implementation](rust-parallel-work.md). Component commits are merged in
 small slices; their presence does not close the remaining stage/release gates.
 
+The [30 November execution policy](../plans/042-rust-engine-port.md#execution-priority-30-november-playable-integration-first)
+now leads this work: connect one cold Prague TPV walking/driving/streaming,
+pause/settings/save/reload route before expanding isolated reference corpora.
+Each lane names an observable behavior and shares that integration scenario.
+Faithful visible appearance, audio timing and gameplay/data integrity remain
+required. Exact cross-backend pixels and PCM are diagnostic rather than universal
+integration gates. Existing frozen evidence, including failed Vulkan stone
+comparisons, remains unchanged. Production backend choice and performance claims
+require their own matched-content, serialized measurements.
+
+The first [integrated Prague route](rust-playable-route.md#observed-checkpoint-30-november)
+now passes cold TPV walking, timed hatch entry/exit, Physical driving over a tile
+boundary and back, F10 audio pause/settings and process save/reload. Real prepared
+facades, avatar, HUD and audio are connected. Visual ground and remaining material
+defects are recorded there and remain open; this does not close a stage.
+
 | Stage | Implementation | Acceptance / outstanding work |
 | --- | --- | --- |
 | 0 | Partial: pinned source, Stage 2 traces, Stage 3 diagnostics | Expand the plan's feature inventory into individual behavior/scenario rows; archive full reference scenes, defaults, asset versions and randomness/event ordering |
