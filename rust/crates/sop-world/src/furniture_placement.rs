@@ -1,6 +1,8 @@
 //! Source furniture placement/arrays. Complete recorded zone cells are a data
 //! boundary, not qualification of a native Canvas-circle/world producer.
 pub use crate::{bounded::Polygon, raster::Geo};
+mod placement;
+pub use placement::{Height, Input, Line, Passage, Source, Walk, Zones, prepare_enabled};
 pub const KINDS: usize = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -266,6 +268,24 @@ impl Budget {
         let mut v = Vec::new();
         v.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
         Ok(v)
+    }
+    fn push<T>(&mut self, v: &mut Vec<T>, value: T, maximum: usize) -> Result<(), Error> {
+        self.take(1)?;
+        if v.len() >= maximum {
+            return Err(Error::Limit);
+        }
+        if v.len() == v.capacity() {
+            let next = v.capacity().saturating_mul(2).max(16).min(maximum);
+            self.bytes(
+                (next - v.capacity())
+                    .checked_mul(std::mem::size_of::<T>())
+                    .ok_or(Error::Limit)?,
+            )?;
+            v.try_reserve_exact(next - v.len())
+                .map_err(|_| Error::Allocation)?;
+        }
+        v.push(value);
+        Ok(())
     }
 }
 fn spot_input(p: &Spot) -> bool {
