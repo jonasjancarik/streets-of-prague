@@ -28,9 +28,27 @@ reference height to ±1,000,000. Those are admission failures, not ignored patch
 Queries validate coordinates before providers. The bounded patch count also bounds
 recursive depth and total patch visits; source order is retained.
 
-The packed file reader, effective tile/build association, terrace provider and
-complete `tileWorker::groundAt` composition remain separate work. This module is
-not yet a native ground provider and establishes no rendering or timing result.
+The file reader now preserves source build/version/shape checks, duplicate IDs
+and tile checks, first-seen tile enumeration and patch order. Packed weights use
+the same forgiving base64 behavior as `atob`; packed signed 16-bit heights apply
+row resets and wrapping deltas before the source base/step arithmetic. Thirty-six
+actual-source reader cases compare complete decoded patches and tile lists,
+including the installed Praha file, stale builds, missing padding, whitespace,
+nonzero pad bits, wrapping and malformed inputs. Invalid source data returns
+`None`; explicit resource failures return an error and release partial output.
+
+Reader preparation caps files at 4,096 patches, 131,072 tile references, 256 KiB
+per encoded grid and 64 MiB additional storage, including conservative map/set
+nodes, vector growth and temporary decoded-height overlap. Borrowed JSON decoding
+has a separate host budget. Allocator checks cover successful and refused reads,
+bounded peak storage and cleanup. `File::prepare_tile` borrows shared patches
+through the ordered tile index without cloning or allocating; the three actual
+tile sampler cases use this complete reader-to-sampler path. Strict all-target
+Clippy and shared Wasm checks pass.
+
+Effective tile/build association, the terrace provider and complete
+`tileWorker::groundAt` composition remain separate work. This module is not yet
+a native ground provider and establishes no rendering or timing result.
 
 ```text
 node scripts/rust-reference-road-surfaces.mjs

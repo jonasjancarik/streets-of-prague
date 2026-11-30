@@ -3,6 +3,8 @@
 use crate::road_height::Side;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
+mod reader;
+pub use reader::{File, Tile, read};
 
 #[derive(Debug, Deserialize)]
 pub struct Patch {
@@ -19,6 +21,7 @@ pub struct Patch {
 /// Borrow the complete ordered patches; no copy, sorting or query allocation.
 pub struct Prepared<'a> {
     patches: &'a [Patch],
+    indices: Option<&'a [usize]>,
     reference: f64,
 }
 #[derive(Debug, PartialEq)]
@@ -29,13 +32,28 @@ pub enum QueryError<B, L> {
 }
 impl<'a> Prepared<'a> {
     pub fn new(patches: &'a [Patch], reference: f64) -> Result<Self> {
-        ensure!(patches.len() <= 128, "road surface patch-count budget");
+        Self::indexed(patches, None, reference)
+    }
+    fn indexed(patches: &'a [Patch], indices: Option<&'a [usize]>, reference: f64) -> Result<Self> {
+        let count = indices.map_or(patches.len(), <[usize]>::len);
+        ensure!(count <= 128, "road surface patch-count budget");
+        ensure!(
+            indices.is_none_or(|a| a.iter().all(|&i| i < patches.len())),
+            "road surface patch index"
+        );
+        let prepared = Self {
+            patches,
+            indices,
+            reference,
+        };
         ensure!(
             reference.is_finite() && reference.abs() <= 1e6,
             "road surface reference bounds"
         );
-        let mut bytes = std::mem::size_of_val(patches);
-        for p in patches {
+        let mut bytes =
+            count * std::mem::size_of::<Patch>() + indices.map_or(0, std::mem::size_of_val);
+        for i in 0..count {
+            let p = prepared.patch(i);
             let [nx, ny] = p.n;
             ensure!(
                 (2..=128).contains(&nx) && (2..=128).contains(&ny),
@@ -79,7 +97,13 @@ impl<'a> Prepared<'a> {
             bytes <= 32 * 1024 * 1024,
             "road surface retained-byte budget"
         );
-        Ok(Self { patches, reference })
+        Ok(prepared)
+    }
+    fn count(&self) -> usize {
+        self.indices.map_or(self.patches.len(), <[usize]>::len)
+    }
+    fn patch(&self, index: usize) -> &Patch {
+        &self.patches[self.indices.map_or(index, |a| a[index])]
     }
 
     /// An installed nonempty wrapper defaults undefined to false. An absent or
@@ -95,7 +119,7 @@ impl<'a> Prepared<'a> {
         if ![x, y].into_iter().all(|v| v.is_finite() && v.abs() <= 1e6) {
             return Err(QueryError::Invalid);
         }
-        if self.patches.is_empty() {
+        if self.count() == 0 {
             return base(x, y, side).map_err(QueryError::Base);
         }
         self.at(x, y, side.unwrap_or(Side::False), 0, &mut base, &mut label)
@@ -112,7 +136,8 @@ impl<'a> Prepared<'a> {
         if side.truthy() {
             return base(x, y, Some(side)).map_err(QueryError::Base);
         }
-        for (i, p) in self.patches.iter().enumerate().skip(start) {
+        for i in start..self.count() {
+            let p = self.patch(i);
             let [x0, y0, x1, y1] = p.r#box;
             if x <= x0 || x >= x1 || y <= y0 || y >= y1 {
                 continue;

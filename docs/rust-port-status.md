@@ -941,8 +941,12 @@ Longitudinal road profiles now preserve omitted side arguments separately from
 false and numeric zero in 23,256 exact source queries; see
 [road height](rust-road-height.md). Ordered road-surface sampling also preserves
 recursive grid feathering, polynomial direct-base calls and lower-only arithmetic
-in 147,240 source queries. File decoding and native ground composition remain
-gates; see [road surfaces](rust-road-surfaces.md).
+in 147,240 source queries. Complete packed-file decoding, tile enumeration and
+source acceptance now match 36 source reader cases; native ground composition
+remains gated. See [road surfaces](rust-road-surfaces.md). Bridge-walk compilation,
+prepared kerb heights and their nested wrappers also preserve 47,646 exact source
+queries with no prepared query allocations; the complete kerb raster producer
+and effective native inputs remain open. See [ground walk](rust-ground-walk.md).
 
 The complete nine-asset tram bank and pinned source resampling are qualified
 against original samples and decoded source PCM. Retained tram graphs and actual

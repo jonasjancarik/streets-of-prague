@@ -52,3 +52,39 @@ const bytes=Buffer.from(JSON.stringify({source_sha256:createHash('sha256').updat
 if(bytes.length>64*1024*1024)throw Error('fixture cap');
 writeFileSync(new URL('rust/tests/fixtures/road-surfaces.json.gz',root),gzipSync(bytes));
 console.log(JSON.stringify({cases:cases.length,queries:cases.reduce((n,c)=>n+c.queries.length,0),decoded_bytes:bytes.length}));
+
+const readers=[];
+function reader(name,value,area='fixture',built='build') {
+ const result=readRoadSurfaces(value,area,built);
+ readers.push({name,value,area,built,tiles:result===null?null:[...result].map(([key,list])=>({key,patches:list.map(p=>({id:p.id,box:p.box,n:p.n,weights:p.weights,heights:p.heights??null,z:p.z??null,lowerOnly:p.heights&&p.lowerOnly===true?true:null}))}))});
+}
+const valid={version:1,area:'fixture',built:'build',patches:[{...synthetic('first',{grid:true}),tiles:['1_1','00_01']},{...synthetic('second'),tiles:['00_01','2_2']}]};
+reader('valid',valid);reader('empty',{...valid,patches:[]});reader('no-build',valid,'fixture',null);reader('stale',valid,'fixture','other');
+function mutate(name,fn){const f=structuredClone(valid);fn(f.patches[0],f);reader(name,f);}
+for(const [name,fn] of [
+ ['duplicate-id',(p,f)=>f.patches[1].id=p.id],['duplicate-tile',p=>p.tiles.push(p.tiles[0])],['bad-key',p=>p.tiles=['1_bad']],
+ ['empty-tiles',p=>p.tiles=[]],['bad-dimension',p=>p.n[0]=2.5],['bad-box',p=>p.box[2]+=.5],
+ ['edge-weight',p=>p.weights[0]=1],['short-weight',p=>p.weights.pop()],['weight-fraction',p=>p.weights[6]=.5],
+ ['weight-negative',p=>p.weights[6]=-1],['heights-null',p=>p.heights=null],['short-height',p=>p.heights.pop()],
+ ['two-representations',p=>p.z=[1,2,3,4,5,6]],['lower-false',p=>p.lowerOnly=false],['lower-true',p=>p.lowerOnly=true],
+ ['poly-ignored-lower',(p,f)=>f.patches[1].lowerOnly='ignored'],['null-patch',(p,f)=>f.patches[0]=null],
+ ['string-version',(p,f)=>f.version='1'],['no-id',p=>delete p.id],['unicode-id',p=>p.id='Žižkov🚋'],
+])mutate(name,fn);
+function packed(name,weightEdit=s=>s,heightEdit=h=>h) {
+ const p={...synthetic(name,{grid:true,lower:true}),tiles:['0_0']};
+ p.weights=weightEdit(Buffer.from(p.weights).toString('base64'));
+ const values=Array.from({length:25},(_,i)=>[32767,-32768,1,-1,0][i%5]),raw=Buffer.alloc(50);
+ for(let i=0;i<25;i++)raw.writeInt16LE(i%5?((values[i]-values[i-1])<<16>>16):values[i],i*2);
+ p.heights=heightEdit({base:180,step:.01,data:raw.toString('base64')});
+ reader(name,{version:1,area:'fixture',built:'build',patches:[p]});
+}
+packed('packed-wrapping');packed('packed-whitespace',s=>` \t\n${s}\f\r `);packed('packed-unpadded',s=>s.replace(/=+$/,''),h=>({...h,data:h.data.replace(/=+$/,'')}));
+packed('packed-nonzero-pad-bits',s=>s.slice(0,-3)+'B==');packed('packed-bad-vertical-tab',s=>'\v'+s);
+packed('packed-extra-padding',s=>s+'=');packed('packed-url-safe',s=>'-'+s.slice(1));packed('packed-odd-height',s=>s,h=>({...h,data:Buffer.alloc(49).toString('base64')}));
+packed('packed-zero-step',s=>s,h=>({...h,step:0}));packed('packed-overflow',s=>s,h=>({...h,base:1e308,step:1e308}));
+const actualBytes=readFileSync(new URL('public/data/praha_now/road-surfaces.json',root)),actual=JSON.parse(actualBytes),index=JSON.parse(readFileSync(new URL('public/data/praha_now/index.json',root)));
+reader('actual-matching',actual,actual.area,actual.built);reader('actual-current-stale',actual,index.area,index.built);
+const readerBytes=Buffer.from(JSON.stringify({source_sha256:createHash('sha256').update(source).digest('hex'),readers}));
+if(readerBytes.length>32*1024*1024)throw Error('reader fixture cap');
+writeFileSync(new URL('rust/tests/fixtures/road-surface-files.json.gz',root),gzipSync(readerBytes));
+console.log(JSON.stringify({readers:readers.length,decoded_bytes:readerBytes.length}));
