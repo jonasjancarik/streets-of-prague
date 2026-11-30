@@ -1,6 +1,7 @@
 // Actual complete source skyAt/fbm2/hash12 callbacks, explicit sampled values.
 // No browser game, graphics context, GPU, native scene or timing measurement.
 import * as THREE from 'three';import ts from'typescript';
+import {pathToFileURL} from 'node:url';import {resolve} from 'node:path';
 import{readFileSync,writeFileSync}from'node:fs';import{gzipSync,gunzipSync}from'node:zlib';import{createHash}from'node:crypto';
 const root=new URL('../',import.meta.url),three=new URL('../',import.meta.resolve('three')),hash=b=>createHash('sha256').update(b).digest('hex'),hashes={};
 function source(path,engine=false){const b=readFileSync(new URL(engine?'src/'+path:path,engine?three:root));hashes[(engine?'three/src/':'')+path]=hash(b);return ts.createSourceFile(path,b.toString(),ts.ScriptTarget.Latest,true);}
@@ -43,6 +44,10 @@ function execute(frame,ray,samples,f32=false,seedOverride){
  const rgba=compile(instrumented,g)(as(ray.direction),as(ray.over)).v;
  return{rgba,noise_uv,bank_uv,cloud_uv,seed,stages,locals};
 }
+export { execute as sourceSky };
+export const skyOracleHashes=hashes;
+export function sourceHash(p,f32=true){const g=numeric(f32?Math.fround:x=>x);return compile(commonExpressions.hash12,g)(g.as(p)).v[0];}
+if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
 const bank=[[.12,.08,.4,.6],[.89,.52,.73,.31],[.4,.33,.51,.59],[.67,.29,.49,.42]],patterns=[{deck_noise:[.05,.12,.22,.34],bank,cloud:[.74,.28,.71]},{deck_noise:[.95,.82,.76,.88],bank:bank.map(a=>a.map(x=>1-x)),cloud:[.25,.91,.82]}],cases=[];
 let random=0x44bb1122;const next=()=>{random=(Math.imul(random,1664525)+1013904223)>>>0;return random/4294967296;};
 const rays=[];for(const y of[-.6,-.021,-.02,-.019,-.001,0,.009,.01,.019,.02,.021,.025,.04,.10,.20,.32,.68,.999])for(const az of[-2.1,.42]){const r=Math.sqrt(1-y*y);rays.push({direction:[Math.cos(az)*r,y,Math.sin(az)*r],over:[83.7,-133.9]});}
@@ -65,3 +70,5 @@ for(const extent of[[640,360],[1377,911],[301,777]])for(const pose of[{eye:[12,2
 }
 writeFileSync(new URL('rust/tests/fixtures/sky-composition.json.gz',root),gzipSync(JSON.stringify({three:THREE.REVISION,node:process.versions.node,v8:process.versions.v8,source_hashes:hashes,cases,hash_cases:hashCases,classification_differences:classificationDifferences,stars:starDirections,cameras,qualification:'Actual entire skyAt plus actual common.ts vnoise/fbm2/hash12 callbacks via numeric TSL adapter, explicit texture samples, actual previously Chrome-qualified Sky.update frames. Separate f64 and operation-rounded f32 records, not GPU precision equivalence. Actual Three perspective/WebGPU matrices, Raycaster and 32x32 Background sphere normalized vertex interpolation. No GPU/resource/native scene/performance or atlas decode admission.'})));
 console.log(JSON.stringify({cases:cases.length,hash_cases:hashCases.length,classificationDifferences,visibleStars:starDirections.length,cameras:cameras.length}));
+
+}
