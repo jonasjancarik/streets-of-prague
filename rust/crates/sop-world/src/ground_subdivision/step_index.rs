@@ -220,15 +220,32 @@ impl StepIndex {
         self.stamp
     }
     pub fn new(outlines: &[Polygon], limits: IndexLimits) -> Result<Self> {
-        if !valid_limits(limits) || outlines.len() > 65536 {
-            return Err(Error::Limit);
-        }
         let mut b = Budget {
             limits: limits.shared,
             bytes: 0,
             peak: 0,
             work: 0,
         };
+        Self::new_in(outlines, limits, &mut b)
+    }
+    /// Internal whole-job constructor. Input outlines are charged while read;
+    /// only the completed index remains charged afterwards. Prior work/peak and
+    /// every previously retained job buffer stay in the caller's budget.
+    pub(crate) fn new_in(
+        outlines: &[Polygon],
+        mut limits: IndexLimits,
+        b: &mut Budget,
+    ) -> Result<Self> {
+        limits.shared = b.limits;
+        if !valid_limits(limits) || outlines.len() > 65536 {
+            return Err(Error::Limit);
+        }
+        let baseline = b.bytes;
+        let result = Self::build(outlines, limits, b);
+        b.bytes = baseline + result.as_ref().map_or(0, Self::retained_bytes);
+        result
+    }
+    fn build(outlines: &[Polygon], limits: IndexLimits, b: &mut Budget) -> Result<Self> {
         b.add(
             size_of::<Self>()
                 + size_of::<Data>()
@@ -287,7 +304,7 @@ impl StepIndex {
                     } else {
                         [kz[0], kz[1], ka[0], ka[1]]
                     };
-                    if !unique.insert(key, limits.segments, &mut b)? {
+                    if !unique.insert(key, limits.segments, b)? {
                         continue;
                     }
                     let id = segments.len();
@@ -299,7 +316,7 @@ impl StepIndex {
                             normal: [-dy / len, dx / len],
                         },
                         limits.segments,
-                        &mut b,
+                        b,
                     )?;
                     let lo = [
                         (a[0].min(z[0]) / 16.).floor() as i64,
@@ -321,14 +338,14 @@ impl StepIndex {
                                 &mut entries,
                                 CellEntry { cell: [x, y], id },
                                 limits.entries,
-                                &mut b,
+                                b,
                             )?;
                         }
                     }
                 }
             }
         }
-        sort(&mut entries, &mut b)?;
+        sort(&mut entries, b)?;
         let mut seen = Vec::new();
         b.reserve(&mut seen, segments.len(), limits.segments)?;
         b.take(segments.len())?;
@@ -389,8 +406,29 @@ impl StepIndex {
             peak: self.peak,
             work: self.work,
         };
+        b.add(self.retained_bytes() + self.live.load(Ordering::Acquire) + size_of::<Budget>())?;
+        self.near_in(box_, &mut b)
+    }
+    /// Internal query under the same owner budget used by new_in. The caller
+    /// keeps the index and outstanding results charged, and retires result
+    /// capacity only after its actual final drop.
+    pub(crate) fn near_in(&mut self, box_: [f64; 4], b: &mut Budget) -> Result<NearSteps> {
+        if !box_.iter().all(|v| v.is_finite() && v.abs() <= 1e6)
+            || box_[0] > box_[2]
+            || box_[1] > box_[3]
+        {
+            return Err(Error::Invalid);
+        }
+        if b.bytes < self.retained_bytes() + self.live.load(Ordering::Acquire)
+            || b.work < self.work
+            || b.peak < self.peak
+            || b.limits.bytes > self.limits.shared.bytes
+            || b.limits.work > self.limits.shared.work
+        {
+            return Err(Error::Limit);
+        }
+        let baseline = b.bytes;
         let result = (|| {
-            b.add(self.retained_bytes() + self.live.load(Ordering::Acquire) + size_of::<Budget>())?;
             let lo = [
                 (box_[0] / 16.).floor() as i64,
                 (box_[1] / 16.).floor() as i64,
@@ -417,8 +455,8 @@ impl StepIndex {
                 for y in lo[1]..=hi[1] {
                     b.take(1)?;
                     let cell = [x, y];
-                    let first = lower(&self.data.entries, cell, false, &mut b)?;
-                    let last = lower(&self.data.entries, cell, true, &mut b)?;
+                    let first = lower(&self.data.entries, cell, false, b)?;
+                    let last = lower(&self.data.entries, cell, true, b)?;
                     for entry in &self.data.entries[first..last] {
                         b.take(1)?;
                         let id = entry.id;
@@ -434,7 +472,7 @@ impl StepIndex {
                         {
                             continue;
                         }
-                        push(&mut ids, id, self.limits.segments, &mut b)?;
+                        push(&mut ids, id, self.limits.segments, b)?;
                     }
                 }
             }
@@ -450,6 +488,7 @@ impl StepIndex {
                 peak_bytes: b.peak,
             })
         })();
+        b.bytes = baseline + result.as_ref().map_or(0, |v| v.charge);
         self.work = b.work;
         self.peak = b.peak;
         result
@@ -459,6 +498,92 @@ impl StepIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_constructor_and_queries_keep_prior_charges_and_live_results() {
+        fn run(limits: Limits) -> Result<(usize, u64)> {
+            let outlines = vec![vec![vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]]]];
+            let mut b = Budget {
+                limits,
+                bytes: 321,
+                peak: 999,
+                work: 123,
+            };
+            let mut index = StepIndex::new_in(&outlines, IndexLimits::default(), &mut b)?;
+            assert_eq!(b.bytes, 321 + index.retained_bytes());
+            assert_eq!(b.work, index.work());
+            assert_eq!(b.peak, index.peak_bytes());
+            let before = b.bytes;
+            let first = index.near_in([-1., -1., 5., 5.], &mut b)?;
+            let work = b.work;
+            let charge = first.charge;
+            assert_eq!(b.bytes, before + charge);
+            let second = index.near_in([-1., -1., 5., 5.], &mut b)?;
+            assert!(b.work > work);
+            assert_eq!(b.bytes, before + charge + second.charge);
+            assert_eq!(first.ids(), second.ids());
+            assert_eq!(index.outstanding_result_bytes(), charge + second.charge);
+            let mut lost_work = Budget {
+                limits,
+                bytes: b.bytes,
+                peak: b.peak,
+                work: 0,
+            };
+            let stamp = index.stamp;
+            assert!(matches!(
+                index.near_in([-1., -1., 5., 5.], &mut lost_work),
+                Err(Error::Limit)
+            ));
+            assert_eq!(index.stamp, stamp);
+            let mut lost_bytes = Budget {
+                limits,
+                bytes: index.retained_bytes() + charge,
+                peak: b.peak,
+                work: b.work,
+            };
+            assert!(matches!(
+                index.near_in([-1., -1., 5., 5.], &mut lost_bytes),
+                Err(Error::Limit)
+            ));
+            assert_eq!(index.stamp, stamp);
+            drop(first);
+            b.release(charge);
+            assert_eq!(index.outstanding_result_bytes(), second.charge);
+            let charge = second.charge;
+            drop(second);
+            b.release(charge);
+            assert_eq!(b.bytes, before);
+            assert_eq!(index.outstanding_result_bytes(), 0);
+            let charge = index.retained_bytes();
+            drop(index);
+            b.release(charge);
+            assert_eq!(b.bytes, 321);
+            Ok((b.peak, b.work))
+        }
+        let (peak, work) = run(Limits::default()).unwrap();
+        assert_eq!(
+            run(Limits {
+                bytes: peak,
+                work,
+                ..Limits::default()
+            })
+            .unwrap(),
+            (peak, work)
+        );
+        assert!(matches!(
+            run(Limits {
+                bytes: peak - 1,
+                ..Limits::default()
+            }),
+            Err(Error::Limit)
+        ));
+        assert!(matches!(
+            run(Limits {
+                work: work - 1,
+                ..Limits::default()
+            }),
+            Err(Error::Limit)
+        ));
+    }
     #[test]
     fn complete_source_cell_membership_matches_flat_storage() {
         use serde::Deserialize;

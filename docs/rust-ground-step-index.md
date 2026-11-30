@@ -41,9 +41,18 @@ identity and cross-thread retirement pass. The source corpus peaks at 2,944
 requested heap bytes; failed staging releases all measured allocation. Strict
 world Clippy and shared Wasm compilation pass on the recorded toolchain.
 
-The test-only indexed cutter still uses its recorded reference collections.
-Connecting this bounded index to a cumulatively metered cutter, the earlier
-refinement and later conformity/packing is required before native ground
+The test-only indexed cutter now uses this bounded index, with exact complete
+source jobs. Internal `new_in` and `near_in` entry points additionally accept the
+whole preparation budget: borrowed outlines overlap existing buffers during
+construction, only the index remains charged afterwards, and query result
+capacities stay charged until actual retirement. Prior work/peak and live results
+cannot be reset to admit another query. Shared constructor/query exact frontiers
+and explicit lost-work/lost-result-charge refusals pass alongside the original
+three integration tests.
+
+Composing this index and the bounded arrangement/join/triangulation kernels with
+grouping/output, earlier refinement and later conformity/packing is required for
+native ground
 publication. Whole-job cancellation and effective same-revision source inputs
 also belong to that integration; this primitive does not infer those facts.
 
