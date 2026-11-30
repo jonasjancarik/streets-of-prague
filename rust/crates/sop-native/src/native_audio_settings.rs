@@ -6,8 +6,17 @@ use crate::{
 };
 use sop_app::persistence::preferences::{AudioPrefs, Bus, PreferenceEdit};
 use std::fmt::Write;
-const ROWS: usize = 12;
+const ROWS: usize = 14;
 const WIDTH: usize = 48;
+const CONTROLS: u8 = 8;
+const VOLUME_BUSES: [Bus; 6] = [
+    Bus::Engine,
+    Bus::Tyres,
+    Bus::City,
+    Bus::Weather,
+    Bus::Traffic,
+    Bus::Horns,
+];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Up,
@@ -56,7 +65,7 @@ struct DisplayKey {
     selected: u8,
     on: bool,
     effective: bool,
-    volumes: [u8; 4],
+    volumes: [u8; 6],
     anc: bool,
     output: u8,
     save: Save,
@@ -123,11 +132,11 @@ impl Panel {
         }
         match key {
             Key::Up => {
-                self.selected = (self.selected + 5) % 6;
+                self.selected = (self.selected + CONTROLS - 1) % CONTROLS;
                 Action::Consumed
             }
             Key::Down => {
-                self.selected = (self.selected + 1) % 6;
+                self.selected = (self.selected + 1) % CONTROLS;
                 Action::Consumed
             }
             Key::Mute => Action::Sound(!prefs.on),
@@ -146,7 +155,7 @@ impl Panel {
                             Action::Sound(on)
                         }
                     }
-                    5 => {
+                    7 => {
                         let on = target(prefs.anc);
                         if on == prefs.anc {
                             Action::Consumed
@@ -158,8 +167,7 @@ impl Panel {
                         if key == Key::Activate {
                             return Action::Consumed;
                         }
-                        let bus =
-                            [Bus::Engine, Bus::Tyres, Bus::City, Bus::Weather][usize::from(i - 1)];
+                        let bus = VOLUME_BUSES[usize::from(i - 1)];
                         let old = prefs.volume(bus);
                         let next =
                             (old + if key == Key::Right { 0.05 } else { -0.05 }).clamp(0., 1.);
@@ -189,8 +197,7 @@ impl Panel {
             selected: self.selected,
             on: s.prefs.on,
             effective: s.effective_on,
-            volumes: [Bus::Engine, Bus::Tyres, Bus::City, Bus::Weather]
-                .map(|b| (s.prefs.volume(b) * 100.).round() as u8),
+            volumes: VOLUME_BUSES.map(|b| (s.prefs.volume(b) * 100.).round() as u8),
             anc: s.prefs.anc,
             output: match s.output {
                 Output::Ready => 0,
@@ -240,6 +247,8 @@ impl Panel {
             "TYRES",
             "CITY",
             "WEATHER",
+            "TRAFFIC",
+            "HORNS",
             "NOISE CANCELLATION",
         ]
         .iter()
@@ -254,18 +263,18 @@ impl Panel {
             write!(line, "{label:<19} ").unwrap();
             match row {
                 0 => line.push_str(if key.on { "ON" } else { "OFF" }),
-                5 => line.push_str(if key.anc { "ON" } else { "OFF" }),
+                7 => line.push_str(if key.anc { "ON" } else { "OFF" }),
                 i => write!(line, "{:3} / 100", key.volumes[i - 1]).unwrap(),
             };
         }
-        self.lines[9].push_str(match key.save {
+        self.lines[11].push_str(match key.save {
             Save::Automatic => "SETTINGS SAVE AUTOMATICALLY",
             Save::Stored => "CHANGES SAVED",
             Save::SessionOnly => "CHANGES LAST THIS SESSION",
             Save::Failed => "COULD NOT SAVE SETTINGS",
         });
-        self.lines[10].push_str("UP DOWN SELECT - LEFT RIGHT CHANGE");
-        self.lines[11].push_str("ENTER TOGGLE - F10 OR ESC CLOSE");
+        self.lines[12].push_str("UP DOWN SELECT - LEFT RIGHT CHANGE");
+        self.lines[13].push_str("ENTER TOGGLE - F10 OR ESC CLOSE");
         debug_assert!(self.lines.iter().all(|l| l.len() <= WIDTH));
         &self.lines
     }
@@ -329,7 +338,13 @@ mod tests {
         );
         assert!(matches!(p.input(Key::Right, &prefs), Action::Consumed));
         assert!(matches!(p.input(Key::Activate, &prefs), Action::Consumed));
-        for bus in [Bus::Tyres, Bus::City, Bus::Weather] {
+        for bus in [
+            Bus::Tyres,
+            Bus::City,
+            Bus::Weather,
+            Bus::Traffic,
+            Bus::Horns,
+        ] {
             p.input(Key::Down, &prefs);
             assert!(
                 matches!(p.input(Key::Left,&prefs),Action::Edit(PreferenceEdit::Volume(b,_)) if b==bus)
@@ -343,7 +358,7 @@ mod tests {
         p.input(Key::Down, &prefs);
         assert_eq!(p.selection(), 0);
         p.input(Key::Up, &prefs);
-        assert_eq!(p.selection(), 5);
+        assert_eq!(p.selection(), 7);
         assert!(matches!(p.input(Key::Mute, &prefs), Action::Sound(false)));
     }
     #[test]
@@ -353,6 +368,9 @@ mod tests {
         p.toggle(false);
         let s = snapshot(&prefs);
         let first = p.rows(s).as_ptr();
+        assert_eq!(p.rows(s).len(), 14);
+        assert!(p.rows(s)[8].contains("TRAFFIC"));
+        assert!(p.rows(s)[9].contains("HORNS"));
         let revision = p.revision();
         for _ in 0..10000 {
             assert_eq!(p.rows(s).as_ptr(), first);
@@ -363,7 +381,7 @@ mod tests {
                 && l.bytes()
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b" -/.:".contains(&b))
         }));
-        assert_eq!(p.rows(s)[9], "CHANGES LAST THIS SESSION");
+        assert_eq!(p.rows(s)[11], "CHANGES LAST THIS SESSION");
         let failed = Receipt {
             persistence: Persistence::Failed,
             runtime: RuntimeOutcome::Parameter(audio::MixSubmit::Full),
@@ -375,7 +393,7 @@ mod tests {
             last: Some(failed),
             ..s
         });
-        assert_eq!(rows[9], "COULD NOT SAVE SETTINGS");
+        assert_eq!(rows[11], "COULD NOT SAVE SETTINGS");
         assert_eq!(rows[2], "COULD NOT APPLY SOUND CHANGE");
         let rows = p.rows(Snapshot {
             output: Output::Error,
@@ -449,9 +467,25 @@ mod tests {
             profile: session.profile_mode(),
             last: Some(receipt),
         });
-        assert_eq!(rows[9], "CHANGES SAVED");
+        assert_eq!(rows[11], "CHANGES SAVED");
+        for _ in 0..4 {
+            panel.input(Key::Down, session.audio());
+        }
+        for bus in [Bus::Traffic, Bus::Horns] {
+            let Action::Edit(edit) = panel.input(Key::Left, session.audio()) else {
+                panic!("volume control missing")
+            };
+            assert!(matches!(edit,PreferenceEdit::Volume(b,_) if b==bus));
+            assert_eq!(
+                session.apply(edit, &mut clock, None).unwrap().persistence,
+                Persistence::Stored
+            );
+            panel.input(Key::Down, session.audio());
+        }
         let reloaded = Session::load(Some(&root), false, context());
         assert!((reloaded.audio().volume(Bus::Engine) - (before - 0.05).max(0.)).abs() < 1e-12);
+        assert_eq!(reloaded.audio().volume(Bus::Traffic), 0.95);
+        assert_eq!(reloaded.audio().volume(Bus::Horns), 0.95);
         let mut transient = Session::load(None, false, context());
         let mut clock = SourceContextClock::new(transient.audio().on);
         let receipt = transient
