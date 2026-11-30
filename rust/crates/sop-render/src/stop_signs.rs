@@ -18,18 +18,35 @@ pub const MAX_VISIBLE: usize = 8;
 pub struct Instance {
     pub key: u32,
     /// Actual BusStops pavement/ground root T(x,height,-y), without heading.
-    pub root: [[f32; 4]; 4],
+    pub root: [[f64; 4]; 4],
     pub angle: f64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
-    model: [[f32; 4]; 4],
+    world: [f32; 4],
+    relative: [f32; 4],
     rotation: [f32; 2],
     printed: u32,
     label: u32,
 }
-const _: () = assert!(size_of::<Packed>() == 80);
+const _: () = assert!(size_of::<Packed>() == 48);
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuData {
+    projection: [[f32; 4]; 4],
+    poses: [Packed; MAX_VISIBLE],
+}
+const _: () = assert!(size_of::<GpuData>() == 448);
+impl GpuData {
+    fn upload(&self, visible: usize) -> &[u8] {
+        if visible == 0 {
+            &[]
+        } else {
+            &bytemuck::bytes_of(self)[..64 + 48 * visible]
+        }
+    }
+}
 #[derive(Clone, Copy)]
 struct Key {
     key: u32,
@@ -50,20 +67,20 @@ pub struct Status {
     pub keys: [u32; MAX_VISIBLE],
 }
 struct Frame {
-    packed: Vec<Packed>,
+    data: GpuData,
     scratch: Vec<Tagged>,
     printed: [bool; MAX_VISIBLE],
-    eye: [f32; 3],
+    camera: crate::CameraUniform,
     wear: f32,
     status: Status,
 }
 impl Frame {
     fn new() -> Self {
         Self {
-            packed: Vec::with_capacity(MAX_VISIBLE),
+            data: bytemuck::Zeroable::zeroed(),
             scratch: Vec::with_capacity(MAX_VISIBLE),
             printed: [false; MAX_VISIBLE],
-            eye: [0.; 3],
+            camera: bytemuck::Zeroable::zeroed(),
             wear: 1.,
             status: Status::default(),
         }
@@ -72,10 +89,11 @@ impl Frame {
         &mut self,
         keys: &[Key],
         camera: Camera,
+        aspect: f32,
         street: bool,
         wear: f32,
         instances: &[Instance],
-    ) -> Result<(Status, [bool; MAX_VISIBLE], [f32; 3])> {
+    ) -> Result<(Status, [bool; MAX_VISIBLE], crate::CameraUniform)> {
         ensure!(
             instances.len() <= MAX_VISIBLE && wear.is_finite() && (0.0..=1.).contains(&wear),
             "stop-sign instance/wear bounds"
@@ -85,13 +103,41 @@ impl Frame {
                 .eye
                 .into_iter()
                 .chain(camera.target)
-                .all(f64::is_finite),
+                .chain(camera.up)
+                .all(f64::is_finite)
+                && aspect.is_finite()
+                && aspect > 0.
+                && camera.fov.is_finite()
+                && camera.fov > 0.
+                && camera.fov < 180.
+                && camera.near.is_finite()
+                && camera.near > 0.
+                && camera.near < 4000.,
             "invalid stop-sign camera"
         );
         let eye = glam::DVec3::from_array(camera.eye);
         let forward = (glam::DVec3::from_array(camera.target) - eye)
             .try_normalize()
             .context("zero stop-sign camera direction")?;
+        let (p, mut v) = camera.matrices(aspect);
+        let absolute = crate::CameraUniform {
+            view_projection: (p * v).as_mat4().to_cols_array_2d(),
+            eye: [
+                camera.eye[0] as f32,
+                camera.eye[1] as f32,
+                camera.eye[2] as f32,
+                1.,
+            ],
+        };
+        v.w_axis = glam::DVec4::W;
+        let relative_projection = (p * v).as_mat4();
+        ensure!(
+            relative_projection.is_finite()
+                && bytemuck::cast_slice::<_, f32>(std::slice::from_ref(&absolute))
+                    .iter()
+                    .all(|v| v.is_finite()),
+            "invalid stop-sign camera projection"
+        );
         for (i, s) in instances.iter().enumerate() {
             ensure!(
                 instances[..i].iter().all(|old| old.key != s.key)
@@ -102,7 +148,7 @@ impl Frame {
                 s.angle.is_finite() && s.root.iter().flatten().all(|v| v.is_finite()),
                 "nonfinite source stop-sign pose"
             );
-            let mut expected = glam::Mat4::IDENTITY.to_cols_array_2d();
+            let mut expected = glam::DMat4::IDENTITY.to_cols_array_2d();
             expected[3] = s.root[3];
             ensure!(
                 s.root == expected
@@ -121,11 +167,7 @@ impl Frame {
         for (i, s) in instances.iter().enumerate() {
             let index = keys.iter().position(|k| k.key == s.key).unwrap();
             let key = keys[index];
-            let p = glam::DVec3::new(
-                f64::from(s.root[3][0]),
-                f64::from(s.root[3][1]),
-                f64::from(s.root[3][2]),
-            );
+            let p = glam::DVec3::from_array(s.root[3][..3].try_into().unwrap());
             let radius = if self.printed[index] { 55. } else { 45. };
             let near = street && (p.x - eye.x).powi(2) + (p.z - eye.z).powi(2) < radius * radius;
             printed[index] = near;
@@ -133,7 +175,13 @@ impl Frame {
             status.keys[i] = s.key;
             self.scratch.push(Tagged {
                 pose: Packed {
-                    model: s.root,
+                    world: [p.x as f32, p.y as f32, p.z as f32, 1.],
+                    relative: [
+                        (p.x - eye.x) as f32,
+                        (p.y - eye.y) as f32,
+                        (p.z - eye.z) as f32,
+                        0.,
+                    ],
                     rotation: [s.angle.cos() as f32, s.angle.sin() as f32],
                     printed: if near { key.printed } else { 0 },
                     label: key.label,
@@ -145,14 +193,21 @@ impl Frame {
         // Source transparent symbol sorting, stable for equal-depth inputs.
         self.scratch
             .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.order.cmp(&b.order)));
-        self.packed.clear();
-        self.packed.extend(self.scratch.iter().map(|p| p.pose));
-        Ok((status, printed, camera.eye.map(|v| v as f32)))
+        self.data.projection = relative_projection.to_cols_array_2d();
+        for (i, p) in self.scratch.iter().enumerate() {
+            self.data.poses[i] = p.pose;
+        }
+        Ok((status, printed, absolute))
     }
     fn cpu_bytes(&self) -> usize {
-        size_of::<Self>()
-            + self.packed.capacity() * 80
-            + self.scratch.capacity() * size_of::<Tagged>()
+        size_of::<Self>() + self.scratch.capacity() * size_of::<Tagged>()
+    }
+    fn check_camera(&self, camera: &crate::CameraUniform) -> Result<()> {
+        ensure!(
+            bytemuck::bytes_of(&self.camera) == bytemuck::bytes_of(camera),
+            "stop-sign camera VP/eye/aspect mismatch"
+        );
+        Ok(())
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -171,7 +226,7 @@ pub fn plan(source: &PreparedStopSigns, limits: &wgpu::Limits) -> Result<Prepara
             && limits.max_vertex_attributes >= 5
             && limits.max_vertex_buffer_array_stride >= 48
             && limits.max_storage_buffers_per_shader_stage >= 1
-            && limits.max_storage_buffer_binding_size >= (MAX_VISIBLE * 80) as u64
+            && limits.max_storage_buffer_binding_size >= size_of::<GpuData>() as u64
             && limits.max_buffer_size >= source.vertices().len() as u64 * 48
             && limits.max_sampled_textures_per_shader_stage >= 7
             && limits.max_samplers_per_shader_stage >= 3
@@ -183,7 +238,8 @@ pub fn plan(source: &PreparedStopSigns, limits: &wgpu::Limits) -> Result<Prepara
         "stop-sign material/array/pose limits unsupported"
     );
     let buffers =
-        (source.vertices().len() * 48 + source.indices().len() * 4 + MAX_VISIBLE * 80 + 32) as u64;
+        (source.vertices().len() * 48 + source.indices().len() * 4 + size_of::<GpuData>() + 32)
+            as u64;
     let textures = source.gpu_texture_bytes();
     ensure!(
         buffers + textures <= 32 * 1024 * 1024,
@@ -426,7 +482,7 @@ impl Renderer {
             });
         let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained stop-sign poses"),
-            size: (MAX_VISIBLE * 80) as u64,
+            size: size_of::<GpuData>() as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -447,7 +503,7 @@ impl Renderer {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
-                        min_binding_size: std::num::NonZeroU64::new((MAX_VISIBLE * 80) as u64),
+                        min_binding_size: std::num::NonZeroU64::new(size_of::<GpuData>() as u64),
                     },
                     count: None,
                 }],
@@ -622,6 +678,7 @@ impl Renderer {
         &mut self,
         s: &PreparedStopSigns,
         camera: Camera,
+        aspect: f32,
         street: bool,
         wear: f32,
         instances: &[Instance],
@@ -633,11 +690,11 @@ impl Renderer {
         bank.check(self)?;
         ensure!(bank.owns(s), "stop-sign frame model/catalog owner mismatch");
         let bank = self.stop_signs.as_mut().unwrap();
-        let (status, printed, eye) = bank
+        let (status, printed, camera) = bank
             .frame
-            .prepare(&bank.keys, camera, street, wear, instances)?;
-        if !bank.frame.packed.is_empty() {
-            let bytes = bytemuck::cast_slice(&bank.frame.packed);
+            .prepare(&bank.keys, camera, aspect, street, wear, instances)?;
+        if status.visible > 0 {
+            let bytes = bank.frame.data.upload(status.visible);
             self.queue.write_buffer(&bank.poses, 0, bytes);
             if self.profiling {
                 let mut u = self.uploads.lock().unwrap();
@@ -659,7 +716,7 @@ impl Renderer {
         }
         bank.frame.status = status;
         bank.frame.printed = printed;
-        bank.frame.eye = eye;
+        bank.frame.camera = camera;
         bank.frame.wear = wear;
         Ok(())
     }
@@ -691,9 +748,10 @@ impl Renderer {
         {
             b.check(self)?;
             ensure!(
-                b.pipelines.is_some() && b.frame.eye == camera.eye[..3],
+                b.pipelines.is_some(),
                 "stop-sign source camera/profile mismatch"
             );
+            b.frame.check_camera(camera)?;
         }
         Ok(())
     }
@@ -718,10 +776,10 @@ mod tests {
             label: 0,
         }]
     }
-    fn instance(key: u32, x: f32) -> Instance {
+    fn instance(key: u32, x: f64) -> Instance {
         Instance {
             key,
-            root: glam::Mat4::from_translation(glam::vec3(x, 15.259, 0.)).to_cols_array_2d(),
+            root: glam::DMat4::from_translation(glam::dvec3(x, 15.259, 0.)).to_cols_array_2d(),
             angle: 1.468526094444659,
         }
     }
@@ -739,22 +797,22 @@ mod tests {
             (true, 54., false),
         ] {
             let (s, p, eye) = f
-                .prepare(&key(), camera(), street, 1., &[instance(70, x)])
+                .prepare(&key(), camera(), 1.5, street, 1., &[instance(70, x)])
                 .unwrap();
             f.status = s;
             f.printed = p;
-            f.eye = eye;
+            f.camera = eye;
             assert_eq!(s.printed, usize::from(want));
-            assert_eq!(f.packed[0].printed, u32::from(want));
+            assert_eq!(f.data.poses[0].printed, u32::from(want));
             assert_eq!(
-                f.packed[0].rotation,
+                f.data.poses[0].rotation,
                 [
                     1.468526094444659f64.cos() as f32,
                     1.468526094444659f64.sin() as f32
                 ]
             );
         }
-        let (s, p, _) = f.prepare(&key(), camera(), true, 1., &[]).unwrap();
+        let (s, p, _) = f.prepare(&key(), camera(), 1.5, true, 1., &[]).unwrap();
         assert_eq!(s.visible, 0);
         assert!(!p[0]);
     }
@@ -768,39 +826,164 @@ mod tests {
             })
             .collect();
         let mut input: Vec<_> = (0..MAX_VISIBLE)
-            .map(|i| instance(i as u32, i as f32 + 1.))
+            .map(|i| instance(i as u32, i as f64 + 1.))
             .collect();
         let mut f = Frame::new();
         let bytes = f.cpu_bytes();
         crate::city_cars::tests::ALLOCS.set(Some(0));
         for _ in 0..32 {
             input.rotate_left(1);
-            let (s, p, eye) = f.prepare(&keys, camera(), false, 1., &input).unwrap();
+            let (s, p, eye) = f.prepare(&keys, camera(), 1.5, false, 1., &input).unwrap();
             f.status = s;
             f.printed = p;
-            f.eye = eye;
+            f.camera = eye;
         }
         let n = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
         assert_eq!(n, 0);
         assert_eq!(f.cpu_bytes(), bytes);
-        assert_eq!(f.packed[0].model[3][0], 8.);
-        let old = bytemuck::cast_slice::<_, u8>(&f.packed).to_vec();
+        assert_eq!(f.data.poses[0].world[0], 8.);
+        let old = bytemuck::bytes_of(&f.data).to_vec();
         for edit in 0..4 {
             let mut bad = input[0];
             match edit {
                 0 => bad.key = 999,
                 1 => bad.root[0][0] = 1.35,
                 2 => bad.angle = f64::NAN,
-                _ => bad.root[3][0] = f32::INFINITY,
+                _ => bad.root[3][0] = f64::INFINITY,
             };
-            assert!(f.prepare(&keys, camera(), true, 1., &[bad]).is_err());
+            assert!(f.prepare(&keys, camera(), 1.5, true, 1., &[bad]).is_err());
         }
         assert!(
-            f.prepare(&keys, camera(), true, 1., &[input[0], input[0]])
+            f.prepare(&keys, camera(), 1.5, true, 1., &[input[0], input[0]])
                 .is_err()
         );
-        assert!(f.prepare(&keys, camera(), true, -1., &input).is_err());
-        assert_eq!(bytemuck::cast_slice::<_, u8>(&f.packed), old);
+        assert!(f.prepare(&keys, camera(), 1.5, true, -1., &input).is_err());
+        assert_eq!(bytemuck::bytes_of(&f.data), old);
+    }
+    #[test]
+    fn actual_centrum_camera_preserves_authored_insert_gaps_without_absolute_vp_cancellation() {
+        // Actual monday-third capture1796075403521-10800, not a pixel oracle.
+        let camera = Camera {
+            eye: [-1099.0589493618975, 17.594911415487072, -691.9806749327149],
+            target: [-1099.0589493618975, 16.219911415487072, -699.5806749327149],
+            up: [0., 1., 0.],
+            fov: 55.,
+            near: 0.2,
+        };
+        let root = glam::dvec3(-1099.408949361919, 15.259113590901878, -704.060680257653);
+        let input = Instance {
+            key: 70,
+            root: glam::DMat4::from_translation(root).to_cols_array_2d(),
+            angle: 1.3859440023513159,
+        };
+        let mut f = Frame::new();
+        let (s, p, c) = f.prepare(&key(), camera, 1.5, true, 1., &[input]).unwrap();
+        f.status = s;
+        f.printed = p;
+        f.camera = c;
+        f.check_camera(&crate::CameraUniform::new(camera, 1.5))
+            .unwrap();
+        assert!(
+            f.check_camera(&crate::CameraUniform::new(camera, 1.6))
+                .is_err()
+        );
+        let mut other = c;
+        other.view_projection[0][0] += 0.01;
+        assert!(f.check_camera(&other).is_err());
+        let before = bytemuck::bytes_of(&f.data).to_vec();
+        for aspect in [0., f32::NAN] {
+            assert!(
+                f.prepare(&key(), camera, aspect, true, 1., &[input])
+                    .is_err()
+            );
+        }
+        assert_eq!(bytemuck::bytes_of(&f.data), before);
+        let raw = include_bytes!("../../../assets/stop-signs-geometry-v1.bin");
+        let vertices: Vec<_> = raw[56..56 + 344 * 48]
+            .as_chunks::<48>()
+            .0
+            .iter()
+            .map(|p| bytemuck::pod_read_unaligned::<sop_world::models::stop_signs::Vertex>(p))
+            .collect();
+        let indices: Vec<_> = raw[56 + 344 * 48..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| u32::from_le_bytes(*p) as usize)
+            .collect();
+        let pose = f.data.poses[0];
+        let cs = [-pose.rotation[1], pose.rotation[0]];
+        let turn =
+            |p: glam::Vec3| glam::vec3(cs[0] * p.x + cs[1] * p.z, p.y, -cs[1] * p.x + cs[0] * p.z);
+        let side = turn(glam::Vec3::Z)
+            .as_dvec3()
+            .dot(glam::DVec3::from_array(camera.eye) - root)
+            .signum() as f32;
+        let vp = glam::Mat4::from_cols_array_2d(&f.data.projection);
+        let old = glam::Mat4::from_cols_array_2d(&c.view_projection);
+        let (p, v) = camera.matrices(1.5);
+        let reference = p * v;
+        let relative = glam::Vec3::from_array(pose.relative[..3].try_into().unwrap());
+        let mut old_error = 0f64;
+        let mut relative_error = 0f64;
+        let mut checked = 0;
+        for vertex in vertices
+            .iter()
+            .filter(|v| v.role == 1 && v.normal[2] * side > 0.99)
+        {
+            let point = glam::Vec3::from_array(vertex.position);
+            let backing = indices[..432]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter_map(|t| {
+                    let [a, b, c] = [t[0], t[1], t[2]].map(|i| vertices[i]);
+                    if a.normal[2] * side < 0.99 {
+                        return None;
+                    }
+                    let lo = glam::Vec3::from(a.position)
+                        .min(b.position.into())
+                        .min(c.position.into());
+                    let hi = glam::Vec3::from(a.position)
+                        .max(b.position.into())
+                        .max(c.position.into());
+                    (point.x >= lo.x
+                        && point.x <= hi.x
+                        && point.y >= lo.y
+                        && point.y <= hi.y
+                        && (point.z - a.position[2]) * side > 0.)
+                        .then_some(a.position[2])
+                })
+                .min_by(|a, b| ((point.z - a) * side).total_cmp(&((point.z - b) * side)))
+                .expect("actual backing rectangle");
+            let gap = (point.z - backing) * side;
+            assert!(
+                gap > 0.0009 && gap < 0.0016,
+                "authored1/1.5mm gap unchanged"
+            );
+            let clip = |point| {
+                let c = vp * (turn(point) + relative).extend(1.);
+                c / c.w
+            };
+            let front = clip(point);
+            let back = clip(glam::vec3(point.x, point.y, backing));
+            assert!(
+                front.z < back.z,
+                "actual authored insert must stay in front"
+            );
+            let exact = reference * (root + turn(point).as_dvec3()).extend(1.);
+            let exact = exact / exact.w;
+            let previous = old * (root.as_vec3() + turn(point)).extend(1.);
+            let previous = previous / previous.w;
+            old_error = old_error.max((previous.as_dvec4() - exact).abs().max_element());
+            relative_error = relative_error.max((front.as_dvec4() - exact).abs().max_element());
+            checked += 1;
+        }
+        assert_eq!(checked, 12);
+        assert!(
+            relative_error < old_error,
+            "camera-relative projection must remove the demonstrated large-coordinate cancellation"
+        );
     }
     #[test]
     fn complete_family_shaders_storage_and_literal_mip_pass_validate_without_device() {
@@ -832,14 +1015,33 @@ mod tests {
             let wgpu::naga::TypeInner::Struct { members, span } = &pose.inner else {
                 panic!("pose layout")
             };
-            assert_eq!(*span, 80);
+            assert_eq!(*span, 48);
             assert_eq!(
                 members.iter().map(|m| m.offset).collect::<Vec<_>>(),
-                [0, 64, 72, 76]
+                [0, 16, 32, 40, 44]
+            );
+            let draw = m
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some("DrawData"))
+                .unwrap()
+                .1;
+            let wgpu::naga::TypeInner::Struct { members, span } = &draw.inner else {
+                panic!("draw layout")
+            };
+            assert_eq!(*span, 448);
+            assert_eq!(
+                members.iter().map(|m| m.offset).collect::<Vec<_>>(),
+                [0, 64]
             );
         }
-        assert_eq!(size_of::<Packed>(), 80);
-        assert_eq!(std::mem::offset_of!(Packed, printed), 72);
+        assert_eq!(size_of::<Packed>(), 48);
+        assert_eq!(std::mem::offset_of!(Packed, printed), 40);
+        assert_eq!(size_of::<GpuData>(), 448);
+        let frame = Frame::new();
+        assert_eq!(frame.data.upload(0).len(), 0);
+        assert_eq!(frame.data.upload(1).len(), 112);
+        assert_eq!(frame.data.upload(8).len(), 448);
         let m = wgpu::naga::front::wgsl::parse_str(crate::building_plaster_mips::WGSL).unwrap();
         wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),

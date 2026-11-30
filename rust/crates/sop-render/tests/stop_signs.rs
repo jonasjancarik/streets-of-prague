@@ -23,7 +23,7 @@ fn actual_194_complete_preparation_accounts_for_all_retained_mips_and_fixed_pose
     .unwrap();
     let limits = wgpu::Limits::default();
     let p = plan(&source, &limits).unwrap();
-    assert_eq!(p.retained_buffers, 19_248);
+    assert_eq!(p.retained_buffers, 19_056);
     assert_eq!(p.retained_textures, 3_582_600);
     assert_eq!(p.uploaded_base_bytes, 2_686_976);
     assert_eq!(p.mip_passes, 34);
@@ -33,7 +33,7 @@ fn actual_194_complete_preparation_accounts_for_all_retained_mips_and_fixed_pose
         match kind {
             0 => bad.max_texture_array_layers = 1,
             1 => bad.max_texture_dimension_2d = 512,
-            2 => bad.max_storage_buffer_binding_size = 639,
+            2 => bad.max_storage_buffer_binding_size = 447,
             3 => bad.max_vertex_buffer_array_stride = 44,
             _ => bad.max_uniform_buffers_per_shader_stage = 3,
         }

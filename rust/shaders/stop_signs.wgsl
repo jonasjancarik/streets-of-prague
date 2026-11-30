@@ -1,8 +1,9 @@
 // Actual StopSign families: Standard case, Lambert printed/pole, Basic labels.
 struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};
 @group(0) @binding(0) var<uniform> camera:Camera;
-struct Pose {model:mat4x4<f32>,rotation:vec2<f32>,printed:u32,label:u32};
-@group(1) @binding(0) var<storage,read> poses:array<Pose>;
+struct Pose {world:vec4<f32>,relative:vec4<f32>,rotation:vec2<f32>,printed:u32,label:u32};
+struct DrawData {projection:mat4x4<f32>,poses:array<Pose,8>};
+@group(1) @binding(0) var<storage,read> draw_data:DrawData;
 @group(2) @binding(0) var prints:texture_2d_array<f32>;
 @group(2) @binding(1) var names:texture_2d_array<f32>;
 @group(2) @binding(2) var icon:texture_2d<f32>;
@@ -16,11 +17,11 @@ struct Output {
 };
 fn turn(p:vec3<f32>,cs:vec2<f32>)->vec3<f32>{return vec3(cs.x*p.x+cs.y*p.z,p.y,-cs.y*p.x+cs.x*p.z);}
 @vertex fn vs_stop(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) role:u32,@builtin(instance_index) index:u32)->Output{
- let pose=poses[index];var cs=pose.rotation;
+ let pose=draw_data.poses[index];var cs=pose.rotation;
  // Source streetView angle+PI/2; map pole is not rotated; top/name use angle.
  if(role<2u){cs=vec2(-cs.y,cs.x);}else if(role==2u){cs=vec2(1.,0.);}
- let world=pose.model*vec4(turn(position,cs),1.);var out:Output;out.clip=camera.view_projection*world;
- out.normal=(pose.model*vec4(turn(normal,cs),0.)).xyz;out.color=color;out.world=world.xyz;out.uv=uv;
+ let local=turn(position,cs);var out:Output;out.clip=draw_data.projection*vec4(local+pose.relative.xyz,1.);
+ out.normal=turn(normal,cs);out.color=color;out.world=local+pose.world.xyz;out.uv=uv;
  out.layers=vec2(pose.printed,pose.label);out.local_y=position.y;out.depth=out.clip.w;return out;
 }
 // Current Native Standard closure, shared arithmetic with the admitted avatar.
