@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
+import {checkRadio} from './rust-smoke-radio.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -18,6 +19,8 @@ const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex
 const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
 const fast = process.argv.includes('--fast');
+const radioCheck = process.argv.includes('--radio-check');
+assert(!(fast && radioCheck), 'live radio requires real output and wall time');
 const expectedSamples = Number(option('samples') ?? 4);
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out), 'fresh evidence only');
@@ -257,6 +260,63 @@ try {
   }
   assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
   record('occupied-physical-hatch', s);
+  if (radioCheck) {
+    const result = await checkRadio({call,step:steps,shot:capture,mark:record,profile});
+    s = result.state;
+    const station = result.receipt.remembered_station;
+    const file = slot => join(profile, `kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
+    s = await saved('hand:1');
+    const raw = readFileSync(file('hand:1'), 'utf8');
+    assert.equal(JSON.parse(raw).car.radio, station, 'actual station write missing from occupied save');
+    const context = s.audio_preferences.radio.context;
+    const generation = s.graphics.generation;
+    await call({op:'pause_menu',action:'toggle'});
+    for(let i=0;i<5;i++) {
+      s=await call({op:'status'});
+      if(s.pause_menu.state.selected===2)break;
+      await call({op:'pause_menu',action:'down'});
+    }
+    await call({op:'pause_menu',action:'activate'});
+    const until=Date.now()+15000;
+    do { s=await call({op:'status'}); if(s.saved_games.operation==='Idle'&&s.saved_games.state.selected_slot==='hand:1')break; await sleep(30); } while(Date.now()<until);
+    assert.equal(s.saved_games.state.selected_slot,'hand:1');
+    await call({op:'saved_games',action:'activate'});
+    await call({op:'saved_games',action:'activate'});
+    s=await ready('radio-menu-load');
+    assert.equal(s.pause_menu.state.notice,'Loaded');
+    assert.equal(readFileSync(file('auto'),'utf8'),raw,'menu load changed the exact source document');
+    assert.equal(s.graphics.generation,generation,'page-equivalent audio reload recreated the GPU');
+    assert.notEqual(s.audio_preferences.radio.context,context,'menu load retained the old radio context');
+    for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
+    assert(s.game.driving&&!s.game.boarding.play);
+    assert.equal(s.audio_preferences.radio_car_station,station);
+    assert.equal(s.audio_preferences.radio_station_index,station);
+    assert(s.ambience.attached,'loaded Sound lost its immutable ambience bank');
+    record('radio-menu-reloaded',s);
+    await capture('radio-menu-reloaded','third');
+    await stop();
+    s=await start(['--resume','hand:1']);
+    for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
+    assert(s.game.driving&&!s.game.boarding.play);
+    assert.equal(s.audio_preferences.radio_car_station,station);
+    assert.equal(s.audio_preferences.radio_station_index,station);
+    const playingUntil=Date.now()+30000;
+    do {
+      s=await steps({handbrake:true});
+      const radio=s.audio_preferences.radio;
+      assert.equal(radio.native_gate,null,JSON.stringify(radio));
+      assert.equal(radio.failed_station,null,JSON.stringify(radio));
+      if(radio.consumed_frames>4410&&radio.playing_events>0&&!radio.loading_static)break;
+      await sleep(16);
+    } while(Date.now()<playingUntil);
+    assert(s.audio_preferences.radio.consumed_frames>4410&&s.audio_preferences.radio.playing_events>0&&!s.audio_preferences.radio.loading_static,'saved station did not reach actual output after fresh process resume');
+    await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
+    await stop();
+    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,
+      scope:'native real source radio PCM, R/F10, hold/mute, exit/reentry, exact save, menu audio-context recreation and fresh occupied resume',
+      binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
+    console.log(`Passed native real radio controls and saved-station reload: ${out}`);
+  } else {
   s=await parkingTurn(s);
   const routeStart = [s.game.car.x, s.game.car.y];
   let segment = 0, peakSpeed = 0;
@@ -328,6 +388,7 @@ try {
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
   console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);
+  }
 } finally {
   if (active) {
     const a = active;

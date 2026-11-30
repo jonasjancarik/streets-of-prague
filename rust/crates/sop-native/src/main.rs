@@ -1022,6 +1022,7 @@ impl App {
         let p = self.audio_preferences.audio();
         let d = self.audio_preferences.diagnostics();
         serde_json::json!({"on":p.on,"effective_on":self.audio_preferences.effective_on(),"volumes":p.volumes,"anc":p.anc,"radio_on":p.radio_on,"radio_available":self.radio.is_some(),"radio":self.radio.as_ref().map(audio::LiveRadio::status),"radio_error":self.radio_error,
+            "radio_station_index":self.radio.as_ref().and_then(|r|r.station_index()),"radio_car_station":self.radio.as_ref().and_then(|r|r.remembered(self.car_key())),
             "attached":self.audio_preferences.attached(),"profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),"open_error":self.audio_preferences.open_error(),
             "read_failures":d.read_failures,"last_read_error":d.last_read_error,"last_write_error":d.last_write_error,
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
@@ -1099,6 +1100,15 @@ impl App {
                 .volume(sop_app::persistence::preferences::Bus::Radio)
                 > 0.;
         self.radio_frame_command(audio::RadioCommand::SetStreaming(streaming));
+        // Source Sound.update releases its owner before returning on a held or
+        // disabled context. Apply that transition at the same observation as
+        // hold/mute, before another settings action can tune a stale owner.
+        if !self.audio_clock.running() || !self.audio_clock.on() {
+            self.radio_frame_command(audio::RadioCommand::Update {
+                want: false,
+                owner: None,
+            });
+        }
     }
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
@@ -2550,6 +2560,7 @@ impl App {
         record["crowd"] = self.crowd_status();
         record["near_traffic"] = self.near_traffic_status();
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
+        record["audio_preferences"] = self.audio_preferences_status();
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
