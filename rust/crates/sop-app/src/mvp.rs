@@ -241,6 +241,9 @@ pub enum Command {
         dt: f64,
         #[serde(default)]
         input: Controls,
+        /// Silent native harness: repeat unchanged fixed steps, returning once.
+        #[serde(default)]
+        count: Option<u16>,
     },
     Interact,
     Pause {

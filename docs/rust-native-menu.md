@@ -111,3 +111,11 @@ load through the retained host identity pool; GPU recovery remains independent.
 Visual review found that the first selection marker used an unsupported HUD
 glyph. `2528d329` replaces it with the visible dash used by the pause menu;
 its updated capture is tracked with the following integrated scene check.
+
+The accelerated night run
+`docs/evidence/rust-traffic-smoke/1796065153741-28056` repeated the foot/car
+load and deletion flow and visually verified the dash selection marker and
+confirmation text. Binary SHA-256:
+`59135ea5d438b7e43ba6605b0e4e9e80c3416d0b91203cf1f4d62b54660e258a`.
+It also retained the civilian across pause/device recovery. This silent check
+does not replace the earlier live audio/context receipts.

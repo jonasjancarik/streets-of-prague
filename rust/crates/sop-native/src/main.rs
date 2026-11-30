@@ -118,6 +118,9 @@ struct Options {
     /// Advance simulation only through the opt-in test API
     #[arg(long)]
     scripted: bool,
+    /// Silent scripted correctness only: reduce preview redraws, not physics steps.
+    #[arg(long, requires = "scripted")]
+    test_render_hz: Option<f64>,
     #[arg(long)]
     mute: bool,
     /// Opt-in native save profile. Diagnostics never touch a user's saves by default.
@@ -2353,6 +2356,7 @@ impl App {
         record["camera"] = serde_json::json!({"eye":camera.eye,"target":camera.target,"up":camera.up,"fov":camera.fov,"near":camera.near});
         record["size"] = serde_json::json!([width, height]);
         record["frames"] = self.frames.into();
+        record["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
         record["traffic"] = serde_json::json!({"state":self.city_traffic.as_ref().map(|t|t.status()),
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
@@ -2847,6 +2851,7 @@ impl App {
                 "last_fault": self.last_device_fault,
                 "surface_fault_drains": self.surface_fault_drains,
             });
+            value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
@@ -3047,12 +3052,74 @@ impl App {
                 }
             }
             Command::Horn { on } => self.audio_events.horn(on, &self.game, self.sound.as_mut()),
-            Command::Step { dt, input } => {
+            Command::Step { dt, input, count } => {
+                let count = count.unwrap_or(1);
                 if !self.options.scripted {
                     error = Some("step requires --scripted".into());
                 } else if self.suspended || self.occluded {
                     error = Some("application audio/simulation clock is held".into());
+                } else if !(1..=120).contains(&count) || (count > 1 && !self.options.mute) {
+                    error = Some("batch count must be1..120; multiple steps require --mute".into());
                 } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
+                    if count > 1 || self.options.test_render_hz.is_some() {
+                        let at = Instant::now();
+                        let elapsed_before = self.game.elapsed;
+                        let mut completed = 0;
+                        let mut reason = "complete";
+                        for _ in 0..count {
+                            if self
+                                .streaming
+                                .as_ref()
+                                .is_some_and(|s| !s.can_tick(&self.game))
+                            {
+                                reason = "ground";
+                                break;
+                            }
+                            self.input = input;
+                            match self.tick_game(dt) {
+                                Err(e) => {
+                                    error = Some(format!("{e:#}"));
+                                    break;
+                                }
+                                Ok(false) if !self.game.paused => {
+                                    reason = "preparing";
+                                    break;
+                                }
+                                Ok(_) => {}
+                            }
+                            self.input.jump = false;
+                            self.maybe_autosave();
+                            self.refresh(dt);
+                            self.update_audio_frame(dt);
+                            completed += 1;
+                            if self.follow_error.is_some() || self.presentation_error.is_some() {
+                                error =
+                                    Some("batched source presentation lost ready support".into());
+                                break;
+                            }
+                            if at.elapsed() >= Duration::from_millis(25) && completed < count {
+                                reason = "yield";
+                                break;
+                            }
+                        }
+                        // Submit retained-buffer writes without forcing a FIFO
+                        // present. World workers and UI get the next event turn.
+                        if let Some(gpu) = &self.gpu {
+                            gpu.renderer.queue.submit([]);
+                        }
+                        if matches!(reason, "ground" | "preparing")
+                            && let Some(window) = &self.window
+                        {
+                            window.request_redraw();
+                        }
+                        let mut result = self.execute_command(Command::Status, event_loop);
+                        result["batch"] = serde_json::json!({"requested":count,"completed":completed,"reason":reason,
+                            "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.});
+                        if let Some(error) = error {
+                            result["error"] = error.into();
+                        }
+                        return result;
+                    }
                     self.input = input;
                     if self
                         .streaming
@@ -4310,6 +4377,27 @@ impl ApplicationHandler<Event> for App {
                     && w.inner_size().height > 0
             });
         if rendering {
+            if let Some(hz) = self.options.test_render_hz {
+                let settled = self.started.is_some()
+                    && self.streaming.as_ref().is_none_or(|s| {
+                        let c = s.cache.counts();
+                        c.pending_jobs == 0 && c.coarse_ready == c.wanted
+                    });
+                if settled {
+                    let period = Duration::from_secs_f64(1. / hz);
+                    let due = self.last_redraw.map_or(Instant::now(), |at| at + period);
+                    let now = Instant::now();
+                    if now >= due {
+                        self.window.as_ref().unwrap().request_redraw();
+                    }
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(if due > now {
+                        due
+                    } else {
+                        now + period
+                    }));
+                    return;
+                }
+            }
             self.window.as_ref().unwrap().request_redraw();
             // FIFO presentation paces rendering; an extra timer would add latency.
             event_loop.set_control_flow(ControlFlow::Poll);
@@ -4345,6 +4433,12 @@ fn main() -> Result<()> {
         "--resume is separate from --at, foundation and benchmarks"
     );
     let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
+    anyhow::ensure!(
+        options
+            .test_render_hz
+            .is_none_or(|hz| hz.is_finite() && (1. ..=60.).contains(&hz) && options.mute),
+        "--test-render-hz requires --scripted --mute and1..60Hz; it is not a performance mode"
+    );
     anyhow::ensure!(
         options.diagnostic_stall_ms <= 500
             && (options.diagnostic_stall_ms == 0 || options.benchmark.is_some()),

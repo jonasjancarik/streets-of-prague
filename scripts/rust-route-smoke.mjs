@@ -9,6 +9,7 @@ import {join, resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -16,6 +17,7 @@ const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
 const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
+const fast = process.argv.includes('--fast');
 const expectedSamples = Number(option('samples') ?? 4);
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out), 'fresh evidence only');
@@ -84,7 +86,7 @@ async function start(extra = []) {
   await new Promise((r, j) => { reservation.once('error', j); reservation.listen(0, '127.0.0.1', r); });
   const port = reservation.address().port;
   await new Promise((r, j) => reservation.close(e => e ? j(e) : r()));
-  const args = ['--stream', '--source-atmosphere', '--scripted', '--diagnostics', 'basic',
+  const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
     '--save-dir', profile, '--test-port', String(port), '--width', '960', '--height', '640',
     ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []), ...extra];
@@ -110,10 +112,12 @@ async function start(extra = []) {
   }
   assert(a.confirmed, 'owned child did not confirm its dynamic API port');
   let s = await ready(extra.length ? 'reload-ready' : 'cold-ready');
-  s = await call({op: 'audio_start'}); // Same installed constructor gesture; no --mute.
-  assert(s.audio.device && s.audio_context.present && s.audio_context.running,
-    `actual audio output unavailable: ${s.audio_context.error}`);
-  assert(s.audio.samples.every(Boolean), 'required foreground samples unavailable');
+  if(!fast){
+    s = await call({op: 'audio_start'}); // Same installed constructor gesture; no --mute.
+    assert(s.audio.device && s.audio_context.present && s.audio_context.running,
+      `actual audio output unavailable: ${s.audio_context.error}`);
+    assert(s.audio.samples.every(Boolean), 'required foreground samples unavailable');
+  }
   return valid(s);
 }
 async function stop() {
@@ -132,11 +136,8 @@ async function stop() {
   writeFileSync(join(out, `native-${a.number}.log`), a.log);
   active = null;
 }
-async function steps(input = {}, count = 1) {
-  let s;
-  for (let i = 0; i < count; i++) s = valid(await call({op: 'step', dt: 1 / 60, input}));
-  return s;
-}
+const fixed=fixedStepper({call,validate:valid,fast});
+const steps=fixed.step;
 async function capture(name, view) {
   if (view) {
     await call({op: 'view', view});
@@ -237,7 +238,7 @@ try {
     assert.equal(s.graphics.generation,generation+1);
     assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
     assert.deepEqual({game:s.game,progress:s.progress,facades:s.facades},before,'GPU recreation changed retained gameplay/world');
-    assert(s.stone_material.ready && s.audio.device && s.audio_context.running);
+    assert(s.stone_material.ready && (fast || (s.audio.device && s.audio_context.running)));
     await capture('recreated-third');
   }
   await capture('cold-eye', 'eye');
@@ -274,9 +275,11 @@ try {
   assert.equal(segment, route.length, 'bounded Physical route did not finish');
   assert(peakSpeed > 2 && s.game.distance_driven > 450, 'Physical acceleration/traversal did not occur');
   assert(tiles.has('2_1') && tiles.has('2_2'), 'actual actor did not cross tile2_1 -> tile2_2');
-  assert(s.audio.foreground_submission?.startsWith('Queued'), 'actual car audio input was not admitted');
-  assert.equal(s.audio.stats.foreground.invalid, 0);
-  assert.equal(s.audio.stats.foreground.unsupported, 0);
+  if(!fast){
+    assert(s.audio.foreground_submission?.startsWith('Queued'), 'actual car audio input was not admitted');
+    assert.equal(s.audio.stats.foreground.invalid, 0);
+    assert.equal(s.audio.stats.foreground.unsupported, 0);
+  }
   s = await steps({handbrake: true}, 240);
   assert(speed(s) < .3, 'car did not stop for ordinary exit');
   s = await call({op: 'interact'});
@@ -299,7 +302,7 @@ try {
   assert.equal(s.audio_preferences.last.persistence, 'Stored');
   await capture('audio-settings'); record('f10-settings-edited', s);
   s = await call({op: 'audio_settings', action: 'close'});
-  assert(!s.audio_settings.open && !s.game.paused && s.audio_context.running, 'closing settings failed to restore prior pause/clock');
+  assert(!s.audio_settings.open && !s.game.paused && (fast || s.audio_context.running), 'closing settings failed to restore prior pause/clock');
   s = await steps();
   const foot = [...actor(s)];
   s = await saved('hand:1'); record('manual-hand1', s);
@@ -319,6 +322,7 @@ try {
   await capture('resumed-third', 'third'); record('resumed-foot-and-settings', s);
   await stop();
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
+    fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, route, device_loss:deviceLoss, hdr_samples:expectedSamples,
     tiles: [...tiles], peak_speed: peakSpeed,

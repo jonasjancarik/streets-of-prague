@@ -15,11 +15,14 @@ import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 import {encounter} from './rust-smoke-impact.mjs';
 import {checkMenu} from './rust-smoke-menu.mjs';
 import {perch} from './rust-smoke-person.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
 const noon=process.argv.includes('--noon');
 const audio=process.argv.includes('--audio');
+const fast=process.argv.includes('--fast');
+assert(!(fast&&audio),'fast correctness is silent; run audio timing separately');
 const impact=process.argv.includes('--impact');
 const honk=process.argv.includes('--honk');
 const displays=process.argv.includes('--display-check');
@@ -148,11 +151,12 @@ async function ready(label, afterGeneration = -1) {
   }
   throw Error(`native traffic readiness timeout: ${label}`);
 }
-async function step(input = {}) { return valid(await call({op:'step',dt:1/60,input})); }
+const fixed=fixedStepper({call,validate:valid,fast});
+const step=fixed.step;
 async function shot(name, view, yaw = 0) {
   await call({op:'view',view}); await call({op:'orbit',yaw,pitch:0});
   // Source camera settles through ordinary frames; actors remain genuine.
-  for (let i=0;i<30;i++) await step();
+  await step({},30);
   await call({op:'capture',path:join(out,`${name}.png`)});
   const metadata = JSON.parse(readFileSync(join(out,`${name}.json`)));
   if(crowd&&last.crowd?.state?.active){
@@ -198,7 +202,7 @@ async function launch(extra=[]) {
   const reservation = createServer();
   await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port = reservation.address().port; await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args = ['--stream','--source-atmosphere','--traffic',...(crowd?['--crowd']:[]),...(near?['--near-traffic-cache',nearCache]:[]),'--scripted',...(!audio?['--mute']:[]),'--diagnostics','basic',
+  const args = ['--stream','--source-atmosphere','--traffic',...(crowd?['--crowd']:[]),...(near?['--near-traffic-cache',nearCache]:[]),'--scripted',...(!audio?['--mute']:[]),...(fast?['--test-render-hz','5']:[]),'--diagnostics','basic',
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--facade-cache',facadeCache,
     '--save-dir',profile,'--test-port',String(port),'--width','960','--height','640',...extra];
   child = spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -250,7 +254,7 @@ try {
   }
   if(person){const result=await perch({call,step,mark,shot});s=result.state;personReceipt=result.receipt;}
   // Small real player approach; never place, reset or teleport a traffic actor.
-  for(let i=0;i<45;i++)s=await step({throttle:1});
+  s=await step({throttle:1},45);
   assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
   if(honk){
     for(let i=0;i<150&&s.game.walker.x> -1.05;i++)s=await step({steer:1,strafe:true});
@@ -262,15 +266,19 @@ try {
     mark('standing-in-lane',s);
   }
   if(impact){const result=await encounter({call,step,mark});s=result.state;impactReceipt=result.receipt;}
-  for(let i=0;i<seconds*60;i++){
-    s=await step();if(i%120===119)mark(`traffic-${(i+1)/60}s`,s);
+  const loopAt=performance.now(),loopElapsed=s.game.elapsed;
+  for(let i=0;i<seconds*60;){
+    const n=fast?Math.min(120,seconds*60-i):1;
+    s=await step({},n);i+=n;if(i%120===0)mark(`traffic-${i/60}s`,s);
     if(honk&&!honkCaptured&&s.traffic_audio.honks.total.observed>0){
       honkCaptured=true;mark('actual-controller-honk',s);
       await shot('honking-third','third');await shot('honking-eye','eye');
       await call({op:'view',view:'third'});s=await step();
     }
-    if(i%600===599)console.log(`traffic ${(i+1)/60}/${seconds} simulation seconds: ${s.traffic.state.active} admitted, ${s.traffic.state.held_count??0} ground held, nearest ${nearest.toFixed(1)}m`);
+    if(i%600===0)console.log(`traffic ${i/60}/${seconds} simulation seconds: ${s.traffic.state.active} admitted, ${s.traffic.state.held_count??0} ground held, nearest ${nearest.toFixed(1)}m`);
   }
+  const testThroughput={simulation_seconds:s.game.elapsed-loopElapsed,wall_seconds:(performance.now()-loopAt)/1000};
+  testThroughput.simulation_to_wall_ratio=testThroughput.simulation_seconds/testThroughput.wall_seconds;
   assert(moved.size>0,`no city ID changed its current map transform over ${seconds} simulation seconds`);
   valid(s,true);
   if(crowd){
@@ -317,7 +325,7 @@ try {
   if(atlas)assert(captures.some(c=>c.draw.world_atlas_draws>0),'no actual atlas window/joinery draw was submitted');
 
   s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:crowdCpu(s)};
-  for(let i=0;i<30;i++)s=await step({throttle:1});
+  s=await step({throttle:1},30);
   assert.deepEqual({poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:crowdCpu(s)},frozen,'paused step advanced traffic/progress/civilian');
   if(audio){assert(!s.audio_context.running);assert.equal(s.traffic_audio.last.passing,'Held');}
   mark('paused-frozen',s);
@@ -327,7 +335,7 @@ try {
   s=await ready('device-recovered',generation); assert.equal(s.graphics.generation,generation+1);
   assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:crowdCpu(s)},stable,'device recreation changed actual city lifetimes/core state');
   const meta=await shot('traffic-recovered','third');assert.equal(meta.traffic_bodies_cpu_bytes,bodyBefore,'device loss replaced/dropped retained body CPU owner');
-  s=await call({op:'pause',value:false});for(let i=0;i<30;i++)s=await step();valid(s,true);mark('resumed',s);
+  s=await call({op:'pause',value:false});s=await step({},30);valid(s,true);mark('resumed',s);
   const menuReceipts=menu?await checkMenu({call,step,shot,mark,profile,audio}):null;
   let damagedSave=null;
   if(impact){
@@ -362,7 +370,7 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
-    visual_review_required:true,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,fast_correctness:fast,fixed_steps:fixed.stats,test_throughput:testThroughput,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{
