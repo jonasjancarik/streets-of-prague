@@ -145,6 +145,12 @@ impl Car {
         }
         Ok(())
     }
+    pub(super) fn mark_bridge_fatal(&mut self, cause: Fault) {
+        self.bridge_mut().fatal = Some(cause);
+    }
+    pub(super) fn clear_bridge_overboard(&mut self) {
+        self.bridge_mut().snapshot.overboard = None;
+    }
     fn bridge_mut(&mut self) -> &mut State {
         match &mut self.chassis {
             Chassis::FourWheel(c) => &mut c.bridge,

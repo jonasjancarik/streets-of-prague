@@ -181,19 +181,26 @@ impl Rollover {
         self.state.moving = true;
         Ok(())
     }
-    pub fn step(&mut self, dt: f64, max_substeps: usize) -> Result<Step, Error> {
+    pub(crate) fn substeps(&self, dt: f64, max_substeps: usize) -> Result<usize, Error> {
         if !dt.is_finite() || dt < 0. {
             return Err(Error::Invalid);
         }
         if !self.state.moving {
-            return Ok(Step::default());
+            return Ok(0);
         }
         let n = (dt / 0.004).ceil().max(1.);
         if !n.is_finite() || n > max_substeps as f64 || max_substeps == 0 {
             return Err(Error::Limit);
         }
+        Ok(n as usize)
+    }
+    pub fn step(&mut self, dt: f64, max_substeps: usize) -> Result<Step, Error> {
+        let n = self.substeps(dt, max_substeps)?;
+        if n == 0 {
+            return Ok(Step::default());
+        }
         let mut candidate = *self;
-        let out = candidate.advance(dt, n as usize);
+        let out = candidate.advance(dt, n);
         if !candidate.state.valid() || ![out.across, out.landing].into_iter().all(f64::is_finite) {
             return Err(Error::Invalid);
         }

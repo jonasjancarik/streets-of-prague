@@ -1,6 +1,10 @@
 //! Source Car.update two-wheel branch and Car.move/collideGrid ownership.
 use super::{Car, Chassis, Controls};
 use crate::{interaction::distance, play::Ground, two_wheel, vehicle::RoadConditions};
+#[path = "motion_context.rs"]
+mod context;
+pub use context::LiveMotionWorld;
+use context::{Context, Legacy, Live};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImpactKind {
@@ -43,6 +47,9 @@ pub struct Limits {
     pub outline_samples: usize,
     pub physics_substeps: usize,
     pub rollover_substeps: usize,
+    /// Physical solver callbacks only. World admission separately bounds the
+    /// complete collision/egress footprint and its real producer work.
+    pub rim_queries: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -51,6 +58,7 @@ impl Default for Limits {
             outline_samples: 256,
             physics_substeps: 4096,
             rollover_substeps: 4096,
+            rim_queries: 1_000_000,
         }
     }
 }
@@ -114,6 +122,7 @@ impl Default for PlayerInput {
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Step {
+    pub bridge: Option<super::bridge::Step>,
     pub impact: f64,
     pub landing_speed: f64,
     pub landing: Option<crate::physical::Landing>,
@@ -159,15 +168,54 @@ impl Car {
             Chassis::TwoWheel(k, _) => two_wheel::profile(*k).spec().toughness,
         }
     }
-    /// Source controller dispatch followed by the SAME position/collision owner.
-    /// Four-wheel hard-landing contact/dent, rim/overboard and rollover producers
-    /// remain separate qualification gates; this does not qualify those branches.
+    /// Deliberately partial legacy view. Uses the same position/collision owner;
+    /// active overboard remains unready without the full required world contract.
     pub fn update_player(
         &mut self,
         world: &mut impl MotionWorld,
         input: PlayerInput,
     ) -> Result<Step, MotionError> {
         self.bridge_motion_ready().map_err(MotionError::Bridge)?;
+        self.update_context(&mut Legacy { world }, input)
+    }
+    /// Complete ordinary Physical path. Required live producers and the owned
+    /// solver-height lease are distinct from the deliberately partial old API.
+    pub fn update_player_in_world(
+        &mut self,
+        world: &mut impl LiveMotionWorld,
+        input: PlayerInput,
+    ) -> Result<Step, MotionError> {
+        self.bridge_ready().map_err(MotionError::Bridge)?;
+        if self.four_wheel().is_none() {
+            return Err(MotionError::Bridge(super::bridge::Error::RequiresFourWheel));
+        }
+        let mut context = Live {
+            world,
+            admitted: false,
+            solver: true,
+        };
+        let result = self.update_context(&mut context, input);
+        self.finish_live(result, context.admitted)
+    }
+    fn finish_live<T>(
+        &mut self,
+        result: Result<T, MotionError>,
+        admitted: bool,
+    ) -> Result<T, MotionError> {
+        match result {
+            Err(error) if admitted => {
+                let cause = context::fatal_cause(error);
+                self.mark_bridge_fatal(cause);
+                Err(MotionError::Bridge(super::bridge::Error::Fatal(cause)))
+            }
+            result => result,
+        }
+    }
+    fn update_context(
+        &mut self,
+        world: &mut impl Context,
+        input: PlayerInput,
+    ) -> Result<Step, MotionError> {
         let ctl = input.controls;
         if ![
             ctl.throttle,
@@ -184,7 +232,7 @@ impl Car {
             return Err(MotionError::Invalid);
         }
         steps(self, input.dt, input.limits)?;
-        world.prepare(self, input.dt)?;
+        world.prepare(self, input)?;
         if self.rollover().is_some() {
             return self.rolling_prepared(world, input);
         }
@@ -193,8 +241,8 @@ impl Car {
         let length = self.dimensions().length;
         let slope = if world.has_height() {
             let (fx, fy) = (self.h.cos(), self.h.sin());
-            (world.height(self.x + fx * length / 2., self.y + fy * length / 2.)
-                - world.height(self.x - fx * length / 2., self.y - fy * length / 2.))
+            (world.height(self, self.x + fx * length / 2., self.y + fy * length / 2.)?
+                - world.height(self, self.x - fx * length / 2., self.y - fy * length / 2.)?)
                 / length
         } else {
             0.
@@ -209,15 +257,7 @@ impl Car {
         }
         match &self.chassis {
             Chassis::FourWheel(_) => {
-                out.landing = self
-                    .velocity_contact_on(ctl, &PhysicalHeight(world), input.dt, input.conditions)
-                    .map_err(|e| match e {
-                        super::VelocityError::Bridge(e) => MotionError::Bridge(e),
-                        super::VelocityError::RequiresFourWheel => MotionError::Controller,
-                        super::VelocityError::RolloverActive => MotionError::Controller,
-                        super::VelocityError::Damage(e) => MotionError::Damage(e),
-                        super::VelocityError::Rim(e) => MotionError::Rim(e),
-                    })?;
+                out.landing = world.velocity(self, input)?;
                 out.landing_speed = out.landing.map_or(0., |l| l.speed);
                 if let Chassis::FourWheel(c) = &mut self.chassis {
                     c.lean = 0.;
@@ -265,6 +305,7 @@ impl Car {
                         c.lean = -r.snapshot().angle;
                     }
                     self.physical = None;
+                    self.clear_bridge_overboard();
                     self.vx = 0.;
                     self.vy = 0.;
                     self.w = 0.;
@@ -290,7 +331,14 @@ impl Car {
                     self.skid_front,
                     self.skid_back,
                 );
-                let mut height = |x, y| world.height(x, y);
+                let mut height_error = None;
+                let mut height = |x, y| match world.height(self, x, y) {
+                    Ok(z) => z,
+                    Err(e) => {
+                        height_error = Some(e);
+                        f64::NAN
+                    }
+                };
                 let fall = state
                     .wheels
                     .get_or_insert_default()
@@ -324,6 +372,9 @@ impl Car {
                         },
                     )
                     .map_err(|_| MotionError::Controller)?;
+                if let Some(error) = height_error {
+                    return Err(error);
+                }
                 if let Some(fall) = fall {
                     state.fell = Some(fall);
                     state.tipped = Some(if state.lean >= 0. { 1 } else { -1 });
@@ -359,24 +410,25 @@ impl Car {
                 },
             );
         }
-        out.impact = out.impact.max(self.move_prepared(
-            world,
-            input.dt,
-            input.limits,
-            input.touch_driving,
-        )?);
+        let moved = self.move_prepared(world, input.dt, input.limits, input.touch_driving)?;
+        out.impact = out.impact.max(moved);
         if two {
             world.tree_end(self, input.dt);
-        } else if self.physical.is_some() && world.has_height() {
-            // Source overSide reads the selected-level ground even before its
-            // optional rim/overboard branches. Those producers remain gated.
-            world.height(self.x, self.y);
+        } else {
+            out.bridge = world.after_motion(self, input)?;
+            if let Some(step) = out.bridge {
+                out.impact = if step.impact < 0. {
+                    moved
+                } else {
+                    out.impact.max(step.impact)
+                };
+            }
         }
         Ok(out)
     }
     fn rolling_prepared(
         &mut self,
-        world: &mut impl MotionWorld,
+        world: &mut impl Context,
         input: PlayerInput,
     ) -> Result<Step, MotionError> {
         let Some(old) = self.rollover().copied() else {
@@ -467,11 +519,39 @@ impl Car {
         self.bridge_motion_ready().map_err(MotionError::Bridge)?;
         steps(self, dt, limits)?;
         world.prepare(self, dt)?;
-        self.move_prepared(world, dt, limits, touch_driving)
+        self.move_prepared(&mut Legacy { world }, dt, limits, touch_driving)
+    }
+    pub fn move_body_in_world(
+        &mut self,
+        world: &mut impl LiveMotionWorld,
+        dt: f64,
+        limits: Limits,
+        touch_driving: bool,
+    ) -> Result<f64, MotionError> {
+        self.bridge_ready().map_err(MotionError::Bridge)?;
+        if self.four_wheel().is_none() {
+            return Err(MotionError::Bridge(super::bridge::Error::RequiresFourWheel));
+        }
+        steps(self, dt, limits)?;
+        let mut context = Live {
+            world,
+            admitted: false,
+            solver: false,
+        };
+        let input = PlayerInput {
+            dt,
+            limits,
+            touch_driving,
+            ..Default::default()
+        };
+        let result = context
+            .prepare(self, input)
+            .and_then(|_| self.move_prepared(&mut context, dt, limits, touch_driving));
+        self.finish_live(result, context.admitted)
     }
     fn move_prepared(
         &mut self,
-        world: &mut impl MotionWorld,
+        world: &mut impl Context,
         dt: f64,
         limits: Limits,
         touch: bool,
@@ -481,10 +561,19 @@ impl Car {
         for _ in 0..n {
             self.x += self.vx * dt / n as f64;
             self.y += self.vy * dt / n as f64;
-            world.furniture(self);
-            world.glass(self);
-            let post = world.posts(self);
-            let (fence, kind) = world.fences(self);
+            let overboard = self
+                .bridge()
+                .is_some_and(|b| b.snapshot().overboard.is_some());
+            if !overboard {
+                world.furniture(self);
+                world.glass(self);
+            }
+            let post = if overboard { 0. } else { world.posts(self) };
+            let (fence, kind) = if overboard {
+                (0., ImpactKind::Fence)
+            } else {
+                world.fences(self)
+            };
             let wall = self.collide_grid(world, touch)?;
             if post > impact {
                 impact = post;
@@ -513,20 +602,17 @@ impl Car {
         }
         Ok(impact)
     }
-    fn collide_grid(
-        &mut self,
-        world: &mut impl MotionWorld,
-        touch: bool,
-    ) -> Result<f64, MotionError> {
+    fn collide_grid(&mut self, world: &mut impl Context, touch: bool) -> Result<f64, MotionError> {
         let (mut nx, mut ny, mut hits, mut cx, mut cy) = (0., 0., 0., 0., 0.);
         for [x, y] in self.outline() {
-            if world.at(self, x, y) == 0 {
+            if world.at(self, x, y)? == 0 {
                 continue;
             }
-            nx += (world.at(self, x - 0.7, y) != 0) as u8 as f64
-                - (world.at(self, x + 0.7, y) != 0) as u8 as f64;
-            ny += (world.at(self, x, y - 0.7) != 0) as u8 as f64
-                - (world.at(self, x, y + 0.7) != 0) as u8 as f64;
+            world.outline_hit(self, x, y)?;
+            nx += (world.at(self, x - 0.7, y)? != 0) as u8 as f64
+                - (world.at(self, x + 0.7, y)? != 0) as u8 as f64;
+            ny += (world.at(self, x, y - 0.7)? != 0) as u8 as f64
+                - (world.at(self, x, y + 0.7)? != 0) as u8 as f64;
             cx += x;
             cy += y;
             hits += 1.;
@@ -548,7 +634,14 @@ impl Car {
         for _ in 0..30 {
             self.x += nx * 0.06;
             self.y += ny * 0.06;
-            if !self.outline().any(|[x, y]| world.at(self, x, y) != 0) {
+            let mut blocked = false;
+            for [x, y] in self.outline() {
+                if world.at(self, x, y)? != 0 {
+                    blocked = true;
+                    break;
+                }
+            }
+            if !blocked {
                 break;
             }
         }

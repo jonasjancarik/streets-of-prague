@@ -52,17 +52,24 @@ pub struct RimInput<'a, 'q> {
     pub callback: Option<&'a mut Rims<'q>>,
     pub limits: RimLimits,
 }
+/// Additive callback form for an actor-bound source grid view. Each query reads
+/// the current Car; a view captured before rollover handoff is not reused.
+pub type LiveRims<'a> = dyn FnMut(&crate::driving::Car, f64, f64) -> Result<Rim, RimError> + 'a;
+pub struct LiveRimInput<'a, 'q> {
+    pub callback: Option<&'a mut LiveRims<'q>>,
+    pub limits: RimLimits,
+}
 pub(super) struct Queries<'a, 'q> {
-    pub callback: &'a mut Rims<'q>,
+    pub callback: &'a mut LiveRims<'q>,
     pub remaining: usize,
 }
 impl Queries<'_, '_> {
-    pub fn at(&mut self, x: f64, y: f64) -> Result<Rim, RimError> {
+    pub fn at(&mut self, car: &crate::driving::Car, x: f64, y: f64) -> Result<Rim, RimError> {
         if !x.is_finite() || !y.is_finite() {
             return Err(RimError::Invalid);
         }
         self.remaining = self.remaining.checked_sub(1).ok_or(RimError::Limit)?;
-        let r = (self.callback)(x, y)?;
+        let r = (self.callback)(car, x, y)?;
         if let Rim::Wall { top, foot, nx, ny } = r {
             let n = crate::interaction::distance(nx, ny);
             if ![top, foot, nx, ny].into_iter().all(f64::is_finite)

@@ -379,6 +379,26 @@ impl Car {
         condition: crate::vehicle::RoadConditions,
     ) -> Result<Option<crate::physical::Landing>, VelocityError> {
         self.bridge_motion_ready().map_err(VelocityError::Bridge)?;
+        self.velocity_contact_live_rims_on(
+            ctl,
+            ground,
+            dt,
+            condition,
+            crate::physical::LiveRimInput {
+                callback: None,
+                limits: Default::default(),
+            },
+        )
+    }
+    pub(super) fn velocity_contact_live_rims_on(
+        &mut self,
+        ctl: Controls,
+        ground: &impl Ground,
+        dt: f64,
+        condition: crate::vehicle::RoadConditions,
+        rims: crate::physical::LiveRimInput<'_, '_>,
+    ) -> Result<Option<crate::physical::Landing>, VelocityError> {
+        self.bridge_ready().map_err(VelocityError::Bridge)?;
         if self.rollover().is_some() {
             return Err(VelocityError::RolloverActive);
         }
@@ -415,9 +435,16 @@ impl Car {
             self.physical = Some(ph);
             return Err(error.into());
         }
-        let landing = ph.advance_contact_on(self, ctl, dt, ground, condition.multiplier(spec));
+        let landing = ph.advance_contact_live_rims_on(
+            self,
+            ctl,
+            dt,
+            ground,
+            condition.multiplier(spec),
+            rims,
+        );
         self.physical = Some(ph);
-        Ok(landing)
+        landing.map_err(VelocityError::Rim)
     }
     pub fn outline(&self) -> impl Iterator<Item = [f64; 2]> {
         let (c, s) = (self.h.cos(), self.h.sin());

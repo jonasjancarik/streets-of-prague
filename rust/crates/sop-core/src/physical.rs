@@ -9,7 +9,7 @@ use glam::{DMat3, DQuat, DVec3 as V};
 #[path = "physical_rims.rs"]
 mod rims;
 use rims::Queries;
-pub use rims::{Rim, RimError, RimFault, RimInput, RimLimits, Rims};
+pub use rims::{LiveRimInput, LiveRims, Rim, RimError, RimFault, RimInput, RimLimits, Rims};
 const G: f64 = 9.81;
 /// Actual hardest source body/ground contact, before lift and integration.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -141,6 +141,11 @@ fn velocity_at(v: V, o: V, r: V) -> V {
     )
 }
 impl Physics {
+    #[cfg(test)]
+    pub(crate) fn reference_tilt(&mut self, angle: f64, still: f64) {
+        self.q = rotation(V::X, angle);
+        self.still = still;
+    }
     pub fn fatal_rim(&self) -> Option<RimFault> {
         self.fatal_rim
     }
@@ -594,6 +599,43 @@ impl Physics {
         road: f64,
         rims: RimInput<'_, '_>,
     ) -> Result<Option<Landing>, RimError> {
+        match rims.callback {
+            Some(callback) => {
+                let mut live = |_: &Car, x, y| callback(x, y);
+                self.advance_contact_live_rims_on(
+                    car,
+                    ctl,
+                    dt,
+                    g,
+                    road,
+                    LiveRimInput {
+                        callback: Some(&mut live),
+                        limits: rims.limits,
+                    },
+                )
+            }
+            None => self.advance_contact_live_rims_on(
+                car,
+                ctl,
+                dt,
+                g,
+                road,
+                LiveRimInput {
+                    callback: None,
+                    limits: rims.limits,
+                },
+            ),
+        }
+    }
+    pub fn advance_contact_live_rims_on(
+        &mut self,
+        car: &mut Car,
+        ctl: Controls,
+        dt: f64,
+        g: &impl Ground,
+        road: f64,
+        rims: LiveRimInput<'_, '_>,
+    ) -> Result<Option<Landing>, RimError> {
         if let Some(cause) = self.fatal_rim {
             return Err(RimError::Fatal(cause));
         }
@@ -634,7 +676,7 @@ impl Physics {
             while a <= l && !near {
                 let mut b = -w;
                 while b <= w && !near {
-                    near = q.at(car.x + c * a - s * b, car.y + s * a + c * b)? != Rim::Clear;
+                    near = q.at(car, car.x + c * a - s * b, car.y + s * a + c * b)? != Rim::Clear;
                     b += 0.5;
                 }
                 a += 0.5;
@@ -644,6 +686,7 @@ impl Physics {
         let mut landing: Option<Landing> = None;
         for _ in 0..steps {
             if let Some(contact) = self.step(
+                car,
                 ctl,
                 dt / steps as f64,
                 g,
@@ -667,6 +710,7 @@ impl Physics {
     }
     fn step(
         &mut self,
+        car: &Car,
         ctl: Controls,
         dt: f64,
         g: &impl Ground,
@@ -938,7 +982,7 @@ impl Physics {
             let (mut wall, mut wx, mut wy) = (0usize, 0., 0.);
             for i in 0..4 {
                 let lever = self.wheels[i].at - self.p;
-                if let Some([nx, ny]) = self.parapet(lever, q)? {
+                if let Some([nx, ny]) = self.parapet(car, lever, q)? {
                     wall += 1;
                     wx += nx;
                     wy += ny;
@@ -946,7 +990,7 @@ impl Physics {
             }
             for i in 0..self.around.len() {
                 let at = self.point(self.around[i]);
-                if let Some([nx, ny]) = self.parapet(at - self.p, q)? {
+                if let Some([nx, ny]) = self.parapet(car, at - self.p, q)? {
                     wall += 1;
                     wx += nx;
                     wy += ny;
@@ -966,7 +1010,7 @@ impl Physics {
         for p in &self.hull {
             let at = self.point(*p);
             let rim = if let Some(q) = queries.as_deref_mut() {
-                q.at(at.x, at.y)?
+                q.at(car, at.x, at.y)?
             } else {
                 Rim::Clear
             };
@@ -1032,11 +1076,12 @@ impl Physics {
     }
     fn parapet(
         &mut self,
+        car: &Car,
         lever: V,
         query: &mut Queries<'_, '_>,
     ) -> Result<Option<[f64; 2]>, RimError> {
         let at = self.p + lever;
-        let Rim::Wall { top, foot, nx, ny } = query.at(at.x, at.y)? else {
+        let Rim::Wall { top, foot, nx, ny } = query.at(car, at.x, at.y)? else {
             return Ok(None);
         };
         if at.z > top - 0.15 || at.z < foot {
