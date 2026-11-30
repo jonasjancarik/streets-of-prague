@@ -211,6 +211,14 @@ fn lower(v: &[CellEntry], cell: [i64; 2], upper: bool, b: &mut Budget) -> Result
     Ok(lo)
 }
 impl StepIndex {
+    #[cfg(test)]
+    pub(crate) fn set_recorded_stamp(&mut self, stamp: u32) {
+        self.stamp = stamp;
+    }
+    #[cfg(test)]
+    pub(crate) fn recorded_stamp(&self) -> u32 {
+        self.stamp
+    }
     pub fn new(outlines: &[Polygon], limits: IndexLimits) -> Result<Self> {
         if !valid_limits(limits) || outlines.len() > 65536 {
             return Err(Error::Limit);

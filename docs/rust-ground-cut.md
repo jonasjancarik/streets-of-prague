@@ -27,10 +27,11 @@ keys, including the source's Float32 alpha-key aliases. Source rounding and the
 source hypot arithmetic replace the older approximate key/length operations.
 The existing expanded native MVP path is unchanged.
 
-The bounded segment/cell index is now separately qualified against these same
-source records and ordered queries, with retained-result ownership and cumulative
-resource checks; see [step index](rust-ground-step-index.md). The indexed cutter
-must still integrate it with metered arrangement/triangulation/output storage.
+The recorded cutter now consumes the bounded segment/cell index directly; all
+216 source jobs and stamp/query observations remain exact. Its retained-result
+ownership and cumulative resource checks are described in
+[step index](rust-ground-step-index.md). Arrangement, triangulation and output
+storage still need a shared metered job budget before native admission.
 
 This is still a reference checkpoint only. The test-only path's collection
 allocations do not establish a cumulative native job bound. Its production

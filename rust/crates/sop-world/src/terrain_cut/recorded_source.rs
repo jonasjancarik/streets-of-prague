@@ -18,10 +18,9 @@ fn source_sign(x: f64) -> f64 {
     }
 }
 use anyhow::{Result, ensure};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const EPS: f64 = 1e-7;
-const CELL: f64 = 16.;
 const MAX_PARTS: usize = 65_536;
 type Key = (i64, i64);
 #[derive(Clone, Copy, Debug)]
@@ -71,77 +70,19 @@ impl Segment {
     }
 }
 pub struct RecordedIndex {
-    segments: Vec<Segment>,
-    cells: BTreeMap<(i64, i64), Vec<usize>>,
-    seen: Vec<u32>,
-    stamp: u32,
+    index: crate::ground_subdivision::StepIndex,
 }
 impl RecordedIndex {
-    pub fn new<'a>(polys: impl Iterator<Item = &'a Polygon>) -> Result<Self> {
-        let mut result = Self {
-            segments: Vec::new(),
-            cells: BTreeMap::new(),
-            seen: Vec::new(),
-            stamp: 0,
-        };
-        let mut unique = BTreeSet::new();
-        let mut entries = 0_usize;
-        for polygon in polys {
-            for ring in polygon {
-                for i in 0..ring.len() {
-                    let a = ring[i];
-                    let b = ring[(i + 1) % ring.len()];
-                    let dx = b[0] - a[0];
-                    let dy = b[1] - a[1];
-                    let len = crate::source_math::hypot2(dx, dy);
-                    ensure!(
-                        a.iter()
-                            .chain(&b)
-                            .all(|v| v.is_finite() && v.abs() <= 100_000_000.)
-                            && len <= 100_000.,
-                        "invalid terrain cut outline"
-                    );
-                    if len <= EPS {
-                        continue;
-                    }
-                    let (ka, kb) = (key(a), key(b));
-                    if !unique.insert(if ka < kb { (ka, kb) } else { (kb, ka) }) {
-                        continue;
-                    }
-                    let id = result.segments.len();
-                    result.segments.push(Segment {
-                        a,
-                        b,
-                        normal: [-dy / len, dx / len],
-                    });
-                    let lo = [
-                        (a[0].min(b[0]) / CELL).floor() as i64,
-                        (a[1].min(b[1]) / CELL).floor() as i64,
-                    ];
-                    let hi = [
-                        (a[0].max(b[0]) / CELL).floor() as i64,
-                        (a[1].max(b[1]) / CELL).floor() as i64,
-                    ];
-                    let n = (hi[0] - lo[0] + 1) as usize * (hi[1] - lo[1] + 1) as usize;
-                    entries = entries.saturating_add(n);
-                    ensure!(entries <= 4_000_000, "terrain cut index exceeds budget");
-                    for x in lo[0]..=hi[0] {
-                        for y in lo[1]..=hi[1] {
-                            result.cells.entry((x, y)).or_default().push(id);
-                        }
-                    }
-                }
-            }
-        }
-        result.seen.resize(result.segments.len(), 0);
-        Ok(result)
+    pub fn new(outlines: &[Polygon]) -> Result<Self> {
+        Ok(Self {
+            index: crate::ground_subdivision::StepIndex::new(
+                outlines,
+                crate::ground_subdivision::IndexLimits::default(),
+            )
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?,
+        })
     }
     fn near(&mut self, tri: &[Vertex; 3]) -> Result<Vec<Segment>> {
-        self.stamp = self.stamp.wrapping_add(1);
-        if self.stamp == 0 {
-            self.seen.fill(0);
-            self.stamp = 1;
-        }
         let lo = [
             tri.iter().map(|v| v.p[0]).fold(f64::INFINITY, f64::min),
             tri.iter().map(|v| v.p[1]).fold(f64::INFINITY, f64::min),
@@ -150,39 +91,18 @@ impl RecordedIndex {
             tri.iter().map(|v| v.p[0]).fold(f64::NEG_INFINITY, f64::max),
             tri.iter().map(|v| v.p[1]).fold(f64::NEG_INFINITY, f64::max),
         ];
-        ensure!(
-            lo.iter()
-                .chain(&hi)
-                .all(|v| v.is_finite() && v.abs() <= 100_000_000.),
-            "invalid terrain cut triangle"
-        );
-        let mut out = Vec::new();
-        let from = lo.map(|v| (v / CELL).floor() as i64);
-        let to = hi.map(|v| (v / CELL).floor() as i64);
-        ensure!(
-            (to[0] - from[0] + 1) as u128 * (to[1] - from[1] + 1) as u128 <= 1_000_000,
-            "terrain cut query exceeds budget"
-        );
-        for x in from[0]..=to[0] {
-            for y in from[1]..=to[1] {
-                for &id in self.cells.get(&(x, y)).into_iter().flatten() {
-                    if self.seen[id] == self.stamp {
-                        continue;
-                    }
-                    self.seen[id] = self.stamp;
-                    let s = self.segments[id];
-                    if s.a[0].max(s.b[0]) < lo[0]
-                        || s.a[0].min(s.b[0]) > hi[0]
-                        || s.a[1].max(s.b[1]) < lo[1]
-                        || s.a[1].min(s.b[1]) > hi[1]
-                    {
-                        continue;
-                    }
-                    out.push(s);
-                }
-            }
-        }
-        Ok(out)
+        let result = self
+            .index
+            .near([lo[0], lo[1], hi[0], hi[1]])
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Ok(result
+            .segments()
+            .map(|s| Segment {
+                a: s.a,
+                b: s.b,
+                normal: s.normal,
+            })
+            .collect())
     }
     /// Expanded triangles preserve the source's side ownership and interpolated
     /// alpha; the ordinary chunk indexer later shares identical render vertices.
@@ -591,7 +511,6 @@ mod tests {
     #[derive(Deserialize)]
     struct IndexRecord {
         segments: Vec<SegmentRecord>,
-        cells: Vec<(String, Vec<usize>)>,
     }
     #[derive(Deserialize)]
     struct SegmentRecord {
@@ -644,14 +563,14 @@ mod tests {
         )
         .unwrap();
         for c in f.cases {
-            let mut index = RecordedIndex::new(c.outlines.iter()).unwrap();
+            let mut index = RecordedIndex::new(&c.outlines).unwrap();
             assert_eq!(
-                index.segments.len(),
+                index.index.segments().len(),
                 c.index.segments.len(),
                 "{} source unique",
                 c.name
             );
-            for (a, b) in index.segments.iter().zip(&c.index.segments) {
+            for (a, b) in index.index.segments().iter().zip(&c.index.segments) {
                 for (a, b) in
                     a.a.into_iter()
                         .chain(a.b)
@@ -661,15 +580,8 @@ mod tests {
                     assert!(same(a, value(b)), "{} source segment {a:?}!={b:?}", c.name);
                 }
             }
-            assert_eq!(index.cells.len(), c.index.cells.len());
-            for (key, ids) in c.index.cells {
-                let (x, y) = key.split_once(',').unwrap();
-                assert_eq!(
-                    index.cells.get(&(x.parse().unwrap(), y.parse().unwrap())),
-                    Some(&ids)
-                );
-            }
-            index.stamp = 0xfffffffe;
+            index.index.set_recorded_stamp(0xfffffffe);
+
             for near in c.near {
                 let [x0, y0, x1, y1] = near.box_;
                 let query = [[x0, y0], [x1, y0], [x1, y1]].map(|p| Vertex {
@@ -682,14 +594,15 @@ mod tests {
                     .iter()
                     .map(|s| {
                         index
-                            .segments
+                            .index
+                            .segments()
                             .iter()
                             .position(|t| t.a == s.a && t.b == s.b)
                             .unwrap()
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(ids, near.ids, "{} source near", c.name);
-                assert_eq!(index.stamp, near.stamp);
+                assert_eq!(index.index.recorded_stamp(), near.stamp);
             }
             for j in c.jobs {
                 let at = Cell::new(0);
