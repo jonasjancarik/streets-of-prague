@@ -30,6 +30,9 @@ impl FourWheelState {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TwoWheelState {
+    /// Source render-history only; source saves do not retain lastH.
+    #[serde(skip)]
+    pub last_h: Option<f64>,
     pub wheels: Option<two_wheel::TwoWheel>,
     pub fell: Option<two_wheel::Fall>,
     pub tipped: Option<i8>,

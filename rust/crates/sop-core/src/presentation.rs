@@ -96,7 +96,7 @@ pub fn car_transform(
     support: &crate::support::Support,
     world: &impl Ground,
 ) -> Result<Transform, ExtractError> {
-    if car.four_wheel().is_none() {
+    if car.two_wheel().is_some() && car.physical.is_some() {
         return Err(ExtractError::Unsupported);
     }
     if car.physical.is_some() {
@@ -142,9 +142,12 @@ pub fn car_transform(
     if ![hf, hb, hl, hr].into_iter().all(f64::is_finite) {
         return Err(ExtractError::NonFinite);
     }
-    let lift = car
-        .rollover()
-        .map_or(0., |r| r.snapshot().lift - car.sunk());
+    let lift = if car.two_wheel().is_some_and(|s| s.tipped.is_some()) {
+        car.lean().sin().abs() * shape.width / 2.
+    } else {
+        car.rollover()
+            .map_or(0., |r| r.snapshot().lift - car.sunk())
+    };
     let height = (hf + hb + hl + hr) / 4. + lift;
     let bank = (hl - hr).atan2(2. * w) - car.lean();
     let pitch = (hf - hb).atan2(2. * l);

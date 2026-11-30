@@ -10,6 +10,8 @@ pub mod body_contact;
 pub mod bridge;
 #[path = "driving_chassis.rs"]
 mod chassis;
+#[path = "driving_cycle.rs"]
+pub mod cycle;
 #[path = "motion.rs"]
 pub mod motion;
 #[path = "native_coast.rs"]

@@ -1,0 +1,13 @@
+# Common cycle contact and loose pose
+
+This source-backed slice extends the existing Car circle/impulse path to genuine Bike/Moto chassis. It never gives them FourWheel PhysicalSpec, creates a new Physics solver or changes selectable handling. Existing ordinary body and Physical goldens are unchanged.
+
+Source !two guards skip jolted four-wheel rollover and tail-spin upset. Dents stay absent; source impact-damage scale is1. The additive smash_for_roles preserves actual main smash order: both knock calls, loose-cycle tip when hit>=1, then optional closing damage. The old smash wrapper remains compatible for existing callers. The native host must call the role-aware helper and perform actual throwRider before resolving a hard shunt, once its ejection provider is installed. This commit does not pretend those native effects exist.
+
+Undriven cycles use the same source null-control arcadeVelocity coast phase as an undriven car, with actual Bike grip12/fade.45 or Moto grip9.5/fade.35. This is an internal loose-actor state, never a selectable arcade mode. Trips/rollover phases are skipped exactly; no fake TwoWheel player controller runs for a loose actor. The shared Native/MVP integrator admits null-control cycles only; its existing coarse wall policy is unchanged and remains a named fidelity gap. Cycle wall damage uses actual toughness1.5 and scale1, while old four-wheel behavior stays unchanged.
+
+Car.tip_cycle ports source main.tipBike including strict abs(across)>.01 and fallback to lean. Car.advance_cycle_lean ports CarPool.lean and runs once per render refresh; it must not run per fixed simulation step. Its lastH is transient. presentation::car_transform now accepts genuine cycles and retains the actual front/back/left/right height order, YZX frame and tipped abs(sin(lean))*W/2 lift. SourceSCALE/FIGURE_SIZE belongs to frame/rider extraction separately.
+
+The focused original-source reference executes collideBodies, jolted/upset, AST-extracted main smash/tipBike, takeImpactDamage, null-control arcadeVelocity and actual CarPool lean/matrix: eight pair branches,144 coast steps,32 rendered matrices and five exact tip thresholds. Matrix comparison uses the source final Float32 instance buffer; physics comparisons stay double precision. Source snapshots copy mutable dent records before later smash mutations. These are CPU checks, not native population or visual readiness.
+
+Checks: focused cycle source pair/coast/pose tests; original body-contact4 and Physical golden1; strict core library and cycle test Clippy. Rider ejection/Crowd down-state, courier bags, actual cycle rider/material GPU and native owner wiring remain explicit admission gates.

@@ -49,6 +49,11 @@ pub fn advance(
     dt: f64,
 ) -> Result<Step, Error> {
     body_contact::validate(car).map_err(Error::Motion)?;
+    // This additive path is genuine null-control source loose motion. Player
+    // bicycle riding/entry is a different admission and is not installed here.
+    if car.two_wheel().is_some() && controls.is_some() {
+        return Err(Error::Unsupported);
+    }
     if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
         return Err(Error::Invalid);
     }
@@ -121,7 +126,12 @@ pub fn advance(
                 - (centre[1] / count - car.y) * normal[0])
                 * vn
                 * 0.09;
-            car.damage += (-vn - 3.).max(0.) * 0.85;
+            let (tough, scale) = if car.two_wheel().is_some() {
+                (1.5, 1.)
+            } else {
+                (3., 0.85)
+            };
+            car.damage += (-vn - tough).max(0.) * scale;
             out.impact = out.impact.max(-vn);
             out.collisions += 1;
         }

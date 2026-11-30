@@ -125,7 +125,7 @@ impl Car {
         Ok(out)
     }
     fn contact_jolted(&mut self, role: Role, dvx: f64, dvy: f64) -> Result<(), Error> {
-        if role == Role::Traffic || self.physical.is_some() {
+        if self.two_wheel().is_some() || role == Role::Traffic || self.physical.is_some() {
             return Ok(());
         }
         let across = -dvx * self.h.sin() + dvy * self.h.cos();
@@ -152,8 +152,7 @@ impl Car {
         Ok(())
     }
     fn contact_upset(&mut self, role: Role, rx: f64, ry: f64, dw: f64) {
-        // This bounded family consists of ordinary cabin-equipped cars only.
-        if role != Role::Player || dw.abs() < 0.5 {
+        if self.two_wheel().is_some() || role != Role::Player || dw.abs() < 0.5 {
             return;
         }
         if rx * self.h.cos() + ry * self.h.sin() > -self.dimensions().length * 0.15 {
@@ -164,8 +163,13 @@ impl Car {
     }
 }
 pub fn validate(c: &Car) -> Result<(), Error> {
-    if c.four_wheel().is_none() {
+    if c.two_wheel().is_some() && c.physical.is_some() {
         return Err(Error::Unsupported);
+    }
+    if c.two_wheel()
+        .is_some_and(|s| !s.lean.is_finite() || s.tipped.is_some_and(|v| v != -1 && v != 1))
+    {
+        return Err(Error::Invalid);
     }
     if ![
         c.x,
@@ -292,6 +296,30 @@ pub fn smash(
     impact_damage: bool,
     touch_player: bool,
 ) -> Result<(), Error> {
+    smash_inner(a, b, c, impact_damage, touch_player, None)
+}
+/// Source main smash knows actual actor modes. Unlike the legacy wrapper this
+/// also tips loose cycles, after both knock calls and before impact damage.
+#[allow(clippy::too_many_arguments)]
+pub fn smash_for_roles(
+    a: &mut Car,
+    ar: Role,
+    b: &mut Car,
+    br: Role,
+    c: Contact,
+    impact_damage: bool,
+    touch_player: bool,
+) -> Result<(), Error> {
+    smash_inner(a, b, c, impact_damage, touch_player, Some((ar, br)))
+}
+fn smash_inner(
+    a: &mut Car,
+    b: &mut Car,
+    c: Contact,
+    impact_damage: bool,
+    touch_player: bool,
+    roles: Option<(Role, Role)>,
+) -> Result<(), Error> {
     if c.hit == 0. {
         return Ok(());
     }
@@ -304,9 +332,26 @@ pub fn smash(
     .map_err(|_| Error::Damage)?;
     b.knock_dent(c.point[0], c.point[1], c.hit, Some(c.normal))
         .map_err(|_| Error::Damage)?;
+    if c.hit >= 1.
+        && let Some((ar, br)) = roles
+    {
+        if ar == Role::Loose {
+            a.tip_cycle(a.x - c.point[0], a.y - c.point[1])?;
+        }
+        if br == Role::Loose {
+            b.tip_cycle(b.x - c.point[0], b.y - c.point[1])?;
+        }
+    }
     if impact_damage && c.hit > 8. {
-        a.damage += (c.hit - 8.) * if touch_player { 0.7 } else { 0.85 };
-        b.damage += (c.hit - 8.) * 0.85;
+        a.damage += (c.hit - 8.)
+            * if a.two_wheel().is_some() {
+                1.
+            } else if touch_player {
+                0.7
+            } else {
+                0.85
+            };
+        b.damage += (c.hit - 8.) * if b.two_wheel().is_some() { 1. } else { 0.85 };
     }
     Ok(())
 }

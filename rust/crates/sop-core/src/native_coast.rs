@@ -19,11 +19,19 @@ pub fn coast_velocity(c: &mut Car, slope: f64, dt: f64) -> Result<(), Error> {
     if !slope.is_finite() || !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
         return Err(Error::Invalid);
     }
-    let spec = c.four_wheel().ok_or(Error::Unsupported)?.physical_spec;
+    let (vmax, grip, fade) = if let Some(s) = c.four_wheel() {
+        (s.physical_spec.vmax, s.physical_spec.grip, 0.45)
+    } else {
+        match c.kind() {
+            super::VehicleKind::TwoWheel(crate::two_wheel::Kind::Bike) => (c.vmax(), 12., 0.45),
+            super::VehicleKind::TwoWheel(crate::two_wheel::Kind::Moto) => (c.vmax(), 9.5, 0.35),
+            _ => return Err(Error::Unsupported),
+        }
+    };
     let (fx, fy) = (c.h.cos(), c.h.sin());
     let mut vf = c.vx * fx + c.vy * fy;
     let mut vl = c.vx * fy - c.vy * fx;
-    let fast = (vf.abs() / spec.vmax).clamp(0., 1.);
+    let fast = (vf.abs() / vmax).clamp(0., 1.);
     c.braking = false;
     vf -= vf.signum() * vf.abs().min(5. * dt);
     vf -= 9.81 * slope * dt;
@@ -33,7 +41,7 @@ pub fn coast_velocity(c: &mut Car, slope: f64, dt: f64) -> Result<(), Error> {
         lost = (c.spin / 0.4).clamp(0., 1.);
     }
     let sliding = ((vl.abs() - 1.) / 5.).clamp(0., 1.);
-    let grip = spec.grip * (1. - 0.45 * fast) * (1. - 0.6 * sliding);
+    let grip = grip * (1. - fade * fast) * (1. - 0.6 * sliding);
     vl *= (-grip * (1. - 0.75 * lost) * dt).exp();
     let slide = ((vl.abs() - 1.5) / 4.).clamp(0., 1.);
     c.skid_back = slide;
@@ -140,6 +148,11 @@ pub fn velocity(c: &mut Car, ground: &impl Ground, dt: f64) -> Result<f64, Error
         }
         return Ok(if landing > 0.8 { landing * 2.2 } else { 0. });
     }
+    if c.two_wheel().is_some() {
+        c.clear_cycle_controller();
+        coast_velocity(c, slope, dt)?;
+        return Ok(0.);
+    }
     // Source trip-before-coast uses actual ready height queries.
     let across = -c.vx * fy + c.vy * fx;
     let need = Rollover::trip_speed_ordinary(d).map_err(|_| Error::Rollover)?;
@@ -171,6 +184,9 @@ pub fn velocity(c: &mut Car, ground: &impl Ground, dt: f64) -> Result<f64, Error
     Ok(0.)
 }
 pub fn stopped(c: &mut Car, before: f64) -> Result<(), Error> {
+    if c.two_wheel().is_some() {
+        return Ok(());
+    }
     let stopped = -c.vx * c.h.sin() + c.vy * c.h.cos() - before;
     let need = Rollover::trip_speed_ordinary(c.dimensions()).map_err(|_| Error::Rollover)?;
     if before * stopped < 0. && stopped.abs() > 2.6 * need {
