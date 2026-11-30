@@ -113,6 +113,15 @@ pub enum Event {
     Spawned(CityActorId),
     Recycled { actor: CityActorId, reason: Recycle },
 }
+/// Source Honk is emitted before that agent's route moves. Audio must not use
+/// a later render pose or lose the actual origin when an actor retires.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct HonkOrigin {
+    pub id: CityActorId,
+    pub x: f64,
+    pub y: f64,
+    pub class: FourWheelClass,
+}
 /// Owned compact render input. Traffic Car's Physical origin is not updated by
 /// route motion: current x/y/h plus tracked support are authoritative here.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -262,6 +271,7 @@ pub struct NativeTraffic {
     limits: Limits,
     snapshot: Snapshot,
     events: Vec<Event>,
+    honk_origins: Vec<HonkOrigin>,
     poses: Vec<Pose>,
     paint_cache: Vec<Option<(CityActorId, [f32; 4])>>,
     retire: Vec<(CityActorId, Recycle)>,
@@ -315,6 +325,7 @@ impl NativeTraffic {
             limits,
             snapshot: Snapshot::new(limits),
             events: Vec::with_capacity(limits.events),
+            honk_origins: Vec::with_capacity(limits.agents),
             poses: Vec::with_capacity(limits.agents),
             paint_cache: vec![None; 1024],
             retire: Vec::with_capacity(limits.agents),
@@ -347,6 +358,12 @@ impl NativeTraffic {
     pub fn events(&self) -> &[Event] {
         &self.events
     }
+    pub fn honk_origins(&self) -> &[HonkOrigin] {
+        &self.honk_origins
+    }
+    pub fn step_sequence(&self) -> u64 {
+        self.steps
+    }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
     }
@@ -358,6 +375,7 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
+        self.honk_origins.clear();
         self.check(frame)?;
         if self.initialized {
             return Err(NetworkError::Invalid("native traffic already initialized"));
@@ -407,6 +425,7 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
+        self.honk_origins.clear();
         self.check(frame)?;
         self.events.clear();
         if !self.initialized {
@@ -543,6 +562,23 @@ impl NativeTraffic {
             emergencies: &[],
             signals: SignalProvider::Absent,
         };
+        for a in self.traffic.agents() {
+            let v = a.vehicle();
+            let c = &v.car;
+            if ![c.x, c.y].into_iter().all(f64::is_finite) {
+                return Err(NetworkError::Invalid("native honk origin"));
+            }
+            let class = c
+                .four_wheel()
+                .ok_or(NetworkError::Invalid("native honk class"))?
+                .class;
+            self.honk_origins.push(HonkOrigin {
+                id: v.id(),
+                x: c.x,
+                y: c.y,
+                class,
+            });
+        }
         for event in
             self.traffic
                 .update_guarded(graph, frame.dt, &mut inputs, random, &mut admitted)?
@@ -788,7 +824,7 @@ impl NativeTraffic {
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
             "held_snapshot_moving":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))&&(c.value.vx!=0.||c.value.vy!=0.)).count(),
-            "circles":self.snapshot.circles.len(),"scratch_bytes":self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()+self.poses.capacity()*std::mem::size_of::<Pose>()+self.events.capacity()*std::mem::size_of::<Event>()+self.retire.capacity()*std::mem::size_of::<(CityActorId,Recycle)>()+self.paint_cache.capacity()*std::mem::size_of::<Option<(CityActorId,[f32;4])>>()+self.held_actors.capacity()*std::mem::size_of::<CityActorId>()+self.held_mask.capacity()*std::mem::size_of::<Option<CityActorId>>(),
+            "circles":self.snapshot.circles.len(),"scratch_bytes":self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()+self.poses.capacity()*std::mem::size_of::<Pose>()+self.events.capacity()*std::mem::size_of::<Event>()+self.retire.capacity()*std::mem::size_of::<(CityActorId,Recycle)>()+self.paint_cache.capacity()*std::mem::size_of::<Option<(CityActorId,[f32;4])>>()+self.held_actors.capacity()*std::mem::size_of::<CityActorId>()+self.held_mask.capacity()*std::mem::size_of::<Option<CityActorId>>()+self.honk_origins.capacity()*std::mem::size_of::<HonkOrigin>(),
             "fault":self.fault.map(|e|format!("{e:?}"))})
     }
 }

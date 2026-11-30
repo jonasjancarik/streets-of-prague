@@ -95,11 +95,18 @@ fn actual_source_initial_spawn_and_motion_feed_current_owned_render_poses() {
     let mut input = frame(&game, &edges, &mut offscreen);
     input.dt = c["dt"].as_f64().unwrap();
     for step in 1..=16 {
+        let before = t.poses()[0];
         assert!(
             t.step(&g, &world, &mut input, &mut random, &mut |_| true)
                 .unwrap()
                 .updated
         );
+        assert_eq!(t.step_sequence(), step);
+        let origins = t.honk_origins();
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[0].id, before.id);
+        assert_eq!([origins[0].x, origins[0].y], [before.x, before.y]);
+        assert_eq!(origins[0].class, before.class);
         if let Some(row) = c["samples"]
             .as_array()
             .unwrap()
