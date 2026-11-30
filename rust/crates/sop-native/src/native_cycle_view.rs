@@ -250,7 +250,8 @@ impl CycleView {
             first_rider: None,
             ejected_person: None,
             frames: Vec::with_capacity(MAX_CYCLES),
-            simple: Vec::with_capacity(MAX_MOUNTED),
+            // Genuine NPC/ejected cohort plus one separately owned SELF slot.
+            simple: Vec::with_capacity(MAX_MOUNTED + 1),
             bags: Vec::with_capacity(128),
             detailed: Detailed {
                 prepared,
@@ -845,6 +846,66 @@ impl CycleView {
             ensure!(self.bags.is_empty(), "courier bag GPU readiness lost");
         }
         Ok(())
+    }
+    /// Append the actual controlled lease once, with its source SELF fallback
+    /// only when detailed SELF is hidden. Existing NPC/extra-Crowd packets keep
+    /// their exact order and are restored even on a renderer Result error.
+    pub fn render_with_player(
+        &mut self,
+        r: &mut Renderer,
+        model: &Model,
+        cycle: Option<CycleInstance>,
+        simple: Option<simple_people::Instance>,
+    ) -> Result<()> {
+        self.push_player(cycle, simple)?;
+        let result = self.render(r, model);
+        self.pop_player(cycle.is_some(), simple.is_some());
+        result
+    }
+    fn push_player(
+        &mut self,
+        cycle: Option<CycleInstance>,
+        simple: Option<simple_people::Instance>,
+    ) -> Result<()> {
+        ensure!(
+            simple.is_none_or(|s| cycle.is_some_and(|c| c.id == s.id)),
+            "SELF simple/body lifetime mismatch"
+        );
+        if let Some(c) = cycle {
+            ensure!(
+                self.instance().is_none_or(|p| p.id != c.id),
+                "SELF cycle still owns an NPC detailed rider packet"
+            );
+            ensure!(
+                self.frames.len() < MAX_CYCLES && self.frames.iter().all(|p| p.id != c.id),
+                "SELF cycle duplicates or exceeds retained source body cohort"
+            );
+            ensure!(
+                self.simple.iter().all(|p| p.id != c.id),
+                "SELF cycle still has an NPC rider packet"
+            );
+        }
+        if let Some(s) = simple {
+            ensure!(
+                self.simple.len() <= MAX_MOUNTED && self.simple.iter().all(|p| p.id != s.id),
+                "SELF simple duplicates or exceeds retained source rider cohort"
+            );
+        }
+        if let Some(c) = cycle {
+            self.frames.push(c);
+        }
+        if let Some(s) = simple {
+            self.simple.push(s);
+        }
+        Ok(())
+    }
+    fn pop_player(&mut self, cycle: bool, simple: bool) {
+        if simple {
+            self.simple.pop();
+        }
+        if cycle {
+            self.frames.pop();
+        }
     }
     pub fn status(&self) -> Status {
         self.status

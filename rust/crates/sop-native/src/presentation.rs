@@ -1,5 +1,8 @@
 //! Host-owned retained evaluation. Shared extraction contains no asset/GPU state.
+#[path = "presentation/bodies.rs"]
+mod bodies;
 use anyhow::{Context, Result};
+pub use bodies::{BodyContext, BodyFrame, ControlledAppearance, VisualInput};
 use sop_app::mvp::Mvp;
 use sop_core::presentation::{ForegroundFrame, ModelId};
 use sop_core::{
@@ -34,7 +37,7 @@ struct HatchState {
 }
 /// Copy logical inputs before extraction. Wheel phase does not derive from the
 /// Physical render-origin shift, nor does it mutate the simulation Car.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HatchInput {
     position: [f64; 2],
     heading: f64,
@@ -44,15 +47,17 @@ pub struct HatchInput {
 }
 impl HatchInput {
     pub fn from_game(game: &sop_core::play::Game, night: bool) -> Self {
-        let car = &game.car;
-        let on = night && (game.driving || car.speed() >= 0.5);
+        Self::from_body(&game.car, game.driving, night)
+    }
+    pub fn from_body(car: &sop_core::driving::Car, driven: bool, night: bool) -> Self {
+        let on = night && (driven || car.speed() >= 0.5);
         Self {
             position: [car.x, car.y],
             heading: car.h,
             steering: car.steer,
             travel: car.travel,
             lamps: if on { 16 } else { 0 }
-                + if car.braking && game.driving {
+                + if car.braking && driven {
                     64
                 } else if on {
                     32
@@ -154,6 +159,40 @@ impl ForegroundPoses {
         camera: Camera,
         dt: f64,
     ) -> Result<()> {
+        self.update_detailed_body(renderer, mvp, game, ground, camera, dt, None)
+    }
+    pub fn update_detailed_with_bodies(
+        &mut self,
+        renderer: &mut Renderer,
+        mvp: &Mvp,
+        game: &Game,
+        ground: &impl Ground,
+        input: VisualInput<'_>,
+    ) -> Result<()> {
+        self.update_detailed_body(
+            renderer,
+            mvp,
+            game,
+            ground,
+            input.camera,
+            input.dt,
+            Some(input.bodies),
+        )
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Private common implementation preserves the old public entry and explicit body-context entry"
+    )]
+    fn update_detailed_body(
+        &mut self,
+        renderer: &mut Renderer,
+        mvp: &Mvp,
+        game: &Game,
+        ground: &impl Ground,
+        camera: Camera,
+        dt: f64,
+        bodies: Option<&BodyFrame>,
+    ) -> Result<()> {
         let Some(prepared) = &mvp.detailed_avatar else {
             return Ok(());
         };
@@ -166,9 +205,13 @@ impl ForegroundPoses {
             controller.release(&prepared.source)?;
             return Ok(());
         }
-        let frame = sop_core::presentation::extract(game, ground);
+        let frame = bodies.map_or_else(
+            || sop_core::presentation::extract(game, ground),
+            |b| b.frame,
+        );
+        let mounted = bodies.and_then(|b| b.cycle);
         let a = game.walker.animation;
-        let seat = if game.driving {
+        let seat = if game.driving && mounted.is_none() {
             let formed = mvp
                 .formed_hatch
                 .as_ref()
@@ -198,7 +241,9 @@ impl ForegroundPoses {
         } else {
             None
         };
-        let action = if game.driving {
+        let action = if let Some(cycle) = mounted {
+            cycle.action()
+        } else if game.driving {
             // Actual CarPool.seatPlayer holds the simple getin clock at its end.
             AvatarAction {
                 name: "getin",
@@ -231,7 +276,11 @@ impl ForegroundPoses {
         let forward = (glam::DVec3::from_array(camera.target)
             - glam::DVec3::from_array(camera.eye))
         .normalize();
-        let view = game.walker_support.view(ground);
+        let view = if mounted.is_some() {
+            game.car_support.view(ground)
+        } else {
+            game.walker_support.view(ground)
+        };
         let mut floor = |x: f64, z: f64| {
             if ground.ready(x, -z) {
                 view.height(x, -z)
@@ -259,6 +308,14 @@ impl ForegroundPoses {
         renderer.avatar_pose(&prepared.source, &prepared.pose(controller)?)?;
         renderer.detailed_avatar_visible(true)?;
         Ok(())
+    }
+    pub fn update_with_bodies(
+        &mut self,
+        renderer: &mut Renderer,
+        mvp: &Mvp,
+        bodies: &BodyFrame,
+    ) -> Result<()> {
+        self.update(renderer, mvp, bodies.frame, bodies.hatch)
     }
     pub fn update(
         &mut self,

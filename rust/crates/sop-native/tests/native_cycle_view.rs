@@ -96,6 +96,69 @@ mod native_cycle_view {
             let a = assets();
             CycleView::new(a.assets.clone(), &a.model, a.detailed.clone(), |_, _| -1).unwrap()
         }
+        #[test]
+        fn self_slot_aggregates_without_allocating_or_replacing_any_npc_owner() {
+            let a = assets();
+            let mut v = view();
+            let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), MAX_CYCLES).unwrap();
+            let leases: Vec<_> = (0..MAX_CYCLES).map(|_| ids.allocate().unwrap()).collect();
+            let body = car(Kind::Bike, 3., None);
+            let make = |id| CycleInstance {
+                id,
+                key: Key {
+                    kind: Kind::Bike,
+                    courier: None,
+                    detail: Detail::Overhead,
+                },
+                frame: pose(id, &body).transform.render_matrix(),
+                paint: [0.2, 0.3, 0.4, 1.],
+                lamps: 0,
+                figure_size: 1.35,
+                cranks: None,
+            };
+            let look = body.rider.unwrap();
+            let look = AvatarLook::from_hex(look.hex, look.sleeves).unwrap();
+            let sample = a
+                .model
+                .action_sample(ActionSample {
+                    clip: "bike",
+                    time: 0.25,
+                    from: None,
+                    from_time: 0.,
+                    weight: 0.,
+                })
+                .unwrap();
+            let simple = |id| simple_people::Instance {
+                id,
+                frame: make(id).frame,
+                sample,
+                look,
+                figure_size: 1.35,
+            };
+            v.frames
+                .extend(leases[..MAX_CYCLES - 1].iter().map(|l| make(l.id())));
+            v.simple
+                .extend(leases[..MAX_MOUNTED].iter().map(|l| simple(l.id())));
+            let player = make(leases[MAX_CYCLES - 1].id());
+            let self_simple = simple(player.id);
+            let capacities = (v.frames.capacity(), v.simple.capacity());
+            ALLOCS.set(Some(0));
+            for _ in 0..32 {
+                v.push_player(Some(player), Some(self_simple)).unwrap();
+                assert_eq!(v.frames.len(), MAX_CYCLES);
+                assert_eq!(v.simple.len(), MAX_MOUNTED + 1);
+                assert_eq!(v.frames.last().unwrap().id, player.id);
+                v.pop_player(true, true);
+            }
+            assert_eq!(ALLOCS.replace(None), Some(0));
+            assert_eq!((v.frames.capacity(), v.simple.capacity()), capacities);
+            assert_eq!(v.frames[0].id, leases[0].id());
+            assert_eq!(v.frames.len(), MAX_CYCLES - 1);
+            assert!(v.push_player(Some(v.frames[0]), None).is_err());
+            assert!(v.push_player(None, Some(self_simple)).is_err());
+            assert_eq!(v.simple.len(), MAX_MOUNTED);
+            assert_eq!(v.frames.len(), MAX_CYCLES - 1);
+        }
         fn input() -> Input {
             Input {
                 camera: Camera {
