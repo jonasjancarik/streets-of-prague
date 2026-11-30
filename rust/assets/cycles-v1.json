@@ -1,0 +1,184 @@
+{
+  "schema": "SOPCYC01",
+  "producer": "actual CarPool.prepare / figures.vehicle / twoWheelerStreet / boxGeometry",
+  "sourceScale": 1.35,
+  "coordinate": "Three local +X forward,+Y up,+Z right",
+  "sources": [
+    {
+      "file": "src/car.ts",
+      "sha256": "51814db2120f636339c6bee408e4dc0afc82e4d31021f4c18c007157170f4d5b"
+    },
+    {
+      "file": "src/figures.ts",
+      "sha256": "ca8d184e9717568fc1f7f92e3bfe1cb3a64f8ed06e6d504eccb03cff40428d1d"
+    },
+    {
+      "file": "src/twoWheelerStreet.ts",
+      "sha256": "b6faf1ce0869dcb9242b1412f4eb17e18bd09906ad0419f942e929d2048a6753"
+    },
+    {
+      "file": "src/vehicleFittings.ts",
+      "sha256": "43ae639da1783b99b0c0d2b915c4e767d89d88f02868684b825e79f9f071906d"
+    },
+    {
+      "file": "src/cycleCranks.ts",
+      "sha256": "18460321182744d5db8592cd25c5c7fb1e2c53da8824bf139fa2f6dd10a02931"
+    },
+    {
+      "file": "public/figures.glb",
+      "sha256": "ba0cdf13d674567b9f8db6b2f0c0fdf1ef16c95bdd50bf82ce50b6e926d4f007"
+    }
+  ],
+  "vertices": 50720,
+  "indices": 180480,
+  "decodedBytes": 2751152,
+  "encodedBytes": 591906,
+  "sha256": "954745dfe595ebb0bf1d2e48f7a81ff31a8177a0652410d21c031923e9abb682",
+  "encodedSha256": "b645170e8b12ca5f40234c7b7ea37d3f44c44547a56b84b8535a21e9d699a272",
+  "records": [
+    {
+      "key": "bike",
+      "kind": 0,
+      "colour": 0,
+      "detail": 0,
+      "vertices": 660,
+      "indices": 3060,
+      "sha256": "0a8c93d22bcfa67932a322a551ac6036aa3cc7b3a8641fa894611a7ec645fa8f"
+    },
+    {
+      "key": "bike|fitted",
+      "kind": 0,
+      "colour": 0,
+      "detail": 1,
+      "vertices": 3896,
+      "indices": 11760,
+      "sha256": "31b93ef5b17cb2ab2da047095fe4a5c4c340fef299bf68612cdae2e38fba59d7"
+    },
+    {
+      "key": "bike|box:#d70f64",
+      "kind": 0,
+      "colour": 1,
+      "detail": 0,
+      "vertices": 708,
+      "indices": 3132,
+      "sha256": "e639b0108ca857c09e6f9aeabb7157b47d9ee1a0e2defc50c3c70963b709ac16"
+    },
+    {
+      "key": "bike|box:#d70f64|fitted",
+      "kind": 0,
+      "colour": 1,
+      "detail": 1,
+      "vertices": 3944,
+      "indices": 11832,
+      "sha256": "acb6fd3c52bc2a5a7ac20e40382b97e99ab56fdce3ef54c397d3e4a48bbffb9c"
+    },
+    {
+      "key": "bike|box:#2fbf71",
+      "kind": 0,
+      "colour": 2,
+      "detail": 0,
+      "vertices": 708,
+      "indices": 3132,
+      "sha256": "7b11957575602e67566daeee78c8afb00b9ac442e1a16da30fac236b96f17f9a"
+    },
+    {
+      "key": "bike|box:#2fbf71|fitted",
+      "kind": 0,
+      "colour": 2,
+      "detail": 1,
+      "vertices": 3944,
+      "indices": 11832,
+      "sha256": "2f2d970c72a5e1417cf7124141b070fcf2ac305884f0bc1d032c680c2b81d936"
+    },
+    {
+      "key": "bike|box:#0a9fdc",
+      "kind": 0,
+      "colour": 3,
+      "detail": 0,
+      "vertices": 708,
+      "indices": 3132,
+      "sha256": "a045211550d9a09e72398fbce218c9f5b06cc16e229015b18c8c83ed419fd53f"
+    },
+    {
+      "key": "bike|box:#0a9fdc|fitted",
+      "kind": 0,
+      "colour": 3,
+      "detail": 1,
+      "vertices": 3944,
+      "indices": 11832,
+      "sha256": "d83eb7d46389434c20f97367fb409ca1e87b07d28901a97b13938dafb0e26adf"
+    },
+    {
+      "key": "moto",
+      "kind": 1,
+      "colour": 0,
+      "detail": 0,
+      "vertices": 844,
+      "indices": 3972,
+      "sha256": "2b639a3108946569a0cffd4a63b060c7a198f432006c90334e37f274f28be0e2"
+    },
+    {
+      "key": "moto|fitted",
+      "kind": 1,
+      "colour": 0,
+      "detail": 1,
+      "vertices": 7136,
+      "indices": 26112,
+      "sha256": "fb6cbd1fb414e37c96d40af835949d70200210ab9e7edd845f4b768c074d14c8"
+    },
+    {
+      "key": "moto|box:#d70f64",
+      "kind": 1,
+      "colour": 1,
+      "detail": 0,
+      "vertices": 892,
+      "indices": 4044,
+      "sha256": "66e0152d6b75bf5796c6900786c06d498db18e4d9402c63dfda6f80e906e2ddd"
+    },
+    {
+      "key": "moto|box:#d70f64|fitted",
+      "kind": 1,
+      "colour": 1,
+      "detail": 1,
+      "vertices": 7184,
+      "indices": 26184,
+      "sha256": "9d2664f7368dc672e974f1721b629e0ac8dc4ccd366c891c44237e7634132c59"
+    },
+    {
+      "key": "moto|box:#2fbf71",
+      "kind": 1,
+      "colour": 2,
+      "detail": 0,
+      "vertices": 892,
+      "indices": 4044,
+      "sha256": "a2f0bc349022387b66135c3892994e3c61e180ebf5fc4cb3ad38d04ce35c57e4"
+    },
+    {
+      "key": "moto|box:#2fbf71|fitted",
+      "kind": 1,
+      "colour": 2,
+      "detail": 1,
+      "vertices": 7184,
+      "indices": 26184,
+      "sha256": "dca4a88149a0ec825ce677c44a4399c99d3adb41ab633f7858064b1b0b1aaf1c"
+    },
+    {
+      "key": "moto|box:#0a9fdc",
+      "kind": 1,
+      "colour": 3,
+      "detail": 0,
+      "vertices": 892,
+      "indices": 4044,
+      "sha256": "23f45ae56e9cd2b1e70073579672a284da86f0495aa06cee5c94309bb5bc2eb4"
+    },
+    {
+      "key": "moto|box:#0a9fdc|fitted",
+      "kind": 1,
+      "colour": 3,
+      "detail": 1,
+      "vertices": 7184,
+      "indices": 26184,
+      "sha256": "98cd1dd2dae3825d94d563ed701e99520dc0d6ef32a960b3d31d140041ef098d"
+    }
+  ]
+}

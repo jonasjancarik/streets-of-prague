@@ -6,6 +6,7 @@ use std::sync::Arc;
 mod action;
 mod appearance;
 pub mod avatar;
+pub mod cycles;
 mod decoder;
 mod hatch;
 mod hatch_cabin;
