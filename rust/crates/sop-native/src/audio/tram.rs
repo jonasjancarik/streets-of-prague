@@ -1,7 +1,7 @@
 //! Source tram assets, recorded actor snapshots and retained CPU-qualified DSP.
 //! Native host wiring and genuine transit producers have separate admission.
 pub mod controller;
-mod dsp;
+pub(super) mod dsp;
 pub mod recordings;
 mod sinc;
 pub mod transport;

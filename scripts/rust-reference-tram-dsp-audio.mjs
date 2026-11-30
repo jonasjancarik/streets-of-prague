@@ -24,6 +24,10 @@ const cases=[
  {name:'shared-duck-quiet-and-muted-tram-tails',mixed:true,seconds:3,events:[frame(0,[actor(0,{speed:10,spotted:1})]),{time:.2,kind:'duck',value:.85},frame(.5,[actor(0,{speed:8,ring:1})],{quiet:true}),frame(.8,[actor(0,{speed:8})]),{time:1,kind:'on',value:false},frame(1.1,[]),{time:1.4,kind:'on',value:true},frame(1.5,[actor(1,{speed:8})]),{time:1.8,kind:'hold',silence_frames:4097}]},
  {name:'shared-initial-anc-released-bell-tail',mixed:true,initial:{anc:true,volumes:[1,1,1,1,.8,1,1,1,1]},seconds:3,events:[frame(0,[actor(0,{speed:5,spotted:1})]),frame(.4,[]),frame(.5,[actor(1,{speed:0})]),frame(1,[])]},
 ];
+// The actual native Voice always includes the shared mixer. Keep the raw
+// kernel probes, and render source mixer references for every raw scenario too.
+for(const c of cases.filter(c=>!c.mixed))cases.push({...c,name:'voice-'+c.name,mixed:true,real_voice:true});
+for(const c of cases.filter(c=>c.mixed))c.real_voice=true;
 const assets=Object.fromEntries(['roll','motor','squeal','bell-1','bell-2','bell-3','depart-1','depart-2','arrive'].map((name,i)=>[name,readFileSync(new URL(`public/audio/${name}.${i<3?'wav':'m4a'}`,source.root)).toString('base64')]));
 const dir=resolve(process.argv[2]??'.codex-attachments/audio-tram-dsp');mkdirSync(dir,{recursive:true});
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-gpu','--disable-software-rasterizer','--mute-audio','--disable-background-networking']});

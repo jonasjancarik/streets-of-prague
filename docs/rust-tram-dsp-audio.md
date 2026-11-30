@@ -1,5 +1,9 @@
 # Source retained tram audio checkpoint
 
+The later [Sound/Voice facade checkpoint](rust-tram-facade-audio.md) extends this
+kernel evidence into the actual native callback; this document records the
+original controller/DSP boundary.
+
 This checkpoint adds the actual TramVoice controller and retained DSP to the
 qualified nine-recording bank. It is CPU qualified under audio.rs's existing
 cfg(test) tram declaration. Sound/Voice constructor/facade hooks and native actor

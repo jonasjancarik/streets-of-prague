@@ -51,10 +51,9 @@ mod reflections;
     reason = "Explicit complete siren snapshots await real integration-owned responders"
 )]
 mod siren;
-#[cfg(test)]
 #[allow(
     dead_code,
-    reason = "Tram assets are qualified before any live attachment or producer"
+    reason = "Tram backend is qualified; actual transit snapshots remain integration-owned"
 )]
 mod tram;
 #[allow(
@@ -65,6 +64,24 @@ pub use siren::{
     Error as SirenError, Frame as SirenFrame, Input as SirenInput, Kind as SirenKind,
     Listener as SirenListener, Stats as SirenStats, Submit as SirenSubmission,
 };
+#[allow(
+    unused_imports,
+    reason = "Integration owner supplies complete actual source tram snapshots"
+)]
+pub use tram::controller::{
+    Actor as TramActor, Error as TramError, Frame as TramFrame, Listener as TramListener,
+    Part as TramPart,
+};
+#[allow(
+    unused_imports,
+    reason = "Integration owner prepares actual all-nine tram banks off-thread"
+)]
+pub use tram::recordings::{Bank as TramBank, Error as TramBankError};
+#[allow(
+    unused_imports,
+    reason = "Integration owner observes explicit tram submission/readiness outcomes"
+)]
+pub use tram::transport::{Stats as TramStats, Submit as TramSubmission};
 #[allow(
     dead_code,
     reason = "Ambience readiness and pure targets precede any admitted live ambience producer"
@@ -161,6 +178,16 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+/// Full source bank readiness only; no context attachment, actor or RNG work.
+#[allow(
+    dead_code,
+    reason = "Integration owner controls asynchronous bank loading"
+)]
+pub async fn prepare_tram_bank(
+    source: &impl AssetSource,
+) -> std::result::Result<Arc<TramBank>, TramBankError> {
+    tram::recordings::bank(source).await.map(Arc::new)
+}
 #[derive(Clone)]
 pub struct Clip {
     samples: Arc<Vec<f32>>,
@@ -282,6 +309,7 @@ pub struct Sound {
     weather: weather::Control,
     passing: passing::Control,
     ambience: ambience::LoopControl,
+    trams: tram::transport::Control,
     crashes: crash::transport::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
@@ -316,6 +344,12 @@ impl Sound {
             .map_or(1, |d| d.as_nanos() as u64)
             | 1;
         let (foreground, mixer) = foreground::Foreground::new(random % 2_147_483_646 + 1);
+        // Source noise -> clack -> WeatherSound constructor order. The current
+        // noise/radio/rotor stream is not claimed as whole-context RNG parity.
+        let clack = tram::transport::prepare_clack(|| uniform(&mut random))
+            .map_err(|e| anyhow::anyhow!("source tram clack initialization: {e:?}"))?;
+        let (trams, tram_dsp) = tram::transport::Control::new(clack)
+            .map_err(|e| anyhow::anyhow!("source tram initialization: {e:?}"))?;
         let (weather, weather_dsp) =
             weather::Control::new(foreground.noise(), || uniform(&mut random))
                 .map_err(|e| anyhow::anyhow!("source weather initialization: {e:?}"))?;
@@ -342,7 +376,8 @@ impl Sound {
                 weather_dsp,
             )
             .with_passing(passing_dsp)
-            .with_ambience(ambience_dsp),
+            .with_ambience(ambience_dsp)
+            .with_trams(tram_dsp),
         );
         Ok(Self {
             _sink: sink,
@@ -354,6 +389,7 @@ impl Sound {
             weather,
             passing,
             ambience,
+            trams,
             crashes,
             mix,
             _clips: clips,
@@ -401,6 +437,7 @@ impl Sound {
         self.weather.set_state(gate);
         self.passing.set_state(gate);
         self.ambience.set_state(gate);
+        self.trams.set_state(gate);
         self.crashes.set_state(gate);
         self.parameters
             .allowed
@@ -431,6 +468,7 @@ impl Sound {
         self.weather.begin_epoch(epoch);
         self.passing.begin_epoch(epoch);
         self.ambience.begin_epoch(epoch);
+        self.trams.begin_epoch(epoch);
         self.crashes.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
@@ -517,6 +555,32 @@ impl Sound {
     pub fn passing_stats(&self) -> PassingStats {
         self.passing.stats()
     }
+    /// Source environment automation is separate from snapshot publication so
+    /// the host can preserve global Sound.update order and observe both results.
+    pub fn tram_environment(&self, aloft: f64) -> MixSubmit {
+        self.mix.tram_environment(aloft)
+    }
+    pub fn attach_tram_bank(&mut self, bank: Arc<TramBank>) -> std::result::Result<(), TramError> {
+        let clock = &self.mix;
+        let random = &mut self.random;
+        self.trams
+            .attach(bank, || clock.clock_frames(), || uniform(random))
+    }
+    pub fn trams(&mut self, frame: TramFrame<'_>) -> TramSubmission {
+        let clock = &self.mix;
+        let random = &mut self.random;
+        self.trams
+            .submit(frame, || clock.clock_frames(), || uniform(random))
+    }
+    pub fn tram_ready(&self) -> bool {
+        self.trams.ready()
+    }
+    pub fn tram_stats(&self) -> TramStats {
+        self.trams.stats()
+    }
+    pub fn tram_retained_pcm_bytes(&self) -> usize {
+        self.trams.retained_pcm_bytes()
+    }
     pub fn attach_ambience(&mut self, prepared: PreparedAmbience) -> AmbienceAttachment {
         let clock = &self.mix;
         let random = &mut self.random;
@@ -582,6 +646,7 @@ pub struct Voice {
     weather: Option<weather::Dsp>,
     passing: Option<passing::Dsp>,
     ambience: Option<ambience::LoopDsp>,
+    trams: Option<tram::dsp::Dsp>,
     mix: mixer::Processor,
     right: Option<f32>,
 }
@@ -634,6 +699,7 @@ impl Voice {
             weather: None,
             passing: None,
             ambience: None,
+            trams: None,
             mix,
             right: None,
         }
@@ -662,6 +728,10 @@ impl Voice {
     }
     fn with_ambience(mut self, ambience: ambience::LoopDsp) -> Self {
         self.ambience = Some(ambience);
+        self
+    }
+    fn with_trams(mut self, trams: tram::dsp::Dsp) -> Self {
+        self.trams = Some(trams);
         self
     }
 }
@@ -697,6 +767,7 @@ impl Iterator for Voice {
         }
         buses[Bus::Weather as usize] = [self.weather.as_mut().map_or(0.0, weather::Dsp::sample); 2];
         buses[Bus::Traffic as usize] = self.passing.as_mut().map_or([0.0; 2], passing::Dsp::frame);
+        buses[Bus::Trams as usize] = self.trams.as_mut().map_or([0.; 2], tram::dsp::Dsp::frame);
         let output = self.mix.frame(buses);
         self.right = Some(output[1]);
         Some(output[0])

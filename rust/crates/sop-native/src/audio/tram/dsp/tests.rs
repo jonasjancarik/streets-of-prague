@@ -8,25 +8,23 @@ use sop_app::sound::Gate;
 use std::sync::OnceLock;
 fn bank() -> Arc<super::super::recordings::Bank> {
     static BANK: OnceLock<Arc<super::super::recordings::Bank>> = OnceLock::new();
-    BANK.get_or_init(|| {
-        struct Files;
-        impl sop_world::AssetSource for Files {
-            async fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
-                Ok(std::fs::read(
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../public")
-                        .join(path),
-                )?)
-            }
+    BANK.get_or_init(load_bank).clone()
+}
+fn load_bank() -> Arc<super::super::recordings::Bank> {
+    struct Files;
+    impl sop_world::AssetSource for Files {
+        async fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+            Ok(std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../public")
+                    .join(path),
+            )?)
         }
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        Arc::new(
-            runtime
-                .block_on(super::super::recordings::bank(&Files))
-                .unwrap(),
-        )
-    })
-    .clone()
+    }
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(crate::audio::prepare_tram_bank(&Files))
+        .unwrap()
 }
 fn random(seed: &mut u64) -> f64 {
     *seed = *seed * 16807 % 2147483647;
@@ -74,21 +72,131 @@ fn actual_source_buffer_loop_and_fractional_nonlooping_end_interpolation() {
 }
 #[test]
 fn actual_source_retained_tram_raw_graphs() {
+    source_graphs(false);
+}
+#[test]
+fn actual_source_trams_through_real_voice_iterator() {
+    source_graphs(true);
+}
+#[test]
+fn real_voice_callback_submit_mute_hold_epoch_have_no_heap_or_pcm_owner_work() {
+    use crate::audio::{OneShots, Parameters, Voice, foreground, mixer};
+    let bank = load_bank();
+    let mut seed = 17;
+    let clack = transport::prepare_clack(|| random(&mut seed)).unwrap();
+    let (mut control, dsp) = Control::new(clack).unwrap();
+    control
+        .attach(bank.clone(), || 0, || random(&mut seed))
+        .unwrap();
+    control.set_state(gate());
+    let (mix, processor) = mixer::Control::new();
+    mix.source_state(gate());
+    let clips = Arc::new(Vec::new());
+    let events = OneShots::new(&clips);
+    let (_, foreground) = foreground::Foreground::new(7);
+    let mut voice = Voice::with_shots(
+        clips,
+        Arc::new(Parameters::default()),
+        events.shared,
+        foreground,
+        processor,
+    )
+    .with_trams(dsp);
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../tests/fixtures/tram-audio-control.json"
+    ))
+    .unwrap();
+    let input = &fixture["cases"][0]["steps"][0]["input"];
+    let mut actors = controller::tests::actors(input);
+    let base = controller::tests::frame(input, &[]);
+    let refs = Arc::strong_count(&bank);
+    crate::audio::oneshot::audit_allocations(|| {
+        for i in 0..1024 {
+            actors[0].front += 0.1;
+            let at = voice.mix.frames;
+            assert!(matches!(
+                control.submit(
+                    controller::Frame {
+                        sources: &actors,
+                        ..base
+                    },
+                    || at,
+                    || random(&mut seed)
+                ),
+                Submit::Queued { .. }
+            ));
+            control.begin_epoch(i);
+            if i % 64 == 0 {
+                // Master mute advances both retained clocks; Playing stays false.
+                assert_eq!(mix.source_on(false), mixer::Submit::Queued);
+                mix.source_state(Gate {
+                    on: false,
+                    ..gate()
+                });
+                control.set_state(Gate {
+                    on: false,
+                    ..gate()
+                });
+            }
+            for _ in 0..128 {
+                let before = voice.mix.frames;
+                let _ = voice.next().unwrap();
+                assert_eq!(voice.mix.frames, before + 1);
+                let _ = voice.next().unwrap();
+                assert_eq!(voice.mix.frames, before + 1);
+                assert_eq!(voice.trams.as_ref().unwrap().frames, before + 1);
+            }
+            if i % 64 == 0 {
+                assert_eq!(mix.source_on(true), mixer::Submit::Queued);
+                mix.source_state(gate());
+                control.set_state(gate());
+                mix.source_state(Gate {
+                    running: false,
+                    ..gate()
+                });
+                control.set_state(Gate {
+                    running: false,
+                    ..gate()
+                });
+                let before = voice.mix.frames;
+                for _ in 0..31 {
+                    assert_eq!([voice.next().unwrap(), voice.next().unwrap()], [0.; 2]);
+                }
+                assert_eq!(voice.mix.frames, before);
+                assert_eq!(voice.trams.as_ref().unwrap().frames, before);
+                mix.source_state(gate());
+                control.set_state(gate());
+            }
+        }
+    });
+    assert_eq!(Arc::strong_count(&bank), refs);
+    assert_eq!(control.stats().queue_full, 0);
+    assert_eq!(voice.mix.frames, 1024 * 128);
+}
+fn source_graphs(real_voice: bool) {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../../../tests/fixtures/tram-dsp-audio.json"
     ))
     .unwrap();
-    let path = std::env::var_os("SOP_TRAM_DSP_PROBE_DIR").map(std::path::PathBuf::from);
+    let path = std::env::var_os(if real_voice {
+        "SOP_TRAM_VOICE_PROBE_DIR"
+    } else {
+        "SOP_TRAM_DSP_PROBE_DIR"
+    })
+    .map(std::path::PathBuf::from);
     if let Some(p) = &path {
         std::fs::create_dir_all(p).unwrap();
     }
     let bank = bank();
     let mut total_worst = 0f64;
     for case in fixture["cases"].as_array().unwrap() {
+        if real_voice && case["real_voice"] != true {
+            continue;
+        }
         use crate::audio::mixer::{self, Bus};
         let mut seed = 17;
         let clack = transport::prepare_clack(|| random(&mut seed)).unwrap();
-        let (mut control, mut dsp) = Control::new(clack).unwrap();
+        let (mut control, dsp) = Control::new(clack).unwrap();
         let mut state = gate();
         control.set_state(state);
         let initial = &case["initial"];
@@ -97,7 +205,7 @@ fn actual_source_retained_tram_raw_graphs() {
             .map_or(mixer::Volumes::default(), |v| {
                 mixer::Volumes(std::array::from_fn(|i| v[i].as_f64().unwrap() as f32))
             });
-        let (mut mix, mut processor) = mixer::Control::with_settings(
+        let (mut mix, processor) = mixer::Control::with_settings(
             volumes,
             initial["anc"].as_bool().unwrap_or(false),
             initial["on"].as_bool().unwrap_or(true),
@@ -108,6 +216,25 @@ fn actual_source_retained_tram_raw_graphs() {
             playing: true,
             ..state
         });
+        let (mut dsp, mut processor) = (Some(dsp), Some(processor));
+        let mut voice = if real_voice {
+            use crate::audio::{OneShots, Parameters, Voice, foreground};
+            let clips = Arc::new(Vec::new());
+            let events = OneShots::new(&clips);
+            let (_, foreground) = foreground::Foreground::new(7);
+            Some(
+                Voice::with_shots(
+                    clips,
+                    Arc::new(Parameters::default()),
+                    events.shared,
+                    foreground,
+                    processor.take().unwrap(),
+                )
+                .with_trams(dsp.take().unwrap()),
+            )
+        } else {
+            None
+        };
         let events = case["events"].as_array().unwrap();
         let mut event = 0;
         let length = case["length"].as_u64().unwrap();
@@ -190,8 +317,13 @@ fn actual_source_retained_tram_raw_graphs() {
                         mixer::Submit::Queued
                     ),
                     "hold" => {
-                        let before = dsp.frames;
-                        let mixer_before = processor.frames;
+                        let before = voice.as_ref().map_or_else(
+                            || dsp.as_ref().unwrap().frames,
+                            |v| v.trams.as_ref().unwrap().frames,
+                        );
+                        let mixer_before = voice
+                            .as_ref()
+                            .map_or_else(|| processor.as_ref().unwrap().frames, |v| v.mix.frames);
                         control.set_state(Gate {
                             running: false,
                             ..state
@@ -203,14 +335,33 @@ fn actual_source_retained_tram_raw_graphs() {
                         });
                         crate::audio::oneshot::audit_allocations(|| {
                             for _ in 0..e["silence_frames"].as_u64().unwrap() {
-                                assert_eq!(dsp.frame(), [0.; 2]);
-                                if mixed {
-                                    assert_eq!(processor.frame([[0.; 2]; 9]), [0.; 2]);
+                                if let Some(v) = &mut voice {
+                                    assert_eq!([v.next().unwrap(), v.next().unwrap()], [0.; 2]);
+                                } else {
+                                    assert_eq!(dsp.as_mut().unwrap().frame(), [0.; 2]);
+                                    if mixed {
+                                        assert_eq!(
+                                            processor.as_mut().unwrap().frame([[0.; 2]; 9]),
+                                            [0.; 2]
+                                        );
+                                    }
                                 }
                             }
                         });
-                        assert_eq!(dsp.frames, before);
-                        assert_eq!(processor.frames, mixer_before);
+                        assert_eq!(
+                            voice.as_ref().map_or_else(
+                                || dsp.as_ref().unwrap().frames,
+                                |v| v.trams.as_ref().unwrap().frames
+                            ),
+                            before
+                        );
+                        assert_eq!(
+                            voice.as_ref().map_or_else(
+                                || processor.as_ref().unwrap().frames,
+                                |v| v.mix.frames
+                            ),
+                            mixer_before
+                        );
                         control.set_state(state);
                         mix.source_state(Gate {
                             playing: true,
@@ -222,17 +373,33 @@ fn actual_source_retained_tram_raw_graphs() {
                 }
                 event += 1;
             }
-            let tram = dsp.frame();
-            let output = if mixed {
-                let mut buses = [[0.; 2]; 9];
-                buses[Bus::Trams as usize] = tram;
-                processor.frame(buses)
+            let output = if let Some(v) = &mut voice {
+                let before = v.mix.frames;
+                let left = v.next().unwrap();
+                assert_eq!(v.mix.frames, before + 1);
+                assert_eq!(v.trams.as_ref().unwrap().frames, before + 1);
+                let right = v.next().unwrap();
+                assert_eq!(v.mix.frames, before + 1);
+                [left, right]
             } else {
-                tram
+                let tram = dsp.as_mut().unwrap().frame();
+                if mixed {
+                    let mut buses = [[0.; 2]; 9];
+                    buses[Bus::Trams as usize] = tram;
+                    processor.as_mut().unwrap().frame(buses)
+                } else {
+                    tram
+                }
             };
             pcm.extend(output);
         }
-        assert_eq!(dsp.frames, length);
+        assert_eq!(
+            voice.as_ref().map_or_else(
+                || dsp.as_ref().unwrap().frames,
+                |v| v.trams.as_ref().unwrap().frames
+            ),
+            length
+        );
         for sample in case["samples"].as_array().unwrap() {
             let i = sample["frame"].as_u64().unwrap() as usize;
             for ch in 0..2 {
