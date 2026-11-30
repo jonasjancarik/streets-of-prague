@@ -209,6 +209,8 @@ pub(super) struct BodyWire {
     vx: f64,
     vy: f64,
     w: f64,
+    #[serde(default)]
+    spin: f64,
     braking: bool,
     skid_front: f64,
     skid_back: f64,
@@ -223,6 +225,9 @@ pub(super) struct BodyWire {
 impl TryFrom<BodyWire> for super::Car {
     type Error = &'static str;
     fn try_from(w: BodyWire) -> Result<Self, Self::Error> {
+        if !w.spin.is_finite() {
+            return Err("nonfinite source spin");
+        }
         let geometry = match &w.chassis {
             Chassis::FourWheel(c) => {
                 if c.dents.ram() && c.class != vehicle::FourWheelClass::Police {
@@ -255,6 +260,7 @@ impl TryFrom<BodyWire> for super::Car {
         c.vx = w.vx;
         c.vy = w.vy;
         c.w = w.w;
+        c.spin = w.spin;
         c.braking = w.braking;
         c.skid_front = w.skid_front;
         c.skid_back = w.skid_back;

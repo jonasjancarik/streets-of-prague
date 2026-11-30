@@ -273,8 +273,11 @@ impl Rollover {
         if !profile.valid() {
             return Err(Error::Invalid);
         }
-        let sh = Shape::ordinary(profile.dimensions())?;
-        let w = profile.geometry.width * 0.43;
+        Self::trip_speed_ordinary(profile.dimensions())
+    }
+    pub(crate) fn trip_speed_ordinary(d: Dimensions) -> Result<f64, Error> {
+        let sh = Shape::ordinary(d)?;
+        let w = d.width * 0.43;
         let r = distance(w, sh.h);
         Ok((2. * 9.81 * (r - sh.h) * (sh.k2 + r * r)).sqrt() / sh.h)
     }

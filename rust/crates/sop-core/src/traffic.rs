@@ -251,14 +251,10 @@ impl CityVehicle {
         self.paint
     }
     pub fn collision_radius(&self) -> f64 {
-        self.car.dimensions().width / 2. + 0.02
+        self.car.collision_radius()
     }
     pub fn collision_offsets(&self) -> impl Iterator<Item = f64> {
-        let radius = self.collision_radius();
-        let length = self.car.dimensions().length;
-        let n = 3_usize.max(((length - 2. * radius) / (2. * radius)).ceil() as usize + 1);
-        let end = length / 2. - radius;
-        (0..n).map(move |i| -end + 2. * end * i as f64 / (n - 1) as f64)
+        self.car.collision_offsets()
     }
 }
 #[derive(Debug)]
@@ -339,6 +335,14 @@ impl Traffic {
     }
     pub fn agents(&self) -> &[Agent] {
         &self.agents
+    }
+    /// Live source Car reference; changing body state never replaces its lease,
+    /// route/controller, or stable insertion order.
+    pub fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle> {
+        self.agents
+            .iter_mut()
+            .find(|a| a.vehicle.id() == id)
+            .map(|a| &mut a.vehicle)
     }
     pub fn detach(&mut self, id: CityActorId) -> Option<CityVehicle> {
         let i = self.agents.iter().position(|a| a.vehicle.id() == id)?;

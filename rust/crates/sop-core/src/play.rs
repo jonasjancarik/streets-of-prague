@@ -1,5 +1,7 @@
 //! One foreground player and car; reference dt clamp and ordered updates.
 pub use crate::camera::{Chase, Spring};
+#[path = "native_car.rs"]
+pub mod native_car;
 use crate::driving::{Car, Controls};
 use serde::{Deserialize, Serialize};
 pub trait Ground {
@@ -360,6 +362,7 @@ impl Game {
         !self.paused
             && dt.is_finite()
             && dt > 0.
+            && native_car::ready(&self.car, ground, dt.min(0.05))
             && (!self.boarding.active() || self.walker.down > 0. || self.boarding_ready(ground))
     }
     pub fn tick_with_options(
@@ -416,82 +419,17 @@ impl Game {
         } else {
             ctl
         };
-        let landing = self
-            .car
-            .velocity(
-                if self.driving {
-                    ctl
-                } else {
-                    Controls {
-                        handbrake: true,
-                        ..Default::default()
-                    }
-                },
-                &self.car_support.view(ground),
-                dt,
-            )
-            .expect("the current MVP admits a validated four-wheel car only");
-        if landing > 0.8 {
-            self.last_impact = landing * 2.2;
-            self.car.damage += landing * 2. * 0.85;
-        }
-        let before = [self.car.x, self.car.y];
-        let steps = (self.car.speed() * dt / 0.25).ceil().max(1.) as usize;
-        for _ in 0..steps {
-            self.car.x += self.car.vx * dt / steps as f64;
-            self.car.y += self.car.vy * dt / steps as f64;
-            if ground.ready(self.car.x, self.car.y) {
-                self.car_support.track(ground, self.car.x, self.car.y);
-            }
-            let car_ground = self.car_support.view(ground);
-            let mut normal = [0., 0.];
-            let mut count = 0.;
-            let mut centre = [0., 0.];
-            for [x, y] in self.car.outline() {
-                if car_ground.solid(x, y) {
-                    normal[0] += (car_ground.solid(x - 0.7, y) as u8 as f64)
-                        - (car_ground.solid(x + 0.7, y) as u8 as f64);
-                    normal[1] += (car_ground.solid(x, y - 0.7) as u8 as f64)
-                        - (car_ground.solid(x, y + 0.7) as u8 as f64);
-                    centre[0] += x;
-                    centre[1] += y;
-                    count += 1.;
-                }
-            }
-            if count == 0. {
-                continue;
-            }
-            let mut length = normal[0].hypot(normal[1]);
-            if length < 1e-6 {
-                normal = [-self.car.vx, -self.car.vy];
-                length = normal[0].hypot(normal[1]).max(1.);
-            }
-            normal[0] /= length;
-            normal[1] /= length;
-            for _ in 0..30 {
-                self.car.x += normal[0] * 0.06;
-                self.car.y += normal[1] * 0.06;
-                if !self.car.outline().any(|[x, y]| car_ground.solid(x, y)) {
-                    break;
-                }
-            }
-            let vn = self.car.vx * normal[0] + self.car.vy * normal[1];
-            if vn < 0. {
-                self.car.vx = (self.car.vx - 1.3 * vn * normal[0]) * 0.92;
-                self.car.vy = (self.car.vy - 1.3 * vn * normal[1]) * 0.92;
-                self.car.w += ((centre[0] / count - self.car.x) * normal[1]
-                    - (centre[1] / count - self.car.y) * normal[0])
-                    * vn
-                    * 0.09;
-                self.car.damage += (-vn - 3.).max(0.) * 0.85;
-                self.last_impact = self.last_impact.max(-vn);
-                self.collisions += 1;
-            }
-        }
-        self.distance_driven += (self.car.x - before[0]).hypot(self.car.y - before[1]);
-        if ground.ready(self.car.x, self.car.y) {
-            self.car_support.track(ground, self.car.x, self.car.y);
-        }
+        let step = native_car::advance(
+            &mut self.car,
+            &mut self.car_support,
+            ground,
+            self.driving.then_some(ctl),
+            dt,
+        )
+        .expect("the current MVP admits a validated ready four-wheel car only");
+        self.last_impact = step.impact;
+        self.collisions += step.collisions;
+        self.distance_driven += step.distance;
         if !self.driving && !scripted {
             let ctl = self.on_foot_controls(ctl);
             let collision_support = self.walker_support.clone();

@@ -1,0 +1,103 @@
+# Native body contact and loose-car ownership
+
+This checkpoint connects ordinary cars to the existing Native/MVP ground and
+map collision profile. It does not qualify the complete TypeScript collision
+world, population, or any Stage 6 release gate. Physical is the only selectable
+player handling. Traffic kinematics and null-control loose coast are internal
+source actor states, not alternate handling options.
+
+## Core contract
+
+`driving::body_contact` ports `src/car.ts::collideBodies`, ordinary `jolted` and
+`upset`. The host freezes `collision_circles()` once for A's outer active pass,
+and reads B's circles from its current Car for each candidate. All actual circle
+pairs are visited in source order; strict deepest penetration preserves ties.
+The source main caller uses a strict 7m **axis-aligned box**, height separation
+only when both support heights exist and differ by more than 3m, and a 3.5m/s
+center-closing threshold after circle-touch confirmation. A traffic car remains
+invMass=0 for the low-closing nudge. A high-closing hit moves the same
+CityVehicle out of Traffic before the two-mass resolver runs.
+
+The resolver changes Car x/y/vx/vy/w and actual source spin/rollover state. It
+does not inject a second Physics impulse: the retained solver's existing
+`absorb()` consumes the public state change once on the next solver advance.
+The host records the crash notification before `smash` applies A's and B's
+ordered dents, then (except the traffic nudge branch) source >8m/s scalar damage.
+There is no actor identity allocation or source RNG in any contact operation.
+
+`Car.spin` is serde-default and omitted when zero, preserving old compact
+snapshots. Physical success clears it as source `physicalStep` does.
+
+`play::native_car::advance(car,support,ground,controls,dt)` owns the single
+existing Native map integrator. `Some(controls)` selects the player's Physical
+step. `None` selects source null-control coast: new detached cars do not create
+Physics; previously driven Physics remains until source `planted`, then clears.
+The pure coast and rollover phases use the actual source math and source
+corner-damage helpers. Existing map restitution/outline pushes remain the
+documented Native/MVP approximation; this is not `LiveMotionWorld` admission.
+Unknown space blocks map probes; bounded tile-local footprint preflight holds
+the whole Game step before elapsed time changes. A host must preflight loose
+actors too before advancing its shared frame.
+
+## Qualification
+
+`node scripts/rust-reference-body-contact.mjs` executes the actual Car source,
+original asset geometry, real `collideBodies`, `jolted`, `upset`, `knock`,
+`takeImpactDamage`, null-control `arcadeVelocity`, and retained Physical solver.
+Its baseline profile fixture explicitly resets constructor-selected variant
+and mass together; it does not confuse the constructor's randomly selected
+mass with the requested source baseline spec.
+
+The focused fixture contains 31 body pairs across nine ordinary classes,
+including low/high closing, side/rear, tied/coincident circles, separating
+overlap and misses; 18 source coast traces/810 steps; and two retained Physical
+impulses followed by four solver steps each. Numeric tolerance is 1e-7, matching
+existing Physical fixtures. The original Physical golden is unchanged.
+Additional CPU tests exercise old spin defaults, unknown-tile atomic hold,
+planted Physics clearing, body identity/lease handoff, bounded owner saturation,
+next-step movement, pair de-duplication, pause and CPU lifetime retention.
+
+## Native integration ABI
+
+`NativeMotion` lives in its own `sop-native/src/native_motion.rs` child. Main is
+owned by the integration lane; path-import tests compile the child separately.
+The owner retains non-Clone CityVehicle values and their original ActorLease,
+paint, profile, support and body identity. Root should keep this CPU owner
+through GPU recreation and pause. Dropping the scene owner retires its leases.
+
+Before Game/Clock advancement, require `NativeMotion::ready(ground,dt)` together
+with existing Game/streaming admission. After the player's Game tick, call
+`advance_loose(ground,dt,paused)`; then construct the ordinary frozen traffic
+snapshot including borrowed loose bodies, run Traffic, and call
+`collide(game,traffic_adapter,ground)`. Newly detached cars move in the next
+source mover phase. Root must refresh traffic/loose render extraction after the
+body pass so each actual ID appears exactly once.
+
+`TrafficAccess` supplies frozen candidate membership/order via bounded
+`Candidates::push(Key::{Foreground,City(id)})`, plus live `vehicle`,
+`vehicle_mut`, and `take_for_shunt`. The latter must delegate to actual
+`Traffic::detach`, returning the same vehicle without allocation or replacement.
+Candidate circles may contain duplicate IDs; the retained owner scratch
+de-duplicates them without changing first-seen order. Foreground is typed and
+distinct from city IDs. Source's later traffic-against-standing-cars pass is a
+separate currently unconnected dependency; this checkpoint's active pass must
+not be described as complete all-actor contact coverage.
+
+Default bounds are 1,024 loose actors/identity slots, 1,025 candidate keys per
+query, 16,384 candidate pairs and 4,096 contact events per frame. Storage is
+reserved fallibly at owner construction and reused. No per-contact circle
+arrays, actor lists or event buffers allocate. Events/loose slots are checked
+before detach. An unexpected provider or capacity failure after frame work
+starts latches a fatal cause; no retry may replay partial impulses or retire
+an already transferred lease. Caller replacement is an explicit lifecycle
+decision, not a hidden Physics reset.
+
+## Remaining presentation and gameplay gates
+
+Native dent/wheel-bend deformation and broken-lamp paint are separate renderer
+consumers. Scalar damage and source owned dent records are real even while
+those visual consumers remain incomplete. Crime/fire attribution, rider ejection,
+trams, responders, parked city population and full source fence/rim/prop worlds
+are not fabricated. The native adapters must retain their honest KnownActors
+and Native/MVP names. A live player hit/loose transfer, pause and GPU recovery
+scene remains the integration owner's serialized GPU check.

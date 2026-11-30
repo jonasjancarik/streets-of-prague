@@ -1,12 +1,19 @@
 //! Only the reference Physical mode is exposed by this MVP.
 use crate::{physical::Physics, play::Ground};
 use serde::{Deserialize, Serialize};
+fn zero(v: &f64) -> bool {
+    *v == 0.
+}
+#[path = "body_contact.rs"]
+pub mod body_contact;
 #[path = "driving_bridge.rs"]
 pub mod bridge;
 #[path = "driving_chassis.rs"]
 mod chassis;
 #[path = "motion.rs"]
 pub mod motion;
+#[path = "native_coast.rs"]
+pub mod native_coast;
 use chassis::Chassis;
 pub use chassis::{FourWheelState, TwoWheelState, VehicleKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +75,9 @@ pub struct Car {
     pub vx: f64,
     pub vy: f64,
     pub w: f64,
+    /// Source tail-impact recovery; not another selectable handling mode.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub spin: f64,
     pub braking: bool,
     pub skid_front: f64,
     pub skid_back: f64,
@@ -245,6 +255,7 @@ impl Car {
             vx: 0.,
             vy: 0.,
             w: 0.,
+            spin: 0.,
             braking: false,
             skid_front: 0.,
             skid_back: 0.,
@@ -449,6 +460,9 @@ impl Car {
             rims,
         );
         self.physical = Some(ph);
+        if landing.is_ok() {
+            self.spin = 0.;
+        }
         landing.map_err(VelocityError::Rim)
     }
     pub fn outline(&self) -> impl Iterator<Item = [f64; 2]> + use<> {
