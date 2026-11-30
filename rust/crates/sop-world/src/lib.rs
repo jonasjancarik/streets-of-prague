@@ -9,6 +9,7 @@ pub mod bridge_walk;
 pub mod bridges;
 pub mod building_stone;
 pub mod canvas_lines;
+pub mod carriageway;
 pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
