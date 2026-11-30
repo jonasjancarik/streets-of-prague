@@ -267,6 +267,7 @@ impl App {
         if let Some(sound) = &mut self.sound {
             let mut frame = native_audio::foreground(&self.game, self.input, key, dt);
             frame.surface = self.audio_events.surface();
+            frame.wet = Some(self.progress.weather.conditions().wet);
             self.audio_events.foreground = Some(sound.foreground(frame));
         }
     }
@@ -278,6 +279,12 @@ impl App {
         if self.recovery.pending.is_some() || !self.game.step_ready(&world, dt) {
             return Ok(false);
         }
+        anyhow::ensure!(
+            self.progress.weather.kind() == sop_core::weather::Kind::Clear
+                && self.progress.weather.fixed
+                && !self.progress.weather.live,
+            "native weather presentation/ambient randomness profile is not ready"
+        );
         let dt = dt.min(0.05);
         let ctl = self.recovery.prefix(
             &mut self.game,
@@ -287,6 +294,12 @@ impl App {
             self.input,
             dt,
         )?;
+        let foot_view = self.game.view == View::Eye
+            && !self.game.boarding.active()
+            && !self.game.driving
+            && self.game.walker.down <= 0.;
+        self.audio_events.before_walk(foot_view);
+        let foot_before = [self.game.walker.x, self.game.walker.y];
         self.game.tick_with_options(
             &world,
             ctl,
@@ -300,6 +313,54 @@ impl App {
         );
         self.recovery
             .landing(&mut self.game, &mut self.progress, &mut self.random)?;
+        let w = &self.game.walker;
+        let metres = (w.x - foot_before[0]).hypot(w.y - foot_before[1]);
+        if let Some(contact) =
+            self.audio_events
+                .walk_contact(dt, metres, w.jumping() || w.flight.is_some())
+            && self.audio_on
+        {
+            use sop_world::sound_surface::{self, Error, Footing, Missing};
+            let base = if w.perch > 0.25 {
+                Ok(Footing::Hard)
+            } else {
+                self.streaming
+                    .as_ref()
+                    .ok_or(Error::Missing(Missing::Tile))
+                    .and_then(|s| {
+                        s.foot_surface(
+                            w.x,
+                            w.y,
+                            self.game.walker_support.level.unwrap_or(0),
+                            world.ready(w.x, w.y) && self.game.walker_support.height.is_some(),
+                        )
+                    })
+            };
+            let mesh_y = self.game.walker_support.view(&world).height(w.x, w.y) + w.visual_offset();
+            let weather = self.progress.weather.conditions();
+            let footing = base.and_then(|base| {
+                sound_surface::contact_footing(
+                    base,
+                    w.perch,
+                    mesh_y,
+                    Some((weather.cover, weather.cleared)),
+                    None,
+                )
+            });
+            self.audio_events
+                .footfall(contact, footing, self.sound.as_mut());
+        }
+        // Source updates weather after simulation. Fixed clear never asks for
+        // lightning randomness or Date.now (live following short-circuits).
+        self.progress.weather.update(
+            dt,
+            self.progress.clock.t,
+            dt,
+            0.,
+            sop_core::season::Season::at(self.progress.season_day)
+                .context("native season invalid")?,
+            || f64::NAN,
+        )?;
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
@@ -838,6 +899,34 @@ impl App {
         self.camera = Some(self.game.camera(&world, dt));
         self.audio_events
             .doors(shut, &self.game, self.camera, self.sound.as_mut());
+        let sample = (self.game.view == View::Eye
+            && self.audio_events.gait_active()
+            && self.game.walker.flight.is_none())
+        .then(|| {
+            let w = &self.game.walker;
+            sop_world::sound_surface::PassageSample {
+                x: w.x,
+                y: w.y,
+                mesh_y: self.game.walker_support.view(&world).height(w.x, w.y) + w.visual_offset(),
+                joined: self.streaming.as_ref().map_or(0, Streaming::joined),
+            }
+        });
+        self.audio_events.refresh_shelter(
+            sample,
+            |x, y| {
+                self.streaming
+                    .as_ref()
+                    .ok_or(sop_world::sound_surface::Error::Missing(
+                        sop_world::sound_surface::Missing::Tile,
+                    ))?
+                    .passage_at(x, y)
+            },
+            |_, _| {
+                Err(sop_world::sound_surface::Error::Missing(
+                    sop_world::sound_surface::Missing::RoofCoverage,
+                ))
+            },
+        );
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -1346,6 +1435,13 @@ impl ApplicationHandler<Event> for App {
                             .map_err(anyhow::Error::msg),
                     );
                     if accepted {
+                        if stream
+                            .cache
+                            .resident(ticket.tile)
+                            .is_some_and(|r| r.payload.is_some())
+                        {
+                            stream.geometry_changed();
+                        }
                         stream.navigation.queue(ticket);
                     }
                     self.profiler.marker("tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));

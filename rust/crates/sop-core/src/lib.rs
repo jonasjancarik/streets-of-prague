@@ -15,11 +15,13 @@ pub mod player;
 pub mod presentation;
 pub mod random;
 pub mod routing;
+pub mod season;
 pub mod support;
 pub mod timetables;
 pub mod traffic;
 pub mod two_wheel;
 pub mod vehicle;
+pub mod weather;
 pub fn render_position(east: f64, north: f64, height: f64) -> [f32; 3] {
     [east as f32, height as f32, -north as f32]
 }

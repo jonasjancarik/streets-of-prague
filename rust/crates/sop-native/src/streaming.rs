@@ -30,8 +30,47 @@ pub struct Streaming {
     last_demand: Option<Instant>,
     ready: bool,
     sources: Option<Arc<sop_world::tile_sources::TileSources>>,
+    joined: u64,
 }
 impl Streaming {
+    pub fn joined(&self) -> u64 {
+        self.joined
+    }
+    pub fn geometry_changed(&mut self) {
+        self.joined = self
+            .joined
+            .checked_add(1)
+            .expect("world revision exhausted");
+    }
+    fn sound_at(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> Result<&sop_world::sound_surface::PreparedTile, sop_world::sound_surface::Error> {
+        use sop_world::sound_surface::{Error, Missing};
+        let tile = self
+            .coverage
+            .at([x, y])
+            .and_then(|id| self.cache.resident(id))
+            .and_then(|r| r.payload.as_ref())
+            .ok_or(Error::Missing(Missing::Tile))?;
+        tile.sound
+            .as_ref()
+            .map_err(|_| Error::Missing(Missing::Preparation))
+    }
+    pub fn foot_surface(
+        &self,
+        x: f64,
+        y: f64,
+        level: i32,
+        support_ready: bool,
+    ) -> Result<sop_world::sound_surface::Footing, sop_world::sound_surface::Error> {
+        self.sound_at(x, y)?
+            .foot_surface(x, y, level, support_ready)
+    }
+    pub fn passage_at(&self, x: f64, y: f64) -> Result<bool, sop_world::sound_surface::Error> {
+        self.sound_at(x, y)?.passage_at(x, y)
+    }
     pub fn sound_probe(
         &self,
         x: f64,
@@ -115,6 +154,7 @@ impl Streaming {
             last_demand: None,
             ready: false,
             sources,
+            joined: 1,
         })
     }
     pub fn invalidate(&mut self) {
@@ -152,6 +192,7 @@ impl Streaming {
                 )?);
             }
             for ticket in self.cache.reconcile(demand)? {
+                self.geometry_changed();
                 self.navigation.retire(ticket);
                 self.uploads.remove(&ticket);
                 renderer.retire_tile(ticket);

@@ -33,6 +33,7 @@ pub fn surface_of(tag: Option<&str>) -> TyreSurface {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
+    Preparation,
     Tile,
     Support,
     GraphCoverage,

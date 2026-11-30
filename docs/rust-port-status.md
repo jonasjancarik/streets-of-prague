@@ -754,3 +754,20 @@ qualified Chromium/Blink compressor kernel is also merged with its BSD notice
 and public credit, but is not yet routed into production audio. Shared buses,
 ANC/duck/global mixer and device acceptance remain open. See
 [engine voices](rust-engine-voices.md) and [compressor](rust-compressor.md).
+
+### Source weather state and actual native FPV contacts
+
+Source season/weather state now passes 370 seasonal samples and 23 complete
+traces/1,650 operations, including all kinds, independent weather RNG, lightning,
+live expiry, snow clearing, clock jumps and wrap. Native owns the source
+fixed-clear profile and captures its actual save fields; other weather admission
+still needs visual/service producers. See [weather state](rust-weather-state.md).
+
+Actual native FPV gait now consumes moved distance, jump/flight state, qualified
+worker footing, real weather and the previous shelter latch. Door/foot events
+share ordered bounded delivery. The native 572-step source comparison passes
+16 contacts/10 enabled calls, jump landing, TPV exclusion and mute/pause/view
+behavior. Progression/save regressions, strict Clippy and shared Wasm pass.
+These muted tests do not qualify playback, tail lifecycle, complete passage roofs/
+reflections, weather effects or FPV body/camera presentation. See
+[native footfalls](rust-native-footfalls.md).

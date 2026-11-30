@@ -1,6 +1,8 @@
 //! Application-owned event/lifetime boundary. No sample or movement inference.
 use crate::audio;
-use sop_app::sound::{DoorSpatial, EarRight, EventStamp, Listener};
+use sop_app::sound::{
+    Contact, DoorSpatial, EarRight, EventStamp, FootfallInput, Listener, WalkingGait,
+};
 use sop_core::{Camera, play::Game};
 use std::collections::VecDeque;
 const HISTORY: usize = 64;
@@ -8,6 +10,13 @@ const HISTORY: usize = 64;
 struct DoorRecord {
     stamp: EventStamp,
     spatial: DoorSpatial,
+    result: Option<audio::Submit>,
+}
+#[derive(Clone, Copy)]
+struct FootRecord {
+    stamp: EventStamp,
+    input: FootfallInput,
+    error: Option<sop_world::sound_surface::Error>,
     result: Option<audio::Submit>,
 }
 pub struct Events {
@@ -19,6 +28,14 @@ pub struct Events {
     surface: Option<Result<sop_world::sound_surface::TyreSurface, sop_world::sound_surface::Error>>,
     surface_t: f64,
     surface_revision: Option<u64>,
+    gait: WalkingGait,
+    gait_active: bool,
+    contacts: u64,
+    foot_calls: u64,
+    feet: VecDeque<FootRecord>,
+    passage: sop_world::sound_surface::PassageCache,
+    shelter: Option<f64>,
+    shelter_error: Option<sop_world::sound_surface::Error>,
 }
 impl Default for Events {
     fn default() -> Self {
@@ -31,6 +48,14 @@ impl Default for Events {
             surface: None,
             surface_t: 0.,
             surface_revision: None,
+            gait: WalkingGait::default(),
+            gait_active: false,
+            contacts: 0,
+            foot_calls: 0,
+            feet: VecDeque::with_capacity(HISTORY),
+            passage: Default::default(),
+            shelter: Some(0.),
+            shelter_error: None,
         }
     }
 }
@@ -50,9 +75,102 @@ impl Events {
         self.surface = None;
         self.surface_t = 0.;
         self.surface_revision = None;
+        self.gait.reset();
+        self.gait_active = false;
+        self.feet.clear();
+        self.passage.reset();
+        self.shelter = Some(0.);
+        self.shelter_error = None;
         if let Some(sound) = sound {
             sound.begin_epoch(self.epoch());
         }
+    }
+    pub fn before_walk(&mut self, active: bool) {
+        if !active && self.gait_active {
+            self.gait.reset();
+        }
+        self.gait_active = active;
+    }
+    pub fn gait_active(&self) -> bool {
+        self.gait_active
+    }
+    pub fn walk_contact(&mut self, dt: f64, metres: f64, airborne: bool) -> Option<Contact> {
+        if !self.gait_active {
+            return None;
+        }
+        let contact = self.gait.advance(dt, metres, airborne);
+        if contact.is_some() {
+            self.contacts = self
+                .contacts
+                .checked_add(1)
+                .expect("gait contact count exhausted");
+        }
+        contact
+    }
+    pub fn refresh_shelter(
+        &mut self,
+        sample: Option<sop_world::sound_surface::PassageSample>,
+        passage: impl FnMut(f64, f64) -> Result<bool, sop_world::sound_surface::Error>,
+        roof: impl FnMut(f64, f64) -> Result<f64, sop_world::sound_surface::Error>,
+    ) {
+        if let Some(sample) = sample {
+            match self.passage.sample(sample, passage, roof) {
+                Ok(value) => {
+                    self.shelter = Some(value);
+                    self.shelter_error = None;
+                }
+                Err(error) => {
+                    self.shelter = None;
+                    self.shelter_error = Some(error);
+                }
+            }
+        } else {
+            self.shelter = Some(0.);
+            self.shelter_error = None;
+        }
+    }
+    pub fn footfall(
+        &mut self,
+        kind: Contact,
+        footing: Result<sop_world::sound_surface::Footing, sop_world::sound_surface::Error>,
+        sound: Option<&mut audio::Sound>,
+    ) {
+        use sop_app::sound::Footing;
+        use sop_world::sound_surface::Footing as WorldFooting;
+        let input = FootfallInput {
+            kind,
+            strength: self.gait.strength,
+            footing: footing.ok().map(|f| match f {
+                WorldFooting::Hard => Footing::Hard,
+                WorldFooting::Grass => Footing::Grass,
+                WorldFooting::Gravel => Footing::Gravel,
+                WorldFooting::Snow => Footing::Snow,
+            }),
+            shelter: self.shelter,
+            reflections_ready: false,
+        };
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .expect("native audio event sequence exhausted");
+        self.foot_calls = self
+            .foot_calls
+            .checked_add(1)
+            .expect("footfall count exhausted");
+        let stamp = EventStamp {
+            epoch: self.epoch(),
+            sequence: self.sequence,
+        };
+        let result = sound.map(|s| s.footfall(stamp, input));
+        if self.feet.len() == HISTORY {
+            self.feet.pop_front();
+        }
+        self.feet.push_back(FootRecord {
+            stamp,
+            input,
+            error: footing.err(),
+            result,
+        });
     }
     /// Source render-clock material latch: refresh only when occupied and the
     /// timer is strictly negative. Retired receipts invalidate readiness without
@@ -132,6 +250,11 @@ impl Events {
         }
     }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
+        let mut value = self.base_status(sound);
+        value["feet"] = serde_json::json!({"active":self.gait_active,"contacts":self.contacts,"calls":self.foot_calls,"phase":self.gait.phase,"strength":self.gait.strength,"landing":self.gait.landing,"shelter":self.shelter,"shelter_error":self.shelter_error.map(|e|format!("{e:?}")),"recent":self.feet.iter().map(|r|serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"kind":match r.input.kind{Contact::Step=>"step",Contact::Land=>"land"},"strength":r.input.strength,"footing":r.input.footing,"world_error":r.error.map(|e|format!("{e:?}")),"shelter":r.input.shelter,"delivery":r.result.map_or_else(||"no_device".to_owned(),|s|format!("{s:?}"))})).collect::<Vec<_>>()});
+        value
+    }
+    fn base_status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let q = audio::Sound::foreground_qualification();
         let stats=sound.map(|s|{let e=s.event_stats();let f=s.foreground_stats();serde_json::json!({"oneshot":{"queue_full":e.queue_full,"voice_full":e.voice_full,"stale":e.stale,"duplicate":e.duplicate,"unready":e.unready,"lifecycle_drop":e.lifecycle_drop},"foreground":{"queue_full":f.queue_full,"voice_full":f.voice_full,"invalid":f.invalid,"unsupported":f.unsupported}})});
         let material = serde_json::json!({"surface":self.surface.and_then(Result::ok),"error":self.surface.and_then(Result::err).map(|e|format!("{e:?}")),"refresh_in":self.surface_t,"revision":self.surface_revision});
@@ -176,6 +299,71 @@ pub fn foreground(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contact_delivery_uses_previous_shelter_and_shared_ordered_event_stamps() {
+        use sop_world::sound_surface::{Error, Footing, Missing, PassageSample};
+        let mut events = Events::default();
+        let game = Game::default();
+        events.doors(1, &game, None, None);
+        events.before_walk(true);
+        let mut contacts = 0;
+        for _ in 0..20 {
+            if let Some(kind) = events.walk_contact(0.05, 0.3, false) {
+                events.footfall(kind, Ok(Footing::Hard), None);
+                contacts += 1;
+            }
+        }
+        assert!(contacts > 0);
+        assert_eq!(events.foot_calls, contacts);
+        assert_eq!(events.feet[0].stamp.sequence, 2);
+        assert_eq!(events.feet[0].input.shelter, Some(0.));
+        events.refresh_shelter(
+            Some(PassageSample {
+                x: 0.,
+                y: 0.,
+                mesh_y: 0.,
+                joined: 1,
+            }),
+            |_, _| Ok(true),
+            |_, _| Err(Error::Missing(Missing::RoofCoverage)),
+        );
+        events.footfall(Contact::Land, Ok(Footing::Hard), None);
+        assert_eq!(events.feet.back().unwrap().input.shelter, None);
+        events.refresh_shelter(
+            None,
+            |_, _| panic!("outside FPV must not query passages"),
+            |_, _| panic!("outside FPV must not query roofs"),
+        );
+        for _ in 0..80 {
+            events.footfall(
+                Contact::Step,
+                Err(Error::Missing(Missing::Preparation)),
+                None,
+            );
+        }
+        assert_eq!(events.feet.len(), HISTORY);
+        assert_eq!(
+            events.feet.back().unwrap().error,
+            Some(Error::Missing(Missing::Preparation))
+        );
+        events.before_walk(false);
+        assert!(!events.gait_active());
+        assert_eq!(events.gait.phase, 0.);
+        assert!(events.walk_contact(0.05, 1., false).is_none());
+        let total = events.foot_calls;
+        events.reset(2, None);
+        assert!(events.feet.is_empty());
+        assert_eq!(events.foot_calls, total);
+        assert_eq!(events.shelter, Some(0.));
+        events.footfall(Contact::Step, Ok(Footing::Grass), None);
+        assert_eq!(
+            events.feet[0].stamp,
+            EventStamp {
+                epoch: 2,
+                sequence: 1
+            }
+        );
+    }
     #[test]
     fn actual_source_material_clock_and_revision_readiness_are_separate() {
         use sop_world::sound_surface::{Error, Missing, TyreSurface};

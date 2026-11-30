@@ -243,8 +243,9 @@ impl WriteJob {
         // These describe this fresh MVP session. They must never replace raw
         // state belonging to an imported document.
         let street = serde_json::value::RawValue::from_string("null".into())?;
-        let weather =
-            serde_json::value::RawValue::from_string(r#"{"kind":"clear","fixed":true}"#.into())?;
+        let weather = serde_json::value::RawValue::from_string(serde_json::to_string(
+            &serde_json::json!({"kind":p.weather.kind(),"fixed":p.weather.fixed}),
+        )?)?;
         let jobs = serde_json::value::RawValue::from_string(
             r#"{"done":{},"failed":0,"earned":0}"#.into(),
         )?;

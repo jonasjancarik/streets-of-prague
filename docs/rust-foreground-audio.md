@@ -184,3 +184,7 @@ source 0.2-second refresh deadline and invalidates readiness on graph retirement
 The muted native fault/reload scene checks actual material against source
 projection. Wetness, device playback and the remaining world/audio effects are
 still separate gates. See [native navigation](rust-native-navigation.md).
+
+The [source weather owner](rust-weather-state.md) now supplies actual wetness for
+the admitted native fixed-clear profile. Other-weather rendering/services and
+device audio remain separate acceptance gates.

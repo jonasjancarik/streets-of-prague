@@ -9,6 +9,8 @@ use sop_core::{
     clock::{Clock, ClockOptions, PragueTime},
     health::Health,
     money::Wallet,
+    season::Season,
+    weather::{Kind, Weather},
 };
 #[derive(Clone)]
 pub struct Progress {
@@ -16,6 +18,7 @@ pub struct Progress {
     pub wallet: Wallet,
     pub health: Health,
     pub season_day: f64,
+    pub weather: Weather,
     pub ticket_capture: TicketCapture,
 }
 impl Progress {
@@ -30,23 +33,23 @@ impl Progress {
             season_day.is_finite() && (1. ..=365.).contains(&season_day),
             "invalid source season day"
         );
+        let clock = Clock::new(ClockOptions::default(), now);
+        // Current native profile: actual source fixed-clear state. Other
+        // presentation/ambient-randomness producers remain separately gated.
+        let weather = Weather::new(
+            Some(Kind::Clear),
+            clock.t,
+            Season::at(season_day).expect("validated source season"),
+            11,
+        )?;
         Ok(Self {
-            clock: Clock::new(ClockOptions::default(), now),
+            clock,
             wallet: Wallet::default(),
             health: Health::new(),
             season_day,
+            weather,
             ticket_capture: TicketCapture::Unchanged,
         })
-    }
-    /// Called once for an admitted simulation step. Damage/death consumers are
-    /// integrated separately; a rendered refresh never advances these clocks.
-    pub fn advance(&mut self, dt: f64) {
-        if !dt.is_finite() || dt <= 0. {
-            return;
-        }
-        self.clock.advance(dt);
-        self.wallet.update(dt);
-        self.health.update(dt);
     }
     pub fn hud(&mut self) -> HudSnapshot {
         let snapshot = hud::sample_hud(&mut self.wallet, &self.health, &self.clock);
@@ -56,6 +59,6 @@ impl Progress {
         snapshot
     }
     pub fn snapshot(&self) -> serde_json::Value {
-        serde_json::json!({"clock":self.clock.t,"money":self.wallet.balance,"health":self.health.value,"season":self.season_day,"ticket":self.wallet.held().map(|t|serde_json::json!({"from":t.from,"minutes":t.minutes}))})
+        serde_json::json!({"clock":self.clock.t,"money":self.wallet.balance,"health":self.health.value,"season":self.season_day,"weather":{"kind":self.weather.kind(),"fixed":self.weather.fixed,"conditions":self.weather.conditions()},"ticket":self.wallet.held().map(|t|serde_json::json!({"from":t.from,"minutes":t.minutes}))})
     }
 }

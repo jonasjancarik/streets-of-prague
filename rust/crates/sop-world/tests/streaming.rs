@@ -221,13 +221,20 @@ fn real_tile_build_is_owned_seam_safe_and_missing_payload_fails() -> Result<()> 
     )?)?);
     let bytes = immediate(TileBytes::fetch(&source, &index, TileId(2, 1)))?;
     let prepared = bytes.build(index.clone())?;
-    assert!(prepared.sound.is_err(),"missing effective inputs became ready sound geometry");
-    let sources=Arc::new(sop_world::tile_sources::TileSources::decode(None)?);
-    let ready=immediate(TileBytes::fetch(&source,&index,TileId(2,1)))?.build_with_sources(index.clone(),Some(sources.clone()))?;
-    let sound=ready.sound.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
-    assert!(sound.retained_bytes()>0);
-    assert!(ready.cpu_budget_bytes>prepared.cpu_budget_bytes);
-    assert!(Arc::ptr_eq(ready.source_context.as_ref().unwrap(),&sources));
+    assert!(
+        prepared.sound.is_err(),
+        "missing effective inputs became ready sound geometry"
+    );
+    let sources = Arc::new(sop_world::tile_sources::TileSources::decode(None)?);
+    let ready = immediate(TileBytes::fetch(&source, &index, TileId(2, 1)))?
+        .build_with_sources(index.clone(), Some(sources.clone()))?;
+    let sound = ready.sound.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert!(sound.retained_bytes() > 0);
+    assert!(ready.cpu_budget_bytes > prepared.cpu_budget_bytes);
+    assert!(Arc::ptr_eq(
+        ready.source_context.as_ref().unwrap(),
+        &sources
+    ));
     let w = &prepared.world;
     let b = w.bounds;
     assert_eq!(w.tiles.len(), 1);

@@ -55,3 +55,7 @@ device audio or performance measurements.
 Native/world strict Clippy, shared Wasm and focused tests pass. Actual FPV gait
 contacts, previous-shelter latch, complete roof/exposure data, passage reflections,
 wet/snow audio integration and full Stage 8 acceptance remain open.
+
+Subsequent [native FPV producers](rust-native-footfalls.md) now consume the typed
+worker footing and preserve the previous-shelter latch. Complete roof/exposure,
+affected transforms and covered-passage acceptance remain gates.

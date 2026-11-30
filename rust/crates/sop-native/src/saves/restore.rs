@@ -123,6 +123,7 @@ impl Resume {
         // so the ordinary E controller can start the source resume transition.
         game.paused = false;
         progress.clock.t = self.plan.clock_t;
+        progress.weather.set(sop_core::weather::Kind::Clear, true);
         progress.wallet.balance = self.plan.vitals.money;
         progress.wallet.set_held(self.plan.held_ticket);
         progress.health.resume_value(self.plan.vitals.health);
