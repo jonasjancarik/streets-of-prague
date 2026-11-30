@@ -13,6 +13,7 @@ pub mod codecs;
 pub mod drape;
 pub mod furniture_placement;
 pub mod geo;
+pub mod ground_height;
 pub mod kerb_height;
 pub mod kerb_raster;
 pub mod landmark_roofs;

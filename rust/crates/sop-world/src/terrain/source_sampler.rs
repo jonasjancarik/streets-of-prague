@@ -11,6 +11,7 @@ pub struct SourceSampler<'a> {
     grid: &'a HeightGrid,
     terraces: &'a [Terrace],
     corner: [f64; 2],
+    reference: f64,
     prepared: Sampler,
 }
 impl<'a> SourceSampler<'a> {
@@ -30,6 +31,7 @@ impl<'a> SourceSampler<'a> {
             grid,
             terraces,
             corner,
+            reference,
             prepared: Sampler::new(grid, terraces, lines, reference, unit)?,
         })
     }
@@ -53,5 +55,22 @@ impl<'a> SourceSampler<'a> {
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.prepared.retained_bytes()
+    }
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
+    pub fn origin(&self) -> [f64; 2] {
+        self.corner
+    }
+    pub fn has_terraces(&self) -> bool {
+        !self.prepared.order.is_empty()
+    }
+    pub fn terrace_label(&self, x: f64, y: f64) -> std::result::Result<Option<u8>, QueryError> {
+        if ![x, y].into_iter().all(|v| v.is_finite() && v.abs() <= 1e6) {
+            return Err(QueryError::Invalid);
+        }
+        Ok(self
+            .has_terraces()
+            .then(|| self.prepared.side(self.terraces, x, y, None)))
     }
 }

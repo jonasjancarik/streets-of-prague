@@ -18,6 +18,9 @@ pub struct SourceRamps<'a> {
     reference: f64,
 }
 impl<'a> SourceRamps<'a> {
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
     pub fn new(ramps: &'a [Ramp], reference: f64) -> Result<Self> {
         ensure!(query(0., 0., reference), "ramp reference bounds");
         Ok(Self {
@@ -51,6 +54,9 @@ pub struct SourceGrades<'a> {
     reference: f64,
 }
 impl<'a> SourceGrades<'a> {
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
     pub fn new(parts: &'a [Grade], level: i32, reference: f64) -> Result<Self> {
         ensure!(query(0., 0., reference), "grade reference bounds");
         Ok(Self {

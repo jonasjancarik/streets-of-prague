@@ -118,6 +118,9 @@ pub enum QueryError<E> {
     Base(E),
 }
 impl Prepared {
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
     pub fn new(profile: Profile, reference: f64) -> Result<Self> {
         ensure!(profile.source_valid(), "invalid source road profile");
         ensure!(

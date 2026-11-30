@@ -1,0 +1,34 @@
+import './offline-city.mjs';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {gzipSync,gunzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
+import ts from 'typescript';
+import {heightSampler,flatTerraces,terraceAt,stepLineIndex,lineReach,withRamps} from '../src/terrain.ts';
+import {tinSampler,buildTin} from '../src/tin.ts';
+import {withRoadProfile} from '../src/roadProfiles.ts';
+import {withRoadSurfaces} from '../src/roadSurfaces.ts';
+import {withMagistrala} from '../src/magistrala.ts';
+import {bridgeWalk,withBridgeWalk} from '../src/map/bridgeWalk.ts';
+import {withKerbs} from '../src/kerbDrop.ts';
+const root=new URL('../',import.meta.url),source=readFileSync(new URL('src/tileWorker.ts',root),'utf8'),ast=ts.createSourceFile('tileWorker.ts',source,ts.ScriptTarget.Latest,true);
+const body=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text==='groundAt').getText(ast);
+const helpers={heightSampler,flatTerraces,terraceAt,stepLineIndex,lineReach,withRamps,tinSampler,withRoadProfile,withRoadSurfaces,withMagistrala,withBridgeWalk,withKerbs};
+const js=ts.transpileModule(body,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+const groundAt=new Function(...Object.keys(helpers),js+';return groundAt;')(...Object.values(helpers));
+const scalar=v=>Number.isNaN(v)?'nan':v===Infinity?'inf':v===-Infinity?'-inf':Object.is(v,-0)?'-zero':v;
+const sides=[null,{kind:'false'},{kind:'true'},{kind:'label',value:0},{kind:'label',value:1},{kind:'label',value:2}];
+const sideValue=s=>s===null?undefined:s.kind==='label'?s.value:s.kind==='true';
+const rasterFixture=JSON.parse(gunzipSync(readFileSync(new URL('rust/tests/fixtures/ground-walk.json.gz',root)))),kerbs=rasterFixture.kerbs.find(c=>c.name==='full').raster;
+const ways=[{id:'anchor',u:'1238413407',v:'1548698464',hw:'footway',width:2,pts:[[0,1],[4,1]]}],fit=bridgeWalk(ways);if(!fit)throw Error('actual bridge compiler did not create fit');
+const tinFile={box:[0,0,4,4],xy:[[0,0],[4,0],[4,4],[0,4]],h:[[[0,185],[1,180]],[[0,186],[1,180]],[[0,187],[1,180]],[[0,188],[1,180]]],segs:[[0,2,0,1]]},tin=buildTin(tinFile);
+const profile={from:[-4,2],to:[8,2],half:1,shoulder:1,taper:2,elevation:[181,1,0,0],cross:.02};
+const weights=Array.from({length:25},(_,i)=>i<5||i>=20||i%5===0||i%5===4?0:128),patches=[{id:'lower',box:[0,0,4,4],n:[5,5],weights,heights:Array.from({length:25},(_,i)=>183+i*.03),lowerOnly:true},{id:'polynomial',box:[0,0,4,4],n:[5,5],weights:weights.map(w=>w?255:0),z:[184,.2,-.3,.1,0,.1]}];
+const base={box:[0,0,4,4],n:3,step:2,hm:Float32Array.from([10,11,12,13,14,15,16,17,18]),labels:Uint8Array.from([0,1,1,0,2,2,0,2,2]),terraces:[{label:2,h:195,polys:[[[[1,0],[4,0],[4,4],[1,4]]]]}],stepLines:[{l:0,r:2,pts:[[2,0,190,195],[2,4,190,195]]}],unit:.1,ref:180};
+const cases=[];
+function add(name,g){const sample=groundAt(g),queries=[];for(const x of [-.1,0,.1,1,1.5,2,3,4,4.1])for(const y of [-.1,0,1,2,3,4,4.1])for(const side of sides)queries.push({x,y,side,value:scalar(sample(x,y,sideValue(side)))});
+ const data=g?{...g,hm:[...g.hm].map(scalar),labels:g.labels?[...g.labels]:null,tin:undefined,tin_file:g.tin?tinFile:undefined,underpass:undefined,underpass_ways:g.underpass?ways:undefined}:null;
+ cases.push({name,data,queries});}
+for(let mask=0;mask<128;mask++){const g={...base,...mask&1?{tin}:{},...mask&2?{ramps:[{w:1,pts:[[0,0,180],[2,2,184],[4,4,188]]}]}:{},...mask&4?{roadProfile:profile}:{},...mask&8?{roadSurfaces:patches}:{},...mask&16?{magistrala:[[0,1,-2,2,18300,15,6,2,18700,-10]]}:{},...mask&32?{underpass:fit}:{},...mask&64?{kerbs}:{}};add(`complete:${mask}`,g);if(mask%17===0)add(`source-nan:${mask}`,{...g,hm:Float32Array.from(Array(9).fill(NaN))});}
+add('source-no-ground',null);add('no-terraces-lines-labels',{...base,terraces:undefined,stepLines:undefined,labels:null});add('worker-default-reference',{...base,ref:undefined});
+const bytes=Buffer.from(JSON.stringify({source:'Actual complete tileWorker::groundAt and original imported wrappers; all128 optional combinations',hashes:Object.fromEntries(['src/tileWorker.ts','src/terrain.ts','src/tin.ts','src/roadProfiles.ts','src/roadSurfaces.ts','src/magistrala.ts','src/map/bridgeWalk.ts','src/kerbDrop.ts'].map(p=>[p,createHash('sha256').update(readFileSync(new URL(p,root))).digest('hex')])),node:process.versions.node,cases}));
+if(bytes.length>64*1024*1024)throw Error('ground-height fixture cap');writeFileSync(new URL('rust/tests/fixtures/ground-height.json.gz',root),gzipSync(bytes));console.log(JSON.stringify({cases:cases.length,queries:cases.reduce((n,c)=>n+c.queries.length,0),decoded_bytes:bytes.length}));

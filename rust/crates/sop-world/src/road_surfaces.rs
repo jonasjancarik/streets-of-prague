@@ -31,6 +31,9 @@ pub enum QueryError<B, L> {
     Label(L),
 }
 impl<'a> Prepared<'a> {
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
     pub fn new(patches: &'a [Patch], reference: f64) -> Result<Self> {
         Self::indexed(patches, None, reference)
     }

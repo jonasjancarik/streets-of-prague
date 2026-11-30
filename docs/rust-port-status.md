@@ -961,8 +961,11 @@ input/index resource and allocation checks pass; full effective ground compositi
 is still required. See [terrain sampler](rust-terrain-sampler.md).
 An immutable TIN sampler now separately matches 83,256 exact source height/label
 queries and fallback calls, with bounded flat lookup indices and allocation-free
-prepared queries. Its full effective ground-stack/native admission remains open;
-see [TIN sampler](rust-tin-sampler.md).
+prepared queries; see [TIN sampler](rust-tin-sampler.md). The complete borrowed
+ground-height stack now matches 52,542 exact source queries across every optional
+wrapper combination, with allocation-free composition and explicit reference/bounds
+checks. Owned effective inputs and native provider admission remain open; see
+[ground composition](rust-ground-height.md).
 
 Traffic-sign catalogue/ownership/post placement now preserves 424 posts and
 9,968 ordered source provider calls, while retaining the complete 69,812-row

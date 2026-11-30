@@ -171,6 +171,12 @@ fn lists(
     Ok(Lists { start, flat })
 }
 impl SourceSampler {
+    pub fn reference(&self) -> f64 {
+        self.reference
+    }
+    pub fn bounds(&self) -> [f64; 4] {
+        self.tin.file.r#box
+    }
     pub fn new(tin: Arc<Tin>, reference: f64, limits: SourceLimits) -> Result<Self> {
         let hard = SourceLimits::default();
         ensure!(
