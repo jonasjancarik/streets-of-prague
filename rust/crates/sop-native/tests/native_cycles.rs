@@ -17,7 +17,7 @@ mod native_person_contacts;
 mod native_traffic;
 use native_crowd::NativeCrowd;
 use native_motion::NativeMotion;
-use native_motion_bridge::{NativeMotionBridge, cycles};
+use native_motion_bridge::{NativeMotionBridge, PresentationReadiness, cycles};
 use native_traffic::{Candidates, Density, Frame, NativeTraffic, Profile, VehicleAdmission};
 use serde_json::json;
 use sop_core::{
@@ -40,6 +40,27 @@ impl Ground for World {
     }
     fn ready(&self, x: f64, _: f64) -> bool {
         !self.edge || x < 20.
+    }
+}
+struct PresentationUnavailable;
+impl Ground for PresentationUnavailable {
+    fn ready(&self, _: f64, _: f64) -> bool {
+        false
+    }
+    fn height(&self, _: f64, _: f64) -> f64 {
+        panic!("unavailable presentation must not sample missing support")
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        panic!("presentation must not query collision")
+    }
+}
+struct InvalidPresentationHeight;
+impl Ground for InvalidPresentationHeight {
+    fn height(&self, _: f64, _: f64) -> f64 {
+        f64::NAN
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        panic!("presentation must not query collision")
     }
 }
 fn frame<'a>(
@@ -122,6 +143,24 @@ fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases()
     let original = traffic.cycle_poses()[0];
     let id = original.id;
     assert_eq!(original.rider.unwrap().seed, None);
+    let before =
+        json!({"traffic":traffic.status(),"bridge":bridge.status(&motion),"ids":ids.available()});
+    assert_eq!(
+        bridge
+            .presentation_readiness(&motion, &mut traffic, &PresentationUnavailable)
+            .unwrap(),
+        PresentationReadiness::SupportUnavailable
+    );
+    assert_eq!(
+        json!({"traffic":traffic.status(),"bridge":bridge.status(&motion),"ids":ids.available()}),
+        before
+    );
+    assert_eq!(
+        bridge
+            .presentation_readiness(&motion, &mut traffic, &world)
+            .unwrap(),
+        PresentationReadiness::Ready
+    );
     crowd
         .prepare_first(&walk, &world, [-20., -3.], wardrobe, &mut r)
         .unwrap();
@@ -248,6 +287,23 @@ fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases()
         .unwrap();
     assert_eq!(serde_json::to_value(state.bag_poses()).unwrap(), before);
     assert_eq!(ids.available(), available);
+    let retained = json!({"traffic":traffic.status(),"bridge":bridge.status(&motion),"contacts":state.status(),"crowd":crowd.status(),"ids":ids.available()});
+    assert_eq!(
+        bridge
+            .presentation_readiness(&motion, &mut traffic, &PresentationUnavailable)
+            .unwrap(),
+        PresentationReadiness::SupportUnavailable
+    );
+    assert_eq!(
+        json!({"traffic":traffic.status(),"bridge":bridge.status(&motion),"contacts":state.status(),"crowd":crowd.status(),"ids":ids.available()}),
+        retained
+    );
+    assert_eq!(
+        bridge
+            .presentation_readiness(&motion, &mut traffic, &world)
+            .unwrap(),
+        PresentationReadiness::Ready
+    );
     let x = loose.x;
     motion
         .advance_loose_guarded(&world, 1. / 60., false)
@@ -274,6 +330,19 @@ fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases()
     assert!(!motion.loose()[0].held());
     motion.finish_frame_without_contacts().unwrap();
     assert_eq!(motion.loose()[0].vehicle().id(), id);
+    // A provider claiming ready but returning invalid heights is NOT a GPU
+    // readiness interruption. Keep the packets, latch the genuine fault.
+    let retained = serde_json::to_value(bridge.loose_cycle_poses()).unwrap();
+    assert!(matches!(
+        bridge.presentation_readiness(&motion, &mut traffic, &InvalidPresentationHeight),
+        Err(native_motion_bridge::Error::Pose)
+    ));
+    assert!(bridge.fault().is_some());
+    assert_eq!(
+        serde_json::to_value(bridge.loose_cycle_poses()).unwrap(),
+        retained
+    );
+    assert_eq!(ids.available(), available);
     assert!(crowd.retire(event.person));
     assert!(crowd.retire(civilian));
     assert_eq!(ids.available(), 1023);

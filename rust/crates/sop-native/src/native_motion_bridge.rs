@@ -35,6 +35,12 @@ pub enum Error {
     Ownership,
     Cycle(cycles::Error),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "Host adopts presentation guard separately")]
+pub enum PresentationReadiness {
+    Ready,
+    SupportUnavailable,
+}
 impl native_motion::StandingTrafficAccess for Access<'_> {
     fn traffic_actors(
         &self,
@@ -416,6 +422,65 @@ impl NativeMotionBridge {
                 Ok(())
             }
         };
+        self.latch(result)
+    }
+    /// Preflight before cosmetic clocks, close claims or pose extraction. Only
+    /// unavailable support retains the previous presentation without latching.
+    /// All actual owners are still checked for invalid state/duplicate IDs.
+    /// Hold the same immutable Ground view through the ensuing refreshes.
+    /// No gameplay hold, lease, packet, bag, clock or claim is changed here.
+    #[allow(dead_code, reason = "Host adopts presentation guard separately")]
+    pub fn presentation_readiness(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        world: &impl Ground,
+    ) -> Result<PresentationReadiness, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        let result = (|| {
+            if let Some(e) = motion.fatal() {
+                return Err(Error::Motion(e));
+            }
+            let mut ready = traffic.presentation_ready(world).map_err(Error::Traffic)?;
+            self.seen.fill(None);
+            for v in traffic
+                .agents()
+                .iter()
+                .map(|a| a.vehicle())
+                .chain(motion.loose().iter().map(|v| v.vehicle()))
+            {
+                let id = v.id();
+                let slot = self.seen.get_mut(id.slot() as usize).ok_or(Error::Limit)?;
+                if slot.is_some() {
+                    return Err(Error::Ownership);
+                }
+                *slot = Some(id);
+            }
+            for v in motion.loose() {
+                let vehicle = v.vehicle();
+                vehicle
+                    .support
+                    .height
+                    .filter(|h| h.is_finite())
+                    .ok_or(Error::Pose)?;
+                if v.held() {
+                    v.retained_transform().ok_or(Error::Pose)?;
+                } else {
+                    match presentation::car_transform(&vehicle.car, &vehicle.support, world) {
+                        Ok(_) => (),
+                        Err(presentation::ExtractError::Unready) => ready = false,
+                        Err(_) => return Err(Error::Pose),
+                    }
+                }
+            }
+            Ok(if ready {
+                PresentationReadiness::Ready
+            } else {
+                PresentationReadiness::SupportUnavailable
+            })
+        })();
         self.latch(result)
     }
     /// Initialize is initialize()+refresh only. Afterwards refresh once after

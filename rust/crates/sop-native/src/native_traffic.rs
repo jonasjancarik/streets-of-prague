@@ -1545,6 +1545,42 @@ impl NativeTraffic {
         let result = self.extract(world);
         self.latch(result)
     }
+    /// Presentation-only preflight. False means precisely an unavailable
+    /// car_transform support query, never a gameplay hold or invalid body.
+    /// Scan all agents so an unavailable one cannot hide an invalid peer.
+    #[allow(dead_code, reason = "Host adopts presentation guard separately")]
+    pub(crate) fn presentation_ready(&mut self, world: &impl Ground) -> Result<bool, NetworkError> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        let result = (|| {
+            let mut ready = true;
+            for a in self.traffic.agents() {
+                let v = a.vehicle();
+                v.support
+                    .height
+                    .filter(|h| h.is_finite())
+                    .ok_or(NetworkError::Invalid("native traffic support height"))?;
+                if held(&self.held_mask, v.id()) {
+                    self.paint_cache
+                        .get(v.id().slot() as usize)
+                        .and_then(|cached| *cached)
+                        .filter(|(id, _, _)| *id == v.id())
+                        .ok_or(NetworkError::Invalid("held traffic transform unavailable"))?;
+                } else {
+                    match presentation::car_transform(&v.car, &v.support, world) {
+                        Ok(_) => (),
+                        Err(presentation::ExtractError::Unready) => ready = false,
+                        Err(_) => {
+                            return Err(NetworkError::Invalid("native traffic body transform"));
+                        }
+                    }
+                }
+            }
+            Ok(ready)
+        })();
+        self.latch(result)
+    }
     pub fn scratch_bytes(&self) -> usize {
         self.snapshot.circles.capacity() * std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
