@@ -37,7 +37,8 @@ corpora remain exact after preserving the source additive/direct distinction.
 Input collections must still represent the actual effective tile worker data.
 Road groups must preserve the original source object enumeration order: the
 existing bounded MVP TileMetadata's sorted roads map is insufficient evidence
-for that order. The production worker-input adapter must retain it separately.
+for that order. The [road-order helper](rust-road-order.md) now retains original
+JSON order; the production worker-input adapter must bind it to the same data.
 Raw declared map fixture inputs do not certify landmark/building selection,
 upstream land trimming, bridge-room or height readiness. Native tree rendering,
 trunk stamping admission and complete movement/camera world activation remain
