@@ -94,6 +94,41 @@ fn setup() -> (Owner, Reader, Retained, Controller, Host) {
         Controller::new(false, Policy::default(), &mut owner.effects(&mut host)).unwrap();
     (owner, reader, guard, controller, host)
 }
+#[test]
+fn actual_consumption_is_observed_only_after_callback_and_held_poll_retires_connections() {
+    let (mut owner, mut reader, _retained, mut controller, mut host) = setup();
+    let token = enter(&mut owner, &mut controller, &mut host);
+    reader.poll();
+    let key = MediaKey::from(token);
+    let mut worker = owner.worker(token).unwrap();
+    assert_eq!(worker.profile(44100, 2), Push::Accepted);
+    assert_eq!(worker.pcm(&[[0.1, -0.2]]), Push::Accepted);
+    assert_eq!(
+        owner.playback().next().unwrap().1,
+        0,
+        "decode is not playback"
+    );
+    assert!(matches!(reader.peek(key), DecodedFrame::Pcm { .. }));
+    reader.consume(key);
+    assert_eq!(
+        owner.playback().next().unwrap().1,
+        0,
+        "observation waits for bounded poll"
+    );
+    reader.poll();
+    assert_eq!(owner.playback().next().unwrap().1, 1);
+    controller
+        .apply(Command::Set(false), &mut owner.effects(&mut host))
+        .unwrap();
+    drop(worker);
+    while let Some(notice) = owner.peek_notice() {
+        owner.acknowledge(notice);
+    }
+    assert_eq!(owner.reap(), 0);
+    // Exactly the operation used by Voice while held: no DSP or PCM time tick.
+    DecodedMedia::poll(&mut reader);
+    assert_eq!(owner.reap(), 1);
+}
 fn enter(owner: &mut Owner, c: &mut Controller, h: &mut Host) -> StreamToken {
     c.apply(Command::Pick(0), &mut owner.effects(h)).unwrap();
     let car = h.owner(0);

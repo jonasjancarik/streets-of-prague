@@ -1,6 +1,6 @@
 //! Private injected media lifecycle/handoff. No HTTP/decoder/Playing policy.
 #[path = "media/icy.rs"]
-mod icy;
+pub(super) mod icy;
 #[path = "media/ports.rs"]
 pub(super) mod ports;
 #[path = "media/ring.rs"]
@@ -43,6 +43,7 @@ struct Slot {
     wait: std::sync::Mutex<()>,
     callback_done: AtomicBool,
     profile: AtomicU8,
+    consumed: AtomicU64,
     source_assigned: AtomicBool,
     listeners: AtomicBool,
     connected: AtomicBool,
@@ -66,6 +67,7 @@ impl Slot {
             wait: std::sync::Mutex::new(()),
             callback_done: AtomicBool::new(false),
             profile: AtomicU8::new(0),
+            consumed: AtomicU64::new(0),
             source_assigned: AtomicBool::new(false),
             listeners: AtomicBool::new(false),
             connected: AtomicBool::new(false),
@@ -95,6 +97,7 @@ impl Slot {
         self.input_end.store(0, Ordering::Relaxed);
         self.callback_done.store(false, Ordering::Relaxed);
         self.profile.store(0, Ordering::Relaxed);
+        self.consumed.store(0, Ordering::Relaxed);
         self.source_assigned.store(false, Ordering::Relaxed);
         self.listeners.store(false, Ordering::Relaxed);
         self.connected.store(false, Ordering::Relaxed);
@@ -132,6 +135,7 @@ pub struct Reader {
     shared: Arc<Shared>,
     routes: [Option<MediaKey>; SLOTS],
     pending: Option<(usize, MediaKey, usize)>,
+    consumed: [u64; SLOTS],
     _consumer: PhantomData<Cell<()>>,
 }
 /// Retain this actual owner through callback shutdown. No per-frame cloning.
@@ -275,10 +279,21 @@ impl Owner {
                 shared: shared.clone(),
                 routes: [None; SLOTS],
                 pending: None,
+                consumed: [0; SLOTS],
                 _consumer: PhantomData,
             },
             Retained(shared),
         ))
+    }
+    /// Actual callback-consumed frames, published at connection-poll cadence.
+    /// Queueing/decode readiness alone never reports Playing.
+    pub fn playback(&self) -> impl Iterator<Item = (source::StreamToken, u64)> + '_ {
+        self.logical.iter().flatten().map(|l| {
+            (
+                l.token,
+                self.shared.slots[l.slot].consumed.load(Ordering::Acquire),
+            )
+        })
     }
     pub fn memory() -> Memory {
         let ring_payload = SLOTS * (ENCODED + PCM * 8);
@@ -573,6 +588,13 @@ impl Reader {
     }
     pub fn poll_with(&mut self, mut observe: impl FnMut(Step, MediaKey)) {
         self.pending = None;
+        for (i, route) in self.routes.iter().enumerate() {
+            if route.is_some_and(|key| self.shared.slots[i].matches(key)) {
+                self.shared.slots[i]
+                    .consumed
+                    .store(self.consumed[i], Ordering::Release);
+            }
+        }
         for _ in 0..4 {
             let Some(p) = self.shared.queue.pop() else {
                 break;
@@ -587,6 +609,7 @@ impl Reader {
                 match op[0] {
                     1 => {
                         assert!(self.routes[i].is_none());
+                        self.consumed[i] = 0;
                         self.routes[i] = Some(key);
                     }
                     2 => {
@@ -604,6 +627,9 @@ impl Reader {
     }
 }
 impl DecodedMedia for Reader {
+    fn poll(&mut self) {
+        Reader::poll(self);
+    }
     fn peek(&mut self, key: MediaKey) -> DecodedFrame {
         self.pending = None;
         let Some(i) = self.routes.iter().position(|k| *k == Some(key)) else {
@@ -640,6 +666,7 @@ impl DecodedMedia for Reader {
             && self.shared.slots[i].matches(key)
         {
             assert!(self.shared.slots[i].pcm.consume(h), "unique PCM consumer");
+            self.consumed[i] = self.consumed[i].saturating_add(1);
         }
     }
 }

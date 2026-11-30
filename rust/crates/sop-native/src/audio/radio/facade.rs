@@ -68,8 +68,15 @@ pub struct Attachment {
 pub(in crate::audio) struct Callback {
     dsp: Dsp,
     reader: Box<dyn DecodedMedia + Send>,
+    poll: u8,
 }
 impl Callback {
+    pub fn poll(&mut self) {
+        if self.poll == 0 {
+            self.reader.poll();
+        }
+        self.poll = (self.poll + 1) & 127;
+    }
     pub fn frame(&mut self) -> [f32; 2] {
         self.dsp.frame(&mut *self.reader)
     }
@@ -140,6 +147,7 @@ impl Construction<'_> {
             callback: Callback {
                 dsp,
                 reader: endpoint.reader,
+                poll: 0,
             },
             retained: endpoint.retained,
         })

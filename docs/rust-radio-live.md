@@ -43,3 +43,38 @@ cancellation, full-pool refusal, actual late capacity release, synchronous and
 inline query/cancel completion, asymmetric IPv4/IPv6 byte order, record freeing
 and dropping a request/runtime before its OS callback. They make no external DNS
 or station request. Actual station playback is a later connected receipt.
+
+## Promoted feed and callback handoff
+
+The live HTTP pool now accepts only exact source station URLs at initial entry.
+Redirects stay anonymous HTTPS on port 443, with the existing five-hop/URL/header/
+chunk caps and CORS checks. It uses the cancellable Windows resolver; other
+platforms explicitly refuse live construction. Existing owned-loopback behavior
+is retained. Source-observed MP3 `text/plain`, `audio/mp3` and octet-stream bodies
+are additionally admitted by the live body profile, with actual MPEG decoding
+still required. An explicit valid ICY interval uses the existing bounded deframer;
+metadata is skipped, never presented as station PCM or interpreted as source UI.
+HTTP byte counts include metadata while ring bytes contain audio only.
+
+`DecodedMedia::poll` is a default no-op for existing controlled endpoints. Actual
+Voice polls retained connection metadata every 128 requested stereo output frames,
+including while its context clock is held. This acknowledges disconnections and
+publishes actual PCM-consumed frame counts without advancing PCM or DSP time.
+The callback uses local counters and bounded stores at polling boundaries, not a
+new atomic increment for every sample. Native Playing can therefore follow real
+callback consumption, rather than queued encoded bytes or a first decoded packet.
+
+No arbitrary prebuffer delay is introduced: the persistent MP3 reader's actual
+header/frame synchronization and first decoded packet are the minimum input
+requirements. Output availability begins with that packet. Network/startup latency
+and differences from browser buffering must be measured on the connected build.
+The feed preserves progress deadlines and bounded backpressure, without retrying
+failed requests or buffering a whole body. Per-network parsing/TLS/OS allocations
+remain separate from ring/decoder budgets as in the original HTTP notes.
+
+All 55 focused native radio CPU tests pass with owned-loopback permission,
+including the genuine MP3 feed, source/controlled graphs, no-heap callback and
+late cancellation tests. New checks cover text/ICY body admission and actual
+consumed-frame observation plus held connection retirement. Strict all-target
+native Clippy passes. No external station request or device/GPU run was made for
+this prerequisite; host policy, workers and user controls still need installation.

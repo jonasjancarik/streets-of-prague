@@ -1042,6 +1042,9 @@ impl Iterator for Voice {
         if let Some(right) = self.right.take() {
             return Some(right);
         }
+        if let Some(radio) = &mut self.radio {
+            radio.poll();
+        }
         if !self.mix.running() {
             let output = self.mix.frame([[0.0; 2]; 9]);
             self.right = Some(output[1]);

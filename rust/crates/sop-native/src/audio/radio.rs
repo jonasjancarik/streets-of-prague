@@ -12,13 +12,10 @@ pub(super) use transport::Link;
 #[cfg(test)]
 #[path = "radio/facade_tests.rs"]
 mod facade_tests;
-#[cfg(test)]
 #[path = "radio/http.rs"]
 mod http;
-#[cfg(test)]
 #[path = "radio/media.rs"]
 mod media;
-#[cfg(test)]
 #[path = "radio/mp3.rs"]
 mod mp3;
 #[cfg(test)]
@@ -26,7 +23,7 @@ mod mp3;
 mod tests;
 #[path = "radio/transport.rs"]
 mod transport;
-#[cfg(all(test, windows))]
+#[cfg(windows)]
 #[path = "radio/windows_dns.rs"]
 mod windows_dns;
 use sop_app::sound::radio as source;
@@ -95,6 +92,9 @@ pub enum DecodedFrame {
     },
 }
 pub trait DecodedMedia {
+    /// Connection/observation handoff only, including while context time is held.
+    /// No PCM consumption, allocation, blocking or DSP-time advancement.
+    fn poll(&mut self) {}
     fn peek(&mut self, stream: MediaKey) -> DecodedFrame;
     fn consume(&mut self, stream: MediaKey);
 }

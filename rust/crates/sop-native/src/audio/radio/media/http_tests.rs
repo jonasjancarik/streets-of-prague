@@ -11,6 +11,39 @@ use std::{
 };
 const MP3: &[u8] = include_bytes!("../../../../../../tests/fixtures/radio-mp3/sine440.mp3");
 const ORIGIN: &str = "http://127.0.0.1:19";
+#[test]
+fn actual_source_body_profile_strips_icy_and_admits_source_observed_text_mp3_mime() {
+    let wire = b"abc\x01metadata paddingdef\x00";
+    assert_eq!(&wire[4..20], b"metadata padding");
+    let (addr, thread) = server(move |mut stream| {
+        write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: text/plain\r\nicy-metaint: 3\r\nContent-Length: {}\r\n\r\n", wire.len()).unwrap();
+        for slice in wire.chunks(2) {
+            stream.write_all(slice).unwrap();
+        }
+    });
+    let (mut owner, _reader, _guard, mut c, mut host) = setup();
+    let token = enter(&mut owner, &mut c, &mut host);
+    let (
+        p,
+        DecoderPorts {
+            mut input,
+            output: _output,
+        },
+    ) = owner.worker(token).unwrap().split();
+    let pool = http::Pool::owned_loopback(&[addr]).unwrap();
+    let job = pool
+        .prepare(&format!("http://{addr}/audio"), ORIGIN, p)
+        .unwrap()
+        .with_source_body();
+    let receipt = std::thread::spawn(move || job.run()).join().unwrap();
+    thread.join().unwrap();
+    assert_eq!(receipt.outcome, Outcome::Eof);
+    assert_eq!(receipt.bytes, wire.len() as u64);
+    let mut bytes = [0; 32];
+    assert_eq!(input.read(&mut bytes), ReadState::Data(6));
+    assert_eq!(&bytes[..6], b"abcdef");
+    assert_eq!(input.read(&mut bytes), ReadState::End(InputEnd::Eof));
+}
 fn server(
     action: impl FnOnce(TcpStream) + Send + 'static,
 ) -> (SocketAddr, std::thread::JoinHandle<()>) {

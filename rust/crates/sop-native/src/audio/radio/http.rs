@@ -1,4 +1,5 @@
-//! Private owned-loopback HTTP1 byte feed. No DNS/TLS/stations/media events.
+//! Bounded anonymous HTTP1 byte feed. Owned-loopback tests preserve their narrow
+//! profile; live source stations use cancellable Windows DNS and normal TLS.
 use super::media::{
     Push,
     ports::{EncodedProducer, InputEnd},
@@ -38,6 +39,7 @@ pub enum Reason {
     Client,
     Jobs,
     Counter,
+    Platform,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -83,6 +85,9 @@ impl Default for Timing {
 struct Shared {
     endpoints: [Option<SocketAddr>; 4],
     active: AtomicU8,
+    live: bool,
+    #[cfg(windows)]
+    dns: Option<Arc<super::windows_dns::Resolver>>,
 }
 pub struct Pool(Arc<Shared>);
 struct Permit(Arc<Shared>);
@@ -97,6 +102,7 @@ pub struct Job {
     origin: String,
     permit: Permit,
     timing: Timing,
+    body_live: bool,
 }
 impl Pool {
     pub fn owned_loopback(endpoints: &[SocketAddr]) -> Result<Self, Outcome> {
@@ -115,7 +121,29 @@ impl Pool {
         Ok(Self(Arc::new(Shared {
             endpoints: slots,
             active: AtomicU8::new(0),
+            live: false,
+            #[cfg(windows)]
+            dns: None,
         })))
+    }
+    /// Only actual source station URLs initiate live requests. Redirects remain
+    /// HTTPS and anonymous, with source CORS checks and a five-hop cap.
+    #[cfg(windows)]
+    pub fn stations() -> Result<Self, Outcome> {
+        Ok(Self(Arc::new(Shared {
+            endpoints: [None; 4],
+            active: AtomicU8::new(0),
+            live: true,
+            dns: Some(Arc::new(super::windows_dns::Resolver::new())),
+        })))
+    }
+    #[cfg(not(windows))]
+    pub fn stations() -> Result<Self, Outcome> {
+        Err(Outcome::Unsupported(Reason::Platform))
+    }
+    #[cfg(windows)]
+    pub fn dns_stats(&self) -> Option<super::windows_dns::Stats> {
+        self.0.dns.as_ref().map(|r| r.stats())
     }
     pub fn prepare(
         &self,
@@ -124,6 +152,13 @@ impl Pool {
         producer: EncodedProducer,
     ) -> Result<Job, Outcome> {
         let request = parse(url)?;
+        if self.0.live
+            && !super::source::STATIONS
+                .iter()
+                .any(|s| s.url == request.as_str())
+        {
+            return Err(Outcome::Unsupported(Reason::Scope));
+        }
         self.0.admit(&request)?;
         let origin_url = parse(origin)?;
         if origin_url.path() != "/" || origin_url.query().is_some() {
@@ -145,6 +180,7 @@ impl Pool {
             origin,
             permit: Permit(self.0.clone()),
             timing: Timing::default(),
+            body_live: self.0.live,
         })
     }
     pub fn active(&self) -> u8 {
@@ -153,6 +189,13 @@ impl Pool {
 }
 impl Shared {
     fn admit(&self, url: &Url) -> Result<(), Outcome> {
+        if self.live {
+            return if url.scheme() == "https" && url.port_or_known_default() == Some(443) {
+                Ok(())
+            } else {
+                Err(Outcome::Unsupported(Reason::Scope))
+            };
+        }
         if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") {
             return Err(Outcome::Unsupported(Reason::Scope));
         }
@@ -186,6 +229,11 @@ fn parse(value: &str) -> Result<Url, Outcome> {
     Ok(url)
 }
 impl Job {
+    #[cfg(test)]
+    pub(super) fn with_source_body(mut self) -> Self {
+        self.body_live = true;
+        self
+    }
     /// Call on the reserved dedicated HTTP worker, never inside another runtime.
     pub fn run(self) -> Receipt {
         self.run_with(|_| {})
@@ -216,16 +264,21 @@ impl Job {
             }
         };
         hook(&runtime);
-        let client = match Client::builder()
+        let builder = Client::builder()
             .http1_only()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .referer(false)
             .no_proxy()
             .pool_max_idle_per_host(0)
-            .connect_timeout(self.timing.connect)
-            .build()
-        {
+            .connect_timeout(self.timing.connect);
+        #[cfg(windows)]
+        let builder = if let Some(dns) = &self.permit.0.dns {
+            builder.dns_resolver(dns.clone())
+        } else {
+            builder
+        };
+        let client = match builder.build() {
             Ok(c) => c,
             Err(_) => {
                 receipt.outcome = Outcome::Limit(Reason::Client);
@@ -306,10 +359,15 @@ impl Job {
                 receipt.redirects += 1;
                 continue;
             }
-            let length = match body_headers(&response) {
+            let (length, interval) = match body_headers(&response, self.body_live) {
                 Ok(n) => n,
                 Err(e) => return e,
             };
+            let mut deframer = match super::media::icy::Icy::new(interval) {
+                Ok(v) => v,
+                Err(_) => return Outcome::Unsupported(Reason::Icy),
+            };
+            let mut audio = [0; SLICE];
             let mut empty = 0;
             loop {
                 let deadline = tokio::time::Instant::now() + self.timing.body;
@@ -324,6 +382,9 @@ impl Job {
                 {
                     Ok(Ok(Some(b))) => b,
                     Ok(Ok(None)) => {
+                        if deframer.finish().is_err() {
+                            return Outcome::Unsupported(Reason::Icy);
+                        }
                         return if length.is_some_and(|n| n != receipt.bytes) {
                             Outcome::Network(Phase::Body)
                         } else {
@@ -355,8 +416,15 @@ impl Job {
                         Some(n) => n,
                         None => return Outcome::Limit(Reason::Counter),
                     };
+                    let n = match deframer.push(slice, &mut audio) {
+                        Ok(n) => n,
+                        Err(_) => return Outcome::Unsupported(Reason::Icy),
+                    };
                     loop {
-                        match self.producer.push(slice) {
+                        if n == 0 {
+                            break;
+                        }
+                        match self.producer.push(&audio[..n]) {
                             Push::Accepted => break,
                             Push::Full => {
                                 if self.producer.cancelled() {
@@ -429,7 +497,7 @@ fn headers(h: &HeaderMap, origin: &str) -> Result<(), Outcome> {
         _ => Err(Outcome::Unsupported(Reason::Cors)),
     }
 }
-fn body_headers(r: &Response) -> Result<Option<u64>, Outcome> {
+fn body_headers(r: &Response, live: bool) -> Result<(Option<u64>, Option<usize>), Outcome> {
     if !matches!(
         r.version(),
         reqwest::Version::HTTP_10 | reqwest::Version::HTTP_11
@@ -446,10 +514,25 @@ fn body_headers(r: &Response) -> Result<Option<u64>, Outcome> {
     if one(h, "content-encoding")?.is_some_and(|v| !v.eq_ignore_ascii_case("identity")) {
         return Err(Outcome::Unsupported(Reason::Encoding));
     }
-    if one(h, "icy-metaint")?.is_some() {
-        return Err(Outcome::Unsupported(Reason::Icy));
-    }
+    let interval = match one(h, "icy-metaint")? {
+        None => None,
+        Some(v) if live => Some(
+            v.parse::<usize>()
+                .ok()
+                .filter(|n| (1..=1_048_576).contains(n))
+                .ok_or(Outcome::Unsupported(Reason::Icy))?,
+        ),
+        Some(_) => return Err(Outcome::Unsupported(Reason::Icy)),
+    };
     if !one(h, "content-type")?.is_some_and(|v| {
+        let mime = v.split(';').next().unwrap_or("").trim();
+        if live
+            && ["audio/mp3", "application/octet-stream", "text/plain"]
+                .iter()
+                .any(|v| mime.eq_ignore_ascii_case(v))
+        {
+            return true;
+        }
         v.split(';')
             .next()
             .unwrap_or("")
@@ -482,9 +565,9 @@ fn body_headers(r: &Response) -> Result<Option<u64>, Outcome> {
         {
             return Err(Outcome::Unsupported(Reason::Range));
         }
-        return Ok(Some(end + 1));
+        return Ok((Some(end + 1), interval));
     } else if one(h, "content-range")?.is_some() {
         return Err(Outcome::Unsupported(Reason::Range));
     }
-    Ok(r.content_length())
+    Ok((r.content_length(), interval))
 }
