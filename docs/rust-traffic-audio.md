@@ -48,8 +48,17 @@ range equality, pan and gain automation. Native tests check audible output,
 Horns gain, hold/mute/epoch, late callback, queue/tail saturation, provider
 unwind and zero allocation/PCM-owner destruction on update/render/retirement.
 
-The live producer must preserve honk XY at the controller callback seam,
-before route movement, and consume each actual controller event once. Rendering
-a post-step pose is not an event origin. Actual native scene/device observation
+`NativeTraffic::honk_origins()` preserves owned ID/XY/class immediately before
+the actual controller update, through later movement and retirement. After each
+successful `Receipt.updated`, the host calls `State::consume_honks` with those
+origins and ordered events, actual `PassingListener`, and an `EventStamp` made
+from scene epoch and `NativeTraffic::step_sequence()`. The stamp is native
+transport deduplication, separate from source Sound behavior. No-device, held,
+full and invalid events are consumed once, never played later. The child retains
+a1024-slot generation-checked origin index, accepts at most2048 events per step,
+and reports refusals/missing origins/unsupported classes separately. Per-event
+toot admission is independent; no batch atomicity is claimed. Existing tails
+survive epoch changes. Rendering a post-step pose is not an event origin.
+Actual native scene/device observation
 is integration-owned; no complete city population, globally identical RNG,
 collision-transfer, or full audio parity is claimed here.

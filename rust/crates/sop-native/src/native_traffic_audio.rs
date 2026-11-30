@@ -4,8 +4,26 @@
 //! Missing cohort data never becomes known-empty; detached loose cars are not
 //! members of source SoundState.traffic and therefore do not belong in this list.
 use crate::audio;
+use crate::native_traffic::{Event, HonkOrigin};
+use sop_app::sound::EventStamp;
+use sop_core::traffic::TrafficEvent;
 use sop_core::{interaction::distance, traffic::Agent, vehicle::FourWheelClass};
 const SOURCES: usize = 1024;
+const EVENTS: usize = 2048;
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct HonkReceipt {
+    pub observed: u64,
+    pub queued: u64,
+    pub inactive: u64,
+    pub out_of_range: u64,
+    pub unsupported: u64,
+    pub missing_origin: u64,
+    pub full: u64,
+    pub invalid: u64,
+    pub no_device: u64,
+    pub refused: bool,
+    pub duplicate: bool,
+}
 pub enum Sources<'a> {
     Unavailable,
     Known(&'a [Agent]),
@@ -40,6 +58,12 @@ pub struct State {
     no_device: u64,
     invalid: u64,
     max_heard: u8,
+    origins: Vec<Option<HonkOrigin>>,
+    honk_step: Option<EventStamp>,
+    honks: HonkReceipt,
+    last_honks: Option<HonkReceipt>,
+    duplicate_steps: u64,
+    refused_steps: u64,
 }
 impl Default for State {
     fn default() -> Self {
@@ -58,10 +82,127 @@ impl State {
             no_device: 0,
             invalid: 0,
             max_heard: 0,
+            origins: vec![None; SOURCES],
+            honk_step: None,
+            honks: HonkReceipt::default(),
+            last_honks: None,
+            duplicate_steps: 0,
+            refused_steps: 0,
         }
     }
     pub fn last(&self) -> Option<Receipt> {
         self.last
+    }
+    /// Consume a successful native controller step once, including when the
+    /// context is missing/muted/full. The stamp is native event transport only;
+    /// it does not change source Sound.toot or retry an audio refusal.
+    pub fn consume_honks(
+        &mut self,
+        step: EventStamp,
+        events: &[Event],
+        origins: &[HonkOrigin],
+        listener: audio::PassingListener,
+        mut sound: Option<&mut audio::Sound>,
+    ) -> HonkReceipt {
+        let mut receipt = HonkReceipt::default();
+        if self.honk_step.is_some_and(|old| {
+            step.epoch < old.epoch || (step.epoch == old.epoch && step.sequence <= old.sequence)
+        }) {
+            receipt.duplicate = true;
+            self.duplicate_steps = self.duplicate_steps.saturating_add(1);
+            self.last_honks = Some(receipt);
+            return receipt;
+        }
+        self.honk_step = Some(step);
+        self.origins.fill(None);
+        let mut refused = origins.len() > SOURCES || events.len() > EVENTS;
+        if !refused {
+            for origin in origins {
+                let Some(slot) = self.origins.get_mut(origin.id.slot() as usize) else {
+                    refused = true;
+                    break;
+                };
+                if slot.is_some() {
+                    refused = true;
+                    break;
+                }
+                *slot = Some(*origin);
+            }
+        }
+        if refused {
+            receipt.refused = true;
+            self.refused_steps = self.refused_steps.saturating_add(1);
+            self.last_honks = Some(receipt);
+            return receipt;
+        }
+        let listener_valid = [listener.x, listener.y].into_iter().all(f64::is_finite)
+            && !listener
+                .right
+                .is_some_and(|r| !r.x.is_finite() || !r.z.is_finite());
+        for event in events {
+            let Event::Controller(TrafficEvent::Honk { actor, long }) = event else {
+                continue;
+            };
+            receipt.observed += 1;
+            let origin = self
+                .origins
+                .get(actor.slot() as usize)
+                .copied()
+                .flatten()
+                .filter(|o| o.id == *actor);
+            let Some(origin) = origin else {
+                receipt.missing_origin += 1;
+                continue;
+            };
+            if !ordinary(origin.class) {
+                receipt.unsupported += 1;
+                continue;
+            }
+            let east = origin.x - listener.x;
+            let north = origin.y - listener.y;
+            let distance = distance(east, north);
+            if !listener_valid
+                || ![origin.x, origin.y, distance]
+                    .into_iter()
+                    .all(f64::is_finite)
+            {
+                receipt.invalid += 1;
+                continue;
+            }
+            let Some(sound) = sound.as_deref_mut() else {
+                receipt.no_device += 1;
+                continue;
+            };
+            match sound.toot(audio::TootInput {
+                distance,
+                east,
+                north,
+                right: listener.right,
+                kind: audio::HornKind::Car,
+                long: *long,
+            }) {
+                audio::TootSubmission::Queued => receipt.queued += 1,
+                audio::TootSubmission::Inactive => receipt.inactive += 1,
+                audio::TootSubmission::OutOfRange => receipt.out_of_range += 1,
+                audio::TootSubmission::UnsupportedKind => receipt.unsupported += 1,
+                audio::TootSubmission::Invalid => receipt.invalid += 1,
+                audio::TootSubmission::Full => receipt.full += 1,
+            }
+        }
+        macro_rules! sum {($($field:ident),*)=>{$(self.honks.$field=self.honks.$field.saturating_add(receipt.$field);)*}}
+        sum!(
+            observed,
+            queued,
+            inactive,
+            out_of_range,
+            unsupported,
+            missing_origin,
+            full,
+            invalid,
+            no_device
+        );
+        self.last_honks = Some(receipt);
+        receipt
     }
     /// One ordinary Sound.update cadence. Actual backend running/on admission
     /// governs both operations; Game.paused/playing is not a second clock gate.
@@ -185,7 +326,10 @@ impl State {
             "calls":self.calls,"submitted":self.submitted,"unavailable":self.unavailable,"no_device":self.no_device,"invalid":self.invalid,"max_heard":self.max_heard,
             "last":self.last().map(|r|serde_json::json!({"outcome":format!("{:?}",r.outcome),"environment":r.environment.map(|v|format!("{v:?}")),"passing":r.passing.map(|v|format!("{v:?}"))})),
             "scratch_bytes":self.inputs.capacity()*std::mem::size_of::<audio::PassingInput>(),
-            "backend":backend.map(|s|serde_json::json!({"queue_full":s.queue_full,"invalid":s.invalid,"retired":s.retired,"incomplete":s.incomplete}))})
+            "backend":backend.map(|s|serde_json::json!({"queue_full":s.queue_full,"invalid":s.invalid,"retired":s.retired,"incomplete":s.incomplete})),
+            "honks":{"total":self.honks,"last":self.last_honks,"duplicate_steps":self.duplicate_steps,"refused_steps":self.refused_steps,
+                "scratch_bytes":self.origins.capacity()*std::mem::size_of::<Option<HonkOrigin>>(),
+                "backend":sound.map(|s|{let b=s.toot_stats();serde_json::json!({"admitted":b.admitted,"queue_full":b.queue_full,"tails_full":b.tails_full,"invalid":b.invalid,"retired":b.retired,"reserved":b.reserved})})}})
     }
 }
 fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
@@ -194,8 +338,18 @@ fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
     };
     // The admitted eight ordinary source classes have no heavy/two flags.
     // Never infer those flags from mass, Physics presence, model or paint.
-    if !matches!(
-        profile.class,
+    if !ordinary(profile.class) {
+        return Err(Error::UnsupportedClass);
+    }
+    Ok(audio::PassingTraits {
+        electric_variant: profile.variant.as_ref().is_some_and(|v| v.id == "electric"),
+        heavy: false,
+        two: None,
+    })
+}
+fn ordinary(class: FourWheelClass) -> bool {
+    matches!(
+        class,
         FourWheelClass::Hatch
             | FourWheelClass::Sedan
             | FourWheelClass::Suv
@@ -204,14 +358,7 @@ fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
             | FourWheelClass::Estate
             | FourWheelClass::Taxi
             | FourWheelClass::Pickup
-    ) {
-        return Err(Error::UnsupportedClass);
-    }
-    Ok(audio::PassingTraits {
-        electric_variant: profile.variant.as_ref().is_some_and(|v| v.id == "electric"),
-        heavy: false,
-        two: None,
-    })
+    )
 }
 
 #[cfg(test)]
@@ -457,5 +604,186 @@ mod tests {
             ));
             render(&mut voice, 1024);
         });
+    }
+    fn origin(t: &Traffic) -> HonkOrigin {
+        let v = t.agents()[0].vehicle();
+        HonkOrigin {
+            id: v.id(),
+            x: v.car.x,
+            y: v.car.y,
+            class: v.car.four_wheel().unwrap().class,
+        }
+    }
+    fn honk(origin: HonkOrigin, long: bool) -> Event {
+        Event::Controller(TrafficEvent::Honk {
+            actor: origin.id,
+            long,
+        })
+    }
+    fn stamp(sequence: u64) -> EventStamp {
+        EventStamp { epoch: 1, sequence }
+    }
+    #[test]
+    fn precontroller_owned_origin_survives_retirement_and_step_consumption_does_not_replay() {
+        let (_g, _b, ids, t) = traffic("hatch");
+        let o = origin(&t);
+        let l = listener(&t);
+        let events = [
+            honk(o, false),
+            Event::Controller(TrafficEvent::Retired { actor: o.id }),
+        ];
+        drop(t);
+        assert!(!ids.is_live(o.id));
+        let mut state = State::new();
+        let (mut sound, mut voice) = sound();
+        let r = state.consume_honks(stamp(1), &events, &[o], l, Some(&mut sound));
+        assert_eq!((r.observed, r.queued, r.missing_origin), (1, 1, 0));
+        let rng = audio::traffic_test_support::random(&sound);
+        assert!(
+            state
+                .consume_honks(stamp(1), &events, &[o], l, Some(&mut sound))
+                .duplicate
+        );
+        assert_eq!(audio::traffic_test_support::random(&sound), rng);
+        assert!(render(&mut voice, 4410) > 1e-4);
+        let no_device = state.consume_honks(stamp(2), &events, &[o], l, None);
+        assert_eq!(no_device.no_device, 1);
+        assert!(
+            state
+                .consume_honks(stamp(2), &events, &[o], l, Some(&mut sound))
+                .duplicate
+        );
+        assert_eq!(sound.toot_stats().admitted, 1);
+        let r = state.consume_honks(
+            EventStamp {
+                epoch: 2,
+                sequence: 0,
+            },
+            &events,
+            &[o],
+            l,
+            Some(&mut sound),
+        );
+        assert_eq!(r.queued, 1);
+        assert!(
+            state
+                .consume_honks(stamp(3), &events, &[o], l, Some(&mut sound))
+                .duplicate
+        );
+        assert_eq!(state.status(Some(&sound))["honks"]["total"]["observed"], 3);
+    }
+    #[test]
+    fn missing_unsupported_and_duplicate_origins_never_invent_a_horn_or_pitch_draw() {
+        let (_g, _b, _ids, t) = traffic("hatch");
+        let o = origin(&t);
+        let l = listener(&t);
+        let e = [honk(o, true)];
+        let mut state = State::new();
+        let (mut sound, _voice) = sound();
+        let rng = audio::traffic_test_support::random(&sound);
+        assert_eq!(
+            state
+                .consume_honks(stamp(1), &e, &[], l, Some(&mut sound))
+                .missing_origin,
+            1
+        );
+        let bad = HonkOrigin {
+            class: FourWheelClass::Police,
+            ..o
+        };
+        assert_eq!(
+            state
+                .consume_honks(stamp(2), &e, &[bad], l, Some(&mut sound))
+                .unsupported,
+            1
+        );
+        assert!(
+            state
+                .consume_honks(stamp(3), &e, &[o, o], l, Some(&mut sound))
+                .refused
+        );
+        assert_eq!(audio::traffic_test_support::random(&sound), rng);
+        assert_eq!(sound.toot_stats().admitted, 0);
+    }
+    #[test]
+    fn held_full_and_invalid_honk_outcomes_are_once_only_and_transport_has_no_heap_work() {
+        let (_g, _b, _ids, t) = traffic("hatch");
+        let o = origin(&t);
+        let l = listener(&t);
+        let e = [honk(o, true)];
+        let mut state = State::new();
+        let (mut sound, mut voice) = sound();
+        sound.sync_source_state(
+            Gate {
+                running: false,
+                on: true,
+                playing: false,
+            },
+            false,
+        );
+        assert_eq!(
+            state
+                .consume_honks(stamp(1), &e, &[o], l, Some(&mut sound))
+                .inactive,
+            1
+        );
+        sound.sync_source_state(
+            Gate {
+                running: true,
+                on: true,
+                playing: false,
+            },
+            false,
+        );
+        assert!(
+            state
+                .consume_honks(stamp(1), &e, &[o], l, Some(&mut sound))
+                .duplicate
+        );
+        let mut invalid = l;
+        invalid.x = f64::NAN;
+        assert_eq!(
+            state
+                .consume_honks(stamp(2), &e, &[o], invalid, Some(&mut sound))
+                .invalid,
+            1
+        );
+        audio::traffic_test_support::audit_allocations(|| {
+            assert_eq!(
+                state
+                    .consume_honks(stamp(3), &e, &[o], l, Some(&mut sound))
+                    .queued,
+                1
+            );
+            assert!(render(&mut voice, 4410) > 1e-4);
+        });
+        for _ in 0..15 {
+            assert_eq!(
+                sound.toot(audio::TootInput {
+                    distance: 5.,
+                    east: 5.,
+                    north: 0.,
+                    right: None,
+                    kind: audio::HornKind::Car,
+                    long: true
+                }),
+                audio::TootSubmission::Queued
+            );
+        }
+        let rng = audio::traffic_test_support::random(&sound);
+        assert_eq!(
+            state
+                .consume_honks(stamp(4), &e, &[o], l, Some(&mut sound))
+                .full,
+            1
+        );
+        assert!(
+            state
+                .consume_honks(stamp(4), &e, &[o], l, Some(&mut sound))
+                .duplicate
+        );
+        assert_eq!(audio::traffic_test_support::random(&sound), rng);
+        render(&mut voice, 44100 * 2);
+        assert_eq!(sound.toot_stats().reserved, 0);
     }
 }
