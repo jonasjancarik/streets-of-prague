@@ -5,6 +5,7 @@ use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 mod action;
 mod appearance;
+pub mod avatar;
 mod decoder;
 mod hatch;
 mod hatch_cabin;

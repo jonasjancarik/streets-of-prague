@@ -13,6 +13,26 @@ enum Bin {
     Raw(Vec<u8>),
     Aligned(Vec<u32>),
 }
+/// Source Rocketbox metadata remains explicit until its quantized attributes,
+/// skins and Basis textures are interpreted by the separate avatar preparer.
+/// It is never presented to generic Model as an implemented glTF extension.
+pub(super) struct AvatarDocument {
+    pub json: Value,
+    bin: Bin,
+}
+impl AvatarDocument {
+    pub fn bin(&self) -> &[u8] {
+        self.bin.bytes()
+    }
+}
+impl Bin {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Raw(v) => v,
+            Self::Aligned(v) => bytemuck::cast_slice(v),
+        }
+    }
+}
 impl Deref for DecodedGlb {
     type Target = gltf::Document;
     fn deref(&self) -> &Self::Target {
@@ -21,10 +41,7 @@ impl Deref for DecodedGlb {
 }
 impl DecodedGlb {
     pub fn bin(&self) -> &[u8] {
-        match &self.bin {
-            Bin::Raw(v) => v,
-            Bin::Aligned(v) => bytemuck::cast_slice(v),
-        }
+        self.bin.bytes()
     }
 }
 // Browser preflights the same source metadata before its explicit decoder gate.
@@ -36,7 +53,20 @@ struct Plan {
     stride: usize,
     compressed: bool,
     attributes: bool,
+    filter: Filter,
 }
+#[derive(Clone, Copy)]
+enum Filter {
+    None,
+    Exponential,
+    Octahedral,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Generic,
+    Avatar,
+}
+pub(super) const MAX_AVATAR_VIEWS_BYTES: usize = 8 * 1024 * 1024;
 fn number(value: &Value, key: &str) -> Result<usize> {
     usize::try_from(
         value[key]
@@ -60,10 +90,23 @@ fn span(start: usize, length: usize, limit: usize) -> Result<Range<usize>> {
     Ok(start..end)
 }
 pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
-    ensure!(
-        bytes.len() <= crate::MAX_ASSET_BYTES,
-        "model exceeds byte budget"
-    );
+    let (root, bin) = parts(bytes, Purpose::Generic)?;
+    let typed: gltf::json::Root =
+        serde_json::from_value(root).context("expanded meshopt document")?;
+    let document = gltf::Document::from_json(typed).context("invalid expanded meshopt document")?;
+    Ok(DecodedGlb { document, bin })
+}
+pub(super) fn load_avatar(bytes: &[u8]) -> Result<AvatarDocument> {
+    let (json, bin) = parts(bytes, Purpose::Avatar)?;
+    Ok(AvatarDocument { json, bin })
+}
+fn parts(bytes: &[u8], purpose: Purpose) -> Result<(Value, Bin)> {
+    let budget = if purpose == Purpose::Avatar {
+        MAX_AVATAR_VIEWS_BYTES
+    } else {
+        crate::MAX_ASSET_BYTES
+    };
+    ensure!(bytes.len() <= budget, "model exceeds byte budget");
     let container = gltf::binary::Glb::from_slice(bytes).context("foreground GLB container")?;
     ensure!(
         container.json.len() <= MAX_JSON,
@@ -88,14 +131,23 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
         .context("model bufferViews missing")?;
     ensure!(views.len() <= MAX_VIEWS, "model view budget exceeded");
     if !views.iter().any(|v| v["extensions"].get(EXT).is_some()) {
+        ensure!(
+            purpose == Purpose::Generic,
+            "qualified avatar requires source meshopt streams"
+        );
         let parsed = gltf::Gltf::from_slice(bytes).context("foreground GLB")?;
-        return Ok(DecodedGlb {
-            document: parsed.document,
-            bin: Bin::Raw(parsed.blob.context("GLB BIN chunk")?),
-        });
+        return Ok((root, Bin::Raw(parsed.blob.context("GLB BIN chunk")?)));
     }
     for extension in root["extensionsRequired"].as_array().into_iter().flatten() {
-        ensure!(extension == EXT, "unsupported required model extension");
+        ensure!(
+            extension == EXT
+                || (purpose == Purpose::Avatar
+                    && matches!(
+                        extension.as_str(),
+                        Some("KHR_mesh_quantization" | "KHR_texture_basisu")
+                    )),
+            "unsupported required model extension"
+        );
     }
     let buffers = root["buffers"]
         .as_array()
@@ -118,9 +170,12 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
         source_length <= input.len() && input.len() - source_length <= 3,
         "GLB source buffer length disagrees"
     );
+    if purpose == Purpose::Avatar {
+        super::avatar::preflight(&root, input)?;
+    }
     let fallback_length = number(&buffers[1], "byteLength")?;
     ensure!(
-        fallback_length <= crate::MAX_ASSET_BYTES,
+        fallback_length <= budget,
         "meshopt fallback buffer exceeds budget"
     );
     let mut plans = Vec::with_capacity(views.len());
@@ -130,7 +185,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
         let length = number(view, "byteLength")?;
         ensure!(length > 0, "empty meshopt view");
         let compressed = view["extensions"].get(EXT);
-        let (source, count, stride, attributes) = if let Some(ext) = compressed {
+        let (source, count, stride, attributes, filter) = if let Some(ext) = compressed {
             ensure!(
                 number(view, "buffer")? == 1 && number(ext, "buffer")? == 0,
                 "unsupported meshopt buffer mapping"
@@ -141,13 +196,19 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
                 count > 0 && count.checked_mul(stride) == Some(length),
                 "meshopt count/stride disagrees with view"
             );
-            let attributes = match ext["mode"].as_str() {
+            let (attributes, filter) = match ext["mode"].as_str() {
                 Some("ATTRIBUTES") => {
-                    ensure!(
-                        stride == 12 && ext["filter"] == "EXPONENTIAL",
-                        "unsupported meshopt attribute stride/filter"
-                    );
-                    true
+                    let filter = match ext["filter"].as_str().unwrap_or("NONE") {
+                        "EXPONENTIAL" if stride == 12 => Filter::Exponential,
+                        "NONE" if purpose == Purpose::Avatar && matches!(stride, 4 | 8 | 64) => {
+                            Filter::None
+                        }
+                        "OCTAHEDRAL" if purpose == Purpose::Avatar && stride == 4 => {
+                            Filter::Octahedral
+                        }
+                        _ => bail!("unsupported meshopt attribute stride/filter"),
+                    };
+                    (true, filter)
                 }
                 Some("TRIANGLES") => {
                     ensure!(
@@ -156,7 +217,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
                             && ext.get("filter").is_none_or(|f| f == "NONE"),
                         "unsupported meshopt triangle stride/filter"
                     );
-                    false
+                    (false, Filter::None)
                 }
                 _ => bail!("unsupported meshopt mode"),
             };
@@ -181,6 +242,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
                 count,
                 stride,
                 attributes,
+                filter,
             )
         } else {
             ensure!(
@@ -192,16 +254,17 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
                 0,
                 0,
                 false,
+                Filter::None,
             )
         };
-        let destination = span(output_length, length, crate::MAX_ASSET_BYTES)?;
+        let destination = span(output_length, length, budget)?;
         output_length = destination
             .end
             .checked_add(3)
             .context("meshopt aligned size overflow")?
             & !3;
         ensure!(
-            output_length <= crate::MAX_ASSET_BYTES,
+            output_length <= budget,
             "aggregate decoded meshopt budget exceeded"
         );
         plans.push(Plan {
@@ -211,6 +274,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
             stride,
             compressed: compressed.is_some(),
             attributes,
+            filter,
         });
     }
     destinations.sort_by_key(|r| r.start);
@@ -227,7 +291,9 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
     );
     for accessor in accessors {
         ensure!(
-            accessor.get("sparse").is_none() && !accessor["normalized"].as_bool().unwrap_or(false),
+            accessor.get("sparse").is_none()
+                && (purpose == Purpose::Avatar
+                    || !accessor["normalized"].as_bool().unwrap_or(false)),
             "unsupported meshopt accessor layout"
         );
         let view = views
@@ -239,6 +305,24 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
         ) {
             (Some("VEC3"), 5126) => (12, 4),
             (Some("SCALAR"), 5123) => (2, 2),
+            (Some("VEC2"), 5123)
+                if purpose == Purpose::Avatar && accessor["normalized"] == true =>
+            {
+                (4, 2)
+            }
+            (Some("VEC2"), 5126) if purpose == Purpose::Avatar => (8, 4),
+            (Some("VEC3"), 5122)
+                if purpose == Purpose::Avatar && accessor["normalized"] == true =>
+            {
+                (6, 2)
+            }
+            (Some("VEC3"), 5120)
+                if purpose == Purpose::Avatar && accessor["normalized"] == true =>
+            {
+                (3, 1)
+            }
+            (Some("VEC4"), 5121) if purpose == Purpose::Avatar => (4, 1),
+            (Some("MAT4"), 5126) if purpose == Purpose::Avatar => (64, 4),
             _ => bail!("unsupported meshopt accessor type"),
         };
         let count = number(accessor, "count")?;
@@ -280,19 +364,36 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
             v.retain(|v| v != EXT);
         }
     }
-    let typed: gltf::json::Root =
-        serde_json::from_value(root).context("expanded meshopt document")?;
-    let document = gltf::Document::from_json(typed).context("invalid expanded meshopt document")?;
-    Ok(DecodedGlb {
-        document,
-        bin: Bin::Aligned(output),
-    })
+    Ok((root, Bin::Aligned(output)))
 }
 #[cfg(target_arch = "wasm32")]
 fn decode_streams(_input: &[u8], _plans: &[Plan], _output_length: usize) -> Result<Vec<u32>> {
     bail!(
         "compressed foreground models require the browser meshopt decoder; native-only decoder available"
     )
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn decode_oct4(bytes: &mut [u8]) -> Result<()> {
+    // meshoptimizer's scalar octahedral equations (vertexfilter.cpp, MIT,
+    // Arseny Kapoulkine). The native SSE rsqrt approximation changes some
+    // quantized normals by1; this source scalar path matches the shipped WASM.
+    for n in bytes.as_chunks_mut::<4>().0 {
+        let (mut x, mut y) = (f32::from(n[0] as i8), f32::from(n[1] as i8));
+        let z = f32::from(n[2] as i8) - x.abs() - y.abs();
+        let t = z.min(0.);
+        x += if x >= 0. { t } else { -t };
+        y += if y >= 0. { t } else { -t };
+        let length = (x * x + y * y + z * z).sqrt();
+        ensure!(
+            length > 0. && length.is_finite(),
+            "invalid octahedral source normal"
+        );
+        let scale = 127. / length;
+        n[0] = (x * scale).round() as i8 as u8;
+        n[1] = (y * scale).round() as i8 as u8;
+        n[2] = (z * scale).round() as i8 as u8;
+    }
+    Ok(())
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn decode_streams(input: &[u8], plans: &[Plan], output_length: usize) -> Result<Vec<u32>> {
@@ -329,11 +430,15 @@ fn decode_streams(input: &[u8], plans: &[Plan], output_length: usize) -> Result<
         ensure!(status == 0, "meshopt stream decode failed: {status}");
         if plan.attributes {
             unsafe {
-                meshopt::ffi::meshopt_decodeFilterExp(
-                    destination.as_mut_ptr().cast(),
-                    plan.count,
-                    plan.stride,
-                );
+                match plan.filter {
+                    Filter::None => {}
+                    Filter::Exponential => meshopt::ffi::meshopt_decodeFilterExp(
+                        destination.as_mut_ptr().cast(),
+                        plan.count,
+                        plan.stride,
+                    ),
+                    Filter::Octahedral => decode_oct4(destination)?,
+                }
             }
         }
     }
@@ -524,5 +629,76 @@ mod tests {
                 .to_string()
                 .contains("expanded actor geometry exceeds budget")
         );
+    }
+
+    #[test]
+    fn avatar_views_match_actual_three_decoder_without_relaxing_generic_path() {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/rocketbox/female-adult-01.glb"),
+        )
+        .unwrap();
+        assert!(load(&bytes).is_err());
+        let source = load_avatar(&bytes).unwrap();
+        let golden = crate::unpack(include_bytes!(
+            "../../../../tests/fixtures/avatar-views.bin.gz"
+        ))
+        .unwrap();
+        assert_eq!(&golden[..4], b"AVV1");
+        assert_eq!(u32::from_le_bytes(golden[4..8].try_into().unwrap()), 550);
+        let mut at = 8;
+        for (i, view) in source.json["bufferViews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let len = u32::from_le_bytes(golden[at..at + 4].try_into().unwrap()) as usize;
+            at += 4;
+            let start = number(view, "byteOffset").unwrap();
+            assert_eq!(number(view, "byteLength").unwrap(), len);
+            assert_eq!(
+                &source.bin()[start..start + len],
+                &golden[at..at + len],
+                "source avatar view{i}"
+            );
+            at += len;
+        }
+        assert_eq!(at, golden.len());
+        assert!(source.bin().len() <= MAX_AVATAR_VIEWS_BYTES);
+        let glb = gltf::binary::Glb::from_slice(&bytes).unwrap();
+        let root: Value = serde_json::from_slice(&glb.json).unwrap();
+        let bin = glb.bin.unwrap();
+        let reject = |root: Value| assert!(load_avatar(&repack(&root, &bin)).is_err());
+        let mut bad = root.clone();
+        bad["nodes"] = json!(vec![root["nodes"][0].clone(); 257]);
+        assert!(
+            load_avatar(&repack(&bad, &bin))
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("nodes count budget")
+        );
+        let mut bad = root.clone();
+        bad["skins"][0]["joints"].as_array_mut().unwrap().pop();
+        reject(bad);
+        let mut bad = root.clone();
+        bad["bufferViews"][0]["extensions"][EXT]["filter"] = json!("QUATERNION");
+        reject(bad);
+        let mut bad = root.clone();
+        bad["extensionsRequired"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("KHR_unknown_material"));
+        reject(bad);
+        let mut bad = root.clone();
+        bad["accessors"][0]["count"] = json!(u64::MAX);
+        reject(bad);
+        let mut bad = root.clone();
+        bad["images"][0]["uri"] = json!("outside.ktx2");
+        reject(bad);
+        let mut bad = root.clone();
+        bad["buffers"][1]["byteLength"] = json!(MAX_AVATAR_VIEWS_BYTES + 1);
+        reject(bad);
     }
 }

@@ -1,0 +1,6 @@
+//! Life-size source Rocketbox preparation, separate from the simple 64-bone kit.
+//! CPU preparation is not renderer readiness or native visual qualification.
+mod source;
+pub mod texture;
+pub(super) use source::preflight;
+pub use source::*;

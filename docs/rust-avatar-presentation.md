@@ -1,0 +1,131 @@
+# Source life-size avatar preparation
+
+The existing Rust foreground uses the simple `figures.glb` kit and its baked
+action textures. That is a basic walking avatar, not the source Rocketbox
+life-size render path. Stage 5 movement and Stage 8 presentation remain separate
+completion gates. This work does not activate a native replacement yet.
+
+## Qualified identity and CPU foundation
+
+The first qualified test identity is explicit catalogue index 0/seed 0,
+`female-adult-01`. This is a deterministic MVP selection. The source game normally
+uses its saved character name or chooses someone new each game, then maps the
+seed modulo the 14-entry catalogue. No shared city random generator is consumed
+by `AvatarChoice`. Catalogue selection is independent of resource ownership.
+
+`models::avatar::AvatarSource::decode(choice, glb)` prepares source geometry,
+skin hierarchy, inverse bind matrices, material ranges and embedded texture
+metadata/bytes. This is a CPU foundation, not `PreparedAvatar`, GPU readiness,
+or permission to retire the simple kit. Clips, retained mixer/gaze/footing and
+complete renderer resources must follow before native admission.
+
+The selected source contains 3,051 vertices, 13,344 indices and 80 skin joints. Body,
+head and masked hair/opacity primitives remain separate. Actor vertices stay 68
+bytes, with a 12-byte UV/vertex-alpha sidecar; world vertices stay 44 bytes and the
+formed hatch APIs are unchanged. Normalized integer positions, normals, UVs,
+colors and skin weights preserve the actual Three loader semantics, including
+normalization written back into its quantized weight attribute. All 80 joint
+names and inverse bind matrices are retained. Unused facial morph targets are
+not retained, exactly as the source life-size loader clears them.
+
+The loader sanitizes bone names as Three does and checks parent/scene/skin/index
+references, hierarchy cycles, material/catalogue correspondence and source
+texture roles. It keeps the authored root/quantization/inverse bind transforms;
+flattening the rest pose and reusing the 64-joint kit would lose this behavior.
+Three binds these attached skinned meshes with identity `bindMatrix`; its
+`bindMatrixInverse` follows the current mesh-world inverse. The oracle records
+that distinction for subsequent pose evaluation.
+
+The bounded native meshopt boundary now has a separate avatar purpose. It admits
+the actual additional `ATTRIBUTES/NONE` strides 4/8/64 and `OCTAHEDRAL` stride 4,
+with the existing triangle decoder. Generic `Model::decode` still rejects the
+required avatar extensions it does not implement. The avatar path retains
+`KHR_mesh_quantization` and `KHR_texture_basisu` metadata for its explicit
+interpreters. Unknown modes/filters, external URIs, sparse layouts and malformed
+accessor ranges fail. Other catalogue choices are not qualified by the index 0
+oracle; for example, an unused sparse morph layout must be handled explicitly
+before admitting a source model that contains it.
+
+The native SSE octahedral filter's approximate reciprocal square root changed
+some normal bytes by one quantization unit compared with shipped Three WASM.
+The avatar OCT4 postfilter uses meshoptimizer's scalar sqrt/round equations
+instead; all 550 selected decoded views now match the actual Three decoder
+byte-for-byte. Existing hatch filter behavior remains unchanged.
+
+Resource preflight caps encoded/expanded views at 8 MiB, JSON at 4 MiB, nodes at 256,
+skin joints at exactly 80, primitives/materials/images at 8, vertices at 65,536,
+and expanded geometry at 8 MiB. All primitive attribute counts and image output
+dimensions are checked before the aligned meshopt output allocation. Decoded
+texture payload is capped at 32 MiB in aggregate. `retained_bytes()` reports owned
+source payload/capacity below 2 MiB for this identity, excluding allocator/Arc
+control overhead. Expanded view bytes are transient and reported separately.
+
+## Authored textures and material metadata
+
+`avatar::texture::TextureInfo::inspect` preflights embedded KTX2 dimensions,
+full authored mip chains, ranges/non-overlap, DFD transfer function, source
+codec family and Basis global data before constructing a codec. Plain 2D,
+power-of-two dimensions up to 2,048 and at most 12 mip levels are admitted. The
+source ETC1S/BasisLZ color family is sRGB; UASTC/Zstandard normal data stays
+linear. Source normal frames must be single-segment and dictionary-free, with
+exact bounded content sizes, so the decoder window is checked too.
+
+The cached pure-Rust `basisu 0.1.0` decoder transcodes every authored mip to RGBA32.
+The selected avatar has three 1024 x 1024 color chains and two 512 x 512 normal chains:
+19,573,412 decoded RGBA bytes. Existing mips are preserved rather than generated
+from mip 0. `AvatarSource::decode_textures()` revalidates aggregate output bounds
+before decoding. Source CPU pixels remain explicitly owned and can be dropped
+after future complete GPU preparation.
+
+The actual Three material result is retained: DoubleSide Standard materials,
+roughness 0.6200000047683716, metallic 0, alpha MASK0.5 for the opacity primitive,
+and normal scale (1,-1). The latter differs from reading only JSON's default
+normal scale. Texture references preserve Basis image mapping, source glTF
+flipY=false, repeat U/V and linear mip sampling. This foundation does not yet
+execute Standard/GGX shading, normal mapping, dye, cutaway, street lighting,
+fog, shadows or a native material pipeline.
+
+## Independent source oracles
+
+`scripts/rust-reference-avatar.mjs` uses actual Three GLTFLoader/MeshoptDecoder
+and SkinnedMesh weight/bind handling. It exports all 550 decoded views plus the
+normalized attributes, triangles, hierarchy and skin/material metadata of all
+three primitives. Its texture wrapper is a metadata stub and is labelled as
+such; no pixels or rendering are inferred from that stub.
+
+`scripts/rust-reference-avatar-textures.mjs` runs the shipped Basis WASM on CPU.
+Every authored mip has a whole-output hash and sampled RGBA pixels. Production
+Rust matches all five chains. The fixture includes source GLB, Basis JS and WASM
+hashes. Malformed dimensions, layers, ranges, overlaps, color/codec families and
+inflation/window headers are regression cases. These scripts open no browser
+or GPU. No performance or visual parity follows from CPU fixture agreement.
+
+## Remaining life-size contract
+
+The source loads `rocketbox/clips.bin` and `actions.bin`, fits motion captures in
+place to each avatar's hip height and preserves gait stride/contact metadata.
+Its retained visual mixer owns speed/cadence/stride yaw and weight smoothing;
+it does not use the simple kit's baked vertex crossfade as a replacement.
+Named action clocks remain gameplay inputs. Source gaze and skeletal footing
+must restore, apply and release their corrections in the same order before one
+shared 80-joint palette is consumed by all material/pass draws. Ground callbacks
+must be synchronous and retain no tile references. Idle choice is presentation
+input, not extra city simulation randomness.
+
+Ordinary life-size placement ignores the simple figure's base scale; driver-exit
+seat placement has its own source matrix/clock/weights. Nonuniform placement
+also requires a retained inverse-transpose root normal matrix. Native extraction
+and fixed actor lifetime/reset policy remain the integration owner's contracts.
+
+Source dye is part of the existing wardrobe. With the default Walker look,
+catalogue index 0 uses source outfit 6, top `#c49a45`, and unchanged jeans. Loading
+the original pink texture alone would not reproduce that source outfit. Future
+preparation must port the actual region/key/brightness math and source selection.
+
+First native admission preserves the source view split: simple figures overhead,
+Rocketbox at street level. Both paths remain prepared for instant allocation-free
+view changes. The old kit/atlas is retained while overhead uses it; the extra
+resident CPU/GPU payload must be reported explicitly. TPV/eye placement,
+actions, gait, slope/step footing, seating, first-person body behavior and actual
+material/skin readiness still require integrated native captures. Current CPU
+source preparation does not complete Stage 5/8 or browser acceptance.
