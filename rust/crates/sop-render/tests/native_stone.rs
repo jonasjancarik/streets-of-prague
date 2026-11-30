@@ -1,4 +1,4 @@
-use sop_render::{CameraUniform, shared_atmosphere, shared_lighting, sky_textures};
+use sop_render::{CameraUniform, shared_atmosphere, shared_lighting, sky_textures, source_scene};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,

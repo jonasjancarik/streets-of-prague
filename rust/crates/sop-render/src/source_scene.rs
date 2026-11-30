@@ -163,6 +163,21 @@ impl SourceFramePacket {
     }
 }
 pub fn validate_target(extent: SourceExtent, limits: &wgpu::Limits) -> Result<u64> {
+    validate_target_with_samples(extent, limits, 1)
+}
+pub fn validate_samples(samples: u32) -> Result<()> {
+    ensure!(
+        matches!(samples, 1 | 4),
+        "source HDR supports explicit1x or4x samples"
+    );
+    Ok(())
+}
+pub fn validate_target_with_samples(
+    extent: SourceExtent,
+    limits: &wgpu::Limits,
+    samples: u32,
+) -> Result<u64> {
+    validate_samples(samples)?;
     ensure!(
         extent.width <= limits.max_texture_dimension_2d
             && extent.height <= limits.max_texture_dimension_2d
@@ -173,13 +188,47 @@ pub fn validate_target(extent: SourceExtent, limits: &wgpu::Limits) -> Result<u6
     );
     let bytes = u64::from(extent.width)
         .checked_mul(u64::from(extent.height))
-        .and_then(|v| v.checked_mul(12))
+        .and_then(|v| {
+            v.checked_mul(if samples == 1 {
+                12
+            } else {
+                8 + u64::from(samples) * 12
+            })
+        })
         .context("source HDR target size overflow")?;
     ensure!(
         bytes <= MAX_TARGET_BYTES,
         "source HDR target exceeds128MiB color+depth budget"
     );
     Ok(bytes)
+}
+pub fn validate_multisample_formats(
+    color: wgpu::TextureFormatFeatures,
+    depth: wgpu::TextureFormatFeatures,
+    samples: u32,
+) -> Result<()> {
+    validate_samples(samples)?;
+    ensure!(
+        color
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            && depth
+                .allowed_usages
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+        "source HDR/depth render attachment support missing"
+    );
+    ensure!(
+        color.flags.sample_count_supported(samples) && depth.flags.sample_count_supported(samples),
+        "source HDR/depth sample count unsupported"
+    );
+    ensure!(
+        samples == 1
+            || color
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE),
+        "source HDR multisample resolve unsupported"
+    );
+    Ok(())
 }
 pub fn validate_target_formats(
     color: wgpu::TextureFormatFeatures,
@@ -214,6 +263,7 @@ pub struct ReadySourceScene {
     token: Arc<()>,
     generation: u64,
     profile: SourceProfile,
+    samples: u32,
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
     world: [wgpu::RenderPipeline; 2],
@@ -230,6 +280,9 @@ pub struct ReadySourceScene {
     dome: Option<wgpu::RenderPipeline>,
 }
 impl ReadySourceScene {
+    pub const fn sample_count(&self) -> u32 {
+        self.samples
+    }
     pub const fn profile(&self) -> SourceProfile {
         self.profile
     }
@@ -245,14 +298,20 @@ pub struct ReadySourceTarget {
     scene: Arc<()>,
     generation: u64,
     extent: SourceExtent,
+    samples: u32,
     bytes: u64,
     _color: wgpu::Texture,
     _depth: wgpu::Texture,
+    _multisampled: Option<wgpu::Texture>,
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
+    resolve: Option<wgpu::TextureView>,
     output: wgpu::BindGroup,
 }
 impl ReadySourceTarget {
+    pub const fn sample_count(&self) -> u32 {
+        self.samples
+    }
     pub const fn extent(&self) -> SourceExtent {
         self.extent
     }
@@ -261,6 +320,7 @@ impl ReadySourceTarget {
     }
 }
 struct Pipeline<'a> {
+    samples: u32,
     atmosphere: bool,
     vs: &'static str,
     fs: &'static str,
@@ -321,7 +381,10 @@ fn pipeline(
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: Default::default(),
+        multisample: wgpu::MultisampleState {
+            count: p.samples,
+            ..Default::default()
+        },
         multiview_mask: None,
         cache: None,
     })
@@ -384,6 +447,28 @@ impl Renderer {
         profile: SourceProfile,
         initial: &SourceFramePacket,
     ) -> Result<ReadySourceScene> {
+        self.prepare_source_scene_with_samples(profile, initial, 1)
+            .await
+    }
+    pub async fn prepare_source_scene_with_samples(
+        &self,
+        profile: SourceProfile,
+        initial: &SourceFramePacket,
+        samples: u32,
+    ) -> Result<ReadySourceScene> {
+        validate_samples(samples)?;
+        validate_multisample_formats(
+            self.adapter.get_texture_format_features(SCENE_FORMAT),
+            self.adapter
+                .get_texture_format_features(wgpu::TextureFormat::Depth32Float),
+            samples,
+        )?;
+        if let Some(kit) = &self.native_stone {
+            ensure!(
+                kit.sample_count() == samples,
+                "native stone/source scene sample count mismatch"
+            );
+        }
         initial.validate_profile(profile)?;
         shared_lighting::validate_limits(&self.device.limits())?;
         let light = self
@@ -500,6 +585,7 @@ impl Renderer {
                     Some(shared_layout),
                 ],
                 Pipeline {
+                    samples,
                     atmosphere: atmosphere.is_some(),
                     vs,
                     fs,
@@ -654,6 +740,7 @@ impl Renderer {
                 &modules[6],
                 &[Some(&output_layout)],
                 Pipeline {
+                    samples: 1,
                     atmosphere: atmosphere.is_some(),
                     vs: "vs_main",
                     fs: "fs_main",
@@ -672,6 +759,7 @@ impl Renderer {
                 &modules[7],
                 &[],
                 Pipeline {
+                    samples: 1,
                     atmosphere: atmosphere.is_some(),
                     vs: "vs_main",
                     fs: "fs_main",
@@ -697,6 +785,7 @@ impl Renderer {
             token: Arc::new(()),
             generation: self.source_generation,
             profile,
+            samples,
             _empty_layout: empty_layout,
             empty,
             world,
@@ -724,10 +813,16 @@ impl Renderer {
         extent: SourceExtent,
     ) -> Result<ReadySourceTarget> {
         self.check_source_owner(scene)?;
-        let bytes = validate_target(extent, &self.device.limits())?;
+        let bytes = validate_target_with_samples(extent, &self.device.limits(), scene.samples)?;
+        validate_multisample_formats(
+            self.adapter.get_texture_format_features(SCENE_FORMAT),
+            self.adapter
+                .get_texture_format_features(wgpu::TextureFormat::Depth32Float),
+            scene.samples,
+        )?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let make = |label, format, usage| {
+        let make = |label, format, usage, samples| {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -736,7 +831,7 @@ impl Renderer {
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
-                sample_count: 1,
+                sample_count: samples,
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage,
@@ -747,14 +842,28 @@ impl Renderer {
             "source retained HDR scene",
             SCENE_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            1,
         );
         let depth = make(
             "source retained depth",
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
+            scene.samples,
         );
+        let multisampled = (scene.samples > 1).then(|| {
+            make(
+                "source retained multisampled HDR",
+                SCENE_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+                scene.samples,
+            )
+        });
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
+        let render_view = multisampled.as_ref().map_or_else(
+            || color_view.clone(),
+            |t| t.create_view(&Default::default()),
+        );
         let output = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("source retained HDR grade bind"),
             layout: &scene.output_layout,
@@ -782,10 +891,13 @@ impl Renderer {
             scene: Arc::clone(&scene.token),
             generation: scene.generation,
             extent,
+            samples: scene.samples,
             bytes,
             _color: color,
             _depth: depth,
-            color: color_view,
+            _multisampled: multisampled,
+            color: render_view,
+            resolve: (scene.samples > 1).then_some(color_view),
             depth: depth_view,
             output,
         })
@@ -831,6 +943,10 @@ impl Renderer {
             "source target owner/generation mismatch"
         );
         ensure!(
+            source.samples == target.samples,
+            "source target/scene sample mismatch"
+        );
+        ensure!(
             output.extent == target.extent,
             "source output/target extent mismatch"
         );
@@ -863,6 +979,10 @@ impl Renderer {
                 .as_ref()
                 .context("native stone atmosphere removed")?;
             kit.check(&self.lighting_owner, &atmosphere.token)?;
+            ensure!(
+                kit.sample_count() == source.samples,
+                "native stone/source draw sample count mismatch"
+            );
             Some((kit, frame, &atmosphere.token))
         } else {
             None
@@ -908,7 +1028,7 @@ impl Renderer {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &target.color,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: target.resolve.as_ref(),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: bg[0],

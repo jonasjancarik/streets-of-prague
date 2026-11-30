@@ -102,3 +102,42 @@ The CPU checks cover real packet camera/light/extent coherence, allocation-free
 frame construction, missing-stream commit rejection, shader/layout validation and
 unchanged source-base/atmosphere contracts. Actual device drawing and ordinary
 route views/lifecycle remain integration-owner verification.
+
+## Coherent source HDR MSAA
+
+Additive public preparation calls select the SAME explicit count for material and
+scene, preserving existing1x calls/probes unchanged:
+
+```rust
+renderer.prepare_native_stone_with_samples(&base, &native_frame, 4).await?;
+let ready = renderer.prepare_source_scene_with_samples(profile, &packet, 4).await?;
+let target = renderer.prepare_source_target(&ready, extent).await?;
+```
+
+An unavailable optional stone kit still uses the scene's4x FlatLit fallback.
+A prepared kit with a different count is an explicit readiness/draw error. Every
+HDR family (world, tunnel, simple/detailed avatar+phone, hatch opaque/glazing,
+canopy wing/LineList cords and dome) uses the scene count. Output grade and HUD
+remain1x. The4x RGBA16Float color resolves into a1x RGBA16Float texture at the END
+of the opaque+transparent HDR pass; the existing grade reads that resolved linear
+image and applies its one output encoding. No geometry or shader color math changes.
+
+ReadySourceScene/ReadySourceTarget expose `sample_count()`; Renderer exposes
+`native_stone_samples()`. Target preparation inherits count from its checked scene,
+including window resize and independent capture. Native default backend stays
+unchanged. No per-frame attachments/pipelines/bindings are created.
+
+Before GPU allocation, counts other than1/4 reject, actual color/depth formats must
+support render attachments and4x sampling, and RGBA16Float must support resolve.
+The existing HDR blend/output format checks still apply. There is no silent lower
+quality fallback. The128MiB per-target cap now counts ALL live attachments:
+1x=8B color+4B depth=12B/pixel;4x=8B resolved+32B MSAA color+16B depth=56B/pixel.
+At1920x1080 this is116,121,600B;2560x1440 at4x explicitly exceeds the cap.
+Transactional resize/capture can temporarily overlap independently owned targets;
+their individual `texture_bytes()` values must both be charged, as before.
+
+This addresses real subpixel opening recess/trim aliasing seen on the integrated
+Prague route: the source `streetFacade.ts` emits3.8cm pane sidewalls and source
+High/Ultra graphics uses4samples. Those authored triangles remain intact. It does
+not complete missing kind5/9 glazing/materials, whole High/Ultra scene parity or
+performance qualification. Actual device/visual checks remain root-serialized.

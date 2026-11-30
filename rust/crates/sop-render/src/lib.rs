@@ -317,6 +317,22 @@ impl Renderer {
         base: &building_plaster_base::CanonicalPlasterBase,
         initial: &native_stone::NativeStoneFrame,
     ) -> Result<()> {
+        self.prepare_native_stone_with_samples(base, initial, 1)
+            .await
+    }
+    pub async fn prepare_native_stone_with_samples(
+        &mut self,
+        base: &building_plaster_base::CanonicalPlasterBase,
+        initial: &native_stone::NativeStoneFrame,
+        samples: u32,
+    ) -> Result<()> {
+        source_scene::validate_multisample_formats(
+            self.adapter
+                .get_texture_format_features(source_scene::SCENE_FORMAT),
+            self.adapter
+                .get_texture_format_features(wgpu::TextureFormat::Depth32Float),
+            samples,
+        )?;
         let generation = self.next_source_generation()?;
         anyhow::ensure!(self.native_stone.is_none(), "native stone already prepared");
         let atmosphere = self
@@ -330,7 +346,7 @@ impl Renderer {
         atmosphere.check(&self.lighting_owner, light.atmosphere_resources().3)?;
         let started = Instant::now();
         let plaster = self.prepare_stone_plaster(base).await?;
-        let ready = native_stone::ReadyNativeStone::prepare(
+        let ready = native_stone::ReadyNativeStone::prepare_with_samples(
             &self.adapter,
             &self.device,
             &self.queue,
@@ -341,6 +357,7 @@ impl Renderer {
             &atmosphere.token,
             plaster,
             initial,
+            samples,
         )
         .await?;
         self.native_stone = Some(ready);
@@ -353,6 +370,9 @@ impl Renderer {
     }
     pub fn native_stone_ready(&self) -> bool {
         self.native_stone.is_some()
+    }
+    pub fn native_stone_samples(&self) -> Option<u32> {
+        self.native_stone.as_ref().map(|s| s.sample_count())
     }
     /// Material uniforms+plaster only; tile geometry is already in buffer totals.
     pub fn retained_native_stone_bytes(&self) -> u64 {

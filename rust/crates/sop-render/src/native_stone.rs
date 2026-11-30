@@ -138,6 +138,7 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     Ok(())
 }
 pub struct ReadyNativeStone {
+    samples: u32,
     owner: Arc<()>,
     shared: Arc<()>,
     loss: DeviceLossState,
@@ -165,6 +166,40 @@ impl ReadyNativeStone {
         plaster: ReadyPlaster,
         initial: &NativeStoneFrame,
     ) -> Result<Self> {
+        Self::prepare_with_samples(
+            adapter,
+            device,
+            queue,
+            owner,
+            loss,
+            camera_layout,
+            shared_layout,
+            shared_token,
+            plaster,
+            initial,
+            1,
+        )
+        .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn prepare_with_samples(
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        owner: &Arc<()>,
+        loss: &DeviceLossState,
+        camera_layout: &wgpu::BindGroupLayout,
+        shared_layout: &wgpu::BindGroupLayout,
+        shared_token: &Arc<()>,
+        plaster: ReadyPlaster,
+        initial: &NativeStoneFrame,
+        samples: u32,
+    ) -> Result<Self> {
+        super::source_scene::validate_multisample_formats(
+            adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float),
+            adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float),
+            samples,
+        )?;
         validate_limits(&device.limits())?;
         loss.poll_and_check(device, owner)?;
         plaster.check_owner(owner)?;
@@ -328,7 +363,10 @@ impl ReadyNativeStone {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
             multiview_mask: None,
             cache: None,
         });
@@ -349,6 +387,7 @@ impl ReadyNativeStone {
             "native stone prepare failed: {validation:?} {oom:?}"
         );
         Ok(Self {
+            samples,
             owner: owner.clone(),
             shared: shared_token.clone(),
             loss: loss.clone(),
@@ -363,6 +402,9 @@ impl ReadyNativeStone {
     }
     pub fn retained_bytes(&self) -> u64 {
         super::building_plaster_base::MIP_BYTES + UNIFORM_BYTES
+    }
+    pub const fn sample_count(&self) -> u32 {
+        self.samples
     }
     pub fn check(&self, owner: &Arc<()>, shared: &Arc<()>) -> Result<()> {
         ensure!(
