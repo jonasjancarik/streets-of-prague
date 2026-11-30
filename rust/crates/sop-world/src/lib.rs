@@ -19,6 +19,7 @@ pub mod navigation;
 pub mod placement;
 pub mod raster;
 pub mod rims;
+pub mod road_height;
 pub mod road_order;
 pub mod roads;
 pub mod roof_surface;
