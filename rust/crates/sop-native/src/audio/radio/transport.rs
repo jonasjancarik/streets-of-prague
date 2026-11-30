@@ -19,7 +19,7 @@ pub(super) struct Queue {
     tail: AtomicUsize,
 }
 impl Queue {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             slots: std::array::from_fn(|_| Batch {
                 words: std::array::from_fn(|_| AtomicU64::new(0)),
@@ -28,12 +28,12 @@ impl Queue {
             tail: AtomicUsize::new(0),
         }
     }
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.tail
             .load(Ordering::Acquire)
             .wrapping_sub(self.head.load(Ordering::Acquire))
     }
-    fn publish(&self, p: Plan) {
+    pub(super) fn publish(&self, p: Plan) {
         let tail = self.tail.load(Ordering::Relaxed);
         let slot = &self.slots[tail % CAPACITY];
         slot.words[0].store(p.count as u64, Ordering::Relaxed);

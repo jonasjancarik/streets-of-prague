@@ -13,6 +13,9 @@ pub(super) use transport::Link;
 #[path = "radio/facade_tests.rs"]
 mod facade_tests;
 #[cfg(test)]
+#[path = "radio/media.rs"]
+mod media;
+#[cfg(test)]
 #[path = "radio/tests.rs"]
 mod tests;
 #[path = "radio/transport.rs"]
