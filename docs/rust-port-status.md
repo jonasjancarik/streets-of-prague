@@ -23,7 +23,7 @@ small slices; their presence does not close the remaining stage/release gates.
 | 1 | Complete for initial Windows target | [Foundation evidence](rust-stage1.md); other device evidence remains a later release gate |
 | 2 | Complete bounded MVP, Physical only | [Playable slice and known differences](rust-stage2.md) |
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
-| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Close exact mask boundary parity; finish deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
+| 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, exact Canvas structure masks, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Finish complete base-grid parity, deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
@@ -868,8 +868,11 @@ native still needs the actual tree placements, furniture, fallen-object mutation
 and complete source base grid. See [trunk ownership](rust-tree-trunks.md).
 
 The expanded Canvas corpus records 598 actual-source masks and 7,866,982 cells.
-The production analytic approximation is unchanged at this checkpoint; its exact
-gate remains open until the Rust kernel and world-coordinate adapter are integrated.
+The production structure-mask adapter now uses the bounded pinned-Skia Rust kernel;
+every expected cell matches and the gate is unignored. All 2,639 declared masks
+across the three installed maps prepare within default limits. Complete base-grid
+strokes, painting order, seed reachability and static/dynamic object inputs remain
+separate from this structure-mask gate.
 See [mask qualification](rust-canvas-masks.md).
 
 Pure sampled sky composition and perspective-ray reconstruction now pass 2,400

@@ -5,8 +5,10 @@ actual `ground.ts::levelMask` path: line-only closed rings, a separate white fil
 per polygon, even-odd contours, identity Canvas transform and a transparent
 destination. It returns owned binary occupancy cells. It is not a general Canvas
 renderer and admits no curves, strokes, other paint/blending modes or clip paths.
-The existing `levels::Mask` approximation and native admission remain untouched
-in this feature slice; the integration owner supplies that adapter and its gates.
+The integration branch now uses this kernel in `levels::Mask`; its production
+world-coordinate adapter passes the complete corpus without a boundary tolerance.
+See [integrated mask qualification](rust-canvas-masks.md). The standalone kernel
+does not establish complete native world/camera/movement readiness.
 
 The implementation derives from Skia revision
 `3279352fdf1fbbd01a6dd024a52d3f178a6d5f07`, used by the recorded Chrome

@@ -31,14 +31,31 @@ fn close(actual: f64, expected: Option<f64>, context: &str) {
 }
 #[test]
 fn source_level_lattices_stairs_grades_and_canvas_masks() {
-    check_source(false);
+    check_source();
 }
 #[test]
-#[ignore = "open parity gate: native coverage differs from Chrome analytic AA at outline pixels"]
 fn exact_canvas_mask_parity_gate() {
-    check_source(true);
+    let fixture: serde_json::Value = serde_json::from_slice(
+        &unpack(include_bytes!(
+            "../../../tests/fixtures/canvas-masks.json.gz"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 598);
+    for c in cases {
+        let bounds: [f64; 4] = serde_json::from_value(c["box"].clone()).unwrap();
+        let polys: Vec<sop_world::bounded::Polygon> =
+            serde_json::from_value(c["polys"].clone()).unwrap();
+        let mask = Mask::new(bounds, &polys).unwrap_or_else(|e| panic!("{}: {e}", c["name"]));
+        assert_eq!(mask.width, c["width"].as_u64().unwrap() as usize);
+        assert_eq!(mask.height, c["height"].as_u64().unwrap() as usize);
+        let expected: Vec<u8> = serde_json::from_value(c["cells"].clone()).unwrap();
+        assert_eq!(mask.cells, expected, "{}", c["name"]);
+    }
 }
-fn check_source(exact_masks: bool) {
+fn check_source() {
     let golden: Golden = serde_json::from_slice(
         &unpack(include_bytes!("../../../tests/fixtures/levels.json.gz")).unwrap(),
     )
@@ -85,58 +102,7 @@ fn check_source(exact_masks: bool) {
                 );
             }
             let mask = Mask::new(c.r#box, &s.polys).unwrap();
-            let errors = mask
-                .cells
-                .iter()
-                .zip(&c.masks[i])
-                .enumerate()
-                .filter(|(_, (a, b))| a != b)
-                .map(|(i, (&a, &b))| (i, a, b))
-                .collect::<Vec<_>>();
-            if exact_masks {
-                assert!(
-                    errors.is_empty(),
-                    "{} level {} Canvas differences {}: {:?}",
-                    c.name,
-                    s.level,
-                    errors.len(),
-                    &errors[..errors.len().min(12)]
-                );
-            } else {
-                for &(at, _, _) in &errors {
-                    let p = [
-                        c.r#box[0] + (at % mask.width) as f64 / 2. + 0.25,
-                        c.r#box[3] - (at / mask.width) as f64 / 2. - 0.25,
-                    ];
-                    let distance = s
-                        .polys
-                        .iter()
-                        .flatten()
-                        .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-                        .map(|(a, b)| {
-                            let dx = b[0] - a[0];
-                            let dy = b[1] - a[1];
-                            let d2 = dx * dx + dy * dy;
-                            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy)
-                                / if d2 == 0. { 1. } else { d2 })
-                            .clamp(0., 1.);
-                            (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
-                        })
-                        .fold(f64::INFINITY, f64::min);
-                    assert!(
-                        distance <= 0.355,
-                        "{} mask disagreement away from boundary at {p:?}: {distance}",
-                        c.name
-                    );
-                }
-                eprintln!(
-                    "{} level {}: {}/{} Canvas boundary cells differ (exact parity gate remains open)",
-                    c.name,
-                    s.level,
-                    errors.len(),
-                    mask.cells.len()
-                );
-            }
+            assert_eq!(mask.cells, c.masks[i], "{} level {}", c.name, s.level);
         }
     }
 }

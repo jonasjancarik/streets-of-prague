@@ -19,13 +19,35 @@ cells come from the source Canvas readback, not a Rust or geometric approximatio
 Replay with `node scripts/rust-reference-canvas-masks.mjs`; browser/source updates
 require reviewing the pinned baseline and original-hash checks.
 
-The current production structure mask still uses the earlier analytic-area
-approximation. Its exact Canvas parity gate remains open. A study using Chrome's
-pinned Skia revision, `3279352fdf1fbbd01a6dd024a52d3f178a6d5f07`, matches all ten
-original masks, including convex-walker and low-alpha blitter behavior. That
-study does not yet qualify the expanded corpus, clipping, the Rust implementation
-or native world readiness. No production mask or camera collision provider was
-changed by adding this fixture.
+Production `levels::Mask::new` now uses the bounded pure Rust
+[pinned Skia line kernel](rust-canvas-lines.md), replacing the analytic-area
+approximation. The world-coordinate adapter preserves the source Double transform
+before Float32 Canvas coordinates and checks dimensions, polygons, contours,
+vertices/edge expansion and device coordinates before allocating input copies.
+Those copies are additional to the kernel's six bounded output/scratch buffers.
+The exact, unignored gate checks all 598 masks through this production adapter;
+the original level lattices/ramps/grades also require exact original mask cells.
+No boundary-distance tolerance or epsilon remains in these tests.
+
+`mask_audit` additionally prepares every declared structure in the installed maps
+using the default limits. It checks admission/build success, rather than providing
+new Canvas expected values for those unsampled masks:
+
+| Map / build | Structure tiles | Masks | Cells prepared |
+| --- | ---: | ---: | ---: |
+| Újezd / 2026-11-25T01:06:14Z | 13 | 16 | 3,442,150 |
+| Centrum / 2026-11-25T01:05:16Z | 88 | 137 | 32,550,003 |
+| Praha / 2026-11-29T08:09:30Z | 2,082 | 2,486 | 620,870,007 |
+
+The largest individual mask contains 251,001 cells. Run from the repository root:
+
+```powershell
+./scripts/rust.ps1 run -p sop-world --example mask_audit --locked --offline '--' ../public/data/ujezd_now ../public/data/centrum_now ../public/data/praha_now
+```
+
+This audit is a correctness/resource check, not a native performance measurement.
+The full world test suite, all-target world Clippy with warnings denied and shared
+Wasm compilation also pass on the integrated adapter and public trunk preparer.
 
 Exact masks are one prerequisite for the complete source base grid. Trees,
 furniture, fence semantics, ownership/readiness and integrated movement still

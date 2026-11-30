@@ -273,6 +273,8 @@ pub struct Mask {
 }
 impl Mask {
     pub fn new(bounds: [f64; 4], polys: &[Polygon]) -> Result<Self> {
+        use crate::canvas_lines::{self, Limits};
+        let limits = Limits::default();
         ensure!(
             bounds.iter().all(|x| x.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
             "invalid structure mask bounds"
@@ -280,110 +282,84 @@ impl Mask {
         let width = ((bounds[2] - bounds[0]) * 2.).ceil() as usize;
         let height = ((bounds[3] - bounds[1]) * 2.).ceil() as usize;
         ensure!(
-            width
-                .checked_mul(height)
-                .is_some_and(|n| n <= 16 * 1024 * 1024),
-            "structure mask exceeds cell budget"
+            width <= limits.dimension
+                && height <= limits.dimension
+                && width.checked_mul(height).is_some_and(|n| n <= limits.cells),
+            "structure mask exceeds cell/dimension budget"
         );
-        // Native coverage is integrated over each half-metre cell. Keep the
-        // Canvas boundary-difference audit separate from sampler parity: its
-        // analytic AA quantization is not identical to this portable raster.
-        let mut mask = Self {
-            cells: vec![0; width * height],
-            width,
-            height,
-            bounds,
-        };
-        let mut work = 0_usize;
+        ensure!(
+            polys.len() <= limits.polygons,
+            "structure mask exceeds polygon budget"
+        );
+        let mut contours = 0usize;
+        let mut vertices = 0usize;
+        // Validate/count before making any device-coordinate copies. This memory
+        // is separate from the raster's six bounded output/scratch buffers.
         for polygon in polys {
+            contours = contours
+                .checked_add(polygon.len())
+                .ok_or_else(|| anyhow::anyhow!("structure mask contour count overflow"))?;
             ensure!(
-                polygon
-                    .iter()
-                    .flatten()
-                    .flatten()
-                    .all(|p| p.is_finite() && p.abs() <= 10_000_000.),
-                "invalid structure mask polygon"
+                contours <= limits.contours,
+                "structure mask exceeds contour budget"
             );
-            let rings = polygon
-                .iter()
-                .map(|ring| {
-                    ring.iter()
-                        .map(|p| {
-                            [
-                                ((p[0] - bounds[0]) * 2.) as f32 as f64,
-                                ((bounds[3] - p[1]) * 2.) as f32 as f64,
-                            ]
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>();
-            let Some(outer) = rings.first().filter(|r| r.len() >= 3) else {
-                continue;
-            };
-            let lo = [
-                outer
-                    .iter()
-                    .map(|p| p[0])
-                    .fold(f64::INFINITY, f64::min)
-                    .floor()
-                    .max(0.) as usize,
-                outer
-                    .iter()
-                    .map(|p| p[1])
-                    .fold(f64::INFINITY, f64::min)
-                    .floor()
-                    .max(0.) as usize,
-            ];
-            let hi = [
-                outer
-                    .iter()
-                    .map(|p| p[0])
-                    .fold(f64::NEG_INFINITY, f64::max)
-                    .ceil()
-                    .min(mask.width as f64)
-                    .max(0.) as usize,
-                outer
-                    .iter()
-                    .map(|p| p[1])
-                    .fold(f64::NEG_INFINITY, f64::max)
-                    .ceil()
-                    .min(mask.height as f64)
-                    .max(0.) as usize,
-            ];
-            for j in lo[1]..hi[1] {
-                for i in lo[0]..hi[0] {
-                    work = work.saturating_add(rings.iter().map(Vec::len).sum::<usize>());
+            for ring in polygon {
+                vertices = vertices
+                    .checked_add(ring.len())
+                    .ok_or_else(|| anyhow::anyhow!("structure mask vertex count overflow"))?;
+                ensure!(
+                    vertices <= limits.vertices
+                        && vertices
+                            .checked_mul(3)
+                            .and_then(|n| n.checked_add(2))
+                            .is_some_and(|n| n <= limits.edges),
+                    "structure mask exceeds vertex/edge budget"
+                );
+                for p in ring {
                     ensure!(
-                        work <= 128_000_000,
-                        "structure mask exceeds build work budget"
+                        p.iter().all(|v| v.is_finite() && v.abs() <= 10_000_000.),
+                        "invalid structure mask polygon"
                     );
-                    let mut area = 0.;
-                    for (r, ring) in rings.iter().enumerate() {
-                        let x = i as f64;
-                        let y = j as f64;
-                        let cell = [[x, y], [x + 1., y], [x + 1., y + 1.], [x, y + 1.]];
-                        let mut p = ring.clone();
-                        for k in 0..4 {
-                            p = crate::bounded::clip(&p, cell[k], cell[(k + 1) % 4]);
-                        }
-                        if p.len() < 3 {
-                            continue;
-                        }
-                        let origin = p[0];
-                        let a = (0..p.len())
-                            .map(|k| crate::bounded::cross(origin, p[k], p[(k + 1) % p.len()]))
-                            .sum::<f64>()
-                            .abs()
-                            / 2.;
-                        area += if r == 0 { a } else { -a };
-                    }
-                    if area >= 1. / 255. {
-                        mask.cells[j * mask.width + i] = 255;
-                    }
+                    let device = [
+                        ((p[0] - bounds[0]) * 2.) as f32,
+                        ((bounds[3] - p[1]) * 2.) as f32,
+                    ];
+                    ensure!(
+                        device
+                            .iter()
+                            .all(|v| v.is_finite() && v.abs() <= limits.coordinate),
+                        "structure mask exceeds device coordinate budget"
+                    );
                 }
             }
         }
-        Ok(mask)
+        // Source Geo transform stays Double until Canvas stores a SkScalar.
+        // Rings share even-odd fill; each polygon is a separate white fill.
+        let device: Vec<canvas_lines::Polygon> = polys
+            .iter()
+            .map(|polygon| {
+                polygon
+                    .iter()
+                    .map(|ring| {
+                        ring.iter()
+                            .map(|p| {
+                                [
+                                    ((p[0] - bounds[0]) * 2.) as f32,
+                                    ((bounds[3] - p[1]) * 2.) as f32,
+                                ]
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let mask = canvas_lines::rasterize(width, height, &device, limits)?;
+        Ok(Self {
+            cells: mask.cells,
+            width,
+            height,
+            bounds,
+        })
     }
     pub fn at(&self, x: f64, y: f64) -> bool {
         let i = ((x - self.bounds[0]) * 2.).floor();

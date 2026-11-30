@@ -1,15 +1,12 @@
-// Export is coordinated with the concurrent canvas lane before integration.
-#[path = "../src/tree_trunks.rs"]
-mod tree_trunks;
 use serde_json::Value;
 use sop_core::network::{GraphBudget, GraphLimits};
+use sop_world::tree_trunks::*;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     collections::BTreeMap,
     io::Read,
 };
-use tree_trunks::*;
 thread_local! { static COUNTS:Cell<Option<usize>>=const {Cell::new(None)}; }
 struct Counted;
 fn count() {
