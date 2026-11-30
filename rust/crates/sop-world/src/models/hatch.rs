@@ -97,6 +97,10 @@ impl PreparedHatch {
                 m.hinge.iter().chain([&m.painted]).all(|v| v.is_finite()),
                 "nonfinite formed hatch marker"
             );
+            ensure!(
+                m.painted.fract() == 0. && (0.0..16.).contains(&m.painted),
+                "invalid formed hatch paint/lamp tag"
+            );
             let joint = if (1.0..=4.0).contains(&m.hinge[2]) {
                 ensure!(m.hinge[2].fract() == 0., "invalid formed hatch door number");
                 m.hinge[2] as u32

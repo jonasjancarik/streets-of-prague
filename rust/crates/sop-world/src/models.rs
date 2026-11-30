@@ -17,6 +17,9 @@ pub use appearance::fallback_hatch_paint;
 pub use parachute::Parachute;
 
 pub type BonePalette = [[[f32; 4]; 4]; 64];
+/// Opaque immutable asset ownership, distinct from gameplay actor identity.
+#[derive(Clone)]
+pub struct ModelIdentity(Arc<()>);
 /// One foreground instance's reusable evaluation storage. Construct at asset
 /// readiness; share the resulting palette across all passes of that instance.
 pub struct PoseEvaluator {
@@ -84,6 +87,12 @@ pub struct Model {
     door_pivots: Option<[Vec3; 4]>,
 }
 impl Model {
+    pub fn identity(&self) -> ModelIdentity {
+        ModelIdentity(self.animation_identity.clone())
+    }
+    pub fn owns(&self, identity: &ModelIdentity) -> bool {
+        Arc::ptr_eq(&self.animation_identity, &identity.0)
+    }
     pub fn decode(bytes: &[u8], avatar: bool) -> Result<Self> {
         ensure!(
             bytes.len() <= crate::MAX_ASSET_BYTES,

@@ -120,3 +120,85 @@ car-asset preparation boundary while this exact fallback is drawn. Other models,
 variants and paints require their actual rendering support. The formed CPU model's
 white paint vertices/painted flags are source inputs for later tinting, rather than
 an already-rendered appearance state.
+
+## Retained formed hatch GPU path
+
+`Renderer::prepare_hatch(&PreparedHatch).await` constructs an inactive
+`ReadyHatch`: immutable 68-byte actor vertices, a separate 16-byte hinge/paint
+stream, indices, a 144-byte pose uniform, the registration atlas/mips/sampler,
+bindings and two double-sided pipelines. It validates the complete CPU model,
+actual device buffer/vertex/uniform limits, sRGB filtering/upload capability and
+source anisotropy 4. Validation/allocation error scopes complete before returning.
+The source draw ranges stay intact: 40,624 opaque triangles, then 1,656 glazing
+triangles. Glass uses source alpha 0.7, depth testing with no depth writes, and one
+double-sided pass after all opaque foreground actors.
+
+The host makes a fresh CPU model/evaluator/appearance ready alongside these GPU
+resources. `install_hatch(ready, &model, &initial_pose)` checks both renderer and
+opaque model identity, validates/seeds the pose, then removes fallback actor 1 and
+activates the replacement. A preparation/validation failure leaves the previous
+car untouched. The public geometry/sidecar data must remain immutable after
+preparation; model identity proves asset ownership, not a hash of later mutations.
+Re-preparing generic foreground while a formed car is active is rejected.
+
+`HatchMotion::new(&fittings, [logical_car_x, logical_car_y])` retains source
+registration and wheel phase. Call `update(position, heading, steer, travel4)`
+once per render extraction. These are logical car coordinates, not the shifted
+render-transform origin. The Physical travel order is front-left/front-right/
+rear-left/rear-right. The source phase/distance, quantized diagonal travel, front
+steering, wheel-level quaternion and lift equations are preserved. This state
+does not advance gameplay. A newly restored car gets a new motion owner.
+
+`HatchAppearance::from_hex(paint, lamp_flags)` provides genuine source sRGB-to-
+linear tinting; flags currently admit the source lamp/broken/tail bits below 128.
+`HatchPose::new(model_matrix, appearance, doors4, wheels)` packs the final rigid
+car model matrix, tint/flags, current door radians, wheel phase/registration,
+level quaternion and lift. `renderer.hatch_pose(&model, &pose)` checks ownership
+and uploads exactly 144 bytes once. It creates no geometry, resources or bindings.
+The source marker shader moves wheel/well groups and door hardware, including
+mirrors, while keeping plate/cabin/lining tags independent. The retained car
+palette remains a compatible CPU evaluator path; the GPU formed path uses these
+source markers directly. Physical is the only supported handling mode.
+
+The shared camera uniform grows from 64 to 80 bytes to retain world-space eye
+position for specular shading; existing world/avatar shaders consume its unchanged
+64-byte prefix. Source 0.22 specular, shininess 45, wheel/interior attenuation,
+paint, registration and lamp emission are used under the **existing native
+ambient/sun approximation**. Source weather, full coat/environment lighting,
+mirror sampling, dents/broken-glass effects, actor shadows and first-person
+interior visibility still require real consumers and separate visual acceptance.
+This is not a claim of complete source lighting/material parity.
+
+The source `registrationAtlas()` Canvas2D body was exported with CPU-only Chrome
+(`--disable-gpu --disable-software-rasterizer`) into a retained 512 x 64 RGBA asset.
+It preserves the actual opaque white background, Arial glyph rasterization,
+sRGB, flipY, clampU/V, linear mip filtering and anisotropy 4. The GPU shader flips
+V when sampling the top-first pixels. All 10 mip levels are prepared before
+readiness. `registration-atlas.json` records source/RGBA/PNG hashes, browser 158,
+Win32, actual font availability/metrics and per-cell ink counts. Production does
+not depend on browser/font availability at deployment.
+
+Current logical retained GPU payload is 3,027,420 buffer bytes plus 174,780 texture
+bytes, totaling 3,202,200 bytes. `ReadyHatch` and the renderer expose buffer,
+texture and total bytes separately; total renderer buffer accounting already
+includes hatch buffers, while hatch texture bytes are separate from generic
+actor textures. `preparation_chain_bytes` is the transient CPU mip payload
+(174,780), dropped before returning Ready, excluding inflater/driver staging
+overhead. These are payload byte counts, not timing/FPS or driver-memory claims.
+
+`rust-reference-hatch-gpu.mjs` executes actual CarPool motion statements and
+source GLSL wheel rotation, with actual Three quaternion application. Twelve
+motion packets include large/negative coordinates, turns and independent wheel
+travel; five full-mesh deformed position/normal fixtures are exported as
+`hatch-gpu-vertices.bin.gz` (HGP1, case count, vertex count, then source sample
+id and interleaved p3/n3 Float32 rows). Input double bit patterns avoid JSON
+parser rounding differences at large coordinates. These are independent targets
+for integrated GPU readback. CPU checks validate those equations/fixtures,
+source materials/tint, atlas/mips, owner separation, exact stream/uniform layouts,
+and Naga WGSL validation. First-use plus 2,048 reordered motion/pose updates allocate
+zero CPU heap blocks. They do not execute the shader on a GPU.
+
+Native atomic activation, actual pipeline/device execution and eye-height/TPV/
+overhead inspection remain the integration owner's gates. Browser compressed
+decoding and independent release qualification remain open. No scene or
+performance measurement was run in this feature worktree.

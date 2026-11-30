@@ -4,6 +4,7 @@ use sop_core::Camera;
 use sop_world::{Mesh, Vertex};
 use wgpu::util::DeviceExt;
 pub mod actors;
+pub mod hatch;
 mod hud;
 use actors::{Actor, Pose};
 pub mod canopy;
@@ -42,6 +43,28 @@ pub struct Renderer {
     world_view: (bool, bool),
     tunnel_materials: Option<tunnel_materials::TunnelMaterials>,
     canopy: Option<canopy::Canopy>,
+    hatch: Option<hatch::ReadyHatch>,
+    hatch_owner: std::sync::Arc<()>,
+}
+/// Shared camera prefix remains compatible with the world/actor shaders.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct CameraUniform {
+    pub view_projection: [[f32; 4]; 4],
+    pub eye: [f32; 4],
+}
+impl CameraUniform {
+    pub fn new(camera: Camera, aspect: f32) -> Self {
+        Self {
+            view_projection: camera.matrix(aspect),
+            eye: [
+                camera.eye[0] as f32,
+                camera.eye[1] as f32,
+                camera.eye[2] as f32,
+                1.,
+            ],
+        }
+    }
 }
 struct Hud {
     pipeline: wgpu::RenderPipeline,
@@ -125,14 +148,17 @@ impl Renderer {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let camera = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera"),
-            contents: bytemuck::cast_slice(&[[0_f32; 16]]),
+            contents: bytemuck::bytes_of(&CameraUniform {
+                view_projection: [[0.; 4]; 4],
+                eye: [0.; 4],
+            }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("camera layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -188,6 +214,8 @@ impl Renderer {
             world_view: (false, false),
             tunnel_materials: None,
             canopy: None,
+            hatch: None,
+            hatch_owner: std::sync::Arc::new(()),
             camera,
             bind,
             vertices,
@@ -297,6 +325,10 @@ impl Renderer {
         avatar: &sop_world::models::Model,
         car: &sop_world::models::Model,
     ) -> Result<()> {
+        anyhow::ensure!(
+            self.hatch.is_none(),
+            "cannot reprepare generic foreground while formed hatch is active"
+        );
         let started = Instant::now();
         avatar.validate_action_atlas(self.device.limits().max_texture_dimension_2d)?;
         if car.baked_actions().is_some() {
@@ -536,6 +568,7 @@ impl Renderer {
     pub fn retained_buffer_bytes(&self) -> u64 {
         self.camera.size()
             + self.retained_canopy_buffer_bytes()
+            + self.retained_hatch_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -567,9 +600,10 @@ impl Renderer {
         } else {
             None
         };
-        let camera_matrix = camera.matrix(width as f32 / height as f32);
+        let camera_uniform = CameraUniform::new(camera, width as f32 / height as f32);
+        let camera_matrix = camera_uniform.view_projection;
         self.queue
-            .write_buffer(&self.camera, 0, bytemuck::cast_slice(&camera_matrix));
+            .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera_uniform));
         let encode_start = profile.then(Instant::now);
         let mut encoder = self
             .device
@@ -693,6 +727,13 @@ impl Renderer {
                     stats.triangles += actor.count as u64 / 3;
                 }
             }
+            if let Some(hatch) = &self.hatch {
+                // Glazing follows every opaque actor. One double-sided pass,
+                // source depth testing retained, no transparent depth writes.
+                for glazing in [false, true] {
+                    hatch.draw(&mut pass, glazing, &mut stats);
+                }
+            }
             stats.actors_encode_ms = actors_start
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)
                 .unwrap_or(0.);
@@ -746,7 +787,7 @@ impl Renderer {
         }
         if profile {
             let mut u = self.uploads.lock().unwrap();
-            stats.upload_bytes = u.0 + 64;
+            stats.upload_bytes = u.0 + std::mem::size_of_val(&camera_uniform) as u64;
             stats.upload_calls = u.1 + 1;
             *u = (0, 0);
         }

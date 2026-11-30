@@ -1,0 +1,43 @@
+{
+  "source_hash": "0c92fbf1c67ba65e68dc0d91fb2b125af807434d1a51245a215586412af00d8d",
+  "rgba_hash": "9b78b3e7c506554dd0fbf990761894a5e3e644b8f2cde96aa61b41e6aef13bc0",
+  "png_hash": "c04c0639ecdbab8edee44f40530b77eb718c8f9e6c09d15f3b461d1fd88529e8",
+  "browser": "158.0.8127.89",
+  "platform": "Win32",
+  "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "font": "bold 53px Arial, sans-serif",
+  "font_available": true,
+  "metrics": 333.03564453125,
+  "width": 512,
+  "height": 64,
+  "rgba_bytes": 131072,
+  "cells": [
+    614,
+    373,
+    541,
+    540,
+    498,
+    603,
+    635,
+    393,
+    629,
+    636,
+    540,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "texture": {
+    "color_space": "srgb",
+    "anisotropy": 4,
+    "flip_y": true,
+    "wrap_s": 1001,
+    "wrap_t": 1001,
+    "min_filter": 1008,
+    "mag_filter": 1006,
+    "generate_mipmaps": true
+  },
+  "qualification": "actual source Canvas2D body; CPU Chrome --disable-gpu; texture wrapper stub only; actual Three CanvasTexture defaults recorded separately"
+}
