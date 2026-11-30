@@ -2,7 +2,7 @@
 //! Installation is ordered by accepted worker completion, at most one tile/frame.
 use sop_core::network::{DriveBatch, DriveGraph, GraphBudget, GraphLimits, WalkBatch, WalkGraph};
 use sop_world::{
-    streaming::{Cache, Ticket},
+    streaming::{Cache, Coverage, NearbyTiles, Ticket, TileId},
     tile_job::PreparedTile,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,6 +14,8 @@ pub struct Navigation {
     errors: BTreeMap<Ticket, String>,
     pending: VecDeque<Ticket>,
     queued: BTreeSet<Ticket>,
+    nearby: NearbyTiles,
+    revision: u64,
 }
 impl Default for Navigation {
     fn default() -> Self {
@@ -29,15 +31,75 @@ impl Default for Navigation {
             errors: BTreeMap::new(),
             pending: VecDeque::new(),
             queued: BTreeSet::new(),
+            nearby: NearbyTiles::new(4096).expect("bounded native query storage"),
+            revision: 0,
         }
     }
 }
 impl Navigation {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    fn changed(&mut self) {
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .expect("navigation revision exhausted");
+    }
+    fn receipt(&self, tile: TileId) -> Option<&(DriveBatch, WalkBatch)> {
+        self.receipts
+            .range(
+                Ticket {
+                    tile,
+                    generation: 0,
+                }..=Ticket {
+                    tile,
+                    generation: u64::MAX,
+                },
+            )
+            .next_back()
+            .map(|(_, batch)| batch)
+    }
+    /// Validate the entire candidate set before exposing an iterator. An absent
+    /// graph receipt is not an empty street. Flattening retains duplicates and
+    /// each tile's source receipt order, independently of worker completion.
+    pub fn near<'a>(&'a self, tiles: &'a NearbyTiles) -> Result<Near<'a>, TileId> {
+        for &(_, tile) in tiles.entries() {
+            if self.receipt(tile).is_none() {
+                return Err(tile);
+            }
+        }
+        Ok(Near {
+            navigation: self,
+            tiles,
+        })
+    }
+    pub fn tyre_surface(
+        &mut self,
+        coverage: &Coverage,
+        x: f64,
+        y: f64,
+    ) -> Result<sop_world::sound_surface::TyreSurface, sop_world::sound_surface::Error> {
+        use sop_world::sound_surface::{self, Error, Missing};
+        if !x.is_finite() || !y.is_finite() {
+            return Err(Error::Invalid);
+        }
+        if coverage.at([x, y]).is_none() {
+            return Err(Error::Missing(Missing::GraphCoverage));
+        }
+        coverage
+            .around([x, y], 20., &mut self.nearby)
+            .map_err(|_| Error::Limit)?;
+        let near = self
+            .near(&self.nearby)
+            .map_err(|_| Error::Missing(Missing::GraphCoverage))?;
+        sound_surface::tyre_surface(x, y, true, near.drive())
+    }
     pub fn next_ticket(&self) -> Option<Ticket> {
         self.pending.front().copied()
     }
     pub fn retained_graph_bytes(&self) -> usize {
-        self.budget.usage().bytes
+        self.budget.usage().bytes + self.nearby.retained_bytes()
     }
     pub fn queue(&mut self, ticket: Ticket) {
         if !self.receipts.contains_key(&ticket)
@@ -53,6 +115,7 @@ impl Navigation {
             self.pending.retain(|t| *t != ticket);
         }
         if let Some((drive, walk)) = self.receipts.remove(&ticket) {
+            self.changed();
             // Receipts never cross graph owners. Routes/actors may retain Arc
             // geometry after this removal, and its budget lease stays charged.
             self.drive
@@ -90,6 +153,7 @@ impl Navigation {
         match result {
             Ok(receipt) => {
                 self.receipts.insert(ticket, receipt);
+                self.changed();
             }
             Err(error) => {
                 self.errors.insert(ticket, format!("{error:#}"));
@@ -104,7 +168,36 @@ impl Navigation {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"ready_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
+        serde_json::json!({"ready_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
+    }
+}
+
+pub struct Near<'a> {
+    navigation: &'a Navigation,
+    tiles: &'a NearbyTiles,
+}
+impl Near<'_> {
+    pub fn drive(&self) -> impl Iterator<Item = &sop_core::network::DriveEdge> {
+        self.tiles.entries().iter().flat_map(|(_, tile)| {
+            self.navigation
+                .receipt(*tile)
+                .expect("validated immutable receipt")
+                .0
+                .edges()
+                .iter()
+                .map(AsRef::as_ref)
+        })
+    }
+    pub fn walk(&self) -> impl Iterator<Item = &sop_core::network::WalkEdge> {
+        self.tiles.entries().iter().flat_map(|(_, tile)| {
+            self.navigation
+                .receipt(*tile)
+                .expect("validated immutable receipt")
+                .1
+                .edges()
+                .iter()
+                .map(AsRef::as_ref)
+        })
     }
 }
 

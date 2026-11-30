@@ -4,6 +4,8 @@ use crate::{MAX_ASSET_BYTES, MapIndex};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+mod nearby;
+pub use nearby::NearbyTiles;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct TileId(pub u32, pub u32);

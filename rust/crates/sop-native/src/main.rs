@@ -244,8 +244,22 @@ impl App {
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
         let key = self.car_key();
+        let revision = self.streaming.as_ref().map(|s| s.navigation.revision());
+        self.audio_events
+            .material(self.game.driving, dt, revision, || {
+                let stream =
+                    self.streaming
+                        .as_mut()
+                        .ok_or(sop_world::sound_surface::Error::Missing(
+                            sop_world::sound_surface::Missing::GraphCoverage,
+                        ))?;
+                stream
+                    .navigation
+                    .tyre_surface(&stream.coverage, self.game.car.x, self.game.car.y)
+            });
         if let Some(sound) = &mut self.sound {
-            let frame = native_audio::foreground(&self.game, self.input, key, dt);
+            let mut frame = native_audio::foreground(&self.game, self.input, key, dt);
+            frame.surface = self.audio_events.surface();
             self.audio_events.foreground = Some(sound.foreground(frame));
         }
     }
@@ -676,19 +690,23 @@ impl App {
         );
         self.game.refresh_support(&world);
         if self.game.car.physical.is_none()
+            && self.game.car.four_wheel().is_some()
             && self
                 .streaming
                 .as_ref()
                 .is_none_or(|s| s.can_tick(&self.game))
         {
-            self.game.car.velocity(
-                Controls {
-                    handbrake: true,
-                    ..Default::default()
-                },
-                &self.game.car_support.view(&world),
-                1. / 240.,
-            );
+            self.game
+                .car
+                .velocity(
+                    Controls {
+                        handbrake: true,
+                        ..Default::default()
+                    },
+                    &self.game.car_support.view(&world),
+                    1. / 240.,
+                )
+                .expect("validated native four-wheel foreground");
         }
         self.camera = Some(self.game.camera(&world, dt));
         self.audio_events
@@ -834,6 +852,22 @@ impl App {
         let mut car_replaced = false;
         let mut audio_dt = None;
         match command {
+            Command::Navigation { x, y, radius } => {
+                let Some(stream) = &self.streaming else {
+                    return serde_json::json!({"ready":false,"error":"streamed navigation unavailable"});
+                };
+                let mut tiles =
+                    sop_world::streaming::NearbyTiles::new(4096).expect("bounded query");
+                if let Err(error) = stream.coverage.around([x, y], radius, &mut tiles) {
+                    return serde_json::json!({"ready":false,"error":error.to_string()});
+                }
+                return match stream.navigation.near(&tiles) {
+                    Ok(near) => {
+                        serde_json::json!({"ready":true,"tiles":tiles.entries().iter().map(|(_,t)|t).collect::<Vec<_>>(),"drive":near.drive().map(|e|e.raw().id.as_str()).collect::<Vec<_>>(),"walk":near.walk().map(|e|e.raw().id.as_str()).collect::<Vec<_>>()})
+                    }
+                    Err(tile) => serde_json::json!({"ready":false,"missing_tile":tile}),
+                };
+            }
             Command::Surface { x, y, level } => {
                 if !x.is_finite() || !y.is_finite() {
                     return serde_json::json!({"error":"nonfinite surface point"});

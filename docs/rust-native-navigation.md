@@ -49,8 +49,38 @@ correctness evidence under ignored `docs/evidence/rust-stage6/navigation-smoke/`
 not full-city/native performance qualification.
 
 Source Route, driving directions and resumable walking searches are merged and
-fixture-qualified separately. Native source TileWorld.around candidate order,
-walkAccess/fences, navigation UI/scheduling, dynamic actors, full ordinary traffic
+fixture-qualified separately. WalkAccess/fences, navigation UI/scheduling, dynamic actors, full ordinary traffic
 obstacle/signal inputs, missing class/body admission, responders and Stage 6
 performance/population acceptance remain open. Current graph readiness alone
 does not establish a living-city implementation.
+
+## Source-ordered nearby candidates and native tyre input
+
+`Coverage::around` now implements actual `TileWorld.around` with caller-owned
+storage. Available map membership is independent of residency. It preserves
+nearest-first order and i-major/j-minor ties, using an explicit tie key and an
+unstable in-place sort without scratch allocation. Queries reject nonfinite
+coordinates, negative radii and work above the declared capacity before
+enumerating; they never truncate. This host has no country provider.
+
+Native `Navigation::near` validates every requested tile receipt before exposing
+driving/walking iterators. Iterators retain each receipt's order and shared-edge
+duplicates; global graph insertion order does not replace source candidates.
+The read-only `navigation` command exposes actual ordered IDs and a missing-tile
+result for integration checks. It does not move actors or repair missing inputs.
+
+The native foreground now uses those exact driving candidates for the source
+`surfaceUnder(...,20)` query. A strictly negative timer refreshes occupied-car
+material every 0.2 seconds. Graph revision changes invalidate cached readiness
+without inventing asphalt or moving the refresh deadline. Unknown wetness stays
+separate. Camera/status refreshes do not advance this control clock. The retained
+4,096-entry query buffer costs 65,568 bytes, reported separately in status and
+included in native CPU graph accounting in addition to graph allocation leases.
+
+588 actual-source queries cover Centrum, holes, boundaries, ties and several
+radii. Another extracted source trace checks the material timer. Prepared
+sorting allocates and frees nothing. The extended native fault/reload scene
+passes ordered driving/walking IDs, missing graph readiness and an actual
+occupied-car material comparison, even with audio muted. Full core/world tests
+pass except the existing explicitly ignored Canvas mask parity gate. Native
+Clippy and shared Wasm checks pass; these are correctness checks, not timings.

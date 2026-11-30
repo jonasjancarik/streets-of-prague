@@ -174,3 +174,10 @@ while tyre readiness stays false. Host hold/mute state and real scene retirement
 reach both the recorded-event and procedural domains. The CPU packet checks and
 muted native boarding/resume scenes pass. Hardware playback and world-material
 integration remain open; these checks add no performance qualification.
+
+The subsequent native navigation integration now supplies source-ordered road
+material when the full 20-metre graph candidate set is ready. It preserves the
+source 0.2-second refresh deadline and invalidates readiness on graph retirement.
+The muted native fault/reload scene checks actual material against source
+projection. Wetness, device playback and the remaining world/audio effects are
+still separate gates. See [native navigation](rust-native-navigation.md).

@@ -135,6 +135,12 @@ pub enum Command {
     Audio {
         on: bool,
     },
+    /// Read-only source-ordered graph candidates; absence stays explicit.
+    Navigation {
+        x: f64,
+        y: f64,
+        radius: f64,
+    },
     /// Read-only layer/height/collision probe; never repositions the player.
     Surface {
         x: f64,

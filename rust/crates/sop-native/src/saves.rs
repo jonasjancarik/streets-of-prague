@@ -92,7 +92,9 @@ impl Session {
         ensure!(!progress.health.dead(), "cannot save while dead");
         let (pose, car) = if game.driving {
             ensure!(
-                game.car.class == FourWheelClass::Hatch && game.car.variant.is_none(),
+                game.car
+                    .four_wheel()
+                    .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none()),
                 "vehicle model is not prepared for save capture"
             );
             (

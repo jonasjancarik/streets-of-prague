@@ -668,3 +668,30 @@ a fresh subtree. The native regression passes both cases. See
 [audio events](rust-audio-events.md), [foreground audio](rust-foreground-audio.md)
 and [native saves](rust-native-saves.md). World sound queries, hardware lifecycle,
 complete mixer/effects and remaining actor/system integration stay open.
+
+### Parallel controller, avatar and sound-query integration
+
+Ordinary source traffic control and all 87 qualified Physical cabin profiles are
+merged, alongside separate bicycle/motorbike helpers and genuinely tagged Car
+storage. Bikes carry no fabricated four-wheel specification. Existing native
+hatch/save/audio callers use the tagged API; wider live admission still requires
+movement aftermath, assets, providers and class-specific transitions. The source
+and Rust Route share a minimal exact-zero segment guard; no epsilon or traffic
+behavior tolerance was introduced. Existing source queue/merge quality failures
+remain documented independently. See [traffic](rust-traffic.md),
+[vehicle coverage](rust-vehicle-coverage.md) and [tagged vehicles](rust-tagged-vehicles.md).
+
+Bounded source Rocketbox geometry, authored Basis texture mips and fitted action
+banks are merged. They remain below complete avatar visual-controller/GPU
+admission. Source footing, tyre, passage and snow helpers are also merged with
+explicit effective-source, support, weather and roof readiness. Footing/passage
+queries are not yet installed in the tile builder. See
+[avatar presentation](rust-avatar-presentation.md) and [sound surfaces](rust-sound-surfaces.md).
+
+Native nearby queries now preserve actual source tile/receipt order and duplicates
+independently of completion order. Full candidate readiness gates road material;
+the source 0.2-second latch reaches native tyre control, including muted
+diagnostics. 588 source tile-order cases, native fault/reload candidate/material
+comparisons, strict Clippy and shared Wasm pass. Query storage is separately
+charged at 65,568 bytes. These checks do not qualify full population or native
+performance. See [native navigation](rust-native-navigation.md).

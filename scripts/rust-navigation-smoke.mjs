@@ -1,14 +1,21 @@
 // Real streamed graph lifetimes and separate navigation readiness, no JS movement.
 import './offline-city.mjs';
 import {network as N} from './offline-city.mjs';
+import {project} from '../src/assist.ts';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 const root=resolve(import.meta.dirname,'..'),out=join(root,'docs/evidence/rust-stage6/navigation-smoke');mkdirSync(out,{recursive:true});
+const index=JSON.parse(readFileSync(join(root,'public/data/ujezd_now/index.json'))),available=new Set(index.tiles.map(([i,j])=>`${i}_${j}`));
+const tilesSource=readFileSync(join(root,'src/tiles.ts'),'utf8'),ast=ts.createSourceFile('tiles.ts',tilesSource,ts.ScriptTarget.Latest,true);
+const method=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='TileWorld')?.members.find(n=>n.name?.getText(ast)==='around');assert(method);
+const Around=new Function(ts.transpileModule(`class Around {${method.getText(ast)}};return Around;`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)();
+const around=new Around();Object.assign(around,{T:index.tile,ox:index.origin[0],oy:index.origin[1],has:(i,j)=>available.has(`${i}_${j}`)});
 const slot=await checkIn('game','Rust streamed navigation readiness and source graphs');await slot.take();
 let fault=true,log='',exited=false;const states=[],requests=[];
 const server=createServer((req,res)=>{
@@ -26,15 +33,35 @@ function sourceCounts(s){
  for(const {tile:[i,j]} of s.navigation.tiles){const t=JSON.parse(readFileSync(join(root,`public/data/ujezd_now/tiles/${i}_${j}.json`)));drive.add(t.drive??[]);walk.add(t.walk??[]);}
  assert.equal(s.navigation.drive_edges,drive.edges.length,'actual source DriveGraph edge count');assert.equal(s.navigation.walk_edges,walk.edges.length,'actual source WalkGraph edge count');
 }
+async function sourceNear(s,x,y,radius){
+ const drive=new N.DriveGraph(),walk=new N.WalkGraph(),by=new Map();
+ for(const {tile:[i,j]} of s.navigation.tiles){const t=JSON.parse(readFileSync(join(root,`public/data/ujezd_now/tiles/${i}_${j}.json`)));by.set(`${i}_${j}`,{drive:drive.add(t.drive??[]),walk:walk.add(t.walk??[])});}
+ const keys=around.around(x,y,radius),actual=await command({op:'navigation',x,y,radius});
+ const missing=keys.find(k=>!by.has(k));
+ if(missing){assert(!actual.ready);assert.deepEqual(actual.missing_tile,missing.split('_').map(Number));return;}
+ assert(actual.ready);assert.deepEqual(actual.tiles,keys.map(k=>k.split('_').map(Number)));
+ for(const kind of ['drive','walk'])assert.deepEqual(actual[kind],keys.flatMap(k=>by.get(k)[kind].map(e=>e.id)),`source ordered ${kind}`);
+}
 try{
  let s=await until(settled);assert.equal(s.navigation.failed_tiles,1);assert.equal(s.navigation.ready_tiles,s.streaming.coarse_ready-1);assert.match(s.navigation.errors[0].error,/start node/);assert(!s.blocked);sourceCounts(s);
+ await sourceNear(s,s.game.walker.x,s.game.walker.y,20);
  for(let i=0;i<30;i++)s=await command({op:'step',dt:1/60,input:{throttle:1}});assert(s.game.distance_walked>.5,'navigation-only fault incorrectly blocked human walking');
  const initial=s.navigation;fault=false;
  await command({op:'travel',x:500,y:480,h:Math.PI/2});s=await until(s=>settled(s)&&s.navigation.failed_tiles===0);sourceCounts(s);
  assert(!s.navigation.tiles.some(t=>t.tile[0]===2&&t.tile[1]===1),'old navigation generation was not retired');
  await command({op:'travel',x:2.7,y:-184,h:Math.PI/2});s=await until(s=>settled(s)&&s.navigation.failed_tiles===0);sourceCounts(s);
  assert.equal(s.navigation.ready_tiles,s.streaming.coarse_ready);assert(s.navigation.tiles.some(t=>t.tile[0]===2&&t.tile[1]===1));assert(requests.filter(p=>p==='/tiles/2_1.json').length>=2,'corrected generation was not fetched again');
+ for(const [x,y,r] of [[2.7,-184,20],[0,0,100],[-100,-200,20],[500,480,50]])await sourceNear(s,x,y,r);
+ s=await command({op:'place',x:2.7,y:-184,h:Math.PI/2,driving:true,level:0});
+ for(let i=0;i<15;i++)s=await command({op:'step',dt:1/60});
+ assert(s.audio.material.surface,'complete graph material must reach the host even in muted checks');
+ const candidates=around.around(s.game.car.x,s.game.car.y,20),graph=new N.DriveGraph(),by=new Map();
+ for(const {tile:[i,j]} of s.navigation.tiles){const t=JSON.parse(readFileSync(join(root,`public/data/ujezd_now/tiles/${i}_${j}.json`)));by.set(`${i}_${j}`,graph.add(t.drive??[]));}
+ let best=null,d=Infinity;for(const e of candidates.flatMap(k=>by.get(k)??[])){const n=project(e.path,s.game.car.x,s.game.car.y).d-e.width/2-Math.abs(e.laneOffset);if(n<d){best=e;d=n;}}
+ const tag=best&&d<1?best.surface:null;const surface=best&&d<1?['sett','cobblestone','unhewn_cobblestone'].includes(tag)?'setts':tag==='paving_stones'?'pavers':'asphalt':'pavement';
+ assert.equal(s.audio.material.surface,surface);
+ states.push(s);
  for(let i=0;i<10;i++)s=await command({op:'step',dt:1/60});const again=await command({op:'status'});assert.equal(s.navigation.drive_edges,again.navigation.drive_edges);assert.equal(s.navigation.walk_edges,again.navigation.walk_edges);
  await command({op:'shutdown'});assert.equal(await done,0,log);assert(!log.includes('"level":"ERROR"'),log);
- writeFileSync(join(out,'result.json'),JSON.stringify({initial,states,requests},null,2));console.log('Passed: source graph counts, independent navigation fault/continued walking, generation retirement, corrected reload and bounded shared graph accounting');
+ writeFileSync(join(out,'result.json'),JSON.stringify({initial,states,requests},null,2));console.log('Passed: source graph counts and ordered candidates, material latch, independent navigation fault/continued walking, generation retirement, corrected reload and bounded accounting');
 }finally{clearTimeout(timeout);if(!exited){child.kill();await Promise.race([done,sleep(1000)]);}writeFileSync(join(out,'native.log'),log);await new Promise(r=>server.close(r));slot.out();}

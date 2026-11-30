@@ -37,6 +37,45 @@ unsafe impl GlobalAlloc for Audit {
 }
 #[global_allocator]
 static ALLOCATOR: Audit = Audit;
+#[test]
+fn source_tile_candidate_sorting_allocates_and_frees_nothing_after_preparation() {
+    use sop_world::{
+        MapIndex,
+        streaming::{Coverage, NearbyTiles},
+    };
+    let data: Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/nearby.json")).unwrap();
+    for dataset in data["datasets"].as_array().unwrap() {
+        let index = MapIndex::decode(&serde_json::to_vec(&dataset["index"]).unwrap()).unwrap();
+        let coverage = Coverage::new(&index);
+        let cases: Vec<([f64; 2], f64)> = dataset["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    serde_json::from_value(c["point"].clone()).unwrap(),
+                    c["radius"].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        let mut scratch = NearbyTiles::new(4096).unwrap();
+        ALLOC.with(|n| n.set(0));
+        FREE.with(|n| n.set(0));
+        AUDIT.with(|n| n.set(true));
+        let mut valid = true;
+        for _ in 0..4 {
+            for &(point, radius) in &cases {
+                valid &= coverage.around(point, radius, &mut scratch).is_ok();
+                std::hint::black_box(scratch.entries());
+            }
+        }
+        AUDIT.with(|n| n.set(false));
+        assert!(valid);
+        assert_eq!(ALLOC.with(Cell::get), 0);
+        assert_eq!(FREE.with(Cell::get), 0);
+    }
+}
 fn fixture() -> Value {
     serde_json::from_slice(include_bytes!("../../../tests/fixtures/sound-surface.json")).unwrap()
 }
