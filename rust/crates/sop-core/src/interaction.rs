@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 pub type Point = [f64; 2];
 // Match the source's scaled two-component distance. Native libm hypot can round
 // equidistant door approaches differently and change a stable source tie choice.
-pub(crate) fn distance(x: f64, y: f64) -> f64 {
+pub fn distance(x: f64, y: f64) -> f64 {
     let x = x.abs();
     let y = y.abs();
     if x.is_infinite() || y.is_infinite() {
