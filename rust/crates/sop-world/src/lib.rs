@@ -15,6 +15,7 @@ pub mod navigation;
 pub mod placement;
 pub mod roads;
 pub mod roof_surface;
+pub mod sound_surface;
 pub mod steps;
 pub mod streaming;
 pub mod terrain;
