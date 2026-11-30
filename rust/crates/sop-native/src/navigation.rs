@@ -17,6 +17,13 @@ pub struct Navigation {
     nearby: NearbyTiles,
     revision: u64,
 }
+/// A minimap intentionally shows only streets already learnt. Missing receipts
+/// are counted, rather than asserted to contain no road or requested by the map.
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct KnownRoads {
+    pub known_tiles: usize,
+    pub missing_tiles: usize,
+}
 impl Default for Navigation {
     fn default() -> Self {
         let budget = GraphBudget::new(GraphLimits {
@@ -37,6 +44,31 @@ impl Default for Navigation {
     }
 }
 impl Navigation {
+    /// Read-only loaded subset in the source TileWorld.around/receipt order.
+    /// Borrowed edges only: no retained Arc, graph mutation, I/O or allocation.
+    #[allow(dead_code, reason = "Native minimap host wiring lands separately")]
+    pub fn minimap_edges(
+        &self,
+        coverage: &Coverage,
+        centre: [f64; 2],
+        radius: f64,
+        nearby: &mut NearbyTiles,
+        mut add: impl FnMut(&sop_core::network::DriveEdge) -> anyhow::Result<()>,
+    ) -> anyhow::Result<KnownRoads> {
+        coverage.around(centre, radius, nearby)?;
+        let mut result = KnownRoads::default();
+        for &(_, tile) in nearby.entries() {
+            if let Some((drive, _)) = self.receipt(tile) {
+                result.known_tiles += 1;
+                for edge in drive.edges() {
+                    add(edge)?;
+                }
+            } else {
+                result.missing_tiles += 1;
+            }
+        }
+        Ok(result)
+    }
     /// Source tile order and duplicates, queried only when population needs a
     /// fresh sampler. Validate every receipt before cloning any edge references.
     pub fn traffic_edges(
@@ -371,6 +403,44 @@ mod tests {
         assert!(nav.receipts.is_empty());
         nav.install_next(&cache);
         assert_eq!(nav.receipts.len(), 1);
+    }
+    #[test]
+    fn minimap_reads_only_known_receipts_without_retaining_edges() {
+        let index = payload(TileId(0, 0), false).world.index.clone();
+        let coverage = Coverage::new(&index);
+        let mut nearby = NearbyTiles::new(4096).unwrap();
+        let mut cache = cache();
+        cache.reconcile([demand(0)]).unwrap();
+        let ticket = cache.requests()[0];
+        cache.finish(ticket, Ok((payload(ticket.tile, false), 1)));
+        let mut nav = Navigation::default();
+        nav.queue(ticket);
+        nav.install_next(&cache);
+        let refs = std::sync::Arc::strong_count(&nav.drive.edges()[0]);
+        let mut received = Vec::new();
+        let result = nav
+            .minimap_edges(&coverage, [5., 5.], 100., &mut nearby, |edge| {
+                received.push(edge.serial());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!((result.known_tiles, result.missing_tiles), (1, 1));
+        assert_eq!(
+            received,
+            nav.drive
+                .edges()
+                .iter()
+                .map(|e| e.serial())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(std::sync::Arc::strong_count(&nav.drive.edges()[0]), refs);
+        nav.retire(ticket);
+        let result = nav
+            .minimap_edges(&coverage, [5., 5.], 100., &mut nearby, |_| {
+                panic!("retired receipt exposed")
+            })
+            .unwrap();
+        assert_eq!((result.known_tiles, result.missing_tiles), (0, 2));
     }
     #[test]
     fn bad_walk_rolls_back_drive_without_hiding_ready_collision() {
