@@ -167,15 +167,65 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
     try_extract(game, world).expect("foreground extraction requires finite ready actor poses")
 }
 pub fn try_extract(game: &Game, world: &impl Ground) -> Result<ForegroundFrame, ExtractError> {
-    let w = &game.walker;
     let c = &game.car;
     let car_transform = car_transform(c, &game.car_support, world)?;
+    extract_with_car_pose(game, c, &game.car_support, car_transform, None, world)
+}
+/// Explicit host body context: this slot is the original actual hatch, even
+/// while Game.car owns a controlled city cycle. The supplied pose may be the
+/// body's last genuine held transform when its own support leaves residency;
+/// the host must validate its body/key owner before calling. No ground query
+/// for the parked hatch is made here, so it cannot stall a ready active player.
+pub fn try_extract_with_hatch_pose(
+    game: &Game,
+    hatch: &crate::driving::Car,
+    support: &crate::support::Support,
+    pose: Transform,
+    world: &impl Ground,
+) -> Result<ForegroundFrame, ExtractError> {
+    if !hatch
+        .four_wheel()
+        .is_some_and(|c| c.class == crate::vehicle::FourWheelClass::Hatch && c.variant.is_none())
+    {
+        return Err(ExtractError::Unsupported);
+    }
+    if !pose
+        .origin
+        .into_iter()
+        .chain(pose.axes.into_iter().flatten())
+        .all(f64::is_finite)
+    {
+        return Err(ExtractError::NonFinite);
+    }
+    // The hidden walking figure remains at its mount point in the source.
+    // Mounted SELF uses the actual controlled cycle root instead; sampling the
+    // old walking support after it leaves residency would stall a ready rider.
+    let mounted = if game.driving && game.car.two_wheel().is_some() {
+        Some(car_transform(&game.car, &game.car_support, world)?)
+    } else {
+        None
+    };
+    extract_with_car_pose(game, hatch, support, pose, mounted, world)
+}
+fn extract_with_car_pose(
+    game: &Game,
+    c: &crate::driving::Car,
+    support: &crate::support::Support,
+    car_transform: Transform,
+    mounted: Option<Transform>,
+    world: &impl Ground,
+) -> Result<ForegroundFrame, ExtractError> {
+    let w = &game.walker;
     let scale = w.base_scale / 1.35;
-    let origin = glam::DVec3::new(
-        w.x,
-        game.walker_support.view(world).height(w.x, w.y) + w.visual_offset(),
-        -w.y,
-    );
+    let origin = if let Some(pose) = mounted {
+        pose.render_matrix_f64().w_axis.truncate()
+    } else {
+        glam::DVec3::new(
+            w.x,
+            game.walker_support.view(world).height(w.x, w.y) + w.visual_offset(),
+            -w.y,
+        )
+    };
     let p = w.flight_pose;
     let body = glam::DMat4::from_translation(origin)
         * glam::DMat4::from_rotation_y(w.h)
@@ -186,12 +236,15 @@ pub fn try_extract(game: &Game, world: &impl Ground) -> Result<ForegroundFrame, 
             p.body_rotation[1],
             p.body_rotation[2],
         );
-    let matrix = body * glam::DMat4::from_scale(glam::DVec3::splat(scale));
+    let matrix = mounted.map_or_else(
+        || body * glam::DMat4::from_scale(glam::DVec3::splat(scale)),
+        Transform::render_matrix_f64,
+    );
     if !matrix.is_finite() {
         return Err(ExtractError::NonFinite);
     }
     Ok(ForegroundFrame {
-        canopy: p.canopy_visible.then(|| {
+        canopy: (mounted.is_none() && p.canopy_visible).then(|| {
             (body * glam::DMat4::from_scale(p.canopy_scale.into()))
                 .as_mat4()
                 .to_cols_array_2d()
@@ -219,7 +272,7 @@ pub fn try_extract(game: &Game, world: &impl Ground) -> Result<ForegroundFrame, 
                 model: ModelId::Hatchback,
                 transform: car_transform,
                 horizontal_velocity: [c.vx, c.vy],
-                support_level: game.car_support.level,
+                support_level: support.level,
                 visible: true,
                 animation: AnimationInput {
                     action: None,

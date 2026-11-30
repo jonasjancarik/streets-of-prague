@@ -15,6 +15,79 @@ impl Ground for Bridge {
     }
 }
 #[test]
+fn explicit_hatch_context_keeps_parked_identity_without_querying_its_unresident_support() {
+    use sop_core::{driving::Car, presentation::Transform, support::Support, two_wheel::Kind};
+    struct ActiveOnly;
+    impl Ground for ActiveOnly {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x.abs() < 10.
+        }
+        fn height(&self, x: f64, _: f64) -> f64 {
+            assert!(x.abs() < 10., "parked support must not be queried");
+            2.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    let mut game = Game::default();
+    let mut hatch = Car::new(1000., 2000., 0.3);
+    hatch.vx = 0.4;
+    hatch.door = Some([0.27, 0., 0., 0., 0., 0., 0., 0.]);
+    let mut support = Support::default();
+    support.level = Some(1);
+    let pose = Transform {
+        origin: [1000., 2000., 3.2],
+        axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    };
+    for kind in [Kind::Bike, Kind::Moto] {
+        game.car = Car::from_two_wheel(kind, 1., 2., 0.7).unwrap();
+        game.walker.x = 1000.; // Hidden mount-point support also left residency.
+        game.driving = true;
+        let frame =
+            presentation::try_extract_with_hatch_pose(&game, &hatch, &support, pose, &ActiveOnly)
+                .unwrap();
+        let parked = frame.actors[1];
+        assert_eq!(parked.model, ModelId::Hatchback);
+        assert_eq!(parked.id, PLAYER_CAR);
+        assert_eq!(parked.transform.origin, pose.origin);
+        assert_eq!(parked.horizontal_velocity, [0.4, 0.]);
+        assert_eq!(parked.support_level, Some(1));
+        assert_eq!(parked.animation.door_angles, [0.27, 0., 0., 0.]);
+        assert!(!frame.actors[0].visible);
+        assert!(
+            presentation::try_extract_with_hatch_pose(
+                &game,
+                &game.car,
+                &support,
+                pose,
+                &ActiveOnly
+            )
+            .is_err()
+        );
+    }
+    let mut bad = pose;
+    bad.axes[0][0] = f64::NAN;
+    assert!(
+        presentation::try_extract_with_hatch_pose(&game, &hatch, &support, bad, &ActiveOnly)
+            .is_err()
+    );
+    let ordinary = Game::default();
+    let legacy = presentation::try_extract(&ordinary, &Bridge).unwrap();
+    let explicit = presentation::try_extract_with_hatch_pose(
+        &ordinary,
+        &ordinary.car,
+        &ordinary.car_support,
+        presentation::car_transform(&ordinary.car, &ordinary.car_support, &Bridge).unwrap(),
+        &Bridge,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(legacy).unwrap(),
+        serde_json::to_value(explicit).unwrap()
+    );
+}
+#[test]
 fn flight_attachment_hierarchy_matches_source_and_excludes_figure_scale() {
     #[derive(serde::Deserialize)]
     struct Frame {
