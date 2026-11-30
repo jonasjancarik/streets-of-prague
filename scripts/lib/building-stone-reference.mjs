@@ -153,7 +153,10 @@ export function sourceBundle(root) {
     const code = b.text.slice(0, lamp.getStart(b)) + b.text.slice(lamp.end);
     modules['src/webgpu/buildings.ts'] = compile(code + '\nexport const REFERENCE = {streetWallColor, streetWallNormal, streetGlassLight, cutMask, facadeAttr, plasterScan, buildingGraph};\n');
     const street = ast('src/streetFacades.ts');
-    modules['src/streetMaterial.ts'] = compile("import * as THREE from 'three';\n" + selected(street, ['material']));
+    const cacheKeys = street.statements.filter(s => ts.isExpressionStatement(s) && ts.isBinaryExpression(s.expression) && s.expression.left.getText(street) === 'material.customProgramCacheKey');
+    if (cacheKeys.length !== 1)
+        throw Error('source street material cache key moved');
+    modules['src/streetMaterial.ts'] = compile("import * as THREE from 'three';\n" + selected(street, ['material']) + '\n' + cacheKeys[0].getText(street));
     const main = ast('src/main.ts');
     let fog, sun;
     function f(n) {

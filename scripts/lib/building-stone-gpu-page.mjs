@@ -96,11 +96,11 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
     const placeSun = new Function('sun', 'sky', bundle.sunPlacement);
     const fogBlock = new Function('streetCam', 'weather', 'sky', 'eyeReach', 'scene', 'BACKDROP', bundle.fogBlock), builders = [];
     renderer.debug.onNodeBuilderCreated = (builder, object) => builders.push({ builder, object });
-    const legacy = source.load('src/streetMaterial.ts').material, material = renderer.library.fromMaterial(legacy), port = common.ports.filter(p => p.match.test('street-facade'));
+    const legacy = source.load('src/streetMaterial.ts').material, cacheKey = legacy.customProgramCacheKey(), material = renderer.library.fromMaterial(legacy), port = common.ports.filter(p => p.match.test(cacheKey));
     if (!material.isMeshLambertNodeMaterial || port.length !== 1)
         throw Error('actual source Lambert conversion/port changed');
     port[0].port(material, legacy);
-    const sourcePolicy = { type: legacy.type, converted_type: material.type, vertex_colors: legacy.vertexColors, side: legacy.side, transparent: legacy.transparent, depth_test: legacy.depthTest, depth_write: legacy.depthWrite, depth_func: legacy.depthFunc, fog: legacy.fog, emissive: legacy.emissive.toArray(), profile: bundle.profile };
+    const sourcePolicy = { type: legacy.type, cache_key: cacheKey, converted_type: material.type, vertex_colors: legacy.vertexColors, side: legacy.side, transparent: legacy.transparent, depth_test: legacy.depthTest, depth_write: legacy.depthWrite, depth_func: legacy.depthFunc, fog: legacy.fog, emissive: legacy.emissive.toArray(), profile: bundle.profile };
     if (legacy.side !== THREE.FrontSide || legacy.transparent || !legacy.depthWrite || legacy.depthFunc !== THREE.LessEqualDepth || legacy.emissive.toArray().some(x => x !== 0))
         throw Error('source stone render state changed');
     const target32 = new THREE.RenderTarget(128, 128, { type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: true, samples: 0 }), target16 = new THREE.RenderTarget(128, 128, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true, samples: 0 });
