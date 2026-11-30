@@ -189,6 +189,39 @@ allocate zero heap blocks and retain fixed storage. Foreign owners and invalid
 inputs fail. No GPU shader, native camera/body or physical world qualification
 is implied by these CPU checks.
 
+## Source seated placement and phone
+
+`AvatarSeat` is a copied, read-only `DriverExit` descriptor: the actual pelvis
+seat matrix, world door x/y, elapsed time and duration. The host retains seat
+selection, reseating and gameplay clock ownership. `standing_weight` and
+`seated_phase` supply the exact source controller weights. `place` reproduces
+the source quadratic door path, facing slerp and nonuniform cabin scale easing,
+returning the root before stride yaw and the source +Y 90-degree `avatar_front`
+turn. A seated driver uses elapsed zero rather than a hidden walking slot.
+
+`AvatarPhone::prepare` retains the actual source 14.5 x 0.8 x 7 cm box,
+right-hand local offset/scale and dark `#15161a` Lambert color. It has 24 vertices,
+36 indices and 2,064 GPU stream bytes using the unchanged actor/surface streams.
+CPU retained accounting uses capacities separately. `pose` uses the same sampled
+and corrected right-hand rig, final display root and inverse-transpose normal
+matrix; hidden phones return no packet. Source state is FrontSide opaque with
+neither cast nor receive shadows. GPU geometry/material preparation must happen
+before Ready; a phone idle cannot introduce resources on first visibility.
+
+Actual source `DriverExit` and extracted `take` phone construction fixtures cover
+18 ordinary/pulled seat/exit placements and 10 phone poses, including a fully
+seated nonuniform cabin, jump, fall and running. Geometry/indices match exactly;
+posed matrices/normals match within 2e-6. First visibility and 2,048 repeated
+placement/attachment updates allocate zero heap blocks. Invalid transforms and
+foreign source/evaluator ownership fail. GPU preparation and native seated-driver
+visibility are still integration gates.
+
+The agreed future full uniform binding is 5,376 bytes: a 5,264-byte body prefix
+(model, attached-skin normal factor, dye and all 80 bones) plus a 112-byte phone
+model/normal suffix. One prefix write when hidden, one full write when visible
+will retain bindings and resources. This CPU slice does not implement that GPU
+path or claim its runtime behavior.
+
 ## Remaining life-size contract
 
 The remaining source visual controller owns speed/cadence/stride yaw and weight smoothing;
@@ -198,8 +231,8 @@ corrections must be wired in that controller before one shared 80-joint palette
 is consumed by all material/pass draws. Idle choice is presentation input, not
 extra city simulation randomness.
 
-Ordinary life-size placement ignores the simple figure's base scale; driver-exit
-seat placement has its own source matrix/clock/weights. Nonuniform placement
+Ordinary life-size placement ignores the simple figure's base scale; prepared
+driver-exit placement has its own source matrix/clock/weights. Nonuniform placement
 also requires a retained inverse-transpose root normal matrix. Native extraction
 and fixed actor lifetime/reset policy remain the integration owner's contracts.
 

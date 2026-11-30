@@ -223,6 +223,43 @@ fn rigid_doors_allocate_neither_on_first_use_nor_reordered_restore() {
     assert_eq!(bytes, evaluator.retained_bytes());
 }
 #[test]
+fn source_seat_and_phone_first_visibility_and_repeated_updates_allocate_zero() {
+    use sop_world::models::avatar::{
+        AvatarChoice, AvatarClips, AvatarPhone, AvatarSeat, AvatarSource,
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+    let source = AvatarSource::decode(
+        AvatarChoice::new(0).unwrap(),
+        &std::fs::read(root.join("female-adult-01.glb")).unwrap(),
+    )
+    .unwrap();
+    let clips = AvatarClips::prepare(
+        &source,
+        &std::fs::read(root.join("clips.bin")).unwrap(),
+        &std::fs::read(root.join("actions.bin")).unwrap(),
+    )
+    .unwrap();
+    let e = clips.evaluator(&source).unwrap();
+    let phone = AvatarPhone::prepare(&source).unwrap();
+    let retained = phone.retained_bytes();
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        let seat = AvatarSeat {
+            seat: glam::DMat4::IDENTITY,
+            door: [1., 2.],
+            elapsed: (i % 31) as f64 * 0.025,
+            duration: 0.62,
+        };
+        let root = seat
+            .place(glam::DMat4::IDENTITY, clips.seated_hips)
+            .unwrap();
+        std::hint::black_box(phone.pose(&source, &e, root, i % 2 == 0).unwrap());
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(retained, phone.retained_bytes());
+}
+#[test]
 fn complete_formed_hatch_palette_first_and_reordered_updates_allocate_zero() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
     let prepared = Model::prepare_formed_hatch(
