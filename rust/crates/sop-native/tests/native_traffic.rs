@@ -1,4 +1,6 @@
 // Compile the additive child without changing the integration owner's main.
+// The bridge integration target exercises the additional public body APIs.
+#[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
 use native_traffic::*;
@@ -613,6 +615,7 @@ fn one_ground_held_actor_keeps_identity_route_timers_and_zero_snapshot_while_ano
     expected["speed"] = serde_json::json!(0.);
     assert!(t.poses()[0].vx > 0.);
     let position = [t.poses()[0].x, t.poses()[0].y];
+    let retained_transform = t.poses()[0].transform.render_matrix_f64();
     let other = t.poses()[1];
     world.limited.set(true);
     for _ in 0..16 {
@@ -632,6 +635,10 @@ fn one_ground_held_actor_keeps_identity_route_timers_and_zero_snapshot_while_ano
     assert_eq!(t.poses()[0].id, id);
     assert!(ids.is_live(id));
     assert_eq!([t.poses()[0].x, t.poses()[0].y], position);
+    assert_eq!(
+        t.poses()[0].transform.render_matrix_f64(),
+        retained_transform
+    );
     assert_eq!(t.poses()[0].vx, 0.);
     assert_eq!(t.poses()[0].vy, 0.);
     assert!(t.poses()[0].braking);

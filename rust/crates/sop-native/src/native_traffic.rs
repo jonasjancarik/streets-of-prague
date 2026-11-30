@@ -12,18 +12,19 @@
 use serde::Serialize;
 use sop_core::{
     city_identity::{CityActorId, CityIds},
-    driving::Car,
+    driving::{Car, body_contact},
     interaction::distance,
     network::{DriveEdge, DriveGraph, NetworkError},
     play::{Game, Ground},
+    presentation::{self, Transform},
     traffic::{
-        self, AdmissionGate, CarKey, CarMode, ControllerInputs, ControllerLimits, ExternalCar,
-        Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate, SpawnKind,
-        SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits,
+        self, AdmissionGate, CarKey, CarMode, CityVehicle, ControllerInputs, ControllerLimits,
+        ExternalCar, Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate,
+        SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits,
     },
     vehicle::FourWheelClass,
 };
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 
 const LIFE_RADIUS: f64 = 330.;
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -122,6 +123,48 @@ pub struct HonkOrigin {
     pub y: f64,
     pub class: FourWheelClass,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyKey {
+    Foreground,
+    City(CityActorId),
+}
+/// A bounded Copy snapshot derived from one genuinely owned city vehicle.
+/// Source motion holds/ownership remain with NativeMotion, never with this copy.
+#[derive(Clone, Copy)]
+pub struct ExternalBody {
+    id: CityActorId,
+    x: f64,
+    y: f64,
+    h: f64,
+    vx: f64,
+    vy: f64,
+    height: Option<f64>,
+    length: f64,
+    width: f64,
+    moving: bool,
+}
+impl ExternalBody {
+    pub fn from_vehicle(v: &CityVehicle, moving: bool) -> Result<Self, NetworkError> {
+        body_contact::validate(&v.car).map_err(|_| NetworkError::Invalid("external loose body"))?;
+        if v.support.height.is_some_and(|h| !h.is_finite()) {
+            return Err(NetworkError::Invalid("external loose support"));
+        }
+        let c = &v.car;
+        let d = c.dimensions();
+        Ok(Self {
+            id: v.id(),
+            x: c.x,
+            y: c.y,
+            h: c.h,
+            vx: c.vx,
+            vy: c.vy,
+            height: v.support.height,
+            length: d.length,
+            width: d.width,
+            moving,
+        })
+    }
+}
 /// Owned compact render input. Traffic Car's Physical origin is not updated by
 /// route motion: current x/y/h plus tracked support are authoritative here.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -138,6 +181,7 @@ pub struct Pose {
     pub vx: f64,
     pub vy: f64,
     pub braking: bool,
+    pub transform: Transform,
 }
 struct Pending {
     candidate: SpawnCandidate,
@@ -157,6 +201,8 @@ struct Circle {
     cell: [i32; 2],
     order: usize,
     value: Obstacle,
+    body: Option<BodyKey>,
+    resting: bool,
 }
 struct Snapshot {
     circles: Vec<Circle>,
@@ -172,6 +218,14 @@ impl Snapshot {
         }
     }
     fn push(&mut self, value: Obstacle) -> Result<(), NetworkError> {
+        self.push_body(value, None, false)
+    }
+    fn push_body(
+        &mut self,
+        value: Obstacle,
+        body: Option<BodyKey>,
+        resting: bool,
+    ) -> Result<(), NetworkError> {
         if self.circles.len() >= self.cap {
             return Err(NetworkError::Limit("native traffic circles"));
         }
@@ -180,54 +234,99 @@ impl Snapshot {
             cell,
             order: self.circles.len(),
             value,
+            body,
+            resting,
         });
         Ok(())
     }
     fn car(
         &mut self,
         car: &Car,
-        key: CarKey,
+        key: BodyKey,
         z: Option<f64>,
         player: bool,
+        resting: bool,
     ) -> Result<(), NetworkError> {
-        let shape = car.dimensions();
-        let radius = shape.width / 2. + 0.02;
-        let n = 3_usize.max(((shape.length - 2. * radius) / (2. * radius)).ceil() as usize + 1);
-        if ![car.x, car.y, car.h, car.vx, car.vy, radius]
-            .into_iter()
-            .all(f64::is_finite)
+        self.car_values(
+            car.x,
+            car.y,
+            car.h,
+            car.vx,
+            car.vy,
+            car.dimensions().length,
+            car.dimensions().width,
+            key,
+            z,
+            player,
+            resting,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn car_values(
+        &mut self,
+        x: f64,
+        y: f64,
+        h: f64,
+        vx: f64,
+        vy: f64,
+        length: f64,
+        width: f64,
+        key: BodyKey,
+        z: Option<f64>,
+        player: bool,
+        resting: bool,
+    ) -> Result<(), NetworkError> {
+        let radius = width / 2. + 0.02;
+        let n = 3_usize.max(((length - 2. * radius) / (2. * radius)).ceil() as usize + 1);
+        if ![x, y, h, vx, vy, radius].into_iter().all(f64::is_finite)
             || radius <= 0.
             || n > 32
             || z.is_some_and(|v| !v.is_finite())
         {
             return Err(NetworkError::Invalid("native foreground car"));
         }
-        let end = shape.length / 2. - radius;
-        let (cs, sn) = (car.h.cos(), car.h.sin());
+        let end = length / 2. - radius;
+        let (cs, sn) = (h.cos(), h.sin());
         for i in 0..n {
             let offset = -end + 2. * end * i as f64 / (n - 1) as f64;
-            self.push(Obstacle {
-                x: car.x + cs * offset,
-                y: car.y + sn * offset,
-                z,
-                r: radius,
-                vx: car.vx,
-                vy: car.vy,
-                kind: if player {
-                    ObstacleKind::Player
-                } else {
-                    ObstacleKind::Car
+            self.push_body(
+                Obstacle {
+                    x: x + cs * offset,
+                    y: y + sn * offset,
+                    z,
+                    r: radius,
+                    vx,
+                    vy,
+                    kind: if player {
+                        ObstacleKind::Player
+                    } else {
+                        ObstacleKind::Car
+                    },
+                    car_key: Some(CarKey(match key {
+                        BodyKey::Foreground => 2,
+                        BodyKey::City(id) => id.encoded(),
+                    })),
+                    piece_key: None,
                 },
-                car_key: Some(key),
-                piece_key: None,
-            })?;
+                Some(key),
+                resting,
+            )?;
         }
         Ok(())
     }
     fn finish(&mut self) {
-        self.circles.sort_unstable_by_key(|c| (c.cell, c.order));
+        self.circles
+            .sort_unstable_by_key(|c| (c.resting, c.cell, c.order));
     }
     fn near(&self, p: [f64; 2], radius: f64, out: &mut ObstacleBuffer) -> Result<(), NetworkError> {
+        self.visit(p, radius, &mut |c| out.push(c.value))
+    }
+    fn visit(
+        &self,
+        p: [f64; 2],
+        radius: f64,
+        visit: &mut impl FnMut(&Circle) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
         if !radius.is_finite() || radius < 0. {
             return Err(NetworkError::Invalid("native traffic radius"));
         }
@@ -239,15 +338,19 @@ impl Snapshot {
             .ok_or(NetworkError::Limit("native traffic query cells"))?;
         let _ = count;
         // Source SpatialHash.near: cell i outer, j inner, insertion order per cell.
-        for i in lo[0]..=hi[0] {
-            for j in lo[1]..=hi[1] {
-                let key = [i, j];
-                let at = self.circles.partition_point(|c| c.cell < key);
-                for c in &self.circles[at..] {
-                    if c.cell != key {
-                        break;
+        for resting in [false, true] {
+            for i in lo[0]..=hi[0] {
+                for j in lo[1]..=hi[1] {
+                    let key = [i, j];
+                    let at = self
+                        .circles
+                        .partition_point(|c| (c.resting, c.cell) < (resting, key));
+                    for c in &self.circles[at..] {
+                        if c.resting != resting || c.cell != key {
+                            break;
+                        }
+                        visit(c)?;
                     }
-                    out.push(c.value)?;
                 }
             }
         }
@@ -273,7 +376,13 @@ pub struct NativeTraffic {
     events: Vec<Event>,
     honk_origins: Vec<HonkOrigin>,
     poses: Vec<Pose>,
-    paint_cache: Vec<Option<(CityActorId, [f32; 4])>>,
+    paint_cache: Vec<Option<(CityActorId, [f32; 4], Transform)>>,
+    next_poses: Vec<Pose>,
+    external_bodies: Vec<ExternalBody>,
+    external: Vec<ExternalCar>,
+    external_mask: Vec<Option<CityActorId>>,
+    retired_mask: Vec<Option<CityActorId>>,
+    query: RefCell<QueryMarks>,
     retire: Vec<(CityActorId, Recycle)>,
     held_actors: Vec<CityActorId>,
     held_mask: Vec<Option<CityActorId>>,
@@ -288,6 +397,11 @@ pub struct NativeTraffic {
     steps: u64,
     life_rounds: u64,
     refill_rounds: u64,
+}
+struct QueryMarks {
+    stamp: u64,
+    foreground: u64,
+    slots: Vec<(Option<CityActorId>, u64)>,
 }
 impl NativeTraffic {
     pub fn new(graph: &DriveGraph, ids: CityIds, limits: Limits) -> Result<Self, NetworkError> {
@@ -314,7 +428,7 @@ impl NativeTraffic {
             graph,
             ControllerLimits {
                 obstacles: limits.circles,
-                external_cars: 1,
+                external_cars: 1025,
                 emergencies: 0,
                 events: limits.events,
                 ..Default::default()
@@ -328,6 +442,16 @@ impl NativeTraffic {
             honk_origins: Vec::with_capacity(limits.agents),
             poses: Vec::with_capacity(limits.agents),
             paint_cache: vec![None; 1024],
+            next_poses: Vec::with_capacity(limits.agents),
+            external_bodies: Vec::with_capacity(1024),
+            external: Vec::with_capacity(1025),
+            external_mask: vec![None; 1024],
+            retired_mask: vec![None; 1024],
+            query: RefCell::new(QueryMarks {
+                stamp: 0,
+                foreground: 0,
+                slots: vec![(None, 0); 1024],
+            }),
             retire: Vec::with_capacity(limits.agents),
             held_actors: Vec::with_capacity(limits.agents),
             held_mask: vec![None; 1024],
@@ -364,6 +488,66 @@ impl NativeTraffic {
     pub fn step_sequence(&self) -> u64 {
         self.steps
     }
+    pub fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle> {
+        self.traffic
+            .agents()
+            .iter()
+            .map(|a| a.vehicle())
+            .find(|v| v.id() == id)
+    }
+    pub fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle> {
+        self.traffic.vehicle_mut(id)
+    }
+    pub fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
+        self.traffic.detach(id)
+    }
+    /// Retained pre-controller membership/order, source moving hash then resting
+    /// hash. IDs actually retired by this NativeKnownActors step are excluded;
+    /// a same-lease shunt is not a retirement and remains queryable.
+    pub fn frozen_cars_near(
+        &self,
+        p: [f64; 2],
+        radius: f64,
+        visit: &mut impl FnMut(BodyKey) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        let mut query = self
+            .query
+            .try_borrow_mut()
+            .map_err(|_| NetworkError::Invalid("reentrant native body query"))?;
+        query.stamp = query.stamp.checked_add(1).unwrap_or_else(|| {
+            query.slots.fill((None, 0));
+            query.foreground = 0;
+            1
+        });
+        let stamp = query.stamp;
+        self.snapshot.visit(p, radius, &mut |c| {
+            let Some(key) = c.body else {
+                return Ok(());
+            };
+            match key {
+                BodyKey::Foreground => {
+                    if query.foreground == stamp {
+                        return Ok(());
+                    }
+                    query.foreground = stamp;
+                }
+                BodyKey::City(id) => {
+                    if held(&self.retired_mask, id) {
+                        return Ok(());
+                    }
+                    let slot = query
+                        .slots
+                        .get_mut(id.slot() as usize)
+                        .ok_or(NetworkError::Limit("native body query slots"))?;
+                    if *slot == (Some(id), stamp) {
+                        return Ok(());
+                    }
+                    *slot = (Some(id), stamp);
+                }
+            }
+            visit(key)
+        })
+    }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
     }
@@ -376,6 +560,9 @@ impl NativeTraffic {
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
         self.honk_origins.clear();
+        self.external_bodies.clear();
+        self.external_mask.fill(None);
+        self.retired_mask.fill(None);
         self.check(frame)?;
         if self.initialized {
             return Err(NetworkError::Invalid("native traffic already initialized"));
@@ -412,7 +599,7 @@ impl NativeTraffic {
             let mut receipt = Receipt::default();
             self.continue_batch(graph, world, frame, random, ready, &mut receipt)?;
             self.traffic.track_support(world)?;
-            self.extract()?;
+            self.extract(world)?;
             Ok(receipt)
         })();
         self.latch(result)
@@ -425,7 +612,43 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
+        self.step_impl(
+            graph,
+            world,
+            frame,
+            std::iter::empty(),
+            random,
+            ready,
+            false,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_external(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        bodies: impl IntoIterator<Item = ExternalBody>,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut impl FnMut(FourWheelClass) -> bool,
+    ) -> Result<Receipt, NetworkError> {
+        self.step_impl(graph, world, frame, bodies, random, ready, true)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn step_impl(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        bodies: impl IntoIterator<Item = ExternalBody>,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut impl FnMut(FourWheelClass) -> bool,
+        defer_extract: bool,
+    ) -> Result<Receipt, NetworkError> {
         self.honk_origins.clear();
+        self.external_bodies.clear();
+        self.external_mask.fill(None);
+        self.retired_mask.fill(None);
         self.check(frame)?;
         self.events.clear();
         if !self.initialized {
@@ -446,7 +669,32 @@ impl NativeTraffic {
                 ..Default::default()
             });
         }
-        let result = self.advance(graph, world, frame, random, ready);
+        for body in bodies {
+            if self.external_bodies.len() == 1024 {
+                return Err(NetworkError::Limit("native external loose bodies"));
+            }
+            let slot = self
+                .external_mask
+                .get_mut(body.id.slot() as usize)
+                .ok_or(NetworkError::Limit("native external identity slots"))?;
+            if slot.is_some() {
+                return Err(NetworkError::Invalid("duplicate external loose identity"));
+            }
+            *slot = Some(body.id);
+            self.external_bodies.push(body);
+        }
+        if self.external_bodies.len() + self.traffic.agents().len() > 1024 {
+            return Err(NetworkError::Limit("shared native city actors"));
+        }
+        if self
+            .traffic
+            .agents()
+            .iter()
+            .any(|a| held(&self.external_mask, a.vehicle().id()))
+        {
+            return Err(NetworkError::Invalid("duplicate traffic/loose ownership"));
+        }
+        let result = self.advance(graph, world, frame, random, ready, defer_extract);
         self.latch(result)
     }
     fn check(&self, frame: &Frame<'_>) -> Result<(), NetworkError> {
@@ -500,6 +748,7 @@ impl NativeTraffic {
         frame: &mut Frame<'_>,
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
+        defer_extract: bool,
     ) -> Result<Receipt, NetworkError> {
         self.held_actors.clear();
         self.held_mask.fill(None);
@@ -521,14 +770,35 @@ impl NativeTraffic {
         for a in self.traffic.agents() {
             self.snapshot.car(
                 &a.vehicle().car,
-                CarKey(a.vehicle().id().encoded()),
+                BodyKey::City(a.vehicle().id()),
                 a.vehicle().support.height,
+                false,
                 false,
             )?;
         }
+        for b in &self.external_bodies {
+            self.snapshot.car_values(
+                b.x,
+                b.y,
+                b.h,
+                b.vx,
+                b.vy,
+                b.length,
+                b.width,
+                BodyKey::City(b.id),
+                b.height,
+                false,
+                !b.moving,
+            )?;
+        }
         let g = frame.game;
-        self.snapshot
-            .car(&g.car, CarKey(2), g.car_support.height, g.driving)?;
+        self.snapshot.car(
+            &g.car,
+            BodyKey::Foreground,
+            g.car_support.height,
+            g.driving,
+            !g.driving && !sop_core::driving::native_coast::moving(&g.car),
+        )?;
         if !g.driving {
             self.snapshot.push(Obstacle {
                 x: g.walker.x,
@@ -546,19 +816,30 @@ impl NativeTraffic {
             })?;
         }
         self.snapshot.finish();
-        let external = [ExternalCar {
+        self.external.clear();
+        self.external.push(ExternalCar {
             key: CarKey(2),
             mode: CarMode::Other,
             h: g.car.h,
             length: g.car.dimensions().length,
             working: false,
             bin_round: false,
-        }];
+        });
+        for body in &self.external_bodies {
+            self.external.push(ExternalCar {
+                key: CarKey(body.id.encoded()),
+                mode: CarMode::Other,
+                h: body.h,
+                length: body.length,
+                working: false,
+                bin_round: false,
+            });
+        }
         let snapshot = &self.snapshot;
         let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.near(p, r, out);
         let mut inputs = ControllerInputs {
             near: &mut near,
-            external_cars: &external,
+            external_cars: &self.external,
             emergencies: &[],
             signals: SignalProvider::Absent,
         };
@@ -584,6 +865,12 @@ impl NativeTraffic {
                 .update_guarded(graph, frame.dt, &mut inputs, random, &mut admitted)?
         {
             self.events.push(Event::Controller(*event));
+            if let TrafficEvent::Retired { actor } = *event {
+                *self
+                    .retired_mask
+                    .get_mut(actor.slot() as usize)
+                    .ok_or(NetworkError::Limit("native retired slots"))? = Some(actor);
+            }
         }
         self.traffic.track_support_guarded(world, &mut admitted)?;
         self.steps += 1;
@@ -657,7 +944,9 @@ impl NativeTraffic {
         let mask = &self.held_mask;
         self.traffic
             .track_support_guarded(world, &mut |a| !held(mask, a.vehicle().id()))?;
-        self.extract()?;
+        if !defer_extract {
+            self.extract(world)?;
+        }
         Ok(receipt)
     }
     fn recycle(
@@ -680,6 +969,12 @@ impl NativeTraffic {
             return Err(NetworkError::Limit("native traffic frame events"));
         }
         self.events.push(event);
+        if let Event::Recycled { actor, .. } = event {
+            *self
+                .retired_mask
+                .get_mut(actor.slot() as usize)
+                .ok_or(NetworkError::Limit("native retired slots"))? = Some(actor);
+        }
         Ok(())
     }
     fn continue_batch(
@@ -743,7 +1038,7 @@ impl NativeTraffic {
                 candidate
             };
             let p = candidate.edge().path().at(candidate.station());
-            if !world.ready(p.x, p.y) || world.base_cell(p.x, p.y) == 255 {
+            if !traffic_footprint_ready_at(world, [p.x, p.y]) || world.base_cell(p.x, p.y) == 255 {
                 self.pending = Some(Pending {
                     candidate,
                     gate: None,
@@ -772,8 +1067,8 @@ impl NativeTraffic {
         }
         Ok(())
     }
-    fn extract(&mut self) -> Result<(), NetworkError> {
-        self.poses.clear();
+    fn extract(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
+        self.next_poses.clear();
         for a in self.traffic.agents() {
             let v = a.vehicle();
             let c = &v.car;
@@ -790,16 +1085,24 @@ impl NativeTraffic {
                 .paint_cache
                 .get_mut(v.id().slot() as usize)
                 .ok_or(NetworkError::Limit("native traffic shared identity slots"))?;
-            let color = if let Some((id, color)) = *cached
+            let color = if let Some((id, color, _)) = *cached
                 && id == v.id()
             {
                 color
             } else {
-                let color = paint(v.paint())?;
-                *cached = Some((v.id(), color));
-                color
+                paint(v.paint())?
             };
-            self.poses.push(Pose {
+            let transform = if held(&self.held_mask, v.id()) {
+                cached
+                    .filter(|(id, _, _)| *id == v.id())
+                    .map(|(_, _, pose)| pose)
+                    .ok_or(NetworkError::Invalid("held traffic transform unavailable"))?
+            } else {
+                presentation::car_transform(c, &v.support, world)
+                    .map_err(|_| NetworkError::Invalid("native traffic body transform"))?
+            };
+            *cached = Some((v.id(), color, transform));
+            self.next_poses.push(Pose {
                 id: v.id(),
                 class,
                 paint: color,
@@ -811,9 +1114,33 @@ impl NativeTraffic {
                 vx: c.vx,
                 vy: c.vy,
                 braking: c.braking,
+                transform,
             });
         }
+        std::mem::swap(&mut self.poses, &mut self.next_poses);
         Ok(())
+    }
+    pub fn refresh_poses(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
+        let result = self.extract(world);
+        self.latch(result)
+    }
+    pub fn scratch_bytes(&self) -> usize {
+        self.snapshot.circles.capacity() * std::mem::size_of::<Circle>()
+            + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
+            + self.events.capacity() * std::mem::size_of::<Event>()
+            + self.retire.capacity() * std::mem::size_of::<(CityActorId, Recycle)>()
+            + self.paint_cache.capacity()
+                * std::mem::size_of::<Option<(CityActorId, [f32; 4], Transform)>>()
+            + self.held_actors.capacity() * std::mem::size_of::<CityActorId>()
+            + (self.held_mask.capacity()
+                + self.external_mask.capacity()
+                + self.retired_mask.capacity())
+                * std::mem::size_of::<Option<CityActorId>>()
+            + self.honk_origins.capacity() * std::mem::size_of::<HonkOrigin>()
+            + self.external_bodies.capacity() * std::mem::size_of::<ExternalBody>()
+            + self.external.capacity() * std::mem::size_of::<ExternalCar>()
+            + self.query.borrow().slots.capacity()
+                * std::mem::size_of::<(Option<CityActorId>, u64)>()
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","crowd","trams","responders","furniture"],
@@ -824,7 +1151,7 @@ impl NativeTraffic {
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
             "held_snapshot_moving":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))&&(c.value.vx!=0.||c.value.vy!=0.)).count(),
-            "circles":self.snapshot.circles.len(),"scratch_bytes":self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()+self.poses.capacity()*std::mem::size_of::<Pose>()+self.events.capacity()*std::mem::size_of::<Event>()+self.retire.capacity()*std::mem::size_of::<(CityActorId,Recycle)>()+self.paint_cache.capacity()*std::mem::size_of::<Option<(CityActorId,[f32;4])>>()+self.held_actors.capacity()*std::mem::size_of::<CityActorId>()+self.held_mask.capacity()*std::mem::size_of::<Option<CityActorId>>()+self.honk_origins.capacity()*std::mem::size_of::<HonkOrigin>(),
+            "circles":self.snapshot.circles.len(),"scratch_bytes":self.scratch_bytes(),
             "fault":self.fault.map(|e|format!("{e:?}"))})
     }
 }
@@ -838,12 +1165,16 @@ fn held_key(mask: &[Option<CityActorId>], key: CarKey) -> bool {
         .is_some_and(|id| id.is_some_and(|id| id.encoded() == key.0))
 }
 fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
-    if !world.ready(car.x, car.y) {
+    traffic_footprint_ready_at(world, [car.x, car.y])
+}
+fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bool {
+    let [x, y] = p;
+    if !world.ready(x, y) {
         return false;
     }
     for dx in [-8., 0., 8.] {
         for dy in [-8., 0., 8.] {
-            if (dx != 0. || dy != 0.) && !world.ready(car.x + dx, car.y + dy) {
+            if (dx != 0. || dy != 0.) && !world.ready(x + dx, y + dy) {
                 return false;
             }
         }
@@ -860,7 +1191,7 @@ fn actor(g: &Game) -> [f64; 2] {
 fn foreground_ready(w: &impl Ground, g: &Game) -> bool {
     w.ready(g.car.x, g.car.y) && (g.driving || w.ready(g.walker.x, g.walker.y))
 }
-fn paint(s: &str) -> Result<[f32; 4], NetworkError> {
+pub(crate) fn paint(s: &str) -> Result<[f32; 4], NetworkError> {
     let color = sop_render::hatch::HatchAppearance::from_hex(s, 0)
         .map_err(|_| NetworkError::Invalid("native traffic paint"))?
         .linear;

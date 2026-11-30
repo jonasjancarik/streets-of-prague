@@ -159,3 +159,71 @@ held pose/support/clock, zero motion, real invMass=0 contact with no held-floor
 queries, resume, pause, and final lease retirement. A separate missing-support
 case verifies refusal before either actual Car mutates. The source numerical
 fixtures and selectable Physical-only policy remain unchanged.
+
+## Live traffic bridge
+
+`native_motion_bridge::NativeMotionBridge` connects the installed NativeTraffic
+controller to the loose owner without a second vehicle implementation. Main
+declares the child modules; the bridge itself owns no Game, renderer or GPU.
+Initialization is `traffic.initialize` followed by `bridge.refresh_poses` only.
+For each subsequently admitted foreground step:
+
+1. Advance the existing Game/Clock and call `motion.advance_loose_guarded`.
+2. Call `bridge.step_traffic(graph,world,&mut traffic,&motion,&mut frame,random,ready)`.
+3. Call `bridge.collide(&mut motion,&mut traffic,&mut game,world)` **even if that
+   receipt has `updated=false`**.
+4. Call `bridge.refresh_poses(&motion,&mut traffic,world)` on a ready render
+   frame, then consume ordered real controller honks and actual contact events
+   once. Keep both CPU owners when recreating GPU resources.
+
+The matching controller receipt/sequence is retained. A Held receipt closes an
+already advanced loose phase through `finish_frame_without_contacts`, with no
+additional movement or stale-hash query; an absent phase is harmless on pause.
+A controller error latches the bridge and cannot replay a partial update.
+There is no all-loose ready gate. An unavailable foreground is still governed
+by its own existing readiness before Game/Clock advancement.
+
+`step_with_external` retains compact Copy fields derived by
+`ExternalBody::from_vehicle` from actual owned loose cars. Its obstacle hash
+contains live agents, real moving loose bodies and foreground; source resting
+loose bodies are queried after the moving hash. One bounded circle allocation
+stores both groups, preserving cell-i/cell-j and insertion order. Actual typed
+generation-aware IDs are de-duplicated at first appearance using retained query
+stamps. World/route lists are never scanned for a contact query. Live candidate
+Car lookups and `Traffic::detach` preserve the original owned body/lease.
+
+An ID actually retired/recycled by the current NativeKnownActors controller
+step is excluded from its retained contact membership. A shunted car is not
+retired and remains queryable from its new loose owner. This filtering is an
+explicit native lifecycle boundary: complete source semantics for a retired
+JavaScript Car reference surviving in the old hash are not claimed. No retired
+generation may alias a newly spawned one. All external/agent city actors share
+the host's 1,024-slot bound; duplicate traffic/loose ownership is refused rather
+than hidden. The shared 8,192-circle cap covers both hash groups without cuts.
+
+Traffic poses stay agents-only. `Pose.transform` is the common actual body
+transform; unavailable traffic uses its previously qualified transform. New
+constructor admission now checks the existing 8m footprint before consuming
+constructor RNG, so it cannot mint an actor without an initial real pose.
+`step_with_external` defers pose extraction; the bridge refresh builds traffic
+and loose poses after contacts once per ID. Legacy `step` retains its original
+standalone extraction behavior. `bridge.loose_poses()` is separate and
+`bridge.merged_poses(&traffic)` chains both lists. Paint caches compare full ID
+generations. `bridge.status(&motion)` exposes bounded diagnostic poses/events,
+actual held counts, faults and conservative retained scratch bytes, not Car
+history.
+
+The source `Honk` event records only ID and duration. The bounded
+`HonkOrigin{id,x,y,class}` sidecar captures genuine pre-controller positions and
+survives same-step retirement; `honk_origins()` and the existing controller
+`step_sequence()` let audio deduplicate transport without adding producer RNG
+or a clock. Emit source Toot events before contact crash events.
+
+The focused CPU bridge test uses the actual NativeTraffic constructor and
+controller over the existing source fixture. It drives the shared Physical
+foreground into that real car through the actual frozen hash, observes the
+same ID/paint move from traffic to loose, advances coast, verifies one merged
+render input, preserves pause/CPU recovery ownership, and exercises a declined
+controller frame followed by successful resume. Existing nine traffic and
+seven motion/readiness tests remain unchanged in behavior. No GPU scene,
+performance result or full population qualification is implied.

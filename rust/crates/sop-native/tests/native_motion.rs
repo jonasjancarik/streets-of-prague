@@ -124,6 +124,7 @@ fn shunt_moves_one_real_lease_to_source_coast_on_next_step() {
     assert_eq!(ids.available(), 7);
     assert!(motion.ready(&Flat, 1. / 60.));
     motion.advance_loose(&Flat, 1. / 60., false).unwrap();
+    assert!(motion.frame_pending());
     motion.collide(&mut game, &mut host, &Flat).unwrap();
     assert!(host.traffic.agents().is_empty());
     assert_eq!(motion.loose().len(), 1);
@@ -153,11 +154,13 @@ fn shunt_moves_one_real_lease_to_source_coast_on_next_step() {
         "new shunt starts next source mover phase"
     );
     assert!(!motion.loose()[0].settled());
+    assert!(!motion.loose()[0].active_this_step());
     let x = loose.car.x;
     let scratch = motion.scratch_bytes();
     motion.advance_loose(&Flat, 1. / 60., false).unwrap();
     assert!(motion.loose()[0].vehicle().car.x > x);
     assert_eq!(motion.counters().moved, 1);
+    assert!(motion.loose()[0].active_this_step());
     game.paused = true;
     let before = motion.loose()[0].vehicle().car.x;
     assert!(!motion.advance_loose(&Flat, 1. / 60., true).unwrap());
@@ -443,6 +446,8 @@ fn guarded_edge_hold_is_local_remains_a_real_collider_and_resumes_without_new_id
     assert_eq!(motion.counters().resumed, 1);
     assert!(motion.loose()[0].vehicle().car.spin < spin);
     assert_eq!(ids.available(), 6);
+    motion.finish_frame_without_contacts().unwrap();
+    assert!(!motion.frame_pending());
     drop(motion);
     assert_eq!(ids.available(), 8);
 }

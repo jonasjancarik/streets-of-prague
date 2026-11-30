@@ -75,6 +75,7 @@ pub struct LooseVehicle {
     settled: bool,
     held: bool,
     transform: Option<Transform>,
+    active: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoldReason {
@@ -97,6 +98,9 @@ impl LooseVehicle {
     /// this value without querying its unavailable ground or creating Physics.
     pub fn retained_transform(&self) -> Option<Transform> {
         self.transform
+    }
+    pub fn active_this_step(&self) -> bool {
+        self.active
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -186,6 +190,9 @@ impl NativeMotion {
     pub fn fatal(&self) -> Option<Error> {
         self.fatal
     }
+    pub fn frame_pending(&self) -> bool {
+        self.advanced
+    }
     pub fn counters(&self) -> Counters {
         self.counters
     }
@@ -266,6 +273,7 @@ impl NativeMotion {
         self.counters = Default::default();
         self.guarded = guarded;
         for v in &mut self.loose {
+            v.active = false;
             // Invalid stored body state is an error, not a streaming hold.
             if let Err(e) = body_contact::validate(&v.vehicle.car) {
                 let e = Error::Contact(e);
@@ -288,6 +296,7 @@ impl NativeMotion {
             if moving || !v.settled || resumed {
                 v.settled = !moving;
                 self.active.push(v.vehicle.id());
+                v.active = true;
                 if let Err(e) = native_car::advance(
                     &mut v.vehicle.car,
                     &mut v.vehicle.support,
@@ -311,6 +320,19 @@ impl NativeMotion {
         }
         self.advanced = true;
         Ok(true)
+    }
+    /// Close an already advanced loose phase when its matching controller call
+    /// reports Held. No stale frozen hash, movement, clock or impulse is replayed.
+    pub fn finish_frame_without_contacts(&mut self) -> Result<(), Error> {
+        if let Some(e) = self.fatal {
+            return Err(e);
+        }
+        if !self.advanced {
+            return Err(Error::Sequence);
+        }
+        self.advanced = false;
+        self.events.clear();
+        Ok(())
     }
     /// Source active pair pass for the admitted player + owned loose bodies.
     /// No trams/crowd/responders/static props are invented by this profile.
@@ -510,6 +532,7 @@ impl NativeMotion {
                 settled: false,
                 held: false,
                 transform: None,
+                active: false,
             });
             if actual != id {
                 return Err(Error::Provider);
