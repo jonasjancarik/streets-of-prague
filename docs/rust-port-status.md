@@ -651,3 +651,20 @@ reported separately. Native strict Clippy and shared Wasm checks pass.
 See [formed hatch](rust-formed-hatch.md). These are correctness/view checks;
 GPU readback, wider devices, native performance, complete lighting/damage/shadows,
 other bodies and first-person interior behavior remain gates.
+
+### Native audio producer and car-lifetime wiring
+
+Actual door-close counts now reach bounded, epoch-stamped native audio events.
+Foreground procedural control consumes real car motion once per frame/explicit
+step, with world surface readiness still explicit. Host hold/mute and car
+retirement reach both audio domains. The native boarding and resume scenes pass
+ordered closures, actor-relative distances, read-only non-replay and replacement
+car identity; two host CPU tests, native strict Clippy and shared Wasm pass.
+These scenes are muted and do not qualify device playback or performance.
+
+Save workers also retain the exact captured car lifetime outside the source
+schema. Same-car opaque metadata survives; a fresh matching-model car receives
+a fresh subtree. The native regression passes both cases. See
+[audio events](rust-audio-events.md), [foreground audio](rust-foreground-audio.md)
+and [native saves](rust-native-saves.md). World sound queries, hardware lifecycle,
+complete mixer/effects and remaining actor/system integration stay open.

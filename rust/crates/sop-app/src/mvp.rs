@@ -131,6 +131,10 @@ pub enum Command {
         slot: Option<String>,
     },
     Metrics,
+    /// Source on/mute toggle; distinct from pausing the audio clock.
+    Audio {
+        on: bool,
+    },
     /// Read-only layer/height/collision probe; never repositions the player.
     Surface {
         x: f64,

@@ -36,7 +36,11 @@ try{
  s=await start(['--save-dir',profile,'--resume','hand:2']);assert(s.game.boarding.play&&!s.game.driving,'resume must use timed E boarding');
  for(let i=0;i<240;i++){s=await send({op:'step',dt:1/60},port);if(s.game.driving&&!s.game.boarding.play)break;}
  assert(s.game.driving&&!s.game.boarding.play);assert.equal(s.game.car.damage,car.car.damage);assert(Math.abs(s.game.car.h-(90-car.heading)*Math.PI/180)<1e-12);
- await saved('hand:4');assert.deepEqual(JSON.parse(readFileSync(path('hand:4'),'utf8')).car.future,car.car.future);states.push(s);await capture('restored-car');await stop();
+ await saved('hand:4');assert.deepEqual(JSON.parse(readFileSync(path('hand:4'),'utf8')).car.future,car.car.future);states.push(s);await capture('restored-car');
+ const oldCarKey=s.audio.car_key;
+ s=await send({op:'place',x:s.game.car.x,y:s.game.car.y,h:s.game.car.h,driving:true,level:0},port);
+ assert.notEqual(s.audio.car_key,oldCarKey,'new car reused source audio/save lifetime identity');
+ await saved('hand:7');assert.equal(JSON.parse(readFileSync(path('hand:7'),'utf8')).car.future,undefined,'new matching-model car inherited the retired car subtree');await stop();
  // Decoder-valid unsupported appearance must fail before changing any save file.
  car.car.paint='#123456';const unsupported=JSON.stringify(car);writeFileSync(path('hand:5'),unsupported);
  await start(['--save-dir',profile,'--resume','hand:5'],true);assert.equal(readFileSync(path('hand:5'),'utf8'),unsupported);

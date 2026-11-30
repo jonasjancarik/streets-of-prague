@@ -27,6 +27,7 @@ try{
  while(Date.now()-start<60000){if(exited)throw Error(log);try{s=await send({op:'status'},port);}catch{}if(s?.streaming?.failed)throw Error(JSON.stringify(s.tile_errors));if(s?.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted)break;await sleep(100);}
  assert(s?.ground_ready,'boarding neighbourhood did not converge');
  s=await command({op:'place',x:3.7,y:-181,h:Math.PI/2,level:0});
+ const carKey=s.audio.car_key,epoch=s.audio.epoch;
  s=await command({op:'interact'});assert.equal(s.game.boarding.play.phase,'walk');assert(!s.game.driving);
  s=await command({op:'interact'});assert.equal(s.game.boarding.play,null,'second E did not cancel walking approach');
  s=await command({op:'interact'});const phases=new Set();let opened=false,seated=false;
@@ -43,6 +44,7 @@ try{
  assert(opened&&seated&&s.game.driving&&!s.game.boarding.play,'timed entry failed');
  assert(['walk','open','sit'].every(p=>phases.has(p)));
  for(let i=0;i<20;i++)s=await step();assert.equal(s.game.car.door,null,'entry door failed to close');
+ assert.equal(s.audio.door_events,1);assert.equal(s.audio.recent.length,1);assert.equal(s.audio.recent[0].distance,0,'door listener should be the occupied car');
  s=await command({op:'interact'});assert(s.game.driving&&s.game.boarding.play.kind==='out','exit should initially keep avatar hidden');let rose=false;
  for(let i=0;i<120;i++){
    s=await step({throttle:1,jump:true});const p=s.game.boarding.play;
@@ -51,6 +53,9 @@ try{
  }
  assert(rose&&!s.game.driving&&!s.game.boarding.play,'timed exit failed');
  for(let i=0;i<20;i++)s=await step();assert.equal(s.game.car.door,null);assert.equal(s.game.walker.base_scale,1.35);assert.equal(s.game.collisions,0);
+ assert.equal(s.audio.car_key,carKey);assert.equal(s.audio.epoch,epoch);assert.equal(s.audio.door_events,2);
+ assert.deepEqual(s.audio.recent.map(e=>e.sequence),[1,2]);assert(s.audio.recent[1].distance>0&&s.audio.recent[1].distance<5);
+ for(let i=0;i<5;i++)assert.equal((await command({op:'status'})).audio.door_events,2,'snapshot replayed a door sound');
  await command({op:'shutdown'});assert.equal(await done,0,log);assert(!log.includes('"level":"ERROR"'),log);
  writeFileSync(join(out,'result.json'),JSON.stringify({phases:[...phases],states},null,2));
  console.log(`Passed: timed E entry/exit, walking cancellation, pause, ${states.length} steps and nine authored-door/action views`);

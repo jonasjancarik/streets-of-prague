@@ -16,6 +16,7 @@ pub mod restore;
 pub struct Session {
     root: Option<PathBuf>,
     base: Option<Arc<SaveData>>,
+    base_car_key: Option<u64>,
     busy: bool,
     pub interval: f64,
     pub message: String,
@@ -29,6 +30,7 @@ pub struct Snapshot {
     car: Option<NativeHatch>,
 }
 struct NativeHatch {
+    key: u64,
     paint: String,
     damage: f64,
 }
@@ -36,12 +38,14 @@ pub struct WriteJob {
     root: PathBuf,
     index: Arc<MapIndex>,
     base: Option<Arc<SaveData>>,
+    base_car_key: Option<u64>,
     snapshot: Snapshot,
     pub slot: String,
 }
 pub struct Written {
     pub slot: String,
     pub result: Result<Arc<SaveData>, String>,
+    car_key: Option<u64>,
 }
 impl Session {
     pub fn new(root: Option<PathBuf>) -> Self {
@@ -54,6 +58,7 @@ impl Session {
             .into(),
             root,
             base: None,
+            base_car_key: None,
             busy: false,
             interval: 0.,
             last_slot: None,
@@ -69,14 +74,21 @@ impl Session {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"enabled":self.enabled(),"busy":self.busy,"message":self.message,"last_slot":self.last_slot,"completed":self.completed})
     }
-    pub fn install_restored(&mut self, data: Arc<SaveData>) -> Result<()> {
+    pub fn install_restored(&mut self, data: Arc<SaveData>, car_key: Option<u64>) -> Result<()> {
         ensure!(!self.busy, "save worker is busy");
         self.base = Some(data);
+        self.base_car_key = car_key;
         self.interval = 0.;
         self.message = "RESUMED   F5 SAVE".into();
         Ok(())
     }
-    pub fn snapshot(at: f64, game: &Game, progress: &Progress, paint: &str) -> Result<Snapshot> {
+    pub fn snapshot(
+        at: f64,
+        game: &Game,
+        progress: &Progress,
+        paint: &str,
+        key: u64,
+    ) -> Result<Snapshot> {
         ensure!(!progress.health.dead(), "cannot save while dead");
         let (pose, car) = if game.driving {
             ensure!(
@@ -90,6 +102,7 @@ impl Session {
                     heading: game.car.h,
                 },
                 Some(NativeHatch {
+                    key,
                     paint: paint.to_owned(),
                     damage: game.car.damage,
                 }),
@@ -133,6 +146,7 @@ impl Session {
             root,
             index,
             base: self.base.clone(),
+            base_car_key: self.base_car_key,
             snapshot,
             slot,
         })
@@ -143,6 +157,7 @@ impl Session {
         match written.result {
             Ok(data) => {
                 let retired = self.base.replace(data);
+                self.base_car_key = written.car_key;
                 self.last_slot = Some(written.slot);
                 self.completed += 1;
                 self.message = "SAVED   F5 SAVE AGAIN".into();
@@ -170,6 +185,7 @@ impl WriteJob {
         })()
         .map_err(|e| format!("{e:#}"));
         Written {
+            car_key: self.snapshot.car.as_ref().map(|c| c.key),
             slot: self.slot,
             result,
         }
@@ -214,7 +230,8 @@ impl WriteJob {
             let baseline_on_foot = base
                 .field_raw(&["car"])?
                 .is_some_and(|raw| raw.get().trim() == "null");
-            let new_vehicle = car_input.filter(|_| baseline_on_foot);
+            let same_car = self.base_car_key == s.car.as_ref().map(|c| c.key);
+            let new_vehicle = car_input.filter(|_| baseline_on_foot || !same_car);
             return Ok(if let Some(car) = new_vehicle {
                 live::capture_new_vehicle(base, &self.index, input, car)?
             } else {

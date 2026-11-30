@@ -128,7 +128,24 @@ reference. These are sample peaks, not oversampled true peaks or a certified
 R128 meter. No output device, listening session, GPU scene or performance
 measurement was run.
 
-Remaining gates include live native door/lifecycle wiring and device checks,
+## Native producer integration
+
+Native play now consumes the actual `advance_presentation` door-shut count once,
+with a bounded 64-record diagnostic history. Events carry the host scene epoch
+and monotonic sequence. Their listener position is the active player or occupied
+car; camera orientation supplies panning. Status/capture reads do not replay
+events. Real car replacement resets both audio domains; camera changes retain
+the car lifetime. Pause, occlusion, suspension, pending restore and final-save
+exit hold audio, while the separate on toggle retains source mute semantics.
+
+The native boarding scene passes actual timed entry/exit, two ordered closures,
+occupied-car and on-foot distances, pause and repeated read-only status checks.
+Two host CPU tests cover count-versus-mask handling, bounded history, epoch
+retirement and actual foreground motion inputs. Strict native Clippy and shared
+Wasm checks pass. The scene uses `--mute`: it proves producer delivery and
+identity, not device playback, interruptions or full PCM lifecycle parity.
+
+Remaining gates include actual audio device checks,
 real footing/shelter and passage echoes before FPV footfalls, remaining engine
 voices and global mixer effects, crash-kind producers and mixes, horns/sirens, traffic/trams, weather,
 city ambience/radio, complete settings buses, audio readiness telemetry and the

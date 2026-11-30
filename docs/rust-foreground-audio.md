@@ -165,3 +165,12 @@ Clippy with warnings denied and rustfmt pass. No sound device, game scene or
 performance measurement was run. Live root input/world wiring, actual device
 interruption checks, remaining engines/effects, traffic and complete Stage 8
 acceptance remain open.
+
+Native host wiring now submits foreground control once per admitted scripted
+step or ordinary frame, using the actual car lifetime, variant, speed, forward
+speed, slip, maximum speed and throttle. Diagnostic reads do not advance the
+drivetrain. Unknown world surface/wet inputs remain explicit; petrol can play
+while tyre readiness stays false. Host hold/mute state and real scene retirement
+reach both the recorded-event and procedural domains. The CPU packet checks and
+muted native boarding/resume scenes pass. Hardware playback and world-material
+integration remain open; these checks add no performance qualification.

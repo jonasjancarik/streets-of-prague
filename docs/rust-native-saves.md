@@ -85,3 +85,11 @@ and save listing/load/delete/import/export UI, preferences application, localize
 accessible controls, platform profile locations, focus/suspend persistence policy,
 and final service/platform acceptance. Complete progression, night/weather
 presentation and other vehicle ownership remain their separate milestone gates.
+
+The host now tracks a car lifetime independently of model and paint. A successful
+worker write records the exact captured lifetime alongside its lossless baseline;
+that key never enters the source save schema. Saving the same restored car keeps
+its opaque fields. Replacing it with an identical-looking car captures a fresh
+car subtree. The native resume regression passes both cases, preventing retired
+car metadata from leaking into a replacement, including while writes are owned
+by the worker.
