@@ -1,0 +1,819 @@
+//! One shared source bus -> ANC shelf -> duck -> master -> compressor graph.
+//! Safe bounded command slots preserve the existing &self settings facade.
+use super::compressor::Compressor;
+use sop_app::sound::{EventStamp, Gate};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
+};
+const RATE: f64 = 44100.0;
+const CAP: usize = 64;
+const WORDS: usize = 12;
+const RUN: u32 = 1;
+const ON: u32 = 2;
+const QUIET: u32 = 4;
+const PAUSED: u32 = 8;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Bus {
+    Engine,
+    Tyres,
+    Traffic,
+    Horns,
+    Trams,
+    City,
+    Weather,
+    Radio,
+    Bangs,
+}
+pub const ALL: [Bus; 9] = [
+    Bus::Engine,
+    Bus::Tyres,
+    Bus::Traffic,
+    Bus::Horns,
+    Bus::Trams,
+    Bus::City,
+    Bus::Weather,
+    Bus::Radio,
+    Bus::Bangs,
+];
+impl Bus {
+    fn noisy(self) -> bool {
+        matches!(
+            self,
+            Self::Engine | Self::Tyres | Self::Traffic | Self::Trams | Self::City | Self::Weather
+        )
+    }
+    fn ducked(self) -> bool {
+        self.noisy() || self == Self::Radio
+    }
+}
+pub type BusFrame = [[f32; 2]; 9];
+#[derive(Clone, Copy, Debug)]
+pub struct Volumes(pub [f32; 9]);
+impl Default for Volumes {
+    fn default() -> Self {
+        Self([1.0; 9])
+    }
+}
+impl Volumes {
+    fn valid(self) -> bool {
+        self.0
+            .iter()
+            .all(|v| v.is_finite() && (0.0..=2.0).contains(v))
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Submit {
+    Queued,
+    Held,
+    Duplicate,
+    StaleEpoch,
+    Invalid,
+    Full,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stats {
+    pub queue_full: u64,
+    pub stale: u64,
+    pub duplicate: u64,
+    pub ducked: u64,
+    pub duck_guard: u64,
+}
+struct Slot {
+    sequence: AtomicUsize,
+    words: [AtomicU64; WORDS],
+}
+struct Queue {
+    slots: [Slot; CAP],
+    head: AtomicUsize,
+    tail: AtomicUsize,
+}
+impl Queue {
+    fn new() -> Self {
+        Self::at(0)
+    }
+    fn at(start: usize) -> Self {
+        Self {
+            slots: std::array::from_fn(|i| {
+                let offset = i.wrapping_sub(start % CAP) % CAP;
+                Slot {
+                    sequence: AtomicUsize::new(start.wrapping_add(offset)),
+                    words: std::array::from_fn(|_| AtomicU64::new(0)),
+                }
+            }),
+            head: AtomicUsize::new(start),
+            tail: AtomicUsize::new(start),
+        }
+    }
+    fn push(&self, words: [u64; WORDS]) -> bool {
+        // Bounded CAS attempts. A stalled producer cannot make the callback wait.
+        for _ in 0..CAP {
+            let at = self.tail.load(Ordering::Relaxed);
+            let slot = &self.slots[at % CAP];
+            let seq = slot.sequence.load(Ordering::Acquire);
+            let diff = seq.wrapping_sub(at) as isize;
+            if diff < 0 {
+                return false;
+            }
+            if diff != 0 {
+                continue;
+            }
+            if self
+                .tail
+                .compare_exchange_weak(at, at.wrapping_add(1), Ordering::Relaxed, Ordering::Relaxed)
+                .is_err()
+            {
+                continue;
+            }
+            for (p, w) in slot.words.iter().zip(words) {
+                p.store(w, Ordering::Relaxed);
+            }
+            slot.sequence.store(at.wrapping_add(1), Ordering::Release);
+            return true;
+        }
+        false
+    }
+    fn pop(&self) -> Option<[u64; WORDS]> {
+        let at = self.head.load(Ordering::Relaxed);
+        let slot = &self.slots[at % CAP];
+        if slot.sequence.load(Ordering::Acquire) != at.wrapping_add(1) {
+            return None;
+        }
+        let out = slot.words.each_ref().map(|v| v.load(Ordering::Relaxed));
+        slot.sequence.store(at.wrapping_add(CAP), Ordering::Release);
+        self.head.store(at.wrapping_add(1), Ordering::Relaxed);
+        Some(out)
+    }
+}
+pub(super) struct Shared {
+    queue: Queue,
+    state: AtomicU32,
+    epoch: AtomicU64,
+    full: AtomicU64,
+    stale: AtomicU64,
+    duplicate: AtomicU64,
+    ducked: AtomicU64,
+    duck_guard: AtomicU64,
+}
+impl Shared {
+    fn new() -> Self {
+        Self {
+            queue: Queue::new(),
+            state: AtomicU32::new(ON),
+            epoch: AtomicU64::new(0),
+            full: AtomicU64::new(0),
+            stale: AtomicU64::new(0),
+            duplicate: AtomicU64::new(0),
+            ducked: AtomicU64::new(0),
+            duck_guard: AtomicU64::new(0),
+        }
+    }
+    fn command(&self, w: [u64; WORDS]) -> Submit {
+        if self.queue.push(w) {
+            Submit::Queued
+        } else {
+            self.full.fetch_add(1, Ordering::Relaxed);
+            Submit::Full
+        }
+    }
+    pub fn bangs_city(&self, bangs: f32, city: f32, anc: bool) -> Submit {
+        if !bangs.is_finite()
+            || !city.is_finite()
+            || !(0.0..=2.0).contains(&bangs)
+            || !(0.0..=2.0).contains(&city)
+        {
+            return Submit::Invalid;
+        }
+        let mut w = [0; WORDS];
+        w[0] = 5;
+        w[1] = u64::from(anc);
+        w[2] = f64::from(bangs).to_bits();
+        w[3] = f64::from(city).to_bits();
+        self.command(w)
+    }
+}
+pub struct Control {
+    pub(super) shared: Arc<Shared>,
+    _shelves: Arc<Shelves>,
+    epoch: u64,
+    last_duck: Option<u64>,
+}
+impl Control {
+    pub fn new() -> (Self, Processor) {
+        let shared = Arc::new(Shared::new());
+        let shelves = Arc::new(Shelves::new());
+        let p = Processor::new(shared.clone(), shelves.clone());
+        (
+            Self {
+                shared,
+                _shelves: shelves,
+                epoch: 0,
+                last_duck: None,
+            },
+            p,
+        )
+    }
+    pub fn set_state(&self, gate: Gate, quiet: bool) {
+        let mut state = if gate.running && gate.playing { RUN } else { 0 };
+        if gate.on {
+            state |= ON
+        }
+        if quiet {
+            state |= QUIET
+        }
+        let old = self
+            .shared
+            .state
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |s| {
+                Some(state | (s & PAUSED))
+            })
+            .unwrap();
+        if (old & ON != 0) != gate.on {
+            let mut w = [0; WORDS];
+            w[0] = 7;
+            w[1] = u64::from(gate.on);
+            self.shared.command(w);
+        }
+        if state & RUN != 0 && state & ON != 0 && old & PAUSED == 0 {
+            let mut w = [0; WORDS];
+            w[0] = 8;
+            w[1] = u64::from(quiet);
+            self.shared.command(w);
+        }
+    }
+    pub fn set_paused(&self, on: bool) {
+        if on {
+            self.shared.state.fetch_or(PAUSED, Ordering::AcqRel);
+        } else {
+            self.shared.state.fetch_and(!PAUSED, Ordering::AcqRel);
+        }
+    }
+    pub fn begin_epoch(&mut self, epoch: u64) {
+        if epoch != self.epoch {
+            self.epoch = epoch;
+            self.last_duck = None;
+            self.shared.epoch.store(epoch, Ordering::Release);
+        }
+    }
+    pub fn volume(&self, bus: Bus, value: f32) -> Submit {
+        if !value.is_finite() || !(0.0..=2.0).contains(&value) {
+            return Submit::Invalid;
+        }
+        let mut w = [0; WORDS];
+        w[0] = 1;
+        w[1] = bus as u64;
+        w[2] = f64::from(value).to_bits();
+        self.shared.command(w)
+    }
+    pub fn anc(&self, on: bool) -> Submit {
+        let mut w = [0; WORDS];
+        w[0] = 2;
+        w[1] = u64::from(on);
+        self.shared.command(w)
+    }
+    /// Bulk application invokes changed volumes in source bus order, then ANC.
+    /// Use volume()/anc() when exact individual UI command ordering is required.
+    pub fn settings(&self, volumes: Volumes, anc: bool) -> Submit {
+        if !volumes.valid() {
+            return Submit::Invalid;
+        }
+        let mut w = [0; WORDS];
+        w[0] = 3;
+        w[1] = u64::from(anc);
+        for (out, v) in w[2..11].iter_mut().zip(volumes.0) {
+            *out = f64::from(v).to_bits();
+        }
+        self.shared.command(w)
+    }
+    pub fn foreground(&self, engine: f32, tyres: f32, anc: bool) -> Submit {
+        if !engine.is_finite()
+            || !tyres.is_finite()
+            || !(0.0..=2.0).contains(&engine)
+            || !(0.0..=2.0).contains(&tyres)
+        {
+            return Submit::Invalid;
+        }
+        let mut w = [0; WORDS];
+        w[0] = 6;
+        w[1] = u64::from(anc);
+        w[2] = f64::from(engine).to_bits();
+        w[3] = f64::from(tyres).to_bits();
+        self.shared.command(w)
+    }
+    /// Only after a real source crash passes its own range/cooldown/voice gates.
+    /// dip=m.duck*loud, not last_impact or a new movement/collision producer.
+    pub fn duck(&mut self, stamp: EventStamp, dip: f64) -> Submit {
+        if stamp.epoch != self.epoch {
+            self.shared.stale.fetch_add(1, Ordering::Relaxed);
+            return Submit::StaleEpoch;
+        }
+        if self.last_duck.is_some_and(|s| stamp.sequence <= s) {
+            self.shared.duplicate.fetch_add(1, Ordering::Relaxed);
+            return Submit::Duplicate;
+        }
+        self.last_duck = Some(stamp.sequence);
+        if !dip.is_finite() || !(0.0..=1.0).contains(&dip) {
+            return Submit::Invalid;
+        }
+        let state = self.shared.state.load(Ordering::Acquire);
+        if state & RUN == 0 || state & ON == 0 || state & PAUSED != 0 {
+            return Submit::Held;
+        }
+        let mut w = [0; WORDS];
+        w[0] = 4;
+        w[1] = stamp.epoch;
+        w[2] = stamp.sequence;
+        w[3] = dip.to_bits();
+        self.shared.command(w)
+    }
+    pub fn stats(&self) -> Stats {
+        let s = &self.shared;
+        Stats {
+            queue_full: s.full.load(Ordering::Relaxed),
+            stale: s.stale.load(Ordering::Relaxed),
+            duplicate: s.duplicate.load(Ordering::Relaxed),
+            ducked: s.ducked.load(Ordering::Relaxed),
+            duck_guard: s.duck_guard.load(Ordering::Relaxed),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Envelope {
+    value: f64,
+    target: f64,
+    alpha: f64,
+}
+impl Envelope {
+    fn new(value: f64) -> Self {
+        Self {
+            value,
+            target: value,
+            alpha: 0.0,
+        }
+    }
+    fn target(&mut self, target: f64, tau: f64) {
+        self.target = target as f32 as f64;
+        self.alpha = 1.0 - (-1.0 / (tau * RATE)).exp();
+    }
+    fn sample(&mut self) -> f64 {
+        let v = self.value;
+        self.value += (self.target - self.value) * self.alpha;
+        v
+    }
+}
+#[derive(Clone, Copy)]
+struct Coeff {
+    b: [f64; 3],
+    a: [f64; 2],
+}
+impl Coeff {
+    fn shelf(db: f64) -> Self {
+        let a = 10.0f64.powf(db / 40.0);
+        let w = 2.0 * std::f64::consts::PI * 500.0 / RATE;
+        let (sin, cos) = w.sin_cos();
+        let beta = 2.0 * a.sqrt() * sin / std::f64::consts::SQRT_2;
+        let den = (a + 1.0) + (a - 1.0) * cos + beta;
+        Self {
+            b: [
+                a * ((a + 1.0) - (a - 1.0) * cos + beta) / den,
+                2.0 * a * ((a - 1.0) - (a + 1.0) * cos) / den,
+                a * ((a + 1.0) - (a - 1.0) * cos - beta) / den,
+            ],
+            a: [
+                -2.0 * ((a - 1.0) + (a + 1.0) * cos) / den,
+                ((a + 1.0) + (a - 1.0) * cos - beta) / den,
+            ],
+        }
+    }
+}
+#[derive(Clone, Copy, Default)]
+struct Filter {
+    z: [f64; 2],
+}
+impl Filter {
+    fn sample(&mut self, x: f64, c: Coeff) -> f64 {
+        let y = c.b[0] * x + self.z[0];
+        self.z[0] = c.b[1] * x - c.a[0] * y + self.z[1];
+        self.z[1] = c.b[2] * x - c.a[1] * y;
+        y
+    }
+}
+struct Shelves {
+    table: Vec<Coeff>,
+}
+impl Shelves {
+    fn new() -> Self {
+        Self {
+            table: (0..=1024)
+                .map(|i| Coeff::shelf(-22.0 + 22.0 * i as f64 / 1024.0))
+                .collect(),
+        }
+    }
+    fn at(&self, db: f64) -> Coeff {
+        let p = ((db + 22.0) / 22.0 * 1024.0).clamp(0.0, 1024.0);
+        let i = (p as usize).min(1023);
+        let k = p - i as f64;
+        let a = self.table[i];
+        let b = self.table[i + 1];
+        Coeff {
+            b: std::array::from_fn(|j| a.b[j] * (1.0 - k) + b.b[j] * k),
+            a: std::array::from_fn(|j| a.a[j] * (1.0 - k) + b.a[j] * k),
+        }
+    }
+}
+pub(super) struct Processor {
+    shared: Arc<Shared>,
+    shelves: Arc<Shelves>,
+    volumes: [f64; 9],
+    anc: bool,
+    bus: [Envelope; 9],
+    shelf: Envelope,
+    filters: [[Filter; 2]; 9],
+    duck: Envelope,
+    recover: Option<u64>,
+    master: Envelope,
+    was_on: bool,
+    was_quiet: bool,
+    running: bool,
+    callback: usize,
+    pub frames: u64,
+    compressor: Compressor,
+}
+impl Processor {
+    fn new(shared: Arc<Shared>, shelves: Arc<Shelves>) -> Self {
+        Self {
+            shared,
+            shelves,
+            volumes: [1.0; 9],
+            anc: false,
+            bus: [Envelope::new(1.0); 9],
+            shelf: Envelope::new(0.0),
+            filters: [[Filter::default(); 2]; 9],
+            duck: Envelope::new(1.0),
+            recover: None,
+            master: Envelope::new(0.8),
+            was_on: true,
+            was_quiet: false,
+            running: false,
+            callback: 0,
+            frames: 0,
+            compressor: Compressor::new(),
+        }
+    }
+    fn volume(&mut self, bus: Bus, v: f64) {
+        self.volumes[bus as usize] = v;
+        self.bus[bus as usize].target(v * if self.anc && bus.noisy() { 0.5 } else { 1.0 }, 0.05);
+    }
+    fn anc(&mut self, on: bool) {
+        self.anc = on;
+        for bus in ALL {
+            if bus.noisy() {
+                self.bus[bus as usize]
+                    .target(self.volumes[bus as usize] * if on { 0.5 } else { 1.0 }, 0.4);
+            }
+        }
+        self.shelf.target(if on { -22.0 } else { 0.0 }, 0.4);
+    }
+    fn apply(&mut self, w: [u64; WORDS]) {
+        match w[0] {
+            7 => {
+                let on = w[1] != 0;
+                self.master.target(if on { 0.8 } else { 0.0 }, 0.05);
+                self.was_on = on;
+            }
+            8 => {
+                self.master.target(if w[1] != 0 { 0.0 } else { 0.8 }, 0.2);
+                self.was_quiet = w[1] != 0;
+                self.was_on = true;
+            }
+            1 => {
+                if let Some(&bus) = ALL.get(w[1] as usize) {
+                    self.volume(bus, f64::from_bits(w[2]));
+                }
+            }
+            2 => self.anc(w[1] != 0),
+            3 => {
+                for bus in ALL {
+                    let v = f64::from_bits(w[2 + bus as usize]);
+                    if v != self.volumes[bus as usize] {
+                        self.volume(bus, v);
+                    }
+                }
+                if self.anc != (w[1] != 0) {
+                    self.anc(w[1] != 0);
+                }
+            }
+            5 | 6 => {
+                let buses = if w[0] == 5 {
+                    [Bus::Bangs, Bus::City]
+                } else {
+                    [Bus::Engine, Bus::Tyres]
+                };
+                for (i, bus) in buses.into_iter().enumerate() {
+                    self.volume(bus, f64::from_bits(w[2 + i]));
+                }
+                if self.anc != (w[1] != 0) {
+                    self.anc(w[1] != 0);
+                }
+            }
+            4 => {
+                if w[1] != self.shared.epoch.load(Ordering::Acquire) {
+                    self.shared.stale.fetch_add(1, Ordering::Relaxed);
+                    return;
+                }
+                let state = self.shared.state.load(Ordering::Acquire);
+                if state & RUN == 0 || state & ON == 0 || state & PAUSED != 0 {
+                    self.shared.stale.fetch_add(1, Ordering::Relaxed);
+                    return;
+                }
+                let dip = f64::from_bits(w[3]);
+                let current = self.duck.value as f32 as f64;
+                if dip > 0.02 && 1.0 - current < dip {
+                    self.duck.value = current;
+                    self.duck.target(1.0 - dip, 0.03);
+                    self.recover = Some(self.frames + (RATE * 0.25) as u64);
+                    self.shared.ducked.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    self.shared.duck_guard.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            _ => {}
+        }
+    }
+    pub fn frame(&mut self, inputs: BusFrame) -> [f32; 2] {
+        if self.callback == 0 {
+            for _ in 0..CAP {
+                let Some(w) = self.shared.queue.pop() else {
+                    break;
+                };
+                self.apply(w);
+            }
+        }
+        self.callback = (self.callback + 1) % 128;
+        let state = self.shared.state.load(Ordering::Acquire);
+        let running = state & RUN != 0 && state & PAUSED == 0;
+        if !running {
+            if self.running {
+                self.compressor.clear_delay();
+            }
+            self.running = false;
+            return [0.0; 2];
+        }
+        self.running = true;
+        let on = state & ON != 0;
+        let quiet = state & QUIET != 0;
+        if on != self.was_on || quiet != self.was_quiet {
+            self.master.target(
+                if on && !quiet { 0.8 } else { 0.0 },
+                if on { 0.2 } else { 0.05 },
+            );
+            self.was_on = on;
+            self.was_quiet = quiet;
+        }
+        if self.recover == Some(self.frames) {
+            self.duck.target(1.0, 0.4);
+            self.recover = None;
+        }
+        let duck = self.duck.sample();
+        let shelf = self.shelves.at(self.shelf.sample());
+        let mut output = [0.0f64; 2];
+        for bus in ALL {
+            let gain = self.bus[bus as usize].sample();
+            for (channel, sum) in output.iter_mut().enumerate() {
+                let x = f64::from(inputs[bus as usize][channel]) * gain;
+                let x = if bus.noisy() {
+                    self.filters[bus as usize][channel].sample(x, shelf)
+                } else {
+                    x
+                };
+                *sum += x * if bus.ducked() { duck } else { 1.0 };
+            }
+        }
+        let master = self.master.sample();
+        self.frames = self.frames.wrapping_add(1);
+        self.compressor.frame(output.map(|v| (v * master) as f32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    #[test]
+    fn source_shared_graph() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/mixer.json")).unwrap();
+        let probe = std::env::var_os("SOP_MIXER_PROBE_DIR").map(std::path::PathBuf::from);
+        if let Some(p) = &probe {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let mut worst = 0.0f64;
+        for c in fixture["cases"].as_array().unwrap() {
+            let (_owner, mut p) = Control::new();
+            p.shared.state.store(RUN | ON, Ordering::Relaxed);
+            let count = c["length"].as_u64().unwrap() as usize;
+            let bus = c["bus"].as_i64().unwrap();
+            let events = c["events"].as_array().unwrap();
+            let mut event = 0;
+            let mut output = Vec::with_capacity(count * 2);
+            for i in 0..count {
+                while event < events.len() && events[event]["frame"].as_u64() == Some(i as u64) {
+                    let e = &events[event];
+                    let mut w = [0; WORDS];
+                    match e["kind"].as_str().unwrap() {
+                        "volume" => {
+                            w[0] = 1;
+                            w[1] = e["bus"].as_u64().unwrap();
+                            w[2] = e["value"].as_f64().unwrap().to_bits();
+                        }
+                        "anc" => {
+                            w[0] = 2;
+                            w[1] = u64::from(e["on"].as_bool().unwrap());
+                        }
+                        "duck" => {
+                            w[0] = 4;
+                            w[3] = e["value"].as_f64().unwrap().to_bits();
+                        }
+                        "toggle" => {
+                            w[0] = 7;
+                            w[1] = u64::from(!p.was_on);
+                            p.shared.state.fetch_xor(ON, Ordering::Relaxed);
+                        }
+                        "quiet" => {
+                            w[0] = 8;
+                            let on = e["on"].as_bool().unwrap();
+                            w[1] = u64::from(on);
+                            if on {
+                                p.shared.state.fetch_or(QUIET, Ordering::Relaxed);
+                            } else {
+                                p.shared.state.fetch_and(!QUIET, Ordering::Relaxed);
+                            }
+                        }
+                        _ => panic!(),
+                    }
+                    p.apply(w);
+                    event += 1;
+                }
+                let input = std::array::from_fn(|b| {
+                    std::array::from_fn(|ch| {
+                        if bus == -1 || bus == b as i64 {
+                            (0.09
+                                * (2.0
+                                    * std::f64::consts::PI
+                                    * (80 + b * 117 + ch * 31) as f64
+                                    * i as f64
+                                    / RATE)
+                                    .sin()
+                                + 0.015
+                                    * (2.0 * std::f64::consts::PI * (21 + b * 7) as f64 * i as f64
+                                        / RATE)
+                                        .cos()) as f32
+                        } else {
+                            0.0
+                        }
+                    })
+                });
+                output.extend(p.frame(input));
+            }
+            for sample in c["samples"].as_array().unwrap() {
+                let i = sample["frame"].as_u64().unwrap() as usize;
+                for ch in 0..2 {
+                    let expected = sample["output"][ch].as_f64().unwrap();
+                    worst = worst.max((f64::from(output[i * 2 + ch]) - expected).abs());
+                }
+            }
+            if let Some(path) = &probe {
+                let bytes: Vec<u8> = output.iter().flat_map(|v| v.to_le_bytes()).collect();
+                std::fs::write(
+                    path.join(format!("native-{}.f32", c["name"].as_str().unwrap())),
+                    bytes,
+                )
+                .unwrap();
+            }
+        }
+        eprintln!("shared mixer sparse maxabs={worst}");
+        assert!(worst < 0.003, "source shared graph drift: {worst}");
+    }
+    #[test]
+    fn command_slots_are_bounded_wrapping_and_multi_producer() {
+        let q = Queue::at(usize::MAX - 31);
+        for i in 0..CAP {
+            let mut w = [0; WORDS];
+            w[0] = i as u64;
+            assert!(q.push(w));
+        }
+        assert!(!q.push([0; WORDS]));
+        for i in 0..CAP {
+            assert_eq!(q.pop().unwrap()[0], i as u64);
+        }
+        assert!(q.pop().is_none());
+        let q = Arc::new(Queue::new());
+        let mut threads = Vec::new();
+        for id in 0..4 {
+            let q = q.clone();
+            threads.push(std::thread::spawn(move || {
+                for n in 0..2000 {
+                    let mut w = [0; WORDS];
+                    w[0] = id;
+                    w[1] = n;
+                    w[2] = id ^ n;
+                    while !q.push(w) {
+                        std::thread::yield_now();
+                    }
+                }
+            }));
+        }
+        let mut next = [0; 4];
+        for _ in 0..8000 {
+            let w = loop {
+                if let Some(w) = q.pop() {
+                    break w;
+                }
+                std::thread::yield_now();
+            };
+            assert_eq!(w[1], next[w[0] as usize]);
+            assert_eq!(w[2], w[0] ^ w[1]);
+            next[w[0] as usize] += 1;
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(next, [2000; 4]);
+        assert!(q.pop().is_none());
+    }
+    #[test]
+    fn lifecycle_and_callback_have_no_allocation_or_drop() {
+        let (mut c, mut p) = Control::new();
+        let gate = Gate {
+            running: true,
+            on: true,
+            playing: true,
+        };
+        c.set_state(gate, false);
+        c.begin_epoch(2);
+        assert_eq!(
+            c.duck(
+                EventStamp {
+                    epoch: 1,
+                    sequence: 1
+                },
+                0.8
+            ),
+            Submit::StaleEpoch
+        );
+        assert_eq!(
+            c.duck(
+                EventStamp {
+                    epoch: 2,
+                    sequence: 1
+                },
+                0.8
+            ),
+            Submit::Queued
+        );
+        assert_eq!(
+            c.duck(
+                EventStamp {
+                    epoch: 2,
+                    sequence: 1
+                },
+                0.9
+            ),
+            Submit::Duplicate
+        );
+        super::super::oneshot::audit_allocations(|| {
+            for _ in 0..2048 {
+                assert!(p.frame([[0.1; 2]; 9]).iter().all(|v| v.is_finite()));
+            }
+            c.set_paused(true);
+            for _ in 0..128 {
+                assert_eq!(p.frame([[0.1; 2]; 9]), [0.0; 2]);
+            }
+            c.set_paused(false);
+            c.set_state(Gate { on: false, ..gate }, false);
+            for _ in 0..44100 {
+                p.frame([[0.0; 2]; 9]);
+            }
+        });
+        assert_eq!(c.stats().ducked, 1);
+        assert!(p.master.value < 1e-8);
+        c.set_state(gate, false);
+        assert_eq!(
+            c.duck(
+                EventStamp {
+                    epoch: 2,
+                    sequence: 2
+                },
+                0.8
+            ),
+            Submit::Queued
+        );
+        c.begin_epoch(3);
+        for _ in 0..128 {
+            p.frame([[0.0; 2]; 9]);
+        }
+        assert_eq!(c.stats().ducked, 1);
+        assert_eq!(c.stats().stale, 2);
+    }
+}

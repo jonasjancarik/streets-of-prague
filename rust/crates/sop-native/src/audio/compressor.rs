@@ -229,6 +229,9 @@ impl Compressor {
     pub fn reduction_db(&self) -> f32 {
         self.meter
     }
+    pub fn clear_delay(&mut self) {
+        self.ring.fill([0.0; 2]);
+    }
     pub fn reset(&mut self) {
         self.ring.fill([0.0; 2]);
         self.read = 0;

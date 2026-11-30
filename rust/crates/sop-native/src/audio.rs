@@ -10,6 +10,11 @@ mod compressor;
 )]
 mod foreground;
 #[allow(
+    dead_code,
+    reason = "Shared source bus graph is being qualified before host routing"
+)]
+mod mixer;
+#[allow(
     unused_imports,
     reason = "Explicit foreground input API awaits root main wiring"
 )]
