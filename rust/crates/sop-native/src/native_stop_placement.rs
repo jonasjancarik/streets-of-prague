@@ -1,0 +1,105 @@
+//! Bounded source pavement placement from complete tile graph receipts. Missing
+//! road/support data stays pending; no invented flat ground or carriageway.
+use crate::{native_departures::Prepared, streaming::Streaming};
+use anyhow::{Result, ensure};
+use sop_core::{network::DriveEdge, play::Ground};
+use sop_world::{streaming::NearbyTiles, timetables::buses};
+use std::sync::Arc;
+
+pub struct Placement {
+    nearby: NearbyTiles,
+    edges: Vec<Arc<DriveEdge>>,
+    timer: f64,
+    cursor: usize,
+    pub attempts: u64,
+    pub pending_graph: u64,
+    pub pending_ground: u64,
+    pub pending_road: u64,
+}
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            nearby: NearbyTiles::new(4096).expect("bounded stop tile query"),
+            edges: Vec::with_capacity(4096),
+            timer: 0.,
+            cursor: 0,
+            attempts: 0,
+            pending_graph: 0,
+            pending_ground: 0,
+            pending_road: 0,
+        }
+    }
+}
+struct World<'a>(&'a dyn Ground);
+impl buses::Ground for World<'_> {
+    fn loaded(&mut self, x: f64, y: f64) -> bool {
+        self.0.ready(x, y)
+    }
+    fn on_road(&mut self, x: f64, y: f64) -> Option<bool> {
+        self.0.ready(x, y).then(|| self.0.road_at(x, y)).flatten()
+    }
+    fn solid(&mut self, x: f64, y: f64) -> bool {
+        !self.0.ready(x, y) || self.0.solid(x, y)
+    }
+}
+impl Placement {
+    pub fn update(
+        &mut self,
+        dt: f64,
+        at: [f64; 2],
+        prepared: &mut Prepared,
+        stream: &Streaming,
+        world: &impl Ground,
+    ) -> Result<()> {
+        ensure!(
+            dt.is_finite() && dt >= 0. && at.into_iter().all(f64::is_finite),
+            "invalid stop placement frame"
+        );
+        self.timer -= dt;
+        if self.timer > 0. {
+            return Ok(());
+        }
+        self.timer = 0.25;
+        let count = prepared.stops.stops.len();
+        let mut attempted = 0;
+        for _ in 0..count {
+            let id = self.cursor % count;
+            self.cursor = (id + 1) % count;
+            let stop = &mut prepared.stops.stops[id];
+            if stop.placed || (stop.x - at[0]).abs() >= 150. || (stop.y - at[1]).abs() >= 150. {
+                continue;
+            }
+            attempted += 1;
+            self.attempts += 1;
+            self.edges.clear();
+            stream
+                .coverage
+                .around([stop.x, stop.y], 30., &mut self.nearby)?;
+            if let Ok(near) = stream.navigation.near(&self.nearby) {
+                // Validate the full bounded candidate set before cloning owners.
+                ensure!(near.drive_shared().count() <= 4096, "stop graph edge bound");
+                self.edges.extend(near.drive_shared().cloned());
+                let result = buses::place(stop, &self.edges, &mut World(world));
+                // Do not retain retired graph leases, including on failure.
+                self.edges.clear();
+                match result? {
+                    buses::Placement::Placed | buses::Placement::NoPavement => {}
+                    buses::Placement::MissingGraph => self.pending_graph += 1,
+                    buses::Placement::MissingGround => self.pending_ground += 1,
+                    buses::Placement::MissingRoad => self.pending_road += 1,
+                }
+            } else {
+                self.pending_graph += 1;
+            }
+            if attempted == 16 {
+                break;
+            }
+        }
+        Ok(())
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"attempts":self.attempts,"pending_graph":self.pending_graph,
+            "pending_ground":self.pending_ground,"pending_road":self.pending_road,
+            "query_bytes":self.nearby.retained_bytes()+self.edges.capacity()*std::mem::size_of::<Arc<DriveEdge>>()})
+    }
+}

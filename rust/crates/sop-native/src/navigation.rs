@@ -208,6 +208,19 @@ pub struct Near<'a> {
     tiles: &'a NearbyTiles,
 }
 impl Near<'_> {
+    /// Validated source receipt order, retaining the actual shared edge owner.
+    pub fn drive_shared(
+        &self,
+    ) -> impl Iterator<Item = &std::sync::Arc<sop_core::network::DriveEdge>> {
+        self.tiles.entries().iter().flat_map(|(_, tile)| {
+            self.navigation
+                .receipt(*tile)
+                .expect("validated immutable receipt")
+                .0
+                .edges()
+                .iter()
+        })
+    }
     pub fn drive(&self) -> impl Iterator<Item = &sop_core::network::DriveEdge> {
         self.tiles.entries().iter().flat_map(|(_, tile)| {
             self.navigation

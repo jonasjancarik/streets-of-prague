@@ -13,6 +13,10 @@ pub struct Prepared {
 }
 impl Prepared {
     /// Dedicated CPU worker; source bytes must belong to this same map's CRS.
+    #[allow(
+        dead_code,
+        reason = "Slice codec retained for probes; directory loader inserts bounded shards sequentially"
+    )]
     pub fn decode<'a>(
         routes: &[u8],
         shards: impl IntoIterator<Item = (usize, &'a [u8])>,

@@ -2,7 +2,19 @@
 
 This slice prepares the source scheduled-bus fallback for a native HUD. It does
 not create buses, live ETAs, boarding, tickets or a new clock/save schema. Main
-wiring, normal walking and sign/HUD captures remain integration work.
+wiring now loads a bounded local catalogue through `--departures=DIR` on the
+startup worker. `--stop-sign-cache=FILE` optionally prepares the matching source
+Canvas cache. Normal walking and sign/HUD device captures remain integration work.
+
+The host retries actual pavement placement at quarter-second cadence, at most
+16 nearby candidates per update, using complete source-ordered tile graph
+receipts within 30 m and actual prepared road/support/solid queries. Missing
+receipts or carriageway data remain pending. Scratch owns at most 4,096 shared
+edge references and releases them after every attempt. Placement sets the
+street tangent heading, as the source does. Status exposes these pending reasons.
+HUD lines are cached by revision; full UTF-8 rows remain in status while the
+current bitmap HUD uses readable Czech transliteration. This is a partial UI
+coverage limit, not a claim of complete localization.
 
 The source is `src/buses.ts` (`parseBusLines`, `scheduledBuses`,
 `busTimetableShard`), `src/busstops.ts` (merging, pavement placement and nearest

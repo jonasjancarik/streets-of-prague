@@ -15,6 +15,8 @@ mod native_crowd_view;
     reason = "Coordinator also exposes focused no-Crowd entry points"
 )]
 mod native_cycle_view;
+mod native_departures;
+mod native_departures_io;
 mod native_follow;
 mod native_motion;
 mod native_motion_bridge;
@@ -22,6 +24,7 @@ mod native_near_traffic;
 mod native_pause_menu;
 mod native_person_contacts;
 mod native_saved_games;
+mod native_stop_placement;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
@@ -113,6 +116,12 @@ struct Options {
     /// Optional source-generated close traffic pages; missing/rejected keeps far bodies.
     #[arg(long, requires = "traffic")]
     near_traffic_cache: Option<PathBuf>,
+    /// Optional local source bus catalogue and declared timetable shards.
+    #[arg(long, requires = "stream")]
+    departures: Option<PathBuf>,
+    /// Source-generated bounded StopSign cache for that exact bus catalogue.
+    #[arg(long, requires_all = ["departures", "source_atmosphere"])]
+    stop_sign_cache: Option<PathBuf>,
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_lighting: bool,
@@ -171,6 +180,7 @@ enum Event {
         Option<Arc<sop_world::models::avatar::PreparedAvatar>>,
         Option<Result<Box<native_near_traffic::Prepared>, String>>,
         Option<Arc<native_cycle_view::CycleAssets>>,
+        Option<Result<Box<native_departures_io::Loaded>, String>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -356,6 +366,13 @@ struct App {
     cycle_visuals: Option<native_cycle_view::CycleView>,
     cycle_contacts: Option<native_motion_bridge::cycles::NativeCycleContacts>,
     cycle_error: Option<String>,
+    departures: native_departures::State,
+    stop_placement: native_stop_placement::Placement,
+    departures_catalog: Option<[u8; 32]>,
+    departures_encoded: usize,
+    departures_hud: Vec<String>,
+    departures_hud_revision: Option<u64>,
+    stop_sign_source: Option<Arc<sop_world::models::stop_signs::PreparedStopSigns>>,
     city_traffic: Option<native_traffic::NativeTraffic>,
     city_motion: Option<(
         native_motion::NativeMotion,
@@ -425,6 +442,35 @@ fn traffic_listener(game: &Game, camera: Option<Camera>, key: u64) -> audio::Pas
         }),
         right,
     }
+}
+// Existing HUD is ASCII; retain full Czech names in data/status and the actual
+// Canvas sign. Cache this bounded readable transliteration at board revisions.
+fn departure_hud_line(value: &str) -> String {
+    let mut out = String::with_capacity(64);
+    let mut chars = value.chars();
+    for ch in chars.by_ref().take(61) {
+        out.push(match ch.to_uppercase().next().unwrap_or(ch) {
+            'Á' => 'A',
+            'Č' => 'C',
+            'Ď' => 'D',
+            'É' | 'Ě' => 'E',
+            'Í' => 'I',
+            'Ň' => 'N',
+            'Ó' => 'O',
+            'Ř' => 'R',
+            'Š' => 'S',
+            'Ť' => 'T',
+            'Ú' | 'Ů' => 'U',
+            'Ý' => 'Y',
+            'Ž' => 'Z',
+            c if c.is_ascii() => c,
+            _ => '?',
+        });
+    }
+    if chars.next().is_some() {
+        out.push_str("...");
+    }
+    out
 }
 impl App {
     fn car_key(&self) -> u64 {
@@ -766,6 +812,7 @@ impl App {
             )?);
         }
         self.cycle_error = None;
+        self.departures.reset_scene();
         if let Some(contacts) = &mut self.person_contacts {
             contacts.reset();
         }
@@ -2715,6 +2762,7 @@ impl App {
         record["crowd"] = self.crowd_status();
         record["near_traffic"] = self.near_traffic_status();
         record["cycles"] = self.cycle_status();
+        record["departures"] = self.departures_status();
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["audio_preferences"] = self.audio_preferences_status();
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
@@ -2871,6 +2919,15 @@ impl App {
             "prepared_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.assets.retained_bytes()),
             "view_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.retained_bytes()),
             "renderer_cpu_bytes":renderer.map(|r|r.retained_city_cycle_cpu_bytes()+r.retained_simple_people_cpu_bytes()+r.retained_ground_bag_cpu_bytes())})
+    }
+    fn departures_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.departures.is_some(),"availability":self.departures.availability,
+            "error":self.departures.error,"name":self.departures.name,"platform":self.departures.platform,
+            "rows":self.departures.rows,"revision":self.departures.revision(),"catalog_sha256":self.departures_catalog,
+            "encoded_catalogue_bytes":self.departures_encoded,"stop_count":self.departures.prepared.as_ref().map(|p|p.stops.stops.len()),
+            "placed":self.departures.prepared.as_ref().map(|p|p.stops.stops.iter().filter(|s|s.placed).count()),
+            "sign_source_ready":self.stop_sign_source.is_some(),"sign_cpu_bytes":self.stop_sign_source.as_ref().map(|s|s.retained_bytes()),
+            "hud_lines":self.departures_hud,"placement":self.stop_placement.status()})
     }
     fn refresh(&mut self, dt: f64) {
         let pause_snapshot = self.pause_snapshot();
@@ -3111,6 +3168,43 @@ impl App {
                 )
                 .expect("prepared detailed foreground ownership and finite source inputs");
         }
+        if self.options.departures.is_some() {
+            if let Some(prepared) = &mut self.departures.prepared
+                && let Some(stream) = &self.streaming
+                && let Err(error) = self.stop_placement.update(
+                    camera_dt,
+                    self.camera
+                        .map_or([g.walker.x, g.walker.y], |c| [c.eye[0], -c.eye[2]]),
+                    prepared,
+                    stream,
+                    &world,
+                )
+            {
+                self.departures
+                    .failed(format!("stop pavement placement: {error:#}"));
+            }
+            if let Err(error) = self.departures.update(
+                camera_dt,
+                &self.progress.clock,
+                g.walker.x,
+                g.walker.y,
+                !g.driving
+                    && g.walker.flight.is_none()
+                    && g.walker_support.level != Some(sop_core::support::ROOFTOP),
+            ) {
+                self.departures.failed(error.to_string());
+            }
+            if self.departures_hud_revision != Some(self.departures.revision()) {
+                self.departures_hud.clear();
+                self.departures_hud.extend(
+                    self.departures
+                        .lines()
+                        .iter()
+                        .map(|s| departure_hud_line(s)),
+                );
+                self.departures_hud_revision = Some(self.departures.revision());
+            }
+        }
         let c = &g.car;
         if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
@@ -3139,6 +3233,9 @@ impl App {
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+        } else if !self.departures_hud.is_empty() {
+            gpu.renderer
+                .hud(&self.departures_hud, gpu.config.width, gpu.config.height);
         } else {
             gpu.renderer.hud(
                 &[
@@ -3388,6 +3485,7 @@ impl App {
             value["crowd"] = self.crowd_status();
             value["near_traffic"] = self.near_traffic_status();
             value["cycles"] = self.cycle_status();
+            value["departures"] = self.departures_status();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -3989,7 +4087,19 @@ impl ApplicationHandler<Event> for App {
                 civilian_source,
                 near_source,
                 cycle_source,
+                departures,
             ) => {
+                if let Some(result) = departures {
+                    match result {
+                        Ok(loaded) => {
+                            self.departures_catalog = Some(loaded.catalog_sha256);
+                            self.departures_encoded = loaded.encoded_bytes;
+                            self.stop_sign_source = loaded.signs;
+                            self.departures.install(loaded.prepared);
+                        }
+                        Err(error) => self.departures.failed(error),
+                    }
+                }
                 self.crowd_visuals = civilian_source.map(native_crowd_view::CivilianView::new);
                 if let Some(source) = cycle_source {
                     match native_cycle_view::CycleView::new(
@@ -5085,6 +5195,8 @@ fn main() -> Result<()> {
     let streamed = options.stream;
     let prepare_crowd = options.crowd;
     let prepare_cycles = options.cycles;
+    let departures_dir = options.departures.clone();
+    let stop_sign_cache = options.stop_sign_cache.clone();
     let near_cache = options.near_traffic_cache.clone();
     let source_atmosphere = options.source_atmosphere;
     let facade_cache = options
@@ -5213,6 +5325,15 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
+                let departures = if let Some(directory) = departures_dir {
+                    Some(
+                        native_departures_io::prepare(&directory, stop_sign_cache.as_deref())
+                            .await
+                            .map_err(|e| format!("{e:#}")),
+                    )
+                } else {
+                    None
+                };
                 Ok(Event::LoadedMvp(
                     Arc::new(mvp),
                     clips,
@@ -5222,6 +5343,7 @@ fn main() -> Result<()> {
                     civilian_source,
                     near_source,
                     cycle_source,
+                    departures,
                 ))
             }
         }
@@ -5339,6 +5461,13 @@ fn main() -> Result<()> {
         cycle_visuals: None,
         cycle_contacts: None,
         cycle_error: None,
+        departures: Default::default(),
+        stop_placement: Default::default(),
+        departures_catalog: None,
+        departures_encoded: 0,
+        departures_hud: Vec::with_capacity(8),
+        departures_hud_revision: None,
+        stop_sign_source: None,
         city_traffic: None,
         city_motion: None,
         city_nearby: sop_world::streaming::NearbyTiles::new(4096)

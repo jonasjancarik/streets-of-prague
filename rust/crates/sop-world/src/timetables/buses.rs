@@ -710,6 +710,7 @@ pub fn place(
         off -= 0.1;
     }
     (stop.x, stop.y) = xy(off);
+    stop.angle = q.ang;
     stop.placed = true;
     Ok(Placement::Placed)
 }
