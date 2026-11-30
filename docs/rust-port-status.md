@@ -976,6 +976,10 @@ checks. Complete prepared inputs can also move into an immutable ground owner;
 pass. Effective input selection, preparation peak and native provider admission
 remain open; see
 [ground composition](rust-ground-height.md).
+The source subdivision primitive now matches 113 exact topology/extra/call-order
+cases under one metered twelve-pass resource budget. Bend/refinement caching,
+cuts/conformity and the complete native adaptive ground builder remain required;
+see [ground subdivision](rust-ground-subdivision.md).
 
 Traffic-sign catalogue/ownership/post placement now preserves 424 posts and
 9,968 ordered source provider calls, while retaining the complete 69,812-row
