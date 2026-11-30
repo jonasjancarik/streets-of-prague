@@ -1,4 +1,4 @@
-use super::texture::{MAX_TEXTURE_BYTES, Texture, TextureInfo, TextureSpace};
+use super::texture::{MAX_AVATAR_TEXTURE_BYTES, Texture, TextureInfo, TextureSpace};
 use crate::models::{ActorVertex, ModelIdentity, decoder};
 use anyhow::{Context, Result, bail, ensure};
 use glam::{DMat4, DQuat, DVec3};
@@ -455,7 +455,7 @@ pub(in crate::models) fn preflight(root: &Value, bin: &[u8]) -> Result<()> {
             .checked_add(info.rgba_bytes)
             .context("avatar texture aggregate overflow")?;
         ensure!(
-            total <= MAX_TEXTURE_BYTES,
+            total <= MAX_AVATAR_TEXTURE_BYTES,
             "avatar aggregate texture budget"
         );
     }
@@ -619,7 +619,7 @@ impl AvatarSource {
                 .checked_add(info.rgba_bytes)
                 .context("avatar aggregate texture overflow")?;
             ensure!(
-                total_pixels <= MAX_TEXTURE_BYTES,
+                total_pixels <= MAX_AVATAR_TEXTURE_BYTES,
                 "avatar aggregate texture budget"
             );
             image_refs.push((im, bytes, info));
@@ -642,6 +642,47 @@ impl AvatarSource {
             let parts = array(mesh, "primitives", 8)?;
             ensure!(!parts.is_empty(), "empty avatar mesh");
             for p in parts {
+                if let Some(targets) = p.get("targets") {
+                    let targets = targets.as_array().context("avatar morph targets missing")?;
+                    ensure!(targets.len() <= 256, "avatar morph target budget");
+                    // Existing named clips animate the skeleton only. Preserve
+                    // actual M013's authored neutral morph state, and reject
+                    // inputs that would need an unimplemented morph evaluator.
+                    for owner in [mesh, n] {
+                        if let Some(weights) = owner.get("weights") {
+                            let weights = weights.as_array().context("avatar morph weights")?;
+                            ensure!(
+                                weights.len() == targets.len()
+                                    && weights.iter().all(|w| w.as_f64() == Some(0.)),
+                                "active avatar morph weights unsupported"
+                            );
+                        }
+                    }
+                    let count = number(
+                        reader.accessor(idx(&p["attributes"]["POSITION"])?)?,
+                        "count",
+                    )?;
+                    for target in targets {
+                        let target = target.as_object().context("avatar morph target")?;
+                        ensure!(
+                            target.len() == 1 && target.contains_key("POSITION"),
+                            "unsupported avatar morph semantic"
+                        );
+                        let a = reader.accessor(idx(&target["POSITION"])?)?;
+                        ensure!(
+                            a["type"] == "VEC3"
+                                && a["componentType"] == 5122
+                                && a["normalized"] == true
+                                && number(a, "count")? == count,
+                            "unsupported avatar morph accessor"
+                        );
+                    }
+                } else {
+                    ensure!(
+                        mesh.get("weights").is_none() && n.get("weights").is_none(),
+                        "avatar morph weights without targets"
+                    );
+                }
                 ensure!(
                     p["mode"].as_u64().unwrap_or(4) == 4 && p.get("extensions").is_none(),
                     "unsupported avatar primitive"
@@ -802,7 +843,7 @@ impl AvatarSource {
                     .context("avatar texture aggregate overflow")
             })?;
         ensure!(
-            total <= MAX_TEXTURE_BYTES,
+            total <= MAX_AVATAR_TEXTURE_BYTES,
             "avatar aggregate texture budget"
         );
         self.images

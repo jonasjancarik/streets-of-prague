@@ -296,9 +296,6 @@ fn parts(bytes: &[u8], purpose: Purpose) -> Result<(Value, Bin)> {
                     || !accessor["normalized"].as_bool().unwrap_or(false)),
             "unsupported meshopt accessor layout"
         );
-        let view = views
-            .get(number(accessor, "bufferView")?)
-            .context("meshopt accessor view out of bounds")?;
         let (size, alignment) = match (
             accessor["type"].as_str(),
             number(accessor, "componentType")?,
@@ -328,6 +325,23 @@ fn parts(bytes: &[u8], purpose: Purpose) -> Result<(Value, Bin)> {
         let count = number(accessor, "count")?;
         ensure!(count > 0, "empty meshopt accessor");
         let offset = optional(accessor, "byteOffset")?;
+        if accessor.get("bufferView").is_none() && purpose == Purpose::Avatar {
+            // glTF initializes a non-sparse accessor without a view to zero.
+            // M013 uses these for neutral morph deltas. The avatar preparer
+            // separately admits only inactive morph targets, never base data.
+            ensure!(
+                accessor["type"] == "VEC3"
+                    && accessor["componentType"] == 5122
+                    && accessor["normalized"] == true
+                    && offset == 0
+                    && count.checked_mul(size).is_some_and(|n| n <= budget),
+                "unsupported avatar zero accessor"
+            );
+            continue;
+        }
+        let view = views
+            .get(number(accessor, "bufferView")?)
+            .context("meshopt accessor view out of bounds")?;
         let stride = if view.get("byteStride").is_some() {
             number(view, "byteStride")?
         } else {

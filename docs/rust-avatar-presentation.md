@@ -56,7 +56,8 @@ Resource preflight caps encoded/expanded views at 8 MiB, JSON at 4 MiB, nodes at
 skin joints at exactly 80, primitives/materials/images at 8, vertices at 65,536,
 and expanded geometry at 8 MiB. All primitive attribute counts and image output
 dimensions are checked before the aligned meshopt output allocation. Decoded
-texture payload is capped at 32 MiB in aggregate. `retained_bytes()` reports owned
+texture payload is capped at 32 MiB per image and 48 MiB in aggregate.
+`retained_bytes()` reports owned
 source payload/capacity below 2 MiB for this identity, excluding allocator/Arc
 control overhead. Expanded view bytes are transient and reported separately.
 
@@ -65,9 +66,10 @@ control overhead. Expanded view bytes are transient and reported separately.
 `avatar::texture::TextureInfo::inspect` preflights embedded KTX2 dimensions,
 full authored mip chains, ranges/non-overlap, DFD transfer function, source
 codec family and Basis global data before constructing a codec. Plain 2D,
-power-of-two dimensions up to 2,048 and at most 12 mip levels are admitted. The
-source ETC1S/BasisLZ color family is sRGB; UASTC/Zstandard normal data stays
-linear. Source normal frames must be single-segment and dictionary-free, with
+dimensions up to 2,048 and at most 12 mip levels are admitted, including authored
+non-power-of-two chains. Compression family is independent of material role:
+ETC1S/BasisLZ and UASTC/Zstandard are decoded as RGBA32; the DFD transfer must be
+sRGB for color and linear for normals. UASTC frames must be single-segment and dictionary-free, with
 exact bounded content sizes, so the decoder window is checked too.
 
 The cached pure-Rust `basisu 0.1.0` decoder transcodes every authored mip to RGBA32.
@@ -76,6 +78,25 @@ The selected avatar has three 1024 x 1024 color chains and two 512 x 512 normal 
 from mip 0. `AvatarSource::decode_textures()` revalidates aggregate output bounds
 before decoding. Source CPU pixels remain explicitly owned and can be dropped
 after future complete GPU preparation.
+
+The actual first civilian candidate, catalogue choice 9 (`male-adult-07`, source
+M013), also prepares without substitution: its body normal is ETC1S with linear
+transfer, and its head color has an authored 1280-to-1 chain (including 5-to-2).
+Four images retain 38,098,244 RGBA bytes. The complete CPU bundle is 41,933,969
+bytes and controller storage is 46,316 bytes, inside the unchanged 64 MiB
+bundle/controller budget. Existing GPU upload keeps color sRGB and normals
+linear, and uploads every authored level without rescaling or swizzling.
+Actual civilian GPU readiness and normal TPV/eye/overhead views are separate
+integration checks; these CPU results do not qualify every catalogue identity.
+
+M013 also contains 175 unused facial POSITION morphs. As in Three's GLTFLoader,
+non-sparse accessors without `bufferView` are zero initialized. The bounded
+avatar decoder admits the actual normalized-short VEC3 neutral deltas without
+allocating them; it validates target counts/types and zero mesh/node weights.
+Active weights, sparse targets, unknown semantics and malformed ranges still
+fail. `src/rocketbox.ts` clears morph attributes and influences before rendering;
+the existing external named clips animate skeletal bones. Generic `Model`
+does not gain zero-accessor or avatar-extension admission.
 
 The actual Three material result is retained: DoubleSide Standard materials,
 roughness 0.6200000047683716, metallic 0, alpha MASK0.5 for the opacity primitive,

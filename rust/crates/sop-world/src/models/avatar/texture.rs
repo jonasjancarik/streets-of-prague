@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use std::ops::Range;
 pub const MAX_TEXTURE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_AVATAR_TEXTURE_BYTES: usize = 48 * 1024 * 1024;
 pub const MAX_ENCODED_TEXTURE_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureSpace {
@@ -47,14 +48,14 @@ fn range(at: u64, len: u64, limit: usize) -> Result<Range<usize>> {
 fn source_zstd_frame(bytes: &[u8], want: u64) -> Result<()> {
     ensure!(
         bytes.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]),
-        "normal mip is not a Zstandard frame"
+        "UASTC mip is not a Zstandard frame"
     );
-    let descriptor = *bytes.get(4).context("short normal frame header")?;
+    let descriptor = *bytes.get(4).context("short UASTC frame header")?;
     // Source encoder emits a single-segment, dictionary-free frame. Its window
     // is exactly the declared content size, bounded before ruzstd initializes.
     ensure!(
         descriptor & 0x20 != 0 && descriptor & 0x1b == 0,
-        "unsupported normal frame window/dictionary"
+        "unsupported UASTC frame window/dictionary"
     );
     let size = match descriptor >> 6 {
         0 => 1,
@@ -65,7 +66,7 @@ fn source_zstd_frame(bytes: &[u8], want: u64) -> Result<()> {
     let mut n = 0u64;
     for (i, &v) in bytes
         .get(5..5 + size)
-        .context("short normal frame size")?
+        .context("short UASTC frame size")?
         .iter()
         .enumerate()
     {
@@ -76,7 +77,7 @@ fn source_zstd_frame(bytes: &[u8], want: u64) -> Result<()> {
     }
     ensure!(
         n == want,
-        "normal frame content size disagrees with bounded mip"
+        "UASTC frame content size disagrees with bounded mip"
     );
     Ok(())
 }
@@ -102,12 +103,7 @@ impl TextureInfo {
             u32_at(bytes, 44)?,
         );
         ensure!(
-            width > 0
-                && height > 0
-                && width <= 2048
-                && height <= 2048
-                && width.is_power_of_two()
-                && height.is_power_of_two(),
+            width > 0 && height > 0 && width <= 2048 && height <= 2048,
             "avatar texture dimension budget"
         );
         ensure!(
@@ -130,11 +126,17 @@ impl TextureInfo {
         );
         let model = bytes[dfd.start + 12];
         let transfer = bytes[dfd.start + 14];
+        // Texture semantics and Basis compression family are independent.
+        // Source M013 has an ETC1S/BasisLZ LINEAR normal and NPOT colour head.
+        let etc1s = model == 163 && scheme == 1;
+        let uastc = model == 166 && scheme == 2;
         ensure!(
-            match space {
-                TextureSpace::Srgb => model == 163 && transfer == 2 && scheme == 1,
-                TextureSpace::LinearNormal => model == 166 && transfer == 1 && scheme == 2,
-            },
+            (etc1s || uastc)
+                && transfer
+                    == match space {
+                        TextureSpace::Srgb => 2,
+                        TextureSpace::LinearNormal => 1,
+                    },
             "unsupported avatar Basis family/color space"
         );
         let kvd = range(
@@ -143,7 +145,7 @@ impl TextureInfo {
             bytes.len(),
         )?;
         let sgd = range(u64_at(bytes, 64)?, u64_at(bytes, 72)?, bytes.len())?;
-        if space == TextureSpace::Srgb {
+        if etc1s {
             ensure!(
                 sgd.len() >= 20 + levels as usize * 20,
                 "short avatar Basis global data"
@@ -165,7 +167,7 @@ impl TextureInfo {
                 "unsupported avatar Basis global layout"
             );
         } else {
-            ensure!(sgd.is_empty(), "unexpected avatar normal global data");
+            ensure!(sgd.is_empty(), "unexpected avatar UASTC global data");
         }
         let mut spans: [Range<usize>; 16] = std::array::from_fn(|_| 0..0);
         spans[0] = header;
@@ -182,11 +184,11 @@ impl TextureInfo {
                 .checked_add(w as usize * h as usize * 4)
                 .context("avatar mip byte overflow")?;
             let uncompressed = u64_at(bytes, at + 16)?;
-            if space == TextureSpace::LinearNormal {
+            if uastc {
                 let want = u64::from(w.div_ceil(4)) * u64::from(h.div_ceil(4)) * 16;
                 ensure!(
                     uncompressed == want,
-                    "normal mip inflation size disagrees with dimensions"
+                    "UASTC mip inflation size disagrees with dimensions"
                 );
                 source_zstd_frame(&bytes[r.clone()], want)?;
             } else {
