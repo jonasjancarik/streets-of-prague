@@ -9,7 +9,7 @@ export function command(args){
  for(let i=0;i<args.length;i++){const k=args[i];if(k==='--plan'){if(plan)throw Error('duplicate --plan');plan=true;}else if(k==='--gpu-authorized'){if(gpu)throw Error('duplicate lease flag');gpu=true;}else if(keys.has(k)){if(options[k]||!args[i+1]||args[i+1].startsWith('--'))throw Error('missing/duplicate '+k);const v=args[++i];options[k]=k==='--backend'?v:resolve(v);}else throw Error('unknown argument '+k);}
  if(plan===gpu)throw Error('choose CPU --plan OR explicit root lease --gpu-authorized');
  for(const k of ['--exe','--assets','--geometry'])if(!options[k])throw Error(k+' required');
- if(options['--backend']&&!['vulkan','dx12'].includes(options['--backend']))throw Error('--backend requires vulkan or dx12');if(options['--backend']==='dx12'&&!options['--sampler-source'])throw Error('dx12 diagnostic requires --sampler-source; frozen130 stays Vulkan');
+ if(options['--backend']&&!['vulkan','dx12'].includes(options['--backend']))throw Error('--backend requires vulkan or dx12');
  if(gpu&&!options['--out'])throw Error('fresh --out required');if(options['--out']&&existsSync(options['--out']))throw Error('preserve existing evidence');
  return {gpu,exe:options['--exe'],out:options['--out'],args:[plan?'--plan':'--gpu-authorized','--assets',options['--assets'],'--geometry',options['--geometry'],...(options['--out']?['--out',options['--out']]:[]),...(options['--sampler-source']?['--sampler-source',options['--sampler-source']]:[]),...(options['--backend']?['--backend',options['--backend']]:[])]};
 }

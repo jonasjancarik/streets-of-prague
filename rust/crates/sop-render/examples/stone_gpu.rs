@@ -730,7 +730,7 @@ fn main() -> Result<()> {
         plan ^ authorized,
         "choose CPU --plan OR root lease --gpu-authorized"
     );
-    let backend = backend::ProbeBackend::parse(backend_name.as_deref(), sampler_source.is_some())?;
+    let backend = backend::ProbeBackend::parse(backend_name.as_deref())?;
     let assets = assets.context("explicit --assets public directory")?;
     let geometry = geometry.context("explicit --geometry canonical CPU export directory")?;
     let r = reference::Reference::load()?;
@@ -832,6 +832,7 @@ fn main() -> Result<()> {
     };
     report["requested_backend"] = json!(backend.name());
     report["actual_backend"] = json!(actual_backend.map(|b| format!("{b:?}")));
+    report["backend_qualification_scope"] = backend.scope(actual_backend, sampler_input.is_some());
     report["dx12_compiler_requested"] = json!(if backend == backend::ProbeBackend::Dx12 {
         Some(format!(
             "{:?}",

@@ -15,17 +15,17 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 impl ProbeBackend {
-    pub fn parse(value: Option<&str>, sampler_source: bool) -> Result<Self> {
+    pub fn parse(value: Option<&str>) -> Result<Self> {
         let b = match value {
             None | Some("vulkan") => Self::Vulkan,
             Some("dx12") => Self::Dx12,
             _ => anyhow::bail!("diagnostic --backend requires vulkan or dx12"),
         };
-        ensure!(
-            b != Self::Dx12 || sampler_source,
-            "explicit dx12 control requires --sampler-source; frozen130 route stays Vulkan"
-        );
         Ok(b)
+    }
+    /// Scope is descriptive even on failure, never a backend or release pass.
+    pub fn scope(self, actual: Option<wgpu::Backend>, sampler: bool) -> serde_json::Value {
+        serde_json::json!({"workload":if sampler{"sampler63"}else{"frozen130_native_recreated"},"requested_backend":self.name(),"actual_backend":actual.map(|b|format!("{b:?}")),"other_backends_qualified":false,"production_backend_selected":false,"vulkan_failures_waived":false,"frozen_gates_changed":false})
     }
     pub fn name(self) -> &'static str {
         match self {

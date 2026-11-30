@@ -42,13 +42,12 @@ const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
 #[test]
 fn backend_control_is_explicit_diagnostic_only_and_rejects_actual_fallback() {
     use backend::ProbeBackend as B;
-    assert_eq!(B::parse(None, false).unwrap(), B::Vulkan);
+    assert_eq!(B::parse(None).unwrap(), B::Vulkan);
     assert_eq!(
-        B::parse(Some("vulkan"), false).unwrap().backends(),
+        B::parse(Some("vulkan")).unwrap().backends(),
         wgpu::Backends::VULKAN
     );
-    assert!(B::parse(Some("dx12"), false).is_err());
-    let d = B::parse(Some("dx12"), true).unwrap();
+    let d = B::parse(Some("dx12")).unwrap();
     assert_eq!(d.name(), "dx12");
     assert_eq!(d.backends(), wgpu::Backends::DX12);
     d.require_actual(wgpu::Backend::Dx12).unwrap();
@@ -56,7 +55,7 @@ fn backend_control_is_explicit_diagnostic_only_and_rejects_actual_fallback() {
     assert!(d.require_actual(wgpu::Backend::Gl).is_err());
     assert!(B::Vulkan.require_actual(wgpu::Backend::Dx12).is_err());
     for bad in ["DX12", "all", "gl", ""] {
-        assert!(B::parse(Some(bad), true).is_err());
+        assert!(B::parse(Some(bad)).is_err());
     }
     assert_eq!(
         backend::panic_message(&"exact adapter failure"),
@@ -67,6 +66,27 @@ fn backend_control_is_explicit_diagnostic_only_and_rejects_actual_fallback() {
         "exact DLL failure"
     );
     assert!(backend::panic_message(&42u32).contains("non-text"));
+    for sampler in [false, true] {
+        let s = d.scope(Some(wgpu::Backend::Dx12), sampler);
+        assert_eq!(s["requested_backend"], "dx12");
+        assert_eq!(s["actual_backend"], "Dx12");
+        assert_eq!(
+            s["workload"],
+            if sampler {
+                "sampler63"
+            } else {
+                "frozen130_native_recreated"
+            }
+        );
+        for key in [
+            "other_backends_qualified",
+            "production_backend_selected",
+            "vulkan_failures_waived",
+            "frozen_gates_changed",
+        ] {
+            assert_eq!(s[key], false);
+        }
+    }
 }
 use std::{
     alloc::{GlobalAlloc, Layout, System},

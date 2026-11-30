@@ -213,13 +213,12 @@ guarantee cross-backend anisotropic filtering numerics: the
 leaves the scheme implementation-dependent. The Vulkan frozen gate remains
 failed; no approximate filter or tolerance change is admitted.
 
-`--backend dx12` is an explicit **sampler diagnostic only** control. It requires
-`--sampler-source`, restricts instance creation to DX12, asserts the actual
-adapter backend and rejects software adapters. Missing or `--backend vulkan`
-keeps the original Vulkan route; the frozen130 route cannot select DX12.
-All canonical inputs, eight diagnostic pipelines, original candidate shader,
-ten mip hashes and63 observations are otherwise identical. No host/native
-application backend is changed. The cached locked feature tree already enables
+`--backend dx12` is an explicit **private correctness probe** control. It
+restricts instance creation to DX12, asserts the actual adapter backend and
+rejects software adapters. Missing or `--backend vulkan` keeps the original
+Vulkan route. Sampler mode still uses the same canonical inputs, eight
+diagnostic pipelines, original candidate shader, ten mip hashes and63
+observations. No host/native application backend is changed. The cached locked feature tree already enables
 wgpu(default)→dx12→wgpu-core/dx12; no dependencies, versions or features changed.
 
 Reuse the completed source capture, build the example, then run CPU preflight:
@@ -238,3 +237,28 @@ select cached DXC or FXC; the report records that request and explicitly does
 not claim an unexposed actual compiler identity. No DLL retrieval, compiler
 override or install is added. Failure to initialize or reproduce source is
 an explicit diagnostic result, never source/material/performance admission.
+
+The root's actual DX12 sampler control (`stone-sampler-dx12-1796047100`) passed
+all63 repeats, coverage, protocol and ten mip hashes. Actual backend was DX12;
+source implicit versus Native DX12 implicit/coarse was byte-exact across all
+four channels in every one of the seven views. This result does not pass the
+failed Vulkan pixel gates or select a production backend.
+
+The explicit option is also available for the **full unchanged frozen130**
+experiment. Omit `--sampler-source`; it uses the committed source bundle and
+the existing Native+recreated130-job comparisons, foreign/stale owners,
+Portable2048 refusal and genuine Destroyed-callback/Result-error gates:
+
+```text
+node scripts/rust-native-stone-gpu.mjs --plan --backend dx12 --exe rust/target/debug/examples/stone_gpu.exe --assets public --geometry ABS_GEOMETRY
+node scripts/rust-native-stone-gpu.mjs --gpu-authorized --backend dx12 --exe rust/target/debug/examples/stone_gpu.exe --assets public --geometry ABS_GEOMETRY --out docs/evidence/rust-stage8/stone-native-dx12-FRESH
+```
+
+Only root runs the second command under the exclusive correctness lease.
+The full report remains `native-stone-gpu.json`. Its
+`backend_qualification_scope.workload` distinguishes
+`frozen130_native_recreated` from `sampler63`, records requested/actual backend,
+and explicitly leaves other backends, production selection and any waiver of
+Vulkan failures false. No shader, input, numerical threshold, coverage rule or
+default backend changes accompany this control. Correctness remains separate
+from native performance and portability qualification.
