@@ -5,6 +5,13 @@
 )]
 #[path = "radio/dsp.rs"]
 mod dsp;
+#[path = "radio/facade.rs"]
+pub(super) mod facade;
+pub(super) use facade::Callback;
+pub(super) use transport::Link;
+#[cfg(test)]
+#[path = "radio/facade_tests.rs"]
+mod facade_tests;
 #[cfg(test)]
 #[path = "radio/tests.rs"]
 mod tests;

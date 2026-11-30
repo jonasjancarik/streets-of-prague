@@ -94,11 +94,24 @@ pub struct Control {
     statics: [Option<source::StaticToken>; STATIC_SLOTS],
     _producer: PhantomData<Rc<()>>,
 }
+/// This is a flags-only observer, never a second numeric queue producer.
+pub(in crate::audio) struct Link(Arc<Shared>);
+impl Link {
+    pub fn set_running(&self, running: bool) {
+        self.0.running.store(running, Ordering::Release);
+    }
+    pub fn context(&self) -> usize {
+        self.0.context.load(Ordering::Acquire)
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitError {
     InvalidNoise,
 }
 impl Control {
+    pub(super) fn link(&self) -> Link {
+        Link(self.shared.clone())
+    }
     #[cfg(test)]
     pub(super) fn noise_references(&self) -> usize {
         Arc::strong_count(&self._noise)

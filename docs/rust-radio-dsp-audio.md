@@ -126,7 +126,8 @@ The source Controller is another 216 bytes. A prepared action's native Lease
 is 3,128 bytes; a local Plan is 3,080 bytes. These are bounded control/stack
 scratch, not PCM buffers. The context noise is a shared immutable 352,800-byte
 owner, not duplicated by this graph. The test media boundary independently owns
-1,411,200 bytes of controlled stereo PCM; no real stream ring is implemented.
+705,600 bytes of controlled stereo PCM (88,200 frames x two f32 channels); no real
+stream ring is implemented. The earlier text double-counted the stereo factor.
 Construction/cold destruction may allocate/free these owners. A 1,024-action
 submission/callback/epoch/hold allocator audit reports zero heap allocations
 and deallocations and unchanged PCM/noise owner counts while the context lives.

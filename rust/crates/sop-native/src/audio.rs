@@ -45,7 +45,24 @@ mod lifecycle;
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"
 )]
 mod oneshot;
+mod radio;
 mod reflections;
+#[allow(
+    unused_imports,
+    reason = "Opt-in controlled endpoint; native transport/producers remain unavailable"
+)]
+pub use radio::facade::{
+    Attachment as RadioAttachment, Construction as RadioConstruction,
+    ControlledEndpoint as ControlledRadioEndpoint, Error as RadioError, Owner as RadioOwner,
+    PreparedAction as PreparedRadioAction, Readiness as RadioReadiness,
+};
+#[allow(
+    unused_imports,
+    reason = "Opt-in controlled endpoint; native transport/producers remain unavailable"
+)]
+pub use radio::{
+    DecodedFrame as RadioDecodedFrame, DecodedMedia as RadioDecodedMedia, MediaKey as RadioMediaKey,
+};
 #[allow(
     dead_code,
     reason = "Actual complete rotor actor snapshots remain integration-owned"
@@ -313,7 +330,8 @@ impl Default for Parameters {
     reason = "Source event API awaits integration-owner main wiring"
 )]
 pub struct Sound {
-    _sink: rodio::MixerDeviceSink,
+    // None only while the private context is prepared, before sink publication.
+    _sink: Option<rodio::MixerDeviceSink>,
     pub parameters: Arc<Parameters>,
     pub events: OneShots,
     foreground: foreground::Foreground,
@@ -328,6 +346,8 @@ pub struct Sound {
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
+    radio: Option<radio::Link>,
+    _radio_retained: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 #[allow(
     dead_code,
@@ -347,19 +367,97 @@ impl Sound {
         anc: bool,
         on: bool,
     ) -> Result<Self> {
+        ensure!(
+            volumes
+                .0
+                .iter()
+                .all(|v| v.is_finite() && (0.0..=2.0).contains(v)),
+            "invalid source mixer settings"
+        );
+        let sink = rodio::DeviceSinkBuilder::open_default_sink()?;
+        let (mut sound, voice, owner) = Self::prepare_context(
+            clips,
+            volumes,
+            anc,
+            on,
+            Self::initial_random(),
+            None::<fn(RadioConstruction<'_>) -> Result<RadioAttachment>>,
+        )?;
+        debug_assert!(owner.is_none());
+        sound._sink = Some(sink);
+        sound._sink.as_ref().unwrap().mixer().add(voice);
+        Ok(sound)
+    }
+    /// Opt-in controlled PCM boundary only. This does not enable native streams.
+    /// The factory must return its attachment immediately after successful source
+    /// registration; throwing/reentering or abandoning an already delivered
+    /// source listener is a provider contract violation, not a rollback receipt.
+    pub fn open_with_radio<F>(
+        clips: Vec<Clip>,
+        volumes: MixVolumes,
+        anc: bool,
+        on: bool,
+        factory: F,
+    ) -> Result<(Self, RadioOwner)>
+    where
+        F: FnOnce(RadioConstruction<'_>) -> Result<RadioAttachment>,
+    {
+        ensure!(
+            volumes
+                .0
+                .iter()
+                .all(|v| v.is_finite() && (0.0..=2.0).contains(v)),
+            "invalid source mixer settings"
+        );
+        let sink = rodio::DeviceSinkBuilder::open_default_sink()?;
+        let (mut sound, voice, owner) = Self::prepare_context(
+            clips,
+            volumes,
+            anc,
+            on,
+            Self::initial_random(),
+            Some(factory),
+        )?;
+        sound._sink = Some(sink);
+        sound._sink.as_ref().unwrap().mixer().add(voice);
+        Ok((
+            sound,
+            owner.expect("opt-in factory constructed actual owner"),
+        ))
+    }
+    fn initial_random() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64)
+            | 1
+    }
+    fn prepare_context<F>(
+        clips: Vec<Clip>,
+        volumes: MixVolumes,
+        anc: bool,
+        on: bool,
+        mut random: u64,
+        factory: Option<F>,
+    ) -> Result<(Self, Voice, Option<RadioOwner>)>
+    where
+        F: FnOnce(RadioConstruction<'_>) -> Result<RadioAttachment>,
+    {
         let (mix, processor) = mixer::Control::with_settings(volumes, anc, on)
             .map_err(|_| anyhow::anyhow!("invalid source mixer settings"))?;
-        let sink = rodio::DeviceSinkBuilder::open_default_sink()?;
         let parameters = Arc::new(Parameters::default());
         let mut events = OneShots::new(&clips);
         let clips = Arc::new(clips);
-        let mut random = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |d| d.as_nanos() as u64)
-            | 1;
-        let (foreground, mixer) = foreground::Foreground::new(random % 2_147_483_646 + 1);
-        // Source noise -> clack -> WeatherSound constructor order. The current
-        // noise/radio/rotor stream is not claimed as whole-context RNG parity.
+        let (foreground, mixer) = if factory.is_some() {
+            let noise = (0..88200)
+                .map(|_| (uniform(&mut random) * 2. - 1.) as f32)
+                .collect::<Arc<[f32]>>();
+            foreground::Foreground::new_with_noise(noise)
+                .map_err(|e| anyhow::anyhow!("shared source noise: {e:?}"))?
+        } else {
+            foreground::Foreground::new(random % 2_147_483_646 + 1)
+        };
+        // Opt-in source noise -> clack -> Weather -> Radio -> Siren draw order.
+        // Default seeded-noise behavior and global Session RNG remain separate.
         let clack = tram::transport::prepare_clack(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source tram clack initialization: {e:?}"))?;
         let (trams, tram_dsp) = tram::transport::Control::new(clack)
@@ -367,6 +465,17 @@ impl Sound {
         let (weather, weather_dsp) =
             weather::Control::new(foreground.noise(), || uniform(&mut random))
                 .map_err(|e| anyhow::anyhow!("source weather initialization: {e:?}"))?;
+        let radio = factory
+            .map(|make| {
+                make(RadioConstruction {
+                    noise: foreground.noise(),
+                    mix: &mix,
+                    random: &mut random,
+                    on,
+                    radio_volume: volumes.0[Bus::Radio as usize],
+                })
+            })
+            .transpose()?;
         let (passing, passing_dsp) = passing::Control::new(foreground.noise())
             .map_err(|e| anyhow::anyhow!("source passing initialization: {e:?}"))?;
         // Source RotorVoice follows PassingVoice and consumes no random draws.
@@ -381,39 +490,53 @@ impl Sound {
         let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
         events.attach_mix(mix.shared.clone());
-        sink.mixer().add(
-            Voice::with_weather(
-                clips.clone(),
-                parameters.clone(),
-                events.shared.clone(),
-                mixer,
-                processor,
-                horn_dsp,
-                siren_dsp,
-                weather_dsp,
-            )
-            .with_passing(passing_dsp)
-            .with_ambience(ambience_dsp)
-            .with_trams(tram_dsp)
-            .with_rotors(rotor_dsp),
-        );
-        Ok(Self {
-            _sink: sink,
-            parameters,
-            events,
-            foreground,
-            horn,
-            sirens,
-            weather,
-            passing,
-            ambience,
-            trams,
-            rotors,
-            crashes,
-            mix,
-            _clips: clips,
-            random,
-        })
+        let mut voice = Voice::with_weather(
+            clips.clone(),
+            parameters.clone(),
+            events.shared.clone(),
+            mixer,
+            processor,
+            horn_dsp,
+            siren_dsp,
+            weather_dsp,
+        )
+        .with_passing(passing_dsp)
+        .with_ambience(ambience_dsp)
+        .with_trams(tram_dsp)
+        .with_rotors(rotor_dsp);
+        let (radio_link, radio_retained, radio_owner) = if let Some(r) = radio {
+            assert!(
+                Arc::ptr_eq(&r.mixer, &mix.shared),
+                "foreign radio construction hook/context"
+            );
+            voice = voice.with_radio(r.callback);
+            (Some(r.link), Some(r.retained), Some(r.owner))
+        } else {
+            (None, None, None)
+        };
+        Ok((
+            Self {
+                _sink: None,
+                parameters,
+                events,
+                foreground,
+                horn,
+                sirens,
+                weather,
+                passing,
+                ambience,
+                trams,
+                rotors,
+                crashes,
+                mix,
+                _clips: clips,
+                random,
+                radio: radio_link,
+                _radio_retained: radio_retained,
+            },
+            voice,
+            radio_owner,
+        ))
     }
     pub fn update(&self, g: &Game, ctl: Controls) {
         // Snapshot telemetry only. Actual context pause/resume requests are
@@ -447,6 +570,9 @@ impl Sound {
         }
     }
     fn set_producer_state(&self, gate: Gate, quiet: bool) {
+        if let Some(radio) = &self.radio {
+            radio.set_running(gate.running);
+        }
         self.events.set_state(gate, false, quiet);
         self.foreground.set_paused(false);
         self.mix.set_paused(false);
@@ -685,6 +811,7 @@ pub struct Voice {
     rotors: Option<rotor::dsp::Dsp>,
     mix: mixer::Processor,
     right: Option<f32>,
+    radio: Option<radio::Callback>,
 }
 impl Voice {
     #[cfg(test)]
@@ -739,6 +866,7 @@ impl Voice {
             rotors: None,
             mix,
             right: None,
+            radio: None,
         }
     }
     #[allow(
@@ -773,6 +901,10 @@ impl Voice {
     }
     fn with_rotors(mut self, rotors: rotor::dsp::Dsp) -> Self {
         self.rotors = Some(rotors);
+        self
+    }
+    fn with_radio(mut self, radio: radio::Callback) -> Self {
+        self.radio = Some(radio);
         self
     }
 }
@@ -817,6 +949,7 @@ impl Iterator for Voice {
             buses[Bus::Engine as usize][ch] += rotors[0][ch];
             buses[Bus::Traffic as usize][ch] += rotors[1][ch];
         }
+        buses[Bus::Radio as usize] = self.radio.as_mut().map_or([0.; 2], radio::Callback::frame);
         let output = self.mix.frame(buses);
         self.right = Some(output[1]);
         Some(output[0])

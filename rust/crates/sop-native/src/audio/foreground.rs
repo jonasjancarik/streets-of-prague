@@ -326,6 +326,9 @@ impl Prepared {
                 (seed as f64 / 2147483647.0 * 2.0 - 1.0) as f32
             })
             .collect::<Arc<[f32]>>();
+        Self::with_noise(noise)
+    }
+    fn with_noise(noise: Arc<[f32]>) -> Self {
         // Source createPeriodicWave defaults to fixed peak normalization.
         let wave = std::array::from_fn(|kind| {
             let mut wave: Vec<f64> = (0..TABLE)
@@ -712,8 +715,17 @@ impl Foreground {
         self._prepared.noise.clone()
     }
     pub(super) fn new(seed: u64) -> (Self, Mixer) {
+        Self::from_prepared(Prepared::new(seed))
+    }
+    pub(super) fn new_with_noise(noise: Arc<[f32]>) -> Result<(Self, Mixer), Error> {
+        if noise.len() != 88200 || noise.iter().any(|v| !v.is_finite() || v.abs() > 1.) {
+            return Err(Error::Invalid);
+        }
+        Ok(Self::from_prepared(Prepared::with_noise(noise)))
+    }
+    fn from_prepared(prepared: Prepared) -> (Self, Mixer) {
         let shared = Arc::new(Shared::new());
-        let prepared = Arc::new(Prepared::new(seed));
+        let prepared = Arc::new(prepared);
         let mixer = Mixer::new(shared.clone(), prepared.clone());
         (
             Self {

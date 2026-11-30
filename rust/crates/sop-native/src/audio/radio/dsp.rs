@@ -323,7 +323,7 @@ impl Dsp {
             }
         }
     }
-    pub fn frame(&mut self, media: &mut impl DecodedMedia) -> [f32; 2] {
+    pub fn frame(&mut self, media: &mut (impl DecodedMedia + ?Sized)) -> [f32; 2] {
         if !self.shared.running.load(Ordering::Acquire) {
             return [0.; 2];
         }
