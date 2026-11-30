@@ -106,3 +106,35 @@ scene fidelity. Do not replace this flight with northward rectangular steps.
 The earlier failed noon launch (resume combined with `--at`) and the first upward
 pitch captures remain separate evidence. The harness now omits `--at` on resume
 and uses negative pitch for downward views.
+
+## Centrum preparation work
+
+The first native stop-walking scene failed on actual `centrum_now/4_10`:
+`docs/evidence/rust-departures-smoke/1796073218053-11960` remains a failed record.
+A local CPU-only reproduction reached 100,000,001 work units against the existing
+100M cap, with 42,048,252 peak logical buffer bytes against the unchanged 128 MiB
+cap. This was a preparation-work refusal, not missing stair data or exhausted
+memory. No map data, ground heights or stair geometry is modified by this repair.
+
+`stair_ground::Mask` now prepares a worker-local balanced AABB tree over at most
+4,096 tread/nose triangle footprints. Median splits and eight-entry leaves bound
+tree depth and the fixed traversal stack; node/ID buffers, sorting, queries,
+allocation overlap and cancellation remain on the existing shared budget.
+Candidate IDs are sorted back into original tread/nose order before the same
+convex-overlap, supporting-plane and classification operations. The tree is
+retired with this unpublished preparation mask; there is no per-frame lookup or
+new terrain/support field. Focused comparison against the old linear selection
+retains all vertex bytes and material, sidedness and visibility ranges.
+
+Local selection alone still reaches the work cap on this tile, after 22,344 input
+triangles and 114,085 arrangement parts. That failed diagnostic is retained too.
+It is a prerequisite, not a complete qualification. The remaining supporting-line
+arrangement work must pass the same caps before this scene is accepted.
+
+`sop-native` example `stair_ground_probe` accepts a local Centrum directory, a
+fresh JSON evidence path and either `4_10` or `wanted`. The latter prepares the
+actual 25 stop-scene tiles (columns 2–6, rows 6–10), one owned tile at a time, using
+the normal native/world readers and worker builder. It opens no window, network
+or sound device. It records every failure and never reports absent geometry as a
+successful empty tile. CPU success does not establish visual acceptance or frame
+performance; the integration owner reruns the ordinary stop-walking scene.

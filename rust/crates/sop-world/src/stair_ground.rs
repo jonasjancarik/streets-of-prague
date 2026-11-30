@@ -6,12 +6,13 @@ use crate::{
     surveyed_stairs::Prepared,
     terrain_cut::arrangement::{self, ClipPlane, ClipVertex},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     convert::Infallible,
     mem::size_of,
     sync::{Arc, atomic::AtomicBool},
 };
+mod index;
 #[derive(Clone, Copy)]
 /// Hard preparation caps. Vertex counts apply to each replacement mesh; bytes
 /// and work are shared across all replacements made with this mask.
@@ -135,8 +136,18 @@ fn reserve<T>(v: &mut Vec<T>, need: usize, cap: usize, b: &mut Budget) -> Result
 /// Counts logical buffer capacities/overlap, not allocator metadata or RSS.
 pub struct Mask {
     footprints: Vec<Footprint>,
+    index: index::Index,
     budget: Budget,
     limits: Limits,
+    triangles: usize,
+    nearby: usize,
+    overlapping: usize,
+    planes: usize,
+    arranged_parts: usize,
+    last_planes: usize,
+    last_candidates: usize,
+    #[cfg(test)]
+    linear_reference: bool,
 }
 impl Mask {
     pub fn prepare(stairs: &Prepared) -> Result<Self> {
@@ -157,6 +168,7 @@ impl Mask {
         );
         let mut out = Self {
             footprints: Vec::new(),
+            index: index::Index::default(),
             budget: Budget {
                 cancel,
                 limits: ArenaLimits {
@@ -170,6 +182,15 @@ impl Mask {
                 work: 0,
             },
             limits,
+            triangles: 0,
+            nearby: 0,
+            overlapping: 0,
+            planes: 0,
+            arranged_parts: 0,
+            last_planes: 0,
+            last_candidates: 0,
+            #[cfg(test)]
+            linear_reference: false,
         };
         checked(out.budget.add(size_of::<Self>()))?;
         checked(out.budget.add(size_of::<Prepared>()))?;
@@ -247,6 +268,7 @@ impl Mask {
                 });
             }
         }
+        out.index = index::Index::prepare(&out.footprints, limits.footprints, &mut out.budget)?;
         Ok(out)
     }
     pub fn work(&self) -> u64 {
@@ -259,6 +281,15 @@ impl Mask {
         self.footprints.iter().any(|m| m.contains(p))
     }
     pub fn replace(&mut self, input: Mesh) -> Result<Mesh> {
+        self.replace_inner(input).with_context(|| {
+            format!(
+                "stair ground work {}/{}, peak bytes {}/{}, triangles {}, nearby {}, overlapping {}, planes {}, parts {}, active {}/{}",
+                self.budget.work, self.limits.work, self.budget.peak, self.limits.bytes,
+                self.triangles,self.nearby,self.overlapping,self.planes,self.arranged_parts,self.last_candidates,self.last_planes,
+            )
+        })
+    }
+    fn replace_inner(&mut self, input: Mesh) -> Result<Mesh> {
         checked(self.budget.check_cancel())?;
         if self.footprints.is_empty() {
             return Ok(input);
@@ -270,7 +301,7 @@ impl Mask {
         );
         checked(
             self.budget
-                .add(mesh_bytes(&input) + size_of::<Mesh>() + 2 * size_of::<Vec<usize>>()),
+                .add(mesh_bytes(&input) + size_of::<Mesh>() + 3 * size_of::<Vec<usize>>()),
         )?;
         checked(
             self.budget
@@ -303,6 +334,7 @@ impl Mask {
             end = r.end;
         }
         let mut output = Mesh::default();
+        let mut nearby = Vec::<usize>::new();
         let mut candidates = Vec::<&Footprint>::new();
         let mut planes = Vec::<&Edge>::new();
         let mut last = [None; 3];
@@ -311,6 +343,7 @@ impl Mask {
         let mut materials = input.materials.iter().enumerate().peekable();
         for (ordinal, tri) in input.vertices.as_chunks::<3>().0.iter().enumerate() {
             checked(self.budget.take(33))?;
+            self.triangles += 1;
             ensure!(
                 bytemuck::cast_slice::<_, f32>(tri)
                     .iter()
@@ -360,7 +393,36 @@ impl Mask {
                 p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
             ];
             if signed.abs() > 1e-14 {
-                for m in &self.footprints {
+                #[cfg(test)]
+                if self.linear_reference {
+                    nearby.clear();
+                    reserve(
+                        &mut nearby,
+                        self.footprints.len(),
+                        self.limits.footprints,
+                        &mut self.budget,
+                    )?;
+                    nearby.extend(0..self.footprints.len());
+                } else {
+                    self.index.query(
+                        &self.footprints,
+                        [lo[0], lo[1], hi[0], hi[1]],
+                        &mut nearby,
+                        self.limits.footprints,
+                        &mut self.budget,
+                    )?;
+                }
+                #[cfg(not(test))]
+                self.index.query(
+                    &self.footprints,
+                    [lo[0], lo[1], hi[0], hi[1]],
+                    &mut nearby,
+                    self.limits.footprints,
+                    &mut self.budget,
+                )?;
+                for &id in &nearby {
+                    self.nearby += 1;
+                    let m = &self.footprints[id];
                     checked(self.budget.take(1))?;
                     if hi[0] < m.bounds[0]
                         || hi[1] < m.bounds[1]
@@ -373,6 +435,7 @@ impl Mask {
                     if !m.overlaps(p, signed.signum()) {
                         continue;
                     }
+                    self.overlapping += 1;
                     let n = candidates.len() + 1;
                     reserve(&mut candidates, n, self.limits.footprints, &mut self.budget)?;
                     candidates.push(m);
@@ -384,10 +447,13 @@ impl Mask {
                             let n = planes.len() + 1;
                             reserve(&mut planes, n, self.limits.footprints * 3, &mut self.budget)?;
                             planes.push(e);
+                            self.planes += 1;
                         }
                     }
                 }
             }
+            self.last_candidates = candidates.len();
+            self.last_planes = planes.len();
             let mut emit = |t: [CutVertex; 3], b: &mut Budget| -> Result<()> {
                 checked(b.take(36))?;
                 let begin = output.vertices.len();
@@ -457,6 +523,7 @@ impl Mask {
             }
             let parts = checked(arrangement::arrange_in(original, &planes, &mut self.budget))?;
             for part in parts.parts() {
+                self.arranged_parts += 1;
                 checked(self.budget.take(part.len()))?;
                 let mid = [
                     part.iter().map(|v| v.point()[0]).sum::<f64>() / part.len() as f64,
@@ -485,13 +552,109 @@ impl Mask {
             drop(parts);
             self.budget.release(retired);
         }
-        let scratch = candidates.capacity() * size_of::<&Footprint>()
+        let scratch = nearby.capacity() * size_of::<usize>()
+            + candidates.capacity() * size_of::<&Footprint>()
             + planes.capacity() * size_of::<&Edge>();
+        drop(nearby);
         drop(candidates);
         drop(planes);
         self.budget
-            .release(scratch + mesh_bytes(&input) + 2 * size_of::<Vec<usize>>());
+            .release(scratch + mesh_bytes(&input) + 3 * size_of::<Vec<usize>>());
         checked(self.budget.check_cancel())?;
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+    fn vertex(x: f32, y: f32) -> Vertex {
+        Vertex {
+            position: [x, 2. * x + 3. * y, -y],
+            normal: [x + 1., y + 2., x + y + 3.],
+            color: [x / 512., y / 512., (x + y) / 1024.],
+            uv: [x * 2., y * 4.],
+        }
+    }
+    fn rectangle(x: f32, y: f32, w: f32, h: f32) -> [Vertex; 6] {
+        [
+            vertex(x, y),
+            vertex(x + w, y),
+            vertex(x + w, y + h),
+            vertex(x, y),
+            vertex(x + w, y + h),
+            vertex(x, y + h),
+        ]
+    }
+    #[test]
+    fn spatial_selection_keeps_linear_clip_vertex_bits_and_source_range_order() -> Result<()> {
+        let mut stairs = Prepared::default();
+        for i in 0..80 {
+            // Deliberately nonspatial source order, partial overlap, separate
+            // narrow nose strips and sparse far-away clusters.
+            let x = (i * 17 % 80) as f32 * 4.;
+            let y = (i * 11 % 13) as f32 * 4.;
+            for (arrays, w) in [(&mut stairs.body, 2.3), (&mut stairs.edges, 0.03125)] {
+                for v in rectangle(x, y, w, 1.7) {
+                    arrays.index.push(arrays.position.len() as u32);
+                    arrays.position.push(v.position);
+                    arrays.normal.push([0., 1., 0.]);
+                }
+            }
+        }
+        let make = || {
+            let mut mesh = Mesh::default();
+            for x in 0..160 {
+                for y in 0..26 {
+                    mesh.vertices
+                        .extend(rectangle(x as f32 * 2., y as f32 * 2., 2., 2.));
+                }
+            }
+            // Includes many tree leaves in one query; classification must still
+            // apply source planes in exactly their old order.
+            mesh.vertices
+                .extend([vertex(-1., -1.), vertex(321., -1.), vertex(-1., 53.)]);
+            let end = mesh.vertices.len();
+            mesh.double_sided.push(0..end);
+            mesh.visibility.push(VisibilityRange {
+                vertices: 0..end,
+                policy: crate::Visibility {
+                    street_only: true,
+                    ..Default::default()
+                },
+            });
+            mesh.materials.push(MaterialRange {
+                vertices: 0..end,
+                family: crate::MaterialFamily::TunnelWall,
+            });
+            mesh
+        };
+        let mut local = Mask::prepare(&stairs)?;
+        let mut linear = Mask::prepare(&stairs)?;
+        linear.linear_reference = true;
+        let indexed = local.replace(make())?;
+        let reference = linear.replace(make())?;
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&indexed.vertices),
+            bytemuck::cast_slice::<_, u8>(&reference.vertices)
+        );
+        assert_eq!(indexed.double_sided, reference.double_sided);
+        assert_eq!(indexed.visibility.len(), reference.visibility.len());
+        for (a, b) in indexed.visibility.iter().zip(&reference.visibility) {
+            assert_eq!(a.vertices, b.vertices);
+            assert_eq!(a.policy, b.policy);
+        }
+        assert_eq!(indexed.materials.len(), reference.materials.len());
+        for (a, b) in indexed.materials.iter().zip(&reference.materials) {
+            assert_eq!(a.vertices, b.vertices);
+            assert_eq!(a.family, b.family);
+        }
+        assert!(
+            local.work() < linear.work(),
+            "local{} linear{}",
+            local.work(),
+            linear.work()
+        );
+        Ok(())
     }
 }
