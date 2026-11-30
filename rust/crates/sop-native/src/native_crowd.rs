@@ -293,6 +293,68 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
         seen: &mut dyn FnMut(f64, f64) -> bool,
     ) -> Result<Receipt, NetworkError> {
+        self.update_impl(
+            graph,
+            ground,
+            game,
+            traffic,
+            motion,
+            dt,
+            updated,
+            figure_size,
+            eye_gait_active,
+            random,
+            seen,
+            false,
+        )
+    }
+    /// Complete source caller defers visual extraction until after person bump.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_before_contacts(
+        &mut self,
+        graph: &WalkGraph,
+        ground: &impl Ground,
+        game: &Game,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        dt: f64,
+        updated: bool,
+        figure_size: f64,
+        eye_gait_active: bool,
+        random: &mut dyn FnMut() -> f64,
+        seen: &mut dyn FnMut(f64, f64) -> bool,
+    ) -> Result<Receipt, NetworkError> {
+        self.update_impl(
+            graph,
+            ground,
+            game,
+            traffic,
+            motion,
+            dt,
+            updated,
+            figure_size,
+            eye_gait_active,
+            random,
+            seen,
+            true,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn update_impl(
+        &mut self,
+        graph: &WalkGraph,
+        ground: &impl Ground,
+        game: &Game,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        dt: f64,
+        updated: bool,
+        figure_size: f64,
+        eye_gait_active: bool,
+        random: &mut dyn FnMut() -> f64,
+        seen: &mut dyn FnMut(f64, f64) -> bool,
+        defer_pose: bool,
+    ) -> Result<Receipt, NetworkError> {
         if let Some(e) = self.fault() {
             return Err(e);
         }
@@ -376,7 +438,9 @@ impl NativeCrowd {
                 },
                 seen,
             )?;
-            self.refresh(ground)?;
+            if !defer_pose {
+                self.refresh(ground)?;
+            }
             self.steps = self
                 .steps
                 .checked_add(1)
@@ -406,6 +470,28 @@ impl NativeCrowd {
         }
         *slot = Some(Velocity { id, vx, vy });
         Ok(())
+    }
+    pub(crate) fn contact_people(&self) -> impl Iterator<Item = (CityActorId, &Person, bool)> {
+        self.core
+            .people()
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.id(), a.person(), self.held[i]))
+    }
+    pub(crate) fn leap_contact(
+        &mut self,
+        id: CityActorId,
+        normal: [f64; 2],
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        self.core.leap(id, normal, random)
+    }
+    pub(crate) fn push_contact(
+        &mut self,
+        id: CityActorId,
+        point: [f64; 2],
+    ) -> Result<(), NetworkError> {
+        self.core.push_contact(id, point)
     }
     /// Height is sampled only for ready actors; held actors retain their actual
     /// prior support/transform. This never creates a solver or substitute floor.

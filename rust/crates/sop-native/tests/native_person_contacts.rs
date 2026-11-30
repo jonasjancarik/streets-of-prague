@@ -1,0 +1,409 @@
+#[allow(dead_code)]
+#[path = "../src/native_crowd.rs"]
+mod native_crowd;
+#[allow(dead_code)]
+#[path = "../src/native_motion.rs"]
+mod native_motion;
+#[allow(dead_code)]
+#[path = "../src/native_person_contacts.rs"]
+mod native_person_contacts;
+#[allow(dead_code)]
+#[path = "../src/native_traffic.rs"]
+mod native_traffic;
+use native_crowd::NativeCrowd;
+use native_motion::NativeMotion;
+use native_person_contacts::{Event, NativePersonContacts};
+use native_traffic::{Candidates, Density, Frame, NativeTraffic, Profile};
+use serde_json::{Value, json};
+use sop_core::{
+    city_identity::CityIds,
+    crowd::Wardrobe,
+    driving::Car,
+    network::{DriveGraph, WalkGraph},
+    play::{Game, Ground},
+};
+struct Grid {
+    blocked: bool,
+    upper: Option<f64>,
+}
+impl Ground for Grid {
+    fn height(&self, _: f64, y: f64) -> f64 {
+        if y < -0.5 {
+            self.upper.unwrap_or(0.)
+        } else {
+            0.
+        }
+    }
+    fn solid(&self, _: f64, y: f64) -> bool {
+        self.blocked && y.abs() > 1.15
+    }
+}
+fn compare(a: &Value, b: &Value, path: &str) {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => assert!(
+            (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-8,
+            "{path}: {a}!={b}"
+        ),
+        (Value::Object(a), Value::Object(b)) => {
+            assert_eq!(a.len(), b.len(), "{path}");
+            for (k, v) in a {
+                compare(v, &b[k], &format!("{path}.{k}"))
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{path}");
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                compare(a, b, &format!("{path}[{i}]"))
+            }
+        }
+        _ => assert_eq!(a, b, "{path}"),
+    }
+}
+fn person(p: &sop_core::crowd::Person) -> Value {
+    json!({"x":p.x,"y":p.y,"h":p.heading,"vx":p.vx,"vy":p.vy,"z":p.z,"perch":null,"down":null,"state":p.state,"t":p.time,"anim":p.animation})
+}
+fn walker(game: &Game) -> Value {
+    let p = &game.walker;
+    json!({"x":p.x,"y":p.y,"h":p.h,"vx":p.vx,"vy":p.vy,"z":p.z,"perch":p.perch,"down":p.down,"state":null,"t":null,"anim":p.animation})
+}
+fn frame<'a>(
+    game: &'a Game,
+    edges: &'a [std::sync::Arc<sop_core::network::DriveEdge>],
+    off: &'a mut dyn FnMut(f64, f64) -> bool,
+    quiet: bool,
+) -> Frame<'a> {
+    Frame {
+        game,
+        dt: 1. / 60.,
+        clock: 0.,
+        density: Density {
+            graphics: if quiet {
+                0.
+            } else {
+                1. / f64::from(sop_core::traffic::traffic_wanted(0.).unwrap())
+            },
+            country: 1.,
+            quiet,
+        },
+        edges: Candidates::Ready(edges),
+        offscreen: off,
+        profile: Profile::NativeKnownActors,
+    }
+}
+#[test]
+fn actual_source_person_pass_matches_leap_push_player_knock_perch_carry_and_throw() {
+    let fixture: Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/person-contact.json"
+    ))
+    .unwrap();
+    let traffic_fixture: Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let def = &case["definition"];
+        let name = def["name"].as_str().unwrap();
+        let npc = def["npc"] == true;
+        let ai = def["mode"] == "traffic";
+        let ground = Grid {
+            blocked: def["blocked"] == true,
+            upper: def["gz"].as_f64(),
+        };
+        let mut drive = DriveGraph::default();
+        let _db = drive
+            .add_batch(serde_json::from_value(traffic_fixture["raws"].clone()).unwrap())
+            .unwrap();
+        let edges = vec![drive.edges()[0].clone()];
+        let ids = CityIds::new(drive.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&drive, ids.clone(), Default::default()).unwrap();
+        let mut game = Game::default();
+        game.car = Car::new(0., 0., 0.);
+        game.walker.x = 0.;
+        game.walker.y = 0.;
+        game.driving = npc && !ai;
+        game.refresh_support(&ground);
+        let selected = traffic_fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["kind"] == "hatch" && c["mode"] == "ordinary")
+            .unwrap();
+        let mut draws = 0;
+        let mut rng = || {
+            let v = selected["random"][draws].as_f64().unwrap_or(0.5);
+            draws += 1;
+            v
+        };
+        let mut off = |_, _| false;
+        traffic
+            .initialize(
+                &drive,
+                &ground,
+                &mut frame(&game, &edges, &mut off, !ai),
+                &mut rng,
+                &mut |_| true,
+            )
+            .unwrap();
+        let mut walk = WalkGraph::with_budget(drive.budget().clone());
+        let _wb=walk.add_batch(serde_json::from_value(json!([{"id":"w","u":"a","v":"b","hw":"footway","width":4,"pts":[[-5,0],[5,0]]}])).unwrap()).unwrap();
+        let mut crowd = NativeCrowd::new(&walk, ids.clone(), 1).unwrap();
+        if npc {
+            crowd
+                .prepare_first(&walk, &ground, [0., 0.], Wardrobe::default(), &mut || 0.7)
+                .unwrap();
+            crowd.admit(&ground, &mut |_| true).unwrap();
+        }
+        let motion = NativeMotion::new(Default::default()).unwrap();
+        let mut contacts = NativePersonContacts::new(Default::default()).unwrap();
+        for (i, f) in case["frames"].as_array().unwrap().iter().enumerate() {
+            let c = &f["car"];
+            if !ai {
+                game.car.x = c["x"].as_f64().unwrap();
+                game.car.y = c["y"].as_f64().unwrap();
+                game.car.h = c["h"].as_f64().unwrap();
+                game.car.vx = c["vx"].as_f64().unwrap();
+                game.car.vy = c["vy"].as_f64().unwrap();
+            }
+            if i == 0 {
+                if npc {
+                    let id = crowd.contact_people().next().unwrap().0;
+                    crowd
+                        .push_contact(
+                            id,
+                            [
+                                f["initial"]["x"].as_f64().unwrap(),
+                                f["initial"]["y"].as_f64().unwrap(),
+                            ],
+                        )
+                        .unwrap();
+                } else {
+                    let p = &f["initial"];
+                    game.walker.x = p["x"].as_f64().unwrap();
+                    game.walker.y = p["y"].as_f64().unwrap();
+                    game.walker.h = p["h"].as_f64().unwrap();
+                    game.walker.z = p["z"].as_f64().unwrap();
+                    game.walker.down = p["down"].as_f64().unwrap();
+                    game.walker.animation = serde_json::from_value(p["anim"].clone()).unwrap();
+                }
+            }
+            let receipt = traffic
+                .step(
+                    &drive,
+                    &ground,
+                    &mut frame(&game, &edges, &mut off, !ai),
+                    &mut rng,
+                    &mut |_| true,
+                )
+                .unwrap();
+            assert!(receipt.updated);
+            if ai {
+                let id = traffic.agents()[0].vehicle().id();
+                let v = traffic.vehicle_mut(id).unwrap();
+                v.car.x = c["x"].as_f64().unwrap();
+                v.car.y = c["y"].as_f64().unwrap();
+                v.car.h = c["h"].as_f64().unwrap();
+                v.car.vx = c["vx"].as_f64().unwrap();
+                v.car.vy = c["vy"].as_f64().unwrap();
+                game.car.x = 500.;
+                game.car.y = 500.;
+            }
+            let r = contacts
+                .step(
+                    &mut crowd,
+                    &mut game,
+                    &traffic,
+                    &motion,
+                    &ground,
+                    1. / 60.,
+                    true,
+                    &mut || 0.7,
+                )
+                .unwrap();
+            assert!(r.updated);
+            if npc {
+                compare(
+                    &person(crowd.contact_people().next().unwrap().1),
+                    &f["final"],
+                    name,
+                );
+            } else {
+                compare(&walker(&game), &f["final"], name);
+                let expected = f["events"].as_array().unwrap();
+                let actual: Vec<_> = contacts
+                    .events()
+                    .iter()
+                    .filter_map(|e| match e {
+                        Event::PlayerHurt { points } => {
+                            Some(json!({"kind":"hurt","points":points}))
+                        }
+                        Event::PersonCrash {
+                            point, speed, mass, ..
+                        } => Some(json!({"kind":"crash","speed":speed,"point":point,"mass":mass})),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(actual.len(), expected.len(), "{name}");
+                for (a, e) in actual.iter().zip(expected) {
+                    compare(a, e, name)
+                }
+                let shake = contacts
+                    .events()
+                    .iter()
+                    .filter_map(|e| {
+                        if let Event::Shake { amount } = e {
+                            Some(*amount)
+                        } else {
+                            None
+                        }
+                    })
+                    .next_back()
+                    .unwrap_or(0.);
+                assert_eq!(shake, f["shake"].as_f64().unwrap(), "{name}");
+            }
+        }
+    }
+}
+#[test]
+fn held_civilian_keeps_lease_and_partial_record_failure_is_fatal_without_replay() {
+    let ground = Grid {
+        blocked: false,
+        upper: None,
+    };
+    let drive = DriveGraph::default();
+    let ids = CityIds::new(drive.budget(), 1024).unwrap();
+    let mut walk = WalkGraph::with_budget(drive.budget().clone());
+    let receipt = walk
+        .add_batch(
+            serde_json::from_value(
+                json!([{"id":"w","u":"a","v":"b","hw":"footway","width":4,"pts":[[-5,0],[5,0]]}]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut game = Game::default();
+    game.driving = true;
+    game.car = Car::new(0., 0., 0.);
+    game.car.vx = 6.;
+    game.refresh_support(&ground);
+    let mut crowd = NativeCrowd::new(&walk, ids.clone(), 1).unwrap();
+    crowd
+        .prepare_first(&walk, &ground, [0., 0.], Wardrobe::default(), &mut || 0.7)
+        .unwrap();
+    let id = crowd.admit(&ground, &mut |_| true).unwrap().unwrap();
+    let mut traffic = NativeTraffic::new(&drive, ids.clone(), Default::default()).unwrap();
+    let mut off = |_, _| false;
+    traffic
+        .initialize(
+            &drive,
+            &ground,
+            &mut frame(&game, &[], &mut off, true),
+            &mut || 0.5,
+            &mut |_| true,
+        )
+        .unwrap();
+    traffic
+        .step(
+            &drive,
+            &ground,
+            &mut frame(&game, &[], &mut off, true),
+            &mut || 0.5,
+            &mut |_| true,
+        )
+        .unwrap();
+    let motion = NativeMotion::new(Default::default()).unwrap();
+    struct Missing;
+    impl Ground for Missing {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            panic!("no unavailable floor sampling")
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            true
+        }
+        fn ready(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    crowd.prepare_frame(&Missing).unwrap();
+    let before = person(crowd.contact_people().next().unwrap().1);
+    let mut held = NativePersonContacts::new(Default::default()).unwrap();
+    let receipt_held = held
+        .step(
+            &mut crowd,
+            &mut game,
+            &traffic,
+            &motion,
+            &ground,
+            1. / 60.,
+            true,
+            &mut || panic!("held actors consume no random"),
+        )
+        .unwrap();
+    assert_eq!(receipt_held.held, 1);
+    assert!(held.mutations().is_empty());
+    assert_eq!(person(crowd.contact_people().next().unwrap().1), before);
+    assert!(ids.is_live(id));
+    crowd
+        .update(
+            &walk,
+            &ground,
+            &game,
+            &traffic,
+            &motion,
+            1. / 60.,
+            false,
+            1.,
+            false,
+            &mut || panic!("false receipt random"),
+            &mut |_, _| true,
+        )
+        .unwrap();
+    crowd.prepare_frame(&ground).unwrap();
+    let mut contacts = NativePersonContacts::new(native_person_contacts::Limits {
+        records: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut draws = 0;
+    let mut random = || {
+        draws += 1;
+        0.7
+    };
+    assert!(
+        contacts
+            .step(
+                &mut crowd,
+                &mut game,
+                &traffic,
+                &motion,
+                &ground,
+                1. / 60.,
+                true,
+                &mut random
+            )
+            .is_err()
+    );
+    assert!(contacts.fault().is_some());
+    assert_eq!(contacts.mutations().len(), 1);
+    assert!(
+        matches!(contacts.mutations()[0],native_person_contacts::Mutation::CivilianLeap{person,..}if person==id)
+    );
+    assert_eq!(
+        person(crowd.contact_people().next().unwrap().1)["y"],
+        before["y"]
+    );
+    assert!(
+        contacts
+            .step(
+                &mut crowd,
+                &mut game,
+                &traffic,
+                &motion,
+                &ground,
+                1. / 60.,
+                true,
+                &mut || panic!("poisoned pass never retries")
+            )
+            .is_err()
+    );
+    assert_eq!(draws, 1);
+    assert!(ids.is_live(id));
+    walk.release(receipt).unwrap();
+}

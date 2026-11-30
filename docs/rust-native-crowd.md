@@ -119,5 +119,72 @@ native path-import test executes real Traffic, Crowd and bridge owners and
 checks genuine pedestrian braking, hold/resume, IDs, pause and phase integrity.
 
 No GPU check is claimed by this CPU slice. Main/renderer registration and the
-actual Prague route are root-owned follow-through; full source population,
-effective world colliders and car/person capsule contacts remain named gaps.
+actual Prague route are root-owned follow-through; full source population and
+effective world colliders remain named gaps.
+
+## Source car/person pass
+
+`sop-core::person_contact::Capsule` reads the actual tagged Car's dimensions,
+radius, mass and cabin/roof values. It implements the source strict 4 m box,
+3 m deck separation, rounded-box closest point, 1e-6 normal fallback and
+`Car.topAt` roof/bonnet/boot profile. No model raycast or alternative car
+controller is introduced. Cars and their leases are read-only throughout.
+
+`NativePersonContacts` runs after **both** car/body passes. It captures current
+car fields once in a full-generation keyed table; each person's candidate keys
+are collected once from the existing frozen moving/resting hash, in source
+order. Each next candidate tests the person's current, possibly pushed position.
+The source 120 m civilian filter remains. Held bodies keep their genuine stored
+geometry/support and zero actual velocities; held civilians retain their pose
+and lease and do not consume leap RNG.
+
+Civilian contacts leap at speed >3 only for non-Traffic cars, then push to the
+outline only where the actual native raw cell is free. The leap changes state,
+velocity and animation; its height updates on the next Crowd animation step.
+It never invents a civilian injury, car damage, crash sound or crime event.
+
+The player follows the source stationary-car scramble, top profile and perch
+rise/drop, carried position/yaw, >8 m/s throw-off, and fast impact knockdown.
+An ordinary fast hit calls Walker.knock then records, in order,
+`PlayerHurt { points: speed*2.5 }`, `Shake { amount: .6 }`, and
+`PersonCrash { car, point, speed, mass }`. A carry throw-off records only shake
+after knock. Ordinary push/leap/carry writes are separately typed diagnostic
+`Mutation` records, not invented source event-bus messages. Root consumes the
+actual ordered effects through existing recovery/audio before final
+pose/camera/fire work. Landing outcomes are not repurposed. Knock has already
+set down>0, preventing a second hurt in the remaining car loop; there is no
+further RNG in this pass, so the ordered same-step recovery handoff preserves
+the supported on-foot wasted/knock result.
+
+Main uses `crowd.update_before_contacts` (same arguments as `update`) to defer
+its render extraction; after body passes call
+`contacts.step(&mut crowd, &mut game, &traffic, &motion, ground, dt,
+traffic_receipt.updated, rng)`, consume effects, then `crowd.refresh(ground)`
+and the ordinary final car/player extraction. `PlayOptions.external_person_contacts`
+defaults false and leaves old Game fixtures unchanged. Only when this actual
+native path is initialized does main set it true, removing the old foreground
+car rectangle from Walker.update so the source capsule/perch pass can own it.
+The world/body stencil is retained. Pause/false receipts do no movement or RNG;
+sequence replay is refused. `reset()` is for actual Game replacement, not GPU
+recovery. A carried car is referenced by full stable BodyKey plus prior pose;
+missing current body data refuses rather than creating a ghost carrier.
+
+Defaults allocate at most 1,025 car/candidate slots and 20,480 cumulative
+effect/mutation records, with 100,000 charged query/candidate work units per
+step. Scratch arrays and record storage are preallocated; no per-person whole
+agent scan, Car clone or per-frame candidate allocation is needed. Mid-pass
+resource/provider failures latch, retain their diagnostics and refuse retries;
+earlier source mutations may exist, and the failing next write is not applied.
+Missing terrain is blocked, never a sampled fabricated floor. Complete source
+fences, transit bodies and officer/crew handlers remain explicit NativeKnown
+gaps.
+
+`rust-reference-person-contact.mjs` executes verbatim main.ts bump, civilian and
+player caller blocks with actual Car.topAt/Crowd.leap/Walker.knock. Thirteen
+focused branches include exact speed/deck boundaries, blocked pushes, airborne
+and down guards, roof/bonnet/side climbs and a three-step carry/throw episode.
+Native CPU checks compare source fields, animation and ordered hurt/crash/shake,
+and check held IDs and fatal partial-record failure. These are direct
+current-frame callback fixtures; they do not claim the complete source spatial
+population or native GPU scene. Default Game, flight and Physical goldens remain
+unchanged. The real Prague approach/jump/hit scenario is root-owned follow-up.
