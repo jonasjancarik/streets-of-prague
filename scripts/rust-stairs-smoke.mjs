@@ -1,0 +1,101 @@
+// Native surveyed-stair visual checkpoint. Screenshots require eye/TPV/top review;
+// finite support and a drawn world alone do not prove individual treads rendered.
+// Build current release first. Optional --binary=PATH --facade-cache=PATH.
+import {spawn} from 'node:child_process';
+import {mkdirSync, readFileSync, writeFileSync, existsSync, statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {createServer} from 'node:net';
+import {resolve, join} from 'node:path';
+import assert from 'node:assert/strict';
+import {command as send} from './rust-control.mjs';
+import {checkIn} from './game-lock.mjs';
+
+const root=resolve(import.meta.dirname,'..');
+const option=name=>process.argv.slice(2).find(v=>v.startsWith(`--${name}=`))?.slice(name.length+3);
+const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`);
+const binaryHash=createHash('sha256').update(readFileSync(binary)).digest('hex');
+const facadeCache=option('facade-cache')?resolve(root,option('facade-cache')):null;
+if(facadeCache)assert(statSync(facadeCache).isDirectory(),'facade cache must be an existing directory');
+const out=join(root,'docs/evidence/rust-stairs-smoke',`${Date.now()}-${process.pid}`);
+assert(!existsSync(out));mkdirSync(out,{recursive:true});
+const rawTile=readFileSync(join(root,'public/data/ujezd_now/tiles/2_2.json'));
+const tile=JSON.parse(rawTile),flight=tile.flights[0];
+assert.equal(flight.t.length,13,'expected the actual thirteen-tread source flight');
+assert.equal(flight.n.length,12);
+const points=flight.t.flatMap(row=>Array.from({length:(row.length-1)/2},(_,i)=>[row[1+i*2],row[2+i*2]]));
+const bounds=[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))];
+assert(bounds[0]<-.5&&bounds[2]>-.5&&bounds[1]>37&&bounds[3]<43,'source stair footprint changed');
+const source={tile:[2,2],flight_index:0,treads:flight.t.length,noses:flight.n.length,bounds,
+  tile_sha256:createHash('sha256').update(rawTile).digest('hex'),flight};
+const trace=[],captures=[],sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let child,done,port,hardTimer,confirmed=false,exited=false,log='',last;
+const slot=await checkIn('bench','Exclusive native surveyed stair walking/visual correctness (no timing)');await slot.take();
+async function within(promise,ms,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label)),ms);})]);}finally{clearTimeout(timer);}}
+async function call(command){assert(confirmed&&!exited,'only the confirmed owned child may receive commands');last=await send(command,port);return last;}
+function valid(s){
+  assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'invalid active stair support');
+  assert(Number.isFinite(s.game.walker_support.gz),'walker lost actual tracked support');
+  assert.equal(s.game.collisions,0,'ordinary stair path caused an unintended collision');
+  assert.equal(s.follow_camera.error,null);assert.equal(s.eye_camera.error,null);assert(!s.camera_blocked);
+  assert(s.detailed_avatar.gpu_ready);assert(!s.game.driving&&!s.game.walker.flight);
+  return s;
+}
+function mark(label,s=last){assert(trace.length<40);trace.push({label,frame:s.frames,walker:s.game.walker,support:s.game.walker_support,
+  terrain:s.terrain,ground:s.ground,level:s.level,camera:s.camera,eye:s.eye_camera,stairs:s.stairs??null});}
+async function step(input={}){return valid(await call({op:'step',dt:1/60,input}));}
+async function shot(name,view){
+  await call({op:'view',view});await call({op:'orbit',yaw:0,pitch:0});
+  for(let i=0;i<30;i++)await step();
+  await call({op:'capture',path:join(out,`${name}.png`)});
+  const m=JSON.parse(readFileSync(join(out,`${name}.json`)));
+  assert(m.capture_draw.world_draws>0,'captured scene omitted the world');
+  if(view==='eye'){
+    const s=valid(await call({op:'status'})),height=m.camera.eye[1]-s.ground;
+    assert(height>.8&&height<2.4,`eye capture was not at pedestrian height (${height})`);
+  }
+  captures.push({name,view,camera:m.camera,draw:m.capture_draw,stairs:m.stairs??null});
+}
+async function walkTo(y,label){
+  let s=valid(await call({op:'status'}));
+  for(let i=0;i<480&&s.game.walker.y<y;i++)s=await step({throttle:1});
+  assert(s.game.walker.y>=y,`ordinary walking did not reach ${label}`);
+  assert(Math.abs(s.game.walker.x+.5)<.35,'stair walk drifted away from its real corridor');
+  await step();mark(label,s);return s;
+}
+try{
+  const reservation=createServer();await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
+  port=reservation.address().port;await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
+  const args=['--stream','--source-atmosphere','--scripted','--mute','--diagnostics','basic','--at=-0.5,34',
+    '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',join(out,'profile'),
+    '--test-port',String(port),'--width','960','--height','640',...(facadeCache?['--facade-cache',facadeCache]:[])];
+  child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
+  done=new Promise(r=>{child.on('error',error=>{exited=true;r({error:String(error)});});child.on('exit',(code,signal)=>{exited=true;r({code,signal});});});
+  child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);hardTimer=setTimeout(()=>child.kill(),240000);
+  const listenUntil=Date.now()+20000;
+  while(Date.now()<listenUntil){assert(!exited,log);const plain=log.replace(/\x1b\[[0-9;]*m/g,'');if(plain.split('\n').some(l=>l.includes('native test API listening')&&l.includes(String(port)))){confirmed=true;break;}await sleep(30);}
+  assert(confirmed,'owned child did not confirm its dynamic API port');
+  const until=Date.now()+90000;let s;
+  while(Date.now()<until){assert(!exited,log);s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy)break;await sleep(50);}
+  assert(s?.ready&&s.ground_ready,'cold stair scene did not load');valid(s);
+  assert(Math.hypot(s.game.walker.x+.5,s.game.walker.y-34)<.01,'cold stair start was changed');
+  assert.equal(s.game.walker.h,Math.PI/2,'stair walk must face north');mark('cold-start',s);
+  for(const view of ['third','eye','overhead'])await shot(`before-${view}`,view);
+  await call({op:'view',view:'third'});
+  s=await walkTo(39,'during-stairs');
+  for(const view of ['eye','third','overhead'])await shot(`during-${view}`,view);
+  await call({op:'view',view:'third'});
+  s=await walkTo(42.5,'after-stairs');
+  assert(s.game.distance_walked>8&&s.game.distance_walked<12,'ordinary stair traversal distance was unexpected');
+  for(const view of ['eye','third','overhead'])await shot(`after-${view}`,view);
+  s=valid(await call({op:'status'}));mark('finished',s);
+  await call({op:'shutdown'});const result=await within(done,20000,'native stair final save/exit timed out');assert.equal(result.code,0,log);
+  assert(!/panicked|uncaptured GPU error/i.test(log),log);
+  assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
+  writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,visual_review_required:true,
+    individual_tread_draw_count_qualified:false,scope:'actual source thirteen-tread flight input; ordinary north walking and finite support; inspect pedestrian, TPV and overhead captures for rendered geometry',
+    binary,binary_sha256:binaryHash,facade_cache:facadeCache,source,trace,captures},null,2));
+  console.log(`Passed ordinary stair-corridor walking/support; inspect nine captured views: ${out}`);
+}finally{
+  if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}try{await within(done,3000,'cleanup wait');}catch{}if(!exited){child.kill();try{await within(done,3000,'cleanup kill');}catch{}}}
+  clearTimeout(hardTimer);writeFileSync(join(out,'native.log'),log);writeFileSync(join(out,'last.json'),JSON.stringify({source,trace,captures,last},null,2));slot.out();
+}
