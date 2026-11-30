@@ -4,6 +4,9 @@ This checkpoint adds `sop_render::atmosphere` CPU state and pure depth-fog WGSL.
 It changes no SourceScene, source family shader, renderer generation, GPU resource,
 native view or default activation. The BaseLightingNoPost solid background remains
 diagnostic; this is not sky-dome or rendered-atmosphere parity.
+The later [opt-in atmosphere profile](rust-atmosphere-profile.md) consumes this
+state with retained resources and explicit host inputs; real-device/native
+acceptance remains separate from this pure math checkpoint.
 
 ## Owned inputs and source state
 

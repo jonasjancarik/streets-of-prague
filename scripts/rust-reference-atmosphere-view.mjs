@@ -1,0 +1,12 @@
+// Actual Three centered perspective matrices and supported material fog flags.
+// CPU only; no browser, renderer, GPU, game or timings.
+import * as THREE from'three';import{readFileSync,writeFileSync}from'node:fs';import{gzipSync}from'node:zlib';import{createHash}from'node:crypto';
+const root=new URL('../',import.meta.url),engine=new URL('../',import.meta.resolve('three')),hash=b=>createHash('sha256').update(b).digest('hex'),cases=[],hashes={};
+for(const extent of[[640,360],[1377,911],[301,777]])for(const pose of[{eye:[12,2,-7],target:[15,2.3,-11],roll:.37,fov:55,near:.055},{eye:[12475.3,1.75,-19345.7],target:[12473,2.1,-19343],roll:-.61,fov:72,near:.2}]){
+ const camera=new THREE.PerspectiveCamera(pose.fov,extent[0]/extent[1],pose.near,4000);camera.coordinateSystem=THREE.WebGPUCoordinateSystem;camera.position.fromArray(pose.eye);camera.lookAt(new THREE.Vector3(...pose.target));camera.rotateZ(pose.roll);camera.updateProjectionMatrix();camera.updateMatrixWorld();cases.push({extent,pose,view_projection:new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).toArray(),inverse_projection:camera.projectionMatrixInverse.toArray(),camera_world:camera.matrixWorld.toArray()});
+}
+const materials={};for(const name of['MeshBasicMaterial','MeshLambertMaterial','MeshPhongMaterial','MeshStandardMaterial','LineBasicMaterial']){materials[name]=new THREE[name]().fog;const path='materials/'+name+'.js';hashes['three/src/'+path]=hash(readFileSync(new URL('src/'+path,engine)));}
+for(const path of['cameras/PerspectiveCamera.js','math/Matrix4.js'])hashes['three/src/'+path]=hash(readFileSync(new URL('src/'+path,engine)));
+for(const path of['src/parachute.ts','src/tunnelFinish.ts','src/figures.ts','src/car.ts'])hashes[path]=hash(readFileSync(new URL(path,root)));
+writeFileSync(new URL('rust/tests/fixtures/atmosphere-view.json.gz',root),gzipSync(JSON.stringify({three:THREE.REVISION,node:process.versions.node,v8:process.versions.v8,source_hashes:hashes,cases,materials,qualification:'Actual Three perspective/inverse/world matrices for centered current native draw admission, explicit physical extents and pose/roll/near/far. Actual five supported material-type fog defaults; current source constructor hashes, no renderer/GPU or full atmosphere admission.'})));
+console.log(`Exported ${cases.length} actual camera matrices and ${Object.keys(materials).length} material fog defaults`);

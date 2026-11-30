@@ -19,6 +19,7 @@ pub struct DrawStats {
     pub world_culled: u64,
     pub world_hidden: u64,
     pub actor_draws: u64,
+    pub background_draws: u64,
     pub hud_draws: u64,
     pub triangles: u64,
 }

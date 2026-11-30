@@ -5,6 +5,7 @@ use crate::{
     diagnostics::DrawStats,
     grade::GradeUniform,
     lighting::SourceLightingSnapshot,
+    shared_atmosphere::{AtmosphereUniform, AtmosphereView},
     shared_lighting::{self, LightingUniform},
     source_shaders::{self, Family},
 };
@@ -21,6 +22,7 @@ fn elapsed(start: Option<Instant>) -> f64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceProfile {
     BaseLightingNoPost,
+    BaseLightingAtmosphereNoPost,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputFormat {
@@ -73,6 +75,12 @@ pub struct SourceFramePacket {
     lighting: LightingUniform,
     grade: GradeUniform,
     background: [f64; 3],
+    atmosphere: Option<AtmosphericFrame>,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AtmosphericFrame {
+    pub uniform: AtmosphereUniform,
+    pub view: AtmosphereView,
 }
 impl SourceFramePacket {
     pub fn from_snapshot(
@@ -90,10 +98,37 @@ impl SourceFramePacket {
             lighting: LightingUniform::from_snapshot(snapshot)?,
             grade: GradeUniform::current_from_snapshot(snapshot, look_enabled)?,
             background: diagnostic_background_linear,
+            atmosphere: None,
         })
     }
     pub const fn upload_bytes(&self) -> u64 {
-        176
+        if self.atmosphere.is_some() { 480 } else { 176 }
+    }
+    pub fn from_sky_frame(
+        frame: &crate::atmosphere::SourceSkyFrame,
+        look_enabled: bool,
+        view: AtmosphereView,
+    ) -> Result<Self> {
+        let mut packet = Self::from_snapshot(
+            &frame.lighting,
+            look_enabled,
+            frame.atmosphere.plain_background,
+        )?;
+        packet.atmosphere = Some(AtmosphericFrame {
+            uniform: AtmosphereUniform::from_sky_frame(frame, view)?,
+            view,
+        });
+        Ok(packet)
+    }
+    pub(crate) fn atmospheric(&self) -> Option<&AtmosphericFrame> {
+        self.atmosphere.as_ref()
+    }
+    pub fn validate_profile(&self, profile: SourceProfile) -> Result<()> {
+        ensure!(
+            self.atmosphere.is_some() == (profile == SourceProfile::BaseLightingAtmosphereNoPost),
+            "source profile/frame packet kind mismatch"
+        );
+        Ok(())
     }
 }
 pub fn validate_target(extent: SourceExtent, limits: &wgpu::Limits) -> Result<u64> {
@@ -160,6 +195,8 @@ pub struct ReadySourceScene {
     hud: [wgpu::RenderPipeline; 2],
     output_layout: wgpu::BindGroupLayout,
     grade: wgpu::Buffer,
+    atmosphere_token: Option<Arc<()>>,
+    dome: Option<wgpu::RenderPipeline>,
 }
 impl ReadySourceScene {
     pub const fn profile(&self) -> SourceProfile {
@@ -193,6 +230,7 @@ impl ReadySourceTarget {
     }
 }
 struct Pipeline<'a> {
+    atmosphere: bool,
     vs: &'static str,
     fs: &'static str,
     buffers: &'a [Option<wgpu::VertexBufferLayout<'static>>],
@@ -209,12 +247,20 @@ fn pipeline(
     p: Pipeline<'_>,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("BaseLightingNoPost exact family layouts"),
+        label: Some(if p.atmosphere {
+            "BaseLightingAtmosphereNoPost exact family layouts"
+        } else {
+            "BaseLightingNoPost exact family layouts"
+        }),
         bind_group_layouts: layouts,
         immediate_size: 0,
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("BaseLightingNoPost coherent family"),
+        label: Some(if p.atmosphere {
+            "BaseLightingAtmosphereNoPost coherent family"
+        } else {
+            "BaseLightingNoPost coherent family"
+        }),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module,
@@ -285,6 +331,21 @@ impl Renderer {
                 && self.source_generation == scene.generation,
             "source scene renderer/generation mismatch"
         );
+        if let Some(token) = &scene.atmosphere_token {
+            let atmosphere = self
+                .shared_atmosphere
+                .as_ref()
+                .context("source atmosphere no longer installed")?;
+            let light = self
+                .shared_lighting
+                .as_ref()
+                .context("source lighting no longer installed")?;
+            atmosphere.check(&self.lighting_owner, light.atmosphere_resources().3)?;
+            ensure!(
+                Arc::ptr_eq(token, &atmosphere.token),
+                "source scene atmosphere token mismatch"
+            );
+        }
         Ok(())
     }
     pub async fn prepare_source_scene(
@@ -292,11 +353,24 @@ impl Renderer {
         profile: SourceProfile,
         initial: &SourceFramePacket,
     ) -> Result<ReadySourceScene> {
+        initial.validate_profile(profile)?;
         shared_lighting::validate_limits(&self.device.limits())?;
         let light = self
             .shared_lighting
             .as_ref()
             .context("source shared lighting not installed")?;
+        let atmosphere = if profile == SourceProfile::BaseLightingAtmosphereNoPost {
+            crate::shared_atmosphere::validate_limits(&self.device.limits())?;
+            let a = self
+                .shared_atmosphere
+                .as_ref()
+                .context("source canonical atmosphere not installed")?;
+            a.check(&self.lighting_owner, light.atmosphere_resources().3)?;
+            Some(a)
+        } else {
+            None
+        };
+        let shared_layout = atmosphere.map_or_else(|| light.layout(), |a| &a.layout);
         let hatch = self
             .hatch
             .as_ref()
@@ -325,7 +399,7 @@ impl Renderer {
             [OutputFormat::Bgra8Unorm, OutputFormat::Rgba8Unorm]
                 .map(|f| self.adapter.get_texture_format_features(f.format())),
         )?;
-        let modules = [
+        let mut families = vec![
             Family::World,
             Family::Actor,
             Family::Canopy,
@@ -334,10 +408,20 @@ impl Renderer {
             Family::Avatar,
             Family::Output,
             Family::Hud,
-        ]
-        .into_iter()
-        .map(source_shaders::shader)
-        .collect::<Result<Vec<_>>>()?;
+        ];
+        if atmosphere.is_some() {
+            families.push(Family::Dome);
+        }
+        let modules = families
+            .into_iter()
+            .map(|f| {
+                if atmosphere.is_some() {
+                    source_shaders::atmosphere_shader(f)
+                } else {
+                    source_shaders::shader(f)
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let empty_layout = self
@@ -356,7 +440,11 @@ impl Renderer {
             .map(|source| {
                 self.device
                     .create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: Some("BaseLightingNoPost source family"),
+                        label: Some(if atmosphere.is_some() {
+                            "BaseLightingAtmosphereNoPost source family"
+                        } else {
+                            "BaseLightingNoPost source family"
+                        }),
                         source: wgpu::ShaderSource::Wgsl(source.into()),
                     })
             })
@@ -378,9 +466,10 @@ impl Renderer {
                     Some(&self.camera_layout),
                     Some(one),
                     Some(two),
-                    Some(light.layout()),
+                    Some(shared_layout),
                 ],
                 Pipeline {
+                    atmosphere: atmosphere.is_some(),
                     vs,
                     fs,
                     buffers,
@@ -480,6 +569,20 @@ impl Renderer {
                 triangles,
             )
         });
+        let dome = atmosphere.map(|_| {
+            build(
+                8,
+                &empty_layout,
+                &empty_layout,
+                "vs_main",
+                "fs_main",
+                &[],
+                None,
+                (false, wgpu::CompareFunction::Always),
+                None,
+                triangles,
+            )
+        });
         let output_layout =
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -520,6 +623,7 @@ impl Renderer {
                 &modules[6],
                 &[Some(&output_layout)],
                 Pipeline {
+                    atmosphere: atmosphere.is_some(),
                     vs: "vs_main",
                     fs: "fs_main",
                     buffers: &[],
@@ -537,6 +641,7 @@ impl Renderer {
                 &modules[7],
                 &[],
                 Pipeline {
+                    atmosphere: atmosphere.is_some(),
                     vs: "vs_main",
                     fs: "fs_main",
                     buffers: &[Some(mesh_buffer())],
@@ -573,6 +678,8 @@ impl Renderer {
             hud,
             output_layout,
             grade,
+            atmosphere_token: atmosphere.map(|a| Arc::clone(&a.token)),
+            dome,
         })
     }
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
@@ -690,20 +797,39 @@ impl Renderer {
             camera,
             target.extent.width as f32 / target.extent.height as f32,
         );
+        packet.validate_profile(source.profile)?;
+        if let Some(atmospheric) = packet.atmospheric() {
+            atmospheric.view.check_camera(&camera, target.extent)?;
+        }
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
+        if let Some(atmospheric) = packet.atmospheric() {
+            self.queue.write_buffer(
+                &self.shared_atmosphere.as_ref().unwrap().uniform,
+                0,
+                atmospheric.uniform.bytes(),
+            );
+        }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("BaseLightingNoPost frame"),
+                label: Some(if packet.atmospheric().is_some() {
+                    "BaseLightingAtmosphereNoPost frame"
+                } else {
+                    "BaseLightingNoPost frame"
+                }),
             });
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("source linear HDR opaque then transparent"),
+                label: Some(if packet.atmospheric().is_some() {
+                    "source linear HDR dome opaque then transparent"
+                } else {
+                    "source linear HDR opaque then transparent"
+                }),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &target.color,
                     depth_slice: None,
@@ -733,7 +859,20 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_bind_group(1, &source.empty, &[]);
             pass.set_bind_group(2, &source.empty, &[]);
-            pass.set_bind_group(3, self.shared_lighting.as_ref().unwrap().bind_group(), &[]);
+            pass.set_bind_group(
+                3,
+                if source.atmosphere_token.is_some() {
+                    &self.shared_atmosphere.as_ref().unwrap().bind
+                } else {
+                    self.shared_lighting.as_ref().unwrap().bind_group()
+                },
+                &[],
+            );
+            if packet.atmospheric().is_some_and(|a| a.uniform.show_dome()) {
+                pass.set_pipeline(source.dome.as_ref().unwrap());
+                pass.draw(0..3, 0..1);
+                stats.background_draws += 1;
+            }
             let world_start = self.profiling.then(Instant::now);
             for _ in 0..self.diagnostic_repeat {
                 pass.set_pipeline(&source.world[0]);
@@ -854,8 +993,14 @@ impl Renderer {
         stats.submit_ms = elapsed(submit);
         if self.profiling {
             let mut uploads = self.uploads.lock().unwrap();
-            stats.upload_bytes = uploads.0 + 128;
-            stats.upload_calls = uploads.1 + 2;
+            stats.upload_bytes = uploads.0
+                + 128
+                + if packet.atmospheric().is_some() {
+                    304
+                } else {
+                    0
+                };
+            stats.upload_calls = uploads.1 + 2 + u64::from(packet.atmospheric().is_some());
             *uploads = (0, 0);
         }
         stats.total_cpu_ms = elapsed(start);

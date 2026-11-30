@@ -1,5 +1,5 @@
 //! Opt-in source variants preserve legacy vertex/material input contracts.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 #[derive(Clone, Copy, Debug)]
 pub enum Family {
     World,
@@ -10,6 +10,7 @@ pub enum Family {
     Avatar,
     Hud,
     Output,
+    Dome,
 }
 const BINDINGS: &str = r#"
 struct SharedLight {sun:vec4<f32>,radiance:vec4<f32>,sky:vec4<f32>,ground:vec4<f32>,sky_ref:vec4<f32>,street_ref:vec4<f32>,cloud:vec4<f32>,control:vec4<f32>};
@@ -46,6 +47,7 @@ pub fn shader(f: Family) -> Result<String> {
         Family::Avatar => include_str!("../../../shaders/avatar.wgsl"),
         Family::Hud => include_str!("../../../shaders/hud.wgsl"),
         Family::Output => "",
+        Family::Dome => anyhow::bail!("dome only belongs to the coherent atmosphere profile"),
     }
     .to_owned();
     match f {
@@ -159,8 +161,104 @@ struct Grade {control:vec4<f32>,shadow:vec4<f32>,light:vec4<f32>};
 "#
             ));
         }
+        Family::Dome => unreachable!(),
     }
     Ok(prefix(&s))
+}
+const ATMOSPHERE_BINDINGS: &str = r#"
+struct SharedAtmosphere {
+ zenith:vec4<f32>,horizon:vec4<f32>,lit:vec4<f32>,base:vec4<f32>,disc:vec4<f32>,glow:vec4<f32>,dusk:vec4<f32>,
+ sun:vec4<f32>,shade:vec4<f32>,air:vec4<f32>,fog_color:vec4<f32>,fog_control:vec4<f32>,
+ inverse_projection:mat4x4<f32>,rotation:array<vec4<f32>,3>,
+};
+@group(3) @binding(5) var<uniform> source_atmosphere:SharedAtmosphere;
+@group(3) @binding(6) var cloud_bank:texture_2d<f32>;
+@group(3) @binding(7) var source_noise:texture_2d<f32>;
+fn source_apply_fog(rgba:vec4<f32>,depth:f32)->vec4<f32>{
+ // Actual disabled sentinel is admitted only below the validated camera far.
+ // Do not evaluate equal-edge smoothstep and do not invent an epsilon edge.
+ if source_atmosphere.fog_control.z<0.5 {return rgba;}
+ return vec4(mix(rgba.rgb,source_atmosphere.fog_color.rgb,smoothstep(source_atmosphere.fog_control.x,source_atmosphere.fog_control.y,depth)),rgba.a);
+}
+"#;
+/// Coherent atmosphere variants only; the baseline shader function is unchanged.
+pub fn atmosphere_shader(f: Family) -> Result<String> {
+    if matches!(f, Family::Dome) {
+        return Ok(prefix(&format!(
+            "{ATMOSPHERE_BINDINGS}\n{}\n{}\n{}",
+            crate::sky_textures::WGSL,
+            crate::sky_composition::WGSL,
+            include_str!("../../../shaders/source_dome.wgsl")
+        )));
+    }
+    let mut s = shader(f)?;
+    if matches!(f, Family::Hud | Family::Output) {
+        return Ok(s);
+    }
+    let location = match f {
+        Family::World | Family::Actor | Family::Canopy => 3,
+        Family::Tunnel => 1,
+        Family::Hatch => 6,
+        Family::Avatar => 5,
+        _ => anyhow::bail!("source family has no qualified atmosphere fog policy"),
+    };
+    let start = s
+        .find("struct Output")
+        .context("source family Output moved")?;
+    let end = start
+        + s[start..]
+            .find("};")
+            .context("source family Output end moved")?;
+    let comma = if s[..end].trim_end().ends_with(',') {
+        ""
+    } else {
+        ","
+    };
+    s.insert_str(
+        end,
+        &format!("{comma}@location({location}) view_depth:f32,"),
+    );
+    if matches!(f, Family::Avatar) {
+        for color in ["vec4(in.color,in.alpha)", "vec4(1.)"] {
+            let old = format!(
+                "return Output(camera.view_projection*world,world.xyz,normal,{color},in.uv,world_to_view_normal(normal,camera.view_projection));"
+            );
+            let new = format!(
+                "let clip=camera.view_projection*world;return Output(clip,world.xyz,normal,{color},in.uv,world_to_view_normal(normal,camera.view_projection),clip.w);"
+            );
+            replace(&mut s, &old, &new)?;
+        }
+    } else {
+        replace(
+            &mut s,
+            "return out;",
+            "out.view_depth=out.clip.w;return out;",
+        )?;
+    }
+    let mut index = s.find("@fragment").context("source fragment entry moved")?;
+    let mut count = 0;
+    while let Some(found) = s[index..].find("return ") {
+        let begin = index + found + 7;
+        let end = begin
+            + s[begin..]
+                .find(';')
+                .context("source fragment return moved")?;
+        let expr = s[begin..end].to_owned();
+        let wrapped = format!("source_apply_fog({expr},in.view_depth)");
+        s.replace_range(begin..end, &wrapped);
+        index = begin + wrapped.len() + 1;
+        count += 1;
+    }
+    let expected = if matches!(
+        f,
+        Family::World | Family::Canopy | Family::Hatch | Family::Avatar
+    ) {
+        2
+    } else {
+        1
+    };
+    ensure!(count == expected, "source fragment fog membership changed");
+    Ok(format!("{ATMOSPHERE_BINDINGS}\n{s}"))
 }
 #[cfg(test)]
 mod tests {
@@ -185,6 +283,34 @@ mod tests {
             )
             .validate(&module)
             .unwrap_or_else(|e| panic!("{family:?}: {e:?}"));
+        }
+        for family in [
+            super::Family::World,
+            super::Family::Actor,
+            super::Family::Canopy,
+            super::Family::Tunnel,
+            super::Family::Hatch,
+            super::Family::Avatar,
+            super::Family::Dome,
+            super::Family::Hud,
+            super::Family::Output,
+        ] {
+            let source = super::atmosphere_shader(family).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|e| panic!("atmosphere {family:?}: {}", e.emit_to_string(&source)));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("atmosphere {family:?}: {e:?}"));
+            if matches!(family, super::Family::Hud | super::Family::Output) {
+                assert_eq!(source, super::shader(family).unwrap());
+            } else if !matches!(family, super::Family::Dome) {
+                assert!(source.contains("view_depth"));
+                assert!(source.contains("source_apply_fog("));
+                assert!(!super::shader(family).unwrap().contains("source_atmosphere"));
+            }
         }
     }
 }

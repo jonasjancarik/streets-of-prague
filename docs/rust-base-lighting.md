@@ -1,5 +1,8 @@
 # Base lighting profile qualification
 
+The separate [atmosphere profile](rust-atmosphere-profile.md) adds coherent
+fog/dome resources; BaseLightingNoPost remains available unchanged.
+
 The first checkpoint is pure family math, before coherent scene activation.
 `light_models::WGSL` translates actual Three187 PhongLightingModel direct/indirect
 with its specular flag off (Lambert) or on (Phong), source HemisphereLightNode,

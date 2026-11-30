@@ -197,6 +197,7 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 5] {
     })
 }
 pub struct ReadyLighting {
+    token: Arc<()>,
     owner: Arc<()>,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
@@ -205,6 +206,16 @@ pub struct ReadyLighting {
     _samplers: [wgpu::Sampler; 2],
 }
 impl ReadyLighting {
+    pub(super) fn atmosphere_resources(
+        &self,
+    ) -> (
+        &wgpu::Buffer,
+        &[wgpu::Texture; 2],
+        &[wgpu::Sampler; 2],
+        &Arc<()>,
+    ) {
+        (&self.uniform, &self._textures, &self._samplers, &self.token)
+    }
     pub const fn bytes(&self) -> LightingBytes {
         LightingBytes::SOURCE
     }
@@ -337,6 +348,7 @@ impl Renderer {
             "shared lighting preparation failed: {validation:?} {oom:?}"
         );
         Ok(ReadyLighting {
+            token: Arc::new(()),
             owner: Arc::clone(&self.lighting_owner),
             uniform,
             layout,
@@ -352,6 +364,7 @@ impl Renderer {
             "shared lighting renderer owner mismatch"
         );
         self.shared_lighting = Some(ready);
+        self.shared_atmosphere = None;
         self.source_generation = generation;
         Ok(())
     }

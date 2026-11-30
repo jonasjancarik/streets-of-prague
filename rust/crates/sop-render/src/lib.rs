@@ -12,6 +12,7 @@ mod hud;
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
+pub mod shared_atmosphere;
 pub mod shared_lighting;
 pub mod sky_admission;
 pub mod sky_composition;
@@ -63,12 +64,13 @@ pub struct Renderer {
     detailed_avatar_visible: bool,
     lighting_owner: std::sync::Arc<()>,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
+    shared_atmosphere: Option<shared_atmosphere::ReadyAtmosphere>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CameraUniform {
     pub view_projection: [[f32; 4]; 4],
     pub eye: [f32; 4],
@@ -239,6 +241,7 @@ impl Renderer {
             detailed_avatar_visible: false,
             lighting_owner: std::sync::Arc::new(()),
             shared_lighting: None,
+            shared_atmosphere: None,
             source_generation: 0,
             source_scene: None,
             hatch_owner: std::sync::Arc::new(()),
@@ -603,6 +606,7 @@ impl Renderer {
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
             + self.retained_lighting_buffer_bytes()
+            + self.retained_atmosphere_buffer_bytes()
             + self.retained_source_scene_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
@@ -624,6 +628,7 @@ impl Renderer {
             + self.retained_hatch_texture_bytes()
             + self.retained_tunnel_texture_bytes()
             + self.retained_lighting_texture_bytes()
+            + self.retained_atmosphere_texture_bytes()
     }
     pub fn draw_frame(
         &self,
