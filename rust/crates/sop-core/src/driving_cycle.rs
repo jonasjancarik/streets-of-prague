@@ -1,5 +1,9 @@
 //! Source main.tipBike and CarPool.lean, with no actor/rider allocation.
 use super::{Car, Chassis, body_contact::Error};
+#[path = "cycle_bags.rs"]
+pub mod bags;
+#[path = "cycle_ejection.rs"]
+pub mod ejection;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RiderLook {
     pub look: crate::crowd::Look,

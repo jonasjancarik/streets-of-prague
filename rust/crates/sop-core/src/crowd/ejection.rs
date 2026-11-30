@@ -15,6 +15,24 @@ pub(super) fn revive(p: &mut Person) {
     }
 }
 impl Crowd {
+    pub fn preflight_spawn_at(&self, graph: &WalkGraph, ids: &CityIds) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if self.pending.is_some() || self.available() == 0 || ids.available() == 0 {
+            return Err(Error::Limit("source spawnAt reserved capacity"));
+        }
+        if self.indexed.is_empty()
+            || self
+                .graph_anchor
+                .as_ref()
+                .is_some_and(|e| !graph.owns_edge(e))
+        {
+            return Err(Error::Invalid("source spawnAt walk owner"));
+        }
+        Ok(())
+    }
+
     /// A complete retained source spawnAt candidate. Nearest/fallback selection,
     /// constructor RNG and place run once; Look override follows place exactly.
     /// False asset readiness in admit keeps this same candidate and draw count.
@@ -35,7 +53,10 @@ impl Crowd {
             if self.pending_spawn != Some(request) {
                 return Err(Error::Invalid("foreign pending spawnAt"));
             }
-            return self.pending.as_ref().ok_or(Error::Invalid("pending source spawnAt"));
+            return self
+                .pending
+                .as_ref()
+                .ok_or(Error::Invalid("pending source spawnAt"));
         }
         if self.people.len() >= self.limits.people {
             return Err(Error::Limit("crowd ejection capacity"));
