@@ -2,6 +2,9 @@
 
 This CPU checkpoint does not install fog/dome resources, mutate SourceScene or
 qualify the diagnostic solid background. BaseLightingNoPost remains unchanged.
+The later [canonical admission checkpoint](rust-sky-admission.md) qualifies the
+exact encoded asset/output pair against the actual source GPU upload; this
+generic preparation API remains available for CPU investigation only.
 
 `sky_textures::PreparedSkyTextures::decode(encoded, max_texture_dimension_2d)`
 prepares the authored cloud bank as one retained top-row-first RGBA8 level.
@@ -68,12 +71,14 @@ ImageDecoder RGBA output (`colorSpaceConversion:none`, requested
 and 512 deterministic pixels per chain. Complete decoded chains are local cache
 evidence. Rust output SHA256:
 `8def536cd59f4c2452afd17ec3e2c2f4bd41586cf98111bfc3ea8509edc41046`.
-It is **not byte-identical to Chrome**. Across the entire bank, maximum absolute
+It is **not byte-identical to these Chrome CPU probes**. Across the entire bank, maximum absolute
 RGBA byte differences are [5,6,6,0] against Canvas and [3,3,3,0] against
 WebCodecs. Alpha agrees throughout. Canvas additionally incurs its own color /
 premultiply-roundtrip behavior; neither CPU path proves source GPU upload bytes.
 The fixture retains each hash and per-channel counts/sums separately. Close RGB
-is not exact authored-atlas/browser parity, and no renderer admission follows.
+is not exact authored-atlas/browser parity, and no renderer admission follows
+from those CPU probes. The later actual source GPU-copy proof matches Rust
+byte-for-byte and is recorded separately in [canonical admission](rust-sky-admission.md).
 
 ## Ray and sampler math
 

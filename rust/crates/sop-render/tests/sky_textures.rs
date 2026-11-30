@@ -130,6 +130,79 @@ fn authored_bank_decode_has_explicit_output_bounds_and_measured_transient_alloca
     );
 }
 #[test]
+fn canonical_runtime_admission_matches_actual_source_gpu_and_stays_within_budget() {
+    use sop_render::sky_admission::{
+        CANONICAL_PREPARATION_BUDGET, CanonicalSkyTextures, canonical_version,
+    };
+    let encoded = bank();
+    STATS.with(|s| {
+        s.set(Stats {
+            enabled: true,
+            ..Default::default()
+        })
+    });
+    CanonicalSkyTextures::validate_encoded(&encoded, 4096).unwrap();
+    assert_eq!(STATS.with(Cell::get).count, 0);
+    let prepared = CanonicalSkyTextures::decode(&encoded, 4096).unwrap();
+    let stats = STATS.with(|s| {
+        let v = s.get();
+        s.set(Stats::default());
+        v
+    });
+    assert_eq!(stats.live, BANK_BYTES);
+    assert_eq!(prepared.retained_cpu_bytes(), BANK_BYTES);
+    assert!(stats.peak + encoded.len() <= CANONICAL_PREPARATION_BUDGET);
+    eprintln!(
+        "Canonical qualified decode: peak={} retained={} count={} encoded-overlap={}",
+        stats.peak,
+        stats.live,
+        stats.count,
+        stats.peak + encoded.len()
+    );
+    let f: serde_json::Value = serde_json::from_slice(
+        &sop_world::unpack(include_bytes!(
+            "../../../tests/fixtures/sky-admission.json.gz"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let hex = |bytes: [u8; 32]| bytes.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    assert_eq!(f["all_bytes_equal"], true);
+    assert_eq!(f["source_gpu"]["rgba_bytes"], BANK_BYTES);
+    assert_eq!(
+        hex(prepared.version().rgba_sha256()),
+        f["source_gpu"]["rgba_sha256"]
+    );
+    assert_eq!(
+        hex(prepared.version().original_sha256()),
+        f["source_gpu"]["source_webp_sha256"]
+    );
+    assert_eq!(prepared.version().id(), canonical_version().id());
+    assert_eq!(prepared.version().encoded_bytes(), encoded.len());
+    assert_eq!(prepared.additional_texture_bytes(), 17_839_936);
+    // All structurally valid changed/foreign payloads fail before image allocation.
+    for offset in [100, 1_000, encoded.len() - 1] {
+        let mut changed = encoded.clone();
+        changed[offset] ^= 1;
+        STATS.with(|s| {
+            s.set(Stats {
+                enabled: true,
+                ..Default::default()
+            })
+        });
+        let rejected = CanonicalSkyTextures::decode(&changed, 4096);
+        let stats = STATS.with(|s| {
+            let v = s.get();
+            s.set(Stats::default());
+            v
+        });
+        assert!(rejected.is_err());
+        assert!(stats.peak < 4096, "identity check allocated image output");
+    }
+    assert!(CanonicalSkyTextures::decode(&encoded[..encoded.len() - 1], 4096).is_err());
+    assert!(CanonicalSkyTextures::decode(&encoded, 2048).is_err());
+}
+#[test]
 fn malformed_or_incompatible_bank_is_rejected_before_decoder_output_allocation() {
     let encoded = bank();
     STATS.with(|s| {

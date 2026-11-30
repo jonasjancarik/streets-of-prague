@@ -113,8 +113,9 @@ test helper. That helper adds only length/step scalar-vector math, not a shader
 or resource emulator. 4096 first/repeated/reordered frame+plan+composition
 evaluations allocate zero heap blocks. None of these are frame-time gains.
 
-The [authored atlas RGB decoder discrepancy and runtime canonical-payload /
-scratch-budget boundary](rust-sky-textures.md) remain open. So do actual sampler
+The later [canonical admission proof](rust-sky-admission.md) closes the exact
+authored asset's output identity and canonical payload boundary; arbitrary
+replacement decoders/assets remain unadmitted. Still required are actual sampler
 readbacks, complete coherent fog/dome resources and owner/readiness/generation
 checks, real host graphics/camera producers, resize/capture/recreation and
 overhead/TPV/eye visual checks. This checkpoint does not qualify atmosphere
