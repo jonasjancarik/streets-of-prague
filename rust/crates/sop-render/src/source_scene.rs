@@ -1021,6 +1021,7 @@ impl Renderer {
         self.check_city_cycles_source()?;
         self.check_simple_people_source()?;
         self.check_ground_bags_source()?;
+        self.check_stop_signs_source(&camera)?;
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
@@ -1284,6 +1285,11 @@ impl Renderer {
             }
             stats.world_encode_ms = elapsed(world_start);
             let actor_start = self.profiling.then(Instant::now);
+            if let Some(signs) = &self.stop_signs {
+                signs.draw(&mut pass, &mut stats, true, false);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if let Some(cars) = &self.city_cars {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
@@ -1354,6 +1360,9 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
+            if let Some(signs) = &self.stop_signs {
+                signs.draw(&mut pass, &mut stats, true, true);
+            }
             stats.actors_encode_ms = elapsed(actor_start);
         }
         let display_start = self.profiling.then(Instant::now);

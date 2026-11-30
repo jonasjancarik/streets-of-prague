@@ -31,6 +31,7 @@ pub mod city_cars;
 pub mod city_cycles;
 pub mod ground_bags;
 pub mod simple_people;
+pub mod stop_signs;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
 pub mod device_loss;
@@ -96,6 +97,7 @@ pub struct Renderer {
     city_cycles: Option<city_cycles::ReadyCityCycles>,
     simple_people: Option<simple_people::ReadySimplePeople>,
     ground_bags: Option<ground_bags::ReadyGroundBags>,
+    stop_signs: Option<stop_signs::ReadyStopSigns>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -277,6 +279,7 @@ impl Renderer {
             city_cycles: None,
             simple_people: None,
             ground_bags: None,
+            stop_signs: None,
             lighting_owner,
             device_loss,
             shared_lighting: None,
@@ -784,6 +787,7 @@ impl Renderer {
             + self.retained_city_cycle_buffer_bytes()
             + self.retained_simple_people_buffer_bytes()
             + self.retained_ground_bag_buffer_bytes()
+            + self.retained_stop_sign_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -811,6 +815,7 @@ impl Renderer {
             + self.retained_native_display_texture_bytes()
             + self.retained_native_window_texture_bytes()
             + self.retained_near_city_car_texture_bytes()
+            + self.retained_stop_sign_texture_bytes()
     }
     pub fn draw_frame(
         &self,
@@ -963,6 +968,9 @@ impl Renderer {
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)
                 .unwrap_or(0.);
             let actors_start = profile.then(Instant::now);
+            if let Some(signs) = &self.stop_signs {
+                signs.draw(&mut pass, &mut stats, false, false);
+            }
             if let Some(cars) = &self.city_cars {
                 cars.draw(&mut pass, &cars.legacy, &mut stats);
             }
@@ -1025,6 +1033,9 @@ impl Renderer {
             }
             if let Some(hatch) = &self.hatch {
                 hatch.draw(&mut pass, true, &mut stats);
+            }
+            if let Some(signs) = &self.stop_signs {
+                signs.draw(&mut pass, &mut stats, false, true);
             }
             stats.actors_encode_ms = actors_start
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)
