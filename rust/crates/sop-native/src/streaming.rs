@@ -205,6 +205,10 @@ impl Streaming {
     pub fn invalidate(&mut self) {
         self.last_demand = None;
     }
+    #[allow(
+        dead_code,
+        reason = "Legacy host wrapper preserves default readiness and demand"
+    )]
     pub fn update(
         &mut self,
         game: &mut sop_core::play::Game,
@@ -214,59 +218,42 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
+        self.update_with_options(
+            game,
+            view,
+            city,
+            Default::default(),
+            renderer,
+            runtime,
+            proxy,
+        )
+    }
+    /// SAME live cache/worker path, with only actor-local parked-car policy.
+    /// The caller passes the same options to Game readiness/tick. Optional
+    /// parked bodies keep their owned pose/support when residency is unavailable.
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn update_with_options(
+        &mut self,
+        game: &mut sop_core::play::Game,
+        view: StreamView,
+        city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
+        options: sop_core::play::PlayOptions,
+        renderer: &mut Renderer,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &EventLoopProxy<Event>,
+    ) -> Result<()> {
         let StreamView { eye, load_target } = view;
         if self
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
         {
-            let (p, v) = if game.driving {
-                ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
-            } else {
-                (
-                    [game.walker.x, game.walker.y],
-                    [game.walker.vx, game.walker.vy],
-                )
-            };
-            let mut demand =
-                self.coverage
-                    .demand(p, eye, [p[0] + v[0] * 3., p[1] + v[1] * 3.], 2)?;
-            if !game.driving {
-                demand.extend(self.coverage.demand(
-                    [game.car.x, game.car.y],
-                    eye,
-                    [game.car.x, game.car.y],
-                    0,
-                )?);
-            }
-            // Keep the current scene intact while an owned load candidate waits
-            // for real destination collision/coarse data. No actor teleport yet.
-            if let Some(target) = load_target {
-                demand.extend(self.coverage.demand(target, target, target, 1)?);
-            }
-            // Collision/coarse interest follows actual city actors too. Unknown
-            // coordinates outside the declared map never become invented tiles.
-            for (n, (position, predicted)) in city.into_iter().enumerate() {
-                // At most 1024 leased actors plus one unadmitted civilian's
-                // actual pending support target. Pending has no invented ID.
-                anyhow::ensure!(n < 1025, "city streaming interest budget");
-                for (tier, point) in [(1500, position), (2500, predicted)] {
-                    anyhow::ensure!(
-                        point.into_iter().all(f64::is_finite),
-                        "invalid city streaming point"
-                    );
-                    for x in [-8., 8.] {
-                        for y in [-8., 8.] {
-                            if let Some(tile) = self.coverage.at([point[0] + x, point[1] + y]) {
-                                demand.push(sop_world::streaming::Demand {
-                                    tile,
-                                    priority: tier,
-                                    required: false,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+            let demand = actor_demands(
+                &self.coverage,
+                game,
+                StreamView { eye, load_target },
+                city,
+                options,
+            )?;
             for ticket in self.cache.reconcile(demand)? {
                 self.geometry_changed();
                 self.navigation.retire(ticket);
@@ -379,7 +366,7 @@ impl Streaming {
                 break;
             }
         }
-        let ready = self.can_tick(game);
+        let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {
             game.camera.fresh = true;
         }
@@ -402,17 +389,16 @@ impl Streaming {
             .is_none_or(|id| !self.cache.playable(id))
             || self.world(x, y).is_none_or(|w| w.blocked(x, y))
     }
+    #[allow(dead_code, reason = "Legacy host wrapper preserves default readiness")]
     pub fn can_tick(&self, g: &sop_core::play::Game) -> bool {
-        let points = [[g.car.x, g.car.y], [g.walker.x, g.walker.y]];
-        points[..if g.driving { 1 } else { 2 }].iter().all(|p| {
-            [-8., 8.].into_iter().all(|x| {
-                [-8., 8.].into_iter().all(|y| {
-                    self.coverage
-                        .at([p[0] + x, p[1] + y])
-                        .is_some_and(|id| self.cache.playable(id))
-                })
-            })
-        })
+        self.can_tick_with_options(g, Default::default())
+    }
+    pub fn can_tick_with_options(
+        &self,
+        g: &sop_core::play::Game,
+        options: sop_core::play::PlayOptions,
+    ) -> bool {
+        actors_playable(&self.coverage, &self.cache, g, options)
     }
     pub fn retry(&mut self) {
         self.navigation.retry();
@@ -439,6 +425,265 @@ impl Streaming {
     pub fn device_reset(&mut self) {
         self.uploads.clear();
         self.cache.reset_render();
+    }
+}
+
+fn actors_playable<T>(
+    coverage: &Coverage,
+    cache: &Cache<T>,
+    g: &sop_core::play::Game,
+    options: sop_core::play::PlayOptions,
+) -> bool {
+    let car = [g.car.x, g.car.y];
+    let foot = [g.walker.x, g.walker.y];
+    let points = if g.requires_car_support(options) {
+        [Some(car), (!g.driving).then_some(foot)]
+    } else {
+        [Some(foot), None]
+    };
+    points.into_iter().flatten().all(|p| {
+        [-8., 8.].into_iter().all(|x| {
+            [-8., 8.].into_iter().all(|y| {
+                coverage
+                    .at([p[0] + x, p[1] + y])
+                    .is_some_and(|id| cache.playable(id))
+            })
+        })
+    })
+}
+fn optional_car_interest(
+    coverage: &Coverage,
+    demand: &mut Vec<sop_world::streaming::Demand>,
+    position: [f64; 2],
+    predicted: [f64; 2],
+) -> Result<()> {
+    for (priority, point) in [(1500, position), (2500, predicted)] {
+        anyhow::ensure!(
+            point.into_iter().all(f64::is_finite),
+            "invalid optional car streaming point"
+        );
+        // Same complete 8m footprint as NativeKnown car preflight. Unknown map
+        // cells never mint tiles or become required; body/lease stays retained.
+        for x in [-8., 0., 8.] {
+            for y in [-8., 0., 8.] {
+                if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
+                    demand.push(sop_world::streaming::Demand {
+                        tile,
+                        priority,
+                        required: false,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+fn actor_demands(
+    coverage: &Coverage,
+    game: &sop_core::play::Game,
+    view: StreamView,
+    city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
+    options: sop_core::play::PlayOptions,
+) -> Result<Vec<sop_world::streaming::Demand>> {
+    let StreamView { eye, load_target } = view;
+    let (p, v) = if game.driving {
+        ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
+    } else {
+        (
+            [game.walker.x, game.walker.y],
+            [game.walker.vx, game.walker.vy],
+        )
+    };
+    let mut demand = coverage.demand(p, eye, [p[0] + v[0] * 3., p[1] + v[1] * 3.], 2)?;
+    if !game.driving && game.requires_car_support(options) {
+        demand.extend(coverage.demand(
+            [game.car.x, game.car.y],
+            eye,
+            [game.car.x, game.car.y],
+            0,
+        )?);
+    }
+    if !game.requires_car_support(options) {
+        optional_car_interest(
+            coverage,
+            &mut demand,
+            [game.car.x, game.car.y],
+            [game.car.x + game.car.vx * 3., game.car.y + game.car.vy * 3.],
+        )?;
+    }
+    // Keep the current scene intact while an owned load candidate waits
+    // for real destination collision/coarse data. No actor teleport yet.
+    if let Some(target) = load_target {
+        demand.extend(coverage.demand(target, target, target, 1)?);
+    }
+    // Collision/coarse interest follows actual city actors too. Unknown
+    // coordinates outside the declared map never become invented tiles.
+    for (n, (position, predicted)) in city.into_iter().enumerate() {
+        // At most 1024 leased actors plus one unadmitted civilian's
+        // actual pending support target. Pending has no invented ID.
+        anyhow::ensure!(n < 1025, "city streaming interest budget");
+        for (tier, point) in [(1500, position), (2500, predicted)] {
+            anyhow::ensure!(
+                point.into_iter().all(f64::is_finite),
+                "invalid city streaming point"
+            );
+            for x in [-8., 8.] {
+                for y in [-8., 8.] {
+                    if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
+                        demand.push(sop_world::streaming::Demand {
+                            tile,
+                            priority: tier,
+                            required: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(demand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::play::{Game, PlayOptions};
+    use sop_world::streaming::{Demand, TileId};
+
+    fn test_coverage(cols: u32, rows: u32, tile: f64) -> Coverage {
+        let tiles: Vec<_> = (0..cols)
+            .flat_map(|i| (0..rows).map(move |j| [i, j, 0]))
+            .collect();
+        Coverage::new(&MapIndex::decode(serde_json::json!({"format":2,"area":"role-cache","built":"test","size":[f64::from(cols)*tile,f64::from(rows)*tile],"origin":[0,0],"tile":tile,"cols":cols,"rows":rows,"tiles":tiles,"terrain":{"n":2,"step":tile}}).to_string().as_bytes()).unwrap())
+    }
+    fn local() -> PlayOptions {
+        PlayOptions {
+            actor_local_parked_car: true,
+            ..Default::default()
+        }
+    }
+    fn view() -> StreamView {
+        StreamView {
+            eye: [50., 50.],
+            load_target: None,
+        }
+    }
+
+    #[test]
+    fn real_cache_holds_only_required_actor_and_keeps_optional_original_interest() {
+        let coverage = test_coverage(7, 1, 100.);
+        let mut game = Game::default();
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        game.car.x = 550.;
+        game.car.y = 50.;
+        let legacy = actor_demands(&coverage, &game, view(), [], Default::default()).unwrap();
+        assert!(legacy.iter().any(|d| d.tile == TileId(5, 0) && d.required));
+        let demand = actor_demands(&coverage, &game, view(), [], local()).unwrap();
+        assert!(demand.iter().any(|d| d.tile == TileId(5, 0) && !d.required));
+        assert!(!demand.iter().any(|d| d.tile == TileId(5, 0) && d.required));
+        assert!(demand.iter().any(|d| d.tile == TileId(0, 0) && d.required));
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 7,
+            jobs: 7,
+            cpu_bytes: 32,
+            gpu_bytes: 32,
+        })
+        .unwrap();
+        cache.reconcile(demand).unwrap();
+        let jobs = cache.requests();
+        let home = *jobs.iter().find(|t| t.tile == TileId(0, 0)).unwrap();
+        assert!(cache.finish(home, Ok(((), 1))));
+        // Real cache collision alone does not permit simulation, including the
+        // opted-in role path. No ground or GPU readiness is fabricated here.
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(cache.coarse_ready(home, 1));
+        assert!(actors_playable(&coverage, &cache, &game, local()));
+        assert!(!actors_playable(
+            &coverage,
+            &cache,
+            &game,
+            Default::default()
+        ));
+        assert!(cache.resident(TileId(5, 0)).is_some());
+        assert!(!cache.resident(TileId(5, 0)).unwrap().required());
+        game.driving = true;
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(
+            actor_demands(&coverage, &game, view(), [], local())
+                .unwrap()
+                .iter()
+                .any(|d| d.tile == TileId(5, 0) && d.required)
+        );
+        game.driving = false;
+        game.boarding
+            .enter(&game.walker, game.car.interaction_geometry.doors[0], false);
+        assert!(game.requires_car_support(local()));
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(
+            actor_demands(&coverage, &game, view(), [], local())
+                .unwrap()
+                .iter()
+                .any(|d| d.tile == TileId(5, 0) && d.required)
+        );
+        game.boarding.cancel(&game.car, &mut game.walker);
+        assert!(actors_playable(&coverage, &cache, &game, local()));
+        cache.reset_render();
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(cache.resident(TileId(0, 0)).unwrap().payload.is_some());
+        assert!(cache.coarse_ready(home, 1));
+        assert!(actors_playable(&coverage, &cache, &game, local()));
+    }
+
+    #[test]
+    fn optional_car_footprint_prediction_and_city_bounds_do_not_become_required() {
+        let coverage = test_coverage(3, 3, 10.);
+        let mut demand = Vec::<Demand>::new();
+        optional_car_interest(&coverage, &mut demand, [15., 15.], [15., 15.]).unwrap();
+        let tiles: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
+        assert_eq!(tiles.len(), 9);
+        assert_eq!(demand.len(), 18);
+        assert!(demand.iter().all(|d| !d.required));
+        demand.clear();
+        optional_car_interest(&coverage, &mut demand, [1000., 1000.], [1001., 1000.]).unwrap();
+        assert!(demand.is_empty());
+        assert!(optional_car_interest(&coverage, &mut demand, [f64::NAN, 0.], [0., 0.]).is_err());
+        let coverage = test_coverage(7, 1, 100.);
+        let mut game = Game::default();
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        game.walker.vx = 100.;
+        game.car.x = 550.;
+        game.car.y = 50.;
+        game.car.vx = -100.;
+        let demand = actor_demands(
+            &coverage,
+            &game,
+            view(),
+            std::iter::repeat_n(([450., 50.], [350., 50.]), 1025),
+            local(),
+        )
+        .unwrap();
+        assert!(
+            demand.iter().any(|d| d.tile == TileId(3, 0) && d.required),
+            "actual foot three-second prediction lost"
+        );
+        assert!(
+            demand
+                .iter()
+                .any(|d| d.tile == TileId(2, 0) && !d.required && d.priority == 2500),
+            "actual parked-car prediction lost"
+        );
+        assert!(!demand.iter().any(|d| d.tile == TileId(5, 0) && d.required));
+        assert!(
+            actor_demands(
+                &coverage,
+                &game,
+                view(),
+                std::iter::repeat_n(([50., 50.], [50., 50.]), 1026),
+                local()
+            )
+            .is_err()
+        );
     }
 }
 
