@@ -161,7 +161,7 @@ fn steps(car: &Car, dt: f64, limits: Limits) -> Result<usize, MotionError> {
     }
     substeps(car.vx, car.vy, dt, limits)
 }
-fn substeps(vx: f64, vy: f64, dt: f64, limits: Limits) -> Result<usize, MotionError> {
+pub(super) fn substeps(vx: f64, vy: f64, dt: f64, limits: Limits) -> Result<usize, MotionError> {
     let n = (distance(vx, vy) * dt / 0.25).ceil().max(1.);
     if !n.is_finite() || n > limits.substeps as f64 || limits.substeps == 0 {
         return Err(MotionError::Limit);
@@ -323,90 +323,28 @@ impl Car {
                     out.handed_to_rollover = true;
                 }
             }
-            Chassis::TwoWheel(kind, old) => {
-                let kind = *kind;
-                let mut state = *old;
-                let p = two_wheel::profile(kind);
-                let spec = p.spec();
+            Chassis::TwoWheel(kind, _) => {
+                let spec = two_wheel::profile(*kind).spec();
                 let road = 1.
                     - spec.weather
                         * (0.25 * input.conditions.wet)
                             .max(0.45 * input.conditions.snow * input.conditions.street_snow)
                             .max(0.25 * input.conditions.snow);
-                let (mut h, mut w, mut vx, mut vy, mut braking, mut sf, mut sb) = (
-                    self.h,
-                    self.w,
-                    self.vx,
-                    self.vy,
-                    self.braking,
-                    self.skid_front,
-                    self.skid_back,
-                );
-                let mut height_error = None;
-                let mut height = |x, y| match world.height(self, x, y) {
-                    Ok(z) => z,
-                    Err(e) => {
-                        height_error = Some(e);
-                        f64::NAN
-                    }
-                };
-                let fall = state
-                    .wheels
-                    .get_or_insert_default()
-                    .step(
-                        p,
-                        two_wheel::Rider {
-                            x: self.x,
-                            y: self.y,
-                            h: &mut h,
-                            w: &mut w,
-                            vx: &mut vx,
-                            vy: &mut vy,
-                            braking: &mut braking,
-                            skid_front: &mut sf,
-                            skid_back: &mut sb,
-                            lean: &mut state.lean,
-                            pedaling: &mut state.pedaling,
-                        },
-                        two_wheel::Inputs {
-                            controls: ctl,
-                            thrust,
-                            road,
-                            slope,
-                            dt: input.dt,
-                            tuning: input.tuning,
-                        },
-                        if world.has_height() {
-                            Some(&mut height)
-                        } else {
-                            None
-                        },
-                    )
-                    .map_err(|_| MotionError::Controller)?;
-                if let Some(error) = height_error {
-                    return Err(error);
-                }
-                if let Some(fall) = fall {
-                    state.fell = Some(fall);
-                    state.tipped = Some(if state.lean >= 0. { 1 } else { -1 });
-                    let keep = if fall == two_wheel::Fall::Over {
-                        0.2
-                    } else {
-                        0.8
-                    };
-                    vx *= keep;
-                    vy *= keep;
-                }
-                substeps(vx, vy, input.dt, input.limits)?;
-                self.h = h;
-                self.w = w;
-                self.vx = vx;
-                self.vy = vy;
-                self.braking = braking;
-                self.skid_front = sf;
-                self.skid_back = sb;
-                out.fall = fall;
-                self.chassis = Chassis::TwoWheel(kind, state);
+                let has_height = world.has_height();
+                let mut height = |car: &Car, x, y| world.height(car, x, y);
+                out.fall = super::cycle_velocity::advance(
+                    self,
+                    super::cycle_velocity::Input {
+                        controls: ctl,
+                        thrust,
+                        road,
+                        slope,
+                        dt: input.dt,
+                        tuning: input.tuning,
+                        limits: input.limits,
+                    },
+                    if has_height { Some(&mut height) } else { None },
+                )?;
             }
         }
         // Source TreeEscape.begin/end enclose movement, after velocity handling.

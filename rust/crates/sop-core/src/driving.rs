@@ -12,6 +12,8 @@ pub mod bridge;
 mod chassis;
 #[path = "driving_cycle.rs"]
 pub mod cycle;
+#[path = "cycle_velocity.rs"]
+pub mod cycle_velocity;
 #[path = "motion.rs"]
 pub mod motion;
 #[path = "native_coast.rs"]
