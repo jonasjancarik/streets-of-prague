@@ -1,0 +1,174 @@
+{
+  "scope": "isolated full-circle scalar/dispatch audit; no curve AA implementation or production Draw admission",
+  "skia": "3279352fdf1fbbd01a6dd024a52d3f178a6d5f07",
+  "chromium": "refs/tags/158.0.8127.89",
+  "licenses": [
+    "LICENSE",
+    "../chromium/LICENSE",
+    "../chromium/canvas-path-LICENSE"
+  ],
+  "sources": [
+    {
+      "project": "chromium",
+      "path": "base/numerics/angle_conversions.h",
+      "sha256": "9110b3f9b5b2f7f050626d5f2e6f21b917ebd5c29bfad3234de1951a763ba3ae",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/base/numerics/angle_conversions.h?format=TEXT"
+    },
+    {
+      "project": "chromium",
+      "path": "base/numerics/safe_conversions.h",
+      "sha256": "d730a0709abd5426b6c89a4961451a45397cc4ee13c88176d9250b80723fd614",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/base/numerics/safe_conversions.h?format=TEXT"
+    },
+    {
+      "project": "chromium",
+      "path": "cc/paint/paint_op.cc",
+      "sha256": "25106670e4caf60b851482d62ef7895e3de9d67c57c325710ddd21dbdcdcf8ac",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/cc/paint/paint_op.cc?format=TEXT"
+    },
+    {
+      "project": "chromium",
+      "path": "cc/paint/skia_paint_canvas.cc",
+      "sha256": "332f26ac1ed237edd454e4033c7b50dae33f7266f547af61273fa170fac6b8ef",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/cc/paint/skia_paint_canvas.cc?format=TEXT"
+    },
+    {
+      "project": "skia",
+      "path": "include/core/SkPathBuilder.h",
+      "sha256": "af66117afa97c0c465e58832e4e46198cbda1bae590bf164d9a3bd4ef98b382f",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/core/SkPathBuilder.h"
+    },
+    {
+      "project": "skia",
+      "path": "include/core/SkRect.h",
+      "sha256": "03e5fb31037aa3a40191c92189da435c92062f3f3ad90be044a0df9b4692ac86",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/core/SkRect.h"
+    },
+    {
+      "project": "skia",
+      "path": "include/core/SkScalar.h",
+      "sha256": "dd0f81cdf750725537baa134ec2343098f60a9515ad9a4b048f5d3b1c9dc4a18",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/core/SkScalar.h"
+    },
+    {
+      "project": "skia",
+      "path": "include/private/SkFloatingPoint.h",
+      "sha256": "5ec4fc13cf8a4830392fc33d9e85d642f055a1de4cc30195ca6bd60da8dc9c2f",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/private/SkFloatingPoint.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkAnalyticEdge.cpp",
+      "sha256": "37e8b5d840de18358b97aab4aebc51f7901c1ebd1fb6507eec26219adfde53b1",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkAnalyticEdge.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkBitmapDevice.cpp",
+      "sha256": "cda4a5fa8cb6d2d9453b9549bb311b44890233aad89e6bf648925d12d831d45c",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkBitmapDevice.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkCanvas.cpp",
+      "sha256": "bbfbcf71995a1abb24e9c7b05d245b3ca7c229e013f358072a0f565f408d9d20",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkCanvas.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkDevice.cpp",
+      "sha256": "49c9613ed9fe008f42d119de426f34775acacbc3290f30bbef0bfaa0a801203a",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkDevice.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkDraw.cpp",
+      "sha256": "8d6e5b9e617cd11477e0740ff4f57d4563389f63f13c691197c66356474c4c86",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkDraw.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkEdgeBuilder.cpp",
+      "sha256": "1261e0d4cc6b4f4b38fdb4de8c8fcfe39927673f059bea6e871c31f5d48f7f68",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkEdgeBuilder.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkGeometry.cpp",
+      "sha256": "0011e5054c4b3c7a5e2c2951c93a609019b0ff2b1d4f315b1961fdf9118523d6",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkGeometry.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPath.cpp",
+      "sha256": "20714598e286e2765a9457e8ada925a5a55daef3f3f47beca3a3c412b6fc76d9",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPath.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPathBuilder.cpp",
+      "sha256": "8741c35d9ff036f44a4420b8dd6649bb0623338d7f631f43d4a88d1dfe2579d5",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathBuilder.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPathMakers.h",
+      "sha256": "e0cbe3e3fa352f05ae47153f611f7ef59ee049cd8ed84c8e1bdbcde84d8845f3",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathMakers.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPathPriv.cpp",
+      "sha256": "7cf0a6dff154b1ec9b99adad837c5949939bbb07cc4a307ba2509753ff0a7906",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathPriv.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPathPriv.h",
+      "sha256": "494e6c4b4777d2609b890a54fe5fb701d7281b06a63359e4f9064284ae914147",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathPriv.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPathRawShapes.cpp",
+      "sha256": "20c1c39c3991e002ecfbf350e467f97dbfe92f959d29821d32968e36022bf87a",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathRawShapes.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPathRawShapes.h",
+      "sha256": "150b165534ecb8d596e87c038184a99cf53534d6ae0dcd0765c93b988dd39067",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathRawShapes.h"
+    },
+    {
+      "project": "chromium",
+      "path": "third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc",
+      "sha256": "98f495f6ac7fffa98995733fcd1f6f2cb6d05023966d46617c48c8b7141a1afc",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc?format=TEXT"
+    },
+    {
+      "project": "chromium",
+      "path": "third_party/blink/renderer/modules/canvas/canvas2d/canvas_path.cc",
+      "sha256": "33889d3d90f9df02c5145160b1c42b018f04287c237af980940f5603ba614d6a",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/third_party/blink/renderer/modules/canvas/canvas2d/canvas_path.cc?format=TEXT"
+    },
+    {
+      "project": "chromium",
+      "path": "third_party/blink/renderer/modules/canvas/canvas2d/canvas_path.h",
+      "sha256": "f6724d0ab95c02f66fd62a73162b18a05c141c2f2a645b32e648545595452a15",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/third_party/blink/renderer/modules/canvas/canvas2d/canvas_path.h?format=TEXT"
+    },
+    {
+      "project": "chromium",
+      "path": "third_party/blink/renderer/platform/geometry/path_builder.cc",
+      "sha256": "fec7d69e3349ca30f408ce55fdd2bebe06adb940b564f8f26b0cff65cd8cee94",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/third_party/blink/renderer/platform/geometry/path_builder.cc?format=TEXT"
+    },
+    {
+      "project": "chromium",
+      "path": "third_party/blink/renderer/platform/runtime_enabled_features.json5",
+      "sha256": "3cc049104f67fd25e139e9e205651f1de0b0de0f0bada088b14758086d38785e",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/third_party/blink/renderer/platform/runtime_enabled_features.json5?format=TEXT"
+    }
+  ]
+}
