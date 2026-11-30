@@ -1,7 +1,7 @@
 {
   "revision": "3279352fdf1fbbd01a6dd024a52d3f178a6d5f07",
   "license": "LICENSE",
-  "scope": "line-only white-on-transparent even-odd Canvas occupancy, bounded Rust data preparation",
+  "scope": "line-only white-on-transparent masks and ordered opaque black/white even-odd fills, bounded Rust data preparation",
   "sources": [
     {
       "path": "LICENSE",
@@ -92,6 +92,31 @@
       "path": "include/private/SkFloatingPoint.h",
       "sha256": "5ec4fc13cf8a4830392fc33d9e85d642f055a1de4cc30195ca6bd60da8dc9c2f",
       "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/private/SkFloatingPoint.h"
+    },
+    {
+      "path": "src/core/Sk4px.h",
+      "sha256": "759fca3a77987124c7384c0226599acaf3ad29a59d54ea60d20f4a3aedf749e6",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/Sk4px.h"
+    },
+    {
+      "path": "src/core/SkVx.h",
+      "sha256": "b2592338b480262e46f76fce7c5717e65d66fc7f24cdf67742fc9f29f3f8b62f",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkVx.h"
+    },
+    {
+      "path": "src/core/SkBlitRow_D32.cpp",
+      "sha256": "8e63920dd93a3f8bfd4e202b1cafc7e76c3edec1c2152859b2ff1f6beed0f5d6",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkBlitRow_D32.cpp"
+    },
+    {
+      "path": "src/opts/SkBlitRow_opts.h",
+      "sha256": "8045dcc0a825b327488056bc61d82ab5dc347c75a0a62175d2f2697195dfa196",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/opts/SkBlitRow_opts.h"
+    },
+    {
+      "path": "src/opts/SkBlitMask_opts.h",
+      "sha256": "d1a3c198c58ee495213e918d800b81721338bd4960061f9088c510e15cd3f409",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/opts/SkBlitMask_opts.h"
     }
   ]
 }

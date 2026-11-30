@@ -5,6 +5,8 @@ actual `ground.ts::levelMask` path: line-only closed rings, a separate white fil
 per polygon, even-odd contours, identity Canvas transform and a transparent
 destination. It returns owned binary occupancy cells. It is not a general Canvas
 renderer and admits no curves, strokes, other paint/blending modes or clip paths.
+The separate [opaque fill API](rust-canvas-opaque.md) reuses the walkers while
+preserving this white-on-transparent occupancy API and its 598 reference masks.
 The integration branch now uses this kernel in `levels::Mask`; its production
 world-coordinate adapter passes the complete corpus without a boundary tolerance.
 See [integrated mask qualification](rust-canvas-masks.md). The standalone kernel

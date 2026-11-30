@@ -1,7 +1,8 @@
 // Copyright 2006, 2016 The Android Open Source Project.
+// Copyright 2015 Google Inc.
 // Pinned SkScan_AAAPath/SkBlitter/SkColorData arithmetic; BSD license in rust/third_party/skia.
 use super::{
-    Error, Work,
+    Error, Output, Paint, Work,
     edge::{ONE, ceil, mul, round},
 };
 pub(super) fn partial(a: u8, height: i32) -> u8 {
@@ -28,6 +29,7 @@ pub(super) struct Blitter<'a> {
     pub temp: &'a mut [u8],
     pub small: bool,
     pub clipped: bool,
+    pub mode: Output,
     pub work: &'a mut Work,
 }
 impl Blitter<'_> {
@@ -45,7 +47,8 @@ impl Blitter<'_> {
         let threshold = if self.small { 1 } else { 8 };
         for (a, out) in self.alpha.iter().zip(self.output.iter_mut()) {
             if *a >= threshold {
-                *out = 255;
+                let a = if !self.small && *a > 247 { 255 } else { *a };
+                Self::ordinary(self.mode, out, a);
             }
         }
         Ok(())
@@ -55,7 +58,41 @@ impl Blitter<'_> {
         if a != 0
             && let Some(i) = self.index(x, y)
         {
-            self.output[i] = 255;
+            Self::ordinary(self.mode, &mut self.output[i], a);
+        }
+        Ok(())
+    }
+    fn ordinary(mode: Output, dst: &mut u8, a: u8) {
+        match mode {
+            Output::Mask => {
+                if a != 0 {
+                    *dst = 255;
+                }
+            }
+            Output::Opaque(paint) => {
+                // Pinned Color32/blitV/AntiH and Sk4px A8 mask: premultiplied
+                // source is a for white,0 for black; destination scale is256-a.
+                *dst = ((if paint == Paint::White { a as u32 } else { 0 })
+                    + ((*dst as u32 * (256 - a as u32)) >> 8)) as u8;
+            }
+        }
+    }
+    fn h2(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
+        self.work.take(1)?;
+        if let Some(i) = self.index(x, y) {
+            match self.mode {
+                Output::Mask => {
+                    if ((255u32 * (a as u32 + (a as u32 >> 7))) >> 8) != 0 {
+                        self.output[i] = 255;
+                    }
+                }
+                Output::Opaque(Paint::Black) => Self::ordinary(self.mode, &mut self.output[i], a),
+                Output::Opaque(Paint::White) => {
+                    let scale = a as u32 + (a as u32 >> 7);
+                    self.output[i] =
+                        ((255 * scale + self.output[i] as u32 * (256 - scale)) >> 8) as u8;
+                }
+            }
         }
         Ok(())
     }
@@ -133,12 +170,8 @@ impl Blitter<'_> {
             }
             // Opaque_Blitter::blitAntiH2 uses SkFastFourByteInterp, a+(a>>7),
             // unlike ordinary blitV/AntiH's a+1. White alpha1 truncates to0.
-            self.direct(x, y, ((255u32 * (a as u32 + (a as u32 >> 7))) >> 8) as u8)?;
-            self.direct(
-                x + 1,
-                y,
-                ((255u32 * (b as u32 + (b as u32 >> 7))) >> 8) as u8,
-            )
+            self.h2(x, y, a)?;
+            self.h2(x + 1, y, b)
         } else {
             self.add(x, y, a)?;
             self.add(x + 1, y, b)
