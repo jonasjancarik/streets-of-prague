@@ -1,0 +1,71 @@
+{
+  "fixture": {
+    "repository": "https://github.com/RustAudio/rodio",
+    "revision": "685e05765c2aff8fbb51e32cda5b18428d09ffbe",
+    "path": "assets/RL.mp3",
+    "license": "MIT",
+    "copyright": "The Rodio Project Contributors",
+    "asset_addition": "7eb13be2883039fcdc72a106e5fa76be54a76aa5",
+    "original_rl_addition": "268dddae64a9370831dccd841313d0ecf15d719a",
+    "bytes": 439110,
+    "sha256": "e3a70cbef9b07c0324f6131edd6424329daf6301282ed5723139161fd2471105"
+  },
+  "browser": "158.0.8127.89",
+  "packet_count": 1050,
+  "packet_stream_sha256": "c58f37aacd00f1116d0d318cc0276777892192d227d7355d821aa01bf871e901",
+  "boundary": "actual MpaReader gapless=false output frames; no initial Info/Xing frame",
+  "raw": {
+    "frames": 1209600,
+    "native_frames": 1209600,
+    "channels": 2,
+    "sample_rate": 44100,
+    "comparison_offset": 0,
+    "frame_count_equal": true,
+    "max_error": 0,
+    "unequal_samples": 0,
+    "unequal_sample_bits": 0,
+    "normalized_error": 0,
+    "correlation": 1,
+    "delta_db": 0,
+    "per_channel": [
+      {
+        "energy": 42025.50293183571,
+        "peak": 0.7968622446060181
+      },
+      {
+        "energy": 56013.30503728967,
+        "peak": 0.7852632403373718
+      }
+    ],
+    "bit_exact": true
+  },
+  "whole_file": {
+    "frames": 1208256,
+    "native_frames": 1209600,
+    "channels": 2,
+    "sample_rate": 44100,
+    "comparison_offset": 0,
+    "frame_count_equal": false,
+    "max_error": 1.538114845752716,
+    "unequal_samples": 2416512,
+    "unequal_sample_bits": 2416512,
+    "normalized_error": 1.735616549537243,
+    "correlation": -0.5066395727082138,
+    "delta_db": -0.002636280016346981,
+    "per_channel": [
+      {
+        "energy": 42025.50293183446,
+        "peak": 0.7968622446060181
+      },
+      {
+        "energy": 56013.305037144564,
+        "peak": 0.7852632403373718
+      }
+    ],
+    "bit_exact": false
+  },
+  "offset_search": false,
+  "trim": false,
+  "gain_fit": false,
+  "live_station_ready": false
+}

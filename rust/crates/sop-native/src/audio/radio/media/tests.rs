@@ -1,6 +1,8 @@
 use super::*;
 #[path = "http_tests.rs"]
 mod http_tests;
+#[path = "mp3_stereo_tests.rs"]
+mod mp3_stereo_tests;
 #[path = "mp3_tests.rs"]
 mod mp3_tests;
 use serde_json::{Value, json};

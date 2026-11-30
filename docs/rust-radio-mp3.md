@@ -133,6 +133,9 @@ Chrome version that differs from the pinned reference.
 A constructed four-frame standard MPEG1 LayerIII stereo silence stream also
 matches Chrome: 4,608 frames, two channels, peak zero. That is a narrow stereo
 profile check, not a nonzero stereo quality corpus.
+The later [nonzero stereo raw-codec checkpoint](rust-radio-mp3-stereo.md)
+adds bit-exact real two-channel evidence while explicitly retaining its failed
+whole-file metadata/timeline comparison.
 
 From this worktree, set SOP_MP3_PCM to an absolute output path ending
 `.codex-attachments/mp3-reference/native.f32`, run the

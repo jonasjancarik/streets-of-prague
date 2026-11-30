@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/RustAudio/rodio",
+  "revision": "685e05765c2aff8fbb51e32cda5b18428d09ffbe",
+  "path": "assets/RL.mp3",
+  "license": "MIT",
+  "copyright": "The Rodio Project Contributors",
+  "asset_addition": "7eb13be2883039fcdc72a106e5fa76be54a76aa5",
+  "original_rl_addition": "268dddae64a9370831dccd841313d0ecf15d719a",
+  "bytes": 439110,
+  "sha256": "e3a70cbef9b07c0324f6131edd6424329daf6301282ed5723139161fd2471105"
+}
