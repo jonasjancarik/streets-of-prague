@@ -30,14 +30,17 @@ contracts; they may not create competing boarding or player transition logic.
 
 ## First shared contracts
 
-`sop-core::presentation::extract` is called by native refresh. It returns a fixed
+`sop-core::presentation::try_extract` is called by native refresh. It returns a fixed
 owned foreground frame, with map-space double transforms, horizontal velocity,
 support level, model identity, visibility and animation inputs. It retains no tile
 references and creates no GPU resources. The renderer owns upload buffers,
 skeleton palettes and bindings. The current IDs identify the player and foreground
-car within one `Game` lifetime; **dynamic actor allocation, lifetime generations,
-traffic ownership and save actor references are not yet implemented contracts**.
-Extend those before admitting dependent city agents.
+car within one `Game` lifetime. Dynamic city actors now use one host-wide
+`CityIds` allocator with generation-bearing identities and non-Clone leases.
+Traffic owns admitted vehicles; a shunt transfers the same vehicle and lease to
+the loose owner. GPU recovery preserves these CPU owners. City lifetime references
+are not added to the source player-save schema; a fresh process creates a fresh
+population. Full all-actor world and saved ownership transitions remain open.
 
 World meshes now retain independent `MaterialRange` entries (`FlatLit`,
 `TunnelWall`, `TunnelSoffit`). Spatial chunks and GPU pages retain the family;
