@@ -11,6 +11,7 @@ mod hatch;
 mod hatch_cabin;
 mod hatch_geometry;
 mod hatch_wheels;
+pub mod near_traffic;
 pub mod traffic;
 pub use hatch::{HatchDraw, HatchFittings, HatchSurface, HatchVertex, PreparedHatch};
 mod parachute;
