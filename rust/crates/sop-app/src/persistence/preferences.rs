@@ -233,7 +233,7 @@ impl Preferences {
             }
         }
         audio.anc = read(store, "anc").as_deref() == Some("on");
-        audio.radio_on = read(store, "radio").as_deref() != Some("off");
+        audio.radio_on = radio_intent(store);
         let tab = read(store, "settingsTab")
             .as_deref()
             .and_then(SettingsTab::parse)
@@ -257,8 +257,8 @@ impl Preferences {
         // Without a Radio backend, source setRadioSaved has no in-memory flag;
         // its getter reads storage again, including default-on read failures.
         if let PreferenceEdit::Radio(v) = edit {
-            let outcome = persist(store, "radio", if v { "on" } else { "off" });
-            self.audio.radio_on = read(store, "radio").as_deref() != Some("off");
+            let outcome = save_radio_intent(v, store);
+            self.audio.radio_on = radio_intent(store);
             return outcome;
         }
         let (key, value) = match edit {
@@ -322,6 +322,15 @@ fn persist(store: &mut impl Storage, key: &str, value: &str) -> PersistenceOutco
     } else {
         PersistenceOutcome::Failed
     }
+}
+/// Source setRadioSaved: a caught write, with no additional getter/readback.
+/// The backend-absent Preferences edit intentionally retains its later reread.
+pub fn save_radio_intent(on: bool, store: &mut impl Storage) -> PersistenceOutcome {
+    persist(store, "radio", if on { "on" } else { "off" })
+}
+/// Source radioOn: the exact caught read/default, also used after no-backend edits.
+pub fn radio_intent(store: &impl Storage) -> bool {
+    read(store, "radio").as_deref() != Some("off")
 }
 fn volume_clamp(n: f64) -> f64 {
     if n == 0.0 { 0.0 } else { n.clamp(0.0, 2.0) }
