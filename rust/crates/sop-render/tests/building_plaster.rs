@@ -4,6 +4,8 @@ mod building_plaster_base;
 mod building_plaster_mips;
 #[path = "../src/canonical_hash.rs"]
 mod canonical_hash;
+#[path = "../src/device_loss.rs"]
+mod device_loss;
 use building_plaster_base::*;
 use building_plaster_mips as m;
 use std::{
@@ -182,7 +184,7 @@ fn bounded_mip_plan_native_portable_format_sampling_and_downlevel_requirements()
     assert_eq!(m::PLAN.passes, 9);
     assert_eq!(m::PLAN.temporary_views, 18);
     assert_eq!(m::PLAN.temporary_binds, 9);
-    assert_eq!(m::PLAN.temporary_bundles, 9);
+    assert_eq!(m::PLAN.temporary_bundles, 0);
     assert_eq!(m::PREPARATION_WAIT, std::time::Duration::from_secs(30));
     let s = m::mip_sampler();
     assert_eq!(s.min_filter, wgpu::FilterMode::Linear);
@@ -240,10 +242,16 @@ fn gpu_api_owner_accessors_and_send_are_compile_checked_without_a_device() {
         let _ = r.check_owner(o);
         let _ = (r.texture(), r.mip_count(), r.source_version(), r.plan());
     }
-    fn signature(d: &wgpu::Device, q: &wgpu::Queue, o: &Arc<()>, b: &CanonicalPlasterBase) {
+    fn signature(
+        d: &wgpu::Device,
+        q: &wgpu::Queue,
+        o: &Arc<()>,
+        loss: &device_loss::DeviceLossState,
+        b: &CanonicalPlasterBase,
+    ) {
         #[cfg(not(target_arch = "wasm32"))]
         fn send<T: Send>(_: T) {}
-        let future = m::prepare(d, q, o, b, format(), wgpu::DownlevelFlags::all());
+        let future = m::prepare(d, q, o, loss, b, format(), wgpu::DownlevelFlags::all());
         #[cfg(not(target_arch = "wasm32"))]
         send(future);
         #[cfg(target_arch = "wasm32")]
@@ -251,4 +259,7 @@ fn gpu_api_owner_accessors_and_send_are_compile_checked_without_a_device() {
     }
     let _ = access;
     let _ = signature;
+    let _ = device_loss::DeviceLossState::install_at_creation;
+    let _ = device_loss::DeviceLossState::is_lost;
+    let _ = device_loss::DeviceLossState::poll_and_check;
 }

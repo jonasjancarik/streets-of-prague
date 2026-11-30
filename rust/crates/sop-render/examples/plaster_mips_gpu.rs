@@ -6,6 +6,8 @@ mod building_plaster_base;
 mod building_plaster_mips;
 #[path = "../src/canonical_hash.rs"]
 mod canonical_hash;
+#[path = "../src/device_loss.rs"]
+mod device_loss;
 use anyhow::{Context, Result, ensure};
 use building_plaster_base::{
     BASE_BYTES, CANONICAL_DECODE_REGRESSION_BUDGET, CanonicalPlasterBase, ENCODED_BYTES, LEVELS,
@@ -103,15 +105,19 @@ struct Device {
     device: wgpu::Device,
     queue: wgpu::Queue,
     owner: Arc<()>,
+    loss: device_loss::DeviceLossState,
     profile: Profile,
 }
 fn request(adapter: &wgpu::Adapter, profile: Profile) -> Result<Device> {
     let caps = Capabilities::inspect(adapter, profile);
     let (device, queue) = block_on(adapter.request_device(&caps.device_descriptor()))??;
+    let owner = Arc::new(());
+    let loss = device_loss::DeviceLossState::install_at_creation(&device, &owner);
     Ok(Device {
         device,
         queue,
-        owner: Arc::new(()),
+        owner,
+        loss,
         profile,
     })
 }
@@ -124,6 +130,7 @@ fn prepared(
         &d.device,
         &d.queue,
         &d.owner,
+        &d.loss,
         base,
         adapter.get_texture_format_features(m::FORMAT),
         adapter.get_downlevel_capabilities().flags,
@@ -273,7 +280,7 @@ fn main() -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &json!({"gpu_executed":false,"gpu_qualified":false,"base_sha256":hex(&canonical_hash::sha256(base.rgba_upload())),"base_bytes":BASE_BYTES,"cpu_retained_bytes":base.retained_cpu_bytes(),"source_version":base.source_version(),"mip_levels":LEVELS,"retained_gpu_texture_bytes":m::PLAN.retained_texture_bytes,"preparation_uniform_bytes":m::PLAN.temporary_uniform_bytes,"passes":m::PLAN.passes,"source_report_sha256":reference["source_report_sha256"],"decode_regression_budget":CANONICAL_DECODE_REGRESSION_BUDGET})
+                &json!({"gpu_executed":false,"gpu_qualified":false,"base_sha256":hex(&canonical_hash::sha256(base.rgba_upload())),"base_bytes":BASE_BYTES,"cpu_retained_bytes":base.retained_cpu_bytes(),"source_version":base.source_version(),"mip_levels":LEVELS,"retained_gpu_texture_bytes":m::PLAN.retained_texture_bytes,"preparation_uniform_bytes":m::PLAN.temporary_uniform_bytes,"passes":m::PLAN.passes,"temporary_bundles":m::PLAN.temporary_bundles,"source_report_sha256":reference["source_report_sha256"],"decode_regression_budget":CANONICAL_DECODE_REGRESSION_BUDGET})
             )?
         );
         return Ok(());
@@ -327,6 +334,19 @@ fn main() -> Result<()> {
     let ready = prepared(&adapter, &a, &base)?;
     let native = compare(&readback(&a, &ready)?, &expected, "native", &out)?;
     let b = request(&adapter, Profile::Portable)?;
+    ensure!(
+        block_on(m::prepare(
+            &b.device,
+            &b.queue,
+            &a.owner,
+            &a.loss,
+            &base,
+            adapter.get_texture_format_features(m::FORMAT),
+            adapter.get_downlevel_capabilities().flags
+        ))?
+        .is_err(),
+        "foreign device loss token accepted"
+    );
     let portable_device = device_details(&b);
     let portable_ready = prepared(&adapter, &b, &base)?;
     ensure!(
@@ -354,15 +374,23 @@ fn main() -> Result<()> {
         prepared(&adapter, &a, &base)
     }));
     let failure = match destroyed {
-        Ok(Err(e)) => json!({"actual_destroyed_device_error":true,"error":format!("{e:#}")}),
+        Ok(Err(e)) => {
+            let observed = a.loss.snapshot();
+            let actual = a.loss.is_lost()
+                && observed
+                    .as_ref()
+                    .is_some_and(|v| v.reason == wgpu::DeviceLostReason::Destroyed);
+            json!({"actual_destroyed_device_error":actual,"actual_loss_callback":observed.as_ref().map(|v|json!({"reason":format!("{:?}",v.reason),"message":v.message})),"lost_ready_rejected":ready.check_owner(&a.owner).is_err(),"error":format!("{e:#}")})
+        }
         Ok(Ok(_)) => json!({"actual_destroyed_device_error":false,"unexpected_ready":true}),
         Err(_) => json!({"actual_destroyed_device_error":false,"panic":true}),
     };
     let exact = native["all10_exact"] == true
         && portable["all10_exact"] == true
         && recreation["all10_exact"] == true
-        && failure["actual_destroyed_device_error"] == true;
-    let result = json!({"adapter":format!("{info:?}"),"devices":[native_device,portable_device,recreated_device],"source_reference":reference,"native":native,"portable":portable,"recreation":recreation,"foreign_owner_rejected":true,"stale_owner_rejected":true,"destroyed_device":failure,"all_device_gates_pass":exact,"gpu_qualified":false,"qualification":"Exact all10 source hashes required; no tolerance/CPU rounding fallback. Ready resources are not installed into any material/native scene. Root review still required."});
+        && failure["actual_destroyed_device_error"] == true
+        && failure["lost_ready_rejected"] == true;
+    let result = json!({"adapter":format!("{info:?}"),"devices":[native_device,portable_device,recreated_device],"preparation_resources":{"retained_texture_bytes":m::PLAN.retained_texture_bytes,"temporary_uniform_bytes":m::PLAN.temporary_uniform_bytes,"temporary_bundles":m::PLAN.temporary_bundles,"passes":m::PLAN.passes,"device_loss_message_cap":device_loss::MAX_RETAINED_MESSAGE_BYTES},"source_reference":reference,"native":native,"portable":portable,"recreation":recreation,"foreign_owner_rejected":true,"stale_owner_rejected":true,"destroyed_device":failure,"all_device_gates_pass":exact,"gpu_qualified":false,"qualification":"Exact all10 source hashes required; no tolerance/CPU rounding fallback. Ready resources are not installed into any material/native scene. Root review still required."});
     save(
         &out.join("native-plaster-mips.json"),
         &serde_json::to_vec_pretty(&result)?,

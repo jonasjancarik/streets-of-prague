@@ -3,6 +3,7 @@
 use super::building_plaster_base::{
     BASE_BYTES, CanonicalPlasterBase, LEVELS, MIP_BYTES, SOURCE_VERSION, WIDTH,
 };
+use super::device_loss::DeviceLossState;
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::Context;
 use anyhow::{Result, ensure};
@@ -31,7 +32,7 @@ pub const PLAN: PreparationPlan = PreparationPlan {
     passes: LEVELS - 1,
     temporary_views: 18,
     temporary_binds: 9,
-    temporary_bundles: 9,
+    temporary_bundles: 0,
 };
 pub fn validate_limits(l: &wgpu::Limits) -> Result<PreparationPlan> {
     ensure!(
@@ -149,7 +150,7 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
 /// Fully submitted/completed texture resources; not a material/profile qualification.
 /// Constructor/owner/resources stay crate-private. SourceScene is never changed.
 pub struct ReadyPlaster {
-    owner: Arc<()>,
+    device_loss: DeviceLossState,
     texture: wgpu::Texture,
     _view: wgpu::TextureView,
     _sampler: wgpu::Sampler,
@@ -165,11 +166,7 @@ impl ReadyPlaster {
         PLAN
     }
     pub(crate) fn check_owner(&self, owner: &Arc<()>) -> Result<()> {
-        ensure!(
-            Arc::ptr_eq(&self.owner, owner),
-            "plaster renderer owner mismatch"
-        );
-        Ok(())
+        self.device_loss.check_owner(owner)
     }
     pub(crate) fn texture(&self) -> &wgpu::Texture {
         &self.texture
@@ -181,6 +178,7 @@ pub(crate) async fn prepare(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     owner: &Arc<()>,
+    device_loss: &DeviceLossState,
     base: &CanonicalPlasterBase,
     format: wgpu::TextureFormatFeatures,
     downlevel: wgpu::DownlevelFlags,
@@ -189,12 +187,12 @@ pub(crate) async fn prepare(
     validate_format(format, downlevel)?;
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (queue, owner, base);
+        let _ = (queue, owner, device_loss, base);
         anyhow::bail!("source plaster GPU mip readiness is not qualified on Wasm; no CPU fallback");
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        prepare_native(device, queue, owner, base).await
+        prepare_native(device, queue, owner, device_loss, base).await
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -202,8 +200,10 @@ async fn prepare_native(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     owner: &Arc<()>,
+    device_loss: &DeviceLossState,
     base: &CanonicalPlasterBase,
 ) -> Result<ReadyPlaster> {
+    device_loss.poll_and_check(device, owner)?;
     let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -310,25 +310,13 @@ async fn prepare_native(
             ],
         })
     });
-    let bundles: [wgpu::RenderBundle; 9] = std::array::from_fn(|i| {
-        let mut b = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-            label: Some("literal source three-vertex mip bundle"),
-            color_formats: &[Some(FORMAT)],
-            depth_stencil: None,
-            sample_count: 1,
-            multiview: None,
-        });
-        b.set_pipeline(&pipeline);
-        b.set_bind_group(0, &binds[i], &[]);
-        b.draw(0..3, 0..1);
-        b.finish(&Default::default())
-    });
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
         label: Some("retained source plaster full mip sampling view"),
         dimension: Some(wgpu::TextureViewDimension::D2),
         ..Default::default()
     });
     let sampler = device.create_sampler(&material_sampler());
+    device_loss.poll_and_check(device, owner)?;
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("source nine ordered mip preparation passes"),
     });
@@ -346,7 +334,12 @@ async fn prepare_native(
             })],
             ..Default::default()
         });
-        p.execute_bundles(std::iter::once(&bundles[i]));
+        // One-time preparation needs no cached bundles. wgpu30 bundle finish
+        // is fatal on loss; direct pass/encoder errors are recoverable.
+        // Literal shader, pipeline, binding and draw inputs remain unchanged.
+        p.set_pipeline(&pipeline);
+        p.set_bind_group(0, &binds[i], &[]);
+        p.draw(0..3, 0..1);
     }
     let submission = queue.submit([encoder.finish()]);
     // Pop both scopes in LIFO order BEFORE any await (wgpu30 guard is !Send).
@@ -360,12 +353,13 @@ async fn prepare_native(
         .context("bounded source plaster mip preparation wait")?;
     let validation = validation.await;
     let oom = oom.await;
+    device_loss.poll_and_check(device, owner)?;
     ensure!(
         validation.is_none() && oom.is_none(),
         "source plaster preparation failed: {validation:?} {oom:?}"
     );
     Ok(ReadyPlaster {
-        owner: Arc::clone(owner),
+        device_loss: device_loss.clone(),
         texture,
         _view: view,
         _sampler: sampler,
