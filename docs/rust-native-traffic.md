@@ -53,7 +53,7 @@ away, so this run does not prove a near-player stop or impact interaction.
 
 At that checkpoint the next exact candidate was an unsupported bike, leaving ten
 active cars of 46 requested. Full population, country terrain, signals, parked
-city cars, pedestrians, trams, responders and furniture remain open. Traffic audio
+city cars, pedestrians, trams, responders and furniture remain open. NPC horns
 and traffic/free-body impact integration remain separate work. Missing systems
 are explicit in status and cannot count as a speed improvement. Source-global
 randomness and full-source population parity are not claimed for interrupted
@@ -69,3 +69,20 @@ observed, and the camera-facing captures do not establish a close visible impact
 Pause and actual GPU recreation again preserve the city state. This is a gameplay
 and rendering correctness check, not a performance measurement or full population
 acceptance. Add `--noon` to the smoke command to reproduce its controlled clock.
+
+Passing engine/tyre sound now receives the actual Traffic agents at the ordinary
+audio update cadence. It uses player position, actual occupied-car velocity and
+identity, current street-camera right (none overhead), and the existing nearest-four
+voice backend, Traffic bus, ANC, master and compressor. Detached loose cars are
+excluded as in the source traffic list. No new audio context or clock is created.
+The retained producer snapshot is bounded at 1,024 inputs (49,152 bytes).
+
+`node scripts/rust-traffic-smoke.mjs --facade-cache=.codex-attachments/cache/facade-directed-route --noon --audio`
+passed against the actual output in
+`docs/evidence/rust-traffic-smoke/1796056499603-19772/`. The shared output clock
+advanced, a nearby source reached the passing voices, Traffic gain and master mute
+used the real preferences, pause held submissions, and output resumed after actual
+GPU recreation. Passing queues reported zero full, invalid or incomplete frames.
+Four affected CPU tests also check actual mixed output, spatial/occupied filtering,
+pause/mute/gain and steady callback allocations. This does not claim a listening
+review, NPC horn coverage or complete audio fidelity.

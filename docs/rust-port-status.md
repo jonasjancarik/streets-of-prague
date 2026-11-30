@@ -35,8 +35,9 @@ defects are recorded there and remain open; this does not close a stage.
 
 The [live traffic preview](rust-native-traffic.md) now connects ten actual source
 cars, shared eight-class instancing, individual terrain holds, pause and real GPU
-recovery. Unsupported pending population, full world/actor inputs, impacts and
-traffic audio remain explicit gaps. The initial boundary-support failure is
+recovery. Live passing sound uses the actual shared audio output and preferences;
+NPC horns, unsupported pending population, full world/actor inputs and impacts
+remain explicit gaps. The initial boundary-support failure is
 preserved alongside the successful repair; no density or performance claim follows.
 
 | Stage | Implementation | Acceptance / outstanding work |
@@ -47,7 +48,7 @@ preserved alongside the successful repair; no density or performance claim follo
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
 | 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, exact Canvas structure masks, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Finish complete base-grid parity, deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
-| 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
+| 6 | In progress: ordinary source traffic preview with shared identity, retained instancing, individual terrain holds and passing sound | Complete population/world inputs, contact transfer, parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
 | 8 | In progress: retained source foreground, base lighting, fog/dome profile, shared audio mixer and multiple source voices | Full material/weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
 | 9 native | Source v1/v2 readers and atomic opt-in native save/resume integrated for the supported settled foot/hatch state | Remaining save fields/transitions, services, full input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |

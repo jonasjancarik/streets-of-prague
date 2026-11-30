@@ -41,6 +41,7 @@ function valid(s){
   assert(Number.isFinite(s.game.walker_support.gz),'walker lost actual tracked support');
   assert.equal(s.game.collisions,0,'ordinary stair path caused an unintended collision');
   assert.equal(s.follow_camera.error,null);assert.equal(s.eye_camera.error,null);assert(!s.camera_blocked);
+  assert.equal(s.presentation_error,null,'foreground presentation lost ready source support');
   assert(s.detailed_avatar.gpu_ready);assert(!s.game.driving&&!s.game.walker.flight);
   return s;
 }

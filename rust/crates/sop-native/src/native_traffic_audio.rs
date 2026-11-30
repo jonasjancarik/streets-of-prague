@@ -183,7 +183,7 @@ impl State {
         let backend = sound.map(audio::Sound::passing_stats);
         serde_json::json!({"scope":"native_known_traffic_agents","sources":self.inputs.len(),"nearest_m":self.nearest,
             "calls":self.calls,"submitted":self.submitted,"unavailable":self.unavailable,"no_device":self.no_device,"invalid":self.invalid,"max_heard":self.max_heard,
-            "last":self.last.map(|r|serde_json::json!({"outcome":format!("{:?}",r.outcome),"environment":r.environment.map(|v|format!("{v:?}")),"passing":r.passing.map(|v|format!("{v:?}"))})),
+            "last":self.last().map(|r|serde_json::json!({"outcome":format!("{:?}",r.outcome),"environment":r.environment.map(|v|format!("{v:?}")),"passing":r.passing.map(|v|format!("{v:?}"))})),
             "scratch_bytes":self.inputs.capacity()*std::mem::size_of::<audio::PassingInput>(),
             "backend":backend.map(|s|serde_json::json!({"queue_full":s.queue_full,"invalid":s.invalid,"retired":s.retired,"incomplete":s.incomplete}))})
     }

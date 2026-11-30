@@ -40,9 +40,6 @@ pub use foreground::{
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[cfg(test)]
 mod lifecycle;
-#[cfg(test)]
-#[path = "native_traffic_audio.rs"]
-mod native_traffic_audio_test;
 // CPU-only bridge for the sibling native traffic producer's tests. No device
 // constructor or production Sound/Voice ownership boundary changes.
 #[cfg(test)]

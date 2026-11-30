@@ -9,6 +9,7 @@ mod native_audio_preferences;
 mod native_audio_settings;
 mod native_follow;
 mod native_traffic;
+mod native_traffic_audio;
 mod native_tram;
 mod navigation;
 mod presentation;
@@ -243,6 +244,7 @@ struct App {
     last_frame: Instant,
     sound: Option<audio::Sound>,
     audio_events: native_audio::Events,
+    traffic_audio: native_traffic_audio::State,
     ambience: native_ambience::State,
     tram_audio: native_tram::State,
     scene_epoch: u32,
@@ -540,6 +542,43 @@ impl App {
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
         let key = self.car_key();
+        let (x, y) = if self.game.driving {
+            (self.game.car.x, self.game.car.y)
+        } else {
+            (self.game.walker.x, self.game.walker.y)
+        };
+        let right = (self.game.view != View::Overhead)
+            .then_some(self.camera)
+            .flatten()
+            .and_then(|camera| {
+                let forward = glam::DVec3::from(camera.target) - glam::DVec3::from(camera.eye);
+                let right = forward
+                    .cross(glam::DVec3::from(camera.up))
+                    .try_normalize()?;
+                Some(sop_app::sound::EarRight {
+                    x: right.x,
+                    z: right.z,
+                })
+            });
+        self.traffic_audio.update(
+            self.city_traffic
+                .as_ref()
+                .map_or(native_traffic_audio::Sources::Unavailable, |traffic| {
+                    native_traffic_audio::Sources::Known(traffic.agents())
+                }),
+            audio::PassingListener {
+                x,
+                y,
+                occupied: self.game.driving.then_some(audio::PassingOccupied {
+                    key,
+                    vx: self.game.car.vx,
+                    vy: self.game.car.vy,
+                }),
+                right,
+            },
+            0., // No helicopter is admitted by the current native player profile.
+            self.sound.as_mut(),
+        );
         let revision = self.streaming.as_ref().map(|s| s.navigation.revision());
         self.audio_events
             .material(self.game.driving, dt, revision, || {
@@ -1997,6 +2036,7 @@ impl App {
             });
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
+            value["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
             value["hospital_error"] = serde_json::json!(self.hospital_error);
             value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
             value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
@@ -3515,6 +3555,7 @@ fn main() -> Result<()> {
         last_frame: Instant::now(),
         sound: None,
         audio_events: native_audio::Events::default(),
+        traffic_audio: native_traffic_audio::State::new(),
         ambience: native_ambience::State::new(streamed && !mute),
         tram_audio: native_tram::State::new(streamed && !mute),
         scene_epoch: 1,

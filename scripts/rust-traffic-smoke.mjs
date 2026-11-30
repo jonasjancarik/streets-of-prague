@@ -16,6 +16,7 @@ import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
 const noon=process.argv.includes('--noon');
+const audio=process.argv.includes('--audio');
 const seconds=Number(option('seconds')??30);
 assert(Number.isInteger(seconds)&&seconds>=10&&seconds<=60,'--seconds must be an integer from10 to60');
 assert(option('facade-cache'), 'pass --facade-cache=PATH for the existing directed local cache');
@@ -46,6 +47,7 @@ async function call(command) {
 function valid(s, population = false) {
   assert.equal(s.handling, 'physical'); assert(s.ground_ready && Number.isFinite(s.ground) && !s.blocked, 'invalid player ground');
   assert.equal(s.follow_camera.error, null); assert(!s.camera_blocked);
+  assert.equal(s.presentation_error,null,'foreground presentation lost ready source support');
   assert.equal(s.game.collisions, 0, 'unexpected foreground collision');
   assert(s.traffic?.requested, 'build must expose requested live traffic status');
   if (s.traffic.state) {
@@ -82,7 +84,7 @@ function valid(s, population = false) {
 function mark(label, s = last) {
   assert(trace.length < 48, 'bounded traffic trace exhausted');
   trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused},
-    progress:s.progress, traffic:s.traffic, graphics:s.graphics});
+    progress:s.progress, traffic:s.traffic, traffic_audio:s.traffic_audio, audio_context:s.audio_context, graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
   const until = Date.now()+90000;
@@ -123,7 +125,7 @@ async function launch(extra=[]) {
   const reservation = createServer();
   await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port = reservation.address().port; await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args = ['--stream','--source-atmosphere','--traffic','--scripted','--mute','--diagnostics','basic',
+  const args = ['--stream','--source-atmosphere','--traffic','--scripted',...(!audio?['--mute']:[]),'--diagnostics','basic',
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--facade-cache',facadeCache,
     '--save-dir',profile,'--test-port',String(port),'--width','960','--height','640',...extra];
   child = spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -149,6 +151,10 @@ try {
     positions.clear();moved.clear();approaches=0;stoppedNearPlayer=0;nearest=Infinity;
     logName='native.log';s=await launch(['--resume','hand:1']);assertNoonResume(s,noonSeed);
   }
+  if(audio){
+    s=await call({op:'audio_start'});
+    assert(s.audio.device&&s.audio_context.present&&s.audio_context.running,`actual audio output unavailable: ${s.audio_context.error}`);
+  }
   for(let i=0;i<600;i++){s=await step();if(s.traffic.state?.active>0&&!s.traffic.waiting_graph)break;if(i%30===0)await sleep(25);}
   valid(s,true); mark('admitted',s);
   // Small real player approach; never place, reset or teleport a traffic actor.
@@ -160,6 +166,20 @@ try {
   }
   assert(moved.size>0,`no city ID changed its current map transform over ${seconds} simulation seconds`);
   valid(s,true);
+  if(audio){
+    assert(s.traffic_audio.submitted>0&&s.traffic_audio.max_heard>0,'actual nearby traffic was not submitted to passing output');
+    assert.equal(s.traffic_audio.invalid,0,'invalid actual passing source/listener');
+    assert(s.audio_context.clock_frames>0,'shared output clock did not run');
+    mark('passing-output',s);
+    s=await call({op:'audio_volume',bus:'traffic',value:0});await step();
+    assert.equal(last.audio_preferences.volumes[2],0);
+    s=await call({op:'audio_volume',bus:'traffic',value:1});await step();
+    s=await call({op:'audio',on:false});await step();
+    assert(!last.audio_on&&last.audio_context.running,'mute should retain the running source context');
+    s=await call({op:'audio',on:true});await step();
+    assert(last.audio_on&&last.audio_context.running);
+    mark('passing-gain-mute-restored',last);
+  }
   for(const view of ['third','eye','overhead'])await shot(`traffic-${view}`,view);
   for(const [i,yaw]of [Math.PI/2,Math.PI,-Math.PI/2].entries()){
     if(captures.some(c=>c.draw.city_car_instances>0))break;
@@ -170,6 +190,7 @@ try {
   s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress};
   for(let i=0;i<30;i++)s=await step({throttle:1});
   assert.deepEqual({poses:transforms(s),state:s.traffic.state,progress:s.progress},frozen,'paused step advanced traffic/progress');
+  if(audio){assert(!s.audio_context.running);assert.equal(s.traffic_audio.last.passing,'Held');}
   mark('paused-frozen',s);
   const generation=s.graphics.generation, stable={poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids};
   const bodyBefore=captures[0].body_cpu_bytes;
@@ -181,7 +202,7 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:false,global_source_parity:false,
-    visual_review_required:true,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,audio_output_checked:audio,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{
