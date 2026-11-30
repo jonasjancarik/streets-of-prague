@@ -39,6 +39,9 @@ pub struct Events {
     horn_held: bool,
     horn_calls: u64,
     horn_last: Option<audio::HornSubmission>,
+    weather_calls: u64,
+    weather_last: Option<audio::WeatherSubmission>,
+    weather_error: Option<&'static str>,
 }
 impl Default for Events {
     fn default() -> Self {
@@ -62,6 +65,9 @@ impl Default for Events {
             horn_held: false,
             horn_calls: 0,
             horn_last: None,
+            weather_calls: 0,
+            weather_last: None,
+            weather_error: None,
         }
     }
 }
@@ -89,6 +95,8 @@ impl Events {
         self.shelter_error = None;
         self.horn_held = false;
         self.horn_last = None;
+        self.weather_last = None;
+        self.weather_error = None;
         if let Some(sound) = sound {
             sound.begin_epoch(self.epoch());
         }
@@ -98,6 +106,30 @@ impl Events {
             self.gait.reset();
         }
         self.gait_active = active;
+    }
+    /// Current owned Weather plus the qualified passage/roof shelter result.
+    /// An unavailable shelter is not a dry/open replacement frame.
+    pub fn weather(
+        &mut self,
+        conditions: sop_core::weather::Conditions,
+        sound: Option<&mut audio::Sound>,
+    ) {
+        let frame = match weather_frame(conditions, self.shelter) {
+            Ok(frame) => frame,
+            Err(error) => {
+                self.weather_error = Some(error);
+                self.weather_last = None;
+                return;
+            }
+        };
+        self.weather_error = None;
+        self.weather_last = sound.map(|s| {
+            self.weather_calls = self
+                .weather_calls
+                .checked_add(1)
+                .expect("weather audio call count exhausted");
+            s.weather(frame)
+        });
     }
     pub fn gait_active(&self) -> bool {
         self.gait_active
@@ -287,6 +319,7 @@ impl Events {
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let mut value = self.base_status(sound);
         value["horn"] = serde_json::json!({"held":self.horn_held,"calls":self.horn_calls,"last":self.horn_last.map(|v|format!("{v:?}")),"stats":sound.map(|s|{let v=s.horn_stats();serde_json::json!({"queue_full":v.queue_full,"bell_full":v.bell_full,"retired":v.retired})})});
+        value["weather"] = serde_json::json!({"calls":self.weather_calls,"last":self.weather_last.map(|v|format!("{v:?}")),"input_error":self.weather_error,"stats":sound.map(|s|{let v=s.weather_stats();serde_json::json!({"queue_full":v.queue_full,"thunder_full":v.thunder_full,"invalid":v.invalid,"retired":v.retired})})});
         value["mix"]=sound.map(|s|{let m=s.mix_stats();serde_json::json!({"queue_full":m.queue_full,"stale":m.stale,"duplicate":m.duplicate,"ducked":m.ducked,"duck_guard":m.duck_guard})}).into();
         value["feet"] = serde_json::json!({"active":self.gait_active,"contacts":self.contacts,"calls":self.foot_calls,"phase":self.gait.phase,"strength":self.gait.strength,"landing":self.gait.landing,"shelter":self.shelter,"shelter_error":self.shelter_error.map(|e|format!("{e:?}")),"recent":self.feet.iter().map(|r|serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"kind":match r.input.kind{Contact::Step=>"step",Contact::Land=>"land"},"strength":r.input.strength,"footing":r.input.footing,"world_error":r.error.map(|e|format!("{e:?}")),"shelter":r.input.shelter,"delivery":r.result.map_or_else(||"no_device".to_owned(),|s|format!("{s:?}"))})).collect::<Vec<_>>()});
         value
@@ -300,6 +333,24 @@ impl Events {
             serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"distance":r.spatial.distance,"east":r.spatial.east,"north":r.spatial.north,"right":r.spatial.right.map(|r|[r.x,r.z]),"delivery":r.result.map_or_else(||"no_device".to_owned(),|s|format!("{s:?}")),"recipe":recipe})
         }).collect::<Vec<_>>()})
     }
+}
+
+fn weather_frame(
+    conditions: sop_core::weather::Conditions,
+    shelter: Option<f64>,
+) -> Result<audio::WeatherFrame, &'static str> {
+    let shelter = shelter.ok_or("source shelter inputs are unavailable")?;
+    // Source's counter is a JavaScript Number. Do not silently round a foreign
+    // integer snapshot before scheduling an audible strike transition.
+    if conditions.strikes > (1u64 << 53) - 1 {
+        return Err("source strike counter exceeds exact Number range");
+    }
+    Ok(audio::WeatherFrame {
+        rain: conditions.rain,
+        snow: conditions.snow,
+        shelter,
+        strikes: Some(conditions.strikes as f64),
+    })
 }
 
 pub fn foreground(
@@ -336,6 +387,45 @@ pub fn foreground(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn weather_uses_owned_conditions_and_never_fabricates_unavailable_shelter_or_strikes() {
+        let mut events = Events::default();
+        let clear = sop_core::weather::Conditions::default();
+        events.weather(clear, None);
+        assert!(events.weather_error.is_none());
+        assert_eq!(events.weather_calls, 0); // No device is not a queued callback.
+        events.shelter = None;
+        events.weather(clear, None);
+        assert_eq!(
+            events.weather_error,
+            Some("source shelter inputs are unavailable")
+        );
+        assert!(events.weather_last.is_none());
+        let real = sop_core::weather::Conditions {
+            rain: 0.72,
+            snow: 0.13,
+            strikes: 19,
+            ..Default::default()
+        };
+        let frame = weather_frame(real, Some(0.42)).unwrap();
+        assert_eq!(
+            (frame.rain, frame.snow, frame.shelter, frame.strikes),
+            (0.72, 0.13, 0.42, Some(19.))
+        );
+        assert!(
+            weather_frame(
+                sop_core::weather::Conditions {
+                    strikes: 1u64 << 53,
+                    ..real
+                },
+                Some(0.)
+            )
+            .is_err()
+        );
+        events.reset(2, None);
+        assert!(events.weather_error.is_none());
+        assert!(weather_frame(clear, events.shelter).is_ok());
+    }
     #[test]
     fn contact_delivery_uses_previous_shelter_and_shared_ordered_event_stamps() {
         use sop_world::sound_surface::{Error, Footing, Missing, PassageSample};

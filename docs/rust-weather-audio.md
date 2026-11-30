@@ -79,7 +79,20 @@ hold/mute and constructor readiness have explicit CPU coverage. All 34 audio CPU
 tests, all-target native Clippy with warnings denied, rustfmt and whitespace checks
 pass.
 
-Actual live admission, source weather-to-flash/thunder ordering in moving native
-play, device interruptions, heard-versus-visual timing and performance remain
-integration/release gates. Physical remains the only gameplay handling mode.
+Native streamed frames now submit the actual owned Progress Weather conditions
+after foreground updates, with the qualified native passage/roof shelter result.
+Missing shelter suppresses the snapshot and reports an input error; it is not an
+invented open/dry frame. Read-only status does not replay submissions. A foreign
+strike counter beyond exact JavaScript Number range is refused before conversion.
+Native currently admits only its existing fixed-clear weather profile. Adding
+this audio producer does not enable storms, snow or their missing visual effects.
+
+All 39 selected integrated native audio tests and all-target Clippy pass. The
+actual default-device `rust-audio-clock-smoke.mjs` run passes clear-weather frame
+delivery, zero queue/voice/input errors, hold/mute/toggle/start transitions, six
+footfalls and seven actual horn calls. These are callback/control checks, not
+heard output or precipitation/thunder gameplay qualification. Non-clear weather,
+source flash/thunder timing, device interruptions, heard-versus-visual timing and
+performance remain integration/release gates. Physical remains the only handling
+mode.
 

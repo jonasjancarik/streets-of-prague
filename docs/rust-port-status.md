@@ -829,3 +829,9 @@ Source nearest-three siren selection and retained DSP are merged with bounded
 atomic voice updates and actual-source offline PCM/loudness comparisons. All 35
 selected integrated native audio tests pass. Real responder producers and device
 acceptance remain open; see [siren audio](rust-siren-audio.md).
+
+Native frames now deliver the owned fixed-clear weather and qualified shelter to
+the source weather mixer. Unavailable shelter stays explicit; status never replays
+audio. All 39 selected audio tests, native Clippy and actual default-device clock/
+horn/footfall/clear-weather delivery checks pass. Non-clear weather and audible
+flash/thunder/device acceptance remain open; see [weather audio](rust-weather-audio.md).

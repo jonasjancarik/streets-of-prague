@@ -339,6 +339,10 @@ impl App {
             frame.wet = Some(self.progress.weather.conditions().wet);
             self.audio_events.foreground = Some(sound.foreground(frame));
         }
+        if self.streaming.is_some() {
+            self.audio_events
+                .weather(self.progress.weather.conditions(), self.sound.as_mut());
+        }
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
         let Some(mvp) = &self.mvp else {
