@@ -165,14 +165,16 @@ impl Prepared {
         &self,
         x: f64,
         y: f64,
-        side: Side,
-        mut base: impl FnMut(f64, f64, Side) -> std::result::Result<f64, E>,
+        side: Option<Side>,
+        mut base: impl FnMut(f64, f64, Option<Side>) -> std::result::Result<f64, E>,
     ) -> std::result::Result<f64, QueryError<E>> {
         if ![x, y].into_iter().all(|v| v.is_finite() && v.abs() <= 1e6) {
             return Err(QueryError::Invalid);
         }
         let mut call = || base(x, y, side).map_err(QueryError::Base);
-        if side.truthy() {
+        // withRoadProfile has no default argument. In particular, omitted
+        // (undefined) must reach the base unchanged rather than becoming false.
+        if side.is_some_and(Side::truthy) {
             return call();
         }
         let dx = x - self.profile.from[0];

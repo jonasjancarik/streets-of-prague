@@ -12,17 +12,18 @@ Prepared queries preserve source truthiness and base-call short circuits. Water
 or terrace requests return the original base. Outside/feathered queries call it
 exactly as the source does; fully fitted queries do not require it. A fallible
 base provider stays fallible, and certified source nonfinite numeric results are
-preserved rather than replaced with zero. The Side type distinguishes boolean
-false from numeric label0 for composition with the road-surface wrapper.
+preserved rather than replaced with zero. `Option<Side>` distinguishes an omitted
+argument (`None`, source `undefined`), boolean false, and numeric label 0. This
+wrapper has no default side: omitted arguments reach the base unchanged.
 
 The actual unmodified TypeScript reader, sampler and bounds provide the oracle.
-All 19,380 queries across17 profiles match exact f64 output bits and ordered base
+All 23,256 queries across 17 profiles match exact f64 output bits and ordered base
 calls, including fallible/NaN/infinite bases. Nineteen metadata cases match source
-acceptance. The installed Praha fit is dated2026-11-06, while the current Praha
-map is2026-11-29; source acceptance correctly returns none for that mismatched
+acceptance. The installed Praha fit is dated 2026-11-06, while the current Praha
+map is 2026-11-29; source acceptance correctly returns none for that mismatched
 build. A separate matching-build reference checks the actual fitted coefficients.
 
-Prepared first/repeated queries perform no allocation or deallocation in20,000
+Prepared first/repeated queries perform no allocation or deallocation in 20,000
 checks. Invalid native query coordinates fail before touching the base provider.
 Strict all-target Clippy and shared Wasm checks pass. These are scalar/resource
 checks, not road rendering or measured native frame times.

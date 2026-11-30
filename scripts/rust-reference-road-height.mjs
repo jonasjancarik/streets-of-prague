@@ -8,8 +8,8 @@ const declarations=ast.statements.filter(n=>['readRoadProfile','withRoadProfile'
 const program=ts.transpileModule(declarations.join('\n').replaceAll('export ',''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 const {readRoadProfile,withRoadProfile,roadProfileBounds}=new Function(program+';return {readRoadProfile,withRoadProfile,roadProfileBounds};')();
 const encode=v=>Number.isNaN(v)?'nan':v===Infinity?'inf':v===-Infinity?'-inf':v;
-const sides=[{kind:'false'},{kind:'true'},{kind:'label',value:0},{kind:'label',value:1},{kind:'label',value:7}];
-const sideValue=s=>s.kind==='label'?s.value:s.kind==='true';
+const sides=[null,{kind:'false'},{kind:'true'},{kind:'label',value:0},{kind:'label',value:1},{kind:'label',value:7}];
+const sideValue=s=>s===null?undefined:s.kind==='label'?s.value:s.kind==='true';
 const profiles=[],readers=[];
 let state=42;const random=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
 function add(name,p,reference,metadata={}){
@@ -17,7 +17,7 @@ function add(name,p,reference,metadata={}){
  const positions=[];for(const along of [-1e-12,0,p.taper/2,p.taper,length/2,length-p.taper,length,length+1e-12])for(const across of [-width-1e-12,-width,-p.half,0,p.half,width,width+1e-12])positions.push([x0+along*ux-across*uy,y0+along*uy+across*ux]);
  positions.push([x0+length*.5*ux,y0+length*.5*uy]);
  for(const [x,y]of positions)for(const side of sides)for(const mode of ['finite','missing','nan','inf']){
-  const calls=[],base=(x,y,side)=>{calls.push({x,y,side:typeof side==='boolean'?{kind:side?'true':'false'}:{kind:'label',value:side}});if(mode==='missing')throw Error('source unavailable base');if(mode==='nan')return NaN;if(mode==='inf')return Infinity;return 2.5+x*.003-y*.007+(typeof side==='number'?side*.125:side?.5:0);};
+  const calls=[],base=(x,y,side)=>{calls.push({x,y,side:side===undefined?null:typeof side==='boolean'?{kind:side?'true':'false'}:{kind:'label',value:side}});if(mode==='missing')throw Error('source unavailable base');if(mode==='nan')return NaN;if(mode==='inf')return Infinity;return 2.5+x*.003-y*.007+(typeof side==='number'?side*.125:side?.5:0);};
   let value,error=false;try{value=encode(withRoadProfile(base,p,reference)(x,y,sideValue(side)));}catch{error=true;value=null;}
   queries.push({x,y,side,mode,calls,value,error});
  }

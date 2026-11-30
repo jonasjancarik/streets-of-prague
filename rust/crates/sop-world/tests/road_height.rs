@@ -38,13 +38,13 @@ static ALLOCATOR: Allocator = Allocator;
 struct Call {
     x: f64,
     y: f64,
-    side: Side,
+    side: Option<Side>,
 }
 #[derive(Deserialize)]
 struct Query {
     x: f64,
     y: f64,
-    side: Side,
+    side: Option<Side>,
     mode: String,
     calls: Vec<Call>,
     value: Value,
@@ -117,9 +117,9 @@ fn actual_source_profile_height_bounds_base_calls_and_reader_acceptance() {
                     "inf" => Ok(f64::INFINITY),
                     _ => Ok(2.5 + x * 0.003 - y * 0.007
                         + match side {
-                            Side::Label(v) => f64::from(v) * 0.125,
-                            Side::True => 0.5,
-                            Side::False => 0.,
+                            Some(Side::Label(v)) => f64::from(v) * 0.125,
+                            Some(Side::True) => 0.5,
+                            Some(Side::False) | None => 0.,
                         }),
                 }
             });
@@ -143,7 +143,7 @@ fn reader_source_acceptance_is_separate_from_native_scalar_and_query_bounds() {
     let p = Prepared::new(p, 180.).unwrap();
     let mut calls = 0;
     assert_eq!(
-        p.sample(f64::NAN, 0., Side::False, |_, _, _| {
+        p.sample(f64::NAN, 0., Some(Side::False), |_, _, _| {
             calls += 1;
             Ok::<_, ()>(0.)
         }),
@@ -152,11 +152,11 @@ fn reader_source_acceptance_is_separate_from_native_scalar_and_query_bounds() {
     assert_eq!(calls, 0);
     // Fully fitted surface needs no base tile; feathered queries cannot guess it.
     assert_eq!(
-        p.sample(50., 0., Side::False, |_, _, _| Err("unready")),
+        p.sample(50., 0., Some(Side::False), |_, _, _| Err("unready")),
         Ok(0.)
     );
     assert_eq!(
-        p.sample(0.5, 0., Side::False, |_, _, _| Err("unready")),
+        p.sample(0.5, 0., Some(Side::False), |_, _, _| Err("unready")),
         Err(QueryError::Base("unready"))
     );
 }
@@ -178,11 +178,12 @@ fn prepared_first_and_repeated_road_queries_have_no_heap_work() {
     for i in 0..20000 {
         let x = (i % 105) as f64;
         let y = (i % 17) as f64 - 8.;
-        let side = match i % 4 {
-            0 => Side::False,
-            1 => Side::True,
-            2 => Side::Label(0),
-            _ => Side::Label(1),
+        let side = match i % 5 {
+            0 => Some(Side::False),
+            1 => Some(Side::True),
+            2 => Some(Side::Label(0)),
+            3 => Some(Side::Label(1)),
+            _ => None,
         };
         total += p
             .sample(x, y, side, |x, y, _| {
