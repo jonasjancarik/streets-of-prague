@@ -808,8 +808,9 @@ Inactive shared lighting is now prepared on the actual native GPU from owned
 Clock/season/weather/view inputs. Exact source cloud/DFG payloads, cross-renderer
 ownership rejection, 257 updates, Native/Portable resource recreation and full
 native avatar/lights lifecycle pass. The integrated scene passes 2,581 controls
-and 12 captures. Actual family lighting/HDR output remains inactive and separate
-from this resource readiness result; see [shared lighting](rust-shared-lighting-resources.md).
+and 12 captures. Resource readiness alone does not qualify family lighting/HDR
+output; see [shared lighting](rust-shared-lighting-resources.md) and the opt-in
+profile below.
 
 ### Live movement and selected landmark roof foundations
 
@@ -835,3 +836,25 @@ the source weather mixer. Unavailable shelter stays explicit; status never repla
 audio. All 39 selected audio tests, native Clippy and actual default-device clock/
 horn/footfall/clear-weather delivery checks pass. Non-clear weather and audible
 flash/thunder/device acceptance remain open; see [weather audio](rust-weather-audio.md).
+
+### Explicit native base-lighting profile
+
+`--stream --source-lighting` now activates coherent source base material lighting,
+retained linear HDR rendering, one scene grade/output encoding and display-space
+HUD. The profile is explicitly BaseLightingNoPost. Solid diagnostic background,
+missing fog/dome, lamps, shadows, AO, material details and postFX remain visible
+gates; default High/Ultra and performance qualification remain open.
+
+The actual native window passes 2,581 controls/12 captures and full HDR target/GPU
+lifecycle. Real Native/Portable GPU checks reject wrong owners, stale targets,
+size/format mismatches and live family replacement, with ten source-matched
+encoded output readbacks. Legacy lifecycle still passes. See
+[base lighting](rust-base-lighting.md). Source passing-traffic voices are also
+merged and CPU-qualified; actual traffic producers remain gated. All 43 selected
+integrated audio tests pass. See [passing audio](rust-passing-audio.md).
+
+The complete source FollowCamera and main caller helpers are independently
+qualified against 16,986 frames and 201,617 exact ordered blocked queries, with
+allocation-free prepared updates. Native still needs the proper base-grid
+provider and actual caller inputs before switching its camera owner. See
+[follow camera](rust-follow-camera.md).

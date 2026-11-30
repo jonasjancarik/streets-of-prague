@@ -212,11 +212,19 @@ impl Profiler {
             self.dropped_frames += 1;
         }
     }
-    pub fn memory(&mut self, label: &str, renderer: &sop_render::Renderer) {
+    pub fn memory(
+        &mut self,
+        label: &str,
+        renderer: &sop_render::Renderer,
+        host_hdr_texture_bytes: u64,
+    ) {
         if !self.trace.enabled || self.memories.len() >= 256 {
             return;
         }
         let allocator = renderer.device.generate_allocator_report();
+        // Renderer totals include its source Grade48 and shared lighting, but
+        // not the host-owned HDR color/depth target or native surface buffers.
+        self.marker("host_hdr_texture_memory", json!({"phase":label,"host_hdr_texture_bytes":host_hdr_texture_bytes,"renderer_and_hdr_texture_bytes":renderer.retained_texture_bytes()+host_hdr_texture_bytes}));
         self.memories.push(json!({"phase":label,"at_ms":self.trace.ms(),"process":process_memory(),"retained_buffer_bytes":renderer.retained_buffer_bytes(),"retained_texture_bytes":renderer.retained_texture_bytes(),"lighting_buffer_bytes":renderer.retained_lighting_buffer_bytes(),"lighting_texture_bytes":renderer.retained_lighting_texture_bytes(),"actor_texture_gpu_bytes":renderer.retained_actor_texture_bytes(),"hatch_texture_gpu_bytes":renderer.retained_hatch_texture_bytes(),"tunnel_texture_gpu_bytes":renderer.retained_tunnel_texture_bytes(),"gpu_allocator":allocator.map(|a|json!({"allocated_bytes":a.total_allocated_bytes,"reserved_bytes":a.total_reserved_bytes,"allocation_count":a.allocations.len(),"blocks":a.blocks.len()}))}));
     }
     pub fn write(&self, path: &Path, metadata: Value) -> anyhow::Result<()> {

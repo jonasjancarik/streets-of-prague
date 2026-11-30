@@ -23,6 +23,9 @@ use sop_core::{
 };
 use sop_render::Renderer;
 use sop_render::capabilities::Profile;
+use sop_render::source_scene::{
+    OutputAttachment, OutputFormat, ReadySourceTarget, SourceExtent, SourceProfile,
+};
 use sop_world::AssetSource;
 use std::{
     path::{Path, PathBuf},
@@ -74,6 +77,9 @@ struct Options {
     /// Stage 4 tile streaming; the bounded Stage 3 baseline stays the default.
     #[arg(long)]
     stream: bool,
+    /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
+    #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
+    source_lighting: bool,
     #[arg(long, default_value = "../public")]
     assets: String,
     #[arg(long)]
@@ -135,21 +141,64 @@ struct Gpu {
     renderer: Renderer,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    depth: wgpu::TextureView,
+    depth: Option<wgpu::TextureView>,
+    source_target: Option<ReadySourceTarget>,
 }
 impl Gpu {
-    fn resize(&mut self, size: PhysicalSize<u32>) {
+    fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
         if size.width == 0 || size.height == 0 {
-            return;
+            return Ok(());
         }
+        let source_target = if let Some(scene) = self.renderer.source_scene() {
+            let extent = SourceExtent::new(size.width, size.height)?;
+            if self
+                .source_target
+                .as_ref()
+                .is_some_and(|t| t.extent() == extent)
+            {
+                None
+            } else {
+                Some(runtime.block_on(self.renderer.prepare_source_target(scene, extent))?)
+            }
+        } else {
+            None
+        };
+        // Prepare before changing surface/target ownership. Failure keeps the
+        // previous complete extent; zero-size windows never create a target.
         self.config.width = size.width;
         self.config.height = size.height;
         self.surface.configure(&self.renderer.device, &self.config);
-        self.depth = self
-            .renderer
-            .texture(size.width, size.height, true)
-            .create_view(&Default::default());
+        if let Some(target) = source_target {
+            self.source_target = Some(target);
+        }
+        self.depth = if self.source_target.is_some() {
+            None
+        } else {
+            Some(
+                self.renderer
+                    .texture(size.width, size.height, true)
+                    .create_view(&Default::default()),
+            )
+        };
         tracing::info!(width = size.width, height = size.height, "surface resized");
+        Ok(())
+    }
+    fn output_format(&self) -> Result<OutputFormat> {
+        match self.config.format.remove_srgb_suffix() {
+            wgpu::TextureFormat::Bgra8Unorm => Ok(OutputFormat::Bgra8Unorm),
+            wgpu::TextureFormat::Rgba8Unorm => Ok(OutputFormat::Rgba8Unorm),
+            _ => anyhow::bail!("source UNORM surface format unsupported"),
+        }
+    }
+    fn output_view(&self, texture: &wgpu::Texture) -> Result<wgpu::TextureView> {
+        Ok(texture.create_view(&wgpu::TextureViewDescriptor {
+            format: if self.source_target.is_some() {
+                Some(self.output_format()?.format())
+            } else {
+                None
+            },
+            ..Default::default()
+        }))
     }
 }
 struct App {
@@ -680,6 +729,12 @@ impl App {
         } else {
             None
         };
+        let source_lighting = self.options.source_lighting;
+        let source_state = self
+            .options
+            .source_lighting
+            .then_some(self.lighting_state)
+            .flatten();
         let initial_avatar = match self.poses.as_ref().zip(self.mvp.as_ref()) {
             Some((poses, mvp)) => match poses.avatar_packet(mvp) {
                 Ok(packet) => packet,
@@ -772,6 +827,34 @@ impl App {
                     .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
                     .context("surface capabilities")?;
                 config.format = renderer.format;
+                let source_target = if source_lighting {
+                    let state = source_state.context("requested source lighting inputs absent")?;
+                    let packet = lighting::frame(&state)?;
+                    let ready = renderer
+                        .prepare_source_scene(SourceProfile::BaseLightingNoPost, &packet)
+                        .await?;
+                    let target = renderer
+                        .prepare_source_target(
+                            &ready,
+                            SourceExtent::new(config.width, config.height)?,
+                        )
+                        .await?;
+                    renderer.install_source_scene(ready)?;
+                    let view_format = config.format.remove_srgb_suffix();
+                    anyhow::ensure!(
+                        matches!(
+                            view_format,
+                            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+                        ),
+                        "source surface UNORM view unsupported"
+                    );
+                    if view_format != config.format && !config.view_formats.contains(&view_format) {
+                        config.view_formats.push(view_format);
+                    }
+                    Some(target)
+                } else {
+                    None
+                };
                 if immediate {
                     anyhow::ensure!(
                         surface
@@ -788,14 +871,21 @@ impl App {
                 };
                 renderer.set_profiling(profiling, repeat);
                 surface.configure(&renderer.device, &config);
-                let depth = renderer
-                    .texture(config.width, config.height, true)
-                    .create_view(&Default::default());
+                let depth = if source_target.is_some() {
+                    None
+                } else {
+                    Some(
+                        renderer
+                            .texture(config.width, config.height, true)
+                            .create_view(&Default::default()),
+                    )
+                };
                 Ok(Gpu {
                     renderer,
                     surface,
                     config,
                     depth,
+                    source_target,
                 })
             }
             .await;
@@ -856,15 +946,60 @@ impl App {
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         let (width, height) = (gpu.config.width, gpu.config.height);
-        let texture = r.texture(width, height, false);
-        let depth = r.texture(width, height, true);
-        r.draw(
-            &texture.create_view(&Default::default()),
-            &depth.create_view(&Default::default()),
-            self.camera.context("no camera")?,
-            width,
-            height,
-        );
+        let (texture, capture_format, source_capture_target) = if let Some(scene) = r.source_scene()
+        {
+            let extent = SourceExtent::new(width, height)?;
+            let target = self
+                .runtime
+                .block_on(r.prepare_source_target(scene, extent))?;
+            let texture = r.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("encoded source capture UNORM"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let packet = lighting::frame(
+                self.lighting_state
+                    .as_ref()
+                    .context("source frame absent")?,
+            )?;
+            r.draw_source_frame(
+                &target,
+                OutputAttachment {
+                    view: &view,
+                    extent,
+                    format: OutputFormat::Rgba8Unorm,
+                },
+                self.camera.context("no camera")?,
+                &packet,
+            )?;
+            tracing::debug!(
+                temporary_hdr_bytes = target.texture_bytes(),
+                retained_window_hdr_bytes = gpu.source_target.as_ref().map(|t| t.texture_bytes()),
+                "independent source capture target"
+            );
+            (texture, wgpu::TextureFormat::Rgba8Unorm, Some(target))
+        } else {
+            let texture = r.texture(width, height, false);
+            let depth = r.texture(width, height, true);
+            r.draw(
+                &texture.create_view(&Default::default()),
+                &depth.create_view(&Default::default()),
+                self.camera.context("no camera")?,
+                width,
+                height,
+            );
+            (texture, r.format, None)
+        };
         let stride = (width * 4).div_ceil(256) * 256;
         let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("capture readback"),
@@ -914,7 +1049,7 @@ impl App {
             pixels.extend_from_slice(&row[..width as usize * 4]);
         }
         if matches!(
-            r.format,
+            capture_format,
             wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm
         ) {
             for p in pixels.as_chunks_mut::<4>().0 {
@@ -955,6 +1090,16 @@ impl App {
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["shared_lighting"] = self.lighting_status();
         record["retained_texture_bytes"] = r.retained_texture_bytes().into();
+        record["capture_hdr_texture_bytes"] = source_capture_target
+            .as_ref()
+            .map_or(0, ReadySourceTarget::texture_bytes)
+            .into();
+        record["window_hdr_texture_bytes"] = gpu
+            .source_target
+            .as_ref()
+            .map_or(0, ReadySourceTarget::texture_bytes)
+            .into();
+        record["capture_output_format"] = format!("{capture_format:?}").into();
         record["hatch_buffer_gpu_bytes"] = r.retained_hatch_buffer_bytes().into();
         record["hatch_texture_gpu_bytes"] = r.retained_hatch_texture_bytes().into();
         record["formed_hatch_cpu_bytes"] = self
@@ -990,11 +1135,14 @@ impl App {
         Ok(())
     }
     fn lighting_status(&self) -> serde_json::Value {
-        serde_json::json!({"active":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
+        serde_json::json!({"active":self.gpu.as_ref().is_some_and(|g|g.renderer.source_scene().is_some()),"requested":self.options.source_lighting,"profile":if self.options.source_lighting {Some("BaseLightingNoPost")}else{None},"gpu_timing_qualified":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
             "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_buffer_bytes()),
             "texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_texture_bytes()),
+            "grade_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_source_scene_buffer_bytes()),
+            "hdr_target_bytes":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|t.texture_bytes()),
+            "hdr_extent":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|[t.extent().width(),t.extent().height()]),
             "static_source_bytes":sop_render::shared_lighting::STATIC_SOURCE_BYTES,
-            "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows}))})
+            "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":[0.38,0.55,0.72]}))})
     }
     fn detailed_avatar_status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -1156,9 +1304,11 @@ impl App {
                 self.launched.elapsed().as_secs_f64(),
             )
             .expect("validated source lighting owners");
-            gpu.renderer
-                .lighting_uniform(&uniform)
-                .expect("prepared lighting owner");
+            if !self.options.source_lighting {
+                gpu.renderer
+                    .lighting_uniform(&uniform)
+                    .expect("prepared lighting owner");
+            }
             self.lighting_state = Some(state);
         }
         let g = &self.game;
@@ -1720,11 +1870,20 @@ impl ApplicationHandler<Event> for App {
                     stream.device_reset();
                 }
                 if let Some(window) = &self.window {
-                    gpu.resize(window.inner_size());
+                    if let Err(error) = gpu.resize(window.inner_size(), &self.runtime) {
+                        self.fail(event_loop, format!("source target preparation: {error:#}"));
+                        return;
+                    }
                     window.request_redraw();
                 }
                 self.profiler.marker("gpu_ready",serde_json::json!({"size":[gpu.config.width,gpu.config.height],"gpu_timing":gpu.renderer.gpu_status().0}));
-                self.profiler.memory("ready", &gpu.renderer);
+                self.profiler.memory(
+                    "ready",
+                    &gpu.renderer,
+                    gpu.source_target
+                        .as_ref()
+                        .map_or(0, ReadySourceTarget::texture_bytes),
+                );
                 self.gpu = Some(gpu);
                 self.last_frame = Instant::now();
                 self.refresh(0.);
@@ -1758,9 +1917,18 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::Resized(size) => {
                 let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
-                    gpu.resize(size);
+                    if let Err(error) = gpu.resize(size, &self.runtime) {
+                        self.fail(event_loop, format!("resize target preparation: {error:#}"));
+                        return;
+                    }
                     self.profiler.trace.span("resize", begin, None);
-                    self.profiler.memory("resize", &gpu.renderer);
+                    self.profiler.memory(
+                        "resize",
+                        &gpu.renderer,
+                        gpu.source_target
+                            .as_ref()
+                            .map_or(0, ReadySourceTarget::texture_bytes),
+                    );
                 }
             }
             WindowEvent::Occluded(value) => {
@@ -2094,6 +2262,27 @@ impl ApplicationHandler<Event> for App {
                 {
                     return;
                 }
+                // Early redraws can precede asynchronous map/model/light input
+                // preparation. No source packet is required before GPU readiness.
+                if self.gpu.is_none() || self.camera.is_none() {
+                    return;
+                }
+                let source_packet = if self.options.source_lighting {
+                    match self
+                        .lighting_state
+                        .as_ref()
+                        .context("source frame absent")
+                        .and_then(lighting::frame)
+                    {
+                        Ok(packet) => Some(packet),
+                        Err(error) => {
+                            self.fail(event_loop, format!("source frame: {error:#}"));
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
                 let (Some(gpu), Some(camera)) = (&mut self.gpu, self.camera) else {
                     return;
                 };
@@ -2104,14 +2293,40 @@ impl ApplicationHandler<Event> for App {
                         sample.acquire_ms = elapsed(acquire_clock);
                         let profile =
                             self.profiler.trace.enabled && self.options.diagnostics != "basic";
-                        sample.draw = gpu.renderer.draw_frame(
-                            &frame.texture.create_view(&Default::default()),
-                            &gpu.depth,
-                            camera,
-                            gpu.config.width,
-                            gpu.config.height,
-                            profile.then_some(self.frames),
-                        );
+                        let draw = (|| -> Result<sop_render::diagnostics::DrawStats> {
+                            let view = gpu.output_view(&frame.texture)?;
+                            if let Some(target) = &gpu.source_target {
+                                gpu.renderer.draw_source_frame(
+                                    target,
+                                    OutputAttachment {
+                                        view: &view,
+                                        extent: SourceExtent::new(
+                                            gpu.config.width,
+                                            gpu.config.height,
+                                        )?,
+                                        format: gpu.output_format()?,
+                                    },
+                                    camera,
+                                    source_packet.as_ref().context("source packet absent")?,
+                                )
+                            } else {
+                                Ok(gpu.renderer.draw_frame(
+                                    &view,
+                                    gpu.depth.as_ref().context("legacy depth absent")?,
+                                    camera,
+                                    gpu.config.width,
+                                    gpu.config.height,
+                                    profile.then_some(self.frames),
+                                ))
+                            }
+                        })();
+                        sample.draw = match draw {
+                            Ok(stats) => stats,
+                            Err(error) => {
+                                self.fail(event_loop, format!("native frame: {error:#}"));
+                                return;
+                            }
+                        };
                         let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);
                         sample.present_ms = elapsed(present_clock);
@@ -2149,7 +2364,12 @@ impl ApplicationHandler<Event> for App {
                         self.frames += 1;
                         self.counter_frames += 1;
                     }
-                    wgpu::CurrentSurfaceTexture::Outdated => gpu.resize(size),
+                    wgpu::CurrentSurfaceTexture::Outdated => {
+                        if let Err(error) = gpu.resize(size, &self.runtime) {
+                            self.fail(event_loop, format!("outdated target: {error:#}"));
+                            return;
+                        }
+                    }
                     wgpu::CurrentSurfaceTexture::Lost => {
                         self.generation += 1;
                         self.gpu = None;
@@ -2494,7 +2714,13 @@ fn main() -> Result<()> {
                 timeout: Some(Duration::from_secs(5)),
             });
             app.profiler.collect_gpu(gpu.renderer.gpu_samples());
-            app.profiler.memory("final", &gpu.renderer);
+            app.profiler.memory(
+                "final",
+                &gpu.renderer,
+                gpu.source_target
+                    .as_ref()
+                    .map_or(0, ReadySourceTarget::texture_bytes),
+            );
         }
         let gpu = app.gpu.as_ref();
         let detailed_avatar = app.detailed_avatar_status();

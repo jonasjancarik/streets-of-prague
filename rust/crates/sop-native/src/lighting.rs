@@ -1,4 +1,4 @@
-//! Actual host clock/season/weather snapshot for inactive shared GPU readiness.
+//! Actual host clock/season/weather snapshot and explicit base-lighting packet.
 use anyhow::Result;
 use sop_core::play::View;
 use sop_render::{
@@ -32,4 +32,11 @@ pub fn sample(
         GradeTune::SOURCE,
     )?;
     Ok((state, LightingUniform::from_snapshot(&state)?))
+}
+pub fn frame(
+    state: &SourceLightingSnapshot,
+) -> Result<sop_render::source_scene::SourceFramePacket> {
+    // Deliberately the old diagnostic clear color. This solid background does
+    // not stand in for source sky dome, clouds or fog parity.
+    sop_render::source_scene::SourceFramePacket::from_snapshot(state, true, [0.38, 0.55, 0.72])
 }

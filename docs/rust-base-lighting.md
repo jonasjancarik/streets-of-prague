@@ -131,9 +131,57 @@ shared Wasm compilation pass. Source CPU timing/upload/draw counters are availab
 `hud_encode_ms` covers grade plus HUD in this path. Source GPU timestamps are not
 implemented by this slice, and CPU counters are not a performance qualification.
 
-Root still owns actual GPU compilation, sampling/one-encoding readback, all-family
-views, opacity, wrong-owner/resource mutation, resize/capture and device-recreation
-checks before any native/default activation. Missing material patterns/AO/sky
+Missing material patterns/AO/sky
 openness, carCoat/reflections, local/geometric shadows, fog/dome, source MSAA and
 full postFX remain named gates. BaseLightingNoPost cannot qualify default source
 High/Ultra output, full Stage 8, browser release or native performance acceptance.
+
+## Native opt-in activation and device evidence
+
+The native host accepts `--stream --source-lighting` to select this incomplete
+profile explicitly. The bounded baseline and ordinary streamed invocation retain
+their existing renderer path. Benchmark presets are not accepted with this
+profile, whose GPU timestamp path remains unimplemented.
+
+All required assets, shared lighting, coherent family pipelines and the initial
+HDR target prepare before installing the GPU owner. Early loading redraws wait
+for that owner. Each presented source frame uploads one coherent Lighting128 and
+Grade48 pair; the previous separate inactive lighting write is skipped. The
+surface keeps its selected base format and advertises the compatible UNORM view.
+The output pass writes encoded values through that non-sRGB view. The HUD follows
+in display space. A solid diagnostic clear color remains explicit; it is not a
+source fog/dome implementation.
+
+Resize prepares the complete replacement target before changing the surface and
+target ownership. Minimized/zero-size windows skip preparation and drawing.
+Captures retain an independent HDR target through readback and use RGBA8UNORM
+encoded bytes. Capture metadata separates renderer textures, window HDR textures
+and temporary capture HDR textures. Profiler memory events add the host target
+once to renderer texture totals; surface/output/readback and driver allocations
+remain distinct. Grade48 is already included in renderer buffer totals.
+
+`node scripts/rust-avatar-smoke.mjs --source-lighting` passes 2,581 ordinary
+control steps and 12 captures: walking/jump, source timed entry, fitted driving,
+exit, pause, real phone idle succession and all three views. Overhead, TPV and
+eye captures are inspected. The winter early-morning scene is dark without its
+still-missing source lamps and atmosphere; no exposure tuning hides those gates.
+The same command with `--lifecycle` passes resize to 960x540, minimize/restore,
+suspend/resume and full GPU recreation. Independent capture/window targets each
+report exactly 12*960*540 bytes. The legacy/inactive lifecycle also passes.
+
+`node scripts/rust-source-scene-gpu.mjs` prepares the actual source assets and
+family pipelines on the RTX 5060 Ti/Vulkan driver 621.40. It rejects incomplete
+profiles, foreign scene installation/target preparation, stale scene targets,
+wrong extents/formats and live family resource replacement before mutation. It
+recreates the complete profile with Portable limits and preserves streaming
+setup/view changes. Ten RGBA/BGRA readbacks at five times of day match the actual
+source grade and Three output callbacks within one encoded byte, allowing HDR/
+f32/UNORM rounding. `rust-output-pixels.mjs` checks an inspected clear-background
+region of the actual native walking-eye PNG against the same source oracle.
+These background checks establish output encoding; they do not qualify full
+lighting, transparency, scene or visual parity.
+
+Affected source/core/render tests, 43 selected integrated audio tests, native
+all-target Clippy and shared render Wasm checking pass. Builds may overlap these
+correctness checks. No FPS, GPU-time or complete-scene performance result is
+derived from them.

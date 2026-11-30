@@ -18,8 +18,10 @@ refreshes, status queries and unavailable streamed ground do not advance them.
 Source default money is 10,000 Kč and health is 100. The current bitmap HUD shows
 weekday/time/money and the source conditional health number; Czech glyphs,
 localization, ticket controls and final interface design remain unported.
-The source clock starts at current Prague time while native lighting still uses
-the existing fixed scene; time-of-day visual parity is not established.
+The source clock starts at current Prague time. The default native scene keeps
+its existing fixed lighting; explicit `--stream --source-lighting` uses owned
+clock/season/weather inputs in the incomplete base-lighting profile. Full
+time-of-day visual parity is not established; see [base lighting](rust-base-lighting.md).
 
 `node scripts/rust-progress-smoke.mjs` checks a real native window: Prague startup,
 default money/health, 0.55 admitted simulation seconds, paused steps and

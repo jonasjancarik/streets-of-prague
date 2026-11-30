@@ -128,19 +128,21 @@ Streamed native readiness now prepares and installs this bundle before the first
 presented frame. The host copies actual Clock.t modulo86400, the unrounded owned
 season day, actual weather cloud/mist/cover/flash and current street/overhead view.
 Cloud drift reads independent monotonic process time. It never derives weather
-or time from a render frame count. Each refresh packs and writes one128B frame
-uniform; source scene illumination remains explicitly inactive. The bounded
-Stage2/3 baseline keeps its previous resource path.
+or time from a render frame count. Each inactive-path refresh packs and writes
+one 128B frame uniform. The explicit native `--source-lighting` profile instead
+uploads a coherent Lighting128/Grade48 pair during its HDR draw; see
+[base lighting](rust-base-lighting.md). The bounded Stage 2/3 baseline keeps its
+previous resource path.
 
-`node scripts/rust-lighting-gpu.mjs` executes the real Renderer on the RTX5060Ti/
-Vulkan driver621.40. It rejects an update before installation and a foreign
-renderer bundle, checks exact resident deltas, submits257 updates, drops the
+`node scripts/rust-lighting-gpu.mjs` executes the real Renderer on the RTX 5060 Ti/
+Vulkan driver 621.40. It rejects an update before installation and a foreign
+renderer bundle, checks exact resident deltas, submits 257 updates, drops the
 device owners and prepares again with Portable limits. The correct total is
 128 uniform bytes + 66560 texture bytes = 66688 logical GPU bytes; an initial
 test assertion transposed the texture total and was corrected. The renderer's
 accounting and source payload were unchanged.
 
-The integrated avatar scene passes2581 ordinary control steps and12 captures,
+The integrated avatar scene passes 2,581 ordinary control steps and 12 captures,
 including all three views, moving clock/weather inputs, timed seating/driving/
 exit and a real phone idle successor. Its lifecycle mode passes resize, minimize/
 restore and complete suspend/resume GPU recreation with both avatar and lighting
@@ -152,5 +154,6 @@ The new aggregate texture counter covers Renderer-owned scene assets. Native
 surface/depth/capture targets remain separately owned and overall GPU allocation
 is still recorded by the allocator report. Named lighting line items are already
 included in buffer/scene-texture totals. Static executable table bytes are not
-reported as a new per-instance heap copy. Actual family illumination, HDR blend/
-output grade, postFX and browser device/release acceptance remain open.
+reported as a new per-instance heap copy. The optional base-lighting profile has
+separate device/target/output checks. Full family effects, transparency parity,
+postFX and browser device/release acceptance remain open.
