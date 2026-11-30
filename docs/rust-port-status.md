@@ -959,6 +959,15 @@ The paired default terrain sampler now matches 38,654 source outputs bit for bit
 including explicit all-zero labels, diagonal steps and Float32 decoding. Its
 input/index resource and allocation checks pass; full effective ground composition
 is still required. See [terrain sampler](rust-terrain-sampler.md).
+An immutable TIN sampler now separately matches 83,256 exact source height/label
+queries and fallback calls, with bounded flat lookup indices and allocation-free
+prepared queries. Its full effective ground-stack/native admission remains open;
+see [TIN sampler](rust-tin-sampler.md).
+
+Traffic-sign catalogue/ownership/post placement now preserves 424 posts and
+9,968 ordered source provider calls, while retaining the complete 69,812-row
+Praha global receipt. Directions, effective colliders, atlas/geometry and native
+registration remain separate work; see [sign placement](rust-sign-placement.md).
 
 The complete nine-asset tram bank and pinned source resampling are qualified
 against original samples and decoded source PCM. Retained tram DSP/controller

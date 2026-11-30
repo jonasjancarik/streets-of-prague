@@ -5,6 +5,8 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod constrain;
+mod source_sampler;
+pub use source_sampler::{QueryError, SourceLimits, SourceSampler};
 #[doc(hidden)]
 pub mod delaunay;
 
