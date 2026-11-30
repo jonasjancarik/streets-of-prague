@@ -816,6 +816,22 @@ impl NativeMotionBridge {
         self.host_transforms = next;
         Ok(())
     }
+    #[allow(
+        dead_code,
+        reason = "Controlled host preserves the existing real bag pose refresh"
+    )]
+    pub fn refresh_poses_owned_with_cycles(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &mut impl native_motion::HostBodies,
+        world: &impl Ground,
+        state: &mut cycles::NativeCycleContacts,
+    ) -> Result<(), Error> {
+        self.refresh_poses_owned(motion, traffic, host, world)?;
+        let result = state.refresh_poses().map_err(Error::Cycle);
+        self.latch(result)
+    }
     pub fn scratch_bytes(&self) -> usize {
         self.external.capacity() * std::mem::size_of::<ExternalBody>()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()

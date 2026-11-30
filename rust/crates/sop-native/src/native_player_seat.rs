@@ -1,0 +1,429 @@
+//! Actual main.ts takeSeat/leaveCar/throwOff for the admitted unoccupied cycles.
+//! Query fidelity is NativeKnown, identical to the live native foot stencil;
+//! complete source fences/transit/theft/rental and carried-bag visuals are gates.
+use super::*;
+use crate::native_traffic::NativeTraffic;
+use sop_core::{
+    crowd::Look,
+    driving::{body_contact, cycle::bags},
+    interaction::distance,
+    play::Ground,
+    support::{ROOFTOP, Support},
+    two_wheel::{Fall, Kind},
+};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MountAction {
+    None,
+    Hatch,
+    Mounted(CityActorId),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum ExitCause {
+    Exit,
+    ControllerFall(Fall),
+    ContactThrow,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct PlayerOutcome {
+    pub vehicle: CityActorId,
+    pub cause: ExitCause,
+    pub hurt_points: f64,
+    pub shake: f64,
+    pub knock_velocity: Option<[f64; 2]>,
+}
+fn tracked(car: &Car, support: &Support, world: &impl Ground) -> Result<Support, Error> {
+    if !world.ready(car.x, car.y) {
+        return Err(Error::Unready);
+    }
+    let mut support = support.clone();
+    support.track(world, car.x, car.y);
+    if support.height.is_none_or(|z| !z.is_finite()) {
+        return Err(Error::InvalidGame);
+    }
+    Ok(support)
+}
+fn foot_support(game: &Game, world: &impl Ground) -> Result<Support, Error> {
+    if !world.ready(game.walker.x, game.walker.y) {
+        return Err(Error::Unready);
+    }
+    let mut support = game.walker_support.clone();
+    support.track(world, game.walker.x, game.walker.y);
+    if support.height.is_none_or(|z| !z.is_finite()) {
+        return Err(Error::InvalidGame);
+    }
+    Ok(support)
+}
+fn exit_blocked(world: &impl Ground, support: &Support, p: [f64; 2]) -> Result<bool, Error> {
+    let z = support.height.ok_or(Error::InvalidGame)?;
+    for d in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {
+        let [x, y] = [p[0] + d[0], p[1] + d[1]];
+        if !world.ready(x, y) {
+            return Err(Error::Unready);
+        }
+        if world.cell_at(x, y, support.level.unwrap_or(0), z) != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+struct ExitPlacement {
+    point: [f64; 2],
+    heading: f64,
+    support: Support,
+    car_support: Support,
+}
+fn prepare_exit(game: &Game, world: &impl Ground) -> Result<ExitPlacement, Error> {
+    let c = &game.car;
+    let car_support = tracked(c, &game.car_support, world)?;
+    let mut support = game.walker_support.clone();
+    if !support.restore_surface(
+        c.x,
+        c.y,
+        car_support.level.unwrap_or(0),
+        car_support.height.ok_or(Error::InvalidGame)?,
+    ) {
+        return Err(Error::InvalidGame);
+    }
+    let mut point = None;
+    for side in [1., -1.] {
+        let offset = side * (c.dimensions().width / 2. + 0.8);
+        let p = [c.x - c.h.sin() * offset, c.y + c.h.cos() * offset];
+        if !exit_blocked(world, &support, p)? {
+            point = Some(p);
+            break;
+        }
+    }
+    let point = if let Some(p) = point {
+        p
+    } else if support.level.unwrap_or(0) != 0 {
+        [c.x, c.y]
+    } else {
+        sop_world::placement::nearest_walkable(
+            |x, y| {
+                anyhow::ensure!(world.ready(x, y), "cycle exit search support unavailable");
+                Ok(world.base_cell(x, y))
+            },
+            c.x,
+            c.y,
+            60.,
+        )
+        .map_err(|_| Error::Unready)?
+    };
+    if !world.ready(point[0], point[1]) {
+        return Err(Error::Unready);
+    }
+    support.track(world, point[0], point[1]);
+    if support.height.is_none_or(|z| !z.is_finite()) {
+        return Err(Error::InvalidGame);
+    }
+    Ok(ExitPlacement {
+        point,
+        heading: c.h,
+        support,
+        car_support,
+    })
+}
+impl NativePlayerVehicle {
+    /// Actual ordinary-E ownership selection. The original hatch remains its
+    /// first native loose member, followed by city loose insertion order then
+    /// live Traffic. Occupied city cars never disappear behind a nearer test-only
+    /// cycle filter, and genuine bags keep source E priority.
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_mount_loose(
+        &mut self,
+        game: &mut Game,
+        motion: &mut NativeMotion,
+        traffic: &NativeTraffic,
+        world: &impl Ground,
+        bags: &[bags::Bag],
+        look: Look,
+    ) -> Result<MountAction, Error> {
+        if game.paused || game.driving || game.boarding.active() || game.walker.flight.is_some() {
+            return Ok(MountAction::None);
+        }
+        let foot = foot_support(game, world)?;
+        if foot.level == Some(ROOFTOP) {
+            return Ok(MountAction::None);
+        }
+        if motion.loose().len() + traffic.agents().len() > 1024 || bags.len() > 128 {
+            return Err(Error::InvalidGame);
+        }
+        let point = [game.walker.x, game.walker.y];
+        let mut best = None;
+        let mut best_d = f64::INFINITY;
+        let mut to_best = f64::INFINITY;
+        let mut inspect = |key: Key, c: &Car, s: &Support| -> Result<(), Error> {
+            body_contact::validate(c).map_err(|_| Error::InvalidGame)?;
+            if c.overturned() {
+                return Ok(());
+            }
+            let d = c.interaction_vehicle().gap(point);
+            if d > 1.8 {
+                return Ok(());
+            }
+            let support = tracked(c, s, world)?;
+            if body_contact::apart(foot.height, support.height) {
+                return Ok(());
+            }
+            if d < best_d {
+                best_d = d;
+                best = Some(key);
+                to_best = if c.two_wheel().is_some() {
+                    distance(c.x - point[0], c.y - point[1])
+                } else {
+                    d
+                };
+            }
+            Ok(())
+        };
+        // Exact gap first proves that an out-of-reach body cannot win or take
+        // priority over a reachable lying bag. Its unloaded support is irrelevant.
+        inspect(Key::Foreground, &game.car, &game.car_support)?;
+        for v in motion.loose() {
+            let v = v.vehicle();
+            inspect(Key::City(v.id()), &v.car, &v.support)?;
+        }
+        for a in traffic.agents() {
+            let v = a.vehicle();
+            inspect(Key::City(v.id()), &v.car, &v.support)?;
+        }
+        let mut near = 2.;
+        for b in bags {
+            let d = distance(b.x - point[0], b.y - point[1]);
+            if d < near {
+                near = d;
+            }
+        }
+        if near < 2. && (best.is_none() || best_d > 1.8 || near <= to_best) {
+            return Err(Error::BagInteractionRequired);
+        }
+        if best_d > 1.8 {
+            return Ok(MountAction::None);
+        }
+        match best {
+            Some(Key::Foreground) => Ok(MountAction::Hatch),
+            Some(Key::City(id)) => {
+                let v = motion
+                    .loose()
+                    .iter()
+                    .find(|v| v.vehicle().id() == id)
+                    .ok_or(Error::Occupied)?;
+                if v.held() {
+                    return Err(Error::Unready);
+                }
+                if v.vehicle().car.two_wheel().is_none() || v.vehicle().car.rider.is_some() {
+                    return Err(Error::Occupied);
+                }
+                self.validate_seat(game, v.vehicle(), world, look)?;
+                let transfer = motion.take_for_control(id).map_err(Error::Motion)?;
+                match self.adopt_restored(game, transfer, motion, world, look) {
+                    Ok(()) => Ok(MountAction::Mounted(id)),
+                    Err(rejected) => {
+                        let error = rejected.error;
+                        match motion.return_controlled(rejected.transfer) {
+                            Ok(()) => Err(error),
+                            Err(r) => {
+                                self.stranded = Some(r.transfer);
+                                self.fault = Some(Error::Motion(r.error));
+                                Err(Error::Motion(r.error))
+                            }
+                        }
+                    }
+                }
+            }
+            None => Ok(MountAction::None),
+        }
+    }
+    fn validate_seat(
+        &self,
+        game: &Game,
+        vehicle: &CityVehicle,
+        world: &impl Ground,
+        look: Look,
+    ) -> Result<(), Error> {
+        if self.fault.is_some()
+            || self.parked.is_some()
+            || self.return_slot.is_some()
+            || !game
+                .car
+                .four_wheel()
+                .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none())
+            || self.city.is_some()
+            || game.driving
+            || game.boarding.active()
+            || game.walker.flight.is_some()
+            || look.hex.into_iter().any(|c| c > 0xffffff)
+        {
+            return Err(Error::InvalidGame);
+        }
+        if vehicle.car.two_wheel().is_none() || vehicle.car.rider.is_some() {
+            return Err(Error::Occupied);
+        }
+        if vehicle.car.courier.is_some() {
+            return Err(Error::CourierCarryUnavailable);
+        }
+        body_contact::validate(&vehicle.car).map_err(|_| Error::InvalidGame)?;
+        if !sop_core::play::native_car::ready(&vehicle.car, world, 0.05) {
+            return Err(Error::Unready);
+        }
+        tracked(&vehicle.car, &vehicle.support, world)?;
+        Ok(())
+    }
+    /// Cold restored candidate uses the SAME source immediate seat and real
+    /// reserved return capacity. Caller supplies qualified SELF, never NPC Look.
+    #[allow(clippy::result_large_err)]
+    pub fn adopt_restored(
+        &mut self,
+        game: &mut Game,
+        transfer: ControlTransfer,
+        motion: &NativeMotion,
+        world: &impl Ground,
+        look: Look,
+    ) -> Result<(), RejectedControl> {
+        if let Err(error) = self.validate_seat(game, transfer.vehicle(), world, look) {
+            return Err(RejectedControl { error, transfer });
+        }
+        self.take_control(game, transfer, motion)?;
+        game.car
+            .seat_cycle(look)
+            .expect("source seat fields validated before linear handoff");
+        game.walker.perch = 0.;
+        game.boarding_camera_transition();
+        Ok(())
+    }
+    pub fn controller_fall(&self, game: &Game) -> Option<Fall> {
+        self.city_id()
+            .and_then(|_| game.car.two_wheel().and_then(|c| c.fell))
+    }
+    pub fn contact_throw_required(&self, game: &Game) -> bool {
+        self.city_id().is_some()
+            && game.driving
+            && game.last_impact
+                > if matches!(
+                    game.car.kind(),
+                    sop_core::driving::VehicleKind::TwoWheel(Kind::Moto)
+                ) {
+                    12.
+                } else {
+                    7.
+                }
+    }
+    /// Atomic source placement + same-lease return. No ordinary Game.interact
+    /// exit may run before this call; it owns the driving->on-foot transition.
+    pub fn quick_exit(
+        &mut self,
+        game: &mut Game,
+        motion: &mut NativeMotion,
+        world: &impl Ground,
+        cause: ExitCause,
+    ) -> Result<PlayerOutcome, Error> {
+        if self.fault.is_some()
+            || self.parked.is_none()
+            || self.city_kind() != Some(game.car.kind())
+            || game.paused
+            || !game.driving
+            || game.boarding.active()
+        {
+            return Err(Error::InvalidGame);
+        }
+        let id = self.city_id().ok_or(Error::NotControlled)?;
+        let reservation = self.return_slot.as_ref().ok_or(Error::Reservation)?;
+        motion.return_ready(reservation).map_err(Error::Motion)?;
+        if game.car.two_wheel().is_none() {
+            return Err(Error::InvalidGame);
+        }
+        if let ExitCause::ControllerFall(f) = cause
+            && self.controller_fall(game) != Some(f)
+        {
+            return Err(Error::InvalidGame);
+        }
+        if cause == ExitCause::ContactThrow && !self.contact_throw_required(game) {
+            return Err(Error::InvalidGame);
+        }
+        if game.car.courier.is_some() {
+            return Err(Error::CourierCarryUnavailable);
+        }
+        body_contact::validate(&game.car).map_err(|_| Error::InvalidGame)?;
+        let placement = prepare_exit(game, world)?;
+        let fall = match cause {
+            ExitCause::ControllerFall(f) => Some(f),
+            _ => None,
+        };
+        let k = match fall {
+            Some(Fall::Over) => 5.,
+            Some(_) => 1.25,
+            None => 1.,
+        };
+        let velocity = [game.car.vx * k, game.car.vy * k];
+        let speed = distance(velocity[0], velocity[1]);
+        let thrown = cause != ExitCause::Exit;
+        let outcome = PlayerOutcome {
+            vehicle: id,
+            cause,
+            hurt_points: if thrown {
+                speed
+                    * if matches!(fall, Some(Fall::Slide | Fall::Kerb)) {
+                        0.8
+                    } else {
+                        1.5
+                    }
+            } else if speed >= 4. {
+                speed * 1.2
+            } else {
+                0.
+            },
+            shake: if thrown {
+                0.8
+            } else if speed >= 4. {
+                0.6
+            } else {
+                0.
+            },
+            knock_velocity: if thrown || speed >= 4. {
+                let m = if fall == Some(Fall::Over) { 0.8 } else { 0.6 };
+                Some([velocity[0] * m, velocity[1] * m])
+            } else {
+                None
+            },
+        };
+        if ![speed, outcome.hurt_points, outcome.shake]
+            .into_iter()
+            .chain(velocity)
+            .chain(outcome.knock_velocity.into_iter().flatten())
+            .all(f64::is_finite)
+        {
+            return Err(Error::InvalidGame);
+        }
+        // Every fallible world/identity/capacity check is complete. These source
+        // mutations and publication execute synchronously with exclusive owners.
+        game.car_support = placement.car_support;
+        game.car.clear_cycle_fall();
+        game.car
+            .leave_cycle()
+            .expect("validated actual two-wheel body");
+        if thrown {
+            game.car
+                .tip_cycle(velocity[0], velocity[1])
+                .expect("validated finite source tip");
+            if fall.is_none() {
+                game.car.vx *= 0.4;
+                game.car.vy *= 0.4;
+            }
+        }
+        let transfer = self.release_control(game, motion)?;
+        if let Err(rejected) = motion.return_controlled(transfer) {
+            let error = Error::Motion(rejected.error);
+            self.stranded = Some(rejected.transfer);
+            self.fault = Some(error);
+            return Err(error);
+        }
+        [game.walker.x, game.walker.y] = placement.point;
+        game.walker.h = placement.heading;
+        game.walker_support = placement.support;
+        if let Some([vx, vy]) = outcome.knock_velocity {
+            game.walker.knock(vx, vy);
+        }
+        game.boarding_camera_transition();
+        Ok(outcome)
+    }
+}

@@ -227,7 +227,7 @@ impl Game {
             }
         }
     }
-    fn boarding_camera_transition(&mut self) {
+    pub fn boarding_camera_transition(&mut self) {
         self.orbit_yaw = 0.;
         self.orbit_pitch = 0.;
         self.camera.blend = self.camera.last;

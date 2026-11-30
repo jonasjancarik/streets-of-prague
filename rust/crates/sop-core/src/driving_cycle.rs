@@ -33,7 +33,50 @@ impl Ride {
         self.time / self.duration()
     }
 }
+impl crate::crowd::Look {
+    /// Actual Walker constructor in people.ts. Wardrobe changes must supply
+    /// their qualified SELF Look explicitly; no incoming NPC appearance reuse.
+    pub const SOURCE_SELF: Self = Self {
+        hex: [0xd9612c, 0x2f3a4f, 0xe3b99a, 0x3a2618],
+        sleeves: false,
+    };
+}
 impl Car {
+    /// Source immediate two-wheel takeSeat. Controller/wheel state survives;
+    /// only an existing tip clears lean. SELF never receives an NPC render seed.
+    pub fn seat_cycle(&mut self, look: crate::crowd::Look) -> Result<(), Error> {
+        if self.two_wheel().is_none() || look.hex.into_iter().any(|c| c > 0xffffff) {
+            return Err(Error::Invalid);
+        }
+        super::body_contact::validate(self)?;
+        let Chassis::TwoWheel(_, s) = &mut self.chassis else {
+            unreachable!()
+        };
+        if s.tipped.take().is_some() {
+            s.lean = 0.;
+        }
+        self.rider = Some(look);
+        self.rider_seed = None;
+        Ok(())
+    }
+    /// Source leaveCar clears suspension/tree escape/rider/box, not wheels or
+    /// settled. The next actual null-control update clears its TwoWheel solver.
+    pub fn leave_cycle(&mut self) -> Result<(), Error> {
+        if self.two_wheel().is_none() {
+            return Err(Error::Invalid);
+        }
+        super::body_contact::validate(self)?;
+        self.physical = None;
+        self.tree_escape = None;
+        self.rider = None;
+        self.courier = None;
+        Ok(())
+    }
+    pub fn clear_cycle_fall(&mut self) {
+        if let Chassis::TwoWheel(_, s) = &mut self.chassis {
+            s.fell = None;
+        }
+    }
     /// Call at source ride() only when its actual rider/slot is render-eligible.
     /// This does not claim an asset, appearance ordinal or GPU readiness.
     pub fn advance_cycle_rider(&mut self, dt: f64, driven: bool) -> Result<Option<Ride>, Error> {

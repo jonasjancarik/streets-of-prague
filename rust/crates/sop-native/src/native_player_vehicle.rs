@@ -20,6 +20,11 @@ pub enum Error {
     InvalidGame,
     NotControlled,
     Reservation,
+    Unready,
+    Occupied,
+    BagInteractionRequired,
+    CourierCarryUnavailable,
+    Unreachable,
     Motion(crate::native_motion::Error),
 }
 /// A clean refusal returns the actual caller's body AND lease unchanged.
@@ -47,6 +52,7 @@ pub struct NativePlayerVehicle {
     return_motion: ReturnMotionState,
     original_motion: ReturnMotionState,
     fault: Option<Error>,
+    stranded: Option<ControlTransfer>,
 }
 impl NativePlayerVehicle {
     /// Key is permanent body identity. Foreground always identifies the original
@@ -226,3 +232,10 @@ mod bodies;
     reason = "Shared owner view is also used by path-imported harnesses"
 )]
 pub use bodies::Bodies;
+#[path = "native_player_seat.rs"]
+mod seat;
+#[allow(
+    unused_imports,
+    reason = "Host adopts the source interaction path separately"
+)]
+pub use seat::{ExitCause, MountAction, PlayerOutcome};

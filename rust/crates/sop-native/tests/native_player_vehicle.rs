@@ -429,3 +429,298 @@ fn real_original_body_holds_locally_and_resumes_without_blocking_controlled_cycl
     assert_eq!(motion.loose()[0].vehicle().id(), id);
     assert!(ids.is_live(id));
 }
+
+#[test]
+fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance_or_actor() {
+    use native_player_vehicle::ExitCause;
+    use sop_core::{crowd::Look, support::Hint, two_wheel::Fall};
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/cycle-seat.json")).unwrap();
+    assert_eq!(
+        Look::SOURCE_SELF.hex,
+        ["shirt", "trousers", "skin", "hair"].map(|key| u32::from_str_radix(
+            &f["selfLook"][key].as_str().unwrap()[1..],
+            16
+        )
+        .unwrap())
+    );
+    assert_eq!(
+        Look::SOURCE_SELF.sleeves,
+        f["selfLook"]["sleeves"].as_bool().unwrap()
+    );
+    struct World {
+        level: i32,
+        wall: String,
+    }
+    impl Ground for World {
+        fn height(&self, x: f64, y: f64) -> f64 {
+            2. + 0.03 * x + 0.02 * y
+        }
+        fn solid(&self, _: f64, y: f64) -> bool {
+            self.wall == "both" || self.wall == "left" && y > 3.1
+        }
+        fn level_height(&self, x: f64, y: f64, l: i32) -> f64 {
+            if l == 2 {
+                3.
+            } else if l == 0 {
+                self.height(x, y)
+            } else {
+                f64::NAN
+            }
+        }
+        fn each_level(&self, _: f64, _: f64, v: &mut dyn FnMut(i32, f64)) {
+            if self.level == 2 {
+                v(2, 3.);
+            }
+        }
+    }
+    fn near(a: f64, b: f64) {
+        assert!((a - b).abs() < 2e-10, "{a} != {b}");
+    }
+    for case in f["cases"].as_array().unwrap() {
+        let input = &case["input"];
+        let level = input["level"].as_i64().unwrap() as i32;
+        let world = World {
+            level,
+            wall: input["wall"].as_str().unwrap_or("").into(),
+        };
+        let kind = if input["kind"] == "bike" {
+            Kind::Bike
+        } else {
+            Kind::Moto
+        };
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 1).unwrap();
+        let mut support = Support::default();
+        support.hint = Some(Hint::Number(level));
+        support.track(&world, 2., 3.);
+        let vehicle = CityVehicle::from_restored_cycle(
+            &budget,
+            &ids,
+            Car::from_two_wheel(kind, 2., 3., 0.4).unwrap(),
+            support,
+            "#123456",
+        )
+        .unwrap();
+        let id = vehicle.id();
+        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut transfer = motion.reserve_control_return(vehicle).unwrap();
+        let mut value = serde_json::to_value(&transfer.vehicle().car).unwrap();
+        value["two_state"]["lean"] = (-0.3).into();
+        if input["tip"] == true {
+            value["two_state"]["tipped"] = (-1).into();
+        }
+        transfer.vehicle_mut().car = serde_json::from_value(value).unwrap();
+        transfer.vehicle_mut().car.rider_seed = Some(104729);
+        let speed = input["speed"].as_f64().unwrap();
+        transfer.vehicle_mut().car.vx = speed * 0.4_f64.cos();
+        transfer.vehicle_mut().car.vy = speed * 0.4_f64.sin();
+        let mut game = Game::default();
+        game.car.x = 100.;
+        game.walker.x = 2.;
+        game.walker.y = 4.;
+        game.walker.perch = 0.4;
+        let mut player = NativePlayerVehicle::default();
+        player.prepare_original(&mut game, &Flat).unwrap();
+        player
+            .adopt_restored(&mut game, transfer, &motion, &world, Look::SOURCE_SELF)
+            .unwrap();
+        assert_eq!(game.car.rider, Some(Look::SOURCE_SELF));
+        assert!(game.car.rider_seed.is_none());
+        near(game.car.lean(), case["mounted"]["lean"].as_f64().unwrap());
+        near(
+            game.walker.perch,
+            case["mounted"]["perch"].as_f64().unwrap(),
+        );
+        assert!(game.driving && player.controls(&game, Key::City(id)));
+        let cause = match input["cause"].as_str().unwrap() {
+            "exit" => ExitCause::Exit,
+            "contact" => {
+                game.last_impact = 13.;
+                ExitCause::ContactThrow
+            }
+            name => {
+                let fall = match name {
+                    "slide" => Fall::Slide,
+                    "kerb" => Fall::Kerb,
+                    "over" => Fall::Over,
+                    _ => panic!(),
+                };
+                let mut value = serde_json::to_value(&game.car).unwrap();
+                value["two_state"]["fell"] = serde_json::to_value(fall).unwrap();
+                game.car = serde_json::from_value(value).unwrap();
+                ExitCause::ControllerFall(fall)
+            }
+        };
+        let outcome = player
+            .quick_exit(&mut game, &mut motion, &world, cause)
+            .unwrap();
+        assert_eq!(outcome.vehicle, id);
+        assert!(!game.driving && player.city_id().is_none());
+        let expected = &case["walker"];
+        for (name, actual) in [
+            ("x", game.walker.x),
+            ("y", game.walker.y),
+            ("h", game.walker.h),
+            ("vx", game.walker.vx),
+            ("vy", game.walker.vy),
+            ("down", game.walker.down),
+            ("perch", game.walker.perch),
+            ("gz", game.walker_support.height.unwrap()),
+        ] {
+            near(actual, expected[name].as_f64().unwrap());
+        }
+        assert_eq!(
+            game.walker.animation.name.as_str(),
+            expected["animation"].as_str().unwrap()
+        );
+        near(outcome.shake, case["shake"].as_f64().unwrap());
+        near(
+            outcome.hurt_points,
+            case["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["hurt"].as_f64().unwrap())
+                .sum(),
+        );
+        assert_eq!(ids.available(), 0);
+        assert!(ids.is_live(id));
+        assert_eq!(motion.loose().len(), 1);
+        let c = &motion.loose()[0].vehicle().car;
+        assert_eq!(motion.loose()[0].vehicle().id(), id);
+        near(c.vx, case["car"]["vx"].as_f64().unwrap());
+        near(c.vy, case["car"]["vy"].as_f64().unwrap());
+        assert_eq!(
+            c.two_wheel().unwrap().tipped,
+            case["car"]["tipped"].as_i64().map(|v| v as i8)
+        );
+        assert!(c.rider.is_none() && c.courier.is_none() && c.two_wheel().unwrap().fell.is_none());
+        assert_eq!(game.car.x, 100.);
+    }
+}
+
+#[test]
+fn source_e_refuses_missing_exit_or_bag_priority_before_mutating_owners() {
+    use native_player_vehicle::{ExitCause, MountAction};
+    use sop_core::{
+        crowd::Look,
+        driving::{CourierColour, cycle::bags::Bag},
+    };
+    let graph = DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 1).unwrap();
+    let mut support = Support::default();
+    support.track(&Flat, 0., 0.);
+    let vehicle = CityVehicle::from_restored_cycle(
+        graph.budget(),
+        &ids,
+        Car::from_two_wheel(Kind::Moto, 0., 0., 0.).unwrap(),
+        support,
+        "#123456",
+    )
+    .unwrap();
+    let id = vehicle.id();
+    let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    motion.return_controlled(transfer).unwrap();
+    // Let the actual source loose scheduler settle, then verify mounting does not
+    // reset this field or create a solver on exit merely for presentation.
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    motion.finish_frame_without_contacts().unwrap();
+    assert!(motion.loose()[0].settled());
+    let traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    let mut player = NativePlayerVehicle::default();
+    let mut game = Game::default();
+    game.car.x = 100.;
+    game.walker.x = 0.;
+    game.walker.y = 0.5;
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let bag = Bag {
+        id: 1,
+        x: 0.,
+        y: 0.6,
+        heading: 0.,
+        height: 0.,
+        colour: CourierColour::Green,
+        age: 0.,
+    };
+    let before = serde_json::to_value(&game).unwrap();
+    assert_eq!(
+        player.try_mount_loose(
+            &mut game,
+            &mut motion,
+            &traffic,
+            &Flat,
+            &[bag],
+            Look::SOURCE_SELF
+        ),
+        Err(Error::BagInteractionRequired)
+    );
+    assert_eq!(serde_json::to_value(&game).unwrap(), before);
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    assert_eq!(
+        player
+            .try_mount_loose(
+                &mut game,
+                &mut motion,
+                &traffic,
+                &Flat,
+                &[],
+                Look::SOURCE_SELF
+            )
+            .unwrap(),
+        MountAction::Mounted(id)
+    );
+    struct Missing;
+    impl Ground for Missing {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            panic!("unavailable height sampled")
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            panic!("unavailable cell sampled")
+        }
+        fn ready(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    let before = serde_json::to_value(&game).unwrap();
+    assert_eq!(
+        player
+            .quick_exit(&mut game, &mut motion, &Missing, ExitCause::Exit)
+            .unwrap_err(),
+        Error::Unready
+    );
+    assert_eq!(serde_json::to_value(&game).unwrap(), before);
+    assert!(player.controls(&game, Key::City(id)));
+    assert_eq!(motion.reserved_returns(), 1);
+    player
+        .quick_exit(&mut game, &mut motion, &Flat, ExitCause::Exit)
+        .unwrap();
+    assert!(motion.loose()[0].settled());
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    assert!(!motion.loose()[0].active_this_step());
+    motion.finish_frame_without_contacts().unwrap();
+    assert!(ids.is_live(id));
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    game.walker.x = 0.;
+    game.walker.y = 0.5;
+    assert_eq!(
+        player
+            .try_mount_loose(
+                &mut game,
+                &mut motion,
+                &traffic,
+                &Flat,
+                &[],
+                Look::SOURCE_SELF
+            )
+            .unwrap(),
+        MountAction::Mounted(id)
+    );
+    assert!(player.controls(&game, Key::City(id)));
+    assert!(game.car.rider_seed.is_none());
+}
