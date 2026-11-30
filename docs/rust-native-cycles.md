@@ -18,8 +18,29 @@ existed before Traffic was created. Traffic is now prepared before the auto writ
 and installed in the same scene transaction. This failed receipt remains intact;
 it provides no mounted movement, appearance or performance acceptance.
 
+The connected receipt `1796078958138-35552`, binary
+`515e42116eba4fde84a36b691f19e6532346c488b4fbf9321944e283ac9e6664`,
+passes both genuine non-courier Bike/Moto save seeds, ordinary E dismount/remount
+under the same live CityId, source SELF without an NPC seed, short throttle/steer/
+braking, pause, timestamped manual save, two-press menu load with exact raw auto
+publication, fresh-process load and actual GPU destruction/recreation. All four
+owned processes exit cleanly. The original seed and saved manual documents remain
+unchanged. Sixteen captures include both kinds in TPV, true pedestrian Eye after
+dismount, and normal overhead; the integration owner reviewed those views. The
+very close Eye inspections naturally crop parts of each vehicle. This does not
+qualify a mounted first-person cabin, natural on-foot discovery, player courier
+bags, all night/weather conditions or full population/world inputs.
+
+The silent fixed-step commands complete1,640 steps /21.33 simulated seconds in
+0.872 wall seconds, with zero readiness retry. Cold starts, capture and device
+rebuilding add wall time. This is correctness-test throughput, not FPS or live
+audio acceptance. The preceding receipt `1796078861626-46864` remains failed:
+Bike completed its lifecycle, but the original Moto throttle/braking sequence
+travelled9.84m and exceeded the unchanged8m corridor bound. Lower ordinary Moto
+throttle keeps the successful route within that same bound; physics was unchanged.
+
 The ownership-preparation notes below describe their earlier checkpoints;
-remaining device and broader gameplay gates are recorded separately.
+remaining device and broader gameplay gates stay open.
 
 NativeTraffic now has additive initialize_vehicles and step_with_vehicles entry points. VehicleAdmission carries actual Wardrobe and spare ejection capacity supplied by the owning Crowd. Resource callback receives the genuine VehicleNeed, including courier colour. Old initialize/step/people/external overloads keep their four-wheel constructor gates and default behavior.
 

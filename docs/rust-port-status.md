@@ -62,8 +62,19 @@ The [opt-in native cycle slice](rust-native-cycles.md#connected-native-motoeject
 now connects genuine frames/riders, first M013 detail, same-ID loose ownership,
 actual rider-to-person handoff and a courier box. A natural Moto/Physical-car
 encounter, ordinary exit/reentry, true pedestrian Eye and paused GPU recovery pass.
-Close Bike/crank device coverage and player cycle mounting remain open; the
-failed observation/recovery receipts remain alongside the repair.
+The [controlled player receipt](rust-native-cycles.md#controlled-player-integration-30-november)
+also passes real Bike/Moto E dismount/remount under the same ID, source SELF,
+short riding/braking, manual/menu/fresh-process saves and GPU recovery. Both kinds
+have TPV, true pedestrian Eye and normal overhead captures. Player courier bags,
+natural discovery, wider wardrobe/night/world coverage remain open; failed
+startup, observation/recovery and bounded-route receipts stay preserved.
+
+The [native bitmap HUD](rust-native-hud.md) now retains bounded geometry/text
+storage and renders precomposed Czech glyphs. Actual Malostranské náměstí HUD/sign
+views, menu calendar change and GPU recovery pass without text rejection; full
+localized UI remains open. A [portable Windows preview](rust-windows-portable.md)
+has bounded manifest/PE checks and folder/ZIP tooling; actual launcher/device and
+clean-machine/release acceptance are recorded separately.
 
 [Accelerated practical checks](rust-fast-tests.md) keep every fixed physics step
 and feedback decision while batching constant input and reducing silent previews.
@@ -82,7 +93,7 @@ audio and performance qualifications keep normal timing.
 | 6 | In progress: ordinary source traffic, one live walking civilian, optional cycle riders with real Moto ejection/Down person/courier box, shared identity, retained instancing, individual terrain holds, passing/horns, active/standing car contacts and person capsules/perching | Complete population/world inputs, close Bike/crank and wider rider coverage, moving-car injury scenarios, props, parking/signals, full crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | In progress: real scheduled bus data, nearby walking HUD and source StopSign with ordinary walking/menu/device-recovery receipt | Live buses/trams/other public transport, boarding, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
 | 8 | In progress: retained source foreground, installed stone/display/windows/joinery with real day/night native draws and recovery, base lighting, fog/dome, near traffic bodies/seated drivers, shared mixer, foreground/passing/horns and real in-car radio with saved stations | Remaining materials, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
-| 9 native | Source v1/v2 readers, atomic opt-in foot/hatch saves including dent/lamp/radio state and opaque metadata, timestamped catalog/load/delete UI, and connected pause/manual-save/in-session-load menu | Complete localized slot summaries, remaining save fields/transitions, services, full input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
+| 9 native | Source v1/v2 readers, atomic opt-in foot/hatch and owned Bike/Moto saves including admitted damage/radio fields and opaque metadata, timestamped catalog/load/delete UI, connected pause/manual-save/in-session-load menu and portable Windows preview tooling | Complete localized slot summaries, remaining save fields/transitions, services, full input/lifecycle, launcher/clean-machine/release qualification, macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
 | 10 native | Pending | Final reconciled ledger, scenarios, visual/audio/save/recovery/long sessions, matched complete scenes and release artifact |
 | 10 overall | Pending | Browser parity, compatibility/VR acceptance, deployment/rollback and maintenance ownership; retain TypeScript until every required runtime capability works |

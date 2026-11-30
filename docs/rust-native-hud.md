@@ -34,3 +34,12 @@ CPU tests freeze two pre-change ASCII vertex byte snapshots, cover all Czech
 pairs/partial Unicode, atomic rejection and zero allocations on dirty/repeated
 updates. Actual sign/menu readability in eye, third person and normal overhead
 remains an integrated native visual check performed by the integration owner.
+
+The connected receipt `1796079012313-47844` uses binary
+`515e42116eba4fde84a36b691f19e6532346c488b4fbf9321944e283ac9e6664` and
+the actual194 stop at Malostranské náměstí. The integration owner reviewed TPV,
+pedestrian Eye and normal overhead captures: `MALOSTRANSKÉ NÁMĚSTÍ` retains its
+acute/caron glyphs, while the independent authentic sign remains readable nearby.
+Ordinary walking, weekday/Saturday menu load, pause and GPU recreation pass.
+The observed two-row packet reports4,211,596B logical retained CPU storage and
+zero rejections. Partial Unicode and full localized product UI remain separate.

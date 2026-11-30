@@ -3745,6 +3745,12 @@ impl App {
                         } else {
                             "WASD AIR CONTROL   SPACE OPEN PARACHUTE".into()
                         }
+                    } else if g.driving && g.car.two_wheel().is_some() {
+                        if g.car.logical_key() == "bike" {
+                            "W/S PEDAL   A/D STEER   SPACE BRAKE".into()
+                        } else {
+                            "W/S THROTTLE   A/D STEER   SPACE BRAKE".into()
+                        }
                     } else {
                         format!(
                             "WASD MOVE   SHIFT RUN   SPACE {}",
@@ -3753,10 +3759,21 @@ impl App {
                     },
                     if g.walker.flight.is_some() {
                         "P PAUSE   R RESET".into()
+                    } else if g.driving && g.car.two_wheel().is_some() {
+                        format!(
+                            "E DISMOUNT {}   P PAUSE",
+                            g.car.logical_key().to_uppercase()
+                        )
                     } else {
                         format!(
                             "E {}   P PAUSE   R {}",
-                            if g.driving { "EXIT CAR" } else { "ENTER CAR" },
+                            if g.driving {
+                                "EXIT CAR"
+                            } else if self.options.cycles {
+                                "ENTER VEHICLE"
+                            } else {
+                                "ENTER CAR"
+                            },
                             if g.driving && self.radio.is_some() {
                                 "RADIO"
                             } else {
@@ -3782,7 +3799,7 @@ impl App {
                         }
                     ),
                     self.saves.message.clone(),
-                    if g.driving {
+                    if g.driving && g.car.two_wheel().is_none() {
                         if let Some(live) = &self.radio {
                             let radio = live.status();
                             if let Some(gate) = radio.native_gate {
@@ -5052,7 +5069,11 @@ impl ApplicationHandler<Event> for App {
                                 }
                             }
                             KeyCode::KeyP => self.game.paused = !self.game.paused,
-                            KeyCode::KeyR if self.game.driving && self.radio.is_some() => {
+                            KeyCode::KeyR
+                                if self.game.driving
+                                    && self.game.car.two_wheel().is_none()
+                                    && self.radio.is_some() =>
+                            {
                                 let previous = self.keys.contains(&KeyCode::ShiftLeft)
                                     || self.keys.contains(&KeyCode::ShiftRight);
                                 if let Err(error) = self.radio_tune(previous) {
