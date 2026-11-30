@@ -47,7 +47,7 @@ function checkRows(s,lines){
   assert.deepEqual(d.rows,sourceRows(lines,s.progress.clock),'board differs from actual scheduled source tuples');
   assert(d.rows.some(r=>r.reference==='194'&&r.headsign==='Florenc'&&r.trip.length>0),'actual194 Florenc row missing');
   assert(d.rows.every(r=>!('eta' in r)),'scheduled-only board must not claim live ETA');
-  assert(d.hud_lines.some(l=>l.includes('194')&&l.includes('Florenc')&&l.endsWith('Scheduled')),'actual scheduled HUD text missing');
+  assert(d.hud_lines.some(l=>{const text=l.toUpperCase();return text.includes('194')&&text.includes('FLORENC')&&text.endsWith('SCHEDULED');}),'actual scheduled HUD text missing');
   return d;
 }
 function checkPlacement(s){

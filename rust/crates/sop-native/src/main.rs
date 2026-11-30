@@ -23,8 +23,10 @@ mod native_motion_bridge;
 mod native_near_traffic;
 mod native_pause_menu;
 mod native_person_contacts;
+mod native_restore_readiness;
 mod native_saved_games;
 mod native_stop_placement;
+mod native_stop_view;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
@@ -1889,14 +1891,39 @@ impl App {
         }
         let Some(mvp) = &self.mvp else { return };
         let worlds = if let Some(stream) = &self.streaming {
-            let c = stream.cache.counts();
-            if c.wanted == 0 || c.pending_jobs != 0 || c.coarse_ready != c.wanted {
-                return;
+            match native_restore_readiness::ready(
+                &stream.cache,
+                &stream.coverage,
+                resume.target,
+                &mut self.city_nearby,
+            ) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    resume.placing = true;
+                    let _ = self.proxy.send_event(Event::RestorePlaced(Err(format!(
+                        "restore query: {error:#}"
+                    ))));
+                    return;
+                }
             }
-            stream
-                .cache
-                .residents()
-                .filter_map(|r| r.payload.as_ref().map(|p| (r.ticket.tile, p.world.clone())))
+            self.city_nearby
+                .entries()
+                .iter()
+                .map(|(_, id)| {
+                    (
+                        *id,
+                        stream
+                            .cache
+                            .resident(*id)
+                            .expect("validated restore tile")
+                            .payload
+                            .as_ref()
+                            .expect("playable restore payload")
+                            .world
+                            .clone(),
+                    )
+                })
                 .collect()
         } else {
             mvp.world
@@ -2107,6 +2134,7 @@ impl App {
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
         let traffic_driver_source = self.traffic_driver_source.clone();
+        let stop_sign_source = self.stop_sign_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
@@ -2361,6 +2389,10 @@ impl App {
                 } else {
                     None
                 };
+                if let Some(source) = stop_sign_source {
+                    let ready = renderer.prepare_stop_signs(&source).await?;
+                    renderer.install_stop_signs(ready, &source)?;
+                }
                 if let Some(source) = civilian_source {
                     let ready = renderer.prepare_city_avatars(&source, if cycle_source.is_some() {2} else {1}).await?;
                     renderer.install_city_avatars(ready, &source.source)?;
@@ -2927,6 +2959,11 @@ impl App {
             "encoded_catalogue_bytes":self.departures_encoded,"stop_count":self.departures.prepared.as_ref().map(|p|p.stops.stops.len()),
             "placed":self.departures.prepared.as_ref().map(|p|p.stops.stops.iter().filter(|s|s.placed).count()),
             "sign_source_ready":self.stop_sign_source.is_some(),"sign_cpu_bytes":self.stop_sign_source.as_ref().map(|s|s.retained_bytes()),
+            "sign_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.stop_signs_ready()),
+            "sign_render":self.gpu.as_ref().and_then(|g|g.renderer.stop_sign_status()),
+            "sign_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_stop_sign_buffer_bytes()+g.renderer.retained_stop_sign_texture_bytes()),
+            "sign_renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_stop_sign_cpu_bytes()),
+            "sign_placements":self.stop_sign_source.as_ref().map(|source|source.signs().iter().filter_map(|sign|self.departures.prepared.as_ref()?.stops.stops.get(sign.key as usize).map(|s|serde_json::json!({"key":sign.key,"placed":s.placed,"x":s.x,"y":s.y,"angle":s.angle}))).collect::<Vec<_>>()),
             "hud_lines":self.departures_hud,"placement":self.stop_placement.status()})
     }
     fn refresh(&mut self, dt: f64) {
@@ -3204,6 +3241,27 @@ impl App {
                 );
                 self.departures_hud_revision = Some(self.departures.revision());
             }
+        }
+        if let Some(source) = &self.stop_sign_source
+            && gpu.renderer.stop_signs_ready()
+            && let Err(error) = native_stop_view::update(
+                &mut gpu.renderer,
+                source,
+                self.departures.prepared.as_ref(),
+                &world,
+                self.camera.expect("actual refreshed camera"),
+                g.view != View::Overhead,
+            )
+        {
+            self.departures
+                .failed(format!("stop sign presentation: {error:#}"));
+            let _ = gpu.renderer.update_stop_signs(
+                source,
+                self.camera.unwrap(),
+                g.view != View::Overhead,
+                1.,
+                &[],
+            );
         }
         let c = &g.car;
         if self.audio_settings.is_open() {
@@ -5327,9 +5385,13 @@ fn main() -> Result<()> {
                 };
                 let departures = if let Some(directory) = departures_dir {
                     Some(
-                        native_departures_io::prepare(&directory, stop_sign_cache.as_deref())
-                            .await
-                            .map_err(|e| format!("{e:#}")),
+                        native_departures_io::prepare(
+                            &directory,
+                            stop_sign_cache.as_deref(),
+                            &mvp.world.index.area,
+                        )
+                        .await
+                        .map_err(|e| format!("{e:#}")),
                     )
                 } else {
                     None

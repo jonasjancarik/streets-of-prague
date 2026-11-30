@@ -72,6 +72,14 @@ saved heading and start the ordinary timed E controller. Clock, money, health,
 held ticket and season use the source restore rules. No simulation or autosave
 advances during restore. Original opaque state stays authoritative for capture.
 
+Restore readiness now covers the actual 150 m destination search, including
+coarse readiness for every available tile it can query. It does not wait for
+unrelated background render demand. The first Centrum stop-sign check exposed
+this distinction: tile `4_10` failed its stair preparation cap while the real
+destination in `4_8` was ready. The failed result remains in streaming status;
+the destination regression proves that an in-search missing/failed tile still
+blocks. The separate stair preparation defect remains open until repaired.
+
 `scripts/rust-reference-placement.mjs` executes the real private source placement
 helper; 288 cases check point selection, probe counts, short-circuit order and
 blocked fallback. Unavailable collision aborts rather than becoming clear ground.

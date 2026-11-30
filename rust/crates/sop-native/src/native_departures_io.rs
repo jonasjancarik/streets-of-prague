@@ -26,7 +26,11 @@ async fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     ensure!(bytes.len() <= limit, "departure asset encoded byte bound");
     Ok(bytes)
 }
-pub async fn prepare(directory: &Path, sign_cache: Option<&Path>) -> Result<Box<Loaded>> {
+pub async fn prepare(
+    directory: &Path,
+    sign_cache: Option<&Path>,
+    map_area: &str,
+) -> Result<Box<Loaded>> {
     let raw = read(&directory.join("buses.json"), 8 * 1024 * 1024).await?;
     let catalog_sha256 = sha256(&raw);
     let routes = Routes::decode(&raw)?;
@@ -57,6 +61,14 @@ pub async fn prepare(directory: &Path, sign_cache: Option<&Path>) -> Result<Box<
                 stops: &stops,
             },
         )?;
+        ensure!(
+            prepared
+                .map()
+                .strip_suffix("_now")
+                .unwrap_or(prepared.map())
+                == map_area,
+            "stop-sign cache belongs to another world map"
+        );
         Some(Arc::new(prepared))
     } else {
         None
