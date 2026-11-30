@@ -117,3 +117,34 @@ paths containing spaces, parentheses and `&`, using Windows utility stubs only.
 Junction tests need the host permission to create owned temporary junctions.
 Actual extracted-game launch, save/reload and GPU/audio validation are performed
 separately by the integration owner under the device lock.
+
+## Local launcher smoke
+
+The integration owner can run the real extracted package, including paths with
+spaces, parentheses and `&`, with:
+
+```powershell
+node scripts/rust-portable-smoke.mjs --package="C:/path/Streets of Prague (preview) & 3"
+```
+
+The package must have no `profile` directory. The script never deletes or replaces
+an existing profile or payload. It verifies the complete package before and after,
+launches its actual `play.cmd` through Windows `cmd.exe` with a narrow PATH,
+confirms a dynamic control port from the package-local `profile/last-run.log`,
+then walks, enters the original hatch using E, drives a short northbound section,
+brakes, saves through the real F5 action, quits, and invokes the launcher again
+with the resulting `--resume hand:timestamp`. It uses fixed 1/60-second simulation
+steps with mute/5 Hz preview; it is not a timing or audio test. Optional
+`--city-life` starts the packaged city-life launcher after the resume check and
+checks genuine traffic movement/civilian readiness.
+
+The exclusive game lock, owned cmd child/tree cleanup, bounded logs/deadlines and
+fresh `docs/evidence/rust-portable-smoke/` receipts cover failures as well as
+success. Captures check actual draw records separately from full status. Package
+binary/manifest/claimed-source identity and observer script hashes are recorded;
+the shipped executable is not rebuilt or replaced with the current source binary.
+No external assets, caches, Place or spawn commands are supplied. This is local
+preview QA, not release, signing or clean-machine qualification.
+
+`node scripts/rust-portable-smoke.mjs --self-test` only checks CPU quoting/port
+contracts and never starts a launcher or game.
