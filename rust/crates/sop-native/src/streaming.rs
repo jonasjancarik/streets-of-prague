@@ -543,150 +543,6 @@ fn actor_demands(
     Ok(demand)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sop_core::play::{Game, PlayOptions};
-    use sop_world::streaming::{Demand, TileId};
-
-    fn test_coverage(cols: u32, rows: u32, tile: f64) -> Coverage {
-        let tiles: Vec<_> = (0..cols)
-            .flat_map(|i| (0..rows).map(move |j| [i, j, 0]))
-            .collect();
-        Coverage::new(&MapIndex::decode(serde_json::json!({"format":2,"area":"role-cache","built":"test","size":[f64::from(cols)*tile,f64::from(rows)*tile],"origin":[0,0],"tile":tile,"cols":cols,"rows":rows,"tiles":tiles,"terrain":{"n":2,"step":tile}}).to_string().as_bytes()).unwrap())
-    }
-    fn local() -> PlayOptions {
-        PlayOptions {
-            actor_local_parked_car: true,
-            ..Default::default()
-        }
-    }
-    fn view() -> StreamView {
-        StreamView {
-            eye: [50., 50.],
-            load_target: None,
-        }
-    }
-
-    #[test]
-    fn real_cache_holds_only_required_actor_and_keeps_optional_original_interest() {
-        let coverage = test_coverage(7, 1, 100.);
-        let mut game = Game::default();
-        game.walker.x = 50.;
-        game.walker.y = 50.;
-        game.car.x = 550.;
-        game.car.y = 50.;
-        let legacy = actor_demands(&coverage, &game, view(), [], Default::default()).unwrap();
-        assert!(legacy.iter().any(|d| d.tile == TileId(5, 0) && d.required));
-        let demand = actor_demands(&coverage, &game, view(), [], local()).unwrap();
-        assert!(demand.iter().any(|d| d.tile == TileId(5, 0) && !d.required));
-        assert!(!demand.iter().any(|d| d.tile == TileId(5, 0) && d.required));
-        assert!(demand.iter().any(|d| d.tile == TileId(0, 0) && d.required));
-        let mut cache = Cache::<()>::new(Budget {
-            tiles: 7,
-            jobs: 7,
-            cpu_bytes: 32,
-            gpu_bytes: 32,
-        })
-        .unwrap();
-        cache.reconcile(demand).unwrap();
-        let jobs = cache.requests();
-        let home = *jobs.iter().find(|t| t.tile == TileId(0, 0)).unwrap();
-        assert!(cache.finish(home, Ok(((), 1))));
-        // Real cache collision alone does not permit simulation, including the
-        // opted-in role path. No ground or GPU readiness is fabricated here.
-        assert!(!actors_playable(&coverage, &cache, &game, local()));
-        assert!(cache.coarse_ready(home, 1));
-        assert!(actors_playable(&coverage, &cache, &game, local()));
-        assert!(!actors_playable(
-            &coverage,
-            &cache,
-            &game,
-            Default::default()
-        ));
-        assert!(cache.resident(TileId(5, 0)).is_some());
-        assert!(!cache.resident(TileId(5, 0)).unwrap().required());
-        game.driving = true;
-        assert!(!actors_playable(&coverage, &cache, &game, local()));
-        assert!(
-            actor_demands(&coverage, &game, view(), [], local())
-                .unwrap()
-                .iter()
-                .any(|d| d.tile == TileId(5, 0) && d.required)
-        );
-        game.driving = false;
-        game.boarding
-            .enter(&game.walker, game.car.interaction_geometry.doors[0], false);
-        assert!(game.requires_car_support(local()));
-        assert!(!actors_playable(&coverage, &cache, &game, local()));
-        assert!(
-            actor_demands(&coverage, &game, view(), [], local())
-                .unwrap()
-                .iter()
-                .any(|d| d.tile == TileId(5, 0) && d.required)
-        );
-        game.boarding.cancel(&game.car, &mut game.walker);
-        assert!(actors_playable(&coverage, &cache, &game, local()));
-        cache.reset_render();
-        assert!(!actors_playable(&coverage, &cache, &game, local()));
-        assert!(cache.resident(TileId(0, 0)).unwrap().payload.is_some());
-        assert!(cache.coarse_ready(home, 1));
-        assert!(actors_playable(&coverage, &cache, &game, local()));
-    }
-
-    #[test]
-    fn optional_car_footprint_prediction_and_city_bounds_do_not_become_required() {
-        let coverage = test_coverage(3, 3, 10.);
-        let mut demand = Vec::<Demand>::new();
-        optional_car_interest(&coverage, &mut demand, [15., 15.], [15., 15.]).unwrap();
-        let tiles: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
-        assert_eq!(tiles.len(), 9);
-        assert_eq!(demand.len(), 18);
-        assert!(demand.iter().all(|d| !d.required));
-        demand.clear();
-        optional_car_interest(&coverage, &mut demand, [1000., 1000.], [1001., 1000.]).unwrap();
-        assert!(demand.is_empty());
-        assert!(optional_car_interest(&coverage, &mut demand, [f64::NAN, 0.], [0., 0.]).is_err());
-        let coverage = test_coverage(7, 1, 100.);
-        let mut game = Game::default();
-        game.walker.x = 50.;
-        game.walker.y = 50.;
-        game.walker.vx = 100.;
-        game.car.x = 550.;
-        game.car.y = 50.;
-        game.car.vx = -100.;
-        let demand = actor_demands(
-            &coverage,
-            &game,
-            view(),
-            std::iter::repeat_n(([450., 50.], [350., 50.]), 1025),
-            local(),
-        )
-        .unwrap();
-        assert!(
-            demand.iter().any(|d| d.tile == TileId(3, 0) && d.required),
-            "actual foot three-second prediction lost"
-        );
-        assert!(
-            demand
-                .iter()
-                .any(|d| d.tile == TileId(2, 0) && !d.required && d.priority == 2500),
-            "actual parked-car prediction lost"
-        );
-        assert!(!demand.iter().any(|d| d.tile == TileId(5, 0) && d.required));
-        assert!(
-            actor_demands(
-                &coverage,
-                &game,
-                view(),
-                std::iter::repeat_n(([50., 50.], [50., 50.]), 1026),
-                local()
-            )
-            .is_err()
-        );
-    }
-}
-
 /// Read-only CPU collision/support for presentation bootstrap before GPU pages
 /// are installed. Gameplay continues to use GroundView's playable readiness.
 pub struct PreparedGround<'a> {
@@ -940,5 +796,149 @@ impl Ground for Streaming {
             .at([x, y])
             .and_then(|id| self.cache.resident(id))
             .map_or(0, |r| r.ticket.generation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::play::{Game, PlayOptions};
+    use sop_world::streaming::{Demand, TileId};
+
+    fn test_coverage(cols: u32, rows: u32, tile: f64) -> Coverage {
+        let tiles: Vec<_> = (0..cols)
+            .flat_map(|i| (0..rows).map(move |j| [i, j, 0]))
+            .collect();
+        Coverage::new(&MapIndex::decode(serde_json::json!({"format":2,"area":"role-cache","built":"test","size":[f64::from(cols)*tile,f64::from(rows)*tile],"origin":[0,0],"tile":tile,"cols":cols,"rows":rows,"tiles":tiles,"terrain":{"n":2,"step":tile}}).to_string().as_bytes()).unwrap())
+    }
+    fn local() -> PlayOptions {
+        PlayOptions {
+            actor_local_parked_car: true,
+            ..Default::default()
+        }
+    }
+    fn view() -> StreamView {
+        StreamView {
+            eye: [50., 50.],
+            load_target: None,
+        }
+    }
+
+    #[test]
+    fn real_cache_holds_only_required_actor_and_keeps_optional_original_interest() {
+        let coverage = test_coverage(7, 1, 100.);
+        let mut game = Game::default();
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        game.car.x = 550.;
+        game.car.y = 50.;
+        let legacy = actor_demands(&coverage, &game, view(), [], Default::default()).unwrap();
+        assert!(legacy.iter().any(|d| d.tile == TileId(5, 0) && d.required));
+        let demand = actor_demands(&coverage, &game, view(), [], local()).unwrap();
+        assert!(demand.iter().any(|d| d.tile == TileId(5, 0) && !d.required));
+        assert!(!demand.iter().any(|d| d.tile == TileId(5, 0) && d.required));
+        assert!(demand.iter().any(|d| d.tile == TileId(0, 0) && d.required));
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 7,
+            jobs: 7,
+            cpu_bytes: 32,
+            gpu_bytes: 32,
+        })
+        .unwrap();
+        cache.reconcile(demand).unwrap();
+        let jobs = cache.requests();
+        let home = *jobs.iter().find(|t| t.tile == TileId(0, 0)).unwrap();
+        assert!(cache.finish(home, Ok(((), 1))));
+        // Real cache collision alone does not permit simulation, including the
+        // opted-in role path. No ground or GPU readiness is fabricated here.
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(cache.coarse_ready(home, 1));
+        assert!(actors_playable(&coverage, &cache, &game, local()));
+        assert!(!actors_playable(
+            &coverage,
+            &cache,
+            &game,
+            Default::default()
+        ));
+        assert!(cache.resident(TileId(5, 0)).is_some());
+        assert!(!cache.resident(TileId(5, 0)).unwrap().required());
+        game.driving = true;
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(
+            actor_demands(&coverage, &game, view(), [], local())
+                .unwrap()
+                .iter()
+                .any(|d| d.tile == TileId(5, 0) && d.required)
+        );
+        game.driving = false;
+        game.boarding
+            .enter(&game.walker, game.car.interaction_geometry.doors[0], false);
+        assert!(game.requires_car_support(local()));
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(
+            actor_demands(&coverage, &game, view(), [], local())
+                .unwrap()
+                .iter()
+                .any(|d| d.tile == TileId(5, 0) && d.required)
+        );
+        game.boarding.cancel(&game.car, &mut game.walker);
+        assert!(actors_playable(&coverage, &cache, &game, local()));
+        cache.reset_render();
+        assert!(!actors_playable(&coverage, &cache, &game, local()));
+        assert!(cache.resident(TileId(0, 0)).unwrap().payload.is_some());
+        assert!(cache.coarse_ready(home, 1));
+        assert!(actors_playable(&coverage, &cache, &game, local()));
+    }
+
+    #[test]
+    fn optional_car_footprint_prediction_and_city_bounds_do_not_become_required() {
+        let coverage = test_coverage(3, 3, 10.);
+        let mut demand = Vec::<Demand>::new();
+        optional_car_interest(&coverage, &mut demand, [15., 15.], [15., 15.]).unwrap();
+        let tiles: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
+        assert_eq!(tiles.len(), 9);
+        assert_eq!(demand.len(), 18);
+        assert!(demand.iter().all(|d| !d.required));
+        demand.clear();
+        optional_car_interest(&coverage, &mut demand, [1000., 1000.], [1001., 1000.]).unwrap();
+        assert!(demand.is_empty());
+        assert!(optional_car_interest(&coverage, &mut demand, [f64::NAN, 0.], [0., 0.]).is_err());
+        let coverage = test_coverage(7, 1, 100.);
+        let mut game = Game::default();
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        game.walker.vx = 100.;
+        game.car.x = 550.;
+        game.car.y = 50.;
+        game.car.vx = -100.;
+        let demand = actor_demands(
+            &coverage,
+            &game,
+            view(),
+            std::iter::repeat_n(([450., 50.], [350., 50.]), 1025),
+            local(),
+        )
+        .unwrap();
+        assert!(
+            demand.iter().any(|d| d.tile == TileId(3, 0) && d.required),
+            "actual foot three-second prediction lost"
+        );
+        assert!(
+            demand
+                .iter()
+                .any(|d| d.tile == TileId(2, 0) && !d.required && d.priority == 2500),
+            "actual parked-car prediction lost"
+        );
+        assert!(!demand.iter().any(|d| d.tile == TileId(5, 0) && d.required));
+        assert!(
+            actor_demands(
+                &coverage,
+                &game,
+                view(),
+                std::iter::repeat_n(([50., 50.], [50., 50.]), 1026),
+                local()
+            )
+            .is_err()
+        );
     }
 }
