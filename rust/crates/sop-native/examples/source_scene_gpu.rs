@@ -3,6 +3,12 @@
 #[path = "../src/assets.rs"]
 mod assets;
 #[allow(dead_code)]
+#[path = "../src/native_motion.rs"]
+mod native_motion;
+#[allow(dead_code)]
+#[path = "../src/native_player_vehicle.rs"]
+mod native_player_vehicle;
+#[allow(dead_code, unused_imports)]
 #[path = "../src/presentation.rs"]
 mod presentation;
 use anyhow::{Context, Result, ensure};

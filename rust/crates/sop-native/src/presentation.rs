@@ -150,6 +150,10 @@ impl ForegroundPoses {
             serde_json::json!({"root":s.root.to_cols_array(),"phase":s.phase,"speed":s.speed,"rest":s.rest,"phone":s.phone_visible,"idle_draws":self.idle_random.draws()})
         })
     }
+    #[allow(
+        dead_code,
+        reason = "Compatibility entry for standalone probes; native supplies actual body context"
+    )]
     pub fn update_detailed(
         &mut self,
         renderer: &mut Renderer,

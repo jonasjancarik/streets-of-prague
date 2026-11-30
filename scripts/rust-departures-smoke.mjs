@@ -125,8 +125,12 @@ async function main(){
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   async function capture(label,view){
     await call({op:'view',view});await step({},30);
-    await call({op:'capture',path:join(out,`${label}.png`)});
-    const s=JSON.parse(boundedRead(join(out,`${label}.json`),4*1024*1024));valid(s);checkRows(s,lines);
+    const status=await call({op:'capture',path:join(out,`${label}.png`)});valid(status);checkRows(status,lines);
+    // Capture metadata is a draw record, not a duplicate of the command status.
+    // Validate its own rows/placements and bind it to the same actual game pose.
+    const drawRecord=JSON.parse(boundedRead(join(out,`${label}.json`),4*1024*1024));
+    assert.deepEqual(drawRecord.game,status.game,'capture/status actor pose mismatch');
+    const s={...status,...drawRecord};checkRows(s,lines);
     checkPlacement(s);const r=s.departures.sign_render,draw=s.capture_draw;
     assert.equal(s.capture_samples,4);assert(r?.visible>0&&r.keys.includes(signKey),'actual key70 sign not in prepared frame');
     assert(draw.stop_sign_instances>0&&draw.stop_sign_draws>0,'actual sign was not submitted');
