@@ -1061,3 +1061,15 @@ the numeric/coverage comparison policy before native-kit implementation; source
 pixels, bindings and WGSL are retained in a bounded compressed fixture. This is
 not an installed native material or complete facade; see
 [stone GPU reference](../rust/tests/fixtures/building-stone-gpu-reference.md).
+
+The indexed cutter's bounded step index now preserves source segment bits and
+324 ordered source queries, including stamp rollover, cumulative limits and
+outstanding-result retirement. The full metered cutter/native ground pipeline
+remains open; see [step index](rust-ground-step-index.md).
+
+Recorded sign wall mounting additionally matches 105 source redraws and 27 ray
+cases exactly, with ownership/cancellation/frontier tests. Actual effective wall
+providers and native mounting remain gated; see [sign mounting](rust-sign-mount.md).
+The bounded private radio media handoff passes nine source/ownership tests, and
+all 120 native audio tests pass after pinned MP3 codec support is enabled. Live
+HTTP/decoding/event admission is still separate; see [radio media](rust-radio-media.md).

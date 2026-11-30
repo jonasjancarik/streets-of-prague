@@ -5,10 +5,12 @@ mod bending;
 mod conform;
 mod packing;
 mod refinement;
+mod step_index;
 pub use bending::{BendSettings, BendSource, prepare_bent};
 pub use conform::{Conformed, conform};
 pub use packing::{Arrays, DrapeSource, pack_draped};
 pub use refinement::{Raster, RefinementSettings, RefinementSource, prepare_refined};
+pub use step_index::{IndexLimits, NearSteps, StepIndex, StepSegment};
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub vertices: usize,
