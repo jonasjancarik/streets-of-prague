@@ -1,0 +1,22 @@
+{
+  "revision": "refs/tags/158.0.8127.89",
+  "license": "LICENSE",
+  "scope": "exact Canvas2DRecorderContext whole-stroke zero-bounds admission; path-builder bounds dispatch",
+  "sources": [
+    {
+      "path": "LICENSE",
+      "sha256": "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/LICENSE"
+    },
+    {
+      "path": "third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc",
+      "sha256": "98f495f6ac7fffa98995733fcd1f6f2cb6d05023966d46617c48c8b7141a1afc",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc"
+    },
+    {
+      "path": "third_party/blink/renderer/platform/geometry/path_builder.cc",
+      "sha256": "fec7d69e3349ca30f408ce55fdd2bebe06adb940b564f8f26b0cff65cd8cee94",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/third_party/blink/renderer/platform/geometry/path_builder.cc"
+    }
+  ]
+}

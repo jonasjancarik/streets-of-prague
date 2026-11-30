@@ -10,6 +10,7 @@ mod blit;
 mod edge;
 mod path;
 mod scan;
+mod stroke;
 use blit::Blitter;
 use edge::{Edge, ONE};
 pub type Point = [f32; 2];
@@ -20,6 +21,7 @@ pub enum Error {
     Invalid,
     Limit,
     Allocation,
+    Unsupported,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -27,6 +29,9 @@ impl std::fmt::Display for Error {
             Self::Invalid => "invalid line-mask input or scan state",
             Self::Limit => "line-mask resource limit exceeded",
             Self::Allocation => "line-mask allocation failed",
+            Self::Unsupported => {
+                "unsupported Canvas stroke (hairline or outside admitted width domain)"
+            }
         })
     }
 }
@@ -70,10 +75,23 @@ pub enum Paint {
     Black,
     White,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cap {
+    Butt,
+    Square,
+}
 #[derive(Clone, Copy, Debug)]
 pub enum Draw<'a> {
     Fill {
         polygons: &'a [Polygon],
+        paint: Paint,
+    },
+    Stroke {
+        /// Open source subpaths, combined into one stroke operation. Repeated
+        /// endpoints stay lineTo; normal width is strictly 1 < width <= 32 pixels.
+        lines: &'a [Ring],
+        width: f32,
+        cap: Cap,
         paint: Paint,
     },
 }
@@ -88,6 +106,11 @@ pub struct Image {
 pub(super) enum Output {
     Mask,
     Opaque(Paint),
+}
+#[derive(Clone, Copy)]
+pub(super) enum Rule {
+    EvenOdd,
+    NonZero,
 }
 pub(super) struct Work {
     remaining: u64,
@@ -116,7 +139,7 @@ pub fn rasterize(
     let image = render(
         width,
         height,
-        polygons.iter().map(|p| (Paint::White, p)),
+        polygons.iter().map(|p| (Paint::White, p, Rule::EvenOdd)),
         limits,
         true,
         0,
@@ -140,25 +163,24 @@ pub fn render_opaque(
     if draws.len() > limits.polygons {
         return Err(Error::Limit);
     }
+    if draws.iter().any(|d| matches!(d, Draw::Stroke { .. })) {
+        return stroke::render(width, height, draws, limits);
+    }
     render(
         width,
         height,
         draws.iter().flat_map(|draw| match *draw {
-            Draw::Fill { polygons, paint } => polygons.iter().map(move |p| (paint, p)),
+            Draw::Fill { polygons, paint } => {
+                polygons.iter().map(move |p| (paint, p, Rule::EvenOdd))
+            }
+            Draw::Stroke { .. } => unreachable!("stroke commands use the prepared path"),
         }),
         limits,
         false,
         draws.len(),
     )
 }
-fn render<'a>(
-    width: usize,
-    height: usize,
-    fills: impl Iterator<Item = (Paint, &'a Polygon)> + Clone,
-    limits: Limits,
-    binary: bool,
-    commands: usize,
-) -> Result<Image, Error> {
+fn validate_canvas(width: usize, height: usize, limits: Limits) -> Result<usize, Error> {
     if width == 0
         || height == 0
         || !limits.coordinate.is_finite()
@@ -176,6 +198,17 @@ fn render<'a>(
     {
         return Err(Error::Limit);
     }
+    Ok(cells)
+}
+fn render<'a>(
+    width: usize,
+    height: usize,
+    fills: impl Iterator<Item = (Paint, &'a Polygon, Rule)> + Clone,
+    limits: Limits,
+    binary: bool,
+    commands: usize,
+) -> Result<Image, Error> {
+    let cells = validate_canvas(width, height, limits)?;
     let mut contours = 0usize;
     let mut vertices = 0usize;
     let mut max_vertices = 0usize;
@@ -184,7 +217,7 @@ fn render<'a>(
         remaining: limits.work,
     };
     work.take(commands)?;
-    for (_, polygon) in fills.clone() {
+    for (_, polygon, _) in fills.clone() {
         work.take(1)?;
         polygons = polygons.checked_add(1).ok_or(Error::Limit)?;
         if polygons > limits.polygons {
@@ -251,7 +284,7 @@ fn render<'a>(
         .map_err(|_| Error::Allocation)?;
     let mut row = zeros::<u8>(width + 1)?;
     let mut temp = zeros::<u8>(width + 1)?;
-    for (paint, polygon) in fills {
+    for (paint, polygon, rule) in fills {
         work.take(1)?;
         work.take(polygon.len() + polygon.iter().map(Vec::len).sum::<usize>())?;
         if polygon.iter().all(Vec::is_empty) {
@@ -337,6 +370,7 @@ fn render<'a>(
                 left,
                 right,
                 polygon.iter().map(Vec::len).sum::<usize>() > ((stop - start) * 2) as usize,
+                rule,
             )?;
         }
         blitter.finish()?;

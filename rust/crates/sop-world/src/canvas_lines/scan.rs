@@ -2,7 +2,7 @@
 // Line-only indexed translation of pinned SkScan_AAAPath convex/generic walkers.
 // BSD license: rust/third_party/skia/LICENSE.
 use super::{
-    Error,
+    Error, Rule,
     blit::{Blitter, fixed_alpha, partial},
     edge::{self, Edge, ONE, ceil, ceil_fixed, mul},
 };
@@ -98,6 +98,7 @@ pub(super) fn general(
     left_clip: i32,
     right_clip: i32,
     skip_intersect: bool,
+    rule: Rule,
 ) -> Result<(), Error> {
     let (head, tail) = (edges.len() - 2, edges.len() - 1);
     edges[head].x = left_clip;
@@ -137,7 +138,10 @@ pub(super) fn general(
             b.work.take(1)?;
             winding += edges[curr].winding;
             let before = inside;
-            inside = winding & 1 != 0;
+            inside = match rule {
+                Rule::EvenOdd => winding & 1 != 0,
+                Rule::NonZero => winding != 0,
+            };
             let is_left = inside && !before;
             let is_right = !inside && before;
             if is_right {

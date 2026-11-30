@@ -1,7 +1,7 @@
 {
   "revision": "3279352fdf1fbbd01a6dd024a52d3f178a6d5f07",
   "license": "LICENSE",
-  "scope": "line-only white-on-transparent masks and ordered opaque black/white even-odd fills, bounded Rust data preparation",
+  "scope": "bounded Rust line masks, opaque black/white fills and normal-width butt/square miter strokes",
   "sources": [
     {
       "path": "LICENSE",
@@ -117,6 +117,46 @@
       "path": "src/opts/SkBlitMask_opts.h",
       "sha256": "d1a3c198c58ee495213e918d800b81721338bd4960061f9088c510e15cd3f409",
       "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/opts/SkBlitMask_opts.h"
+    },
+    {
+      "path": "src/core/SkStroke.cpp",
+      "sha256": "36e4121392843cd67327e8949e7b74a5a9229d68959954ca50b8d6d60fe50bf8",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkStroke.cpp"
+    },
+    {
+      "path": "src/core/SkStrokerPriv.cpp",
+      "sha256": "bf85c367f16004391e0b9306402f0a30523e980c3638f08e0127604aea0967a4",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkStrokerPriv.cpp"
+    },
+    {
+      "path": "src/core/SkStrokerPriv.h",
+      "sha256": "0dd9ed544d624435cf1a9c4bf1a96547f3c36a326584b3cb306cf864a2862d7f",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkStrokerPriv.h"
+    },
+    {
+      "path": "src/core/SkPoint.cpp",
+      "sha256": "57df91f691a187f524ff1859d1c3877ddcb04561eeb7d1f52933ab878217cf5a",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPoint.cpp"
+    },
+    {
+      "path": "src/core/SkPointPriv.h",
+      "sha256": "337cdbde10fc08d9238dc19b97ea0a3e9af0ff57f038c72377f2817ab4195e04",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPointPriv.h"
+    },
+    {
+      "path": "src/core/SkPathBuilder.cpp",
+      "sha256": "8741c35d9ff036f44a4420b8dd6649bb0623338d7f631f43d4a88d1dfe2579d5",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathBuilder.cpp"
+    },
+    {
+      "path": "include/core/SkPathBuilder.h",
+      "sha256": "af66117afa97c0c465e58832e4e46198cbda1bae590bf164d9a3bd4ef98b382f",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/core/SkPathBuilder.h"
+    },
+    {
+      "path": "src/core/SkDrawProcs.h",
+      "sha256": "25038074adcfd439c0914933092b8afb1ff52b296924a20eb13c818397f9eb6d",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkDrawProcs.h"
     }
   ]
 }

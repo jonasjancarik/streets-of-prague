@@ -49,12 +49,13 @@ capped at 64 MiB (50,410,522 recorded decoded bytes). Prefix observations preven
 a later repaint from concealing an earlier compositing error. Global draw/edge
 limits, exact work exhaustion and an empty black destination are checked.
 
-Strokes remain unavailable. A subsequent source slice must preserve actual
+The [normal-width stroke API](rust-canvas-strokes.md) now preserves actual
 line-only SkPathStroker/MiterJoiner, source normalization, teeny/zero segment
 handling and tangent lookahead, open contours, default miter join/miterLimit10,
 butt walls and square passages. Generated stroke outlines use nonzero winding,
 unlike these even-odd fills. A repeated endpoint is not an implicit closePath.
-Source hairline/fast-line width boundaries need their own admission audit and
-actual Chrome raw-byte fixtures. Segment boxes or widened fill masks are not
-substitutes. This checkpoint qualifies CPU fill bytes only; complete tileGrid,
-native motion/camera and device performance gates remain integration work.
+Hairlines and other stroke styles remain unavailable; the separate stroke
+contract records its strict domain and actual Chrome byte fixtures. Segment
+boxes or widened fill masks are not substitutes. This checkpoint qualifies CPU
+fill/stroke bytes only; complete tileGrid, native motion/camera and device
+performance gates remain integration work.
