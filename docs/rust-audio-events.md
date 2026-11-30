@@ -39,9 +39,10 @@ on-foot displacement, including while sound is off, and reset it when leaving
 that context. Source landing sound requires more than 0.12 seconds airborne;
 `PlayerOutcomes.landed` alone is insufficient. The caller must supply real world
 footing and shelter. Missing inputs reject before taking random draws. Native
-passage reflections are not implemented, so shelter above 0.01 explicitly gates
-native footfall playback. The portable recipe is only the direct component;
-passing `reflections_ready` does not synthesize echoes. TPV footfalls, guessed
+passage returns are now [qualified for loaded mono banks](rust-footfall-reflections.md).
+Query `sound.footfall_reflections_ready()` and pass that per-instance capability;
+unqualified stereo sheltered banks reject before RNG. The portable recipe remains
+the direct component; the native callback owns the trigger's shared returns. TPV footfalls, guessed
 snapshot crashes and invented splash calls are not added. Source splash has no
 audio call to port here.
 

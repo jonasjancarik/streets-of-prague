@@ -1,26 +1,10 @@
 // Actual source bus graph and methods. CPU OfflineAudioContext only; no playback.
-import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {writeFileSync,mkdirSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
-import ts from 'typescript';
+import {sourceMixerProgram} from './rust-source-mixer.mjs';
 import {chromium} from 'playwright';
-const root=new URL('../',import.meta.url),source=readFileSync(new URL('src/audio.ts',root),'utf8'),ast=ts.createSourceFile('audio.ts',source,ts.ScriptTarget.Latest,true),sound=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='Sound');
-const method=name=>sound.members.find(n=>n.name?.getText(ast)===name),st=method('start').body.statements;
-const first=st.findIndex(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(ast)==='comp')),last=st.findIndex(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(ast)==='bus'));
-const declarations=ast.statements.filter(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>['BUSES','NOISY','DUCKED','ANC_CUT'].includes(d.name.getText(ast)))).map(n=>n.getText(ast).replace(/^export /,''));
-const crash=method('crash').body.statements.find(n=>ts.isIfStatement(n)&&n.expression.getText(ast).startsWith('dip > 0.02'));
-const quiet=method('update').body.statements.find(n=>n.getText(ast).startsWith('this.master.gain.setTargetAtTime'));
-if(first<0||last<=first||!crash||!quiet)throw Error('source mixer shape changed');
-const voiceNames=['EVERYDAY','SPORTY','DIESEL','KONA','ELECTRIC_VOICE','ELECTRIC','V8_VOICE','PETROL','ENGINES','SURFACES','TYRE','AVAS_KMH','AVAS_RISE','AVAS_NOTES','AVAS_PULSE','BLIP','SMOOTH','gain','filter','loop','DOOR_LEVEL'];
-const voiceVars=ast.statements.flatMap(n=>ts.isVariableStatement(n)?n.declarationList.declarations.filter(d=>voiceNames.includes(d.name.getText(ast))).map(d=>'const '+d.getText(ast)+';'):[]).join('\n');
-const voiceClasses=ast.statements.filter(n=>(ts.isClassDeclaration(n)&&['Drivetrain','Engine','Tyres'].includes(n.name?.text))||(ts.isFunctionDeclaration(n)&&['softClip','noiseBuffer'].includes(n.name?.text))).map(n=>n.getText(ast)).join('\n');
-const panSource=readFileSync(new URL('src/soundmix.ts',root),'utf8'),panAst=ts.createSourceFile('soundmix.ts',panSource,ts.ScriptTarget.Latest,true),pan=panAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='sourcePan').getText(panAst);
-const program=ts.transpileModule(`return (()=>{${declarations.join('\n')}
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));${voiceVars} ${voiceClasses} ${pan}
-class Mix {constructor(ctx,initial){this.ctx=ctx;this.on=initial?.on??true;this.anc=initial?.anc??false;this.volumes=Object.fromEntries(BUSES.map((b,i)=>[b,initial?.volumes?.[i]??1]));this.buses={};this.shelves={};${st.slice(first,last).map(n=>n.getText(ast)).join('\n')}}
-${['level','setVolume','setAnc','toggle','doorShut'].map(n=>method(n).getText(ast)).join('\n')}
-resume(){} duckAt(dip){const t=this.ctx.currentTime;${crash.getText(ast)}} quietAt(quiet){const s={quiet},t=this.ctx.currentTime;${quiet.getText(ast)}} }
-return {Mix,BUSES,Engine,Tyres,PETROL,noiseBuffer};})();`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText.replace(/\bexport\s+/g,'' );
+const {root,source,panSource,program}=sourceMixerProgram();
 const cases=[{name:'initial-anc',bus:0,initial:{anc:true,on:true,volumes:[.25,.5,1,1,1,1,1,1,1]},events:[]},{name:'initial-muted',bus:-1,initial:{anc:false,on:false},events:[{time:.5,kind:'toggle'}]},{name:'foreground-door',bus:-2,events:[{time:.2,kind:'anc',on:true},{time:.3,kind:'duck',value:.7},{time:1,kind:'anc',on:false}]},...Array.from({length:9},(_,bus)=>({name:`bus-${bus}`,bus,events:[]})),{name:'anc',bus:0,events:[{time:.2,kind:'anc',on:true},{time:1.1,kind:'anc',on:false}]},{name:'all-controls',bus:-1,events:[{time:.1,kind:'volume',bus:0,value:.4},{time:.2,kind:'anc',on:true},{time:.3,kind:'volume',bus:0,value:1.7},{time:.4,kind:'duck',value:.7},{time:.45,kind:'duck',value:.1},{time:.5,kind:'duck',value:.9},{time:1,kind:'anc',on:false},{time:1.2,kind:'toggle'},{time:1.35,kind:'toggle'},{time:1.5,kind:'quiet',on:true},{time:1.8,kind:'quiet',on:false}]},{name:'duck-radio',bus:7,events:[{time:.2,kind:'duck',value:.02},{time:.3,kind:'duck',value:.8}]},{name:'bypass-horns',bus:3,events:[{time:.2,kind:'anc',on:true},{time:.3,kind:'duck',value:.8}]},{name:'bypass-bangs',bus:8,events:[{time:.2,kind:'anc',on:true},{time:.3,kind:'duck',value:.8}]}];
 const dir=resolve(process.argv[2]??'.codex-attachments/audio-mixer');mkdirSync(dir,{recursive:true});
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-gpu','--disable-software-rasterizer','--mute-audio','--disable-background-networking']});

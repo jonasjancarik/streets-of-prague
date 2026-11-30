@@ -33,6 +33,7 @@ pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolum
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"
 )]
 mod oneshot;
+mod reflections;
 use anyhow::{Context, Result, ensure};
 pub use oneshot::{OneShots, Stats as EventStats, Submit};
 use rodio::Source;
@@ -235,6 +236,9 @@ impl Sound {
     }
     pub fn event_stats(&self) -> EventStats {
         self.events.stats()
+    }
+    pub fn footfall_reflections_ready(&self) -> bool {
+        self.events.reflections_ready()
     }
     pub fn begin_epoch(&mut self, epoch: u64) {
         self.events.begin_epoch(epoch);

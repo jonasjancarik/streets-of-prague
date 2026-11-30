@@ -19,9 +19,10 @@ const RATE: f64 = 44_100.0;
 struct Packet {
     generation: u64,
     recipe: Recipe,
+    send: f64,
 }
 struct Slot {
-    words: [AtomicU64; 8],
+    words: [AtomicU64; 9],
 }
 struct Queue {
     slots: [Slot; CAPACITY],
@@ -56,6 +57,7 @@ impl Queue {
             r.gain.to_bits(),
             r.pan.unwrap_or(0.0).to_bits(),
             r.lowpass.unwrap_or(0.0).to_bits(),
+            p.send.to_bits(),
         ];
         for (dst, value) in self.slots[tail % CAPACITY].words.iter().zip(data) {
             dst.store(value, Ordering::Relaxed);
@@ -75,6 +77,7 @@ impl Queue {
         self.head.store(head.wrapping_add(1), Ordering::Release);
         Some(Packet {
             generation: w[0],
+            send: f64::from_bits(w[8]),
             recipe: Recipe {
                 sample: if w[1] & 1 == 0 {
                     SampleId::Door
@@ -160,6 +163,7 @@ pub struct OneShots {
     last: Option<u64>,
     door: Option<f64>,
     feet: Option<f64>,
+    feet_mono: bool,
     picker: FootfallPicker,
     mix: Option<Arc<super::mixer::Shared>>,
 }
@@ -177,6 +181,7 @@ impl OneShots {
             last: None,
             door: duration(DOOR),
             feet: duration(FEET).filter(|s| *s >= 1.75),
+            feet_mono: clips.get(FEET).is_some_and(|c| c.channels == 1),
             picker: FootfallPicker::default(),
             mix: None,
         }
@@ -186,6 +191,9 @@ impl OneShots {
     }
     pub fn ready(&self) -> (bool, bool) {
         (self.door.is_some(), self.feet.is_some())
+    }
+    pub fn reflections_ready(&self) -> bool {
+        self.feet.is_some() && self.feet_mono
     }
     pub fn set_state(&self, gate: Gate, paused: bool, quiet: bool) {
         self.shared.enabled.store(gate.active(), Ordering::Relaxed);
@@ -244,7 +252,7 @@ impl OneShots {
             playing: true,
         }
     }
-    fn enqueue(&self, recipe: Result<Recipe, NotPlayed>) -> Submit {
+    fn enqueue(&self, recipe: Result<Recipe, NotPlayed>, send: f64) -> Submit {
         match recipe {
             Err(e) => {
                 if matches!(
@@ -282,6 +290,7 @@ impl OneShots {
                 if self.shared.queue.push(Packet {
                     generation: self.shared.generation.load(Ordering::Acquire),
                     recipe,
+                    send,
                 }) {
                     Submit::Queued(recipe)
                 } else {
@@ -300,7 +309,10 @@ impl OneShots {
         if let Err(e) = self.stamp(stamp) {
             return e;
         }
-        self.enqueue(sound::door_recipe(self.gate(), self.door, spatial, random))
+        self.enqueue(
+            sound::door_recipe(self.gate(), self.door, spatial, random),
+            0.0,
+        )
     }
     pub fn footfall(
         &mut self,
@@ -311,9 +323,17 @@ impl OneShots {
         if let Err(e) = self.stamp(stamp) {
             return e;
         }
-        input.reflections_ready = false;
+        input.reflections_ready &= self.reflections_ready();
+        // Source Sound.update clamps its actual shelter latch to [0,1].
+        // Require that admitted latch, rather than feeding unbounded DSP gains.
+        if input
+            .shelter
+            .is_some_and(|s| s.is_finite() && !(0.0..=1.0).contains(&s))
+        {
+            return self.enqueue(Err(NotPlayed::Invalid), 0.0);
+        }
         let recipe = self.picker.recipe(self.gate(), self.feet, input, random);
-        self.enqueue(recipe)
+        self.enqueue(recipe, input.shelter.filter(|s| *s > 0.01).unwrap_or(0.0))
     }
     pub fn stats(&self) -> Stats {
         let s = &self.shared;
@@ -329,13 +349,13 @@ impl OneShots {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Filter {
+pub(super) struct Filter {
     b: [f64; 3],
     a: [f64; 2],
     z: [f64; 2],
 }
 impl Filter {
-    fn lowpass(hz: f64, q_db: f64) -> Self {
+    pub(super) fn lowpass(hz: f64, q_db: f64) -> Self {
         // Web Audio low/highpass interpret Q in decibels, not linear Q.
         // https://www.w3.org/TR/webaudio/#filters-characteristics
         let w = 2.0 * std::f64::consts::PI * hz.clamp(0.0, RATE / 2.0) / RATE;
@@ -348,7 +368,10 @@ impl Filter {
             z: [0.0; 2],
         }
     }
-    fn sample(&mut self, x: f64) -> f64 {
+    pub(super) fn clear(&mut self) {
+        self.z = [0.0; 2];
+    }
+    pub(super) fn sample(&mut self, x: f64) -> f64 {
         let y = self.b[0] * x + self.z[0];
         self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
         self.z[1] = self.b[2] * x - self.a[1] * y;
@@ -358,6 +381,7 @@ impl Filter {
 #[derive(Clone, Copy)]
 struct Playing {
     recipe: Recipe,
+    send: f32,
     at: f64,
     end: f64,
     filter: [Filter; 2],
@@ -389,6 +413,7 @@ impl Playing {
         };
         Self {
             recipe,
+            send: 0.0,
             at,
             end,
             filter: [filter; 2],
@@ -403,9 +428,17 @@ impl Playing {
         let k = self.at - index as f64;
         let next = (index + 1).min(clip.samples.len().saturating_sub(1));
         let mut x = std::array::from_fn::<_, 2, _>(|c| {
-            f64::from(clip.stereo[index][c]) * (1.0 - k) + f64::from(clip.stereo[next][c]) * k
+            if index == next && index > 0 {
+                // Web Audio extrapolates from the last two PCM frames at the
+                // physical end of a nonintegral-rate buffer; it does not clamp.
+                let a = f64::from(clip.stereo[index - 1][c]);
+                let b = f64::from(clip.stereo[index][c]);
+                b + (b - a) * k
+            } else {
+                f64::from(clip.stereo[index][c]) * (1.0 - k) + f64::from(clip.stereo[next][c]) * k
+            }
         });
-        self.at += f64::from(clip.rate) / RATE * self.recipe.rate;
+        self.at += f64::from(clip.rate) / RATE * f64::from(self.recipe.rate as f32);
         if self.recipe.lowpass.is_some() {
             for (c, x) in x.iter_mut().enumerate() {
                 *x = self.filter[c].sample(*x);
@@ -415,12 +448,13 @@ impl Playing {
             x[0] * self.pan[0] + x[1] * self.pan[1],
             x[0] * self.pan[2] + x[1] * self.pan[3],
         ];
-        Some(x.map(|v| (v * self.recipe.gain) as f32))
+        Some(x.map(|v| (v * f64::from(self.recipe.gain as f32)) as f32))
     }
 }
 pub(super) struct Mixer {
     shared: Arc<Shared>,
     voices: [Option<Playing>; VOICES],
+    reflections: super::reflections::Reflections,
     generation: u64,
     block: usize,
     #[cfg(test)]
@@ -441,6 +475,7 @@ impl Mixer {
         Self {
             shared,
             voices: [None; VOICES],
+            reflections: super::reflections::Reflections::new(),
             generation: 0,
             block: 0,
             #[cfg(test)]
@@ -462,6 +497,7 @@ impl Mixer {
                 Ordering::Relaxed,
             );
             self.voices.fill(None);
+            self.reflections.retire();
             self.generation = generation;
             self.block = 0;
         }
@@ -483,7 +519,9 @@ impl Mixer {
                     continue;
                 };
                 if let Some(slot) = self.voices.iter_mut().find(|v| v.is_none()) {
-                    *slot = Some(Playing::new(p.recipe, clip));
+                    let mut voice = Playing::new(p.recipe, clip);
+                    voice.send = p.send as f32;
+                    *slot = Some(voice);
                 } else {
                     self.shared.voice_full.fetch_add(1, Ordering::Relaxed);
                 }
@@ -494,6 +532,7 @@ impl Mixer {
             return [[0.0; 2]; 2];
         }
         let mut sum = [[0.0; 2]; 2];
+        let mut send = [0.0f32; 2];
         for slot in &mut self.voices {
             if let Some(voice) = slot {
                 let i = if voice.recipe.sample == SampleId::Door {
@@ -505,11 +544,18 @@ impl Mixer {
                     let bus = usize::from(voice.recipe.sample == SampleId::Footfalls);
                     sum[bus][0] += x[0];
                     sum[bus][1] += x[1];
+                    send[0] += x[0] * voice.send;
+                    send[1] += x[1] * voice.send;
                 } else {
                     *slot = None;
                 }
             }
         }
+        let echoes = self
+            .reflections
+            .frame(send, clips.get(FEET).is_none_or(|c| c.channels == 1));
+        sum[1][0] += echoes[0];
+        sum[1][1] += echoes[1];
         sum
     }
     #[cfg(test)]
@@ -650,7 +696,8 @@ mod tests {
         for i in 0..8 {
             assert!(q.push(Packet {
                 generation: 9,
-                recipe: recipe(i as f64)
+                recipe: recipe(i as f64),
+                send: 0.0,
             }));
         }
         for i in 0..8 {
@@ -666,6 +713,7 @@ mod tests {
                 while !producer.push(Packet {
                     generation: i,
                     recipe: r,
+                    send: i as f64 * 0.1,
                 }) {
                     std::thread::yield_now();
                 }
@@ -681,6 +729,7 @@ mod tests {
             assert_eq!(p.generation, i);
             assert_eq!(p.recipe.offset, i as f64);
             assert_eq!(p.recipe.gain, i as f64 + 0.5);
+            assert_eq!(p.send, i as f64 * 0.1);
         }
         t.join().unwrap();
     }
@@ -805,10 +854,10 @@ mod tests {
                 FootfallInput {
                     footing: Some(sound::Footing::Hard),
                     shelter: Some(0.5),
-                    reflections_ready: true,
+                    reflections_ready: false,
                     ..input
                 },
-                || panic!("native echoes not ready")
+                || panic!("caller echoes not admitted")
             ),
             Submit::Dropped(NotPlayed::ReflectionsNotReady)
         ));
