@@ -1,0 +1,268 @@
+// Playable native integration, not a performance or audible-loudness qualification.
+// Build the current release first, then: node scripts/rust-route-smoke.mjs
+// Optional --binary=PATH. The only launched game is this script's owned child.
+import {spawn} from 'node:child_process';
+import {mkdirSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {createHash} from 'node:crypto';
+import {join, resolve} from 'node:path';
+import assert from 'node:assert/strict';
+import {command as send} from './rust-control.mjs';
+import {checkIn} from './game-lock.mjs';
+
+const root = resolve(import.meta.dirname, '..');
+const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
+const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
+const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
+assert(!existsSync(out), 'fresh evidence only');
+mkdirSync(out, {recursive: true});
+const profile = join(out, 'profile');
+const index = JSON.parse(readFileSync(join(root, 'public/data/ujezd_now/index.json')));
+const tileAt = (x, y) => `${Math.floor((x + index.origin[0]) / index.tile)}_${Math.floor((y + index.origin[1]) / index.tile)}`;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const trace = [], tiles = new Set(), children = [];
+let active, last;
+const slot = await checkIn('bench', 'Exclusive native playable Prague route correctness (no timing)');
+await slot.take();
+
+function record(label, s = last) {
+  assert(trace.length < 120, 'bounded milestone trace exhausted');
+  trace.push({label, run: active?.number, frame: s.frames, tile: tileAt(...actor(s)),
+    game: {driving: s.game.driving, paused: s.game.paused, elapsed: s.game.elapsed,
+      walker: [s.game.walker.x, s.game.walker.y, s.game.walker.h],
+      car: [s.game.car.x, s.game.car.y, s.game.car.h], speed: speed(s),
+      collisions: s.game.collisions, walked: s.game.distance_walked, driven: s.game.distance_driven},
+    ground: {ready: s.ground_ready, blocked: s.blocked, height: s.ground},
+    follow: s.follow_camera, settings: s.audio_settings, audio: {device: s.audio.device,
+      on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
+    preferences: s.audio_preferences, save: s.save, progress: s.progress});
+}
+const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walker.x, s.game.walker.y];
+const speed = s => Math.hypot(s.game.car.vx, s.game.car.vy);
+function valid(s) {
+  assert.equal(s.handling, 'physical');
+  assert(s.ground_ready, 'active actor ground became unavailable');
+  assert(!s.blocked && Number.isFinite(s.ground), 'active actor entered blocked/invalid ground');
+  assert(s.follow_camera, 'current native follow-camera diagnostics are required');
+  assert.equal(s.follow_camera.error, null, 'native chase camera failed');
+  assert(!s.camera_blocked, 'native camera entered blocked ground');
+  assert.equal(s.game.collisions, 0, 'unintended route collision');
+  assert(s.detailed_avatar.gpu_ready, 'detailed avatar disappeared');
+  if (s.tile_errors?.length) assert.fail(`streamed tile errors: ${JSON.stringify(s.tile_errors)}`);
+  const tile = tileAt(...actor(s));
+  if (!tiles.has(tile)) { tiles.add(tile); record(`entered-${tile}`, s); }
+  return s;
+}
+async function call(value) {
+  assert(active?.confirmed && !active.exited, 'only a confirmed owned child may receive commands');
+  last = await send(value, active.port);
+  return last;
+}
+async function ready(label) {
+  const until = Date.now() + 90000;
+  while (Date.now() < until) {
+    assert(!active.exited, active.log);
+    const s = await call({op: 'status'});
+    if (s.ready && s.graphics?.ready && !s.graphics.initializing && !s.restoring && s.ground_ready
+      && !s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted && !s.save.busy) {
+      valid(s); record(label, s); return s;
+    }
+    await sleep(50);
+  }
+  throw Error(`native readiness timeout: ${label}`);
+}
+async function start(extra = []) {
+  assert(!active, 'old owned child must retire before reload');
+  assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'), binaryHash, 'executable changed');
+  const reservation = createServer();
+  await new Promise((r, j) => { reservation.once('error', j); reservation.listen(0, '127.0.0.1', r); });
+  const port = reservation.address().port;
+  await new Promise((r, j) => reservation.close(e => e ? j(e) : r()));
+  const args = ['--stream', '--source-atmosphere', '--scripted', '--diagnostics', 'basic',
+    '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
+    '--save-dir', profile, '--test-port', String(port), '--width', '960', '--height', '640', ...extra];
+  const child = spawn(binary, args, {cwd: root, windowsHide: true,
+    env: {...process.env, NO_COLOR: '1', RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
+  const a = active = {child, port, args, number: children.length, confirmed: false, exited: false, log: ''};
+  children.push(a);
+  a.done = new Promise(r => {
+    child.on('error', error => { a.exited = true; r({error: String(error)}); });
+    child.on('exit', (code, signal) => { a.exited = true; r({code, signal}); });
+  });
+  child.stdout.on('data', b => a.log += b);
+  child.stderr.on('data', b => a.log += b);
+  a.timer = setTimeout(() => child.kill(), 600000);
+  const until = Date.now() + 20000;
+  while (Date.now() < until) {
+    assert(!a.exited, a.log);
+    const plain = a.log.replace(/\x1b\[[0-9;]*m/g, '');
+    if (plain.split('\n').some(l => l.includes('native test API listening') && l.includes(String(port)))) {
+      a.confirmed = true; break;
+    }
+    await sleep(30);
+  }
+  assert(a.confirmed, 'owned child did not confirm its dynamic API port');
+  let s = await ready(extra.length ? 'reload-ready' : 'cold-ready');
+  s = await call({op: 'audio_start'}); // Same installed constructor gesture; no --mute.
+  assert(s.audio.device && s.audio_context.present && s.audio_context.running,
+    `actual audio output unavailable: ${s.audio_context.error}`);
+  assert(s.audio.samples.every(Boolean), 'required foreground samples unavailable');
+  return valid(s);
+}
+async function stop() {
+  const a = active;
+  await call({op: 'shutdown'});
+  const result = await Promise.race([a.done, sleep(20000).then(() => { throw Error('final save/exit timed out'); })]);
+  assert.equal(result.code, 0, a.log);
+  assert(!/panicked|uncaptured GPU error/i.test(a.log), a.log);
+  clearTimeout(a.timer);
+  writeFileSync(join(out, `native-${a.number}.log`), a.log);
+  active = null;
+}
+async function steps(input = {}, count = 1) {
+  let s;
+  for (let i = 0; i < count; i++) s = valid(await call({op: 'step', dt: 1 / 60, input}));
+  return s;
+}
+async function capture(name, view) {
+  if (view) {
+    await call({op: 'view', view});
+    await steps({handbrake: true}, 30); // Settle source camera transitions, not just a zero-dt screenshot.
+  }
+  await call({op: 'capture', path: join(out, `${name}.png`)});
+}
+async function saved(name) {
+  await call({op: 'save', slot: name});
+  const until = Date.now() + 15000;
+  while (Date.now() < until) {
+    const s = await call({op: 'status'});
+    if (!s.save.busy) {
+      assert.equal(s.save.last_slot, name, JSON.stringify(s.save));
+      return valid(s);
+    }
+    await sleep(30);
+  }
+  throw Error('manual save did not complete');
+}
+const route = [[-1, 42], [-62, 40], [-62, -96], [-1, -96], [-1, -176]];
+function pursuit(s, segment, start) {
+  const c = s.game.car, a = segment ? route[segment - 1] : start, b = route[segment];
+  const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
+  const t = Math.max(0, Math.min(1, ((c.x - a[0]) * dx + (c.y - a[1]) * dy) / len2));
+  if (t > .98 && Math.hypot(c.x - b[0], c.y - b[1]) < (segment === route.length - 1 ? 3 : 7))
+    return {reached: true};
+  let left = 6, at = [a[0] + dx * t, a[1] + dy * t];
+  for (let k = segment; k < route.length; k++) {
+    const end = route[k], d = Math.hypot(end[0] - at[0], end[1] - at[1]);
+    if (d >= left) { at = [at[0] + (end[0] - at[0]) * left / d, at[1] + (end[1] - at[1]) * left / d]; break; }
+    left -= d; at = end;
+  }
+  const v = speed(s), distance = Math.hypot(at[0] - c.x, at[1] - c.y);
+  const error = Math.atan2(Math.sin(Math.atan2(at[1] - c.y, at[0] - c.x) - c.h),
+    Math.cos(Math.atan2(at[1] - c.y, at[0] - c.x) - c.h));
+  const curve = 2 * Math.sin(error) / Math.max(distance, 3);
+  const range = Math.min(Math.atan(2.42 / 5.28), .065 + Math.atan(2.42 * 12 / (v * v + 1)));
+  const clamp = n => Math.max(-1, Math.min(1, n));
+  return {input: {throttle: clamp(((Math.abs(error) > .3 ? 2 : 3.5) - v) * .8),
+    steer: clamp((Math.atan(2.42 * curve) + .0027 * v * v * curve) / range)}};
+}
+
+try {
+  let s = await start();
+  assert(!s.game.driving && !s.game.paused);
+  assert.equal(tileAt(...actor(s)), '2_1', 'this route requires actual default Zborovska spawn');
+  assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');
+  assert(Math.hypot(s.game.car.x - 1, s.game.car.y + 179) < .01, 'default hatch spawn changed');
+  await capture('cold-third');
+  s = await steps({throttle: 1}, 45);
+  assert(s.game.distance_walked > 1, 'ordinary walking did not move');
+  record('walked-to-hatch', s);
+  await capture('walking-third');
+  s = await call({op: 'interact'});
+  assert(s.game.boarding.play, 'ordinary interaction skipped timed boarding');
+  for (let i = 0; i < 360; i++) {
+    s = await steps();
+    if (s.game.driving && !s.game.boarding.play) break;
+  }
+  assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
+  record('occupied-physical-hatch', s);
+  const start = [s.game.car.x, s.game.car.y];
+  let segment = 0, peakSpeed = 0;
+  for (let frame = 0; frame < 24000 && segment < route.length; frame++) {
+    const control = pursuit(s, segment, start);
+    if (control.reached) { record(`waypoint-${segment}`, s); segment++; continue; }
+    s = await steps(control.input);
+    assert(s.game.driving && !s.game.boarding.play, 'route lost occupied vehicle');
+    peakSpeed = Math.max(peakSpeed, speed(s));
+    if (frame % 600 === 0) { record(`drive-step-${frame}`, s); console.log(`route ${frame / 60}s: segment ${segment}, ${s.game.car.x.toFixed(1)},${s.game.car.y.toFixed(1)}`); }
+    if (segment === 1 && !existsSync(join(out, 'drive-eye.png'))) {
+      await capture('drive-eye', 'eye'); await capture('drive-top', 'overhead');
+      await call({op: 'view', view: 'third'}); s = await steps({}, 30);
+    }
+  }
+  assert.equal(segment, route.length, 'bounded Physical route did not finish');
+  assert(peakSpeed > 2 && s.game.distance_driven > 450, 'Physical acceleration/traversal did not occur');
+  assert(tiles.has('2_1') && tiles.has('2_2'), 'actual actor did not cross tile2_1 -> tile2_2');
+  assert(s.audio.foreground_submission?.startsWith('Queued'), 'actual car audio input was not admitted');
+  assert.equal(s.audio.stats.foreground.invalid, 0);
+  assert.equal(s.audio.stats.foreground.unsupported, 0);
+  s = await steps({handbrake: true}, 240);
+  assert(speed(s) < .3, 'car did not stop for ordinary exit');
+  s = await call({op: 'interact'});
+  for (let i = 0; i < 360; i++) { s = await steps(); if (!s.game.driving && !s.game.boarding.play) break; }
+  assert(!s.game.driving && !s.game.boarding.play, 'ordinary timed exit did not finish');
+  s = await steps({}, 60); record('returned-and-exited', s);
+  await capture('return-third', 'third');
+
+  const engineBefore = s.audio_preferences.volumes[0];
+  assert(engineBefore >= .05, 'fresh default engine setting cannot decrease by five percent');
+  s = await call({op: 'audio_settings', action: 'toggle'}); // Same action as F10, not an independent settings path.
+  assert(s.audio_settings.open && s.game.paused && !s.audio_context.running);
+  const paused = {pose: actor(s), car: s.game.car, elapsed: s.game.elapsed, clock: s.progress.clock};
+  s = await steps({throttle: 1}, 30);
+  assert.deepEqual({pose: actor(s), car: s.game.car, elapsed: s.game.elapsed, clock: s.progress.clock}, paused, 'settings pause advanced gameplay');
+  await call({op: 'audio_settings', action: 'down'});
+  s = await call({op: 'audio_settings', action: 'left'});
+  const engineAfter = Math.max(0, engineBefore - .05);
+  assert(Math.abs(s.audio_preferences.volumes[0] - engineAfter) < 1e-12);
+  assert.equal(s.audio_preferences.last.persistence, 'Stored');
+  await capture('audio-settings'); record('f10-settings-edited', s);
+  s = await call({op: 'audio_settings', action: 'close'});
+  assert(!s.audio_settings.open && !s.game.paused && s.audio_context.running, 'closing settings failed to restore prior pause/clock');
+  s = await steps();
+  const foot = [...actor(s)];
+  s = await saved('hand:1'); record('manual-hand1', s);
+  const progress = s.progress;
+  const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
+  const savedData = JSON.parse(readFileSync(savePath, 'utf8'));
+  assert.equal(savedData.v, 2); assert.equal(savedData.car, null);
+  await stop();
+
+  s = await start(['--resume', 'hand:1']);
+  assert(!s.game.driving && !s.game.paused);
+  assert(Math.hypot(s.game.walker.x - foot[0], s.game.walker.y - foot[1]) < .001, 'resume changed saved geographic position');
+  // Source on-foot resume intentionally ignores saved heading.
+  assert.equal(s.game.walker.h, Math.PI / 2);
+  for (const field of ['clock', 'money', 'health', 'season']) assert.equal(s.progress[field], progress[field], `resume ${field}`);
+  assert(Math.abs(s.audio_preferences.volumes[0] - engineAfter) < 1e-12, 'live Engine edit did not survive process reload');
+  await capture('resumed-third', 'third'); record('resumed-foot-and-settings', s);
+  await stop();
+  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
+    scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
+    binary, binary_sha256: binaryHash, route, tiles: [...tiles], peak_speed: peakSpeed,
+    engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
+  console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);
+} finally {
+  if (active) {
+    const a = active;
+    if (!a.exited) {
+      if (a.confirmed) try { await send({op: 'shutdown'}, a.port); } catch {}
+      await Promise.race([a.done, sleep(3000)]);
+      if (!a.exited) { a.child.kill(); await Promise.race([a.done, sleep(3000)]); }
+    }
+  }
+  for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last}, null, 2));
+  slot.out();
+}
