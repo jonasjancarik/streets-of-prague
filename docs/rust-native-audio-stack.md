@@ -64,3 +64,24 @@ contexts with all ordinary DSP fields and exact original RNG draw count. Both
 that check and the 128 KiB publication/bit-PCM check pass. Final release prolog and
 actual radio menu-recreation acceptance are integration checks, not replaced by
 this bounded CPU result.
+
+## Connected reload receipt, 1 December
+
+The final release prologs reserve 37,112 B in `open_with_radio` and 194,712 B in the
+separate cold `prepare_context`, a combined 231,824 B versus 370,296 B previously.
+The large inline-Voice Rodio normalization frames are also absent from that path.
+The PE stack reserve remains 1 MiB. These are compiled-frame measurements, not RSS
+or a promise about every future call chain.
+
+The actual radio receipt `1796082143194-6704` passes unmuted startup, real source
+PCM/Playing, R/previous, F10 off/on/volume, pause/mute, ordinary exit/reentry,
+exact saved station, menu audio-context recreation and fresh-process playback.
+The earlier startup and menu-overflow receipts stay failed and preserved.
+This verifies the current Windows device/lifecycle slice; audible quality, other
+devices/platforms and full producer coverage remain separate gates.
+
+The same final binary (`e7af8b2c5ac0c4e37bab09b10116bb3b588242f05f2df1196c87824556c55352`)
+also passes the normal-timing wall receipt `1796082519779-26000`: actual mapped
+collision, recorded crash submission, callback progress, pause/no replay,
+ordinary exit and owned-process cleanup. Neither live check claims audible
+quality or frame performance.

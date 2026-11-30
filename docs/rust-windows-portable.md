@@ -120,9 +120,9 @@ separately by the integration owner under the device lock.
 
 The extracted-preview receipt `1796079990628-12696` passes real `play.cmd`
 walking, ordinary E/timed hatch entry, short Physical drive/braking, timestamped
-local save, clean quit and the same launcher's `--resume` flow. The source resume
-starts its actual entry animation;57 ordinary fixed steps finish it, advancing
-the source clock by0.95s. `play-city-life.cmd` also shows genuine moving traffic,
+local save, clean quit and the same launcher's `--resume` flow. This artifact's
+native resume starts its entry animation;57 ordinary fixed steps finish it,
+advancing its clock by0.95s. `play-city-life.cmd` also shows genuine moving traffic,
 cycle draws and a real civilian. All three owned launcher processes exit0 with
 observed cleanup. Five TPV/overhead captures were reviewed. Manifest and all171
 payload files verify unchanged before/after, with only the local profile mutable.
@@ -134,7 +134,10 @@ This immutable artifact still contains binary7258b5f2… above; it predates the
 later controlled Bike/Moto, Czech HUD and minimap integration. Failed launcher
 observer receipts are preserved separately: the first did not recognize JSON
 tracing port proof, and the second incorrectly expected an instant occupied
-resume instead of source timed boarding. Neither changed gameplay or save data.
+resume instead of that artifact's native timed boarding. Neither changed gameplay
+or save data. A later source audit confirms TypeScript cold resume quick-seats
+(`enterOrExit(quick=true)`); the old native Hatch timing is a remaining parity gap,
+not evidence that TypeScript requires an animated resume.
 
 ## Local launcher smoke
 

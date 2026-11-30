@@ -73,8 +73,25 @@ The [native bitmap HUD](rust-native-hud.md) now retains bounded geometry/text
 storage and renders precomposed Czech glyphs. Actual Malostranské náměstí HUD/sign
 views, menu calendar change and GPU recovery pass without text rejection; full
 localized UI remains open. A [portable Windows preview](rust-windows-portable.md)
-has bounded manifest/PE checks and folder/ZIP tooling; actual launcher/device and
-clean-machine/release acceptance are recorded separately.
+now passes actual quoted-path launcher, cold walking/driving, manual save/resume
+and city-life draws from a fresh extracted ZIP with a narrow runtime PATH. That
+versioned artifact predates the latest controlled cycles, minimap and audio fix;
+clean-machine and release acceptance remain open. Its original Hatch restore
+uses the native timed-entry path; source resume uses quick seating, a remaining
+parity gap that must not be hidden by that receipt.
+
+The [native minimap](rust-native-minimap.md) now connects actual loaded roads and
+the occupied actor's heading, with cycle dismount/remount, streamed boundary,
+save/reload and GPU recovery receipts. Long-distance recentering still needs a
+device receipt. The [audio stack repair](rust-native-audio-stack.md) passes real
+normal-timing wall impacts and radio context recreation without increasing the
+1 MiB Windows stack reserve. Original overflow receipts remain failed.
+
+The next player slice is a genuine empty, named petrol Sedan: shared timed
+boarding, source-compatible saves and quick cold restore, retained cabin/SELF
+rendering and same-lifetime exit/remount. Ownership and typed-save prerequisites
+are integrated; live application wiring and acceptance remain pending. A traffic
+car's detached body is not proof of an empty cabin.
 
 [Accelerated practical checks](rust-fast-tests.md) keep every fixed physics step
 and feedback decision while batching constant input and reducing silent previews.

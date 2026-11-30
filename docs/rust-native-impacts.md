@@ -49,6 +49,24 @@ before surrounding event-loop/system frames against a1MiB PE stack reserve.
 The private device-voice publication fix and its live rerun are tracked separately;
 no stack-reserve increase, mute workaround or DSP change qualifies this failure.
 
+After the private publication fix, normal-speed receipt `1796081394409-22812`
+(binary `1b0680398af7a26ded81663d3f4f307bdfeb74c0492516320d993989e0b66446`)
+passes real walking/timed Hatch entry, ordinary Physical steering into mapped
+geometry, callback progress, pause/no replay, braking/ordinary exit and clean
+source quit. The actual wall event is3.1944m/s at(7.02047,-165.40684), mass1100,
+with the same actual occupied key8589934594 and captured listener point. The
+backend queues recorded Car2 with8 parts. No velocity/pose/spawn/clock command
+manufactures the encounter. This is source event/submission and callback
+acceptance; it does not claim heard PCM quality or frame performance.
+The separate radio-reload stack issue and final fix are recorded in
+[audio publication stack](rust-native-audio-stack.md).
+
+The final context-constructor fix also passes the same ordinary-control check
+in receipt `1796082519779-26000`, binary
+`e7af8b2c5ac0c4e37bab09b10116bb3b588242f05f2df1196c87824556c55352`.
+It retains normal timing and real audio output; the earlier passing impact
+receipt and failed radio-reload receipt remain separate evidence.
+
 
 The native audio boundary consumes this owned batch through
 `Events::crashes(impacts, actual_car_key, PassingListener, sound.as_mut())`.

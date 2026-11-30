@@ -117,3 +117,9 @@ The GPU bank rebuilds from that same CPU owner after device destruction.
 The full streamed-boundary/recentring route, stored toggle, directions/goals/
 police and matched complete-scene performance remain open. No audio or FPS
 acceptance follows from this silent accelerated check.
+
+The established route `1796081735686-18228` also passes the real streamed
+`2_1`→`2_2` boundary and return, prepared facades/stone, GPU recreation, F10
+pause/settings and fresh-process save/reload with the minimap connected. This
+route stays within the252m recenter threshold; the source recenter boundary has
+focused CPU coverage but no long-distance device receipt yet.

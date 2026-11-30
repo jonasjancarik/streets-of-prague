@@ -53,7 +53,7 @@ function valid(s){
 }
 export function resumeNeedsBoarding(s){
   if(s.game.driving&&!s.game.boarding.play)return false;
-  assert.equal(s.game.boarding.play?.kind,'in','resume requires occupied hatch or real source entry');
+  assert.equal(s.game.boarding.play?.kind,'in','preview resume requires occupied hatch or native entry');
   return true;
 }
 export function selfTest(){
@@ -189,7 +189,7 @@ export async function main(argv){
     const resumed={clock:s.progress.clock,boarding:s.game.boarding.play,driving:s.game.driving};
     const beforeSteps=fixed.stats.completed,beforeSeconds=fixed.stats.simulated_seconds;
     for(let n=0;n<360&&resumeNeedsBoarding(s);n++)s=await step();
-    assert(s.game.driving&&!s.game.boarding.play,'bounded source resume boarding did not finish');
+    assert(s.game.driving&&!s.game.boarding.play,'bounded native preview resume boarding did not finish');
     const clockDelta=(s.progress.clock-resumed.clock+604800)%604800;
     const seconds=fixed.stats.simulated_seconds-beforeSeconds;
     assert(Math.abs(clockDelta-seconds)<1e-6,'resume boarding clock differs from actual fixed simulation time');
