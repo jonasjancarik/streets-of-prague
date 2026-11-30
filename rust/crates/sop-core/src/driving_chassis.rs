@@ -19,6 +19,7 @@ pub struct FourWheelState {
     pub(super) dents: crate::damage::DentState,
     pub(super) rollover: Option<crate::rollover::Rollover>,
     pub(super) lean: f64,
+    pub(super) bridge: super::bridge::State,
 }
 impl FourWheelState {
     pub fn damage_state(&self) -> &crate::damage::DentState {
@@ -60,6 +61,7 @@ impl Chassis {
             dents: Default::default(),
             rollover: None,
             lean: 0.,
+            bridge: Default::default(),
         }))
     }
 }
@@ -93,6 +95,8 @@ struct Wire {
     rollover: Option<crate::rollover::Snapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lean: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bridge: Option<super::bridge::State>,
 }
 fn present_kind<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -111,6 +115,7 @@ impl TryFrom<Wire> for Chassis {
                 || w.dents.is_some()
                 || w.rollover.is_some()
                 || w.lean.is_some()
+                || w.bridge.is_some()
             {
                 return Err("two-wheel snapshot contains four-wheel chassis fields");
             }
@@ -144,11 +149,15 @@ impl TryFrom<Wire> for Chassis {
             if !lean.is_finite() {
                 return Err("nonfinite source car lean");
             }
+            if w.bridge.is_some_and(|b| !b.valid()) {
+                return Err("invalid source bridge state");
+            }
             let mut chassis = Self::from_profile(p);
             if let Chassis::FourWheel(c) = &mut chassis {
                 c.dents = w.dents.unwrap_or_default();
                 c.rollover = rollover;
                 c.lean = lean;
+                c.bridge = w.bridge.unwrap_or_default();
             }
             Ok(chassis)
         }
@@ -170,6 +179,11 @@ impl From<Chassis> for Wire {
                 },
                 rollover: c.rollover.map(|r| r.snapshot()),
                 lean: if c.lean == 0. { None } else { Some(c.lean) },
+                bridge: if c.bridge.is_default() {
+                    None
+                } else {
+                    Some(c.bridge)
+                },
                 ..Self::default()
             },
             Chassis::TwoWheel(kind, state) => Self {

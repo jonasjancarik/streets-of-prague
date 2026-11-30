@@ -28,6 +28,7 @@ pub struct Impact {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionError {
+    Bridge(super::bridge::Error),
     Rim(crate::physical::RimError),
     Rollover(crate::rollover::Error),
     Damage(crate::damage::DamageError),
@@ -166,6 +167,7 @@ impl Car {
         world: &mut impl MotionWorld,
         input: PlayerInput,
     ) -> Result<Step, MotionError> {
+        self.bridge_motion_ready().map_err(MotionError::Bridge)?;
         let ctl = input.controls;
         if ![
             ctl.throttle,
@@ -210,6 +212,7 @@ impl Car {
                 out.landing = self
                     .velocity_contact_on(ctl, &PhysicalHeight(world), input.dt, input.conditions)
                     .map_err(|e| match e {
+                        super::VelocityError::Bridge(e) => MotionError::Bridge(e),
                         super::VelocityError::RequiresFourWheel => MotionError::Controller,
                         super::VelocityError::RolloverActive => MotionError::Controller,
                         super::VelocityError::Damage(e) => MotionError::Damage(e),
@@ -461,6 +464,7 @@ impl Car {
         limits: Limits,
         touch_driving: bool,
     ) -> Result<f64, MotionError> {
+        self.bridge_motion_ready().map_err(MotionError::Bridge)?;
         steps(self, dt, limits)?;
         world.prepare(self, dt)?;
         self.move_prepared(world, dt, limits, touch_driving)

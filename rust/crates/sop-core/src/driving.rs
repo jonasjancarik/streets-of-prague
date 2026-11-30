@@ -1,6 +1,8 @@
 //! Only the reference Physical mode is exposed by this MVP.
 use crate::{physical::Physics, play::Ground};
 use serde::{Deserialize, Serialize};
+#[path = "driving_bridge.rs"]
+pub mod bridge;
 #[path = "driving_chassis.rs"]
 mod chassis;
 #[path = "motion.rs"]
@@ -11,6 +13,7 @@ pub use chassis::{FourWheelState, TwoWheelState, VehicleKind};
 pub struct RequiresFourWheel;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VelocityError {
+    Bridge(bridge::Error),
     RequiresFourWheel,
     RolloverActive,
     Damage(crate::damage::DamageError),
@@ -375,6 +378,7 @@ impl Car {
         dt: f64,
         condition: crate::vehicle::RoadConditions,
     ) -> Result<Option<crate::physical::Landing>, VelocityError> {
+        self.bridge_motion_ready().map_err(VelocityError::Bridge)?;
         if self.rollover().is_some() {
             return Err(VelocityError::RolloverActive);
         }
