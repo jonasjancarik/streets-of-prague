@@ -1,4 +1,5 @@
 // Actual Three Lambert/Phong/Hemisphere methods and source cloudLit, CPU only.
+import{pathToFileURL}from'node:url';import{resolve}from'node:path';
 import*as THREE from'three';import ts from'typescript';import{readFileSync,writeFileSync}from'node:fs';import{gzipSync}from'node:zlib';import{createHash}from'node:crypto';
 const root=new URL('../',import.meta.url),three=new URL('../',import.meta.resolve('three')),hash=b=>createHash('sha256').update(b).digest('hex'),hashes={},cache=new Map();
 function src(path,engine=true){const key=(engine?'three/src/':'')+path;if(cache.has(key))return cache.get(key);const b=readFileSync(new URL((engine?'src/':'')+path,engine?three:root));hashes[key]=hash(b);const f=ts.createSourceFile(path,b.toString(),ts.ScriptTarget.Latest,true);cache.set(key,f);return f;}
@@ -9,6 +10,16 @@ function method(path,name,g){const f=src(path);for(const s of f.statements)if(ts
 class N{constructor(v){this.v=Array.isArray(v)?v:[v];}zip(b,f){b=as(b).v;return new N(Array.from({length:Math.max(this.v.length,b.length)},(_,i)=>f(this.v[i%this.v.length],b[i%b.length])));}add(b){return this.zip(b,(a,b)=>a+b);}sub(b){return this.zip(b,(a,b)=>a-b);}mul(b){return this.zip(b,(a,b)=>a*b);}div(b){return this.zip(b,(a,b)=>a/b);}pow(b){return this.zip(b,(a,b)=>a**b);}dot(b){return as(this.mul(b).v.reduce((a,b)=>a+b,0));}clamp(){return new N(this.v.map(x=>Math.max(0,Math.min(1,x))));}normalize(){return this.div(Math.hypot(...this.v));}oneMinus(){return new N(this.v.map(x=>1-x));}exp2(){return new N(this.v.map(x=>2**x));}addAssign(x){this.v=this.add(x).v;return this;}mulAssign(x){this.v=this.mul(x).v;return this;}get rgb(){return this;}get x(){return as(this.v[0]);}get y(){return as(this.v[1]);}get xy(){return as(this.v.slice(0,2));}get xz(){return as([this.v[0],this.v[2]]);}get z(){return as(this.v[2]);}}
 const as=x=>x instanceof N?x:new N(x),vec2=(a,b)=>as([as(a).v[0],as(b).v[0]]),mix=(a,b,t)=>as(a).mul(as(t).oneMinus()).add(as(b).mul(t)),smoothstep=(a,b,x)=>as(x).sub(a).div(as(b).sub(a)).clamp().zip(0,t=>t*t*(3-2*t));
 const schlick=fn('nodes/functions/BSDF/F_Schlick.js','F_Schlick',{}),lambert=fn('nodes/functions/BSDF/BRDF_Lambert.js','BRDF_Lambert',{}),phong='nodes/functions/PhongLightingModel.js',hemiPath='nodes/lighting/HemisphereLightNode.js',cases=[];
+export const lightModelHashes=hashes;
+export function sourcePhong(input){
+ const n=as(input.normal).normalize(),v=as(input.view).normalize(),sun=as(input.sun),sky=as(input.sky),ground=as(input.ground),diffuse=as(input.color),f0=as([.22*input.finish,.22*input.finish,.22*input.finish]),radiance=as(input.radiance),g={normalView:n,positionViewDirection:v,diffuseColor:diffuse,specularColor:f0,shininess:as(45),materialSpecularStrength:as(1),BRDF_Lambert:lambert,F_Schlick:p=>schlick({...p,f90:as(p.f90)}),float:as};
+ g.G_BlinnPhong_Implicit=fn(phong,'G_BlinnPhong_Implicit',g);g.D_BlinnPhong=fn(phong,'D_BlinnPhong',g);g.BRDF_BlinnPhong=fn(phong,'BRDF_BlinnPhong',g);
+ const hemisphere=as([0,0,0]);method(hemiPath,'setup',{normalWorld:n,mix}).call({colorNode:sky,groundColorNode:ground,lightDirectionNode:as([0,1,0])},{context:{irradiance:hemisphere}});
+ let sampledUV;const cloud=fn('src/webgpu/clouds.ts','cloudLit',{positionWorld:as(input.world??[3,2,-5]),map:{sample:uv=>{sampledUV=uv.v;return{level:()=>({r:as(input.sample)})};}},vec2,float:as,uCloud:as(input.cloud??[.123,.456,input.strength]),CLOUD_SPAN:2400,CLOUD_EDGE:[.56,.66],smoothstep},false)(as(input.world??[3,2,-5]));
+ const run=specular=>{const out={directDiffuse:as([0,0,0]),directSpecular:as([0,0,0]),indirectDiffuse:as([0,0,0])};method(phong,'direct',g).call({specular},{lightDirection:sun,lightColor:radiance.mul(cloud),reflectedLight:out});method(phong,'indirect',g).call({specular},{context:{ambientOcclusion:as(1),irradiance:hemisphere,reflectedLight:out}});return{diffuse:out.directDiffuse.add(out.indirectDiffuse).v,specular:out.directSpecular.v};};
+ return{hemi:hemisphere.v,cloud:cloud.v[0],uv:sampledUV,lambert:run(false).diffuse,phong:run(true)};
+}
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
 for(const normal of[[0,1,0],[0,-1,0],[.6,.7,.2],[1,0,0]])for(const view of[[0,1,.1],[1,.05,.1],[.1,-.8,.5]])for(const color of[[.8,.15,.03],[.03,.04,.05]])for(const finish of[.045,.065,.45,1])for(const sample of[.3,.56,.61,.8])for(const strength of[0,.6]){
  const n=as(normal).normalize(),v=as(view).normalize(),sun=as([-.4,.8,.3]).normalize(),sky=as([.8,.9,1.2]),ground=as([.3,.2,.1]),diffuse=as(color),f0=as([.22*finish,.22*finish,.22*finish]),radiance=as([2.1,1.7,.9]),g={normalView:n,positionViewDirection:v,diffuseColor:diffuse,specularColor:f0,shininess:as(45),materialSpecularStrength:as(1),BRDF_Lambert:lambert,F_Schlick:p=>schlick({...p,f90:as(p.f90)}),float:as};
  g.G_BlinnPhong_Implicit=fn(phong,'G_BlinnPhong_Implicit',g);g.D_BlinnPhong=fn(phong,'D_BlinnPhong',g);g.BRDF_BlinnPhong=fn(phong,'BRDF_BlinnPhong',g);
@@ -21,3 +32,5 @@ const normals=[];for(const scale of[[1,1,1],[.8,1.3,.7],[-.6,1.1,.4]])for(const 
 src('src/car.ts',false);src('src/webgpu.ts',false);src('src/webgpu/vehicles.ts',false);
 writeFileSync(new URL('rust/tests/fixtures/light-models.json.gz',root),gzipSync(JSON.stringify({three:THREE.REVISION,node:process.versions.node,v8:process.versions.v8,source_hashes:hashes,cases,normals,qualification:'Actual Three PhongLightingModel direct/indirect with specular false/true, actual HemisphereLightNode.setup/BRDF callbacks and actual source cloudLit callback with explicit scalar texture sample; actual Three normal matrices. No hardware cloud sampling, active material, renderer/GPU or scene qualification.'})));
 console.log(`Exported ${cases.length} source Lambert/Phong/cloud and ${normals.length} normal-matrix cases`);
+
+}
