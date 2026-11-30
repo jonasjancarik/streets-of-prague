@@ -3,7 +3,8 @@
 This is a partial Stage 8 audio implementation, tested without an output device.
 It supplies portable source recipes, an explicit native door event, and a bounded
 recorded-sound mixer. Native application wiring belongs to the integration owner.
-It does not qualify the complete game soundscape or its performance.
+It does not qualify the complete game soundscape or its performance. The next
+direct foreground slice is described in [rust-foreground-audio.md](rust-foreground-audio.md).
 
 ## Source contract and first admission
 
@@ -14,7 +15,7 @@ bodies with recording Web Audio nodes and injected audio randomness. The fixture
 contains 161 recipe cases and 148 gait advances, with source hashes.
 
 The first native event is `Sound::door_shut(EventStamp, DoorSpatial)`. The caller
-must obtain a real closed-door bit from `Car::swing_doors(render_dt)`, including
+must obtain a real closed-door count from `Car::swing_doors(render_dt)`, including
 render-only refreshes; a repeated simulation snapshot is not an event. Source
 distance and displacement use the active actor's horizontal position (`px/py`),
 while the view supplies the camera-right basis. A TPV camera's displaced eye is
@@ -25,7 +26,7 @@ inputs without a world query. Overhead uses `right: None`.
 the device/application context is active. `quiet` is the source metro master
 fade, rather than a pause. `Sound::update` retains its existing signature and
 updates the MVP bed and pause gate. Call both when lifecycle state changes.
-`Sound.events.begin_epoch(epoch)` clears old events on restore/reset and source
+`Sound::begin_epoch(epoch)` clears old events on restore/reset and source
 actor/view transitions. The caller supplies an increasing `sequence` within
 each epoch, shared across event kinds. Duplicate, stale, inactive and unready
 events are consumed once and reported by `Submit`; they are not deferred until
@@ -79,8 +80,9 @@ specified by [Web Audio](https://www.w3.org/TR/webaudio/#filters-characteristics
 Filter/pan coefficients and smoothing factors are prepared outside the per-sample
 arithmetic. Bangs/city gains and ANC use the source values; source gain changes
 use a 0.05-second target and quiet uses 0.2 seconds. The legacy bed shares the
-quiet envelope but retains its previous nominal level. Its engine/tyre synthesis
-remains MVP-only. Final stereo output retains the existing ±0.95 limiter.
+quiet envelope in the first event slice. The foreground follow-up removes that
+bed and qualifies the source PETROL direct graph separately. Final stereo output
+retains the existing ±0.95 limiter.
 Different decoding/resampling, finite voice budgets and filter tails mean this
 is not a claim of browser/native PCM identity.
 
@@ -127,8 +129,8 @@ R128 meter. No output device, listening session, GPU scene or performance
 measurement was run.
 
 Remaining gates include live native door/lifecycle wiring and device checks,
-real footing/shelter and passage echoes before FPV footfalls, source procedural
-engine/tyres, crash-kind producers and mixes, horns/sirens, traffic/trams, weather,
+real footing/shelter and passage echoes before FPV footfalls, remaining engine
+voices and global mixer effects, crash-kind producers and mixes, horns/sirens, traffic/trams, weather,
 city ambience/radio, complete settings buses, audio readiness telemetry and the
 serialized native traversal measurements required by Stage 8. Recorded portable
 event recipes do not create those producers.

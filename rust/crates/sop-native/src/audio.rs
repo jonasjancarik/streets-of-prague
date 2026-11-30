@@ -1,4 +1,18 @@
-//! Native audio. Engine/tyre bed is MVP-only; source one-shot events are explicit.
+//! Native source direct foreground bus and explicit one-shot events.
+#[allow(
+    dead_code,
+    reason = "Foreground graph under CPU qualification before explicit root wiring"
+)]
+mod foreground;
+#[allow(
+    unused_imports,
+    reason = "Explicit foreground input API awaits root main wiring"
+)]
+pub use foreground::{
+    CarInput as ForegroundCar, EngineKind, Error as ForegroundError, Frame as ForegroundFrame,
+    Qualification as ForegroundQualification, Stats as ForegroundStats,
+    Submission as ForegroundSubmission, Surface, engine_kind,
+};
 #[allow(
     dead_code,
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"
@@ -12,7 +26,7 @@ use sop_core::{driving::Controls, play::Game};
 use sop_world::AssetSource;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 #[derive(Clone)]
 pub struct Clip {
@@ -108,9 +122,6 @@ pub async fn clips(source: &impl AssetSource) -> Result<Vec<Clip>> {
     Ok(clips)
 }
 pub struct Parameters {
-    speed: AtomicU32,
-    engine: AtomicU32,
-    tyres: AtomicU32,
     audible: AtomicBool,
     allowed: AtomicBool,
     paused: AtomicBool,
@@ -118,9 +129,6 @@ pub struct Parameters {
 impl Default for Parameters {
     fn default() -> Self {
         Self {
-            speed: AtomicU32::new(0),
-            engine: AtomicU32::new(0),
-            tyres: AtomicU32::new(0),
             audible: AtomicBool::new(false),
             allowed: AtomicBool::new(true),
             paused: AtomicBool::new(false),
@@ -135,6 +143,7 @@ pub struct Sound {
     _sink: rodio::MixerDeviceSink,
     pub parameters: Arc<Parameters>,
     pub events: OneShots,
+    foreground: foreground::Foreground,
     _clips: Arc<Vec<Clip>>,
     random: u64,
 }
@@ -148,29 +157,35 @@ impl Sound {
         let parameters = Arc::new(Parameters::default());
         let events = OneShots::new(&clips);
         let clips = Arc::new(clips);
+        let random = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64)
+            | 1;
+        let (foreground, mixer) = foreground::Foreground::new(random % 2_147_483_646 + 1);
         sink.mixer().add(Voice::with_shots(
             clips.clone(),
             parameters.clone(),
             events.shared.clone(),
+            mixer,
         ));
         Ok(Self {
             _sink: sink,
             parameters,
             events,
+            foreground,
             _clips: clips,
-            random: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(1, |d| d.as_nanos() as u64)
-                | 1,
+            random,
         })
     }
     pub fn update(&self, g: &Game, ctl: Controls) {
         self.parameters.update(g, ctl);
         self.events.set_paused(g.paused);
+        self.foreground.set_paused(g.paused);
     }
     pub fn set_state(&self, gate: Gate, quiet: bool) {
         let paused = self.parameters.paused.load(Ordering::Relaxed);
         self.events.set_state(gate, paused, quiet);
+        self.foreground.set_state(gate, quiet);
         self.parameters
             .allowed
             .store(gate.active(), Ordering::Relaxed);
@@ -189,6 +204,28 @@ impl Sound {
     pub fn event_stats(&self) -> EventStats {
         self.events.stats()
     }
+    pub fn begin_epoch(&mut self, epoch: u64) {
+        self.events.begin_epoch(epoch);
+        self.foreground.begin_epoch(epoch);
+    }
+    pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
+        self.foreground.submit(frame)
+    }
+    pub fn foreground_stats(&self) -> ForegroundStats {
+        self.foreground.stats()
+    }
+    pub fn foreground_qualification() -> ForegroundQualification {
+        foreground::Foreground::qualification()
+    }
+    pub fn set_foreground_mix(
+        &self,
+        engine: f32,
+        tyres: f32,
+        anc: bool,
+        duck: f32,
+    ) -> Result<(), ForegroundError> {
+        self.foreground.set_mix(engine, tyres, anc, duck)
+    }
 }
 #[allow(
     dead_code,
@@ -202,74 +239,41 @@ fn uniform(state: &mut u64) -> f64 {
     ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
 }
 impl Parameters {
-    pub fn update(&self, g: &Game, ctl: Controls) {
+    pub fn update(&self, g: &Game, _ctl: Controls) {
         let on = !g.paused && self.allowed.load(Ordering::Relaxed);
         self.paused.store(g.paused, Ordering::Relaxed);
         self.audible.store(on, Ordering::Relaxed);
-        self.speed
-            .store((g.car.speed() as f32).to_bits(), Ordering::Relaxed);
-        self.engine.store(
-            (if on && g.driving {
-                0.08 + ctl.throttle.max(0.) as f32 * 0.035
-            } else {
-                0_f32
-            })
-            .to_bits(),
-            Ordering::Relaxed,
-        );
-        self.tyres.store(
-            (if on && g.driving {
-                (g.car.skid_back as f32 * 0.045).min(0.045)
-            } else {
-                0_f32
-            })
-            .to_bits(),
-            Ordering::Relaxed,
-        );
-        // No footsteps or guessed crash events are synthesized from snapshots.
-        // The source contact/event producers submit owned one-shots explicitly.
+        // No graph/actor/source events are inferred from a Game snapshot.
     }
 }
 
 pub struct Voice {
     clips: Arc<Vec<Clip>>,
     parameters: Arc<Parameters>,
-    phase: [f64; 4],
-    gain: f32,
     shots: oneshot::Mixer,
+    foreground: foreground::Mixer,
     right: Option<f32>,
 }
 impl Voice {
     #[cfg(test)]
     fn new(clips: Vec<Clip>, parameters: Arc<Parameters>) -> Self {
         let events = OneShots::new(&clips);
-        Self::with_shots(Arc::new(clips), parameters, events.shared)
+        let (_, foreground) = foreground::Foreground::new(7);
+        Self::with_shots(Arc::new(clips), parameters, events.shared, foreground)
     }
     fn with_shots(
         clips: Arc<Vec<Clip>>,
         parameters: Arc<Parameters>,
         shared: Arc<oneshot::Shared>,
+        foreground: foreground::Mixer,
     ) -> Self {
         Self {
             clips,
             parameters,
-            phase: [0.; 4],
-            gain: 0.,
             shots: oneshot::Mixer::new(shared),
+            foreground,
             right: None,
         }
-    }
-    fn sample(&self, i: usize, position: f64) -> f32 {
-        let Some(clip) = self.clips.get(i) else {
-            return 0.0;
-        };
-        let len = clip.samples.len();
-        if len < 2 {
-            return 0.;
-        }
-        let at = position as usize;
-        let k = (position - position.floor()) as f32;
-        clip.samples[at % len] * (1. - k) + clip.samples[(at + 1) % len] * k
     }
 }
 impl Iterator for Voice {
@@ -277,37 +281,12 @@ impl Iterator for Voice {
     fn next(&mut self) -> Option<f32> {
         let on = self.parameters.audible.load(Ordering::Relaxed);
         if let Some(right) = self.right.take() {
-            return Some(if on { right } else { 0.0 });
+            return Some(right);
         }
         let shots = self.shots.frame(&self.clips);
-        if !on {
-            self.right = Some(0.0);
-            return Some(0.0);
-        }
-        let load = |v: &AtomicU32| f32::from_bits(v.load(Ordering::Relaxed));
-        let speed = load(&self.parameters.speed);
-        let target = load(&self.parameters.engine);
-        self.gain += (target - self.gain) * 0.002;
-        let blend = (speed / 20.).clamp(0., 1.);
-        let gains = [
-            self.gain * (1. - blend),
-            self.gain * blend,
-            (speed / 30.).clamp(0., 1.) * self.gain * 0.18,
-            load(&self.parameters.tyres),
-        ];
-        let mut out = 0.;
-        for (i, gain) in gains.iter().enumerate() {
-            out += self.sample(i, self.phase[i]) * gain;
-            self.phase[i] = (self.phase[i]
-                + self.clips.get(i).map_or(44100, |c| c.rate) as f64 / 44100.
-                    * if i < 2 { 1. + speed as f64 / 55. } else { 1. })
-                % self.clips.get(i).map_or(1, |c| c.samples.len().max(1)) as f64;
-        }
-        // Retain the MVP bed's existing nominal level, but honor the shared
-        // source metro/quiet master envelope. Its synthesis remains unqualified.
-        out *= self.shots.bed_quiet_gain();
-        self.right = Some((out + shots[1]).clamp(-0.95, 0.95));
-        Some((out + shots[0]).clamp(-0.95, 0.95))
+        let foreground = self.foreground.sample();
+        self.right = Some((foreground + if on { shots[1] } else { 0.0 }).clamp(-0.95, 0.95));
+        Some((foreground + if on { shots[0] } else { 0.0 }).clamp(-0.95, 0.95))
     }
 }
 impl Source for Voice {
@@ -329,7 +308,7 @@ impl Source for Voice {
 mod tests {
     use super::*;
     #[test]
-    fn recordings_and_pause() {
+    fn recordings_decode_but_snapshots_never_create_a_recorded_foreground_bed() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
         let assets = crate::assets::Assets::new(root.to_str().unwrap()).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -363,19 +342,10 @@ mod tests {
             let mut voice = Voice::new(clips.clone(), parameters.clone());
             let samples: Vec<f32> = voice.by_ref().take(44100 * 2 * 5).collect();
             assert!(samples.iter().all(|x| x.is_finite() && x.abs() <= 0.95));
-            assert!(samples.iter().any(|x| x.abs() > 0.00001));
-            if let Ok(out) = std::env::var("SOP_AUDIO_PROBE_DIR") {
-                let out = std::path::Path::new(&out);
-                std::fs::create_dir_all(out).unwrap();
-                std::fs::write(
-                    out.join(format!("{name}.f32")),
-                    samples
-                        .iter()
-                        .flat_map(|s| s.to_le_bytes())
-                        .collect::<Vec<_>>(),
-                )
-                .unwrap();
-            }
+            assert!(
+                samples.iter().all(|x| *x == 0.0),
+                "{name} fabricated an engine/tyre bed"
+            );
             parameters.update(&g, Controls::default());
             g.paused = true;
             parameters.update(&g, Controls::default());

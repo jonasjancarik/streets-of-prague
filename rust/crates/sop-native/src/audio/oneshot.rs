@@ -417,7 +417,8 @@ pub(super) struct Mixer {
     master_smooth: f32,
 }
 impl Mixer {
-    pub(super) fn bed_quiet_gain(&self) -> f32 {
+    #[cfg(test)]
+    fn normalized_master(&self) -> f32 {
         self.master / 0.8
     }
     pub fn new(shared: Arc<Shared>) -> Self {
@@ -518,6 +519,10 @@ impl Mixer {
 }
 
 #[cfg(test)]
+pub(super) fn audit_allocations(operation: impl FnOnce()) {
+    tests::audit_allocations(operation);
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -556,6 +561,15 @@ mod tests {
     }
     #[global_allocator]
     static ALLOCATOR: AuditAllocator = AuditAllocator;
+    pub(super) fn audit_allocations(operation: impl FnOnce()) {
+        ALLOCS.with(|n| n.set(0));
+        FREES.with(|n| n.set(0));
+        AUDIT.with(|on| on.set(true));
+        operation();
+        AUDIT.with(|on| on.set(false));
+        assert_eq!(ALLOCS.with(Cell::get), 0);
+        assert_eq!(FREES.with(Cell::get), 0);
+    }
     fn recipe(offset: f64) -> Recipe {
         Recipe {
             sample: SampleId::Door,
@@ -816,13 +830,13 @@ mod tests {
         for _ in 0..44100 {
             mixer.frame(&clips);
         }
-        assert!((mixer.bed_quiet_gain() - (-5.0f32).exp()).abs() < 0.00001);
+        assert!((mixer.normalized_master() - (-5.0f32).exp()).abs() < 0.00001);
         assert!(!events.set_bus_volumes(f32::NAN, 1.0, false));
         assert!(events.set_bus_volumes(2.0, 0.8, true));
         events.set_paused(true);
         mixer.frame(&clips);
         assert_eq!(mixer.bus, [2.0, 0.4]);
-        assert_eq!(mixer.bed_quiet_gain(), 0.0);
+        assert_eq!(mixer.normalized_master(), 0.0);
     }
     #[test]
     fn steady_callback_and_commands_allocate_and_free_nothing() {
