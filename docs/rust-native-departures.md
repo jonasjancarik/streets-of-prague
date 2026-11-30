@@ -84,7 +84,9 @@ The new child `native_departures` is ready for an integration-owned `mod` line:
 2. Before installing, prepare each relevant stop through `place(&mut Stop,
    source_ordered_edges_near_30m,&mut Ground)`. Missing graph/ground and absent
    pavement are explicit outcomes. Root supplies actual loaded/on-carriageway/
-   solid queries; no clear pavement or flat floor is invented. Placement may be
+   solid queries; `on_road` returns optional actual `Ground::road_at`, and unknown
+   road produces `Placement::MissingRoad` without changing the sign. No clear
+   pavement or flat floor is invented. Placement may be
    retried when actual receipts/ground become ready, following the source 250 ms
    retry rather than querying every frame.
 3. Install the current worker generation into `State`. Call `update(dt,&Clock,

@@ -277,6 +277,9 @@ pub struct View<'a, G: Ground> {
     pub height: f64,
 }
 impl<G: Ground> Ground for View<'_, G> {
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world.road_at(x, y)
+    }
     fn height(&self, x: f64, y: f64) -> f64 {
         surface(self.world, x, y, self.level)
     }

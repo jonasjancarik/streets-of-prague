@@ -63,6 +63,8 @@ pub struct World {
     grades: crate::levels::Grades,
     roofs: crate::roof_surface::RoofSurface,
     water: Vec<crate::water_surface::WaterSurface>,
+    carriageway: Option<crate::carriageway::Mask>,
+    carriageway_error: Option<String>,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -272,6 +274,8 @@ impl World {
             grades,
             roofs,
             water,
+            carriageway: None,
+            carriageway_error: None,
         };
         let mut buildings = if perimeter {
             None
@@ -1099,6 +1103,7 @@ impl World {
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.cells.capacity(),
+            self.carriageway_bytes(),
             self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),
             self.levels
                 .iter()
@@ -1124,8 +1129,45 @@ impl World {
                 .sum(),
         ])
     }
+    /// Cold worker installation before this World is published through Arc.
+    pub(crate) fn install_carriageway(&mut self, result: Result<crate::carriageway::Mask, String>) {
+        match result {
+            Ok(mask) => {
+                self.carriageway = Some(mask);
+                self.carriageway_error = None
+            }
+            Err(error) => {
+                self.carriageway = None;
+                self.carriageway_error = Some(error)
+            }
+        }
+    }
+    pub fn carriageway_mask(&self) -> Option<&crate::carriageway::Mask> {
+        self.carriageway.as_ref()
+    }
+    pub fn carriageway_error(&self) -> Option<&str> {
+        self.carriageway_error.as_deref()
+    }
+    /// Heap payload only; inline owners belong to World's separately charged
+    /// size. Error and ready payloads are mutually exclusive.
+    pub fn carriageway_bytes(&self) -> usize {
+        self.carriageway
+            .as_ref()
+            .map_or(0, crate::carriageway::Mask::heap_bytes)
+            + self.carriageway_error.as_ref().map_or(0, String::capacity)
+    }
+    pub fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        if x >= self.bounds[0] && y >= self.bounds[1] && x < self.bounds[2] && y < self.bounds[3] {
+            self.carriageway.as_ref().map(|m| m.at(x, y))
+        } else {
+            None
+        }
+    }
 }
 impl sop_core::play::Ground for World {
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.road_at(x, y)
+    }
     fn rooftop_at(&self, x: f64, y: f64) -> f64 {
         self.rooftop_owned(x, y)
     }

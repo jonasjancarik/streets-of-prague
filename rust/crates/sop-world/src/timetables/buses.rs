@@ -616,7 +616,7 @@ fn cell(x: f64, y: f64) -> (i32, i32) {
 }
 pub trait Ground {
     fn loaded(&mut self, x: f64, y: f64) -> bool;
-    fn on_road(&mut self, x: f64, y: f64) -> bool;
+    fn on_road(&mut self, x: f64, y: f64) -> Option<bool>;
     fn solid(&mut self, x: f64, y: f64) -> bool;
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,6 +624,7 @@ pub enum Placement {
     Placed,
     MissingGraph,
     MissingGround,
+    MissingRoad,
     NoPavement,
 }
 /// Caller supplies complete source-ordered edgesNear(stop.x,stop.y,30).
@@ -681,22 +682,31 @@ pub fn place(
     if !ground.loaded(q.x, q.y) || !ground.loaded(x, y) {
         return Ok(Placement::MissingGround);
     }
-    while off < 16. && {
+    while off < 16. {
         let (x, y) = xy(off);
-        ground.on_road(x, y)
-    } {
-        off += 0.25;
+        match ground.on_road(x, y) {
+            Some(true) => off += 0.25,
+            Some(false) => break,
+            None => return Ok(Placement::MissingRoad),
+        }
     }
     let (x, y) = xy(off);
-    if ground.on_road(x, y) {
-        return Ok(Placement::NoPavement);
+    match ground.on_road(x, y) {
+        Some(true) => return Ok(Placement::NoPavement),
+        Some(false) => {}
+        None => return Ok(Placement::MissingRoad),
     }
     let kerb = off;
     off += 0.4;
-    while off > kerb + 0.1 && {
+    while off > kerb + 0.1 {
         let (x, y) = xy(off);
-        ground.solid(x, y) || ground.on_road(x, y)
-    } {
+        if !ground.solid(x, y) {
+            match ground.on_road(x, y) {
+                Some(true) => {}
+                Some(false) => break,
+                None => return Ok(Placement::MissingRoad),
+            }
+        }
         off -= 0.1;
     }
     (stop.x, stop.y) = xy(off);

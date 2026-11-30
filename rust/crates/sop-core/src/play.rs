@@ -10,6 +10,11 @@ pub trait Ground {
     fn ready(&self, _x: f64, _y: f64) -> bool {
         true
     }
+    /// Actual prepared source carriageway field. None is unavailable, distinct
+    /// from a known off-road point. Rendering/ground readiness is independent.
+    fn road_at(&self, _x: f64, _y: f64) -> Option<bool> {
+        None
+    }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         self.height(x, y)
     }
@@ -56,6 +61,9 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     }
     fn ready(&self, x: f64, y: f64) -> bool {
         (**self).ready(x, y)
+    }
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        (**self).road_at(x, y)
     }
     fn terrain_height(&self, x: f64, y: f64) -> f64 {
         (**self).terrain_height(x, y)

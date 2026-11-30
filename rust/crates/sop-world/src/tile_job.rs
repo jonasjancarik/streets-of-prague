@@ -173,14 +173,41 @@ impl TileBytes {
             .context("metadata budget overflow")?;
         checked_bytes([metadata_budget])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
-        let sound = (|| -> Result<_> {
+        let fields = (|| -> Result<_> {
             let source = sources
                 .as_ref()
                 .context("effective source context is not ready")?;
             let tile = crate::sound_surface::SoundTile::decode(&decoded_metadata)?;
-            source.prepare_sound(self.id, tile)
+            Ok((source, tile))
         })()
         .map_err(|e| format!("{e:#}"));
+        let (sound, carriageway) = match fields {
+            Ok((source, tile)) => {
+                // Current native profile disables bridge preview. The source
+                // Hus/withPatches changes do not touch these five road groups.
+                // Prepare independently of foot/passage success on the same
+                // bounded worker input, without a second metadata parse.
+                let groups = [
+                    tile.roads.get("road"),
+                    tile.roads.get("sett"),
+                    tile.roads.get("dirt"),
+                    tile.areas.get("parking"),
+                    tile.roads.get("trambed"),
+                ];
+                let road = crate::carriageway::Mask::prepare(
+                    tile.r#box,
+                    groups.into_iter().flatten().flat_map(|p| p.iter()),
+                )
+                .map_err(|e| format!("{e}"));
+                (
+                    source
+                        .prepare_sound(self.id, tile)
+                        .map_err(|e| format!("{e:#}")),
+                    road,
+                )
+            }
+            Err(error) => (Err(error.clone()), Err(error)),
+        };
         let sound_bytes = sound.as_ref().map_or_else(
             |e| e.capacity(),
             crate::sound_surface::PreparedTile::retained_bytes,
@@ -275,6 +302,7 @@ impl TileBytes {
                 roofs: Some(roofs),
             },
         )?;
+        world.install_carriageway(carriageway);
         let chunks = crate::chunks::partition(&world.mesh, 64.)?;
         world.mesh = Mesh::default();
         let cpu_budget_bytes = checked_bytes([

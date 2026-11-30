@@ -73,8 +73,14 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
         // fabricated ready/empty source registry receipt.
         Ok(false)
     }
-    fn road(&self, _: f64, _: f64) -> Result<Option<bool>, NetworkError> {
-        Ok(None)
+    fn road(&self, x: f64, y: f64) -> Result<Option<bool>, NetworkError> {
+        if ![x, y]
+            .into_iter()
+            .all(|v| v.is_finite() && v.abs() <= 600_000.)
+        {
+            return Err(NetworkError::Invalid("native crowd road query"));
+        }
+        Ok(self.ground.road_at(x, y))
     }
     fn obstacles(
         &self,
@@ -746,4 +752,34 @@ fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkE
         return Err(NetworkError::Invalid("native crowd support height"));
     }
     Ok(Some(support))
+}
+#[cfg(test)]
+mod road_tests {
+    use super::*;
+    struct Field(Option<bool>);
+    impl Ground for Field {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+        fn road_at(&self, _: f64, _: f64) -> Option<bool> {
+            self.0
+        }
+    }
+    #[test]
+    fn crowd_reads_the_shared_optional_field_without_inventing_pavement() {
+        for value in [None, Some(false), Some(true)] {
+            let ground = Field(value);
+            let env = NativeEnvironment {
+                ground: &ground,
+                traffic: None,
+                velocities: &[],
+                foreground: [0., 0.],
+            };
+            assert_eq!(env.road(1., 2.).unwrap(), value);
+            assert!(env.road(f64::NAN, 0.).is_err());
+        }
+    }
 }

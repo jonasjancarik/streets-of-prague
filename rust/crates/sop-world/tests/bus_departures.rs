@@ -79,8 +79,12 @@ impl Ground for TestGround {
     fn loaded(&mut self, _: f64, _: f64) -> bool {
         self.0 != "unloaded"
     }
-    fn on_road(&mut self, _: f64, _: f64) -> bool {
-        self.0 == "road"
+    fn on_road(&mut self, _: f64, _: f64) -> Option<bool> {
+        if self.0 == "missing" {
+            None
+        } else {
+            Some(self.0 == "road")
+        }
     }
     fn solid(&mut self, _: f64, _: f64) -> bool {
         false
@@ -128,6 +132,18 @@ fn actual_source_pavement_placement_queries_real_graph_and_keeps_unready_positio
         buses::place(&mut stops.stops[0], &[], &mut TestGround("pavement")).unwrap(),
         Placement::MissingGraph
     );
+    let before = (stops.stops[0].x, stops.stops[0].y);
+    assert_eq!(
+        buses::place(
+            &mut stops.stops[0],
+            receipt.edges(),
+            &mut TestGround("missing")
+        )
+        .unwrap(),
+        Placement::MissingRoad
+    );
+    assert_eq!((stops.stops[0].x, stops.stops[0].y), before);
+    assert!(!stops.stops[0].placed);
 }
 #[test]
 fn cached_native_rows_use_actual_clock_jumps_and_source_stop_hysteresis() {

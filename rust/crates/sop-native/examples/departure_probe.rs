@@ -12,8 +12,8 @@ use sop_core::{
     play::{Game, Ground},
 };
 use sop_world::{
-    AssetSource, MapIndex, bounded::World, carriageway::Mask, streaming::TileId,
-    tile_job::TileBytes, tile_sources::TileSources, timetables::buses,
+    AssetSource, MapIndex, bounded::World, streaming::TileId, tile_job::TileBytes,
+    tile_sources::TileSources, timetables::buses,
 };
 use std::{path::PathBuf, sync::Arc};
 #[path = "../src/assets.rs"]
@@ -27,9 +27,11 @@ mod native_departures;
 
 struct Probe<'a> {
     world: &'a World,
-    road: &'a Mask,
 }
 impl Ground for Probe<'_> {
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world.road_at(x, y)
+    }
     fn ready(&self, x: f64, y: f64) -> bool {
         let b = self.world.bounds;
         x >= b[0] && y >= b[1] && x < b[2] && y < b[3]
@@ -78,8 +80,8 @@ impl buses::Ground for Probe<'_> {
     fn loaded(&mut self, x: f64, y: f64) -> bool {
         self.ready(x, y)
     }
-    fn on_road(&mut self, x: f64, y: f64) -> bool {
-        self.road.at(x, y)
+    fn on_road(&mut self, x: f64, y: f64) -> Option<bool> {
+        self.road_at(x, y)
     }
     fn solid(&mut self, x: f64, y: f64) -> bool {
         Ground::solid(self, x, y)
@@ -128,18 +130,31 @@ async fn main() -> Result<()> {
         "effective tile context unavailable: {:?}",
         prepared.sound.as_ref().err()
     );
-    let metadata = &prepared.world.tiles[0].metadata;
-    let groups = [
-        metadata.roads.get("road"),
-        metadata.roads.get("sett"),
-        metadata.roads.get("dirt"),
-        metadata.areas.get("parking"),
-        metadata.roads.get("trambed"),
-    ];
-    let road = Mask::prepare(
-        metadata.r#box,
-        groups.into_iter().flatten().flat_map(|p| p.iter()),
-    )?;
+    let road = prepared
+        .world
+        .carriageway_mask()
+        .context("shared world road field unavailable")?;
+    let without_context = TileBytes::fetch(&source, &index, id)
+        .await?
+        .build(index.clone())?;
+    ensure!(
+        without_context.world.road_at(-1100., 700.).is_none(),
+        "unprepared source field became clear pavement"
+    );
+    ensure!(
+        without_context.world.carriageway_error().is_some(),
+        "missing source field diagnostic omitted"
+    );
+    ensure!(
+        without_context.chunks.len() == prepared.chunks.len(),
+        "optional road field changed coarse readiness"
+    );
+    ensure!(
+        prepared.world.retained_bytes()? - prepared.world.carriageway_bytes()
+            == without_context.world.retained_bytes()? - without_context.world.carriageway_bytes(),
+        "mask heap was not charged exactly once"
+    );
+    drop(without_context);
     std::fs::write(out.join("carriageway.bin"), road.cells())?;
     let raw = std::fs::read(transit_dir.join("buses.json"))?;
     let routes = buses::Routes::decode(&raw)?;
@@ -175,7 +190,6 @@ async fn main() -> Result<()> {
     let receipt = graph.add_batch(nav.drive)?;
     let mut ground = Probe {
         world: &prepared.world,
-        road: &road,
     };
     let placement = buses::place(stop, receipt.edges(), &mut ground)?;
     ensure!(
@@ -183,6 +197,10 @@ async fn main() -> Result<()> {
         "real stop cannot place: {placement:?}"
     );
     let placed = [stop.x, stop.y];
+    ensure!(
+        ground.road_at(placed[0], placed[1]) == Some(false),
+        "placed pavement must be a known off-road field value"
+    );
     ensure!(
         safe(&ground, stop.x, stop.y),
         "placed stop is not actually supported"
@@ -297,6 +315,18 @@ async fn main() -> Result<()> {
     let descriptor = stops.routes.sign_descriptor(&stops.stops.stops[target])?;
     let report = json!({"profile":"NativeKnown actual tile CPU support +source carriageway +exact source placement; no GPU/actor/visual claim","world":world_dir,"transit":transit_dir,"tile":[4,8],"stop_index":target,"platform":"U361Z4P","before":before,"placed":placed,"angle":stops.stops.stops[target].angle,"height":ground.height(placed[0],placed[1]),"descriptor":descriptor,"bounds":bounds,"carriageway_bytes":road.retained_bytes(),"carriageway_work":road.work(),"carriageway_sha256":sop_world::asset_hash::sha256(road.cells()),"start":start,"start_height":ground.height(start[0],start[1]),"start_support":initial.walker_support,"walked":game.distance_walked,"final":[game.walker.x,game.walker.y],"trace":trace,"clock_monday":progress.clock.t,"clock_saturday":5.*86400.+43200.,"save_dir":profile,"slot":"hand:1","jump_slot":"hand:2"});
     std::fs::write(out.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
+    let retired = Arc::downgrade(&prepared.world);
+    let recovery_owner = prepared.world.clone();
+    drop(prepared.world);
+    ensure!(
+        retired.upgrade().is_some(),
+        "retained recovery owner lost shared road tile"
+    );
+    drop(recovery_owner);
+    ensure!(
+        retired.upgrade().is_none(),
+        "retired world/mask retained by another hidden owner"
+    );
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }

@@ -9,13 +9,26 @@ different providers and are not substituted.
 
 Prepare one immutable mask on the tile worker. Keep it with the tile owner and
 retire it with that owner. Queries are constant work and allocate nothing. A
-missing source road/areas field or unqualified effective override remains an
-unavailable `None` in the host, rather than a prepared empty mask. An actually
-known empty set is distinct. The probe checks the existing effective source
-context; its source comparison additionally verifies that Hus does not affect
-tile `4_8`. Bridge-preview geometry remains disabled by the named native profile.
-`NativeCrowd::Environment::road` currently returns `None`; activating this real
-provider there and in the native transit owner is integration-owned work.
+missing source road/areas field, absent source context or preparation refusal
+remains an unavailable `None`, rather than a prepared empty mask. An actually
+known empty set is distinct. Bridge-preview geometry remains disabled by the
+named native profile. Source `memorialLawn` and `withPatches` leave these five
+groups unchanged, so unrelated foot/passage/Hus preparation failures do not gate
+this field. The source comparison additionally checks the actual `4_8` manifest.
+
+Each streamed World now owns its optional mask and diagnostic; the existing tile
+job prepares it before Arc publication. Failure does not fail collision/coarse
+preparation, and no global mask-ready barrier is added. World accounting charges
+only actual cell capacity plus owned diagnostic capacity: inline owners are
+already included in World's size. Existing cache retirement and retained GPU
+recovery World references therefore carry this field's exact lifetime.
+
+Shared `Ground::road_at(x,y)->Option<bool>` defaults to `None`. Arc, actor Support
+views and native PreparedGround/GroundView/Streaming delegate from the actual
+resident World. `NativeCrowd::Environment::road` now uses that optional field.
+The new bus callback also returns `Option<bool>`; `Placement::MissingRoad`
+rejects an unavailable query before changing the sign. Root owns departures
+Main/HUD activation. Legacy/unimplemented providers retain `None`.
 
 Preparation caps are 4,096×4,096 pixels /16,777,216 cells, 4,096 polygons,
 16,384 rings, 131,072 vertices and 100 million charged operations. Coordinates
@@ -73,3 +86,10 @@ on-foot restore's retained north heading remains authoritative.
 the entire mask against unmodified source `paint`. Visual sign placement,
 walking HUD readability, GPU lifecycle and native performance are still checked
 by the integration owner. This CPU result does not replace those receipts.
+
+The shared-field rerun is `.codex-attachments/nearby-stop-probe-shared-1/` and
+preserves the same source mask, placement and11.04m walk. The probe now consumes
+the World-owned field, checks a contextless tile still produces the same coarse
+chunks with `road_at=None`, verifies the heap charge once, and checks retained
+recovery/final World Arc retirement. Core Arc/Support optional delegation,
+crowd delegation and bus MissingRoad/no-mutation checks pass independently.

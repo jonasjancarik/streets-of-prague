@@ -156,7 +156,10 @@ impl Mask {
         &self.cells
     }
     pub fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>() + self.cells.capacity()
+        std::mem::size_of::<Self>() + self.heap_bytes()
+    }
+    pub fn heap_bytes(&self) -> usize {
+        self.cells.capacity()
     }
     pub fn work(&self) -> usize {
         self.work

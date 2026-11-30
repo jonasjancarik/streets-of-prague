@@ -462,6 +462,9 @@ impl<'a> PreparedGround<'a> {
     }
 }
 impl Ground for PreparedGround<'_> {
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world(x, y).and_then(|w| w.road_at(x, y))
+    }
     fn ready(&self, x: f64, y: f64) -> bool {
         self.world(x, y).is_some()
     }
@@ -534,6 +537,12 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        match self {
+            Self::Bounded(w) => w.road_at(x, y),
+            Self::Stream(w) => w.road_at(x, y),
+        }
+    }
     fn rooftop_at(&self, x: f64, y: f64) -> f64 {
         match self {
             Self::Bounded(w) => w.rooftop_at(x, y),
@@ -602,6 +611,9 @@ impl Ground for GroundView<'_> {
     }
 }
 impl Ground for Streaming {
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world(x, y).and_then(|w| w.road_at(x, y))
+    }
     fn rooftop_at(&self, x: f64, y: f64) -> f64 {
         use sop_world::streaming::TileId;
         let Some(home) = self
