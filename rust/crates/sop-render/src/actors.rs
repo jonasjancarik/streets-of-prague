@@ -21,6 +21,7 @@ impl Pose {
     }
 }
 pub struct Actor {
+    pub(super) source_actions: bool,
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub count: u32,
@@ -116,6 +117,7 @@ impl Actor {
             ],
         });
         Self {
+            source_actions: atlas.is_some(),
             vertices,
             indices,
             count: model.indices.len() as u32,

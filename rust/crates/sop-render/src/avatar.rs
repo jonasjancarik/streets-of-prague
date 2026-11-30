@@ -307,6 +307,8 @@ pub struct ReadyAvatar {
     phone: Streams,
     pose: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
+    pub(super) pose_layout: wgpu::BindGroupLayout,
+    pub(super) material_layout: wgpu::BindGroupLayout,
     materials: Vec<MaterialDraw>,
     pipelines: [wgpu::RenderPipeline; 2],
     _textures: Vec<wgpu::Texture>,
@@ -334,8 +336,16 @@ impl ReadyAvatar {
         self.buffer_bytes() + self.texture_bytes()
     }
     pub(super) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        self.draw_with(pass, stats, &self.pipelines);
+    }
+    pub(super) fn draw_with<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        pipelines: &'a [wgpu::RenderPipeline; 2],
+    ) {
         pass.set_bind_group(1, &self.pose_bind, &[]);
-        pass.set_pipeline(&self.pipelines[0]);
+        pass.set_pipeline(&pipelines[0]);
         for m in &self.materials[..self.materials.len() - 1] {
             pass.set_bind_group(2, &m.bind, &[]);
             self.body.draw(pass, m.indices.clone());
@@ -344,7 +354,7 @@ impl ReadyAvatar {
         }
         if self.phone_visible {
             let m = self.materials.last().unwrap();
-            pass.set_pipeline(&self.pipelines[1]);
+            pass.set_pipeline(&pipelines[1]);
             pass.set_bind_group(2, &m.bind, &[]);
             self.phone.draw(pass, m.indices.clone());
             stats.actor_draws += 1;
@@ -642,6 +652,8 @@ impl Renderer {
             phone,
             pose,
             pose_bind,
+            pose_layout,
+            material_layout,
             materials,
             pipelines,
             _textures: textures,
@@ -659,6 +671,7 @@ impl Renderer {
         source: &AvatarSource,
         initial: &AvatarDrawPacket,
     ) -> Result<()> {
+        let generation = self.next_source_generation()?;
         ensure!(
             Arc::ptr_eq(&self.hatch_owner, &ready.renderer)
                 && ready.owns(source)
@@ -672,6 +685,7 @@ impl Renderer {
         self.queue.write_buffer(&ready.pose, 0, initial.bytes());
         ready.phone_visible = initial.phone_visible();
         self.detailed_avatar = Some(ready);
+        self.source_generation = generation;
         Ok(())
     }
     pub fn avatar_pose(&mut self, source: &AvatarSource, packet: &AvatarDrawPacket) -> Result<()> {

@@ -50,10 +50,12 @@ pub(super) struct Canopy {
     pub cords: wgpu::Buffer,
     pub pose: wgpu::Buffer,
     pub bind: wgpu::BindGroup,
+    pub layout: wgpu::BindGroupLayout,
     pub pipelines: [wgpu::RenderPipeline; 2],
 }
 impl Renderer {
     pub async fn prepare_canopy(&mut self) -> Result<()> {
+        let generation = self.next_source_generation()?;
         ensure!(self.canopy.is_none(), "canopy already prepared");
         let started = web_time::Instant::now();
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -141,8 +143,10 @@ impl Renderer {
             cords,
             pose,
             bind,
+            layout,
             pipelines,
         });
+        self.source_generation = generation;
         self.preparation_ms.push((
             "canopy_resources_cpu",
             started.elapsed().as_secs_f64() * 1000.,

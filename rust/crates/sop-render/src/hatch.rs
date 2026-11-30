@@ -273,6 +273,7 @@ pub struct ReadyHatch {
     _texture: wgpu::Texture,
     _sampler: wgpu::Sampler,
     bind: wgpu::BindGroup,
+    pub(super) layout: wgpu::BindGroupLayout,
     pipelines: [wgpu::RenderPipeline; 2],
     opaque: Range<u32>,
     glazing: Range<u32>,
@@ -300,12 +301,21 @@ impl ReadyHatch {
         glazing: bool,
         stats: &mut DrawStats,
     ) {
+        self.draw_with(pass, glazing, stats, &self.pipelines[usize::from(glazing)]);
+    }
+    pub(super) fn draw_with<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        glazing: bool,
+        stats: &mut DrawStats,
+        pipeline: &'a wgpu::RenderPipeline,
+    ) {
         let range = if glazing {
             self.glazing.clone()
         } else {
             self.opaque.clone()
         };
-        pass.set_pipeline(&self.pipelines[usize::from(glazing)]);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &self.bind, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_vertex_buffer(1, self.markers.slice(..));
@@ -583,6 +593,7 @@ impl Renderer {
             _texture: texture,
             _sampler: sampler,
             bind,
+            layout,
             pipelines,
             opaque: source.draws[0].indices.clone(),
             glazing: source.draws[1].indices.clone(),
@@ -596,6 +607,7 @@ impl Renderer {
         model: &Model,
         initial: &HatchPose,
     ) -> Result<()> {
+        let generation = self.next_source_generation()?;
         ensure!(
             Arc::ptr_eq(&self.hatch_owner, &ready.renderer) && ready.owns(model),
             "hatch readiness owner mismatch"
@@ -610,6 +622,7 @@ impl Renderer {
         // Fixed foreground car slot1 is replaced atomically, no double drawing.
         self.actors.truncate(1);
         self.hatch = Some(ready);
+        self.source_generation = generation;
         Ok(())
     }
     pub fn hatch_pose(&mut self, model: &Model, pose: &HatchPose) -> Result<()> {

@@ -165,6 +165,7 @@ pub fn validate_capabilities(
 }
 
 pub(super) struct TunnelMaterials {
+    pub layout: wgpu::BindGroupLayout,
     pub pipelines: [wgpu::RenderPipeline; 2],
     finishes: [Finish; 2],
     _sampler: wgpu::Sampler,
@@ -268,6 +269,7 @@ impl TunnelMaterials {
             .map(|double_sided| pipeline(device, camera, &layout, format, double_sided));
         Self {
             pipelines,
+            layout,
             finishes,
             _sampler: sampler,
             preparation_chain_bytes: chains.iter().map(|c| c.bytes() as u64).sum(),

@@ -4,6 +4,7 @@ use sop_render::lighting::{
     GradeTune, LightTune, LightingWeather, SourceLightingInput, source_lighting,
 };
 use sop_render::shared_lighting::LightingUniform;
+use sop_render::source_scene::SourceFramePacket;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -63,6 +64,9 @@ fn first_repeated_reordered_source_lighting_uses_no_heap() {
         std::hint::black_box(packet.bytes());
         let grade = GradeUniform::current_from_snapshot(&snapshot, k % 2 == 0).unwrap();
         std::hint::black_box(grade.bytes());
+        let frame =
+            SourceFramePacket::from_snapshot(&snapshot, k % 2 == 0, [0.38, 0.55, 0.72]).unwrap();
+        std::hint::black_box(frame);
     }
     let allocations = COUNT.with(|n| n.replace(None)).unwrap();
     assert_eq!(allocations, 0);

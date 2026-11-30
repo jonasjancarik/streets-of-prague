@@ -11,6 +11,8 @@ pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
 pub mod shared_lighting;
+pub mod source_scene;
+mod source_shaders;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
@@ -37,6 +39,7 @@ pub struct Renderer {
     pub format: wgpu::TextureFormat,
     camera_layout: wgpu::BindGroupLayout,
     actor_pipeline: Option<wgpu::RenderPipeline>,
+    actor_layout: Option<wgpu::BindGroupLayout>,
     actors: Vec<Actor>,
     avatar_visible: bool,
     hud: Option<Hud>,
@@ -55,6 +58,8 @@ pub struct Renderer {
     detailed_avatar_visible: bool,
     lighting_owner: std::sync::Arc<()>,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
+    source_generation: u64,
+    source_scene: Option<source_scene::ReadySourceScene>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -229,6 +234,8 @@ impl Renderer {
             detailed_avatar_visible: false,
             lighting_owner: std::sync::Arc::new(()),
             shared_lighting: None,
+            source_generation: 0,
+            source_scene: None,
             hatch_owner: std::sync::Arc::new(()),
             camera,
             bind,
@@ -237,6 +244,7 @@ impl Renderer {
             format,
             camera_layout: layout,
             actor_pipeline: None,
+            actor_layout: None,
             actors: Vec::new(),
             avatar_visible: true,
             hud: None,
@@ -289,6 +297,7 @@ impl Renderer {
         wall_webp: &[u8],
         soffit_webp: &[u8],
     ) -> Result<()> {
+        let generation = self.next_source_generation()?;
         anyhow::ensure!(
             self.tunnel_materials.is_none(),
             "tunnel finishes already prepared"
@@ -316,6 +325,7 @@ impl Renderer {
             anyhow::bail!("tunnel material preparation: {error}");
         }
         self.tunnel_materials = Some(materials);
+        self.source_generation = generation;
         self.preparation_ms.push((
             "tunnel_textures_and_pipelines_cpu",
             started.elapsed().as_secs_f64() * 1000.,
@@ -339,6 +349,7 @@ impl Renderer {
         avatar: &sop_world::models::Model,
         car: &sop_world::models::Model,
     ) -> Result<()> {
+        let generation = self.next_source_generation()?;
         anyhow::ensure!(
             self.hatch.is_none() && self.detailed_avatar.is_none(),
             "cannot reprepare generic foreground while detailed foreground is active"
@@ -449,6 +460,8 @@ impl Renderer {
             Actor::new(&self.device, &self.queue, &layout, avatar),
             Actor::new(&self.device, &self.queue, &layout, car),
         ];
+        self.actor_layout = Some(layout);
+        self.source_generation = generation;
         let shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -585,6 +598,7 @@ impl Renderer {
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
             + self.retained_lighting_buffer_bytes()
+            + self.retained_source_scene_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self

@@ -1,5 +1,5 @@
-//! Inactive retained global lighting resources. No family pipeline or draw uses
-//! these bindings until whole-scene light/grade admission is implemented.
+//! Retained global lighting resources. Legacy drawing ignores these bindings;
+//! the explicit coherent source_scene profile consumes them after preparation.
 use crate::{Renderer, lighting::SourceLightingSnapshot, material_closure::DFG_HALF};
 use anyhow::{Result, ensure};
 use std::sync::Arc;
@@ -346,11 +346,13 @@ impl Renderer {
         })
     }
     pub fn install_lighting(&mut self, ready: ReadyLighting) -> Result<()> {
+        let generation = self.next_source_generation()?;
         ensure!(
             ready.owns(&self.lighting_owner),
             "shared lighting renderer owner mismatch"
         );
         self.shared_lighting = Some(ready);
+        self.source_generation = generation;
         Ok(())
     }
     pub fn lighting_uniform(&self, input: &LightingUniform) -> Result<()> {

@@ -1,0 +1,864 @@
+//! Explicit opt-in coherent base lighting, not default High/Ultra scene parity.
+use crate::{
+    CameraUniform, Renderer,
+    actors::Actor,
+    diagnostics::DrawStats,
+    grade::GradeUniform,
+    lighting::SourceLightingSnapshot,
+    shared_lighting::{self, LightingUniform},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::Camera;
+use std::sync::Arc;
+use web_time::Instant;
+use wgpu::util::DeviceExt;
+pub const MAX_TARGET_BYTES: u64 = 128 * 1024 * 1024;
+pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+fn elapsed(start: Option<Instant>) -> f64 {
+    start.map_or(0., |t| t.elapsed().as_secs_f64() * 1000.)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceProfile {
+    BaseLightingNoPost,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputFormat {
+    Bgra8Unorm,
+    Rgba8Unorm,
+}
+impl OutputFormat {
+    pub const fn format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
+            Self::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
+        }
+    }
+    fn index(self) -> usize {
+        match self {
+            Self::Bgra8Unorm => 0,
+            Self::Rgba8Unorm => 1,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceExtent {
+    width: u32,
+    height: u32,
+}
+impl SourceExtent {
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        ensure!(
+            width > 0 && height > 0,
+            "source target extent must be nonzero (skip minimized windows)"
+        );
+        Ok(Self { width, height })
+    }
+    pub const fn width(self) -> u32 {
+        self.width
+    }
+    pub const fn height(self) -> u32 {
+        self.height
+    }
+}
+/// Caller must create this actual non-sRGB view with the declared size/format;
+/// wgpu validates the underlying attachment. Native surface/capture owns it.
+pub struct OutputAttachment<'a> {
+    pub view: &'a wgpu::TextureView,
+    pub extent: SourceExtent,
+    pub format: OutputFormat,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct SourceFramePacket {
+    lighting: LightingUniform,
+    grade: GradeUniform,
+    background: [f64; 3],
+}
+impl SourceFramePacket {
+    pub fn from_snapshot(
+        snapshot: &SourceLightingSnapshot,
+        look_enabled: bool,
+        diagnostic_background_linear: [f64; 3],
+    ) -> Result<Self> {
+        ensure!(
+            diagnostic_background_linear
+                .into_iter()
+                .all(|v| v.is_finite() && (0. ..=65504.).contains(&v)),
+            "diagnostic background must be finite linear HalfFloat-range RGB"
+        );
+        Ok(Self {
+            lighting: LightingUniform::from_snapshot(snapshot)?,
+            grade: GradeUniform::current_from_snapshot(snapshot, look_enabled)?,
+            background: diagnostic_background_linear,
+        })
+    }
+    pub const fn upload_bytes(&self) -> u64 {
+        176
+    }
+}
+pub fn validate_target(extent: SourceExtent, limits: &wgpu::Limits) -> Result<u64> {
+    ensure!(
+        extent.width <= limits.max_texture_dimension_2d
+            && extent.height <= limits.max_texture_dimension_2d
+            && limits.max_texture_array_layers >= 1
+            && limits.max_color_attachments >= 1
+            && limits.max_color_attachment_bytes_per_sample >= 8,
+        "source HDR extent/attachment limits unsupported"
+    );
+    let bytes = u64::from(extent.width)
+        .checked_mul(u64::from(extent.height))
+        .and_then(|v| v.checked_mul(12))
+        .context("source HDR target size overflow")?;
+    ensure!(
+        bytes <= MAX_TARGET_BYTES,
+        "source HDR target exceeds128MiB color+depth budget"
+    );
+    Ok(bytes)
+}
+pub fn validate_target_formats(
+    color: wgpu::TextureFormatFeatures,
+    depth: wgpu::TextureFormatFeatures,
+    outputs: [wgpu::TextureFormatFeatures; 2],
+) -> Result<()> {
+    ensure!(
+        color.allowed_usages.contains(
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+        ) && color
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE),
+        "RGBA16Float source HDR rendering/blending unavailable"
+    );
+    ensure!(
+        depth
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+        "source Depth32Float unavailable"
+    );
+    for o in outputs {
+        ensure!(
+            o.allowed_usages
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+            "source non-sRGB output format unavailable"
+        );
+    }
+    Ok(())
+}
+pub struct ReadySourceScene {
+    renderer: Arc<()>,
+    token: Arc<()>,
+    generation: u64,
+    profile: SourceProfile,
+    _empty_layout: wgpu::BindGroupLayout,
+    empty: wgpu::BindGroup,
+    world: [wgpu::RenderPipeline; 2],
+    actor: wgpu::RenderPipeline,
+    canopy: [wgpu::RenderPipeline; 2],
+    tunnel: [wgpu::RenderPipeline; 2],
+    hatch: [wgpu::RenderPipeline; 2],
+    avatar: [wgpu::RenderPipeline; 2],
+    output: [wgpu::RenderPipeline; 2],
+    hud: [wgpu::RenderPipeline; 2],
+    output_layout: wgpu::BindGroupLayout,
+    grade: wgpu::Buffer,
+}
+impl ReadySourceScene {
+    pub const fn profile(&self) -> SourceProfile {
+        self.profile
+    }
+    pub const fn buffer_bytes(&self) -> u64 {
+        48
+    }
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+pub struct ReadySourceTarget {
+    renderer: Arc<()>,
+    scene: Arc<()>,
+    generation: u64,
+    extent: SourceExtent,
+    bytes: u64,
+    _color: wgpu::Texture,
+    _depth: wgpu::Texture,
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    output: wgpu::BindGroup,
+}
+impl ReadySourceTarget {
+    pub const fn extent(&self) -> SourceExtent {
+        self.extent
+    }
+    pub const fn texture_bytes(&self) -> u64 {
+        self.bytes
+    }
+}
+struct Pipeline<'a> {
+    vs: &'static str,
+    fs: &'static str,
+    buffers: &'a [Option<wgpu::VertexBufferLayout<'static>>],
+    format: wgpu::TextureFormat,
+    topology: wgpu::PrimitiveTopology,
+    cull: Option<wgpu::Face>,
+    depth: Option<(bool, wgpu::CompareFunction)>,
+    blend: Option<wgpu::BlendState>,
+}
+fn pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    layouts: &[Option<&wgpu::BindGroupLayout>],
+    p: Pipeline<'_>,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("BaseLightingNoPost exact family layouts"),
+        bind_group_layouts: layouts,
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("BaseLightingNoPost coherent family"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some(p.vs),
+            compilation_options: Default::default(),
+            buffers: p.buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(p.fs),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: p.format,
+                blend: p.blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: p.topology,
+            cull_mode: p.cull,
+            ..Default::default()
+        },
+        depth_stencil: p.depth.map(|(write, compare)| wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(compare),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+fn mesh_buffer() -> wgpu::VertexBufferLayout<'static> {
+    const ATTR: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
+    wgpu::VertexBufferLayout {
+        array_stride: 44,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTR,
+    }
+}
+impl Renderer {
+    pub(super) fn next_source_generation(&self) -> Result<u64> {
+        ensure!(
+            self.source_scene.is_none(),
+            "deactivate source scene before replacing material/model/layout resources"
+        );
+        self.source_generation
+            .checked_add(1)
+            .context("source resource generation exhausted")
+    }
+    pub fn source_scene(&self) -> Option<&ReadySourceScene> {
+        self.source_scene.as_ref()
+    }
+    pub fn deactivate_source_scene(&mut self) {
+        self.source_scene = None;
+    }
+    pub fn retained_source_scene_buffer_bytes(&self) -> u64 {
+        self.source_scene
+            .as_ref()
+            .map_or(0, ReadySourceScene::buffer_bytes)
+    }
+    fn check_source_owner(&self, scene: &ReadySourceScene) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.lighting_owner, &scene.renderer)
+                && self.source_generation == scene.generation,
+            "source scene renderer/generation mismatch"
+        );
+        Ok(())
+    }
+    pub async fn prepare_source_scene(
+        &self,
+        profile: SourceProfile,
+        initial: &SourceFramePacket,
+    ) -> Result<ReadySourceScene> {
+        shared_lighting::validate_limits(&self.device.limits())?;
+        let light = self
+            .shared_lighting
+            .as_ref()
+            .context("source shared lighting not installed")?;
+        let hatch = self
+            .hatch
+            .as_ref()
+            .context("source formed Phong hatch not installed")?;
+        let avatar = self
+            .detailed_avatar
+            .as_ref()
+            .context("source detailed avatar/phone not installed")?;
+        let canopy = self.canopy.as_ref().context("source canopy not prepared")?;
+        let tunnel = self
+            .tunnel_materials
+            .as_ref()
+            .context("source tunnel finishes not prepared")?;
+        let actor_layout = self
+            .actor_layout
+            .as_ref()
+            .context("source overhead avatar not prepared")?;
+        ensure!(
+            self.actors.len() == 1 && self.actors[0].source_actions && self.hud.is_some(),
+            "source profile requires exact overhead avatar/HUD kit; generic fallback car not admitted"
+        );
+        validate_target_formats(
+            self.adapter.get_texture_format_features(SCENE_FORMAT),
+            self.adapter
+                .get_texture_format_features(wgpu::TextureFormat::Depth32Float),
+            [OutputFormat::Bgra8Unorm, OutputFormat::Rgba8Unorm]
+                .map(|f| self.adapter.get_texture_format_features(f.format())),
+        )?;
+        let modules = [
+            Family::World,
+            Family::Actor,
+            Family::Canopy,
+            Family::Tunnel,
+            Family::Hatch,
+            Family::Avatar,
+            Family::Output,
+            Family::Hud,
+        ]
+        .into_iter()
+        .map(source_shaders::shader)
+        .collect::<Result<Vec<_>>>()?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("source explicit empty slots"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("source empty slots"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let modules: Vec<_> = modules
+            .into_iter()
+            .map(|source| {
+                self.device
+                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("BaseLightingNoPost source family"),
+                        source: wgpu::ShaderSource::Wgsl(source.into()),
+                    })
+            })
+            .collect();
+        let build = |module: usize,
+                     one: &wgpu::BindGroupLayout,
+                     two: &wgpu::BindGroupLayout,
+                     vs,
+                     fs,
+                     buffers: &[Option<wgpu::VertexBufferLayout<'static>>],
+                     cull,
+                     depth,
+                     blend,
+                     topology| {
+            pipeline(
+                &self.device,
+                &modules[module],
+                &[
+                    Some(&self.camera_layout),
+                    Some(one),
+                    Some(two),
+                    Some(light.layout()),
+                ],
+                Pipeline {
+                    vs,
+                    fs,
+                    buffers,
+                    format: SCENE_FORMAT,
+                    cull,
+                    depth: Some(depth),
+                    blend,
+                    topology,
+                },
+            )
+        };
+        let triangles = wgpu::PrimitiveTopology::TriangleList;
+        let le = wgpu::CompareFunction::LessEqual;
+        let world = [false, true].map(|double| {
+            build(
+                0,
+                &empty_layout,
+                &empty_layout,
+                "vs_main",
+                if double { "fs_double_sided" } else { "fs_main" },
+                &[Some(mesh_buffer())],
+                if double { None } else { Some(wgpu::Face::Back) },
+                (true, wgpu::CompareFunction::Less),
+                None,
+                triangles,
+            )
+        });
+        let actor = build(
+            1,
+            actor_layout,
+            &empty_layout,
+            "vs_main",
+            "fs_main",
+            &[Some(Actor::layout())],
+            Some(wgpu::Face::Back),
+            (true, wgpu::CompareFunction::Less),
+            None,
+            triangles,
+        );
+        let canopy_p = [false, true].map(|cord| {
+            build(
+                2,
+                &canopy.layout,
+                &empty_layout,
+                "vs_main",
+                if cord { "fs_cords" } else { "fs_wing" },
+                &[Some(mesh_buffer())],
+                None,
+                (true, wgpu::CompareFunction::Less),
+                None,
+                if cord {
+                    wgpu::PrimitiveTopology::LineList
+                } else {
+                    triangles
+                },
+            )
+        });
+        let tunnel_p = [false, true].map(|double| {
+            build(
+                3,
+                &tunnel.layout,
+                &empty_layout,
+                "vs_main",
+                "fs_main",
+                &[Some(mesh_buffer())],
+                if double { None } else { Some(wgpu::Face::Back) },
+                (true, wgpu::CompareFunction::Less),
+                None,
+                triangles,
+            )
+        });
+        let hatch_p = [false, true].map(|glass| {
+            build(
+                4,
+                &hatch.layout,
+                &empty_layout,
+                "vs_main",
+                if glass { "fs_glazing" } else { "fs_opaque" },
+                &crate::hatch::vertex_layouts().map(Some),
+                None,
+                (!glass, le),
+                glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                triangles,
+            )
+        });
+        let avatar_p = [false, true].map(|phone| {
+            build(
+                5,
+                &avatar.pose_layout,
+                &avatar.material_layout,
+                if phone { "vs_phone" } else { "vs_body" },
+                if phone { "fs_phone" } else { "fs_body" },
+                &crate::avatar::vertex_layouts().map(Some),
+                phone.then_some(wgpu::Face::Back),
+                (true, le),
+                None,
+                triangles,
+            )
+        });
+        let output_layout =
+            self.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("source HDR grade output"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: wgpu::BufferSize::new(48),
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+        let grade = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("source grade48"),
+                contents: initial.grade.bytes(),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let output = [OutputFormat::Bgra8Unorm, OutputFormat::Rgba8Unorm].map(|f| {
+            pipeline(
+                &self.device,
+                &modules[6],
+                &[Some(&output_layout)],
+                Pipeline {
+                    vs: "vs_main",
+                    fs: "fs_main",
+                    buffers: &[],
+                    format: f.format(),
+                    topology: triangles,
+                    cull: None,
+                    depth: None,
+                    blend: None,
+                },
+            )
+        });
+        let hud = [OutputFormat::Bgra8Unorm, OutputFormat::Rgba8Unorm].map(|f| {
+            pipeline(
+                &self.device,
+                &modules[7],
+                &[],
+                Pipeline {
+                    vs: "vs_main",
+                    fs: "fs_main",
+                    buffers: &[Some(mesh_buffer())],
+                    format: f.format(),
+                    topology: triangles,
+                    cull: None,
+                    depth: None,
+                    blend: None,
+                },
+            )
+        });
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let validation = validation.await;
+        let oom = oom.await;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "source family preparation failed: {validation:?} {oom:?}"
+        );
+        Ok(ReadySourceScene {
+            renderer: Arc::clone(&self.lighting_owner),
+            token: Arc::new(()),
+            generation: self.source_generation,
+            profile,
+            _empty_layout: empty_layout,
+            empty,
+            world,
+            actor,
+            canopy: canopy_p,
+            tunnel: tunnel_p,
+            hatch: hatch_p,
+            avatar: avatar_p,
+            output,
+            hud,
+            output_layout,
+            grade,
+        })
+    }
+    pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
+        self.check_source_owner(&scene)?;
+        self.source_scene = Some(scene);
+        Ok(())
+    }
+    pub async fn prepare_source_target(
+        &self,
+        scene: &ReadySourceScene,
+        extent: SourceExtent,
+    ) -> Result<ReadySourceTarget> {
+        self.check_source_owner(scene)?;
+        let bytes = validate_target(extent, &self.device.limits())?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let make = |label, format, usage| {
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: extent.width,
+                    height: extent.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let color = make(
+            "source retained HDR scene",
+            SCENE_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let depth = make(
+            "source retained depth",
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        let color_view = color.create_view(&Default::default());
+        let depth_view = depth.create_view(&Default::default());
+        let output = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("source retained HDR grade bind"),
+            layout: &scene.output_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&color_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: scene.grade.as_entire_binding(),
+                },
+            ],
+        });
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let validation = validation.await;
+        let oom = oom.await;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "source target preparation failed: {validation:?} {oom:?}"
+        );
+        Ok(ReadySourceTarget {
+            renderer: Arc::clone(&self.lighting_owner),
+            scene: Arc::clone(&scene.token),
+            generation: scene.generation,
+            extent,
+            bytes,
+            _color: color,
+            _depth: depth,
+            color: color_view,
+            depth: depth_view,
+            output,
+        })
+    }
+    pub fn draw_source_frame(
+        &self,
+        target: &ReadySourceTarget,
+        output: OutputAttachment<'_>,
+        camera: Camera,
+        packet: &SourceFramePacket,
+    ) -> Result<DrawStats> {
+        let source = self
+            .source_scene
+            .as_ref()
+            .context("source scene not installed")?;
+        self.check_source_owner(source)?;
+        ensure!(
+            Arc::ptr_eq(&self.lighting_owner, &target.renderer)
+                && Arc::ptr_eq(&source.token, &target.scene)
+                && source.generation == target.generation,
+            "source target owner/generation mismatch"
+        );
+        ensure!(
+            output.extent == target.extent,
+            "source output/target extent mismatch"
+        );
+        let texture = output.view.texture();
+        ensure!(
+            texture.width() == output.extent.width
+                && texture.height() == output.extent.height
+                && texture.format().remove_srgb_suffix() == output.format.format()
+                && texture
+                    .usage()
+                    .contains(wgpu::TextureUsages::RENDER_ATTACHMENT),
+            "source output texture size/base format/usage mismatch"
+        );
+        let start = self.profiling.then(Instant::now);
+        let mut stats = DrawStats::default();
+        let camera = CameraUniform::new(
+            camera,
+            target.extent.width as f32 / target.extent.height as f32,
+        );
+        self.queue
+            .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
+        self.lighting_uniform(&packet.lighting)?;
+        self.queue
+            .write_buffer(&source.grade, 0, packet.grade.bytes());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("BaseLightingNoPost frame"),
+            });
+        {
+            let bg = packet.background;
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("source linear HDR opaque then transparent"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.color,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: bg[0],
+                            g: bg[1],
+                            b: bg[2],
+                            a: 1.,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bind, &[]);
+            pass.set_bind_group(1, &source.empty, &[]);
+            pass.set_bind_group(2, &source.empty, &[]);
+            pass.set_bind_group(3, self.shared_lighting.as_ref().unwrap().bind_group(), &[]);
+            let world_start = self.profiling.then(Instant::now);
+            for _ in 0..self.diagnostic_repeat {
+                pass.set_pipeline(&source.world[0]);
+                pass.set_bind_group(1, &source.empty, &[]);
+                for (b, count) in &self.vertices {
+                    pass.set_vertex_buffer(0, b.slice(..));
+                    pass.draw(0..*count, 0..1);
+                    stats.world_draws += 1;
+                    stats.world_chunks += 1;
+                    stats.triangles += u64::from(*count) / 3;
+                }
+                let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
+                for page in self.pages.values().filter(|p| p.ready) {
+                    for chunk in &page.chunks {
+                        stats.world_chunks += 1;
+                        if !chunk
+                            .visibility
+                            .visible(self.world_view.0, self.world_view.1)
+                        {
+                            stats.world_hidden += 1;
+                            continue;
+                        }
+                        if !chunk.visible(camera.view_projection) {
+                            stats.world_culled += 1;
+                            continue;
+                        }
+                        let state = (chunk.material, chunk.double_sided);
+                        if state != material_state {
+                            if chunk.material == sop_world::MaterialFamily::FlatLit {
+                                pass.set_pipeline(&source.world[usize::from(chunk.double_sided)]);
+                                pass.set_bind_group(1, &source.empty, &[]);
+                            } else {
+                                pass.set_pipeline(&source.tunnel[usize::from(chunk.double_sided)]);
+                                pass.set_bind_group(
+                                    1,
+                                    self.tunnel_materials.as_ref().unwrap().bind(chunk.material),
+                                    &[],
+                                );
+                            }
+                            material_state = state;
+                        }
+                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
+                        pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..chunk.count, 0, 0..1);
+                        stats.world_draws += 1;
+                        stats.triangles += u64::from(chunk.count) / 3;
+                    }
+                }
+            }
+            stats.world_encode_ms = elapsed(world_start);
+            let actor_start = self.profiling.then(Instant::now);
+            if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
+                pass.set_bind_group(1, &canopy.bind, &[]);
+                for (i, b) in [&canopy.wing, &canopy.cords].into_iter().enumerate() {
+                    pass.set_pipeline(&source.canopy[i]);
+                    pass.set_vertex_buffer(0, b.slice(..));
+                    pass.draw(0..if i == 0 { 84 } else { 8 }, 0..1);
+                    stats.actor_draws += 1;
+                }
+                stats.triangles += 28;
+            }
+            if self.avatar_visible && !self.detailed_avatar_visible {
+                let actor = &self.actors[0];
+                pass.set_pipeline(&source.actor);
+                pass.set_bind_group(1, &actor.bind, &[]);
+                pass.set_vertex_buffer(0, actor.vertices.slice(..));
+                pass.set_index_buffer(actor.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..actor.count, 0, 0..1);
+                stats.actor_draws += 1;
+                stats.triangles += u64::from(actor.count) / 3;
+            }
+            if self.detailed_avatar_visible {
+                self.detailed_avatar.as_ref().unwrap().draw_with(
+                    &mut pass,
+                    &mut stats,
+                    &source.avatar,
+                );
+            }
+            pass.set_bind_group(2, &source.empty, &[]);
+            let hatch = self.hatch.as_ref().unwrap();
+            hatch.draw_with(&mut pass, false, &mut stats, &source.hatch[0]);
+            hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
+            stats.actors_encode_ms = elapsed(actor_start);
+        }
+        let display_start = self.profiling.then(Instant::now);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("source grade one OETF then display HUD"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: output.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let index = output.format.index();
+            pass.set_pipeline(&source.output[index]);
+            pass.set_bind_group(0, &target.output, &[]);
+            pass.draw(0..3, 0..1);
+            if let Some(hud) = &self.hud {
+                pass.set_pipeline(&source.hud[index]);
+                pass.set_vertex_buffer(0, hud.vertices.slice(..));
+                pass.draw(0..hud.count, 0..1);
+                stats.hud_draws += 1;
+            }
+        }
+        stats.hud_encode_ms = elapsed(display_start);
+        stats.encode_ms = elapsed(start);
+        let submit = self.profiling.then(Instant::now);
+        self.queue.submit([encoder.finish()]);
+        stats.submit_ms = elapsed(submit);
+        if self.profiling {
+            let mut uploads = self.uploads.lock().unwrap();
+            stats.upload_bytes = uploads.0 + 128;
+            stats.upload_calls = uploads.1 + 2;
+            *uploads = (0, 0);
+        }
+        stats.total_cpu_ms = elapsed(start);
+        Ok(stats)
+    }
+}
