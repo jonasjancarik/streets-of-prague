@@ -14,6 +14,7 @@ mod native_follow;
 mod native_motion;
 mod native_motion_bridge;
 mod native_pause_menu;
+mod native_person_contacts;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
@@ -303,6 +304,12 @@ struct App {
     presentation_error: Option<sop_core::presentation::ExtractError>,
     city_ids: Option<sop_core::city_identity::CityIds>,
     city_crowd: Option<native_crowd::NativeCrowd>,
+    person_contacts: Option<native_person_contacts::NativePersonContacts>,
+    person_crashes: u64,
+    last_person_crash: Option<audio::CrashSubmission>,
+    camera_shake: f64,
+    camera_jitter: [f64; 2],
+    camera_random: sop_core::random::SessionRandom,
     crowd_visuals: Option<native_crowd_view::CivilianView>,
     city_traffic: Option<native_traffic::NativeTraffic>,
     city_motion: Option<(
@@ -594,6 +601,11 @@ impl App {
         if let Some(view) = &mut self.crowd_visuals {
             view.reset();
         }
+        if let Some(contacts) = &mut self.person_contacts {
+            contacts.reset();
+        }
+        self.camera_shake = 0.;
+        self.camera_jitter = [0.; 2];
         // CityIds remains host-wide; new actors receive fresh generations.
         self.city_waiting_graph = false;
         self.traffic_audio = native_traffic_audio::State::new();
@@ -894,6 +906,9 @@ impl App {
         if let Some(error) = self.city_crowd.as_ref().and_then(|c| c.fault()) {
             return Err(error.into());
         }
+        if let Some(error) = self.person_contacts.as_ref().and_then(|c| c.fault()) {
+            return Err(error.into());
+        }
         if let Some(error) = self.city_traffic.as_ref().and_then(|t| t.fault()) {
             return Err(error.into());
         }
@@ -942,7 +957,8 @@ impl App {
                     .gpu
                     .as_ref()
                     .is_some_and(|g| g.renderer.canopy_prepared()),
-                ..Default::default()
+                external_person_contacts: self.city_crowd.is_some()
+                    && self.person_contacts.is_some(),
             },
         );
         self.recovery
@@ -1066,6 +1082,11 @@ impl App {
                         .clone(),
                     1,
                 )?);
+                if self.person_contacts.is_none() {
+                    self.person_contacts = Some(native_person_contacts::NativePersonContacts::new(
+                        Default::default(),
+                    )?);
+                }
             }
             let crowd = self.city_crowd.as_mut().expect("civilian owner prepared");
             crowd.sync_graph(&stream.navigation.walk, stream.navigation.revision())?;
@@ -1171,7 +1192,7 @@ impl App {
             );
         }
         if let Some(crowd) = &mut self.city_crowd {
-            crowd.update(
+            crowd.update_before_contacts(
                 &stream.navigation.walk,
                 &world,
                 &self.game,
@@ -1208,6 +1229,66 @@ impl App {
                     self.sound.as_mut(),
                 );
             }
+        }
+        if let Some((crowd, contacts)) = self.city_crowd.as_mut().zip(self.person_contacts.as_mut())
+        {
+            contacts.step(
+                crowd,
+                &mut self.game,
+                traffic,
+                motion,
+                &world,
+                dt,
+                receipt.updated && initialized,
+                &mut random,
+            )?;
+            for event in contacts.events() {
+                match *event {
+                    native_person_contacts::Event::PlayerHurt { points } => {
+                        self.recovery.hurt(
+                            &mut self.game,
+                            &mut self.progress,
+                            &mut self.random,
+                            points,
+                        )?;
+                    }
+                    native_person_contacts::Event::Shake { amount } => self.camera_shake = amount,
+                    native_person_contacts::Event::PersonCrash {
+                        car,
+                        point,
+                        speed,
+                        mass,
+                    } => {
+                        self.person_crashes = self.person_crashes.saturating_add(1);
+                        if let Some(sound) = &mut self.sound {
+                            let listener =
+                                traffic_listener(&self.game, self.camera, foreground_key);
+                            let a = match car {
+                                native_motion::Key::Foreground => foreground_key,
+                                native_motion::Key::City(id) => id.encoded(),
+                            };
+                            self.last_person_crash = Some(sound.crash(
+                                audio::CrashInput {
+                                    a,
+                                    b: Some((u64::from(self.scene_epoch) << 32) | 1),
+                                    speed,
+                                    kind: audio::CrashKind::Person,
+                                    x: point[0],
+                                    y: point[1],
+                                    mass,
+                                },
+                                audio::CrashListener {
+                                    x: listener.x,
+                                    y: listener.y,
+                                    occupied: listener.occupied.map(|c| c.key),
+                                    right: listener.right,
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+            crowd.refresh(&world)?;
         }
         bridge
             .refresh_poses(motion, traffic, &world)
@@ -2202,6 +2283,10 @@ impl App {
         serde_json::json!({"requested":self.options.crowd,
             "state":self.city_crowd.as_ref().map(|c|c.status()),
             "sequence":self.city_crowd.as_ref().map(|c|c.step_sequence()),
+            "person_contacts":self.person_contacts.as_ref().map(|c|c.status()),
+            "contact_mutations":self.person_contacts.as_ref().map(|c|c.mutations().len()),
+            "person_crashes":self.person_crashes,"last_person_crash":self.last_person_crash.map(|s|format!("{s:?}")),
+            "camera_shake":self.camera_shake,
             "visual":self.crowd_visuals.as_ref().map(|v|v.status()),
             "render":self.gpu.as_ref().map(|g|g.renderer.city_avatar_status()),
             "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_buffer_bytes()),
@@ -2254,6 +2339,27 @@ impl App {
         }
         if self.camera.is_none() {
             return;
+        }
+        // Source main applies this horizontal jitter only to the overhead camera.
+        // Its visual randomness is independent from gameplay/session draws.
+        if camera_dt > 0. {
+            self.camera_shake *= (-6. * camera_dt).exp();
+            self.camera_jitter = if self.camera_shake > 1e-6 {
+                [
+                    (self.camera_random.draw() - 0.5) * self.camera_shake * 2.,
+                    (self.camera_random.draw() - 0.5) * self.camera_shake * 2.,
+                ]
+            } else {
+                [0.; 2]
+            };
+        }
+        if self.game.view == View::Overhead
+            && let Some(camera) = &mut self.camera
+        {
+            camera.eye[0] += self.camera_jitter[0];
+            camera.eye[2] += self.camera_jitter[1];
+            camera.target[0] += self.camera_jitter[0];
+            camera.target[2] += self.camera_jitter[1];
         }
         self.eye_error = None;
         if self.game.view != View::Overhead {
@@ -4232,6 +4338,12 @@ fn main() -> Result<()> {
         presentation_error: None,
         city_ids: None,
         city_crowd: None,
+        person_contacts: None,
+        person_crashes: 0,
+        last_person_crash: None,
+        camera_shake: 0.,
+        camera_jitter: [0.; 2],
+        camera_random: Default::default(),
         crowd_visuals: None,
         city_traffic: None,
         city_motion: None,

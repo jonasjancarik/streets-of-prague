@@ -278,7 +278,7 @@ impl NativeCrowd {
     }
     /// Called after actual Traffic receipt.updated and before both body passes.
     /// Pause/held Traffic receipts do not call this; false updated is also safe.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, dead_code)] // Standalone controller harness.
     pub fn update(
         &mut self,
         graph: &WalkGraph,

@@ -29,7 +29,7 @@ pub enum Event {
     },
 }
 /// Diagnostic source mutations, not invented global gameplay/audio events.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 pub enum Mutation {
     CivilianLeap {
         person: CityActorId,
@@ -542,7 +542,7 @@ impl NativePersonContacts {
         Ok(self.last)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_person_contacts","fault":self.fault.map(|e|format!("{e:?}")),"sequence":self.last_sequence,"receipt":self.last,"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"mutations":self.mutations.len(),"carrier":self.carrier.map(|c|key(c.key)),"logical_cpu_bytes":self.retained_bytes(),"missing":["trams_funicular","crews_officers","complete_source_fences"]})
+        serde_json::json!({"profile":"native_known_person_contacts","fault":self.fault.map(|e|format!("{e:?}")),"sequence":self.last_sequence,"receipt":self.last,"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"mutations":self.mutations.len(),"mutation_records":self.mutations.iter().take(64).collect::<Vec<_>>(),"mutation_records_truncated":self.mutations.len()>64,"carrier":self.carrier.map(|c|key(c.key)),"logical_cpu_bytes":self.retained_bytes(),"missing":["trams_funicular","crews_officers","complete_source_fences"]})
     }
 }
 fn index(key: Key) -> Result<usize, NetworkError> {

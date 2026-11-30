@@ -11,7 +11,7 @@ use sop_core::{
     traffic::CityVehicle,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Key {
     Foreground,
     City(CityActorId),

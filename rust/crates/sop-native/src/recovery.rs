@@ -127,6 +127,16 @@ impl Recovery {
         if game.driving {
             bail!("landing injury cannot come from an occupied car");
         }
+        self.hurt(game, progress, random, points)
+    }
+    pub fn hurt(
+        &mut self,
+        game: &mut Game,
+        progress: &mut Progress,
+        random: &mut SessionRandom,
+        points: f64,
+    ) -> Result<()> {
+        anyhow::ensure!(points.is_finite() && points >= 0., "invalid native injury");
         let context = Context {
             mission: false,
             funicular: false,

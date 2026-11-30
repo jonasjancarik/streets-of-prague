@@ -53,6 +53,8 @@ async function within(promise, ms, label) {
 }
 const key = p => `${p.id.slot}:${p.id.generation}`;
 const transforms = s => [...s.traffic.poses,...(s.motion?.poses??[])].map(p => ({...p}));
+const crowdCpu = s => s.crowd ? {state:s.crowd.state,visual:s.crowd.visual,sequence:s.crowd.sequence,
+  contacts:s.crowd.person_contacts,crashes:s.crowd.person_crashes,shake:s.crowd.camera_shake} : null;
 async function call(command) {
   assert(confirmed && !exited, 'only the confirmed owned native child may receive commands');
   last = await send(command, port); return last;
@@ -278,16 +280,16 @@ try {
   if(displays)assert(captures.some(c=>c.draw.world_display_draws>0),'no actual display pane draw was submitted');
   if(atlas)assert(captures.some(c=>c.draw.world_atlas_draws>0),'no actual atlas window/joinery draw was submitted');
 
-  s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:s.crowd};
+  s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:crowdCpu(s)};
   for(let i=0;i<30;i++)s=await step({throttle:1});
-  assert.deepEqual({poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:s.crowd},frozen,'paused step advanced traffic/progress/civilian');
+  assert.deepEqual({poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:crowdCpu(s)},frozen,'paused step advanced traffic/progress/civilian');
   if(audio){assert(!s.audio_context.running);assert.equal(s.traffic_audio.last.passing,'Held');}
   mark('paused-frozen',s);
-  const generation=s.graphics.generation, stable={poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:s.crowd};
+  const generation=s.graphics.generation, stable={poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:crowdCpu(s)};
   const bodyBefore=captures[0].body_cpu_bytes;
   const request=await call({op:'gpu_destroy'});assert(request.destroy_requested);assert.equal(request.generation,generation);
   s=await ready('device-recovered',generation); assert.equal(s.graphics.generation,generation+1);
-  assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:s.crowd},stable,'device recreation changed actual city lifetimes/core state');
+  assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:crowdCpu(s)},stable,'device recreation changed actual city lifetimes/core state');
   const meta=await shot('traffic-recovered','third');assert.equal(meta.traffic_bodies_cpu_bytes,bodyBefore,'device loss replaced/dropped retained body CPU owner');
   s=await call({op:'pause',value:false});for(let i=0;i<30;i++)s=await step();valid(s,true);mark('resumed',s);
   const menuReceipts=menu?await checkMenu({call,step,shot,mark,profile,audio}):null;
