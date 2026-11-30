@@ -1,0 +1,282 @@
+//! Native pause controls. The host owns actual storage/restore work, input
+//! clearing, the audio context and scene replacement. No replacement save DTO.
+const ROWS: usize = 12;
+const WIDTH: usize = 48;
+const ITEMS: u8 = 5;
+pub const MANUAL_SLOT: &str = "hand:1";
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Gate {
+    Ready,
+    ProfileDisabled,
+    Preparing,
+    Busy,
+    Unsettled,
+    Unsupported,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Operation {
+    Idle,
+    Saving,
+    Loading,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Notice {
+    None,
+    Saved,
+    Loaded,
+    NoSave,
+    ReadFailed,
+    WriteFailed,
+    UnsupportedSave,
+    Unavailable(Gate),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub save: Gate,
+    pub load: Gate,
+    pub operation: Operation,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Activate,
+    Close,
+    Sound,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition {
+    Opened,
+    Closed { restore_pause: bool },
+    Blocked,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Ignored,
+    Consumed,
+    Resume { restore_pause: bool },
+    SaveManual,
+    LoadManual,
+    AudioSettings,
+    Quit,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Status {
+    pub open: bool,
+    pub selected: u8,
+    pub notice: Notice,
+    pub revision: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayKey {
+    selected: u8,
+    notice: Notice,
+    snapshot: Snapshot,
+}
+pub struct Menu {
+    open: bool,
+    prior_pause: bool,
+    selected: u8,
+    notice: Notice,
+    cache: Option<DisplayKey>,
+    lines: [String; ROWS],
+    revision: u64,
+}
+impl Default for Menu {
+    fn default() -> Self {
+        Self {
+            open: false,
+            prior_pause: false,
+            selected: 0,
+            notice: Notice::None,
+            cache: None,
+            lines: std::array::from_fn(|_| String::with_capacity(WIDTH)),
+            revision: 0,
+        }
+    }
+}
+impl Menu {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn status(&self) -> Status {
+        Status {
+            open: self.open,
+            selected: self.selected,
+            notice: self.notice,
+            revision: self.revision,
+        }
+    }
+    pub fn toggle(&mut self, prior_pause: bool, operation: Operation) -> Transition {
+        if self.open {
+            return self
+                .close(operation)
+                .map_or(Transition::Blocked, |restore_pause| Transition::Closed {
+                    restore_pause,
+                });
+        }
+        if operation == Operation::Loading {
+            return Transition::Blocked;
+        }
+        self.open = true;
+        self.prior_pause = prior_pause;
+        self.cache = None;
+        Transition::Opened
+    }
+    /// A read/placement in progress owns the pause until its actual outcome.
+    pub fn close(&mut self, operation: Operation) -> Option<bool> {
+        if !self.open || operation == Operation::Loading {
+            return None;
+        }
+        self.open = false;
+        self.cache = None;
+        Some(self.prior_pause)
+    }
+    /// An installed restored/replacement Game is the new pause authority.
+    pub fn dismiss(&mut self) {
+        self.open = false;
+        self.prior_pause = false;
+        self.selected = 0;
+        self.notice = Notice::None;
+        self.cache = None;
+    }
+    pub fn report(&mut self, notice: Notice) {
+        self.notice = notice;
+    }
+    pub fn input(&mut self, key: Key, snapshot: Snapshot) -> Action {
+        if !self.open {
+            return Action::Ignored;
+        }
+        if snapshot.operation == Operation::Loading {
+            return Action::Consumed;
+        }
+        match key {
+            Key::Up | Key::Down => {
+                self.selected = if key == Key::Down {
+                    (self.selected + 1) % ITEMS
+                } else {
+                    (self.selected + ITEMS - 1) % ITEMS
+                };
+                if matches!(self.notice, Notice::Unavailable(_)) {
+                    self.notice = Notice::None;
+                }
+                Action::Consumed
+            }
+            Key::Sound => Action::AudioSettings,
+            Key::Close => self.resume(snapshot.operation),
+            Key::Activate => match self.selected {
+                0 => self.resume(snapshot.operation),
+                1 | 2 => {
+                    let gate = if snapshot.operation == Operation::Saving {
+                        Gate::Busy
+                    } else if self.selected == 1 {
+                        snapshot.save
+                    } else {
+                        snapshot.load
+                    };
+                    if gate != Gate::Ready {
+                        self.report(Notice::Unavailable(gate));
+                        return Action::Consumed;
+                    }
+                    self.report(Notice::None);
+                    if self.selected == 1 {
+                        Action::SaveManual
+                    } else {
+                        Action::LoadManual
+                    }
+                }
+                3 => Action::AudioSettings,
+                _ => Action::Quit,
+            },
+        }
+    }
+    fn resume(&mut self, operation: Operation) -> Action {
+        self.close(operation)
+            .map_or(Action::Consumed, |restore_pause| Action::Resume {
+                restore_pause,
+            })
+    }
+    /// Retained player-facing text. No disk queries, schema copies, formatting
+    /// of raw errors/paths, or per-frame allocation on an unchanged snapshot.
+    pub fn rows(&mut self, snapshot: Snapshot) -> &[String] {
+        let key = DisplayKey {
+            selected: self.selected,
+            notice: self.notice,
+            snapshot,
+        };
+        if self.cache == Some(key) {
+            return &self.lines;
+        }
+        self.cache = Some(key);
+        self.revision = self.revision.saturating_add(1);
+        for line in &mut self.lines {
+            line.clear();
+        }
+        self.lines[0].push_str("GAME PAUSED");
+        self.lines[1].push_str("MANUAL SAVE");
+        for (i, label) in [
+            "RESUME",
+            "SAVE GAME",
+            "LOAD GAME",
+            "SOUND SETTINGS - F10",
+            "QUIT GAME",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = &mut self.lines[i + 4];
+            line.push_str(if i == usize::from(self.selected) {
+                " - "
+            } else {
+                "   "
+            });
+            line.push_str(label);
+            let gate = match i {
+                1 => Some(snapshot.save),
+                2 => Some(snapshot.load),
+                _ => None,
+            };
+            if gate.is_some_and(|g| g != Gate::Ready)
+                || ((i == 1 || i == 2) && snapshot.operation != Operation::Idle)
+            {
+                line.push_str(" - UNAVAILABLE");
+            }
+        }
+        let message = match snapshot.operation {
+            Operation::Loading => "LOADING GAME",
+            Operation::Saving => "SAVING GAME",
+            Operation::Idle => match self.notice {
+                Notice::Saved => "GAME SAVED",
+                Notice::Loaded => "GAME LOADED",
+                Notice::NoSave => "NO MANUAL SAVE YET",
+                Notice::ReadFailed => "COULD NOT READ THE SAVE",
+                Notice::WriteFailed => "COULD NOT SAVE THE GAME",
+                Notice::UnsupportedSave => "THIS SAVE IS NOT SUPPORTED YET",
+                Notice::Unavailable(g) => gate_message(g),
+                Notice::None => {
+                    let gate = match self.selected {
+                        1 => snapshot.save,
+                        2 => snapshot.load,
+                        _ => Gate::Ready,
+                    };
+                    gate_message(gate)
+                }
+            },
+        };
+        self.lines[9].push_str(message);
+        self.lines[10].push_str("UP DOWN SELECT - ENTER CHOOSE");
+        self.lines[11].push_str("ESC RESUME - F10 SOUND");
+        debug_assert!(self.lines.iter().all(|l| l.len() <= WIDTH));
+        &self.lines
+    }
+}
+fn gate_message(gate: Gate) -> &'static str {
+    match gate {
+        Gate::Ready => "",
+        Gate::ProfileDisabled => "SAVING IS OFF FOR THIS RUN",
+        Gate::Preparing => "GAME IS STILL GETTING READY",
+        Gate::Busy => "PLEASE WAIT FOR THE CURRENT SAVE",
+        Gate::Unsettled => "WAIT UNTIL YOU ARE BACK IN THE GAME",
+        Gate::Unsupported => "NOT AVAILABLE IN THIS GAME YET",
+    }
+}
