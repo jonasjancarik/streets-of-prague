@@ -27,8 +27,8 @@ small slices; their presence does not close the remaining stage/release gates.
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | Pending | Graphs/traffic/parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
-| 8 | Pending beyond MVP | Material/effect ledger, full weather/lighting/detail, all audio semantics/mixing, complete localized UI/maps/accessibility |
-| 9 native | Save reader/migration work started in a separate worktree; other product work pending | Integrated save v1/v2 migration, atomic persistence, services, input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
+| 8 | In progress: retained source foreground, base lighting, fog/dome profile, shared audio mixer and multiple source voices | Full material/weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
+| 9 native | Source v1/v2 readers and atomic opt-in native save/resume integrated for the supported settled foot/hatch state | Remaining save fields/transitions, services, full input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
 | 10 native | Pending | Final reconciled ledger, scenarios, visual/audio/save/recovery/long sessions, matched complete scenes and release artifact |
 | 10 overall | Pending | Browser parity, compatibility/VR acceptance, deployment/rollback and maintenance ownership; retain TypeScript until every required runtime capability works |
@@ -880,6 +880,13 @@ Canvas cases, with exact wall/passage strokes and closed-courtyard values.
 The dense Praha fixture exposed and resolved a raster work-cap failure while
 keeping all pixels and limits unchanged. Effective world inputs and native
 provider admission remain separate; see [grid assembly](rust-grid-flood.md).
+
+The complete 1 px/m tree land/young raster recipe now matches 121 actual-source
+cases plus 43 full-instance fixture grids. Every raw red label and ordered
+building/fence stroke is retained. A real res1 edge exposed and qualified the
+source distinction between direct real-blitter writes and additive IR bounds.
+See [tree land](rust-tree-land.md). Complete placement, effective worker inputs,
+height/bridge-room and native tree/trunk admission are separate gates.
 
 Pure sampled sky composition and perspective-ray reconstruction now pass 2,400
 source cases, 48 Three camera/sphere cases and 4,096 separate hash probes. Actual

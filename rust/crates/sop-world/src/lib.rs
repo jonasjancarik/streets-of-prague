@@ -32,6 +32,7 @@ pub mod tile_sources;
 pub mod timetables;
 pub mod tin;
 pub mod tree_instances;
+pub mod tree_land;
 pub mod tree_trunks;
 pub mod tunnel_earth;
 pub mod tunnel_interior;

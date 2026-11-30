@@ -324,9 +324,9 @@ fn render<'a>(
         } else {
             Output::Opaque(paint)
         };
-        // The source geometric IR encloses all nonzero coverage, including
-        // clipped edge-builder boundary edges. Direct real-blitter writes do
-        // not depend on alpha; only the current path's alpha region is consumed.
+        // Only additive alpha consumption is bounded by the source IR. Direct
+        // real-blitter writes use the Canvas clip, including fixed-point drift
+        // just outside the geometric IR (qualified by actual tree-land cases).
         let dirty = [
             ir[0].max(0) as usize,
             ir[1].max(0) as usize,

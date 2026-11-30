@@ -23,7 +23,8 @@ fn triangle(a: i32, b: i32) -> u8 {
 pub(super) struct Blitter<'a> {
     pub width: i32,
     pub height: i32,
-    /// Clipped integer path bounds, containing every possible nonzero AA write.
+    /// Clipped integer path bounds used by the additive alpha store. Direct
+    /// real-blitter writes can drift outside it and use the Canvas clip instead.
     pub dirty: [usize; 4],
     pub output: &'a mut [u8],
     pub alpha: &'a mut [u8],
@@ -39,9 +40,14 @@ impl Blitter<'_> {
         let index = self.index(x, y);
         if a != 0 && index.is_some() {
             let [left, top, right, bottom] = self.dirty;
+            if !self.small && (x < left as i32 || x >= right as i32) {
+                // Pinned RunBased/SafeRLEAdditiveBlitter checks scalar writes
+                // against fLeft/fWidth and clips array/span writes to that IR.
+                return Ok(None);
+            }
             if x < left as i32 || x >= right as i32 || y < top as i32 || y >= bottom as i32 {
-                // A future scan-converter extension must qualify its bounds;
-                // silently dropping coverage would invalidate byte parity.
+                // Small-mask and vertical walker bounds remain checked. No
+                // unqualified coverage is dropped to satisfy the dirty region.
                 return Err(Error::Invalid);
             }
         }
@@ -80,7 +86,7 @@ impl Blitter<'_> {
     pub fn direct(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
         self.work.take(1)?;
         if a != 0
-            && let Some(i) = self.coverage_index(x, y, a)?
+            && let Some(i) = self.index(x, y)
         {
             Self::ordinary(self.mode, &mut self.output[i], a);
         }
@@ -108,7 +114,7 @@ impl Blitter<'_> {
     }
     fn h2(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
         self.work.take(1)?;
-        if let Some(i) = self.coverage_index(x, y, a)? {
+        if let Some(i) = self.index(x, y) {
             match self.mode {
                 Output::Mask => {
                     if ((255u32 * (a as u32 + (a as u32 >> 7))) >> 8) != 0 {

@@ -11,15 +11,15 @@ The shared raster now clears and consumes only each path's conservative clipped
 integer bounds: floor of the source Float32 minimum, ceil of the maximum, clipped
 to the canvas. This is the same IR already used to choose source small-Mask/RLE
 and walker start/stop. Geometry, clipping, writer selection, winding, coverage
-snapping, color arithmetic and draw order are unchanged. The source path's bounds
-enclose its edges; source line clipping introduces boundary edges only within
-the clipped interval. Coverage cannot extend beyond this conservative IR.
+snapping, color arithmetic and draw order are unchanged. These bounds apply to
+the additive alpha store, rather than every direct real-blitter write.
 
 Each current path clears its whole consumed region before scanning. Residual
 alpha outside that region is never consumed and is cleared when a later path
 uses it. Direct real-blitter writes continue to target output directly and never
-read alpha. A nonzero writer inside the canvas but outside the admitted IR now
-returns Invalid, so a future scan extension cannot silently discard coverage.
+read alpha. Small-mask and vertical additive writes outside the admitted IR
+return Invalid; RLE horizontal additive writes follow the source fLeft/fWidth
+checks. Direct output writes use the actual Canvas clip.
 Clear/finish charge exactly the visited area before touching the buffer. All
 other work/geometry/coordinate/scratch limits and atomic fresh-output errors
 remain unchanged. No new buffer or per-edge allocation is added.
@@ -35,3 +35,12 @@ fill images, 1,117 open strokes, 1,594 red-channel images and 1,176 closed strok
 Across these six corpora, 49,278,758 output bytes/cells match. Existing six-buffer
 allocation checks and exact work-exhaustion/error cleanup tests remain in force.
 These are deterministic operation counts and byte checks, not frame-rate gains.
+
+The full tree land recipe exposed a stricter-assumption bug in the initial dirty
+bounds guard. On `centrum:0_0` at 1 px/m, a real road polygon ending at x=250 produces
+a quantized direct AntiH2 write at (250,202) with alpha=3, while its geometric IR
+ends at 250. The pinned source real blitter accepts this write inside the 251-wide
+Canvas; it does not pass through the additive RLE store. Direct writes now retain
+that exact source distinction. Neither a halo nor a missing-pixel tolerance is
+used. All 121 complete tree-land cases and 43 complete instance-fixture rasters
+match their actual Chrome outputs, including this boundary.
