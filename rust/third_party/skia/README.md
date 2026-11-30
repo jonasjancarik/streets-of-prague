@@ -33,3 +33,6 @@ Color32/Sk4px scaling and Black/Opaque two-pixel dispatch for tree land labels.
 
 [Closed-stroke contract](../../../docs/rust-canvas-closed.md) records source
 close/join, separate reversed inner rings and the actual rectangle stroke path.
+
+[Bounded clearing](../../../docs/rust-canvas-dirty-bounds.md) records the measured
+work-cap failure and conservative IR-only alpha maintenance, preserving bytes.

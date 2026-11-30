@@ -324,9 +324,19 @@ fn render<'a>(
         } else {
             Output::Opaque(paint)
         };
+        // The source geometric IR encloses all nonzero coverage, including
+        // clipped edge-builder boundary edges. Direct real-blitter writes do
+        // not depend on alpha; only the current path's alpha region is consumed.
+        let dirty = [
+            ir[0].max(0) as usize,
+            ir[1].max(0) as usize,
+            ir[2].min(width as i32) as usize,
+            ir[3].min(height as i32) as usize,
+        ];
         let mut blitter = Blitter {
             width: width as i32,
             height: height as i32,
+            dirty,
             output: &mut output,
             alpha: &mut alpha,
             row: &mut row,
@@ -363,6 +373,7 @@ fn render<'a>(
         let mut blitter = Blitter {
             width: width as i32,
             height: height as i32,
+            dirty,
             output: &mut output,
             alpha: &mut alpha,
             row: &mut row,

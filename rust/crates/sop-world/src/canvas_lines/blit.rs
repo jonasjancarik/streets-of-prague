@@ -23,6 +23,8 @@ fn triangle(a: i32, b: i32) -> u8 {
 pub(super) struct Blitter<'a> {
     pub width: i32,
     pub height: i32,
+    /// Clipped integer path bounds, containing every possible nonzero AA write.
+    pub dirty: [usize; 4],
     pub output: &'a mut [u8],
     pub alpha: &'a mut [u8],
     pub row: &'a mut [u8],
@@ -33,22 +35,44 @@ pub(super) struct Blitter<'a> {
     pub work: &'a mut Work,
 }
 impl Blitter<'_> {
+    fn coverage_index(&self, x: i32, y: i32, a: u8) -> Result<Option<usize>, Error> {
+        let index = self.index(x, y);
+        if a != 0 && index.is_some() {
+            let [left, top, right, bottom] = self.dirty;
+            if x < left as i32 || x >= right as i32 || y < top as i32 || y >= bottom as i32 {
+                // A future scan-converter extension must qualify its bounds;
+                // silently dropping coverage would invalidate byte parity.
+                return Err(Error::Invalid);
+            }
+        }
+        Ok(index)
+    }
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         (x >= 0 && x < self.width && y >= 0 && y < self.height)
             .then_some((y as i64 * self.width as i64 + x as i64) as usize)
     }
     pub fn clear(&mut self) -> Result<(), Error> {
-        self.work.take(self.alpha.len())?;
-        self.alpha.fill(0);
+        let [left, top, right, bottom] = self.dirty;
+        self.work.take((right - left) * (bottom - top))?;
+        for y in top..bottom {
+            self.alpha[y * self.width as usize + left..y * self.width as usize + right].fill(0);
+        }
         Ok(())
     }
     pub fn finish(&mut self) -> Result<(), Error> {
-        self.work.take(self.alpha.len())?;
+        let [left, top, right, bottom] = self.dirty;
+        self.work.take((right - left) * (bottom - top))?;
         let threshold = if self.small { 1 } else { 8 };
-        for (a, out) in self.alpha.iter().zip(self.output.iter_mut()) {
-            if *a >= threshold {
-                let a = if !self.small && *a > 247 { 255 } else { *a };
-                Self::ordinary(self.mode, out, a);
+        for y in top..bottom {
+            let row = y * self.width as usize;
+            for (a, out) in self.alpha[row + left..row + right]
+                .iter()
+                .zip(self.output[row + left..row + right].iter_mut())
+            {
+                if *a >= threshold {
+                    let a = if !self.small && *a > 247 { 255 } else { *a };
+                    Self::ordinary(self.mode, out, a);
+                }
             }
         }
         Ok(())
@@ -56,7 +80,7 @@ impl Blitter<'_> {
     pub fn direct(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
         self.work.take(1)?;
         if a != 0
-            && let Some(i) = self.index(x, y)
+            && let Some(i) = self.coverage_index(x, y, a)?
         {
             Self::ordinary(self.mode, &mut self.output[i], a);
         }
@@ -84,7 +108,7 @@ impl Blitter<'_> {
     }
     fn h2(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
         self.work.take(1)?;
-        if let Some(i) = self.index(x, y) {
+        if let Some(i) = self.coverage_index(x, y, a)? {
             match self.mode {
                 Output::Mask => {
                     if ((255u32 * (a as u32 + (a as u32 >> 7))) >> 8) != 0 {
@@ -110,14 +134,14 @@ impl Blitter<'_> {
     }
     pub fn add(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
         self.work.take(1)?;
-        if let Some(i) = self.index(x, y) {
+        if let Some(i) = self.coverage_index(x, y, a)? {
             self.alpha[i] = self.alpha[i].saturating_add(a);
         }
         Ok(())
     }
     fn set(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
         self.work.take(1)?;
-        if let Some(i) = self.index(x, y) {
+        if let Some(i) = self.coverage_index(x, y, a)? {
             self.alpha[i] = a;
         }
         Ok(())

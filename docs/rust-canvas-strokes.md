@@ -74,7 +74,8 @@ bounded pathological tangent lookahead, exact work exhaustion and release of all
 owned buffers on failure. Scoped allocator checks verify peak bytes remain within
 scratch limits, return retains only red pixels, and drop returns all tracked
 bytes. All 598 original masks and 1,542 ordered fill images remain exact. No
-per-path clear/finish optimization was made: full tileGrid work-cap admission must
-be checked on actual complete inputs. The integration owner retains source
+per-path clear/finish optimization was made in that checkpoint. The later
+[bounded-region change](rust-canvas-dirty-bounds.md) qualifies it against actual
+full tileGrid inputs. The integration owner retains source
 tileGrid assembly, >100 threshold, step stamping, seed flood, native publication,
 and camera/motion acceptance. This is CPU raster qualification, not FPS evidence.
