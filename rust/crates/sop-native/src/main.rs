@@ -1334,6 +1334,13 @@ impl App {
                     .is_some_and(|g| g.renderer.canopy_prepared()),
                 external_person_contacts: self.city_crowd.is_some()
                     && self.person_contacts.is_some(),
+                road_conditions: sop_core::vehicle::RoadConditions {
+                    wet: self.progress.weather.conditions().wet,
+                    snow: self.progress.weather.conditions().cover,
+                    street_snow: 1. - self.progress.weather.conditions().cleared,
+                    driven: self.game.driving,
+                },
+                cycle_tuning: Default::default(),
             },
         );
         self.recovery
