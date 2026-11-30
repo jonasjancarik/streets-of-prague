@@ -146,6 +146,9 @@ pub struct Mask {
     arranged_parts: usize,
     last_planes: usize,
     last_candidates: usize,
+    query_work: u64,
+    arrange_work: u64,
+    classify_work: u64,
     #[cfg(test)]
     linear_reference: bool,
 }
@@ -189,6 +192,9 @@ impl Mask {
             arranged_parts: 0,
             last_planes: 0,
             last_candidates: 0,
+            query_work: 0,
+            arrange_work: 0,
+            classify_work: 0,
             #[cfg(test)]
             linear_reference: false,
         };
@@ -283,9 +289,9 @@ impl Mask {
     pub fn replace(&mut self, input: Mesh) -> Result<Mesh> {
         self.replace_inner(input).with_context(|| {
             format!(
-                "stair ground work {}/{}, peak bytes {}/{}, triangles {}, nearby {}, overlapping {}, planes {}, parts {}, active {}/{}",
+                "stair ground work {}/{}, peak bytes {}/{}, triangles {}, nearby {}, overlapping {}, planes {}, parts {}, active {}/{}, work q/a/c {}/{}/{}",
                 self.budget.work, self.limits.work, self.budget.peak, self.limits.bytes,
-                self.triangles,self.nearby,self.overlapping,self.planes,self.arranged_parts,self.last_candidates,self.last_planes,
+                self.triangles,self.nearby,self.overlapping,self.planes,self.arranged_parts,self.last_candidates,self.last_planes,self.query_work,self.arrange_work,self.classify_work,
             )
         })
     }
@@ -392,6 +398,7 @@ impl Mask {
                 p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
                 p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
             ];
+            let query_start = self.budget.work;
             if signed.abs() > 1e-14 {
                 #[cfg(test)]
                 if self.linear_reference {
@@ -454,6 +461,7 @@ impl Mask {
             }
             self.last_candidates = candidates.len();
             self.last_planes = planes.len();
+            self.query_work += self.budget.work - query_start;
             let mut emit = |t: [CutVertex; 3], b: &mut Budget| -> Result<()> {
                 checked(b.take(36))?;
                 let begin = output.vertices.len();
@@ -521,9 +529,20 @@ impl Mask {
                 emit(original, &mut self.budget)?;
                 continue;
             }
-            let parts = checked(arrangement::arrange_in(original, &planes, &mut self.budget))?;
+            let arrange_start = self.budget.work;
+            #[cfg(test)]
+            let result = if self.linear_reference {
+                arrangement::arrange_in(original, &planes, &mut self.budget)
+            } else {
+                arrangement::arrange_retained_in(original, &planes, &mut self.budget)
+            };
+            #[cfg(not(test))]
+            let result = arrangement::arrange_retained_in(original, &planes, &mut self.budget);
+            self.arrange_work += self.budget.work - arrange_start;
+            let parts = checked(result)?;
             for part in parts.parts() {
                 self.arranged_parts += 1;
+                let classify_start = self.budget.work;
                 checked(self.budget.take(part.len()))?;
                 let mid = [
                     part.iter().map(|v| v.point()[0]).sum::<f64>() / part.len() as f64,
@@ -537,6 +556,7 @@ impl Mask {
                         break;
                     }
                 }
+                self.classify_work += self.budget.work - classify_start;
                 if covered {
                     continue;
                 }

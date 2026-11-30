@@ -131,6 +131,33 @@ triangles and 114,085 arrangement parts. That failed diagnostic is retained too.
 It is a prerequisite, not a complete qualification. The remaining supporting-line
 arrangement work must pass the same caps before this scene is accepted.
 
+The completed repair adds a separate stair-only retained arrangement. A polygon
+that a plane does not split keeps its existing vertex span, even while other
+polygons split. Actual intersections use the original distance/EPS and
+interpolation arithmetic, with the same left-then-right part order. Dead vertex
+history is compacted between planes when it exceeds live vertices, and final
+parts are flattened in that same order. Arena vertices, live vertices, both span
+lists, distance scratch, compaction overlap and all actual scans/copies remain
+metered under the existing caps. Generic terrain arrangements keep their old
+implementation. No-split preflight and cached-distance-only experiments also
+refused at 100M work; those intermediate failed CPU records remain preserved.
+
+Actual `4_10` now prepares all 22 flights with 93,995 terrain triangles, 52 render
+chunks and 149,575 retained chunk vertices. The same normal worker probe prepares
+all 25 wanted tiles successfully. Local records are
+`.codex-attachments/stair-ground-spans.json` and
+`.codex-attachments/stair-ground-wanted25.json`; baseline and intermediate
+refusals have separate filenames. Focused byte/range comparison includes the
+original linear selector AND original copying arrangement. Existing stair union,
+attributes, range ownership, untouched bits, resource/cancellation and actual
+Prague/source-factory tests also pass, along with exact terrain regressions.
+The probe's immutable source index SHA-256 is
+`ddfc80fb6438cdf35802174b7ba1b4a77abd59934246bfb775762c3d4fcd3f5d`;
+tile `4_10.json` is
+`649e32f61de21475d5fc315089fec5a0265d430cc8cfd52ba786ce054bcc902e`.
+The 25 prepared tiles contain 118 flights and 501,464 terrain triangles. Their
+summed tile-budget figures are not a measurement of simultaneous process memory.
+
 `sop-native` example `stair_ground_probe` accepts a local Centrum directory, a
 fresh JSON evidence path and either `4_10` or `wanted`. The latter prepares the
 actual 25 stop-scene tiles (columns 2–6, rows 6–10), one owned tile at a time, using
