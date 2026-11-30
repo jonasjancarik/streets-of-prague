@@ -2,8 +2,10 @@
 //! CPU preparation is not renderer readiness or native visual qualification.
 mod clips;
 mod controller;
+mod driver_seat;
 mod dye;
 pub use controller::*;
+pub use driver_seat::*;
 pub use dye::*;
 mod source;
 pub use clips::*;

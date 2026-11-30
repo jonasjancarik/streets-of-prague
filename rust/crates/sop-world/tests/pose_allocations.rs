@@ -372,3 +372,32 @@ fn complete_formed_hatch_palette_first_and_reordered_updates_allocate_zero() {
     assert_eq!(evaluator.retained_bytes(), scratch);
     assert_eq!(prepared.retained_bytes(), retained);
 }
+#[test]
+fn source_driver_seat_and_cabin_fit_first_and_repeated_calls_allocate_zero() {
+    use sop_world::models::avatar::AvatarDriverSeats;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let seats =
+        AvatarDriverSeats::prepare(&std::fs::read(root.join("car-drivers.glb")).unwrap()).unwrap();
+    let hatch = Model::prepare_formed_hatch(
+        &std::fs::read(root.join("cars.glb")).unwrap(),
+        &std::fs::read(root.join("hatch-street.glb")).unwrap(),
+    )
+    .unwrap();
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        std::hint::black_box(
+            seats
+                .seat(
+                    &hatch.fittings,
+                    i % 2,
+                    i % 7 == 0,
+                    glam::DMat4::IDENTITY,
+                    Some([0.08, 0.88]),
+                )
+                .unwrap(),
+        );
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(seats.retained_bytes(), 24);
+}

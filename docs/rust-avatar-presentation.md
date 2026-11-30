@@ -271,11 +271,14 @@ Decoder temporary/aligned view budgets remain separate preparation limits;
 `retained_bytes` reports owned persistent capacities, not an unmeasured decoder
 peak or allocator/driver overhead.
 
-The selected texture payload is 19,573,412 bytes. After successful complete GPU
-preparation, `release_upload_pixels` frees all CPU mip payloads/headers while
-retaining the source skin/encoded data, clips, appearance, wardrobe and phone.
-The renderer must reject missing upload chains during a later GPU preparation;
-runtime view changes retain their already prepared GPU resources.
+The selected texture payload is 19,573,412 bytes. Initial native integration
+retains these immutable authored chains within the CPU bound for straightforward
+surface/device recreation and reports them explicitly. After successful complete
+GPU preparation, optional `release_upload_pixels` can free CPU mip payloads/
+headers while retaining source skin/encoded data, clips, appearance, wardrobe
+and phone. A later preparation needs rehydration through `source.decode_textures`
+with the existing owner; missing chains fail rather than silently replacing
+textures. Runtime view changes retain already prepared GPU resources.
 
 `AvatarDrawPacket` is constructed from the checked source/evaluator, final root,
 dye and phone. Its immutable owner-qualified packet exposes a byte slice for
@@ -340,8 +343,8 @@ phone streams/materials and the full 5,376-byte pose binding. Both existing
 renderer buffer and actor-texture totals include the detailed actor; detailed
 line-item accessors must not be added again to those totals. The retained simple
 overhead kit/atlas is additional and remains in the totals. Ready records CPU
-upload-chain payload separately; the host releases its PreparedAvatar pixels
-after complete GPU preparation succeeds.
+upload-chain payload separately. Initial native retains PreparedAvatar pixels
+explicitly; releasing them later is a separate measured memory decision.
 
 CPU preflight checks actual device limits, filterable texture formats and
 complete owner/streams/material/mip/phone inputs before GPU creation. Selected
@@ -350,6 +353,35 @@ entrypoints and exact 80-joint/5,376-byte/material layouts without requesting a
 device. Existing hatch, canopy and tunnel CPU shader regressions pass. These are
 component checks; actual device preparation, cold traversal, view changes and
 native avatar/material images belong to the integration owner.
+
+## Source player seat/cabin fit
+
+`AvatarDriverSeats::prepare(car_drivers_glb)` reads the actual three baked donor
+position buffers and computes their source geometry bounds. It retains only
+three heights (24 bytes), not a proxy driver mesh. The GLB input is bounded at
+1 MiB; donor names, single primitives, real Float32 position data and required
+color attributes must match. There is no invented or fallback donor height.
+
+`seat(fittings, variant, officer, car_root, dent)` maps the actual hatch cabin
+layout exactly as source `SeatedDrivers.put`; `put_at` handles explicit source
+driverSeat metadata. Ordinary variant selects donor modulo2; officer selects
+the actual third donor. Size derives from source roof/pelvis clearance, optional
+inward displacement and retained-height share, then the local seat matrix is
+multiplied by the actual physical/render car root. Dent clearance is a copied
+source result; this helper owns no dent, physics, movement or boarding state.
+
+The integration owner reads the additional 616,000-byte `car-drivers.glb` during
+CPU readiness. A source seated player uses the fitted matrix in AvatarSeat with
+elapsed0/duration.62; ordinary exit uses the authoritative captured seat/clock/
+door data. Source `CarPool.seatPlayer` holds fitted `getin` at its end and reseats
+as the car moves. No simple-figure base scale is applied.
+
+Actual `SeatedDrivers.prepare/put/putAt` and `DriverExit.place` fixtures cover
+all three real donor bounds, 30 hatch/variant/officer/clearance placements and
+three side-sign/zero/clamped-clearance controls, with the selected real avatar's
+seated hips. Matrices match within 1e-12; first/repeated calls allocate zero heap
+blocks. Native transition ownership and driving/seated body images remain host
+integration checks.
 
 ## Remaining life-size contract
 
