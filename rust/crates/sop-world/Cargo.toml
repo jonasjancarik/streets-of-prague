@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 [features]
-compat = ["dep:image", "dep:basisu"]
+compat = ["dep:image"]
 [dependencies]
 sop-core.workspace = true
 anyhow.workspace = true
@@ -17,6 +17,6 @@ gltf = { version = "=1.4.1", default-features = false, features = ["extensions",
 earcutr = "=0.4.3"
 robust = "=1.2.0"
 image = { version = "=0.25.8", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
-basisu = { version = "=0.1.0", optional = true }
+basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 meshopt = { version = "=0.7.0" }
