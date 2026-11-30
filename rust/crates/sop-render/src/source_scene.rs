@@ -76,6 +76,7 @@ pub struct SourceFramePacket {
     grade: GradeUniform,
     background: [f64; 3],
     atmosphere: Option<AtmosphericFrame>,
+    native_stone: Option<crate::native_stone::NativeStoneFrame>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AtmosphericFrame {
@@ -99,8 +100,11 @@ impl SourceFramePacket {
             grade: GradeUniform::current_from_snapshot(snapshot, look_enabled)?,
             background: diagnostic_background_linear,
             atmosphere: None,
+            native_stone: None,
         })
     }
+    /// Shared lighting/grade/atmosphere packet only. Optional material writes
+    /// add192B/two calls in DrawStats only when a ready native stone kit is used.
     pub const fn upload_bytes(&self) -> u64 {
         if self.atmosphere.is_some() { 480 } else { 176 }
     }
@@ -122,6 +126,33 @@ impl SourceFramePacket {
     }
     pub(crate) fn atmospheric(&self) -> Option<&AtmosphericFrame> {
         self.atmosphere.as_ref()
+    }
+    /// Native representative material packet from this SAME light/camera state.
+    /// Window and capture extents must each build their own coherent packet.
+    pub fn with_native_stone(
+        mut self,
+        camera: Camera,
+        extent: SourceExtent,
+        wet: f32,
+        dirt: bool,
+    ) -> Result<Self> {
+        let frame = crate::native_stone::NativeStoneFrame::new(
+            camera,
+            extent.width as f32 / extent.height as f32,
+            &self.lighting,
+            wet,
+            dirt,
+        )?;
+        self.atmosphere
+            .as_ref()
+            .context("native stone packet requires atmospheric source profile")?
+            .view
+            .check_camera(frame.camera(), extent)?;
+        self.native_stone = Some(frame);
+        Ok(self)
+    }
+    pub fn native_stone_frame(&self) -> Option<&crate::native_stone::NativeStoneFrame> {
+        self.native_stone.as_ref()
     }
     pub fn validate_profile(&self, profile: SourceProfile) -> Result<()> {
         ensure!(
@@ -823,6 +854,19 @@ impl Renderer {
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
         }
+        if let Some(frame) = &packet.native_stone {
+            frame.check(&camera, &packet.lighting)?;
+        }
+        let stone = if let (Some(kit), Some(frame)) = (&self.native_stone, &packet.native_stone) {
+            let atmosphere = self
+                .shared_atmosphere
+                .as_ref()
+                .context("native stone atmosphere removed")?;
+            kit.check(&self.lighting_owner, &atmosphere.token)?;
+            Some((kit, frame, &atmosphere.token))
+        } else {
+            None
+        };
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -840,6 +884,9 @@ impl Renderer {
                 0,
                 atmospheric.uniform.bytes(),
             );
+        }
+        if let Some((kit, frame, token)) = stone {
+            kit.upload(&self.queue, &self.lighting_owner, token, frame)?;
         }
         let mut encoder = self
             .device
@@ -951,6 +998,37 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
+                if let Some((kit, _, _)) = stone {
+                    kit.bind(&mut pass);
+                } else {
+                    pass.set_pipeline(&source.world[0]);
+                    pass.set_bind_group(1, &source.empty, &[]);
+                    pass.set_bind_group(2, &source.empty, &[]);
+                }
+                for page in self.pages.values().filter(|p| p.ready) {
+                    for chunk in &page.stone {
+                        stats.world_chunks += 1;
+                        if !chunk
+                            .visibility
+                            .visible(self.world_view.0, self.world_view.1)
+                        {
+                            stats.world_hidden += 1;
+                            continue;
+                        }
+                        if !chunk.visible(camera.view_projection) {
+                            stats.world_culled += 1;
+                            continue;
+                        }
+                        chunk.draw(&mut pass, stone.is_some());
+                        stats.world_draws += 1;
+                        stats.world_stone_draws += 1;
+                        stats.world_stone_fallback_draws += u64::from(stone.is_none());
+                        stats.triangles += u64::from(chunk.count) / 3;
+                    }
+                }
+                // Every other family retains its original exact group layouts.
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
             }
             stats.world_encode_ms = elapsed(world_start);
             let actor_start = self.profiling.then(Instant::now);
@@ -1033,13 +1111,21 @@ impl Renderer {
         if self.profiling {
             let mut uploads = self.uploads.lock().unwrap();
             stats.upload_bytes = uploads.0
+                + if stone.is_some() {
+                    crate::native_stone::FRAME_UPLOAD_BYTES
+                } else {
+                    0
+                }
                 + 128
                 + if packet.atmospheric().is_some() {
                     304
                 } else {
                     0
                 };
-            stats.upload_calls = uploads.1 + 2 + u64::from(packet.atmospheric().is_some());
+            stats.upload_calls = uploads.1
+                + 2
+                + u64::from(packet.atmospheric().is_some())
+                + if stone.is_some() { 2 } else { 0 };
             *uploads = (0, 0);
         }
         stats.total_cpu_ms = elapsed(start);

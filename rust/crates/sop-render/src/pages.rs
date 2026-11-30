@@ -4,6 +4,7 @@ use sop_world::{chunks::Chunk, streaming::Ticket};
 use wgpu::util::DeviceExt;
 pub(super) struct Page {
     pub chunks: Vec<GpuChunk>,
+    pub stone: Vec<crate::native_stone::GpuStoneChunk>,
     pub ready: bool,
 }
 pub(super) struct GpuChunk {
@@ -33,7 +34,16 @@ impl Page {
         self.chunks
             .iter()
             .map(|c| c.vertices.size() + c.indices.size())
-            .sum()
+            .sum::<u64>()
+            + self.stone.iter().map(|c| c.bytes()).sum::<u64>()
+    }
+    fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.ready && self.chunks.len() == normal_chunks && self.stone.len() == stone_chunks,
+            "incomplete/already-committed normal+stone tile"
+        );
+        self.ready = true;
+        Ok(())
     }
 }
 impl Renderer {
@@ -52,6 +62,13 @@ impl Renderer {
     pub fn world_view(&mut self, street: bool, underground: bool) {
         self.world_view = (street, underground);
     }
+    pub fn world_stone_chunks(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .map(|p| p.stone.len())
+            .sum()
+    }
     pub fn world_triangles(&self) -> u64 {
         self.vertex_count as u64 / 3
             + self
@@ -60,6 +77,13 @@ impl Renderer {
                 .filter(|p| p.ready)
                 .flat_map(|p| &p.chunks)
                 .map(|c| c.count as u64 / 3)
+                .sum::<u64>()
+            + self
+                .pages
+                .values()
+                .filter(|p| p.ready)
+                .flat_map(|p| &p.stone)
+                .map(|c| u64::from(c.count) / 3)
                 .sum::<u64>()
     }
     pub fn begin_streaming(&mut self) {
@@ -77,6 +101,10 @@ impl Renderer {
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.
     pub fn upload_chunk(&mut self, ticket: Ticket, chunk: &Chunk) {
+        assert!(
+            self.pages.get(&ticket).is_none_or(|p| !p.ready),
+            "normal upload into committed tile"
+        );
         assert!(
             chunk.material == sop_world::MaterialFamily::FlatLit || self.tunnel_materials.is_some(),
             "prepare tunnel texture bindings before accepting textured chunks"
@@ -97,6 +125,7 @@ impl Renderer {
             });
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
+            stone: Vec::new(),
             ready: false,
         });
         page.chunks.push(GpuChunk {
@@ -116,7 +145,82 @@ impl Renderer {
     }
     pub fn commit_tile(&mut self, ticket: Ticket) {
         if let Some(page) = self.pages.get_mut(&ticket) {
+            assert!(
+                page.stone.is_empty(),
+                "stone pages require count-checked atomic commit"
+            );
             page.ready = true;
         }
+    }
+    /// Same ticket/page and visibility transaction as normal primary chunks.
+    pub fn upload_stone_chunk(
+        &mut self,
+        ticket: Ticket,
+        chunk: &sop_world::facade_route::StoneChunk,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.pages.get(&ticket).is_none_or(|p| !p.ready),
+            "stone upload into committed tile"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let ready = crate::native_stone::GpuStoneChunk::upload(
+            &self.device,
+            &chunk.vertices,
+            &chunk.attributes,
+            &chunk.indices,
+            chunk.bounds,
+            chunk.visibility,
+        )?;
+        let bytes = ready.bytes();
+        self.pages
+            .entry(ticket)
+            .or_insert(Page {
+                chunks: Vec::new(),
+                stone: Vec::new(),
+                ready: false,
+            })
+            .stone
+            .push(ready);
+        if self.profiling {
+            let mut u = self.uploads.lock().unwrap();
+            u.0 += bytes;
+            u.1 += 3;
+        }
+        Ok(())
+    }
+    /// A complete CPU facade page names BOTH expected buffer streams. A missing
+    /// stone upload must never expose above-only coarse replacements by itself.
+    pub fn commit_tile_with_stone(
+        &mut self,
+        ticket: Ticket,
+        normal_chunks: usize,
+        stone_chunks: usize,
+    ) -> anyhow::Result<()> {
+        let page = self
+            .pages
+            .get_mut(&ticket)
+            .ok_or_else(|| anyhow::anyhow!("missing tile upload page"))?;
+        page.commit(normal_chunks, stone_chunks)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn missing_either_primary_stream_cannot_commit_page() {
+        let mut p = Page {
+            chunks: Vec::new(),
+            stone: Vec::new(),
+            ready: false,
+        };
+        assert!(p.commit(1, 0).is_err());
+        assert!(!p.ready);
+        assert!(p.commit(0, 1).is_err());
+        assert!(!p.ready);
+        p.commit(0, 0).unwrap();
+        assert!(p.ready);
+        assert!(p.commit(0, 0).is_err());
+        assert_eq!(p.bytes(), 0);
     }
 }

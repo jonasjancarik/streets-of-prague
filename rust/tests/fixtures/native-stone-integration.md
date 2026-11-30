@@ -69,3 +69,36 @@ geometric shadows, AO/openness, reflections, weather surface detail or performan
 qualification is implied. Root verifies actual ordinary route TPV/eye/overhead,
 tile crossing/return, resize/capture and loss recreation, without parallel device
 runs or benchmark claims during builds.
+
+## Implemented host API
+
+Shared renderer wiring now provides:
+
+```rust
+renderer.prepare_native_stone(&canonical_base, initial_packet.native_stone_frame().unwrap()).await?;
+let packet = packet.with_native_stone(camera, extent, wet, true)?;
+renderer.upload_stone_chunk(ticket, &stone_chunk)?;
+renderer.commit_tile_with_stone(ticket, normal_chunk_count, stone_chunk_count)?;
+```
+
+Prepare the optional kit after lighting+atmosphere installation and before
+`prepare_source_scene`. Ordinary `commit_tile` remains normal-only; fine facade
+pages require the count-checked method. Missing/mismatched uploads stay invisible.
+`begin_streaming` and page arrivals retain material readiness/generation; retiring
+a ticket drops both streams. Successful lighting/atmosphere replacement drops the
+dependent kit, permitting FlatLit fallback and explicit cold preparation again.
+New Renderer/device construction recreates all material and page resources from
+retained host CPU data. Native backend selection is unchanged.
+
+Status: `native_stone_ready`, `world_stone_chunks`,
+`retained_native_stone_bytes`, `retained_native_stone_buffer_bytes`,
+`retained_native_stone_texture_bytes`. Named bytes are ALREADY included once in
+existing renderer totals. Page geometry counts all three buffers, including the
+retained36B stream when rendering falls back. DrawStats world counts include stone;
+`world_stone_draws`/`world_stone_fallback_draws` distinguish the actual path. Source
+frame upload counters add192B/two calls only when the prepared kit is consumed.
+
+The CPU checks cover real packet camera/light/extent coherence, allocation-free
+frame construction, missing-stream commit rejection, shader/layout validation and
+unchanged source-base/atmosphere contracts. Actual device drawing and ordinary
+route views/lifecycle remain integration-owner verification.

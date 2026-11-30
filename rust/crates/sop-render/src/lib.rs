@@ -8,6 +8,8 @@ pub mod atmosphere;
 pub mod avatar;
 pub mod building_plaster_base;
 pub mod building_plaster_mips;
+pub mod building_stone_frame;
+pub mod building_stone_material;
 mod canonical_hash;
 pub mod hatch;
 mod hud;
@@ -27,6 +29,7 @@ pub mod capabilities;
 pub mod device_loss;
 pub mod diagnostics;
 pub mod grade;
+pub mod native_stone;
 mod pages;
 pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
@@ -71,6 +74,7 @@ pub struct Renderer {
     shared_atmosphere: Option<shared_atmosphere::ReadyAtmosphere>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
+    native_stone: Option<native_stone::ReadyNativeStone>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -252,6 +256,7 @@ impl Renderer {
             shared_atmosphere: None,
             source_generation: 0,
             source_scene: None,
+            native_stone: None,
             hatch_owner: std::sync::Arc::new(()),
             camera,
             bind,
@@ -304,6 +309,64 @@ impl Renderer {
     }
     pub fn check_stone_plaster(&self, ready: &building_plaster_mips::ReadyPlaster) -> Result<()> {
         ready.check_owner(&self.lighting_owner)
+    }
+    /// Optional native source material. Prepare after atmosphere installation,
+    /// before SourceScene activation; failure leaves the FlatLit path available.
+    pub async fn prepare_native_stone(
+        &mut self,
+        base: &building_plaster_base::CanonicalPlasterBase,
+        initial: &native_stone::NativeStoneFrame,
+    ) -> Result<()> {
+        let generation = self.next_source_generation()?;
+        anyhow::ensure!(self.native_stone.is_none(), "native stone already prepared");
+        let atmosphere = self
+            .shared_atmosphere
+            .as_ref()
+            .context("native stone requires installed atmosphere")?;
+        let light = self
+            .shared_lighting
+            .as_ref()
+            .context("native stone requires installed lighting")?;
+        atmosphere.check(&self.lighting_owner, light.atmosphere_resources().3)?;
+        let started = Instant::now();
+        let plaster = self.prepare_stone_plaster(base).await?;
+        let ready = native_stone::ReadyNativeStone::prepare(
+            &self.adapter,
+            &self.device,
+            &self.queue,
+            &self.lighting_owner,
+            &self.device_loss,
+            &self.camera_layout,
+            &atmosphere.layout,
+            &atmosphere.token,
+            plaster,
+            initial,
+        )
+        .await?;
+        self.native_stone = Some(ready);
+        self.source_generation = generation;
+        self.preparation_ms.push((
+            "native_stone_material_cpu",
+            started.elapsed().as_secs_f64() * 1000.,
+        ));
+        Ok(())
+    }
+    pub fn native_stone_ready(&self) -> bool {
+        self.native_stone.is_some()
+    }
+    /// Material uniforms+plaster only; tile geometry is already in buffer totals.
+    pub fn retained_native_stone_bytes(&self) -> u64 {
+        self.retained_native_stone_buffer_bytes() + self.retained_native_stone_texture_bytes()
+    }
+    pub fn retained_native_stone_buffer_bytes(&self) -> u64 {
+        self.native_stone
+            .as_ref()
+            .map_or(0, |_| native_stone::UNIFORM_BYTES)
+    }
+    pub fn retained_native_stone_texture_bytes(&self) -> u64 {
+        self.native_stone
+            .as_ref()
+            .map_or(0, |_| building_plaster_base::MIP_BYTES)
     }
     pub fn device_loss(&self) -> &device_loss::DeviceLossState {
         &self.device_loss
@@ -661,6 +724,7 @@ impl Renderer {
             + self.retained_lighting_buffer_bytes()
             + self.retained_atmosphere_buffer_bytes()
             + self.retained_source_scene_buffer_bytes()
+            + self.retained_native_stone_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -682,6 +746,7 @@ impl Renderer {
             + self.retained_tunnel_texture_bytes()
             + self.retained_lighting_texture_bytes()
             + self.retained_atmosphere_texture_bytes()
+            + self.retained_native_stone_texture_bytes()
     }
     pub fn draw_frame(
         &self,
@@ -797,6 +862,28 @@ impl Renderer {
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
                         stats.triangles += chunk.count as u64 / 3;
+                    }
+                }
+                pass.set_pipeline(&self.pipeline);
+                for page in self.pages.values().filter(|p| p.ready) {
+                    for chunk in &page.stone {
+                        stats.world_chunks += 1;
+                        if !chunk
+                            .visibility
+                            .visible(self.world_view.0, self.world_view.1)
+                        {
+                            stats.world_hidden += 1;
+                            continue;
+                        }
+                        if !chunk.visible(camera_matrix) {
+                            stats.world_culled += 1;
+                            continue;
+                        }
+                        chunk.draw(&mut pass, false);
+                        stats.world_draws += 1;
+                        stats.world_stone_draws += 1;
+                        stats.world_stone_fallback_draws += 1;
+                        stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
             }

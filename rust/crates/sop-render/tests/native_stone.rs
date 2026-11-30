@@ -127,6 +127,70 @@ fn native_frame_construction_and_validation_do_not_allocate() {
     assert_eq!(n, 0);
 }
 #[test]
+fn live_source_packet_uses_one_atmosphere_light_camera_and_extent() {
+    use sop_render::{
+        atmosphere::{SourceAtmosphereInput, source_sky},
+        lighting::{GradeTune, LightTune, LightingWeather, SourceLightingInput},
+        shared_atmosphere::AtmosphereView,
+        source_scene::{SourceExtent, SourceFramePacket},
+    };
+    let c = camera();
+    let extent = SourceExtent::new(800, 640).unwrap();
+    let (p, v) = c.matrices(1.25);
+    let view = AtmosphereView::new(
+        CameraUniform::new(c, 1.25),
+        p.inverse().to_cols_array_2d(),
+        v.inverse().to_cols_array_2d(),
+        extent,
+    )
+    .unwrap();
+    let sky = source_sky(
+        SourceAtmosphereInput {
+            lighting: SourceLightingInput {
+                sec_of_day: 43200.,
+                day_of_year: 150.,
+                weather: LightingWeather {
+                    cloud: 0.,
+                    mist: 0.,
+                    cover: 0.,
+                    flash: 0.,
+                },
+                street: true,
+                real_seconds: 0.,
+                curve: true,
+            },
+            rain: 0.,
+            storm: 0.,
+            snow: 0.,
+            sky_height: 300.,
+            eye_reach: 400.,
+            mist_haze: 0.06,
+            show_dome: true,
+        },
+        LightTune::SOURCE,
+        GradeTune::SOURCE,
+    )
+    .unwrap();
+    let packet = SourceFramePacket::from_sky_frame(&sky, true, view).unwrap();
+    assert!(packet.native_stone_frame().is_none());
+    let native = packet.with_native_stone(c, extent, 0.3, true).unwrap();
+    assert_eq!(native.native_stone_frame().unwrap().material().wet(), 0.3);
+    assert!(
+        packet
+            .with_native_stone(c, SourceExtent::new(1280, 720).unwrap(), 0., true)
+            .is_err()
+    );
+    let mut moved = c;
+    moved.eye[0] += 1.;
+    assert!(packet.with_native_stone(moved, extent, 0., true).is_err());
+    assert!(
+        SourceFramePacket::from_snapshot(&sky.lighting, true, [0.; 3])
+            .unwrap()
+            .with_native_stone(c, extent, 0., true)
+            .is_err()
+    );
+}
+#[test]
 fn native_pipeline_shader_and_layouts_remain_source_stone() {
     let m = wgpu::naga::front::wgsl::parse_str(native_stone::WGSL).unwrap();
     wgpu::naga::valid::Validator::new(
