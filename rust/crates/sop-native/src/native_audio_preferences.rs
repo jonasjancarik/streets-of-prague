@@ -1,0 +1,405 @@
+//! Source preference data and actual native parameter binding. Main owns context
+//! creation, observation and Gate synchronization; this module launches no device.
+use crate::audio;
+use sop_app::{
+    persistence::{
+        FileStorage, Storage,
+        preferences::{
+            self, AudioPrefs, LoadContext, PersistenceOutcome, PreferenceEdit, Preferences,
+        },
+    },
+    sound::{ContextRequest, SourceContextClock},
+};
+use std::{cell::RefCell, fmt::Display, io, path::Path};
+const FILE_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileMode {
+    Disabled,
+    Ready,
+    Unavailable,
+}
+pub enum ProfileStore {
+    Disabled,
+    Ready(FileStorage),
+    Unavailable(String),
+}
+impl ProfileStore {
+    fn mode(&self) -> ProfileMode {
+        match self {
+            Self::Disabled => ProfileMode::Disabled,
+            Self::Ready(_) => ProfileMode::Ready,
+            Self::Unavailable(_) => ProfileMode::Unavailable,
+        }
+    }
+    fn unavailable(&self) -> io::Error {
+        io::Error::other(match self {
+            Self::Disabled => "audio profile is disabled".into(),
+            Self::Unavailable(e) => e.clone(),
+            Self::Ready(_) => "unavailable storage operation".into(),
+        })
+    }
+}
+impl Storage for ProfileStore {
+    type Error = io::Error;
+    fn length(&self) -> io::Result<usize> {
+        match self {
+            Self::Ready(s) => s.length(),
+            Self::Disabled => Ok(0),
+            _ => Err(self.unavailable()),
+        }
+    }
+    fn key(&self, index: usize) -> io::Result<Option<String>> {
+        match self {
+            Self::Ready(s) => s.key(index),
+            Self::Disabled => Ok(None),
+            _ => Err(self.unavailable()),
+        }
+    }
+    fn get_item(&self, key: &str) -> io::Result<Option<String>> {
+        match self {
+            Self::Ready(s) => s.get_item(key),
+            Self::Disabled => Ok(None),
+            _ => Err(self.unavailable()),
+        }
+    }
+    fn set_item(&mut self, key: &str, value: &str) -> io::Result<()> {
+        match self {
+            Self::Ready(s) => s.set_item(key, value),
+            _ => Err(self.unavailable()),
+        }
+    }
+    fn remove_item(&mut self, key: &str) -> io::Result<()> {
+        match self {
+            Self::Ready(s) => s.remove_item(key),
+            _ => Err(self.unavailable()),
+        }
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct StorageDiagnostics {
+    pub read_failures: u64,
+    pub last_read_error: Option<String>,
+    pub last_write_error: Option<String>,
+}
+struct Observed<S> {
+    inner: S,
+    diagnostics: RefCell<StorageDiagnostics>,
+}
+fn brief(e: impl Display) -> String {
+    let s = e.to_string();
+    if s.len() <= 1024 {
+        s
+    } else {
+        s.chars()
+            .scan(0, |n, c| {
+                *n += c.len_utf8();
+                (*n <= 1024).then_some(c)
+            })
+            .collect()
+    }
+}
+impl<S: Storage> Storage for Observed<S>
+where
+    S::Error: Display,
+{
+    type Error = S::Error;
+    fn length(&self) -> Result<usize, Self::Error> {
+        self.inner.length()
+    }
+    fn key(&self, i: usize) -> Result<Option<String>, Self::Error> {
+        self.inner.key(i)
+    }
+    fn get_item(&self, key: &str) -> Result<Option<String>, Self::Error> {
+        let r = self.inner.get_item(key);
+        if let Err(e) = &r {
+            let mut d = self.diagnostics.borrow_mut();
+            d.read_failures = d.read_failures.saturating_add(1);
+            d.last_read_error = Some(format!("{key}: {}", brief(e)));
+        }
+        r
+    }
+    fn set_item(&mut self, key: &str, value: &str) -> Result<(), Self::Error> {
+        let r = self.inner.set_item(key, value);
+        self.diagnostics.borrow_mut().last_write_error = r.as_ref().err().map(brief);
+        r
+    }
+    fn remove_item(&mut self, key: &str) -> Result<(), Self::Error> {
+        self.inner.remove_item(key)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct InitialMix {
+    pub volumes: audio::MixVolumes,
+    pub anc: bool,
+    pub effective_on: bool,
+}
+impl InitialMix {
+    fn same(self, other: Self) -> bool {
+        self.anc == other.anc
+            && self.effective_on == other.effective_on
+            && self
+                .volumes
+                .0
+                .into_iter()
+                .zip(other.volumes.0)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Persistence {
+    Unchanged,
+    Disabled,
+    Stored,
+    Failed,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeOutcome {
+    Unchanged,
+    NotAttached,
+    Parameter(audio::MixSubmit),
+    RadioUnavailable,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Receipt {
+    pub persistence: Persistence,
+    pub runtime: RuntimeOutcome,
+    pub context: ContextRequest,
+    pub host_sync_required: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    UnsupportedControl,
+    NonFiniteVolume,
+    ClockIntentMismatch,
+    StaleInitialMix,
+    ForcedMuteNoContext,
+}
+
+trait Parameters {
+    fn volume(&self, bus: audio::Bus, value: f32) -> audio::MixSubmit;
+    fn anc(&self, on: bool) -> audio::MixSubmit;
+    fn on(&self, on: bool) -> audio::MixSubmit;
+}
+impl Parameters for audio::Sound {
+    fn volume(&self, bus: audio::Bus, value: f32) -> audio::MixSubmit {
+        self.set_volume(bus, value)
+    }
+    fn anc(&self, on: bool) -> audio::MixSubmit {
+        self.set_anc(on)
+    }
+    fn on(&self, on: bool) -> audio::MixSubmit {
+        self.set_source_on(on)
+    }
+}
+pub struct Session<S = ProfileStore> {
+    prefs: Preferences,
+    store: Observed<S>,
+    mode: ProfileMode,
+    open_error: Option<String>,
+    force_mute: bool,
+    attached: bool,
+}
+impl Session<ProfileStore> {
+    pub fn load(save_dir: Option<&Path>, force_mute: bool, context: LoadContext<'_>) -> Self {
+        let store = match save_dir {
+            None => ProfileStore::Disabled,
+            Some(root) => match FileStorage::open_with_limit(root, FILE_BYTES) {
+                Ok(s) => ProfileStore::Ready(s),
+                Err(e) => ProfileStore::Unavailable(brief(e)),
+            },
+        };
+        let mode = store.mode();
+        let open_error = match &store {
+            ProfileStore::Unavailable(e) => Some(e.clone()),
+            _ => None,
+        };
+        Self::from_store(store, mode, open_error, force_mute, context)
+    }
+}
+impl<S: Storage> Session<S>
+where
+    S::Error: Display,
+{
+    fn from_store(
+        store: S,
+        mode: ProfileMode,
+        open_error: Option<String>,
+        force_mute: bool,
+        context: LoadContext<'_>,
+    ) -> Self {
+        let store = Observed {
+            inner: store,
+            diagnostics: Default::default(),
+        };
+        let prefs = Preferences::load(&store, context);
+        Self {
+            prefs,
+            store,
+            mode,
+            open_error,
+            force_mute,
+            attached: false,
+        }
+    }
+    pub fn audio(&self) -> &AudioPrefs {
+        &self.prefs.audio
+    }
+    pub fn profile_mode(&self) -> ProfileMode {
+        self.mode
+    }
+    pub fn open_error(&self) -> Option<&str> {
+        self.open_error.as_deref()
+    }
+    pub fn diagnostics(&self) -> StorageDiagnostics {
+        self.store.diagnostics.borrow().clone()
+    }
+    pub fn can_create_context(&self) -> bool {
+        !self.force_mute
+    }
+    pub fn attached(&self) -> bool {
+        self.attached
+    }
+    pub fn effective_on(&self) -> bool {
+        self.prefs.audio.on && !self.force_mute
+    }
+    pub fn initial_mix(&self) -> InitialMix {
+        InitialMix {
+            volumes: audio::MixVolumes(self.prefs.audio.volumes.map(|v| v as f32)),
+            anc: self.prefs.audio.anc,
+            effective_on: self.effective_on(),
+        }
+    }
+    /// `used` must be the exact config passed to this actual Sound constructor.
+    /// Matching attachment performs no writes or parameter automation replay.
+    pub fn attach(&mut self, sound: &audio::Sound, used: InitialMix) -> Result<(), Error> {
+        self.attach_parameters(sound, used)
+    }
+    fn attach_parameters(
+        &mut self,
+        _sound: &dyn Parameters,
+        used: InitialMix,
+    ) -> Result<(), Error> {
+        if self.force_mute {
+            return Err(Error::ForcedMuteNoContext);
+        }
+        if !used.same(self.initial_mix()) {
+            return Err(Error::StaleInitialMix);
+        }
+        self.attached = true;
+        Ok(())
+    }
+    pub fn detach(&mut self) {
+        self.attached = false;
+    }
+    pub fn apply(
+        &mut self,
+        edit: PreferenceEdit,
+        clock: &mut SourceContextClock,
+        sound: Option<&audio::Sound>,
+    ) -> Result<Receipt, Error> {
+        self.apply_parameters(edit, clock, sound.map(|s| s as &dyn Parameters))
+    }
+    pub fn set_sound(
+        &mut self,
+        on: bool,
+        clock: &mut SourceContextClock,
+        sound: Option<&audio::Sound>,
+    ) -> Result<Receipt, Error> {
+        if clock.on() != self.prefs.audio.on {
+            return Err(Error::ClockIntentMismatch);
+        }
+        if self.prefs.audio.on == on {
+            return Ok(Receipt {
+                persistence: Persistence::Unchanged,
+                runtime: RuntimeOutcome::Unchanged,
+                context: ContextRequest::None,
+                host_sync_required: false,
+            });
+        }
+        self.apply(PreferenceEdit::ToggleSound, clock, sound)
+    }
+    fn apply_parameters(
+        &mut self,
+        edit: PreferenceEdit,
+        clock: &mut SourceContextClock,
+        sound: Option<&dyn Parameters>,
+    ) -> Result<Receipt, Error> {
+        match edit {
+            PreferenceEdit::ToggleSound => {
+                if clock.on() != self.prefs.audio.on {
+                    return Err(Error::ClockIntentMismatch);
+                }
+            }
+            PreferenceEdit::Volume(_, v) => {
+                if !v.is_finite() {
+                    return Err(Error::NonFiniteVolume);
+                }
+            }
+            PreferenceEdit::Anc(_) | PreferenceEdit::Radio(_) => {}
+            _ => return Err(Error::UnsupportedControl),
+        }
+        let persisted = self.prefs.edit(edit, &mut self.store);
+        let persistence = match self.mode {
+            ProfileMode::Disabled => Persistence::Disabled,
+            _ => match persisted {
+                PersistenceOutcome::NotNeeded => Persistence::Unchanged,
+                PersistenceOutcome::Stored => Persistence::Stored,
+                PersistenceOutcome::Failed => Persistence::Failed,
+            },
+        };
+        let sound = if self.attached { sound } else { None };
+        let mut context = ContextRequest::None;
+        let mut host_sync_required = false;
+        let runtime = match edit {
+            PreferenceEdit::ToggleSound => {
+                host_sync_required = true;
+                let runtime = sound.map_or(RuntimeOutcome::NotAttached, |s| {
+                    RuntimeOutcome::Parameter(s.on(self.effective_on()))
+                });
+                let request = clock.toggle();
+                debug_assert_eq!(clock.on(), self.prefs.audio.on);
+                if !self.force_mute
+                    && matches!(runtime, RuntimeOutcome::Parameter(audio::MixSubmit::Queued))
+                {
+                    context = request;
+                }
+                runtime
+            }
+            PreferenceEdit::Volume(bus, _) => sound.map_or(RuntimeOutcome::NotAttached, |s| {
+                RuntimeOutcome::Parameter(
+                    s.volume(bus_id(bus), self.prefs.audio.volume(bus) as f32),
+                )
+            }),
+            PreferenceEdit::Anc(on) => sound.map_or(RuntimeOutcome::NotAttached, |s| {
+                RuntimeOutcome::Parameter(s.anc(on))
+            }),
+            PreferenceEdit::Radio(_) => RuntimeOutcome::RadioUnavailable,
+            _ => unreachable!("supported controls were checked before mutation"),
+        };
+        Ok(Receipt {
+            persistence,
+            runtime,
+            context,
+            host_sync_required,
+        })
+    }
+}
+fn bus_id(bus: preferences::Bus) -> audio::Bus {
+    use preferences::Bus as P;
+    match bus {
+        P::Engine => audio::Bus::Engine,
+        P::Tyres => audio::Bus::Tyres,
+        P::Traffic => audio::Bus::Traffic,
+        P::Horns => audio::Bus::Horns,
+        P::Trams => audio::Bus::Trams,
+        P::City => audio::Bus::City,
+        P::Weather => audio::Bus::Weather,
+        P::Radio => audio::Bus::Radio,
+        P::Bangs => audio::Bus::Bangs,
+    }
+}
+
+#[cfg(test)]
+#[path = "native_audio_preferences/tests.rs"]
+mod tests;

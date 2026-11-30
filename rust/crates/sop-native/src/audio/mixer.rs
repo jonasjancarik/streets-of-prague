@@ -278,6 +278,28 @@ pub struct Control {
     last_duck: Option<u64>,
 }
 impl Control {
+    /// Queue one source master toggle without a separate quiet/update command.
+    /// Does not change authoritative producer flags. The host subsequently calls
+    /// source_state, even on Full; a rejected automation is never retried there.
+    pub fn source_on(&self, on: bool) -> Submit {
+        let mut w = [0; WORDS];
+        w[0] = 11;
+        w[1] = u64::from(on);
+        self.shared.command(w)
+    }
+    /// Host context observation only: preserve quiet and legacy pause, and do
+    /// not replay master/quiet automation. Never called by the sample callback.
+    pub fn source_state(&self, gate: Gate) {
+        let state = (u32::from(gate.running) * RUN)
+            | (u32::from(gate.on) * ON)
+            | (u32::from(gate.playing) * PLAYING);
+        self.shared
+            .state
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |s| {
+                Some(state | (s & (QUIET | PAUSED)))
+            })
+            .unwrap();
+    }
     /// Actual software context time, published at its existing 128-frame poll.
     pub fn clock_frames(&self) -> u64 {
         self.shared.clock_frames.load(Ordering::Relaxed)
@@ -558,7 +580,6 @@ pub(super) struct Processor {
     recover: Option<u64>,
     master: Envelope,
     was_on: bool,
-    was_quiet: bool,
     callback: usize,
     held: bool,
     pub frames: u64,
@@ -583,7 +604,6 @@ impl Processor {
             recover: None,
             master: Envelope::new(0.8),
             was_on: true,
-            was_quiet: false,
             callback: 0,
             held: true,
             frames: 0,
@@ -607,6 +627,11 @@ impl Processor {
     }
     fn apply(&mut self, w: [u64; WORDS]) {
         match w[0] {
+            11 => {
+                let on = w[1] != 0;
+                self.master.target(if on { 0.8 } else { 0.0 }, 0.05);
+                self.was_on = on;
+            }
             10 => {
                 self.crashes
                     .as_mut()
@@ -637,7 +662,6 @@ impl Processor {
             }
             8 => {
                 self.master.target(if w[1] != 0 { 0.0 } else { 0.8 }, 0.2);
-                self.was_quiet = w[1] != 0;
                 self.was_on = true;
             }
             1 => {
@@ -713,7 +737,6 @@ impl Processor {
             }
         }
         self.callback = (self.callback + 1) % 128;
-        let state = self.shared.state.load(Ordering::Acquire);
         if !running {
             return [0.0; 2];
         }
@@ -724,16 +747,9 @@ impl Processor {
         for ch in 0..2 {
             inputs[Bus::Bangs as usize][ch] += crashes[ch];
         }
-        let on = state & ON != 0;
-        let quiet = state & QUIET != 0;
-        if on != self.was_on || quiet != self.was_quiet {
-            self.master.target(
-                if on && !quiet { 0.8 } else { 0.0 },
-                if on { 0.2 } else { 0.05 },
-            );
-            self.was_on = on;
-            self.was_quiet = quiet;
-        }
+        // Host ON/QUIET flags control source admission, not automation. Only
+        // ordered source commands 7/8/11 may retarget master; inferring from
+        // flags here could retry a Full command or undo a newer queued toggle.
         if self.recover == Some(self.frames) {
             self.duck.target(1.0, 0.4);
             self.recover = None;
@@ -763,6 +779,191 @@ impl Processor {
 mod tests {
     use super::*;
     use serde_json::Value;
+    #[test]
+    fn source_toggle_and_host_sync_never_replay_automation_or_write_flags_backwards() {
+        let (mut c, mut p) = Control::new();
+        c.begin_epoch(74);
+        let held = Gate {
+            running: false,
+            on: true,
+            playing: false,
+        };
+        c.set_state(held, true);
+        p.frame([[0.; 2]; 9]); // establish existing quiet while held
+        assert_eq!(p.frames, 0);
+        assert_eq!(c.source_on(false), Submit::Queued);
+        c.source_state(Gate { on: false, ..held });
+        assert_eq!(c.source_on(true), Submit::Queued);
+        c.source_state(held);
+        assert_eq!(c.source_on(false), Submit::Queued);
+        c.source_state(Gate { on: false, ..held });
+        // No queued master callback is allowed to overwrite this newer host
+        // observation. State synchronization itself adds no command.
+        c.source_state(Gate { on: true, ..held });
+        let before = c.shared.state.load(Ordering::Acquire);
+        assert_eq!(before, ON | QUIET);
+        assert_eq!(c.shared.epoch.load(Ordering::Acquire), 74);
+        for _ in 0..128 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(c.shared.state.load(Ordering::Acquire), before);
+        assert_eq!(p.master.target, 0.);
+        assert_eq!(p.master.alpha, 1. - (-1. / (0.05 * RATE)).exp());
+        assert_eq!(p.frames, 0);
+        assert!(c.shared.queue.pop().is_none());
+        // Sync is not Sound.update: quiet remains true but a successful toggle
+        // can target .8 until a real later source update targets quiet again.
+        assert_eq!(c.source_on(true), Submit::Queued);
+        c.source_state(Gate {
+            running: true,
+            on: true,
+            playing: false,
+        });
+        p.frame([[0.; 2]; 9]);
+        assert_eq!(p.master.target, f64::from(0.8f32));
+        assert_eq!(p.master.alpha, 1. - (-1. / (0.05 * RATE)).exp());
+        assert_eq!(c.shared.state.load(Ordering::Acquire), RUN | ON | QUIET);
+        c.set_state(
+            Gate {
+                running: true,
+                on: true,
+                playing: false,
+            },
+            true,
+        );
+        for _ in 0..128 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(p.master.target, 0.);
+        assert_eq!(p.master.alpha, 1. - (-1. / (0.2 * RATE)).exp());
+        assert_eq!(c.shared.epoch.load(Ordering::Acquire), 74);
+    }
+    #[test]
+    fn full_toggle_is_not_retried_by_immediate_gate_sync_or_on_flag_fallback() {
+        let (c, mut p) = Control::with_settings(Volumes::default(), false, false).unwrap();
+        for _ in 0..CAP {
+            assert_eq!(c.volume(Bus::Engine, 1.), Submit::Queued);
+        }
+        assert_eq!(c.source_on(true), Submit::Full);
+        let gate = Gate {
+            running: true,
+            on: true,
+            playing: true,
+        };
+        c.source_state(gate);
+        p.frame([[0.; 2]; 9]);
+        assert_eq!(p.master.target, 0.);
+        assert_eq!(p.master.value, 0.);
+        assert_eq!(p.frames, 1);
+        c.source_state(gate);
+        assert!(c.shared.queue.pop().is_none());
+        for _ in 0..256 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(p.master.value, 0.);
+        assert_eq!(c.stats().queue_full, 1);
+        // An actual later Sound.update is a distinct source operation, not an
+        // automatic retry hidden in the preference receipt or synchronization.
+        c.set_state(gate, false);
+        for _ in 0..128 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(p.master.target, f64::from(0.8f32));
+        assert_eq!(p.master.alpha, 1. - (-1. / (0.2 * RATE)).exp());
+        super::super::oneshot::audit_allocations(|| {
+            for i in 0..1024 {
+                let on = i % 2 == 0;
+                assert_eq!(c.source_on(on), Submit::Queued);
+                c.source_state(Gate { on, ..gate });
+                for _ in 0..128 {
+                    p.frame([[0.; 2]; 9]);
+                }
+            }
+        });
+    }
+    #[test]
+    fn actual_source_live_preference_parameter_targets_match_ordered_mixer_commands() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/native-audio-preferences.json"
+        ))
+        .unwrap();
+        for case in fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["context"].is_string())
+        {
+            let initial = &case["initial"];
+            let volumes = Volumes(std::array::from_fn(|i| {
+                initial["volumes"][sop_app::persistence::preferences::BUSES[i].as_str()]
+                    .as_f64()
+                    .unwrap() as f32
+            }));
+            let (c, mut p) = Control::with_settings(
+                volumes,
+                initial["anc"].as_bool().unwrap(),
+                initial["on"].as_bool().unwrap(),
+            )
+            .unwrap();
+            for step in case["steps"].as_array().unwrap() {
+                let e = &step["edit"];
+                match e["op"].as_str().unwrap() {
+                    "toggle" => {
+                        assert_eq!(
+                            c.source_on(step["state"]["on"].as_bool().unwrap()),
+                            Submit::Queued
+                        );
+                    }
+                    "anc" => {
+                        assert_eq!(c.anc(e["value"].as_bool().unwrap()), Submit::Queued);
+                    }
+                    "volume" => {
+                        let i = sop_app::persistence::preferences::BUSES
+                            .iter()
+                            .position(|b| b.as_str() == e["bus"].as_str().unwrap())
+                            .unwrap();
+                        assert_eq!(
+                            c.volume(
+                                ALL[i],
+                                step["state"]["volumes"][e["bus"].as_str().unwrap()]
+                                    .as_f64()
+                                    .unwrap() as f32
+                            ),
+                            Submit::Queued
+                        );
+                    }
+                    "radio" => {}
+                    _ => unreachable!(),
+                }
+                while let Some(w) = c.shared.queue.pop() {
+                    p.apply(w);
+                }
+                for effect in step["effects"].as_array().unwrap() {
+                    let Some(node) = effect["node"].as_str() else {
+                        continue;
+                    };
+                    let env = if node == "master" {
+                        p.master
+                    } else if node.starts_with("shelf:") {
+                        p.shelf
+                    } else {
+                        p.bus[sop_app::persistence::preferences::BUSES
+                            .iter()
+                            .position(|b| b.as_str() == node)
+                            .unwrap()]
+                    };
+                    assert!(
+                        (env.target - effect["value"].as_f64().unwrap()).abs() < 2e-7,
+                        "{node} {effect}"
+                    );
+                    assert_eq!(
+                        env.alpha,
+                        1. - (-1. / (effect["tau"].as_f64().unwrap() * RATE)).exp()
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn already_admitted_duck_survives_later_hold_and_mute() {
         let (mut c, mut p) = Control::new();

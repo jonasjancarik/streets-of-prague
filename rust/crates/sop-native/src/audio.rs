@@ -40,6 +40,14 @@ pub use foreground::{
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[cfg(test)]
 mod lifecycle;
+// Root adds the production module in main.rs when wiring its actual controls.
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "Root owns production preference module declaration and host wiring"
+)]
+#[path = "native_audio_preferences.rs"]
+mod native_audio_preferences;
 #[allow(
     dead_code,
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"
@@ -367,6 +375,25 @@ impl Sound {
         if !gate.running {
             self.mix.set_state(gate, quiet);
         }
+        self.set_producer_state(gate, quiet);
+        if gate.running {
+            self.mix.set_state(gate, quiet);
+        }
+    }
+    /// Synchronize an actual context observation after a source preference
+    /// toggle. Unlike set_state (a source update), this issues no master/quiet
+    /// automation, including after a Full result. `quiet` is the existing
+    /// source quiet value; this method preserves the mixer's quiet flag.
+    pub fn sync_source_state(&self, gate: Gate, quiet: bool) {
+        if !gate.running {
+            self.mix.source_state(gate);
+        }
+        self.set_producer_state(gate, quiet);
+        if gate.running {
+            self.mix.source_state(gate);
+        }
+    }
+    fn set_producer_state(&self, gate: Gate, quiet: bool) {
         self.events.set_state(gate, false, quiet);
         self.foreground.set_paused(false);
         self.mix.set_paused(false);
@@ -377,9 +404,6 @@ impl Sound {
         self.passing.set_state(gate);
         self.ambience.set_state(gate);
         self.crashes.set_state(gate);
-        if gate.running {
-            self.mix.set_state(gate, quiet);
-        }
         self.parameters
             .allowed
             .store(gate.active(), Ordering::Relaxed);
@@ -449,6 +473,12 @@ impl Sound {
     }
     pub fn set_anc(&self, on: bool) -> MixSubmit {
         self.mix.anc(on)
+    }
+    /// Source toggle master automation only. The host applies its context
+    /// request afterwards and synchronizes the actual Gate before any later
+    /// event producer. This does not infer pause/playing or resume a context.
+    pub fn set_source_on(&self, on: bool) -> MixSubmit {
+        self.mix.source_on(on)
     }
     /// Only an admitted source crash may produce this dip; no snapshot inference.
     pub fn duck(&mut self, stamp: EventStamp, dip: f64) -> MixSubmit {

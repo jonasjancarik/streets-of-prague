@@ -1,0 +1,535 @@
+use super::*;
+use preferences::{Bus, ViewFlags};
+use serde_json::{Value, json};
+use sop_app::sound::ContextState;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Default)]
+struct Store {
+    map: BTreeMap<String, String>,
+    read_fail: BTreeSet<String>,
+    write_fail: BTreeSet<String>,
+    writes: Vec<Value>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+impl Storage for Store {
+    type Error = &'static str;
+    fn length(&self) -> Result<usize, Self::Error> {
+        Ok(self.map.len())
+    }
+    fn key(&self, i: usize) -> Result<Option<String>, Self::Error> {
+        Ok(self.map.keys().nth(i).cloned())
+    }
+    fn get_item(&self, k: &str) -> Result<Option<String>, Self::Error> {
+        if self.read_fail.contains(k) {
+            Err("blocked read")
+        } else {
+            Ok(self.map.get(k).cloned())
+        }
+    }
+    fn set_item(&mut self, k: &str, v: &str) -> Result<(), Self::Error> {
+        let ok = !self.write_fail.contains(k);
+        self.log.borrow_mut().push(format!("store:{k}"));
+        self.writes.push(json!({"key":k,"value":v,"ok":ok}));
+        if !ok {
+            return Err("blocked write");
+        }
+        self.map.insert(k.into(), v.into());
+        Ok(())
+    }
+    fn remove_item(&mut self, k: &str) -> Result<(), Self::Error> {
+        self.map.remove(k);
+        Ok(())
+    }
+}
+fn context() -> LoadContext<'static> {
+    LoadContext {
+        lang_query: None,
+        host_language: "en-GB",
+        view_flags: ViewFlags::default(),
+    }
+}
+fn store_case(case: &Value) -> Store {
+    let mut s = Store::default();
+    for e in case["entries"].as_array().into_iter().flatten() {
+        s.map
+            .insert(e[0].as_str().unwrap().into(), e[1].as_str().unwrap().into());
+    }
+    for k in case["read_fail"].as_array().into_iter().flatten() {
+        s.read_fail.insert(k.as_str().unwrap().into());
+    }
+    for k in case["write_fail"].as_array().into_iter().flatten() {
+        s.write_fail.insert(k.as_str().unwrap().into());
+    }
+    s
+}
+fn snapshot(p: &AudioPrefs) -> Value {
+    let volumes = preferences::BUSES
+        .into_iter()
+        .map(|b| (b.as_str().into(), json!(p.volume(b))))
+        .collect::<serde_json::Map<_, _>>();
+    json!({"on":p.on,"volumes":volumes,"anc":p.anc,"radio_on":p.radio_on})
+}
+fn equal(a: &Value, b: &Value) {
+    if let (Some(a), Some(b)) = (a.as_f64(), b.as_f64()) {
+        assert_eq!(a.to_bits(), b.to_bits());
+    } else if let (Some(a), Some(b)) = (a.as_object(), b.as_object()) {
+        assert_eq!(a.len(), b.len());
+        for (k, v) in b {
+            equal(&a[k], v);
+        }
+    } else if let (Some(a), Some(b)) = (a.as_array(), b.as_array()) {
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(b) {
+            equal(a, b);
+        }
+    } else {
+        assert_eq!(a, b);
+    }
+}
+fn assert_writes(actual: &[Value], expected: &Value) {
+    let expected = expected.as_array().unwrap();
+    assert_eq!(actual.len(), expected.len());
+    for (a, b) in actual.iter().zip(expected) {
+        assert_eq!(a["key"], b["key"]);
+        assert_eq!(a["ok"], b["ok"]);
+        if a["key"] == "mix" {
+            equal(
+                &serde_json::from_str::<Value>(a["value"].as_str().unwrap()).unwrap(),
+                &serde_json::from_str::<Value>(b["value"].as_str().unwrap()).unwrap(),
+            );
+        } else {
+            assert_eq!(a["value"], b["value"]);
+        }
+    }
+}
+struct Sink {
+    log: Rc<RefCell<Vec<String>>>,
+    result: Cell<audio::MixSubmit>,
+}
+use std::cell::Cell;
+impl Sink {
+    fn new(log: Rc<RefCell<Vec<String>>>) -> Self {
+        Self {
+            log,
+            result: Cell::new(audio::MixSubmit::Queued),
+        }
+    }
+}
+impl Parameters for Sink {
+    fn volume(&self, b: audio::Bus, v: f32) -> audio::MixSubmit {
+        self.log.borrow_mut().push(format!("volume:{b:?}:{v}"));
+        self.result.get()
+    }
+    fn anc(&self, on: bool) -> audio::MixSubmit {
+        self.log.borrow_mut().push(format!("anc:{on}"));
+        self.result.get()
+    }
+    fn on(&self, on: bool) -> audio::MixSubmit {
+        self.log.borrow_mut().push(format!("on:{on}"));
+        self.result.get()
+    }
+}
+fn loaded(store: Store) -> Session<Store> {
+    Session::from_store(store, ProfileMode::Ready, None, false, context())
+}
+fn command(e: &Value) -> PreferenceEdit {
+    match e["op"].as_str().unwrap() {
+        "toggle" => PreferenceEdit::ToggleSound,
+        "volume" => PreferenceEdit::Volume(
+            Bus::parse(e["bus"].as_str().unwrap()).unwrap(),
+            e["value"].as_f64().unwrap(),
+        ),
+        "anc" => PreferenceEdit::Anc(e["value"].as_bool().unwrap()),
+        "radio" => PreferenceEdit::Radio(e["value"].as_bool().unwrap()),
+        _ => panic!("not audio"),
+    }
+}
+
+#[test]
+fn all_existing_actual_source_initial_audio_preferences_are_reused_without_writes() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/preferences-hud.json"
+    ))
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let s = loaded(store_case(case));
+        equal(&snapshot(s.audio()), &case["initial"]["audio"]);
+        assert!(s.store.inner.writes.is_empty());
+        assert!(!s.attached());
+        let used = s.initial_mix();
+        assert_eq!(used.anc, s.audio().anc);
+        assert_eq!(used.effective_on, s.audio().on);
+        for (n, v) in used.volumes.0.into_iter().zip(s.audio().volumes) {
+            assert_eq!(n.to_bits(), (v as f32).to_bits());
+        }
+    }
+}
+#[test]
+fn actual_source_85_live_and_precontext_commands_keep_storage_effect_and_request_order() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/native-audio-preferences.json"
+    ))
+    .unwrap();
+    let mut commands = 0;
+    for case in fixture["cases"].as_array().unwrap() {
+        let mut s = loaded(store_case(case));
+        equal(&snapshot(s.audio()), &case["initial"]);
+        let sink = Sink::new(s.store.inner.log.clone());
+        let mut clock = SourceContextClock::new(s.audio().on);
+        let has_context = case["context"].is_string();
+        if has_context {
+            clock
+                .created(
+                    44100.,
+                    if case["context"] == "running" {
+                        ContextState::Running
+                    } else {
+                        ContextState::NotRunning
+                    },
+                )
+                .unwrap();
+            s.attach_parameters(&sink, s.initial_mix()).unwrap();
+        }
+        assert!(sink.log.borrow().is_empty());
+        assert!(s.store.inner.writes.is_empty());
+        for step in case["steps"].as_array().unwrap() {
+            let edit = command(&step["edit"]);
+            let r = s.apply_parameters(edit, &mut clock, Some(&sink)).unwrap();
+            commands += 1;
+            equal(&snapshot(s.audio()), &step["state"]);
+            assert_writes(&s.store.inner.writes, &step["writes"]);
+            let failed = step["writes"][0]["ok"] == false;
+            assert_eq!(
+                r.persistence,
+                if failed {
+                    Persistence::Failed
+                } else {
+                    Persistence::Stored
+                }
+            );
+            let radio = matches!(edit, PreferenceEdit::Radio(_));
+            assert_eq!(
+                r.runtime,
+                if radio {
+                    RuntimeOutcome::RadioUnavailable
+                } else if has_context {
+                    RuntimeOutcome::Parameter(audio::MixSubmit::Queued)
+                } else {
+                    RuntimeOutcome::NotAttached
+                }
+            );
+            assert_eq!(
+                r.context,
+                if step["effects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["resume"] == true)
+                {
+                    ContextRequest::Resume
+                } else {
+                    ContextRequest::None
+                }
+            );
+            let log = sink.log.borrow();
+            assert!(log[0].starts_with("store:"));
+            assert_eq!(log.len(), if has_context && !radio { 2 } else { 1 });
+            // Source spies independently show storage before all actual parameter
+            // calls and master before resume; source setters remain unchanged.
+            let order = step["order"].as_array().unwrap();
+            assert!(order[0].as_str().unwrap().starts_with("store:"));
+            if r.context == ContextRequest::Resume {
+                assert_eq!(order[1], "param:master");
+                assert_eq!(order[2], "resume");
+            }
+            drop(log);
+            sink.log.borrow_mut().clear();
+            s.store.inner.writes.clear();
+        }
+    }
+    assert_eq!(commands, 85);
+}
+#[test]
+fn matching_attach_is_readonly_stale_config_rejects_and_precontext_edits_feed_constructor() {
+    let mut s = loaded(Store::default());
+    let sink = Sink::new(s.store.inner.log.clone());
+    let old = s.initial_mix();
+    let mut clock = SourceContextClock::new(true);
+    let r = s
+        .apply_parameters(
+            PreferenceEdit::Volume(Bus::Engine, 1.234567890123),
+            &mut clock,
+            Some(&sink),
+        )
+        .unwrap();
+    assert_eq!(r.runtime, RuntimeOutcome::NotAttached);
+    assert_eq!(s.audio().volume(Bus::Engine), 1.234567890123);
+    assert_eq!(s.attach_parameters(&sink, old), Err(Error::StaleInitialMix));
+    assert!(!s.attached());
+    sink.log.borrow_mut().clear();
+    s.store.inner.writes.clear();
+    s.attach_parameters(&sink, s.initial_mix()).unwrap();
+    s.attach_parameters(&sink, s.initial_mix()).unwrap();
+    assert!(s.attached());
+    assert!(sink.log.borrow().is_empty());
+    assert!(s.store.inner.writes.is_empty());
+    s.detach();
+    assert!(!s.attached());
+}
+#[test]
+fn toggle_failure_is_visible_no_resume_retry_and_does_not_fake_observed_context() {
+    let mut s = loaded(Store::default());
+    let sink = Sink::new(s.store.inner.log.clone());
+    let mut clock = SourceContextClock::new(true);
+    clock.created(44100., ContextState::NotRunning).unwrap();
+    clock.sync_game_pause(true, false);
+    s.attach_parameters(&sink, s.initial_mix()).unwrap();
+    for result in [
+        audio::MixSubmit::Queued,
+        audio::MixSubmit::Full,
+        audio::MixSubmit::Queued,
+        audio::MixSubmit::Queued,
+    ] {
+        sink.result.set(result);
+        let was_on = s.audio().on;
+        let r = s
+            .apply_parameters(PreferenceEdit::ToggleSound, &mut clock, Some(&sink))
+            .unwrap();
+        assert_eq!(r.runtime, RuntimeOutcome::Parameter(result));
+        assert!(r.host_sync_required);
+        assert_eq!(
+            r.context,
+            if !was_on && result == audio::MixSubmit::Queued {
+                ContextRequest::Resume
+            } else {
+                ContextRequest::None
+            }
+        );
+        assert_eq!(clock.context(), Some(ContextState::NotRunning));
+        assert!(clock.last_game_pause());
+        assert_eq!(clock.on(), s.audio().on);
+    }
+    assert_eq!(sink.log.borrow().len(), 8); // exactly store then master, no retry
+}
+#[test]
+fn finite_controls_and_clock_consistency_reject_before_mutation_or_store() {
+    let mut s = loaded(Store::default());
+    let sink = Sink::new(s.store.inner.log.clone());
+    let mut clock = SourceContextClock::new(false);
+    assert_eq!(
+        s.apply_parameters(PreferenceEdit::ToggleSound, &mut clock, Some(&sink))
+            .unwrap_err(),
+        Error::ClockIntentMismatch
+    );
+    for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            s.apply_parameters(
+                PreferenceEdit::Volume(Bus::City, v),
+                &mut clock,
+                Some(&sink)
+            )
+            .unwrap_err(),
+            Error::NonFiniteVolume
+        );
+    }
+    assert_eq!(
+        s.apply_parameters(
+            PreferenceEdit::View(preferences::SourceView::Vr),
+            &mut clock,
+            Some(&sink)
+        )
+        .unwrap_err(),
+        Error::UnsupportedControl
+    );
+    assert!(s.audio().on);
+    assert_eq!(s.audio().volume(Bus::City), 1.);
+    assert!(sink.log.borrow().is_empty());
+}
+#[test]
+fn all_nine_bus_ids_are_bound_explicitly_and_repeated_setters_still_apply() {
+    let mut s = loaded(Store::default());
+    let sink = Sink::new(s.store.inner.log.clone());
+    let mut clock = SourceContextClock::new(true);
+    s.attach_parameters(&sink, s.initial_mix()).unwrap();
+    for b in preferences::BUSES {
+        for _ in 0..2 {
+            s.apply_parameters(PreferenceEdit::Volume(b, 0.75), &mut clock, Some(&sink))
+                .unwrap();
+        }
+    }
+    for _ in 0..2 {
+        s.apply_parameters(PreferenceEdit::Anc(false), &mut clock, Some(&sink))
+            .unwrap();
+    }
+    let log = sink.log.borrow();
+    assert_eq!(log.len(), 40);
+    for (i, b) in preferences::BUSES.into_iter().enumerate() {
+        assert_eq!(log[i * 4 + 1], format!("volume:{:?}:0.75", bus_id(b)));
+        assert_eq!(log[i * 4 + 3], log[i * 4 + 1]);
+    }
+    assert_eq!(
+        &log[36..],
+        &["store:anc", "anc:false", "store:anc", "anc:false"]
+    );
+}
+#[test]
+fn disabled_profile_and_force_mute_retain_intent_without_context_or_load_writes() {
+    let mut s = Session::load(None, true, context());
+    assert_eq!(s.profile_mode(), ProfileMode::Disabled);
+    assert!(s.audio().on);
+    assert!(!s.effective_on());
+    assert!(!s.can_create_context());
+    let sink = Sink::new(Default::default());
+    assert_eq!(
+        s.attach_parameters(&sink, s.initial_mix()),
+        Err(Error::ForcedMuteNoContext)
+    );
+    let mut clock = SourceContextClock::new(true);
+    for _ in 0..2 {
+        let r = s
+            .apply(PreferenceEdit::ToggleSound, &mut clock, None)
+            .unwrap();
+        assert_eq!(r.persistence, Persistence::Disabled);
+        assert_eq!(r.runtime, RuntimeOutcome::NotAttached);
+        assert_eq!(r.context, ContextRequest::None);
+        assert!(!s.effective_on());
+    }
+    assert!(s.audio().on);
+    assert!(sink.log.borrow().is_empty());
+    assert_eq!(clock.context(), None);
+    let no_op = s.set_sound(true, &mut clock, None).unwrap();
+    assert_eq!(no_op.persistence, Persistence::Unchanged);
+    assert!(!no_op.host_sync_required);
+    // Forced mute still reads imported intent/mix/ANC/radio, without writes.
+    let store = store_case(
+        &json!({"entries":[["sound","off"],["mix","{\"city\":1.6}"],["anc","on"],["radio","off"]]}),
+    );
+    let imported = Session::from_store(store, ProfileMode::Ready, None, true, context());
+    assert!(!imported.audio().on);
+    assert_eq!(imported.audio().volume(Bus::City), 1.6);
+    assert!(imported.audio().anc);
+    assert!(!imported.audio().radio_on);
+    assert!(imported.store.inner.writes.is_empty());
+}
+static NEXT: AtomicU64 = AtomicU64::new(0);
+fn directory() -> std::path::PathBuf {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.codex-attachments/native-audio-preferences")
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+#[test]
+fn real_profile_uses_existing_file_keys_and_load_attach_do_not_rewrite_other_settings() {
+    let root = directory();
+    let mut store = FileStorage::open(&root).unwrap();
+    for (k, v) in [
+        ("sound", "off"),
+        ("mix", "{\"engine\":1.2}"),
+        ("anc", "on"),
+        ("radio", "off"),
+        ("lang", "cs"),
+        ("playerView", "vr"),
+        ("carHandling", "classic"),
+    ] {
+        store.set_item(k, v).unwrap();
+    }
+    let before = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| {
+            let p = e.unwrap().path();
+            (p.file_name().unwrap().to_owned(), std::fs::read(p).unwrap())
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut s = Session::load(Some(&root), false, context());
+    let sink = Sink::new(Default::default());
+    s.attach_parameters(&sink, s.initial_mix()).unwrap();
+    assert_eq!(s.profile_mode(), ProfileMode::Ready);
+    assert!(!s.audio().on);
+    assert!(s.open_error().is_none());
+    assert_eq!(s.diagnostics().read_failures, 0);
+    let after = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| {
+            let p = e.unwrap().path();
+            (p.file_name().unwrap().to_owned(), std::fs::read(p).unwrap())
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(before, after);
+    let mut clock = SourceContextClock::new(false);
+    s.apply_parameters(PreferenceEdit::ToggleSound, &mut clock, Some(&sink))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("kv-736f756e64.json")).unwrap(),
+        ""
+    );
+    assert_eq!(
+        store.get_item("carHandling").unwrap().as_deref(),
+        Some("classic")
+    );
+    assert_eq!(store.get_item("playerView").unwrap().as_deref(), Some("vr"));
+}
+#[test]
+fn real_storage_faults_are_independent_and_parameter_effect_survives_failed_write() {
+    let root = directory();
+    std::fs::write(root.join("kv-736f756e64.json"), b"off").unwrap();
+    std::fs::write(root.join("kv-6d6978.json"), vec![b' '; FILE_BYTES + 1]).unwrap();
+    std::fs::write(root.join("kv-616e63.json"), [0xff]).unwrap();
+    let mut s = Session::load(Some(&root), false, context());
+    assert!(!s.audio().on);
+    assert_eq!(s.audio().volumes, [1.; 9]);
+    assert!(!s.audio().anc);
+    assert_eq!(s.diagnostics().read_failures, 2);
+    assert!(s.diagnostics().last_read_error.unwrap().starts_with("anc:"));
+    // Block just one canonical key with a directory, without editing another key.
+    std::fs::create_dir(root.join("kv-726164696f.json")).unwrap();
+    let sink = Sink::new(Default::default());
+    s.attach_parameters(&sink, s.initial_mix()).unwrap();
+    let mut clock = SourceContextClock::new(false);
+    let r = s
+        .apply_parameters(PreferenceEdit::Radio(false), &mut clock, Some(&sink))
+        .unwrap();
+    assert_eq!(r.persistence, Persistence::Failed);
+    assert_eq!(r.runtime, RuntimeOutcome::RadioUnavailable);
+    assert!(s.audio().radio_on);
+    // Oversized existing file isn't silently removed by the loader.
+    assert_eq!(
+        std::fs::metadata(root.join("kv-6d6978.json"))
+            .unwrap()
+            .len(),
+        (FILE_BYTES + 1) as u64
+    );
+    let mut failing = Store::default();
+    failing.write_fail.insert("anc".into());
+    let mut s = loaded(failing);
+    let sink = Sink::new(s.store.inner.log.clone());
+    s.attach_parameters(&sink, s.initial_mix()).unwrap();
+    let mut clock = SourceContextClock::new(true);
+    let r = s
+        .apply_parameters(PreferenceEdit::Anc(true), &mut clock, Some(&sink))
+        .unwrap();
+    assert_eq!(r.persistence, Persistence::Failed);
+    assert_eq!(
+        r.runtime,
+        RuntimeOutcome::Parameter(audio::MixSubmit::Queued)
+    );
+    assert!(s.audio().anc);
+    assert_eq!(&*sink.log.borrow(), &["store:anc", "anc:true"]);
+    assert!(s.diagnostics().last_write_error.is_some());
+    let blocked = directory().join("file");
+    std::fs::write(&blocked, b"original").unwrap();
+    let s = Session::load(Some(&blocked), false, context());
+    assert_eq!(s.profile_mode(), ProfileMode::Unavailable);
+    assert!(s.open_error().is_some());
+    assert!(s.diagnostics().read_failures >= 4);
+    assert_eq!(std::fs::read(blocked).unwrap(), b"original");
+}
