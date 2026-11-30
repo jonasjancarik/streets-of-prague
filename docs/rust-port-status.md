@@ -78,7 +78,9 @@ and city-life draws from a fresh extracted ZIP with a narrow runtime PATH. That
 versioned artifact predates the latest controlled cycles, minimap and audio fix;
 clean-machine and release acceptance remain open. Its original Hatch restore
 uses the native timed-entry path; source resume uses quick seating, a remaining
-parity gap that must not be hidden by that receipt.
+parity gap in that artifact that must not be hidden by its receipt. Current
+source now quick-seats Hatch restore through the shared interaction controller;
+save checks pass, with a rebuilt device receipt still pending.
 
 The [native minimap](rust-native-minimap.md) now connects actual loaded roads and
 the occupied actor's heading, with cycle dismount/remount, streamed boundary,

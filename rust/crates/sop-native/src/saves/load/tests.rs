@@ -125,7 +125,8 @@ fn candidate_late_entry_failure_and_actual_write_failure_retain_live_scene_and_l
     let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
     let mut candidate = prepare(resume, Game::default(), progress(), target, &floor()).unwrap();
     assert!(candidate.had_car);
-    assert!(!candidate.game.driving, "ordinary timed entry is retained");
+    assert!(candidate.game.driving, "source resume quick-seats");
+    assert!(!candidate.game.boarding.active());
     assert!(
         !candidate
             .game

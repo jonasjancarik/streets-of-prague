@@ -144,8 +144,8 @@ impl Resume {
         game.walker.vy = 0.;
         game.boarding = Default::default();
         game.driving = false;
-        // Loading held the world paused. The admitted destination is now ready,
-        // so the ordinary E controller can start the source resume transition.
+        // Loading held the world paused. The admitted destination is now ready;
+        // source cold resume calls enterOrExit() with quick=true.
         game.paused = false;
         progress.clock.t = self.plan.clock_t;
         progress.weather.set(sop_core::weather::Kind::Clear, true);
@@ -170,8 +170,8 @@ impl Resume {
             game.walker.h = game.car.h;
             game.refresh_support(ground);
             ensure!(
-                game.interact(ground),
-                "saved car timed entry is blocked; original retained"
+                game.interact_quick(ground),
+                "saved car quick seating is blocked; original retained"
             );
         }
         game.camera.fresh = true;

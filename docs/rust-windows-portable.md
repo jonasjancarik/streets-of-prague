@@ -139,6 +139,11 @@ or save data. A later source audit confirms TypeScript cold resume quick-seats
 (`enterOrExit(quick=true)`); the old native Hatch timing is a remaining parity gap,
 not evidence that TypeScript requires an animated resume.
 
+Current source now uses the shared `Game::interact_quick` path for Hatch cold
+restore, without advancing simulation time or starting GetIn. All 19 native save
+checks and strict native all-target Clippy pass. The immutable preview above is
+unchanged; a new release build and device resume receipt are still required.
+
 ## Local launcher smoke
 
 The integration owner can run the real extracted package, including paths with

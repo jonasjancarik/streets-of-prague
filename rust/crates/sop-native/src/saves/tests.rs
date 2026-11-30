@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::{Value, json, value::RawValue};
 use sop_app::persistence::{RawObject, SavePatch};
-use sop_core::{damage::DentState, driving::Controls, play::Ground};
+use sop_core::{damage::DentState, play::Ground};
 pub(super) fn index() -> Arc<MapIndex> {
     let mut index = MapIndex::decode(include_bytes!(
         "../../../../tests/fixtures/ujezd/index.json"
@@ -118,15 +118,14 @@ fn damaged_hatch_manual_file_resume_keeps_real_dents_lamps_and_opaque_source_fie
     let resume = restore::Resume::read(&root, "hand:1", &index()).unwrap();
     resume.qualify("#a03f3f").unwrap();
     let target = resume.target;
+    let saved_clock = resume.plan.clock_t;
+    let elapsed = game.elapsed;
     let mut p = progress();
     let restored = resume.apply(&mut game, &mut p, target, &Flat).unwrap();
-    for _ in 0..120 {
-        if game.driving {
-            break;
-        }
-        game.tick(&Flat, Controls::default(), 1. / 60.);
-    }
-    assert!(game.driving, "actual timed source entry completes");
+    assert!(game.driving, "source cold resume quick-seats immediately");
+    assert!(!game.boarding.active());
+    assert_eq!(game.elapsed, elapsed);
+    assert_eq!(p.clock.t, saved_clock);
     assert_eq!(game.car.damage_state().unwrap().broken(), 7);
     assert_eq!(game.car.damage_state().unwrap().version(), 1);
     assert_eq!(game.car.damage_state().unwrap().blows().len(), 8);
