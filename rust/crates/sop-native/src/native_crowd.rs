@@ -464,6 +464,10 @@ impl NativeCrowd {
     }
     /// Complete source caller defers visual extraction until after person bump.
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        dead_code,
+        reason = "Legacy Game wrapper remains used by focused source regressions"
+    )]
     pub fn update_before_contacts(
         &mut self,
         graph: &WalkGraph,

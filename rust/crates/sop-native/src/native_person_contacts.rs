@@ -279,6 +279,10 @@ impl NativePersonContacts {
     /// Once per successful actual Traffic/body frame. Call before final crowd,
     /// avatar/camera extraction and consume ordered effects in this same step.
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        dead_code,
+        reason = "Legacy Game wrapper remains used by focused source regressions"
+    )]
     pub fn step(
         &mut self,
         crowd: &mut NativeCrowd,

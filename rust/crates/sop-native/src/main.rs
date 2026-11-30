@@ -10,6 +10,7 @@ mod native_audio_settings;
 mod native_contact_audio;
 mod native_crowd;
 mod native_crowd_view;
+mod native_cycle_scene;
 #[allow(
     dead_code,
     reason = "Coordinator also exposes focused no-Crowd entry points"
@@ -25,7 +26,7 @@ mod native_pause_menu;
 mod native_person_contacts;
 #[allow(
     dead_code,
-    reason = "Host admission awaits complete controlled vehicle movement/render/save wiring"
+    reason = "Owner also exposes focused transition and body APIs for standalone regressions"
 )]
 mod native_player_vehicle;
 mod native_restore_readiness;
@@ -44,6 +45,7 @@ mod streaming;
 mod test_server;
 use anyhow::{Context, Result};
 use clap::Parser;
+use native_motion::HostBodies;
 use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
 use sop_app::mvp::{AudioSettingsAction, Command, Mvp, PauseMenuAction, SavedGamesAction};
@@ -212,6 +214,17 @@ enum Event {
 struct MenuCandidate {
     prepared: saves::load::Prepared,
     poses: presentation::ForegroundPoses,
+    player: native_player_vehicle::NativePlayerVehicle,
+    motion: Option<(
+        native_motion::NativeMotion,
+        native_motion_bridge::NativeMotionBridge,
+    )>,
+    appearance: Option<presentation::ControlledAppearance>,
+    bodies: Option<presentation::BodyFrame>,
+    original_transform: Option<sop_core::presentation::Transform>,
+    car_key: Option<u64>,
+    cycles: Option<native_cycle_view::CycleView>,
+    startup: bool,
     epoch: u32,
     written: bool,
 }
@@ -454,26 +467,14 @@ fn traffic_listener(game: &Game, camera: Option<Camera>, key: u64) -> audio::Pas
         right,
     }
 }
-// Existing HUD is ASCII; retain full Czech names in data/status and the actual
-// Canvas sign. Cache this bounded readable transliteration at board revisions.
+// The retained HUD has Czech precomposed glyphs; one scalar is one cell.
 fn departure_hud_line(value: &str) -> String {
     let mut out = String::with_capacity(64);
     let mut chars = value.chars();
     for ch in chars.by_ref().take(61) {
         out.push(match ch.to_uppercase().next().unwrap_or(ch) {
-            'Á' => 'A',
-            'Č' => 'C',
-            'Ď' => 'D',
-            'É' | 'Ě' => 'E',
-            'Í' => 'I',
-            'Ň' => 'N',
-            'Ó' => 'O',
-            'Ř' => 'R',
-            'Š' => 'S',
-            'Ť' => 'T',
-            'Ú' | 'Ů' => 'U',
-            'Ý' => 'Y',
-            'Ž' => 'Z',
+            c @ ('Á' | 'Č' | 'Ď' | 'É' | 'Ě' | 'Í' | 'Ň' | 'Ó' | 'Ř' | 'Š' | 'Ť' | 'Ú' | 'Ů'
+            | 'Ý' | 'Ž') => c,
             c if c.is_ascii() => c,
             _ => '?',
         });
@@ -484,6 +485,111 @@ fn departure_hud_line(value: &str) -> String {
     out
 }
 impl App {
+    fn play_options(&self) -> sop_core::play::PlayOptions {
+        let weather = self.progress.weather.conditions();
+        let options = sop_core::play::PlayOptions {
+            canopy_ready: self
+                .gpu
+                .as_ref()
+                .is_some_and(|g| g.renderer.canopy_prepared()),
+            external_person_contacts: self.city_crowd.is_some() && self.person_contacts.is_some(),
+            road_conditions: sop_core::vehicle::RoadConditions {
+                wet: weather.wet,
+                snow: weather.cover,
+                street_snow: 1. - weather.cleared,
+                driven: self.game.driving,
+            },
+            ..Default::default()
+        };
+        if self.options.cycles {
+            self.player_vehicle.play_options(options)
+        } else {
+            options
+        }
+    }
+    fn interact_native(&mut self) -> Result<bool> {
+        anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
+        if self.player_vehicle.city_id().is_some() {
+            self.exit_controlled(native_player_vehicle::ExitCause::Exit)?;
+            return Ok(true);
+        }
+        let mvp = self.mvp.as_ref().context("world is preparing")?;
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        if self.options.cycles && !self.game.driving && !self.game.boarding.active() {
+            let gpu = self.gpu.as_ref().context("cycle renderer is preparing")?;
+            let ready = native_cycle_view::Ready::from_renderer(&gpu.renderer);
+            anyhow::ensure!(
+                ready.basic()
+                    && ready.detailed
+                    && gpu.renderer.detailed_avatar_active()
+                    && gpu.renderer.hatch_active(),
+                "cycle SELF presentation is preparing"
+            );
+            if let Some(((motion, _), traffic)) =
+                self.city_motion.as_mut().zip(self.city_traffic.as_ref())
+            {
+                if self
+                    .player_vehicle
+                    .retained_transform(native_motion::Key::Foreground)
+                    .is_none()
+                {
+                    self.player_vehicle
+                        .prepare_original(&mut self.game, &world)
+                        .map_err(|e| anyhow::anyhow!("original hatch: {e:?}"))?;
+                }
+                let action = self
+                    .player_vehicle
+                    .try_mount_loose(
+                        &mut self.game,
+                        motion,
+                        traffic,
+                        &world,
+                        self.cycle_contacts.as_ref().map_or(&[], |c| c.bags()),
+                        sop_core::crowd::Look::SOURCE_SELF,
+                    )
+                    .map_err(|e| anyhow::anyhow!("cycle interaction: {e:?}"))?;
+                match action {
+                    native_player_vehicle::MountAction::Mounted(_) => {
+                        self.controlled_appearance =
+                            Some(presentation::ControlledAppearance::from_owner(
+                                &self.game,
+                                &self.player_vehicle,
+                            )?);
+                        self.foreground_bodies = None;
+                        return Ok(true);
+                    }
+                    native_player_vehicle::MountAction::None => return Ok(false),
+                    native_player_vehicle::MountAction::Hatch => {}
+                }
+            }
+        }
+        Ok(self.game.interact(&world))
+    }
+    fn exit_controlled(&mut self, cause: native_player_vehicle::ExitCause) -> Result<()> {
+        let mvp = self.mvp.as_ref().context("cycle world absent")?;
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let (motion, _) = self
+            .city_motion
+            .as_mut()
+            .context("controlled return owner absent")?;
+        let outcome = self
+            .player_vehicle
+            .quick_exit(&mut self.game, motion, &world, cause)
+            .map_err(|e| anyhow::anyhow!("cycle exit: {e:?}"))?;
+        if outcome.hurt_points > 0. {
+            self.recovery.hurt(
+                &mut self.game,
+                &mut self.progress,
+                &mut self.random,
+                outcome.hurt_points,
+            )?;
+        }
+        self.camera_shake = self.camera_shake.max(outcome.shake);
+        outcome.after_hurt(&mut self.game);
+        self.controlled_appearance = None;
+        self.foreground_bodies = None;
+        Ok(())
+    }
     fn hatch_key(&self) -> u64 {
         (u64::from(self.scene_epoch) << 32) | 2
     }
@@ -496,9 +602,14 @@ impl App {
         // This cache is only written from a coherent extraction of the original
         // hatch, and never crosses a scene/body lifetime or GPU identity.
         let held = self
-            .original_hatch_pose
-            .filter(|(epoch, _)| *epoch == self.scene_epoch)
-            .map(|(_, pose)| (native_motion::Key::Foreground, pose));
+            .player_vehicle
+            .retained_transform(native_motion::Key::Foreground)
+            .or_else(|| {
+                self.original_hatch_pose
+                    .filter(|(epoch, _)| *epoch == self.scene_epoch)
+                    .map(|(_, pose)| pose)
+            })
+            .map(|pose| (native_motion::Key::Foreground, pose));
         presentation::BodyContext::from_owner(
             &self.game,
             &self.player_vehicle,
@@ -541,9 +652,10 @@ impl App {
         } else {
             Gate::Ready
         };
-        let supported_car = self.game.car.four_wheel().is_some_and(|c| {
-            c.class == sop_core::vehicle::FourWheelClass::Hatch && c.variant.is_none()
-        });
+        let supported_car = self.player_vehicle.city_id().is_some()
+            || self.game.car.four_wheel().is_some_and(|c| {
+                c.class == sop_core::vehicle::FourWheelClass::Hatch && c.variant.is_none()
+            });
         Snapshot {
             save: if gate == Gate::Ready && self.game.driving && !supported_car {
                 Gate::Unsupported
@@ -764,32 +876,116 @@ impl App {
         game.view = self.game.view;
         game.walker.x = resume.target[0];
         game.walker.y = resume.target[1];
-        game.car = sop_core::driving::Car::new(
-            resume.target[0] - 2.,
-            resume.target[1] + 5.,
-            game.walker.h,
-        );
+        if !resume.is_cycle() {
+            game.car = sop_core::driving::Car::new(
+                resume.target[0] - 2.,
+                resume.target[1] + 5.,
+                game.walker.h,
+            );
+        }
         let now = self.civil_clock.now()?;
         let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
-        let prepared = saves::load::prepare(resume, game, progress, foot, &world)?;
-        sop_core::presentation::try_extract(&prepared.game, &world)
-            .map_err(|e| anyhow::anyhow!("loaded presentation: {e:?}"))?;
-        let poses = presentation::ForegroundPoses::new(
-            mvp,
-            presentation::HatchInput::from_game(&prepared.game, prepared.progress.clock.night()),
-        )?;
-        let _ = poses.avatar_packet(mvp)?;
         let epoch = self
             .scene_epoch
             .checked_add(1)
             .context("scene lifetime exhausted")?;
+        let (prepared, poses, player, motion, appearance, bodies, original_transform, car_key) =
+            if resume.is_cycle() {
+                anyhow::ensure!(self.options.cycles, "cycle saves require --cycles");
+                let stream = self
+                    .streaming
+                    .as_ref()
+                    .context("cycle save requires streaming")?;
+                let budget = stream.navigation.drive.budget();
+                let ids = match &self.city_ids {
+                    Some(ids) => ids.clone(),
+                    None => sop_core::city_identity::CityIds::new(budget, 1024)?,
+                };
+                self.city_ids = Some(ids.clone());
+                let gpu = self.gpu.as_ref().context("cycle renderer absent")?;
+                let view = self.cycle_visuals.as_ref().context("cycle assets absent")?;
+                let candidate = native_cycle_scene::prepare(
+                    resume,
+                    game,
+                    progress,
+                    foot,
+                    native_cycle_scene::Inputs {
+                        mvp,
+                        cycles: &view.assets,
+                        ground: &world,
+                        original_ground: &mvp.world,
+                        ready: native_cycle_scene::Ready::from_renderer(&gpu.renderer),
+                    },
+                    budget,
+                    &ids,
+                )?;
+                let key = candidate.car_key();
+                (
+                    candidate.prepared,
+                    candidate.poses,
+                    candidate.player,
+                    Some((candidate.motion, candidate.bridge)),
+                    Some(candidate.appearance),
+                    Some(candidate.bodies),
+                    Some(candidate.original_transform),
+                    Some(key),
+                )
+            } else {
+                let prepared = saves::load::prepare(resume, game, progress, foot, &world)?;
+                sop_core::presentation::try_extract(&prepared.game, &world)
+                    .map_err(|e| anyhow::anyhow!("loaded presentation: {e:?}"))?;
+                let poses = presentation::ForegroundPoses::new(
+                    mvp,
+                    presentation::HatchInput::from_game(
+                        &prepared.game,
+                        prepared.progress.clock.night(),
+                    ),
+                )?;
+                let _ = poses.avatar_packet(mvp)?;
+                let key = prepared.had_car.then_some((u64::from(epoch) << 32) | 2);
+                (
+                    prepared,
+                    poses,
+                    Default::default(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    key,
+                )
+            };
+        let cycles = self
+            .cycle_visuals
+            .as_ref()
+            .map(|view| {
+                native_cycle_view::CycleView::new(
+                    view.assets.clone(),
+                    &mvp.avatar,
+                    self.crowd_visuals
+                        .as_ref()
+                        .context("cycle M013 source absent")?
+                        .prepared
+                        .clone(),
+                    native_crowd_view::outfit,
+                )
+            })
+            .transpose()?;
         let job = prepared.auto_job(self.options.save_dir.clone().context("saving is off")?);
         self.menu_candidate = Some(Box::new(MenuCandidate {
             prepared,
             poses,
+            player,
+            motion,
+            appearance,
+            bodies,
+            original_transform,
+            car_key,
+            cycles,
+            startup: !self.menu_loading,
             epoch,
             written: false,
         }));
+        self.menu_loading = true;
         let proxy = self.proxy.clone();
         let serial = self.menu_load_serial;
         self.runtime.spawn_blocking(move || {
@@ -804,54 +1000,68 @@ impl App {
         {
             return Ok(());
         }
+        if self
+            .menu_candidate
+            .as_ref()
+            .is_some_and(|c| c.player.city_id().is_some())
+        {
+            let renderer = &self
+                .gpu
+                .as_ref()
+                .context("loaded renderer absent")?
+                .renderer;
+            let ready = native_cycle_view::Ready::from_renderer(renderer);
+            if !(ready.basic()
+                && ready.detailed
+                && renderer.hatch_active()
+                && renderer.detailed_avatar_active())
+            {
+                return Ok(());
+            }
+        }
         let candidate = self.menu_candidate.take().context("prepared load absent")?;
         anyhow::ensure!(!self.saves.busy(), "profile writer changed during load");
         let MenuCandidate {
             prepared,
             poses,
             epoch,
+            player,
+            motion,
+            appearance,
+            bodies,
+            original_transform,
+            car_key,
+            cycles,
             ..
         } = *candidate;
-        self.saves.install_restored(
-            prepared.data,
-            prepared.had_car.then_some((u64::from(epoch) << 32) | 2),
-        )?;
-        self.game = prepared.game;
+        let follow = native_follow::NativeFollow::new(u64::from(epoch))
+            .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
+        self.saves.install_restored(prepared.data, car_key)?;
+        let retired = (
+            std::mem::replace(&mut self.game, prepared.game),
+            std::mem::replace(&mut self.player_vehicle, player),
+            self.city_traffic.take(),
+            std::mem::replace(&mut self.city_motion, motion),
+            self.city_crowd.take(),
+            self.cycle_contacts.take(),
+            std::mem::replace(&mut self.cycle_visuals, cycles),
+        );
         self.radio_remembered = prepared.remembered_station.source_value();
         self.progress = prepared.progress;
         self.poses = Some(poses);
         self.scene_epoch = epoch;
-        self.controlled_appearance = None;
-        self.foreground_bodies = None;
-        self.original_hatch_pose = None;
-        self.native_follow = native_follow::NativeFollow::new(u64::from(epoch))
-            .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
+        self.controlled_appearance = appearance;
+        self.foreground_bodies = bodies;
+        self.original_hatch_pose = original_transform.map(|t| (epoch, t));
+        self.native_follow = follow;
         self.eye_camera = Default::default();
         self.eye_error = None;
         self.camera = None;
         self.follow_error = None;
         self.presentation_error = None;
-        let retired = (
-            self.city_traffic.take(),
-            self.city_motion.take(),
-            self.city_crowd.take(),
-            self.cycle_contacts.take(),
-        );
         self.runtime.spawn_blocking(move || drop(retired));
         if let Some(view) = &mut self.crowd_visuals {
             view.reset();
-        }
-        if let Some(view) = self.cycle_visuals.take() {
-            self.cycle_visuals = Some(native_cycle_view::CycleView::new(
-                view.assets.clone(),
-                &self.mvp.as_ref().context("cycle model absent")?.avatar,
-                self.crowd_visuals
-                    .as_ref()
-                    .context("cycle M013 source absent")?
-                    .prepared
-                    .clone(),
-                native_crowd_view::outfit,
-            )?);
         }
         self.cycle_error = None;
         self.departures.reset_scene();
@@ -883,6 +1093,14 @@ impl App {
         Ok(())
     }
     fn reset_car_presentation(&mut self) -> Result<()> {
+        anyhow::ensure!(
+            self.player_vehicle.city_id().is_none(),
+            "controlled vehicle must return through its owner"
+        );
+        self.player_vehicle = Default::default();
+        self.controlled_appearance = None;
+        self.foreground_bodies = None;
+        self.original_hatch_pose = None;
         self.radio_remembered = None;
         self.audio_settings.dismiss();
         self.native_follow
@@ -1337,7 +1555,10 @@ impl App {
             return Ok(false);
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        if self.recovery.pending.is_some() || !self.game.step_ready(&world, dt) {
+        let play_options = self.play_options();
+        if self.recovery.pending.is_some()
+            || !self.game.step_ready_with_options(&world, dt, play_options)
+        {
             return Ok(false);
         }
         anyhow::ensure!(
@@ -1361,28 +1582,39 @@ impl App {
             && self.game.walker.down <= 0.;
         self.audio_events.before_walk(foot_view);
         let foot_before = [self.game.walker.x, self.game.walker.y];
-        self.game.tick_with_options(
-            &world,
-            ctl,
-            dt,
-            sop_core::play::PlayOptions {
-                canopy_ready: self
-                    .gpu
-                    .as_ref()
-                    .is_some_and(|g| g.renderer.canopy_prepared()),
-                external_person_contacts: self.city_crowd.is_some()
-                    && self.person_contacts.is_some(),
-                road_conditions: sop_core::vehicle::RoadConditions {
-                    wet: self.progress.weather.conditions().wet,
-                    snow: self.progress.weather.conditions().cover,
-                    street_snow: 1. - self.progress.weather.conditions().cleared,
-                    driven: self.game.driving,
-                },
-                cycle_tuning: Default::default(),
-                actor_local_parked_car: false,
-                external_parked_car_motion: false,
-            },
-        );
+        self.game.tick_with_options(&world, ctl, dt, play_options);
+        if let Some(fall) = self.player_vehicle.controller_fall(&self.game) {
+            let (motion, _) = self
+                .city_motion
+                .as_mut()
+                .context("fall return owner absent")?;
+            let outcome = self
+                .player_vehicle
+                .quick_exit(
+                    &mut self.game,
+                    motion,
+                    &world,
+                    native_player_vehicle::ExitCause::ControllerFall(fall),
+                )
+                .map_err(|e| anyhow::anyhow!("cycle fall: {e:?}"))?;
+            if outcome.hurt_points > 0. {
+                self.recovery.hurt(
+                    &mut self.game,
+                    &mut self.progress,
+                    &mut self.random,
+                    outcome.hurt_points,
+                )?;
+            }
+            self.camera_shake = self.camera_shake.max(outcome.shake);
+            outcome.after_hurt(&mut self.game);
+            self.controlled_appearance = None;
+            self.foreground_bodies = None;
+        }
+        if self.options.cycles {
+            self.player_vehicle
+                .advance_parked(&mut self.game, &world, dt)
+                .map_err(|e| anyhow::anyhow!("parked hatch movement: {e:?}"))?;
+        }
         self.recovery
             .landing(&mut self.game, &mut self.progress, &mut self.random)?;
         let w = &self.game.walker;
@@ -1437,6 +1669,11 @@ impl App {
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
         self.update_city_traffic(dt)?;
+        // A missing city graph/GPU bank may hold that phase, but cannot swallow
+        // a real wall impact generated by the controlled actor's own tick.
+        if self.player_vehicle.contact_throw_required(&self.game) {
+            self.exit_controlled(native_player_vehicle::ExitCause::ContactThrow)?;
+        }
         if self.saves.enabled() {
             self.saves.interval += dt;
         }
@@ -1487,12 +1724,14 @@ impl App {
                 Default::default(),
             )?);
             self.city_ids = Some(ids);
-            self.city_motion = Some((
-                native_motion::NativeMotion::new(Default::default())
-                    .map_err(|e| anyhow::anyhow!("native motion owner: {e:?}"))?,
-                native_motion_bridge::NativeMotionBridge::new()
-                    .map_err(|e| anyhow::anyhow!("native motion bridge: {e:?}"))?,
-            ));
+            if self.city_motion.is_none() {
+                self.city_motion = Some((
+                    native_motion::NativeMotion::new(Default::default())
+                        .map_err(|e| anyhow::anyhow!("native motion owner: {e:?}"))?,
+                    native_motion_bridge::NativeMotionBridge::new()
+                        .map_err(|e| anyhow::anyhow!("native motion bridge: {e:?}"))?,
+                ));
+            }
         }
         let world = GroundView::new(&mvp.world, Some(stream));
         if self.options.crowd && gpu.renderer.city_avatars_ready() {
@@ -1565,8 +1804,9 @@ impl App {
                 .navigation
                 .traffic_edges(&stream.coverage, at, &mut self.city_nearby)
         };
+        let mut bodies = self.player_vehicle.bodies(&mut self.game);
         let mut frame = native_traffic::Frame {
-            game: &self.game,
+            game: bodies.game(),
             dt,
             clock: self.progress.clock.t,
             density: native_traffic::Density {
@@ -1614,15 +1854,16 @@ impl App {
         }
         let receipt = if initialized {
             motion
-                .advance_loose_guarded(&world, dt, self.game.paused)
+                .advance_loose_guarded(&world, dt, bodies.game().paused)
                 .map_err(|e| anyhow::anyhow!("native loose movement: {e:?}"))?;
             if self.options.cycles {
                 bridge
-                    .step_traffic_with_vehicles(
+                    .step_traffic_owned_with_vehicles(
                         graph,
                         &world,
                         traffic,
                         motion,
+                        &bodies,
                         &mut frame,
                         self.city_crowd.as_ref().map_or(&[], |c| c.pre_traffic()),
                         &mut random,
@@ -1683,23 +1924,23 @@ impl App {
             }
         }
         if let Some(crowd) = &mut self.city_crowd {
-            crowd.update_before_contacts(
+            crowd.update_owned_before_contacts(
                 &stream.navigation.walk,
                 &world,
-                &self.game,
+                &bodies,
                 traffic,
                 motion,
                 dt,
                 receipt.updated && initialized,
-                if self.game.view == View::Overhead {
+                if bodies.game().view == View::Overhead {
                     1.35
                 } else {
                     1.
                 },
-                self.game.view == View::Eye
-                    && !self.game.boarding.active()
-                    && !self.game.driving
-                    && self.game.walker.down <= 0.,
+                bodies.game().view == View::Eye
+                    && !bodies.game().boarding.active()
+                    && !bodies.game().driving
+                    && bodies.game().walker.down <= 0.,
                 &mut random,
                 &mut |x, y| !offscreen(x, y),
             )?;
@@ -1716,10 +1957,10 @@ impl App {
                     .as_ref()
                     .context("cycle civilian source absent")?;
                 bridge
-                    .collide_with_cycles(
+                    .collide_owned_with_cycles(
                         motion,
                         traffic,
-                        &mut self.game,
+                        &mut bodies,
                         &world,
                         contacts,
                         &mut native_motion_bridge::cycles::Inputs {
@@ -1740,7 +1981,7 @@ impl App {
                 }
             } else {
                 bridge
-                    .collide(motion, traffic, &mut self.game, &world)
+                    .collide(motion, traffic, bodies.game_mut(), &world)
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
             if receipt.updated {
@@ -1751,16 +1992,43 @@ impl App {
                     },
                     motion.events(),
                     hatch_key,
-                    traffic_listener(&self.game, self.camera, foreground_key),
+                    traffic_listener(bodies.game(), self.camera, foreground_key),
                     self.sound.as_mut(),
                 );
             }
         }
+        // Crash listeners observe the mounted actor above. Only now publish the
+        // source throw transition, returning that same body to the loose owner.
+        if self.player_vehicle.contact_throw_required(&self.game) {
+            let outcome = self
+                .player_vehicle
+                .quick_exit(
+                    &mut self.game,
+                    motion,
+                    &world,
+                    native_player_vehicle::ExitCause::ContactThrow,
+                )
+                .map_err(|e| anyhow::anyhow!("cycle contact throw: {e:?}"))?;
+            if outcome.hurt_points > 0. {
+                self.recovery.hurt(
+                    &mut self.game,
+                    &mut self.progress,
+                    &mut self.random,
+                    outcome.hurt_points,
+                )?;
+            }
+            self.camera_shake = self.camera_shake.max(outcome.shake);
+            outcome.after_hurt(&mut self.game);
+            self.controlled_appearance = None;
+            self.foreground_bodies = None;
+        }
+        let mut random = || self.random.draw();
+        let mut bodies = self.player_vehicle.bodies(&mut self.game);
         if let Some((crowd, contacts)) = self.city_crowd.as_mut().zip(self.person_contacts.as_mut())
         {
-            contacts.step(
+            contacts.step_owned(
                 crowd,
-                &mut self.game,
+                &mut bodies,
                 traffic,
                 motion,
                 &world,
@@ -1772,7 +2040,7 @@ impl App {
                 match *event {
                     native_person_contacts::Event::PlayerHurt { points } => {
                         self.recovery.hurt(
-                            &mut self.game,
+                            bodies.game_mut(),
                             &mut self.progress,
                             &mut self.random,
                             points,
@@ -1788,7 +2056,7 @@ impl App {
                         self.person_crashes = self.person_crashes.saturating_add(1);
                         if let Some(sound) = &mut self.sound {
                             let listener =
-                                traffic_listener(&self.game, self.camera, foreground_key);
+                                traffic_listener(bodies.game(), self.camera, foreground_key);
                             let a = match car {
                                 native_motion::Key::Foreground => hatch_key,
                                 native_motion::Key::City(id) => id.encoded(),
@@ -1818,11 +2086,11 @@ impl App {
         }
         if let Some(contacts) = &mut self.cycle_contacts {
             bridge
-                .refresh_poses_with_cycles(motion, traffic, &world, contacts)
+                .refresh_poses_owned_with_cycles(motion, traffic, &mut bodies, &world, contacts)
                 .map_err(|e| anyhow::anyhow!("native cycle presentation: {e:?}"))?;
         } else {
             bridge
-                .refresh_poses(motion, traffic, &world)
+                .refresh_poses_owned(motion, traffic, &mut bodies, &world)
                 .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
         }
         if let Some((view, crowd)) = self.crowd_visuals.as_mut().zip(self.city_crowd.as_ref()) {
@@ -1842,14 +2110,31 @@ impl App {
             self.started.is_some() && self.pending_restore.is_none(),
             "game is preparing or restoring"
         );
-        let mut snapshot = saves::Session::snapshot(
-            self.civil_clock.now()?.at_millis as f64,
-            &self.game,
-            &self.progress,
-            &mvp.car_paint,
-            self.car_key(),
-        )?;
+        let at = self.civil_clock.now()?.at_millis as f64;
+        let mut snapshot = if self.player_vehicle.city_id().is_some() {
+            saves::Session::snapshot_cycle(
+                at,
+                &self.game,
+                &self.progress,
+                saves::cycle::Descriptor {
+                    key: self.car_key(),
+                    paint: self
+                        .player_vehicle
+                        .city_paint()
+                        .context("controlled paint absent")?,
+                },
+            )?
+        } else {
+            saves::Session::snapshot(
+                at,
+                &self.game,
+                &self.progress,
+                &mvp.car_paint,
+                self.car_key(),
+            )?
+        };
         if self.game.driving
+            && self.game.car.two_wheel().is_none()
             && let Some(station) = self
                 .radio
                 .as_ref()
@@ -2842,6 +3127,8 @@ impl App {
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
         record["player_vehicle"] = self.player_vehicle_status();
+        record["hud"] =
+            serde_json::json!({"state":r.hud_status(),"cpu_bytes":r.retained_hud_cpu_bytes()});
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["audio_preferences"] = self.audio_preferences_status();
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
@@ -3147,12 +3434,23 @@ impl App {
                 }
             }
         }
+        if let Some((motion, bridge)) = &mut self.city_motion {
+            let bodies = self.player_vehicle.bodies(&mut self.game);
+            if let Some(traffic) = &mut self.city_traffic {
+                match bridge.presentation_readiness_owned(motion, traffic, &bodies, &world) {
+                    Ok(native_motion_bridge::PresentationReadiness::Ready) => {}
+                    Ok(native_motion_bridge::PresentationReadiness::SupportUnavailable) => return,
+                    Err(error) => {
+                        self.cycle_error = Some(format!("owned presentation readiness: {error:?}"));
+                        return;
+                    }
+                }
+            }
+        }
         if self.player_vehicle.city_id().is_some() {
             let result = self
-                .game
-                .car
-                .advance_cycle_lean(camera_dt)
-                .and_then(|_| self.game.car.advance_cycle_rider(camera_dt, true));
+                .player_vehicle
+                .advance_presentation(&mut self.game, camera_dt);
             if let Err(error) = result {
                 self.cycle_error = Some(format!("controlled rider clock: {error:?}"));
                 return;
@@ -3214,6 +3512,7 @@ impl App {
                 ))
             },
         );
+        let play_options = self.play_options();
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -3374,7 +3673,11 @@ impl App {
                     format!(
                         "{} - {}  {}",
                         mvp.world.index.area.to_uppercase(),
-                        if self.streaming.as_ref().is_some_and(|s| !s.can_tick(g)) {
+                        if self
+                            .streaming
+                            .as_ref()
+                            .is_some_and(|s| !s.can_tick_with_options(g, play_options))
+                        {
                             "LOADING"
                         } else if self.recovery.pending.is_some() {
                             "HOSPITAL"
@@ -3492,7 +3795,12 @@ impl App {
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         match bridge
-            .presentation_readiness(motion, traffic, &world)
+            .presentation_readiness_owned(
+                motion,
+                traffic,
+                &self.player_vehicle.bodies(&mut self.game),
+                &world,
+            )
             .map_err(|e| anyhow::anyhow!("cycle presentation readiness: {e:?}"))?
         {
             native_motion_bridge::PresentationReadiness::Ready => {}
@@ -3502,7 +3810,13 @@ impl App {
             .advance_cycle_presentation(traffic, motion, dt)
             .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
         bridge
-            .refresh_poses_with_cycles(motion, traffic, &world, contacts)
+            .refresh_poses_owned_with_cycles(
+                motion,
+                traffic,
+                &mut self.player_vehicle.bodies(&mut self.game),
+                &world,
+                contacts,
+            )
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
         view.plan_claims(
             bridge.merged_cycle_poses(traffic).copied(),
@@ -3527,7 +3841,13 @@ impl App {
             .map_err(|e| anyhow::anyhow!("loose cycle claim: {e:?}"))?;
         view.finish_claims()?;
         bridge
-            .refresh_poses_with_cycles(motion, traffic, &world, contacts)
+            .refresh_poses_owned_with_cycles(
+                motion,
+                traffic,
+                &mut self.player_vehicle.bodies(&mut self.game),
+                &world,
+                contacts,
+            )
             .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
         view.update_with_people(
             &mvp.avatar,
@@ -3632,6 +3952,7 @@ impl App {
             value["cycles"] = self.cycle_status();
             value["departures"] = self.departures_status();
             value["player_vehicle"] = self.player_vehicle_status();
+            value["hud"] = self.gpu.as_ref().map(|g|serde_json::json!({"state":g.renderer.hud_status(),"cpu_bytes":g.renderer.retained_hud_cpu_bytes()})).into();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -3690,6 +4011,14 @@ impl App {
                 Ok(()) => serde_json::json!({"save":self.saves.status()}),
                 Err(error) => serde_json::json!({"error":format!("{error:#}")}),
             };
+        }
+        if self.player_vehicle.city_id().is_some()
+            && matches!(
+                command,
+                Command::Reset | Command::Place { .. } | Command::Travel { .. }
+            )
+        {
+            return serde_json::json!({"error":"exit the controlled city vehicle before replacing the scene"});
         }
         if (self.recovery.state.wasted_t > 0. || self.recovery.pending.is_some())
             && matches!(
@@ -3835,11 +4164,9 @@ impl App {
                         let mut completed = 0;
                         let mut reason = "complete";
                         for _ in 0..count {
-                            if self
-                                .streaming
-                                .as_ref()
-                                .is_some_and(|s| !s.can_tick(&self.game))
-                            {
+                            if self.streaming.as_ref().is_some_and(|s| {
+                                !s.can_tick_with_options(&self.game, self.play_options())
+                            }) {
                                 reason = "ground";
                                 break;
                             }
@@ -3892,7 +4219,7 @@ impl App {
                     if self
                         .streaming
                         .as_ref()
-                        .is_none_or(|s| s.can_tick(&self.game))
+                        .is_none_or(|s| s.can_tick_with_options(&self.game, self.play_options()))
                     {
                         if let Err(e) = self.tick_game(dt) {
                             error = Some(format!("{e:#}"));
@@ -3907,11 +4234,11 @@ impl App {
                     error = Some("invalid step or controls".into());
                 }
             }
-            Command::Interact => {
-                if self.recovery.state.frozen > 0. || !self.game.interact(&world) {
-                    error = Some("interaction blocked, too far away or moving".into());
-                }
-            }
+            Command::Interact => match self.interact_native() {
+                Ok(true) => {}
+                Ok(false) => error = Some("interaction blocked, too far away or moving".into()),
+                Err(e) => error = Some(format!("{e:#}")),
+            },
             Command::Pause { value } => self.game.paused = value.unwrap_or(!self.game.paused),
             Command::Reset => {
                 self.game.reset();
@@ -4020,7 +4347,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -4121,12 +4448,17 @@ impl ApplicationHandler<Event> for App {
                 let Some(resume) = self.pending_restore.take() else {
                     return;
                 };
-                if self.menu_loading {
+                if self.menu_loading || resume.is_cycle() {
+                    let startup = !self.menu_loading;
                     let result = result
                         .map_err(anyhow::Error::msg)
                         .and_then(|foot| self.prepare_menu_candidate(resume, foot));
                     if let Err(error) = result {
-                        self.menu_load_failed(saves::load::Kind::Unsupported, error);
+                        if startup {
+                            self.fail(event_loop, format!("resume failed: {error:#}"));
+                        } else {
+                            self.menu_load_failed(saves::load::Kind::Unsupported, error);
+                        }
                     }
                     return;
                 }
@@ -4167,6 +4499,7 @@ impl ApplicationHandler<Event> for App {
                 if !self.menu_loading || serial != self.menu_load_serial {
                     return;
                 }
+                let startup = self.menu_candidate.as_ref().is_some_and(|c| c.startup);
                 match result {
                     Ok(data) => {
                         if let Some(candidate) = &mut self.menu_candidate {
@@ -4182,6 +4515,9 @@ impl ApplicationHandler<Event> for App {
                         if let Err(error) = self.maybe_commit_menu_load() {
                             self.menu_load_failed(saves::load::Kind::Unsupported, error);
                         }
+                    }
+                    Err(error) if startup => {
+                        self.fail(event_loop, format!("resume auto write failed: {error:#}"))
                     }
                     Err(error) => self.menu_load_failed(error.kind(), error),
                 }
@@ -4304,8 +4640,13 @@ impl ApplicationHandler<Event> for App {
                     if let Some(at) = at {
                         self.game.walker.x = at[0];
                         self.game.walker.y = at[1];
-                        self.game.car =
-                            sop_core::driving::Car::new(at[0] - 2., at[1] + 5., self.game.walker.h);
+                        if !resume.as_ref().is_some_and(|r| r.is_cycle()) {
+                            self.game.car = sop_core::driving::Car::new(
+                                at[0] - 2.,
+                                at[1] + 5.,
+                                self.game.walker.h,
+                            );
+                        }
                     }
                 }
                 if resume.is_some() {
@@ -4654,11 +4995,8 @@ impl ApplicationHandler<Event> for App {
                                 if self.recovery.state.frozen <= 0.
                                     && self.recovery.pending.is_none() =>
                             {
-                                if let Some(mvp) = &self.mvp {
-                                    self.game.interact(&GroundView::new(
-                                        &mvp.world,
-                                        self.streaming.as_ref(),
-                                    ));
+                                if let Err(error) = self.interact_native() {
+                                    tracing::warn!(%error,"interaction refused");
                                 }
                             }
                             KeyCode::KeyP => self.game.paused = !self.game.paused,
@@ -4671,7 +5009,8 @@ impl ApplicationHandler<Event> for App {
                             }
                             KeyCode::KeyR
                                 if self.recovery.state.wasted_t <= 0.
-                                    && self.recovery.pending.is_none() =>
+                                    && self.recovery.pending.is_none()
+                                    && self.player_vehicle.city_id().is_none() =>
                             {
                                 self.game.reset();
                                 self.reset_car_presentation()
@@ -4795,10 +5134,11 @@ impl ApplicationHandler<Event> for App {
                     {
                         let _ = w.request_inner_size(PhysicalSize::new(size[0], size[1]));
                     }
-                    if interact && let Some(mvp) = &self.mvp {
-                        let success = self
-                            .game
-                            .interact(&GroundView::new(&mvp.world, self.streaming.as_ref()));
+                    if interact {
+                        let success = self.interact_native().unwrap_or_else(|error| {
+                            tracing::warn!(%error,"benchmark interaction refused");
+                            false
+                        });
                         self.profiler.marker(
                             "interaction",
                             serde_json::json!({"success":success,"driving":self.game.driving}),
@@ -4815,12 +5155,13 @@ impl ApplicationHandler<Event> for App {
                 }
                 sample.driver_ms = elapsed(driver_clock);
                 let stream_clock = self.profiler.clock();
+                let play_options = self.play_options();
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     let eye = self
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]])
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
-                    if let Err(e) = stream.update(
+                    if let Err(e) = stream.update_with_options(
                         &mut self.game,
                         StreamView {
                             eye,
@@ -4834,6 +5175,7 @@ impl ApplicationHandler<Event> for App {
                             .iter()
                             .flat_map(|t| t.poses())
                             .chain(self.city_motion.iter().flat_map(|(_, b)| b.loose_poses()))
+                            .filter(|p| Some(p.id) != self.player_vehicle.city_id())
                             .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.]))
                             .chain(
                                 self.city_traffic
@@ -4844,6 +5186,7 @@ impl ApplicationHandler<Event> for App {
                                             .iter()
                                             .flat_map(|(_, b)| b.loose_cycle_poses()),
                                     )
+                                    .filter(|p| Some(p.id) != self.player_vehicle.city_id())
                                     .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.])),
                             )
                             .chain(
@@ -4857,7 +5200,12 @@ impl ApplicationHandler<Event> for App {
                                     .iter()
                                     .filter_map(|c| c.pending())
                                     .map(|p| ([p.x, p.y], [p.x, p.y])),
-                            ),
+                            )
+                            .chain(self.player_vehicle.parked().map(|p| {
+                                let c = &p.car;
+                                ([c.x, c.y], [c.x + c.vx * 3., c.y + c.vy * 3.])
+                            })),
+                        play_options,
                         &mut gpu.renderer,
                         &self.runtime,
                         &self.proxy,
@@ -4877,7 +5225,7 @@ impl ApplicationHandler<Event> for App {
                     && self
                         .streaming
                         .as_ref()
-                        .is_none_or(|s| s.can_tick(&self.game))
+                        .is_none_or(|s| s.can_tick_with_options(&self.game, self.play_options()))
                     && self.mvp.is_some()
                 {
                     if let Err(e) = self.tick_game(dt) {
