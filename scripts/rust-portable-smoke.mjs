@@ -32,8 +32,15 @@ export function launcherArguments(folder,launcher,port,resume){
   return ['/d','/s','/c',`""${join(folder,launcher)}" ${args.join(' ')}"`];
 }
 export function confirmsPort(text,port){
-  return text.replace(/\x1b\[[0-9;]*m/g,'').split('\n').some(line=>
-    line.includes('native test API listening')&&new RegExp(`\\bport[=:]\\s*${port}\\b`).test(line));
+  return text.replace(/\x1b\[[0-9;]*m/g,'').split('\n').some(raw=>{
+    const line=raw.trim();
+    if(line.startsWith('{')){
+      try{const event=JSON.parse(line);return event.target==='sop_native::test_server'
+        &&event.fields?.message==='native test API listening'&&event.fields.port===port;}
+      catch{return false;}
+    }
+    return line.includes('native test API listening')&&new RegExp(`\\bport[=:]\\s*${port}\\b`).test(line);
+  });
 }
 function valid(s){
   assert.equal(s.handling,'physical');
@@ -56,6 +63,13 @@ export function selfTest(){
   assert(!confirmsPort('native test API listening port=345678',34567));
   assert(!confirmsPort('other native port=34567',34567));
   assert(!confirmsPort('native test API listening port=34566',34567));
+  const actual={timestamp:'2026-12-01T00:10:00Z',level:'INFO',fields:{message:'native test API listening',port:52927},target:'sop_native::test_server'};
+  assert(confirmsPort(JSON.stringify(actual)+'\r\n',52927));
+  assert(!confirmsPort(JSON.stringify(actual),52928));
+  assert(!confirmsPort(JSON.stringify({...actual,fields:{...actual.fields,message:'other native message'}}),52927));
+  assert(!confirmsPort(JSON.stringify({...actual,target:'other_server'}),52927));
+  assert(!confirmsPort(JSON.stringify({...actual,fields:{...actual.fields,port:'52927'}}),52927));
+  assert(!confirmsPort('{"fields":"native test API listening port=52927"',52927));
   console.log('Portable smoke CPU contracts passed; no launcher/game was run.');
 }
 
