@@ -78,6 +78,7 @@ pub struct SourceFramePacket {
     atmosphere: Option<AtmosphericFrame>,
     native_stone: Option<crate::native_stone::NativeStoneFrame>,
     native_display: Option<crate::native_display::NativeDisplayFrame>,
+    native_windows: Option<crate::native_windows::NativeWindowFrame>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AtmosphericFrame {
@@ -103,10 +104,11 @@ impl SourceFramePacket {
             atmosphere: None,
             native_stone: None,
             native_display: None,
+            native_windows: None,
         })
     }
     /// Shared lighting/grade/atmosphere packet only. Optional material writes
-    /// add192B/two calls for ready stone and32B/one call for ready display in
+    /// add192B/two calls for ready stone and32B/one call EACH for display/windows in
     /// DrawStats only when the matching optional packets/kits are used.
     pub const fn upload_bytes(&self) -> u64 {
         if self.atmosphere.is_some() { 480 } else { 176 }
@@ -153,6 +155,7 @@ impl SourceFramePacket {
             .check_camera(frame.camera(), extent)?;
         self.native_stone = Some(frame);
         self.native_display = None;
+        self.native_windows = None;
         Ok(self)
     }
     pub fn with_native_display(mut self, close_relief: bool) -> Result<Self> {
@@ -161,7 +164,19 @@ impl SourceFramePacket {
                 .context("display packet requires native stone snapshot")?,
             close_relief,
         ));
+        self.native_windows = None;
         Ok(self)
+    }
+    pub fn with_native_windows(mut self, room_detail: bool) -> Result<Self> {
+        self.native_windows = Some(crate::native_windows::NativeWindowFrame::new(
+            self.native_display
+                .context("windows require same display snapshot")?,
+            room_detail,
+        ));
+        Ok(self)
+    }
+    pub fn native_window_frame(&self) -> Option<&crate::native_windows::NativeWindowFrame> {
+        self.native_windows.as_ref()
     }
     pub fn native_display_frame(&self) -> Option<&crate::native_display::NativeDisplayFrame> {
         self.native_display.as_ref()
@@ -1013,6 +1028,15 @@ impl Renderer {
                     .context("display missing same stone snapshot")?,
             )?;
         }
+        if let Some(frame) = &packet.native_windows {
+            frame.check(&camera, &packet.lighting)?;
+            frame.check_display(
+                packet
+                    .native_display
+                    .as_ref()
+                    .context("windows missing same display snapshot")?,
+            )?;
+        }
         if let Some(cars) = &self.city_cars {
             ensure!(
                 source.traffic.is_some(),
@@ -1042,6 +1066,15 @@ impl Renderer {
         } else {
             None
         };
+        let windows =
+            if let (Some(kit), Some(frame), Some((display, _, stone_kit)), Some((_, _, token))) =
+                (&self.native_windows, &packet.native_windows, display, stone)
+            {
+                kit.check(&self.lighting_owner, token, stone_kit, display)?;
+                Some((kit, frame, stone_kit))
+            } else {
+                None
+            };
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1064,6 +1097,9 @@ impl Renderer {
             kit.upload(&self.queue, &self.lighting_owner, token, frame)?;
         }
         if let Some((kit, frame, _)) = display {
+            kit.upload(&self.queue, frame);
+        }
+        if let Some((kit, frame, _)) = windows {
             kit.upload(&self.queue, frame);
         }
         let mut encoder = self
@@ -1194,6 +1230,7 @@ impl Renderer {
                         let typed = match chunk.family {
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
+                            sop_world::facade_route::FacadeFamily::Atlas => windows.is_some(),
                         };
                         let state = (chunk.family, typed);
                         if facade_state != Some(state) {
@@ -1203,6 +1240,10 @@ impl Renderer {
                                 }
                                 sop_world::facade_route::FacadeFamily::Display if typed => {
                                     let (kit, _, stone) = display.unwrap();
+                                    kit.bind(&mut pass, stone);
+                                }
+                                sop_world::facade_route::FacadeFamily::Atlas if typed => {
+                                    let (kit, _, stone) = windows.unwrap();
                                     kit.bind(&mut pass, stone);
                                 }
                                 _ => {
@@ -1218,9 +1259,12 @@ impl Renderer {
                         if chunk.family == sop_world::facade_route::FacadeFamily::Stone {
                             stats.world_stone_draws += 1;
                             stats.world_stone_fallback_draws += u64::from(!typed);
-                        } else {
+                        } else if chunk.family == sop_world::facade_route::FacadeFamily::Display {
                             stats.world_display_draws += 1;
                             stats.world_display_fallback_draws += u64::from(!typed);
+                        } else {
+                            stats.world_atlas_draws += 1;
+                            stats.world_atlas_fallback_draws += u64::from(!typed);
                         }
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
@@ -1315,6 +1359,11 @@ impl Renderer {
         if self.profiling {
             let mut uploads = self.uploads.lock().unwrap();
             stats.upload_bytes = uploads.0
+                + if windows.is_some() {
+                    crate::native_windows::FRAME_UPLOAD_BYTES
+                } else {
+                    0
+                }
                 + if display.is_some() {
                     crate::native_display::FRAME_UPLOAD_BYTES
                 } else {
@@ -1332,6 +1381,7 @@ impl Renderer {
                     0
                 };
             stats.upload_calls = uploads.1
+                + u64::from(windows.is_some())
                 + u64::from(display.is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())

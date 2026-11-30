@@ -196,8 +196,8 @@ fn cache_applies_visibility_after_roofs_and_keeps_cpu_owner() {
     assert!(owner.upgrade().is_none());
 }
 #[test]
-fn display_is_typed_once_and_joinery_stays_ordinary_fallback() {
-    for (kind, typed) in [(9., true), (5., false), (1., false)] {
+fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
+    for (kind, typed) in [(9., true), (5., true), (1., true), (7., false)] {
         let (i, s) = inputs();
         let mut caches = Memory::default();
         caches
@@ -217,9 +217,16 @@ fn display_is_typed_once_and_joinery_stays_ordinary_fallback() {
         assert_eq!(t.facade_chunks.len(), usize::from(typed));
         if typed {
             let c = &t.facade_chunks[0];
-            assert_eq!(c.family, sop_world::facade_route::FacadeFamily::Display);
+            assert_eq!(
+                c.family,
+                if kind == 9. {
+                    sop_world::facade_route::FacadeFamily::Display
+                } else {
+                    sop_world::facade_route::FacadeFamily::Atlas
+                }
+            );
             assert_eq!(c.geometry.indices, [0, 1, 2]);
-            assert!(c.geometry.attributes.iter().all(|a| a.detail[2] == 9.));
+            assert!(c.geometry.attributes.iter().all(|a| a.detail[2] == kind));
             assert_eq!(c.bytes(), 3 * (44 + 36 + 4));
         }
         assert!(t.chunks.iter().any(|c| c.visibility.above_only));

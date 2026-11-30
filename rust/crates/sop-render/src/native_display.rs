@@ -23,6 +23,9 @@ pub struct DisplayUniform {
     parameters: [f32; 4],
 }
 impl NativeDisplayFrame {
+    pub(crate) fn stone(&self) -> NativeStoneFrame {
+        self.stone
+    }
     pub fn new(stone: NativeStoneFrame, close_relief: bool) -> Self {
         Self {
             uniform: DisplayUniform {
@@ -75,7 +78,7 @@ pub fn sampler(strips: bool) -> wgpu::SamplerDescriptor<'static> {
         ..Default::default()
     }
 }
-fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
+pub(crate) fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     let mut e = crate::native_stone::material_layout_entries().to_vec();
     for (binding, sample) in [(4, true), (5, false), (6, true), (7, false)] {
         let mut v = e[if sample { 1 } else { 2 }];
@@ -85,6 +88,7 @@ fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     e
 }
 pub(crate) struct ReadyNativeDisplay {
+    pub(crate) token: Arc<()>,
     owner: Arc<()>,
     shared: Arc<()>,
     stone: Arc<()>,
@@ -259,6 +263,7 @@ impl ReadyNativeDisplay {
             "source display preparation {validation:?} {oom:?}"
         );
         Ok(Self {
+            token: Arc::new(()),
             owner: owner.clone(),
             shared: shared.clone(),
             stone: stone.token.clone(),
@@ -291,6 +296,11 @@ impl ReadyNativeDisplay {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &self.material, &[]);
         stone.bind_transform(pass);
+    }
+    pub(crate) fn views(&self) -> [wgpu::TextureView; 2] {
+        self._textures
+            .each_ref()
+            .map(|t| t.create_view(&Default::default()))
     }
 }
 

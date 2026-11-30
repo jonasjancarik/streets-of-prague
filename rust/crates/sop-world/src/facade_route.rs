@@ -19,6 +19,7 @@ mod display;
 pub enum FacadeFamily {
     Stone,
     Display,
+    Atlas,
 }
 /// Both streams and the FlatLit fallback travel under one tile ticket.
 pub struct FacadeChunk {
@@ -107,7 +108,7 @@ impl PreparedTile {
             .map(|c| c.geometry)
             .collect())
     }
-    /// Complete live primary wall: stone2..4 and display9 get typed streams;
+    /// Complete live primary wall: stone2..4, display9 and atlas1/5 get typed streams;
     /// remaining kinds retain ordinary fine FlatLit geometry. Every typed
     /// stream also keeps its44/index fallback. Cache v1 stays unchanged.
     pub fn apply_families(&self, coarse: &mut Mesh) -> Result<Vec<FacadeChunk>> {
@@ -141,7 +142,7 @@ impl PreparedTile {
                     .counts
                     .iter()
                     .enumerate()
-                    .filter(|(k, _)| !(2..=4).contains(k) && !(displays && *k == 9))
+                    .filter(|(k, _)| !(2..=4).contains(k) && !(displays && matches!(*k, 1 | 5 | 9)))
                     .map(|(_, n)| n * 3)
                     .sum::<usize>(),
         )?;
@@ -170,7 +171,7 @@ impl PreparedTile {
             let f = g.facade.complete().input();
             for t in 0..f.position.len() / 9 {
                 let kind = f.detail[t * 12 + 2] as usize;
-                if (2..=4).contains(&kind) || (displays && kind == 9) {
+                if (2..=4).contains(&kind) || (displays && matches!(kind, 1 | 5 | 9)) {
                     continue;
                 }
                 for v in t * 3..t * 3 + 3 {
@@ -191,12 +192,22 @@ impl PreparedTile {
                     }),
             );
             if displays {
-                chunks.extend(display::partition(g.facade.complete())?.into_iter().map(
-                    |geometry| FacadeChunk {
-                        family: FacadeFamily::Display,
-                        geometry,
-                    },
-                ));
+                chunks.extend(
+                    display::partition(g.facade.complete(), FacadeFamily::Display)?
+                        .into_iter()
+                        .map(|geometry| FacadeChunk {
+                            family: FacadeFamily::Display,
+                            geometry,
+                        }),
+                );
+                chunks.extend(
+                    display::partition(g.facade.complete(), FacadeFamily::Atlas)?
+                        .into_iter()
+                        .map(|geometry| FacadeChunk {
+                            family: FacadeFamily::Atlas,
+                            geometry,
+                        }),
+                );
             }
         }
         if fine_start < next.vertices.len() {

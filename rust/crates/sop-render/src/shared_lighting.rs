@@ -367,6 +367,7 @@ impl Renderer {
         self.shared_atmosphere = None;
         self.native_stone = None;
         self.native_display = None;
+        self.native_windows = None;
         self.source_generation = generation;
         Ok(())
     }

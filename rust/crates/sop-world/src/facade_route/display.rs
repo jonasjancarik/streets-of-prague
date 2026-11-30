@@ -1,6 +1,14 @@
-//! Static source kind9 only. No guessed UVs or material tags.
+//! Static source display9 and atlas1/5. No guessed UVs or material tags.
 use super::*;
-pub(super) fn partition(source: &building_stone::CompleteFacade) -> Result<Vec<StoneChunk>> {
+pub(super) fn partition(
+    source: &building_stone::CompleteFacade,
+    family: FacadeFamily,
+) -> Result<Vec<StoneChunk>> {
+    let selected = |kind: f32| match family {
+        FacadeFamily::Display => kind == 9.,
+        FacadeFamily::Atlas => kind == 1. || kind == 5.,
+        FacadeFamily::Stone => false,
+    };
     let f = source.input();
     let n = source.positions().len() / 3;
     ensure!(n <= 131070 / 3, "display source triangle cap");
@@ -9,12 +17,12 @@ pub(super) fn partition(source: &building_stone::CompleteFacade) -> Result<Vec<S
         .as_chunks::<3>()
         .0
         .iter()
-        .filter(|t| t[0][2] == 9.)
+        .filter(|t| selected(t[0][2]))
         .count();
     let mut order = Vec::new();
     order.try_reserve_exact(count)?;
     for (t, p) in source.positions().as_chunks::<3>().0.iter().enumerate() {
-        if source.details()[t * 3][2] != 9. {
+        if !selected(source.details()[t * 3][2]) {
             continue;
         }
         let c = [

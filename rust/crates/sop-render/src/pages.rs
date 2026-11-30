@@ -86,6 +86,18 @@ impl Renderer {
             })
             .sum()
     }
+    pub fn world_atlas_chunks(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .map(|p| {
+                p.stone
+                    .iter()
+                    .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Atlas)
+                    .count()
+            })
+            .sum()
+    }
     pub fn world_triangles(&self) -> u64 {
         self.vertex_count as u64 / 3
             + self
@@ -198,6 +210,15 @@ impl Renderer {
             anyhow::ensure!(
                 chunk.attributes.iter().all(|a| a.detail[2] == 9.),
                 "display chunk contains non-display surfaces"
+            );
+        }
+        if family == sop_world::facade_route::FacadeFamily::Atlas {
+            anyhow::ensure!(
+                chunk
+                    .attributes
+                    .iter()
+                    .all(|a| a.detail[2] == 1. || a.detail[2] == 5.),
+                "atlas chunk contains unsupported surfaces"
             );
         }
         self.device_loss
