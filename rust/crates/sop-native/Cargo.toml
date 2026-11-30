@@ -26,4 +26,5 @@ clap = { version = "=4.5.51", features = ["derive"] }
 png = "=0.18.0"
 glam.workspace = true
 rodio = { version = "=0.23.0", default-features = false, features = ["playback", "wav", "mp4"] }
+symphonia = { version = "=0.5.5", default-features = false, features = ["mp3"] }
 jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }

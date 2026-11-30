@@ -7,6 +7,16 @@ Sound, start a worker/network task, decode anything, request a station, or chang
 native RadioUnavailable/settings/main behavior. The existing controlled facade
 is in [rust-radio-facade-audio.md](rust-radio-facade-audio.md).
 
+Root has now separately pinned native-only direct Symphonia 0.5.5 with default
+features disabled and `mp3` enabled. Cargo added only
+`symphonia-bundle-mp3` 0.5.5, registry checksum
+`4872dd6bb56bf5eac799e3e957aa1981086c3e613b27e0ac23b176054f7c57ed`;
+no existing package version changed. This prepares the next decoder checkpoint.
+The media implementation below remains dependency-free and test-only. Fetching
+and compiling a codec does not establish live decoding, HTTP or station readiness.
+The upstream MPL-2.0 notice/source links are retained in the audio notices;
+distribution licence aggregation and platform acceptance remain Stage 9 gates.
+
 ## Source controls and admission
 
 Owner::effects(host) implements the existing source Effects interface. A complete
