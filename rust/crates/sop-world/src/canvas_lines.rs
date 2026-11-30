@@ -96,6 +96,12 @@ pub enum Draw<'a> {
         cap: Cap,
         paint: Paint,
     },
+    ClosedStroke {
+        /// Each source ring is explicitly closePath'ed, sharing one stroke.
+        rings: &'a [Ring],
+        width: f32,
+        paint: Paint,
+    },
 }
 #[derive(Debug)]
 pub struct Image {
@@ -165,7 +171,10 @@ pub fn render_opaque(
     if draws.len() > limits.polygons {
         return Err(Error::Limit);
     }
-    if draws.iter().any(|d| matches!(d, Draw::Stroke { .. })) {
+    if draws
+        .iter()
+        .any(|d| matches!(d, Draw::Stroke { .. } | Draw::ClosedStroke { .. }))
+    {
         return stroke::render(width, height, draws, limits);
     }
     render(
@@ -175,7 +184,9 @@ pub fn render_opaque(
             Draw::Fill { polygons, paint } => {
                 polygons.iter().map(move |p| (paint, p, Rule::EvenOdd))
             }
-            Draw::Stroke { .. } => unreachable!("stroke commands use the prepared path"),
+            Draw::Stroke { .. } | Draw::ClosedStroke { .. } => {
+                unreachable!("stroke commands use the prepared path")
+            }
         }),
         limits,
         false,

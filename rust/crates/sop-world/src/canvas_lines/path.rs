@@ -110,7 +110,10 @@ pub(super) fn convex(polygon: &Polygon, work: &mut Work) -> Result<bool, Error> 
     }
     Ok(c.vector(c.first_vec) && c.reversals < 3)
 }
-fn rectangle(polygon: &Polygon, work: &mut Work) -> Result<Option<[f32; 4]>, Error> {
+pub(super) fn rectangle(
+    polygon: &[super::Ring],
+    work: &mut Work,
+) -> Result<Option<[f32; 4]>, Error> {
     let mut rings = polygon.iter().filter(|r| !r.is_empty());
     let Some(r) = rings.next() else {
         return Ok(None);

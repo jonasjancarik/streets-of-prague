@@ -30,3 +30,6 @@ has its own retained notice under `../chromium`.
 
 [Red-channel contract](../../../docs/rust-canvas-red.md) records actual source
 Color32/Sk4px scaling and Black/Opaque two-pixel dispatch for tree land labels.
+
+[Closed-stroke contract](../../../docs/rust-canvas-closed.md) records source
+close/join, separate reversed inner rings and the actual rectangle stroke path.

@@ -127,18 +127,19 @@ fn join<'a>(
     push(inner, pivot, work)?;
     push(inner, sub(pivot, after), work)
 }
-pub(super) fn point_bound(lines: &[Ring]) -> Result<usize, Error> {
+pub(super) fn point_bound(lines: &[Ring], closed: bool) -> Result<usize, Error> {
     let n = lines
         .iter()
         .try_fold(0usize, |a, r| a.checked_add(r.len()).ok_or(Error::Limit))?;
     n.checked_mul(6)
-        .and_then(|v| v.checked_add(lines.len().checked_mul(8)?))
+        .and_then(|v| v.checked_add(lines.len().checked_mul(if closed { 14 } else { 8 })?))
         .ok_or(Error::Limit)
 }
 pub(super) fn prepare(
     lines: &[Ring],
     width: f32,
     cap_kind: Cap,
+    closed: bool,
     limits: Limits,
     work: &mut Work,
 ) -> Result<Polygon, Error> {
@@ -153,7 +154,10 @@ pub(super) fn prepare(
     // SkPathBuilder replaces consecutive moves and TrimmedBounds ignores the
     // final move; move-only contours therefore do not contribute here. This
     // does not prune individual zero segments in a nondegenerate path.
-    let mut points = lines.iter().filter(|r| r.len() > 1).flatten();
+    let mut points = lines
+        .iter()
+        .filter(|r| if closed { !r.is_empty() } else { r.len() > 1 })
+        .flatten();
     let Some(first) = points.next() else {
         return Ok(Vec::new());
     };
@@ -170,10 +174,74 @@ pub(super) fn prepare(
     }
     let mut result = Vec::new();
     result
-        .try_reserve_exact(lines.len())
+        .try_reserve_exact(
+            lines
+                .len()
+                .checked_mul(if closed { 2 } else { 1 })
+                .ok_or(Error::Limit)?,
+        )
         .map_err(|_| Error::Allocation)?;
     let last = lines.iter().rposition(|r| !r.is_empty());
     let radius = width / 2.;
+    // SkStroke::strokePath detects an explicitly closed single rectangle before
+    // constructing the general stroker. For a thin rectangle no inner contour
+    // is emitted at all; constructing two overlapping outlines is not equal.
+    if closed && let Some(rect) = super::path::rectangle(lines, work)? {
+        let line = lines.iter().find(|r| !r.is_empty()).ok_or(Error::Invalid)?;
+        let first = line[0];
+        let mut before: Option<Point> = None;
+        let mut clockwise = true;
+        for p in line.iter().skip(1).chain(std::iter::once(&first)) {
+            work.take(1)?;
+            let delta = sub(*p, first);
+            if delta == [0., 0.] {
+                continue;
+            }
+            if let Some(prev) = before {
+                let cross = prev[0] * delta[1] - prev[1] * delta[0];
+                if cross != 0. {
+                    clockwise = cross > 0.;
+                    break;
+                }
+            } else {
+                before = Some(delta);
+            }
+        }
+        let mut make_rect = |r: [f32; 4], cw: bool| -> Result<Ring, Error> {
+            let mut ring = Vec::new();
+            ring.try_reserve_exact(4).map_err(|_| Error::Allocation)?;
+            let points = if cw {
+                [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]
+            } else {
+                [[r[0], r[1]], [r[0], r[3]], [r[2], r[3]], [r[2], r[1]]]
+            };
+            for point in points {
+                push(&mut ring, point, work)?;
+            }
+            Ok(ring)
+        };
+        result.push(make_rect(
+            [
+                rect[0] - radius,
+                rect[1] - radius,
+                rect[2] + radius,
+                rect[3] + radius,
+            ],
+            clockwise,
+        )?);
+        if width < (rect[2] - rect[0]).min(rect[3] - rect[1]) {
+            result.push(make_rect(
+                [
+                    rect[0] + radius,
+                    rect[1] + radius,
+                    rect[2] - radius,
+                    rect[3] - radius,
+                ],
+                !clockwise,
+            )?);
+        }
+        return Ok(result);
+    }
     for (ri, line) in lines.iter().enumerate() {
         work.take(1)?;
         let Some(&first) = line.first() else {
@@ -182,7 +250,7 @@ pub(super) fn prepare(
         let capacity = line
             .len()
             .checked_mul(6)
-            .and_then(|n| n.checked_add(8))
+            .and_then(|n| n.checked_add(if closed { 14 } else { 8 }))
             .ok_or(Error::Limit)?;
         let mut outer = Vec::new();
         outer
@@ -192,10 +260,23 @@ pub(super) fn prepare(
         inner
             .try_reserve_exact(capacity)
             .map_err(|_| Error::Allocation)?;
-        let (mut prev, mut prev_normal, mut prev_unit, mut first_normal, mut first_outer) =
-            (first, [0., 0.], [0., 0.], [0., 0.], [0., 0.]);
+        let (
+            mut prev,
+            mut prev_normal,
+            mut prev_unit,
+            mut first_normal,
+            mut first_outer,
+            mut first_unit,
+        ) = (first, [0., 0.], [0., 0.], [0., 0.], [0., 0.], [0., 0.]);
         let mut segments = 0;
-        for (i, &curr) in line.iter().enumerate().skip(1) {
+        let closing = closed && line.last() != Some(&first);
+        for (i, &curr) in line
+            .iter()
+            .skip(1)
+            .chain(closing.then_some(&first))
+            .enumerate()
+            .map(|(i, p)| (i + 1, p))
+        {
             work.take(1)?;
             let delta = sub(curr, prev);
             let teeny = delta.iter().all(|v| v.abs() <= 1. / 16384.);
@@ -224,6 +305,7 @@ pub(super) fn prepare(
                 ([1., 0.], [radius, 0.])
             };
             if segments == 0 {
+                first_unit = unit;
                 first_normal = normal;
                 first_outer = add(prev, normal);
                 push(&mut outer, first_outer, work)?;
@@ -239,6 +321,25 @@ pub(super) fn prepare(
             segments += 1;
         }
         if segments > 0 {
+            if closed {
+                join(
+                    &mut outer, &mut inner, prev_unit, prev, first_unit, radius, work,
+                )?;
+                // Source closes outer and emits reversed inner as its OWN ring.
+                // No cap connects them; winding leaves the source center hole.
+                if outer
+                    .iter()
+                    .chain(&inner)
+                    .flatten()
+                    .any(|x| x.abs() > limits.coordinate)
+                {
+                    return Err(Error::Limit);
+                }
+                inner.reverse();
+                result.push(outer);
+                result.push(inner);
+                continue;
+            }
             // A following moveTo finishes the previous contour with false;
             // done() uses lastSegment==line only for the final active contour.
             cap(
@@ -336,7 +437,13 @@ pub(super) fn render(
                 lines,
                 width: stroke_width,
                 ..
+            }
+            | Draw::ClosedStroke {
+                rings: lines,
+                width: stroke_width,
+                ..
             } => {
+                let closed = matches!(draw, Draw::ClosedStroke { .. });
                 if !stroke_width.is_finite() || stroke_width <= 0. {
                     return Err(Error::Invalid);
                 }
@@ -344,14 +451,22 @@ pub(super) fn render(
                     return Err(Error::Unsupported);
                 }
                 plus(&mut polygons, 1)?;
-                plus(&mut contours, lines.len())?;
-                let bound = point_bound(lines)?;
+                plus(
+                    &mut contours,
+                    lines
+                        .len()
+                        .checked_mul(if closed { 2 } else { 1 })
+                        .ok_or(Error::Limit)?,
+                )?;
+                let bound = point_bound(lines, closed)?;
                 plus(&mut points, bound)?;
                 maximum = maximum.max(bound);
                 let bytes = bound
                     .checked_mul(std::mem::size_of::<Point>() * 2)
                     .and_then(|n| {
-                        n.checked_add(lines.len().checked_mul(std::mem::size_of::<Ring>())?)
+                        n.checked_add(lines.len().checked_mul(
+                            std::mem::size_of::<Ring>() * (if closed { 2 } else { 1 }),
+                        )?)
                     })
                     .ok_or(Error::Limit)?;
                 plus(&mut owned, bytes)?;
@@ -429,7 +544,19 @@ pub(super) fn render(
                 cap,
                 paint,
             } => {
-                let polygon = prepare(lines, width, cap, limits, &mut work)?;
+                let polygon = prepare(lines, width, cap, false, limits, &mut work)?;
+                prepared.push(Prepared {
+                    paint,
+                    rule: Rule::NonZero,
+                    geometry: Geometry::Owned(polygon),
+                });
+            }
+            Draw::ClosedStroke {
+                rings,
+                width,
+                paint,
+            } => {
+                let polygon = prepare(rings, width, Cap::Butt, true, limits, &mut work)?;
                 prepared.push(Prepared {
                     paint,
                     rule: Rule::NonZero,
