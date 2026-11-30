@@ -28,20 +28,31 @@ fn blocked(view: &impl Ground, world: &impl Ground, x: f64, y: f64) -> bool {
 /// NativeWorld readiness is tile-local, so these bounded probes include every
 /// loaded-tile seam in this <=32m square. This is not a generic source lease.
 pub fn ready(car: &Car, world: &impl Ground, dt: f64) -> bool {
-    if body_contact::validate(car).is_err() || !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
-        return false;
+    readiness(car, world, dt).is_ok()
+}
+/// Distinguish genuinely missing world data from invalid bodies/resource bounds.
+/// Callers holding one parked actor must not turn every invalid state into a
+/// streaming hold. The compatibility ready() predicate remains unchanged.
+pub fn readiness(car: &Car, world: &impl Ground, dt: f64) -> Result<(), Error> {
+    body_contact::validate(car).map_err(Error::Motion)?;
+    if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
+        return Err(Error::Invalid);
     }
     let radius =
         (car.dimensions().length / 2. + car.dimensions().width / 2. + car.speed() * dt + 2.5)
             .max(8.);
     if radius > 16. {
-        return false;
+        return Err(Error::Invalid);
     }
-    [-radius, 0., radius].into_iter().all(|dx| {
+    if [-radius, 0., radius].into_iter().all(|dx| {
         [-radius, 0., radius]
             .into_iter()
             .all(|dy| world.ready(car.x + dx, car.y + dy))
-    })
+    }) {
+        Ok(())
+    } else {
+        Err(Error::Unready)
+    }
 }
 /// None is source null-control, non-driven coast. Existing Physics persists
 /// until planted, then clears; new AI loose cars never receive new Physics.

@@ -118,6 +118,9 @@ pub struct PlayOptions {
     /// Actual host weather/tuning. Defaults retain the existing dry MVP.
     pub road_conditions: crate::vehicle::RoadConditions,
     pub cycle_tuning: crate::two_wheel::Tuning,
+    /// NativeKnown opt-in: unavailable unoccupied car holds independently while
+    /// the actual on-foot footprint stays ready. Driving/boarding never bypass.
+    pub actor_local_parked_car: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
@@ -141,6 +144,8 @@ pub struct Game {
     pub last_impact: f64,
     pub distance_walked: f64,
     pub distance_driven: f64,
+    #[serde(skip)]
+    pub car_held: bool,
     #[serde(skip)]
     pub camera: Chase,
     #[serde(skip)]
@@ -172,6 +177,7 @@ impl Default for Game {
             last_impact: 0.,
             distance_walked: 0.,
             distance_driven: 0.,
+            car_held: false,
             camera: Chase::default(),
             orbit_age: 0.,
         }
@@ -373,10 +379,33 @@ impl Game {
     /// Shared preflight lets host Clock/Health run before movement without
     /// advancing them on a native streaming/paused admission failure.
     pub fn step_ready(&self, ground: &impl Ground, dt: f64) -> bool {
-        !self.paused
-            && dt.is_finite()
-            && dt > 0.
-            && native_car::ready(&self.car, ground, dt.min(0.05))
+        self.step_ready_with_options(ground, dt, PlayOptions::default())
+    }
+    /// Shared with the host's streaming/demand policy: body identity is not a
+    /// reason to demand a far parked hatch for local pedestrian movement.
+    pub fn requires_car_support(&self, options: PlayOptions) -> bool {
+        self.driving || self.boarding.active() || !options.actor_local_parked_car
+    }
+    pub fn step_ready_with_options(
+        &self,
+        ground: &impl Ground,
+        dt: f64,
+        options: PlayOptions,
+    ) -> bool {
+        if self.paused || !dt.is_finite() || dt <= 0. {
+            return false;
+        }
+        let car_ready = native_car::readiness(&self.car, ground, dt.min(0.05));
+        let actors_ready = if self.requires_car_support(options) {
+            car_ready.is_ok()
+        } else {
+            matches!(car_ready, Ok(()) | Err(native_car::Error::Unready))
+                && self.car_support.height.is_none_or(f64::is_finite)
+                && [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
+                    .into_iter()
+                    .all(|[x, y]| ground.ready(self.walker.x + x, self.walker.y + y))
+        };
+        actors_ready
             && (!self.boarding.active() || self.walker.down > 0. || self.boarding_ready(ground))
     }
     pub fn tick_with_options(
@@ -387,7 +416,7 @@ impl Game {
         options: PlayOptions,
     ) {
         self.player_outcomes = Default::default();
-        if !self.step_ready(ground, dt) {
+        if !self.step_ready_with_options(ground, dt, options) {
             return;
         }
         let dt = dt.min(0.05);
@@ -433,16 +462,33 @@ impl Game {
         } else {
             ctl
         };
-        let step = native_car::advance_on(
-            &mut self.car,
-            &mut self.car_support,
-            ground,
-            self.driving.then_some(ctl),
-            dt,
-            options.road_conditions,
-            options.cycle_tuning,
-        )
-        .expect("native gameplay requires a validated ready admitted vehicle");
+        self.car_held = options.actor_local_parked_car
+            && !self.driving
+            && !scripted
+            && matches!(
+                native_car::readiness(&self.car, ground, dt),
+                Err(native_car::Error::Unready)
+            );
+        let step = if self.car_held {
+            // Same NativeKnown individual hold policy as city loose actors.
+            // Retain genuine body pose/support/solver; no unavailable query or
+            // solver clock advances. Contacts use this explicit kinematic tag.
+            self.car.vx = 0.;
+            self.car.vy = 0.;
+            self.car.w = 0.;
+            native_car::Step::default()
+        } else {
+            native_car::advance_on(
+                &mut self.car,
+                &mut self.car_support,
+                ground,
+                self.driving.then_some(ctl),
+                dt,
+                options.road_conditions,
+                options.cycle_tuning,
+            )
+            .expect("native gameplay requires a validated ready admitted vehicle")
+        };
         self.last_impact = step.impact;
         self.collisions += step.collisions;
         self.distance_driven += step.distance;

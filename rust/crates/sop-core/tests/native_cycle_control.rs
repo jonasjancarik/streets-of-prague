@@ -182,3 +182,90 @@ fn game_dispatches_tagged_cycle_and_rejects_bad_or_missing_support_cleanly() {
     );
     assert_eq!(serde_json::to_value(&game.car).unwrap(), before);
 }
+#[test]
+fn opted_in_onfoot_actor_continues_while_only_distant_original_car_is_held() {
+    struct Local;
+    impl Ground for Local {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x < 10.
+        }
+        fn height(&self, x: f64, _: f64) -> f64 {
+            assert!(x < 10., "held car sampled missing support");
+            4.
+        }
+        fn solid(&self, x: f64, _: f64) -> bool {
+            assert!(x < 10., "held car sampled missing collision");
+            false
+        }
+    }
+    let flat = Plane {
+        grade: 0.,
+        level: 4.,
+    };
+    let mut game = Game::default();
+    game.car = Car::new(100., 0., 0.);
+    game.walker.x = 0.;
+    game.walker.y = 0.;
+    game.walker.h = 0.;
+    game.refresh_support(&flat);
+    game.car.vx = 2.;
+    let car_pose = (game.car.x, game.car.y, game.car.origin, game.car.axes);
+    let support = serde_json::to_value(&game.car_support).unwrap();
+    let options = sop_core::play::PlayOptions {
+        actor_local_parked_car: true,
+        ..Default::default()
+    };
+    assert!(!game.step_ready(&Local, 1. / 60.));
+    game.tick(
+        &Local,
+        Controls {
+            throttle: 1.,
+            ..Default::default()
+        },
+        1. / 60.,
+    );
+    assert_eq!(game.elapsed, 0.);
+    assert_eq!(game.car.vx, 2.);
+    assert!(game.step_ready_with_options(&Local, 1. / 60., options));
+    game.tick_with_options(
+        &Local,
+        Controls {
+            throttle: 1.,
+            ..Default::default()
+        },
+        1. / 60.,
+        options,
+    );
+    assert!(game.walker.x > 0. && game.elapsed > 0. && game.car_held);
+    assert_eq!(
+        (game.car.x, game.car.y, game.car.origin, game.car.axes),
+        car_pose
+    );
+    assert_eq!(serde_json::to_value(&game.car_support).unwrap(), support);
+    assert_eq!((game.car.vx, game.car.vy, game.car.w), (0., 0., 0.));
+    game.driving = true;
+    assert!(game.requires_car_support(options));
+    assert!(!game.step_ready_with_options(&Local, 1. / 60., options));
+    game.driving = false;
+    game.tick_with_options(&flat, Controls::default(), 1. / 60., options);
+    assert!(!game.car_held);
+    game.car.h = f64::NAN;
+    assert!(
+        !game.step_ready_with_options(&Local, 1. / 60., options),
+        "invalid body is not a streaming hold"
+    );
+    game.paused = true;
+    struct NoQueries;
+    impl Ground for NoQueries {
+        fn ready(&self, _: f64, _: f64) -> bool {
+            panic!("paused legacy admission queried world")
+        }
+        fn height(&self, _: f64, _: f64) -> f64 {
+            panic!()
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            panic!()
+        }
+    }
+    assert!(!game.step_ready(&NoQueries, 1. / 60.));
+}
