@@ -401,3 +401,56 @@ fn source_driver_seat_and_cabin_fit_first_and_repeated_calls_allocate_zero() {
     assert_eq!(count, 0);
     assert_eq!(seats.retained_bytes(), 24);
 }
+#[test]
+fn source_idle_choice_callback_is_event_only_and_allocates_zero() {
+    use sop_world::models::avatar::{
+        AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarIdleDraw, AvatarSource,
+        AvatarVisualInput,
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+    let read = |n| std::fs::read(root.join(n)).unwrap();
+    let source =
+        AvatarSource::decode(AvatarChoice::new(0).unwrap(), &read("female-adult-01.glb")).unwrap();
+    let clips = AvatarClips::prepare(&source, &read("clips.bin"), &read("actions.bin")).unwrap();
+    let mut controller = AvatarController::new(&source, &clips, 0, 0).unwrap();
+    let mut draws = 0;
+    let mut bits = 0x4b1d87c3u64;
+    let input = AvatarVisualInput {
+        target: glam::DMat4::IDENTITY,
+        action: AvatarAction {
+            name: "idle",
+            time: 0.,
+            from: None,
+            from_time: 0.,
+            from_weight: 0.,
+            looped: true,
+            from_looped: false,
+            blend: false,
+            gait: 0.,
+            phase: 0.,
+            foot_down: 0.,
+        },
+        seat: None,
+        dt: 0.125,
+        camera_forward: [1., 0., 0.],
+        idle_choice: 0.,
+    };
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for _ in 0..2048 {
+        controller
+            .update_with_idle_choice(&source, &clips, input, None, &mut || {
+                draws += 1;
+                bits ^= bits << 13;
+                bits ^= bits >> 7;
+                bits ^= bits << 17;
+                AvatarIdleDraw::from_u64(bits)
+            })
+            .unwrap();
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert!(
+        draws > 0 && draws < 100,
+        "idle RNG consumption should follow idle completions, not render frames: {draws}"
+    );
+}

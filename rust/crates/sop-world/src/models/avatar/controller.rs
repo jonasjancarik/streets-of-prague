@@ -8,6 +8,27 @@ use anyhow::{Context as _, Result, ensure};
 use glam::{DMat4, DQuat, DVec3};
 use std::sync::Arc;
 
+/// One validated presentation-only random draw, consumed at the source idle
+/// successor choice point. It is neither a gameplay draw nor a stored RNG.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AvatarIdleDraw(f64);
+impl AvatarIdleDraw {
+    pub fn new(value: f64) -> Result<Self> {
+        ensure!(
+            value.is_finite() && (0. ..1.).contains(&value),
+            "invalid avatar idle random draw"
+        );
+        Ok(Self(value))
+    }
+    /// The caller owns the independent presentation RNG and supplies one u64.
+    pub fn from_u64(bits: u64) -> Self {
+        Self((bits >> 11) as f64 * (1. / 9007199254740992.))
+    }
+    pub fn fraction(self) -> f64 {
+        self.0
+    }
+}
+
 /// Read-only figure Anim snapshot. Named action times may be held, reversed or
 /// scrubbed (including fall at 99); this layer never changes gameplay state.
 #[derive(Clone, Copy)]
@@ -32,8 +53,8 @@ pub struct AvatarVisualInput<'a> {
     pub seat: Option<AvatarSeat>,
     pub dt: f64,
     pub camera_forward: [f64; 3],
-    /// Presentation RNG result, used only when an idle clip needs a successor.
-    /// Caller must keep this separate from the shared city simulation RNG.
+    /// Compatibility/fixture value used by update(). Live hosts should call
+    /// update_with_idle_choice(), supplying their RNG only at the actual event.
     pub idle_choice: f64,
 }
 #[derive(Clone, Copy, Debug)]
@@ -275,6 +296,21 @@ impl AvatarController {
         input: AvatarVisualInput<'_>,
         ground: Option<&mut dyn FnMut(f64, f64) -> f64>,
     ) -> Result<AvatarVisualState> {
+        self.update_with_idle_choice(source, clips, input, ground, &mut || {
+            AvatarIdleDraw(input.idle_choice)
+        })
+    }
+    /// Invoke choose exactly once if the source idle has reached its handoff
+    /// window AND another standing clip currently has zero weight. Never reads
+    /// random during ordinary frames, mounted actions, or first-use preparation.
+    pub fn update_with_idle_choice(
+        &mut self,
+        source: &AvatarSource,
+        clips: &AvatarClips,
+        input: AvatarVisualInput<'_>,
+        ground: Option<&mut dyn FnMut(f64, f64) -> f64>,
+        choose: &mut dyn FnMut() -> AvatarIdleDraw,
+    ) -> Result<AvatarVisualState> {
         self.validate(source, clips, input)?;
         let (position, turn, _) = math::decompose(input.target);
         if !self.claimed {
@@ -368,7 +404,7 @@ impl AvatarController {
                 }
             }
             if count > 0 {
-                self.state.rest = others[(input.idle_choice * count as f64).floor() as usize];
+                self.state.rest = others[(choose().fraction() * count as f64).floor() as usize];
                 self.times[self.state.rest] = 0.;
                 self.want[self.state.rest] = 1.;
             }

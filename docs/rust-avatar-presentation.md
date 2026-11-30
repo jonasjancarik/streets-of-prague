@@ -227,10 +227,18 @@ path or claim its runtime behavior.
 `AvatarController::new(source, clips, group, person)` prepares the source mixer,
 gaze/footing and fixed-capacity visual state. Group/person are explicit source
 presentation identifiers; they do not choose a replacement catalogue identity.
-`update` reads `AvatarVisualInput`: target body matrix before TURN and without
-simple-kit scale, authoritative `AvatarAction`, optional `AvatarSeat`, render
-delta, unit camera direction and an explicit presentation idle-choice random
-value. The optional ground callback is borrowed for that update only. All named
+`update_with_idle_choice` reads `AvatarVisualInput`: target body matrix before
+TURN and without simple-kit scale, authoritative `AvatarAction`, optional
+`AvatarSeat`, render delta and unit camera direction. It borrows a presentation
+RNG callback, invoked once only at the actual source idle handoff with a nonempty
+eligible successor set. There is no per-frame random draw or constant live choice.
+`AvatarIdleDraw::new` validates [0,1); `from_u64` maps caller-owned top53 random
+bits to that range. The host owns its independent presentation RNG, separate from
+session/gameplay randomness. Legacy `update`/input.idle_choice remain for fixture
+convenience; live hosts use the callback method. The 215-frame actual source
+fixture records exactly two Math.random calls, matching the callback; 2,048
+standing updates exercise event-only draws without heap allocations.
+The optional ground callback is borrowed for that update only. All named
 action clocks, loop flags, gait and phase are copied inputs; there are no jump,
 injury, boarding, recovery or driving transitions in this layer.
 

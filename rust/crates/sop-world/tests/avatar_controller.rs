@@ -1,8 +1,8 @@
 use glam::DMat4;
 use serde_json::Value;
 use sop_world::models::avatar::{
-    AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarSeat, AvatarSource,
-    AvatarVisualInput,
+    AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarIdleDraw, AvatarSeat,
+    AvatarSource, AvatarVisualInput,
 };
 fn data(name: &str) -> Vec<u8> {
     std::fs::read(
@@ -70,6 +70,7 @@ fn actual_life_size_claim_pose_frame_matches_moving_actions_recovery_seat_phone_
             continue;
         }
         let mut calls = Vec::new();
+        let mut random_calls = 0u64;
         let mut ground = |x: f64, z: f64| {
             calls.push([x, z]);
             if v["ground"] == "slope" {
@@ -79,8 +80,16 @@ fn actual_life_size_claim_pose_frame_matches_moving_actions_recovery_seat_phone_
             }
         };
         let state = controller
-            .update(&source, &clips, input(v), Some(&mut ground))
+            .update_with_idle_choice(&source, &clips, input(v), Some(&mut ground), &mut || {
+                random_calls += 1;
+                AvatarIdleDraw::new(v["idle_choice"].as_f64().unwrap()).unwrap()
+            })
             .unwrap();
+        assert_eq!(
+            random_calls,
+            f["random_calls"].as_u64().unwrap(),
+            "random consumption frame {frame}"
+        );
         let eq = |key: &str, a: f64| {
             assert!(
                 (a - f[key].as_f64().unwrap()).abs() < 1e-10,
@@ -172,6 +181,20 @@ fn actual_life_size_claim_pose_frame_matches_moving_actions_recovery_seat_phone_
     }
     assert_eq!(phone_frames, 99);
     assert!(queries > 0);
+}
+#[test]
+fn idle_random_draw_is_validated_and_u64_mapping_uses_only_top53_bits() {
+    for bad in [f64::NAN, f64::INFINITY, -0.01, 1.] {
+        assert!(AvatarIdleDraw::new(bad).is_err());
+    }
+    assert_eq!(AvatarIdleDraw::new(0.).unwrap().fraction(), 0.);
+    assert_eq!(AvatarIdleDraw::from_u64(0).fraction(), 0.);
+    assert_eq!(AvatarIdleDraw::from_u64(2047).fraction(), 0.);
+    assert_eq!(AvatarIdleDraw::from_u64(1 << 63).fraction(), 0.5);
+    assert_eq!(
+        AvatarIdleDraw::from_u64(u64::MAX).fraction(),
+        1. - 1. / 9007199254740992.
+    );
 }
 #[test]
 fn invalid_controller_inputs_preserve_previous_pose_and_visual_state() {
