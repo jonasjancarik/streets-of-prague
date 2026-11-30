@@ -36,7 +36,7 @@ fn snapshot(a: &Agent) -> Value {
     let c = &a.vehicle.car;
     let support = &a.vehicle.support;
     let legs:Vec<_>=a.route.legs().iter().map(|l|json!({"edge":l.edge().map(|e|e.serial()),"s0":l.start(),"s1":l.end(),"turn":l.turn(),"speed":l.speed(),"path":l.path()})).collect();
-    json!({"kind":c.class.body_key(),"variant":c.variant.as_ref().map(|v|&v.name),"paint":a.vehicle.paint(),"car":[c.x,c.y,c.h,c.vx,c.vy,c.w],"braking":c.braking,"support":{"hint":support.hint,"road_level":support.road_level,"grounded":support.grounded},"state":a.source_state(),"route":{"s":a.route.station(),"dead":a.route.dead(),"ended":a.route.ended(),"head":a.route.head().serial(),"legs":legs},"radius":a.vehicle.collision_radius(),"offsets":a.vehicle.collision_offsets().collect::<Vec<_>>()})
+    json!({"kind":c.logical_key(),"variant":c.four_wheel().unwrap().variant.as_ref().map(|v|&v.name),"paint":a.vehicle.paint(),"car":[c.x,c.y,c.h,c.vx,c.vy,c.w],"braking":c.braking,"support":{"hint":support.hint,"road_level":support.road_level,"grounded":support.grounded},"state":a.source_state(),"route":{"s":a.route.station(),"dead":a.route.dead(),"ended":a.route.ended(),"head":a.route.head().serial(),"legs":legs},"radius":a.vehicle.collision_radius(),"offsets":a.vehicle.collision_offsets().collect::<Vec<_>>()})
 }
 // Explicit source branch-free fixture inputs; this calls the same production
 // controller as multi-actor traces, with no native/default provider installed.

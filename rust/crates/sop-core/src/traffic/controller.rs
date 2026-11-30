@@ -568,7 +568,7 @@ fn step(
     let shape = c.dimensions();
     let (length, width) = (shape.length, shape.width);
     let look = a.route.lookahead(6. + a.speed * 1.2);
-    let mut target = (look.limit * a.cruise).min(c.physical_spec.vmax * 0.75);
+    let mut target = (look.limit * a.cruise).min(c.vmax() * 0.75);
     let (fx, fy) = (c.h.cos(), c.h.sin());
     let reach = length / 2. + 5. + a.speed * 1.6;
     let here = a.route.legs()[0].path().at(a.route.station());

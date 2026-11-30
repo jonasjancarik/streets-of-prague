@@ -412,18 +412,21 @@ impl Game {
         } else {
             ctl
         };
-        let landing = self.car.velocity(
-            if self.driving {
-                ctl
-            } else {
-                Controls {
-                    handbrake: true,
-                    ..Default::default()
-                }
-            },
-            &self.car_support.view(ground),
-            dt,
-        );
+        let landing = self
+            .car
+            .velocity(
+                if self.driving {
+                    ctl
+                } else {
+                    Controls {
+                        handbrake: true,
+                        ..Default::default()
+                    }
+                },
+                &self.car_support.view(ground),
+                dt,
+            )
+            .expect("the current MVP admits a validated four-wheel car only");
         if landing > 0.8 {
             self.last_impact = landing * 2.2;
             self.car.damage += landing * 2. * 0.85;

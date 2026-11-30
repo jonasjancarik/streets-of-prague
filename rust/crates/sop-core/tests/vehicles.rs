@@ -69,8 +69,8 @@ fn exported_source_profiles_and_prepared_asset_geometry_are_the_catalog() {
     assert_eq!(fixture.profiles.len(), 87);
     let hatch = vehicle::profile(FourWheelClass::Hatch, None).unwrap();
     let default = Car::new(0., 0., 0.);
-    assert_eq!(default.physical_spec, hatch.spec);
-    assert_eq!(default.axles, hatch.axles);
+    assert_eq!(default.four_wheel().unwrap().physical_spec, hatch.spec);
+    assert_eq!(default.four_wheel().unwrap().axles, hatch.axles);
     assert_eq!(
         serde_json::to_value(default.interaction_geometry).unwrap(),
         serde_json::to_value(hatch.geometry).unwrap()
@@ -135,7 +135,8 @@ fn police_body_styles_pin_different_authored_chassis_and_old_snapshots_default()
         },
         &Plane(0.),
         1. / 60.,
-    );
+    )
+    .unwrap();
     assert!(car.physical.is_some());
     let mut bad = city.clone();
     bad.class = FourWheelClass::Hatch;
@@ -152,7 +153,10 @@ fn police_body_styles_pin_different_authored_chassis_and_old_snapshots_default()
     let mut old = serde_json::to_value(Car::new(0., 0., 0.)).unwrap();
     old.as_object_mut().unwrap().remove("body_style");
     let restored: Car = serde_json::from_value(old).unwrap();
-    assert_eq!(restored.body_style, BodyStyle::Default);
+    assert_eq!(
+        restored.four_wheel().unwrap().body_style,
+        BodyStyle::Default
+    );
     assert_eq!(restored.body_key(), "hatch");
 }
 #[test]
@@ -166,7 +170,9 @@ fn physical_per_variant_weather_slope_drivetrain_and_speed_cap_match_source() {
         let ground = Plane(c.slope);
         let mut samples = c.samples.iter().peekable();
         for (i, input) in fixture.inputs.iter().enumerate() {
-            let landing = car.velocity_on(input.controls, &ground, input.dt, c.condition);
+            let landing = car
+                .velocity_on(input.controls, &ground, input.dt, c.condition)
+                .unwrap();
             car.x += car.vx * input.dt;
             car.y += car.vy * input.dt;
             if samples.peek().is_some_and(|s| s.frame == i + 1) {
@@ -196,7 +202,8 @@ fn physical_per_variant_weather_slope_drivetrain_and_speed_cap_match_source() {
 #[test]
 fn admission_is_bounded_atomic_and_resets_cached_physics_without_unknown_chassis_fallback() {
     let mut car = Car::new(0., 0., 0.);
-    car.velocity(Controls::default(), &Plane(0.), 1. / 60.);
+    car.velocity(Controls::default(), &Plane(0.), 1. / 60.)
+        .unwrap();
     assert!(car.physical.is_some());
     car.open_door(1, true);
     let old = serde_json::to_value(&car).unwrap();
@@ -231,9 +238,12 @@ fn admission_is_bounded_atomic_and_resets_cached_physics_without_unknown_chassis
         legacy.as_object_mut().unwrap().remove(field);
     }
     let restored: Car = serde_json::from_value(legacy).unwrap();
-    assert_eq!(restored.class, FourWheelClass::Hatch);
-    assert_eq!(restored.physical_spec, Default::default());
-    assert_eq!(restored.axles, Default::default());
+    assert_eq!(restored.four_wheel().unwrap().class, FourWheelClass::Hatch);
+    assert_eq!(
+        restored.four_wheel().unwrap().physical_spec,
+        Default::default()
+    );
+    assert_eq!(restored.four_wheel().unwrap().axles, Default::default());
     let controls: Controls = serde_json::from_value(Value::Object(Default::default())).unwrap();
     assert!(controls.cap.is_none());
 }
@@ -265,4 +275,59 @@ fn driving_camera_uses_admitted_dimensions_with_existing_chase_equations() {
         assert_eq!(camera.target[0], d.length);
         assert_eq!(camera.target[1], d.height * 0.5);
     }
+}
+
+#[test]
+fn tagged_bikes_have_no_four_wheel_state_and_legacy_helpers_refuse_atomically() {
+    use sop_core::{
+        driving::VehicleKind,
+        physical::Physics,
+        two_wheel::{self, Kind},
+    };
+    for kind in [Kind::Bike, Kind::Moto] {
+        let mut car = Car::from_two_wheel(kind, 1., 2., 0.4).unwrap();
+        assert_eq!(car.kind(), VehicleKind::TwoWheel(kind));
+        assert!(car.four_wheel().is_none());
+        assert!(car.physical.is_none());
+        assert!(car.two_wheel().unwrap().wheels.is_none());
+        let p = two_wheel::profile(kind);
+        assert_eq!(car.dimensions(), p.dimensions());
+        assert_eq!(car.body_key(), p.body_key());
+        assert_eq!(car.logical_key(), p.body_key());
+        assert_eq!(car.mass(), p.spec().mass);
+        assert_eq!(car.vmax(), p.spec().vmax);
+        assert!(car.interaction_geometry.doors.is_empty());
+        let before = serde_json::to_value(&car).unwrap();
+        for field in ["class", "body_style", "variant", "physical_spec", "axles"] {
+            assert!(before.get(field).is_none(), "no dormant {field} on bike");
+        }
+        assert_eq!(before["two"], json!(kind));
+        assert!(
+            car.velocity(Controls::default(), &Plane(0.), 1. / 60.)
+                .is_err()
+        );
+        assert!(Physics::new(&mut car, &Plane(0.)).is_err());
+        assert_eq!(serde_json::to_value(&car).unwrap(), before);
+        let restored: Car = serde_json::from_value(before.clone()).unwrap();
+        assert_eq!(restored.kind(), car.kind());
+        assert_eq!(serde_json::to_value(restored).unwrap(), before);
+        for (field, value) in [
+            ("two", json!("truck")),
+            ("physical_spec", json!(vehicle::PhysicalSpec::default())),
+            ("class", json!("hatch")),
+            ("two_state", json!({"tipped": 0})),
+            ("two_state", json!({"wheels": {"squeeze": 2}})),
+        ] {
+            let mut bad = before.clone();
+            bad[field] = value;
+            assert!(
+                serde_json::from_value::<Car>(bad).is_err(),
+                "reject {field}"
+            );
+        }
+    }
+    assert!(Car::from_two_wheel(Kind::Bike, f64::NAN, 0., 0.).is_none());
+    let mut bad = serde_json::to_value(Car::new(0., 0., 0.)).unwrap();
+    bad["body_style"] = json!("police_city");
+    assert!(serde_json::from_value::<Car>(bad).is_err());
 }

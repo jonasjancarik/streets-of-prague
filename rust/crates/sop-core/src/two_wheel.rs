@@ -217,9 +217,21 @@ pub struct Inputs {
     pub tuning: Tuning,
 }
 pub type Height<'a> = dyn FnMut(f64, f64) -> f64 + 'a;
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(try_from = "State", into = "State")]
 pub struct TwoWheel {
     state: State,
+}
+impl From<TwoWheel> for State {
+    fn from(w: TwoWheel) -> Self {
+        w.state
+    }
+}
+impl TryFrom<State> for TwoWheel {
+    type Error = NetworkError;
+    fn try_from(s: State) -> Result<Self, Self::Error> {
+        Self::from_state(s)
+    }
 }
 impl TwoWheel {
     pub fn state(self) -> State {

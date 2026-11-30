@@ -63,9 +63,10 @@ fn sign(x: f64) -> f64 {
     if x == 0. { 0. } else { x.signum() }
 }
 impl Physics {
-    pub fn new(car: &mut Car, g: &impl Ground) -> Self {
-        let spec = car.physical_spec;
-        let axles = car.axles;
+    pub fn new(car: &mut Car, g: &impl Ground) -> Result<Self, crate::driving::RequiresFourWheel> {
+        let chassis = car.four_wheel().ok_or(crate::driving::RequiresFourWheel)?;
+        let spec = chassis.physical_spec;
+        let axles = chassis.axles;
         let shape = car.dimensions();
         let m = spec.mass;
         let tall = ((spec.height - 1.45) / 0.85).clamp(0., 1.);
@@ -182,7 +183,7 @@ impl Physics {
             lit: false,
         };
         this.place(car, g);
-        this
+        Ok(this)
     }
     fn point(&self, p: V) -> V {
         self.p + self.r * (p - self.cg)

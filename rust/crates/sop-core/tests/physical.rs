@@ -22,7 +22,7 @@ fn matches_reference_physical_handling() {
         for (i, input) in case["inputs"].as_array().unwrap().iter().enumerate() {
             let dt = input["dt"].as_f64().unwrap();
             let ctl: Controls = serde_json::from_value(input.clone()).unwrap();
-            car.velocity(ctl, &ground, dt);
+            car.velocity(ctl, &ground, dt).unwrap();
             car.x += car.vx * dt;
             car.y += car.vy * dt;
             if samples

@@ -1,6 +1,12 @@
 //! Only the reference Physical mode is exposed by this MVP.
 use crate::{physical::Physics, play::Ground};
 use serde::{Deserialize, Serialize};
+#[path = "driving_chassis.rs"]
+mod chassis;
+use chassis::Chassis;
+pub use chassis::{FourWheelState, TwoWheelState, VehicleKind};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequiresFourWheel;
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Controls {
@@ -26,16 +32,8 @@ pub const WIDTH: f64 = 1.75;
 pub const HEIGHT: f64 = 1.45;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Car {
-    #[serde(default)]
-    pub class: crate::vehicle::FourWheelClass,
-    #[serde(default)]
-    pub body_style: crate::vehicle::BodyStyle,
-    #[serde(default)]
-    pub variant: Option<crate::vehicle::VariantIdentity>,
-    #[serde(default)]
-    pub physical_spec: crate::vehicle::PhysicalSpec,
-    #[serde(default)]
-    pub axles: crate::vehicle::Axles,
+    #[serde(flatten)]
+    chassis: Chassis,
     /// Source Float32Array: four current angles, then four target angles.
     #[serde(default)]
     pub door: Option<[f32; 8]>,
@@ -61,14 +59,76 @@ pub struct Car {
     pub physical: Option<Box<Physics>>,
 }
 impl Car {
+    pub fn kind(&self) -> VehicleKind {
+        match &self.chassis {
+            Chassis::FourWheel(c) => VehicleKind::FourWheel(c.class),
+            Chassis::TwoWheel(k, _) => VehicleKind::TwoWheel(*k),
+        }
+    }
+    pub fn four_wheel(&self) -> Option<&FourWheelState> {
+        match &self.chassis {
+            Chassis::FourWheel(c) => Some(c),
+            _ => None,
+        }
+    }
+    pub fn two_wheel(&self) -> Option<&TwoWheelState> {
+        match &self.chassis {
+            Chassis::TwoWheel(_, c) => Some(c),
+            _ => None,
+        }
+    }
+    pub fn logical_key(&self) -> &'static str {
+        match &self.chassis {
+            Chassis::FourWheel(c) => c.class.body_key(),
+            Chassis::TwoWheel(k, _) => crate::two_wheel::profile(*k).body_key(),
+        }
+    }
+    pub fn vmax(&self) -> f64 {
+        match &self.chassis {
+            Chassis::FourWheel(c) => c.physical_spec.vmax,
+            Chassis::TwoWheel(k, _) => crate::two_wheel::profile(*k).spec().vmax,
+        }
+    }
+    pub fn mass(&self) -> f64 {
+        match &self.chassis {
+            Chassis::FourWheel(c) => c.physical_spec.mass,
+            Chassis::TwoWheel(k, _) => crate::two_wheel::profile(*k).spec().mass,
+        }
+    }
+    /// Core state only. Actual rider, rendering and entry/fall transitions must
+    /// be prepared before a host admits a live two-wheel actor.
+    pub fn from_two_wheel(kind: crate::two_wheel::Kind, x: f64, y: f64, h: f64) -> Option<Self> {
+        if ![x, y, h].into_iter().all(f64::is_finite) {
+            return None;
+        }
+        let p = crate::two_wheel::profile(kind);
+        let shape = p.dimensions();
+        let geometry = crate::interaction::VehicleGeometry {
+            length: shape.length,
+            width: shape.width,
+            doors: Vec::new(),
+        };
+        Some(Self::body(
+            Chassis::TwoWheel(kind, TwoWheelState::default()),
+            geometry,
+            x,
+            y,
+            h,
+        ))
+    }
     pub fn new(x: f64, y: f64, h: f64) -> Self {
+        Self::body(Default::default(), Default::default(), x, y, h)
+    }
+    fn body(
+        chassis: Chassis,
+        geometry: crate::interaction::VehicleGeometry,
+        x: f64,
+        y: f64,
+        h: f64,
+    ) -> Self {
         Self {
-            class: Default::default(),
-            body_style: Default::default(),
-            variant: None,
-            physical_spec: Default::default(),
-            axles: Default::default(),
-            interaction_geometry: Default::default(),
+            chassis,
+            interaction_geometry: geometry,
             door: None,
             x,
             y,
@@ -110,11 +170,7 @@ impl Car {
         if !profile.valid() {
             return false;
         }
-        self.class = profile.class;
-        self.body_style = profile.body_style;
-        self.variant = profile.variant;
-        self.physical_spec = profile.spec;
-        self.axles = profile.axles;
+        self.chassis = Chassis::from_profile(profile.clone());
         self.interaction_geometry = profile.geometry;
         self.physical = None;
         self.door = None;
@@ -125,11 +181,17 @@ impl Car {
         crate::vehicle::Dimensions {
             length: self.interaction_geometry.length,
             width: self.interaction_geometry.width,
-            height: self.physical_spec.height,
+            height: match &self.chassis {
+                Chassis::FourWheel(c) => c.physical_spec.height,
+                Chassis::TwoWheel(k, _) => crate::two_wheel::profile(*k).spec().height,
+            },
         }
     }
     pub fn body_key(&self) -> &'static str {
-        self.body_style.body_key(self.class)
+        match &self.chassis {
+            Chassis::FourWheel(c) => c.body_style.body_key(c.class),
+            Chassis::TwoWheel(k, _) => crate::two_wheel::profile(*k).body_key(),
+        }
     }
     pub fn open_door(&mut self, n: u8, on: bool) {
         if !(1..=4).contains(&n) || (!on && self.door.is_none()) {
@@ -178,7 +240,12 @@ impl Car {
     pub fn forward(&self) -> f64 {
         self.vx * self.h.cos() + self.vy * self.h.sin()
     }
-    pub fn velocity(&mut self, ctl: Controls, ground: &impl Ground, dt: f64) -> f64 {
+    pub fn velocity(
+        &mut self,
+        ctl: Controls,
+        ground: &impl Ground,
+        dt: f64,
+    ) -> Result<f64, RequiresFourWheel> {
         self.velocity_on(ctl, ground, dt, crate::vehicle::RoadConditions::default())
     }
     pub fn velocity_on(
@@ -187,20 +254,15 @@ impl Car {
         ground: &impl Ground,
         dt: f64,
         condition: crate::vehicle::RoadConditions,
-    ) -> f64 {
-        let mut ph = self
-            .physical
-            .take()
-            .unwrap_or_else(|| Box::new(Physics::new(self, ground)));
-        let landing = ph.advance_on(
-            self,
-            ctl,
-            dt,
-            ground,
-            condition.multiplier(self.physical_spec),
-        );
+    ) -> Result<f64, RequiresFourWheel> {
+        let spec = self.four_wheel().ok_or(RequiresFourWheel)?.physical_spec;
+        let mut ph = match self.physical.take() {
+            Some(ph) => ph,
+            None => Box::new(Physics::new(self, ground)?),
+        };
+        let landing = ph.advance_on(self, ctl, dt, ground, condition.multiplier(spec));
         self.physical = Some(ph);
-        landing
+        Ok(landing)
     }
     pub fn outline(&self) -> impl Iterator<Item = [f64; 2]> {
         let (c, s) = (self.h.cos(), self.h.sin());
