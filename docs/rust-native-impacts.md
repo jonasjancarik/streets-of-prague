@@ -34,6 +34,21 @@ oracles. They cover Hatch/Bike/Moto wall speed/point/mass, the exact threshold,
 real landing before wall, no wall inferred from a preexisting aggregate, and
 drain/pause/held/serde reset. Original Physical and native gameplay checks pass.
 
+Main now drains the genuine batch before controller fall/exit and supplies the
+actual permanent body key and occupied listener to `native_audio::Events::crashes`.
+Its bounded64-record history reports real source point/speed/mass/kind and actual
+backend delivery. Seven audio checks include genuine wall batches, owned City
+identity through body replacement, no replay and real offline queue submission.
+
+The first normal-speed device receipt `1796080777128-41732`, binary
+`05b60bf03efea93917be5d9c87475c74c107417a15c949c72ab507ec4386b0a0`,
+fails during unmuted startup with a main-thread stack overflow before GPU setup.
+Its failed logs and cleanup remain intact; it provides no wall-audio device
+acceptance. The measured main/event/audio/Rodio call frames reach1,014,504B
+before surrounding event-loop/system frames against a1MiB PE stack reserve.
+The private device-voice publication fix and its live rerun are tracked separately;
+no stack-reserve increase, mute workaround or DSP change qualifies this failure.
+
 
 The native audio boundary consumes this owned batch through
 `Events::crashes(impacts, actual_car_key, PassingListener, sound.as_mut())`.

@@ -95,3 +95,25 @@ The integration scenario is the existing cold TPV walk/drive route across a
 streamed boundary: verify actual streets and arrow at TPV/eye/overhead, sampled
 heading and loaded-street updates, readable placement, pause, save/restore and
 GPU recovery. Root owns that serialized device run and the resulting receipts.
+
+## Connected native receipt, 1 December
+
+Main now passes actual occupied Car or Walker pose, window DPR and loaded graph
+receipts; scene load/reset invalidates the copied road picture and device recovery
+reuploads it. A map error remains a map diagnostic. The connected Bike/Moto
+receipt `1796080695551-44416`, binary
+`05b60bf03efea93917be5d9c87475c74c107417a15c949c72ab507ec4386b0a0`,
+passes real E dismount/remount, short riding/braking, pause, manual/menu/fresh
+loads and GPU destruction/recreation with the map drawn exactly once in all
+sixteen captures. The arrow follows the occupied cycle, then the actual Walker
+after dismount. Pedestrian Eye is1.74988m above its genuine support. TPV, Eye and
+normal overhead captures were reviewed for placement/readability.
+
+The observed map grows from97 roads/278 segments to227 roads/696 segments as
+real receipts arrive. Known/missing tile counts remain explicit (7/18 initially,
+20/5 later), so this is not complete geographic coverage. The GPU retains
+1,048,768 buffer bytes and2,430,000 mask bytes; CPU state reports3,145,976B.
+The GPU bank rebuilds from that same CPU owner after device destruction.
+The full streamed-boundary/recentring route, stored toggle, directions/goals/
+police and matched complete-scene performance remain open. No audio or FPS
+acceptance follows from this silent accelerated check.

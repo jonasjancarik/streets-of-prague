@@ -15,6 +15,7 @@ import {fixedStepper} from './rust-fixed-steps.mjs';
 const root=resolve(import.meta.dirname,'..');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const option=n=>process.argv.slice(2).find(a=>a.startsWith(`--${n}=`))?.slice(n.length+3);
+const minimap=process.argv.includes('--minimap');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const path=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
 const key=id=>`${id?.slot}:${id?.generation}`;
@@ -62,7 +63,7 @@ export function selfTest(fixture){
 }
 async function main(){
   assert(option('seed-profile'),'--seed-profile=DIR is required');
-  assert(process.argv.slice(2).every(a=>/^--(?:seed-profile|seed-slot|binary)=/.test(a)),'unsupported argument; fixed fast correctness only');
+  assert(process.argv.slice(2).every(a=>a==='--minimap'||/^--(?:seed-profile|seed-slot|binary)=/.test(a)),'unsupported argument; fixed fast correctness only');
   const seedProfile=resolve(root,option('seed-profile')),seedSlot=option('seed-slot')??'hand:1';
   assert(/^hand:\d+$/.test(seedSlot));const seedRaw=read(path(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),seedHash=hash(seedRaw);
   const fixtureRaw=read(join(root,'rust/tests/fixtures/cycle-save.json'),256*1024),fixture=JSON.parse(fixtureRaw);selfTest(fixture);
@@ -107,8 +108,9 @@ async function main(){
     assert.deepEqual(metadata.game,status.game,'capture/status actor pose mismatch');
     assert.deepEqual(metadata.player_vehicle,status.player_vehicle,'capture/status vehicle owner mismatch');
     const s={...status,...metadata};const v=s.cycles.view,r=s.cycles.render,d=s.capture_draw;assert.equal(s.capture_samples,4);assert(d.city_cycle_draws>0);assert.equal(d.city_cycle_instances,r.frames);assert.equal(d.cycle_crank_instances,r.crank_parts);
+    if(minimap){const m=s.minimap;assert(m?.requested&&m.state.ready&&m.render?.visible&&!m.error,'actual loaded-street minimap unavailable');assert(m.state.roads>0&&m.state.segments===m.render.segments);assert.equal(d.minimap_draws,1,'retained map omitted or duplicated');const actor=s.game.driving?s.game.car:s.game.walker;assert(Math.abs(wrap(m.frame.heading-actor.h))<.003,'map arrow does not follow actual active actor');}
     if(mounted){validateMounted(s,active.kind);assert.equal(r.frames,v.frames+1,'SELF body omitted/duplicated in shared bank');assert.equal(s.cycles.simple_people.visible,v.simple_riders+Number(view==='overhead'),'SELF fallback omitted/duplicated');const i=(active.kind==='moto'?8:0)+Number(view!=='overhead');assert(r.key_counts[i]>0,'actual source SELF body/detail key missing');if(active.kind==='bike'&&view!=='overhead')assert(r.crank_parts>=4,'actual controlled Bike cranks missing');}
-    else {assert(!s.game.driving&&!s.player_vehicle.controlled&&view==='eye','pedestrian Eye inspection remained mounted chase');}
+    else {assert(!s.game.driving&&!s.player_vehicle.controlled&&view==='eye','pedestrian Eye inspection remained mounted chase');const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'inspection is not at actual pedestrian eye height');}
     assert(read(join(out,`${active.kind}-${label}.png`),8*1024*1024).length>1000);captures.push({label,kind:active.kind,run:active.number,view,eye_policy:mounted&&view==='eye'?'ordinary driving chase':'actual requested view',player_vehicle:s.player_vehicle,draw:d});mark(label,s);return s;
   }
   async function stopBody(){let s=await step({handbrake:true},30);for(let n=0;n<300&&speed(s)>.04;n+=6)s=await step({handbrake:true},6);assert(speed(s)<.05,'actual cycle failed to stop under ordinary braking');return s;}
@@ -138,7 +140,7 @@ async function main(){
       clearTimeout(hardTimer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);}}
       if(hash(read(path(seedProfile,seedSlot),1024*1024))!==seedHash){error??=Error('original supplied seed profile changed');passed=false;}
       passed=passed&&!error&&!aborted&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}-${a.kind}.log`),a.log);writeJson(join(out,'last.json'),{last,trace});
-      writeJson(join(out,'result.json'),{passed,correctness_only:true,performance_qualified:false,audio_output_checked:false,fast_correctness:true,scope:'source-compatible Bike/Moto seed; actual E same-lease dismount/remount, source SELF, short TwoWheel travel/steer/brake, F5/menu/fresh reload and GPU recreation; no natural-spawn/bag/courier or mounted-cabin claim',binary,binary_sha256:binaryHash,fixture_sha256:hash(fixtureRaw),sources,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,cases,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,kind:a.kind,args:a.args,pid:a.child.pid,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
+      writeJson(join(out,'result.json'),{passed,minimap_checked:minimap,correctness_only:true,performance_qualified:false,audio_output_checked:false,fast_correctness:true,scope:'source-compatible Bike/Moto seed; actual E same-lease dismount/remount, source SELF, short TwoWheel travel/steer/brake, F5/menu/fresh reload and GPU recreation; no natural-spawn/bag/courier or mounted-cabin claim',binary,binary_sha256:binaryHash,fixture_sha256:hash(fixtureRaw),sources,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,cases,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,kind:a.kind,args:a.args,pid:a.child.pid,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
     }finally{for(const signal of signals)process.removeListener(signal,interrupt);slot.out();}
   }
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source Bike/Moto native mount/save/reload smoke: ${out}`);

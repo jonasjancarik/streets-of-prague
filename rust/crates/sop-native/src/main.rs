@@ -516,26 +516,27 @@ impl App {
             dt
         };
         if let Some(stream) = &self.streaming {
-            self.minimap_error = self
-                .minimap
-                .update(
-                    dt,
-                    show,
-                    actor,
-                    stream.navigation.drive.count(),
-                    dpr,
-                    |centre, radius, builder| {
-                        stream.navigation.minimap_edges(
-                            &stream.coverage,
-                            centre,
-                            radius,
-                            &mut self.minimap_nearby,
-                            |edge| builder.add(edge),
-                        )
-                    },
-                )
-                .err()
-                .map(|e| format!("{e:#}"));
+            let result = self.minimap.update(
+                dt,
+                show,
+                actor,
+                stream.navigation.drive.count(),
+                dpr,
+                |centre, radius, builder| {
+                    stream.navigation.minimap_edges(
+                        &stream.coverage,
+                        centre,
+                        radius,
+                        &mut self.minimap_nearby,
+                        |edge| builder.add(edge),
+                    )
+                },
+            );
+            match result {
+                Ok(true) => self.minimap_error = None,
+                Ok(false) => {}
+                Err(error) => self.minimap_error = Some(format!("{error:#}")),
+            }
         }
         if let Some(gpu) = &mut self.gpu
             && let Err(error) = gpu.renderer.update_minimap(
