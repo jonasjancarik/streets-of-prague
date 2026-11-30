@@ -161,6 +161,7 @@ pub struct OneShots {
     door: Option<f64>,
     feet: Option<f64>,
     picker: FootfallPicker,
+    mix: Option<Arc<super::mixer::Shared>>,
 }
 impl OneShots {
     pub fn new(clips: &[Clip]) -> Self {
@@ -177,7 +178,11 @@ impl OneShots {
             door: duration(DOOR),
             feet: duration(FEET).filter(|s| *s >= 1.75),
             picker: FootfallPicker::default(),
+            mix: None,
         }
+    }
+    pub(super) fn attach_mix(&mut self, mix: Arc<super::mixer::Shared>) {
+        self.mix = Some(mix);
     }
     pub fn ready(&self) -> (bool, bool) {
         (self.door.is_some(), self.feet.is_some())
@@ -205,6 +210,13 @@ impl OneShots {
             || !city.is_finite()
             || !(0.0..=2.0).contains(&bangs)
             || !(0.0..=2.0).contains(&city)
+        {
+            return false;
+        }
+        if self
+            .mix
+            .as_ref()
+            .is_some_and(|mix| mix.bangs_city(bangs, city, anc) != super::mixer::Submit::Queued)
         {
             return false;
         }
@@ -411,9 +423,13 @@ pub(super) struct Mixer {
     voices: [Option<Playing>; VOICES],
     generation: u64,
     block: usize,
+    #[cfg(test)]
     bus: [f32; 2],
+    #[cfg(test)]
     master: f32,
+    #[cfg(test)]
     bus_smooth: f32,
+    #[cfg(test)]
     master_smooth: f32,
 }
 impl Mixer {
@@ -427,13 +443,18 @@ impl Mixer {
             voices: [None; VOICES],
             generation: 0,
             block: 0,
+            #[cfg(test)]
             bus: [1.0; 2],
+            #[cfg(test)]
             master: 0.8,
+            #[cfg(test)]
             bus_smooth: (1.0 - (-1.0 / (0.05 * RATE)).exp()) as f32,
+            #[cfg(test)]
             master_smooth: (1.0 - (-1.0 / (0.2 * RATE)).exp()) as f32,
         }
     }
-    pub fn frame(&mut self, clips: &[Clip]) -> [f32; 2] {
+    /// Raw bangs/city voices; the shared graph owns bus/master gains.
+    pub fn buses(&mut self, clips: &[Clip]) -> [[f32; 2]; 2] {
         let generation = self.shared.generation.load(Ordering::Acquire);
         if generation != self.generation {
             self.shared.lifecycle_drop.fetch_add(
@@ -469,6 +490,31 @@ impl Mixer {
             }
         }
         self.block = (self.block + 1) % BLOCK;
+        if !self.shared.active.load(Ordering::Relaxed) {
+            return [[0.0; 2]; 2];
+        }
+        let mut sum = [[0.0; 2]; 2];
+        for slot in &mut self.voices {
+            if let Some(voice) = slot {
+                let i = if voice.recipe.sample == SampleId::Door {
+                    DOOR
+                } else {
+                    FEET
+                };
+                if let Some(x) = voice.sample(&clips[i]) {
+                    let bus = usize::from(voice.recipe.sample == SampleId::Footfalls);
+                    sum[bus][0] += x[0];
+                    sum[bus][1] += x[1];
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+        sum
+    }
+    #[cfg(test)]
+    pub fn frame(&mut self, clips: &[Clip]) -> [f32; 2] {
+        let raw = self.buses(clips);
         let targets = [
             f32::from_bits(self.shared.bangs.load(Ordering::Relaxed)),
             f32::from_bits(self.shared.city.load(Ordering::Relaxed))
@@ -478,43 +524,23 @@ impl Mixer {
                     1.0
                 },
         ];
+        let master = if self.shared.quiet.load(Ordering::Relaxed) {
+            0.0
+        } else {
+            0.8
+        };
         if !self.shared.active.load(Ordering::Relaxed) {
             self.bus = targets;
-            self.master = if self.shared.quiet.load(Ordering::Relaxed) {
-                0.0
-            } else {
-                0.8
-            };
+            self.master = master;
             return [0.0; 2];
         }
         for (i, target) in targets.into_iter().enumerate() {
             self.bus[i] += (target - self.bus[i]) * self.bus_smooth;
         }
-        let target = if self.shared.quiet.load(Ordering::Relaxed) {
-            0.0
-        } else {
-            0.8
-        };
-        self.master += (target - self.master) * self.master_smooth;
-        let mut sum = [0.0; 2];
-        for slot in &mut self.voices {
-            if let Some(voice) = slot {
-                let i = if voice.recipe.sample == SampleId::Door {
-                    DOOR
-                } else {
-                    FEET
-                };
-                if let Some(x) = voice.sample(&clips[i]) {
-                    let gain = self.bus[usize::from(voice.recipe.sample == SampleId::Footfalls)]
-                        * self.master;
-                    sum[0] += x[0] * gain;
-                    sum[1] += x[1] * gain;
-                } else {
-                    *slot = None;
-                }
-            }
-        }
-        sum
+        self.master += (master - self.master) * self.master_smooth;
+        std::array::from_fn(|ch| {
+            (raw[0][ch] * self.bus[0] + raw[1][ch] * self.bus[1]) * self.master
+        })
     }
 }
 

@@ -2,9 +2,9 @@
 
 The isolated native compressor implements the source `Sound.start` preset:
 threshold -14 dB, ratio 4, and the actual browser defaults (knee 30 dB,
-attack 0.003 s, release 0.25 s). It is not yet connected to production audio.
-`foreground_qualification().global_compressor` remains false until the shared
-bus graph applies it exactly once after master gain.
+attack 0.003 s, release 0.25 s). The shared native bus graph now connects it
+exactly once after master gain; see [mixer routing/evidence](rust-shared-audio-mixer.md).
+`Sound::foreground_qualification().global_compressor` reports that DSP capability.
 
 The algorithm follows Chromium/Blink's
 [DynamicsCompressor](https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/platform/audio/dynamics_compressor.cc),

@@ -2,7 +2,7 @@
 
 This replaces the former native recorded engine/roll/squeal approximation with
 the source procedural engine voices and tyre squeal graph. Application wiring is a
-separate integration step. Full Stage 8 sound, the global mixer and device
+separate integration step. Full Stage 8 sound and device
 lifecycle acceptance remain open. Physical is the only gameplay handling mode.
 
 ## Source behavior
@@ -82,16 +82,14 @@ The metro `quiet` target uses 0.2 seconds. `Sound::begin_epoch` resets both
 foreground commands and one-shot events on explicit application restore/reset;
 ordinary enter/exit transitions use actual actor identity and the source fade.
 
-`Sound::set_foreground_mix(engine, tyres, anc, duck)` admits direct bus volumes
-0..2. ANC and duck values other than 1 are explicit unsupported-effect gates
-and silence this graph until a qualified request is supplied. The source ANC
-includes a -22 dB low shelf at 500 Hz as well as its gain reduction; it is not
-faked with a scalar. `foreground_qualification()` exposes the remaining
-voice qualification and remaining ANC, duck and global-compressor gaps. Global compression, source
-duck triggers and the complete shared mixer remain separate requirements. The
-existing final native ±0.95 limiter remains; it does not establish compressor
-parity. Direct-bus offline measurements below bypass master, ANC, duck and
-compressor on both targets.
+`Sound::set_foreground_mix(engine, tyres, anc, duck)` admits bus volumes 0..2
+and real shared ANC. The legacy scalar duck argument must remain one; explicit
+admitted source crash dips use the separate stamped `Sound::duck` event API.
+The source ANC low shelf, bus gains, shared duck and global compressor are now
+[routed exactly once](rust-shared-audio-mixer.md). The old final ±0.95 limiter is
+removed. Qualification flags report DSP capability rather than admission of
+future traffic/crash producers. Direct-bus offline measurements below bypass
+master, ANC, duck and compressor on both targets.
 
 ## Bounded implementation
 
@@ -166,7 +164,7 @@ bounded overflow and recovery, pending-packet drop safety, and zero allocations
 **and frees** while submitting/draining/mixing/resetting. Native all-target
 Clippy with warnings denied and rustfmt pass. No sound device, game scene or
 performance measurement was run. Live root input/world wiring, actual device
-interruption checks, remaining mixer effects, traffic and complete Stage 8
+interruption checks, shelter reflections, traffic and complete Stage 8
 acceptance remain open.
 
 Native host wiring now submits foreground control once per admitted scripted

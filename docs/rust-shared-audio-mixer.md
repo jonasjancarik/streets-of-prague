@@ -2,8 +2,9 @@
 
 `sop-native/src/audio/mixer.rs` implements the graph constructed by
 `Sound.start` in `src/audio.ts`: nine named stereo buses, noisy-bus ANC,
-the shared duck gain, master, and one compressor. The isolated kernel is
-qualified by CPU fixtures; host routing is a separate integration step.
+the shared duck gain, master, and one compressor. The native `Voice` callback
+routes actual foreground engine/tyres and one-shot bangs/city raw outputs through
+this graph exactly once. Other buses have no invented source producers.
 
 The source bus order is engine, tyres, traffic, horns, trams, city, weather,
 radio, bangs. Engine/tyres/traffic/trams/city/weather pass through a 500 Hz
@@ -26,27 +27,51 @@ the clock and master fade continue. Epoch changes reject queued old duck
 events without resetting the global continuous graph. Commands use 64
 fixed atomic slots, with bounded producer retries and a nonwaiting single
 callback consumer; there are no callback locks, allocation or ownership
-retirements. Saved volumes/ANC should be admitted before audible input;
-this kernel's initial policy is the source fresh settings (all one, ANC
-off). Typed inputs require finite admitted settings rather than accepting
+retirements. `Sound::open_with_mix(clips, volumes, anc, on)` admits saved settings
+as initial node values; `open` uses source fresh settings (all one, ANC off).
+Later edits use `set_mix`, `set_volume` and `set_anc`.
+Typed inputs require finite admitted settings rather than accepting
 NaN into DSP. There are no source effects fabricated for absent buses.
 
 `scripts/rust-reference-mixer.mjs` extracts the actual source graph and
-methods, renders 14 cases in Chrome OfflineAudioContext with GPU disabled,
+methods, renders 17 cases in Chrome OfflineAudioContext with GPU disabled,
 all requests blocked, no game, server, output device or playback. Real
 offline suspend/resume times determine automation frames and AudioParam
-duck guard readings. Each bus, ANC changes, volume/ANC order, duck guard
-and replacement, radio duck, bypass buses, toggle and quiet are covered.
+duck guard readings. Each bus, initial saved ANC/mute, ANC changes, volume/ANC
+order, duck guard and replacement, radio duck, bypass buses, toggle and quiet
+are covered. A composed source Engine/Tyres/doorShut graph feeds the actual
+native interleaved `Voice` callback. This uses source seed-7 noise and a controlled
+synthetic door test buffer, not a replacement shipped recording. A context state
+proxy admits the source playing gate; currentTime remains the real offline clock.
 The committed sparse fixture is always tested; optional full native PCM
 is written only when `SOP_MIXER_PROBE_DIR` is explicitly set.
 
 The full three-second stereo comparisons (`rust-mixer-levels.mjs`) use
 K-weighted maximum 400 ms loudness windows with 50 ms hops, not RMS. The
 maximum loudness delta is 0.000145 LU, maximum sample error 0.000337 and
-normalized waveform error 0.000303. Gates are 0.05 LU, correlation
+normalized waveform error 0.000303 for the 16 mixer-only cases. Gates are 0.05 LU, correlation
 0.9999, normalized error 0.005 and sample error 0.002; no gains were tuned.
 Queue wrap, four simultaneous producers, lifecycle and callback allocation
-and deallocation tests run without an audio device. These are numerical
+and deallocation tests run without an audio device. The composed foreground/door
+case differs by 0.000585 LU, maximum sample error 0.003704 and normalized error
+0.005177, within the pre-existing foreground 0.3 LU / 0.995 correlation / 0.03
+error gates (plus 0.03 sample-error gate). No mixer-only gate was relaxed. These are numerical
 and lifecycle checks, not device loudness, game performance or audible
 qualification. Compressor implementation/license are documented in
 `rust-compressor.md` and `rust-audio-notices.txt`.
+
+Existing `set_foreground_mix(engine, tyres, anc, duck)` now routes real ANC;
+its legacy scalar duck argument must remain one. `Sound::duck(stamp,dip)` is
+the admitted-event API, with epochs, deduplication, bounded queue outcomes and
+`mix_stats`. Existing `events.set_bus_volumes` forwards bangs/city and ANC to the
+shared graph. Public foreground qualification flags indicate ANC/duck/compressor
+DSP capability; a missing crash producer remains missing. The old final ±0.95
+limiter is removed. Output is source-shaped float audio before actual sink/device
+conversion, with no fake compressor or gain adjustment. FPV shelter reflections,
+full traffic/tram/weather/radio producers, native settings UI and actual device
+interruption/loudness acceptance remain separate gates. Root owns those consumers.
+
+All 21 audio CPU tests, native all-target Clippy with warnings denied, rustfmt
+and diff whitespace checks pass. A broader native test run had 23 passing tests
+and one unrelated local HTTP asset test rejected by sandbox socket permission
+10013; this does not count as full native-suite acceptance.

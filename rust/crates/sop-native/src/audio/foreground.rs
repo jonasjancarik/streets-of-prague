@@ -846,9 +846,13 @@ pub(super) struct Mixer {
     dsp: Dsp,
     generation: u64,
     block: usize,
+    #[cfg(test)]
     master: Envelope,
+    #[cfg(test)]
     last_on: bool,
+    #[cfg(test)]
     last_quiet: bool,
+    #[cfg(test)]
     bus: [Envelope; 2],
     pub frames: u64,
 }
@@ -859,14 +863,19 @@ impl Mixer {
             dsp: Dsp::new(prepared),
             generation: 0,
             block: 0,
+            #[cfg(test)]
             master: Envelope::new(0.8),
+            #[cfg(test)]
             last_on: true,
+            #[cfg(test)]
             last_quiet: false,
+            #[cfg(test)]
             bus: [Envelope::new(1.0); 2],
             frames: 0,
         }
     }
-    pub fn sample(&mut self) -> f32 {
+    /// Raw source engine and tyre outputs, before the shared bus graph.
+    pub fn buses(&mut self) -> [f64; 2] {
         let generation = self.shared.generation.load(Ordering::Acquire);
         if generation != self.generation {
             self.dsp.reset();
@@ -876,7 +885,7 @@ impl Mixer {
         if !self.shared.running.load(Ordering::Relaxed)
             || self.shared.paused.load(Ordering::Relaxed)
         {
-            return 0.0;
+            return [0.0; 2];
         }
         if self.block == 0 {
             for _ in 0..CAPACITY {
@@ -924,34 +933,45 @@ impl Mixer {
                     self.shared.reset_needed.store(true, Ordering::Release);
                 }
             }
-            let on = self.shared.on.load(Ordering::Relaxed);
-            let quiet = self.shared.quiet.load(Ordering::Relaxed);
-            let target = if on && !quiet { 0.8 } else { 0.0 };
-            if target != self.master.target || on != self.last_on || quiet != self.last_quiet {
-                self.master.target(target, if on { 0.2 } else { 0.05 });
-            }
-            self.last_on = on;
-            self.last_quiet = quiet;
-            for (i, volume) in [&self.shared.engine_volume, &self.shared.tyre_volume]
-                .into_iter()
-                .enumerate()
+            #[cfg(test)]
             {
-                let target = f64::from(f32::from_bits(volume.load(Ordering::Relaxed)));
-                if target != self.bus[i].target {
-                    self.bus[i].target(target, 0.05);
+                let on = self.shared.on.load(Ordering::Relaxed);
+                let quiet = self.shared.quiet.load(Ordering::Relaxed);
+                let target = if on && !quiet { 0.8 } else { 0.0 };
+                if target != self.master.target || on != self.last_on || quiet != self.last_quiet {
+                    self.master.target(target, if on { 0.2 } else { 0.05 });
+                }
+                self.last_on = on;
+                self.last_quiet = quiet;
+                for (i, volume) in [&self.shared.engine_volume, &self.shared.tyre_volume]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let target = f64::from(f32::from_bits(volume.load(Ordering::Relaxed)));
+                    if target != self.bus[i].target {
+                        self.bus[i].target(target, 0.05);
+                    }
                 }
             }
         }
         self.block = (self.block + 1) % 128;
         self.frames = self.frames.wrapping_add(1);
         let x = self.dsp.sample();
-        let value =
-            (x[0] * self.bus[0].sample() + x[1] * self.bus[1].sample()) * self.master.sample();
         if self.shared.effects_ready.load(Ordering::Relaxed) {
-            value as f32
+            x
         } else {
-            0.0
+            [0.0; 2]
         }
+    }
+    // Direct-bus diagnostic retained for independent source voice fixtures.
+    #[cfg(test)]
+    pub fn sample(&mut self) -> f32 {
+        let before = self.frames;
+        let x = self.buses();
+        if self.frames == before {
+            return 0.0;
+        }
+        ((x[0] * self.bus[0].sample() + x[1] * self.bus[1].sample()) * self.master.sample()) as f32
     }
 }
 impl Dsp {

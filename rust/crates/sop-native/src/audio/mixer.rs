@@ -201,10 +201,34 @@ pub struct Control {
 }
 impl Control {
     pub fn new() -> (Self, Processor) {
+        Self::with_settings(Volumes::default(), false, true)
+            .expect("source fresh settings are valid")
+    }
+    /// Source constructor values, before starting an audible graph, not automation.
+    pub fn with_settings(
+        volumes: Volumes,
+        anc: bool,
+        on: bool,
+    ) -> Result<(Self, Processor), Submit> {
+        if !volumes.valid() {
+            return Err(Submit::Invalid);
+        }
         let shared = Arc::new(Shared::new());
+        shared
+            .state
+            .store(if on { ON } else { 0 }, Ordering::Relaxed);
         let shelves = Arc::new(Shelves::new());
-        let p = Processor::new(shared.clone(), shelves.clone());
-        (
+        let mut p = Processor::new(shared.clone(), shelves.clone());
+        p.volumes = volumes.0.map(f64::from);
+        p.anc = anc;
+        p.was_on = on;
+        p.master = Envelope::new(if on { 0.8 } else { 0.0 });
+        p.shelf = Envelope::new(if anc { -22.0 } else { 0.0 });
+        for bus in ALL {
+            p.bus[bus as usize] =
+                Envelope::new(p.volumes[bus as usize] * if anc && bus.noisy() { 0.5 } else { 1.0 });
+        }
+        Ok((
             Self {
                 shared,
                 _shelves: shelves,
@@ -212,7 +236,7 @@ impl Control {
                 last_duck: None,
             },
             p,
-        )
+        ))
     }
     pub fn set_state(&self, gate: Gate, quiet: bool) {
         let mut state = if gate.running && gate.playing { RUN } else { 0 };
@@ -610,8 +634,22 @@ mod tests {
         }
         let mut worst = 0.0f64;
         for c in fixture["cases"].as_array().unwrap() {
-            let (_owner, mut p) = Control::new();
-            p.shared.state.store(RUN | ON, Ordering::Relaxed);
+            if c["bus"].as_i64() == Some(-2) {
+                continue;
+            } // Voice composition is tested through the actual callback.
+            let initial = &c["initial"];
+            let volumes = initial["volumes"]
+                .as_array()
+                .map_or(Volumes::default(), |v| {
+                    Volumes(std::array::from_fn(|i| v[i].as_f64().unwrap() as f32))
+                });
+            let (_owner, mut p) = Control::with_settings(
+                volumes,
+                initial["anc"].as_bool().unwrap_or(false),
+                initial["on"].as_bool().unwrap_or(true),
+            )
+            .unwrap();
+            p.shared.state.fetch_or(RUN, Ordering::Relaxed);
             let count = c["length"].as_u64().unwrap() as usize;
             let bus = c["bus"].as_i64().unwrap();
             let events = c["events"].as_array().unwrap();

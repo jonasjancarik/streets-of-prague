@@ -1,7 +1,7 @@
-//! Native source direct foreground bus and explicit one-shot events.
+//! Native source voices and explicit events through one shared source mixer.
 #[allow(
     dead_code,
-    reason = "Standalone source compressor qualification precedes shared bus wiring"
+    reason = "Compressor diagnostics are also used by the offline reference harness"
 )]
 mod compressor;
 #[allow(
@@ -11,7 +11,7 @@ mod compressor;
 mod foreground;
 #[allow(
     dead_code,
-    reason = "Shared source bus graph is being qualified before host routing"
+    reason = "Bus controls for future source producers are exposed before host wiring"
 )]
 mod mixer;
 #[allow(
@@ -23,6 +23,11 @@ pub use foreground::{
     Qualification as ForegroundQualification, Stats as ForegroundStats,
     Submission as ForegroundSubmission, Surface, engine_kind,
 };
+#[allow(
+    unused_imports,
+    reason = "Shared mixer facade is consumed by integration-owner host wiring"
+)]
+pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[allow(
     dead_code,
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"
@@ -154,6 +159,7 @@ pub struct Sound {
     pub parameters: Arc<Parameters>,
     pub events: OneShots,
     foreground: foreground::Foreground,
+    mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
 }
@@ -163,26 +169,40 @@ pub struct Sound {
 )]
 impl Sound {
     pub fn open(clips: Vec<Clip>) -> Result<Self> {
+        Self::open_with_mix(clips, MixVolumes::default(), false, true)
+    }
+    /// Apply actual saved sound settings before audio starts. No storage/UI policy.
+    pub fn open_with_mix(
+        clips: Vec<Clip>,
+        volumes: MixVolumes,
+        anc: bool,
+        on: bool,
+    ) -> Result<Self> {
+        let (mix, processor) = mixer::Control::with_settings(volumes, anc, on)
+            .map_err(|_| anyhow::anyhow!("invalid source mixer settings"))?;
         let sink = rodio::DeviceSinkBuilder::open_default_sink()?;
         let parameters = Arc::new(Parameters::default());
-        let events = OneShots::new(&clips);
+        let mut events = OneShots::new(&clips);
         let clips = Arc::new(clips);
         let random = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64)
             | 1;
         let (foreground, mixer) = foreground::Foreground::new(random % 2_147_483_646 + 1);
+        events.attach_mix(mix.shared.clone());
         sink.mixer().add(Voice::with_shots(
             clips.clone(),
             parameters.clone(),
             events.shared.clone(),
             mixer,
+            processor,
         ));
         Ok(Self {
             _sink: sink,
             parameters,
             events,
             foreground,
+            mix,
             _clips: clips,
             random,
         })
@@ -191,11 +211,13 @@ impl Sound {
         self.parameters.update(g, ctl);
         self.events.set_paused(g.paused);
         self.foreground.set_paused(g.paused);
+        self.mix.set_paused(g.paused);
     }
     pub fn set_state(&self, gate: Gate, quiet: bool) {
         let paused = self.parameters.paused.load(Ordering::Relaxed);
         self.events.set_state(gate, paused, quiet);
         self.foreground.set_state(gate, quiet);
+        self.mix.set_state(gate, quiet);
         self.parameters
             .allowed
             .store(gate.active(), Ordering::Relaxed);
@@ -217,6 +239,7 @@ impl Sound {
     pub fn begin_epoch(&mut self, epoch: u64) {
         self.events.begin_epoch(epoch);
         self.foreground.begin_epoch(epoch);
+        self.mix.begin_epoch(epoch);
     }
     pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
         self.foreground.submit(frame)
@@ -225,7 +248,11 @@ impl Sound {
         self.foreground.stats()
     }
     pub fn foreground_qualification() -> ForegroundQualification {
-        foreground::Foreground::qualification()
+        let mut q = foreground::Foreground::qualification();
+        q.anc = true;
+        q.duck = true;
+        q.global_compressor = true;
+        q
     }
     pub fn set_foreground_mix(
         &self,
@@ -234,7 +261,30 @@ impl Sound {
         anc: bool,
         duck: f32,
     ) -> Result<(), ForegroundError> {
-        self.foreground.set_mix(engine, tyres, anc, duck)
+        if duck != 1.0 {
+            return self.foreground.set_mix(engine, tyres, false, duck);
+        }
+        match self.mix.foreground(engine, tyres, anc) {
+            MixSubmit::Queued => self.foreground.set_mix(engine, tyres, false, 1.0),
+            MixSubmit::Full => Err(ForegroundError::Full),
+            _ => Err(ForegroundError::Invalid),
+        }
+    }
+    pub fn set_mix(&self, volumes: MixVolumes, anc: bool) -> MixSubmit {
+        self.mix.settings(volumes, anc)
+    }
+    pub fn set_volume(&self, bus: Bus, value: f32) -> MixSubmit {
+        self.mix.volume(bus, value)
+    }
+    pub fn set_anc(&self, on: bool) -> MixSubmit {
+        self.mix.anc(on)
+    }
+    /// Only an admitted source crash may produce this dip; no snapshot inference.
+    pub fn duck(&mut self, stamp: EventStamp, dip: f64) -> MixSubmit {
+        self.mix.duck(stamp, dip)
+    }
+    pub fn mix_stats(&self) -> MixStats {
+        self.mix.stats()
     }
 }
 #[allow(
@@ -259,9 +309,9 @@ impl Parameters {
 
 pub struct Voice {
     clips: Arc<Vec<Clip>>,
-    parameters: Arc<Parameters>,
     shots: oneshot::Mixer,
     foreground: foreground::Mixer,
+    mix: mixer::Processor,
     right: Option<f32>,
 }
 impl Voice {
@@ -269,19 +319,21 @@ impl Voice {
     fn new(clips: Vec<Clip>, parameters: Arc<Parameters>) -> Self {
         let events = OneShots::new(&clips);
         let (_, foreground) = foreground::Foreground::new(7);
-        Self::with_shots(Arc::new(clips), parameters, events.shared, foreground)
+        let (_, mix) = mixer::Control::new();
+        Self::with_shots(Arc::new(clips), parameters, events.shared, foreground, mix)
     }
     fn with_shots(
         clips: Arc<Vec<Clip>>,
-        parameters: Arc<Parameters>,
+        _parameters: Arc<Parameters>,
         shared: Arc<oneshot::Shared>,
         foreground: foreground::Mixer,
+        mix: mixer::Processor,
     ) -> Self {
         Self {
             clips,
-            parameters,
             shots: oneshot::Mixer::new(shared),
             foreground,
+            mix,
             right: None,
         }
     }
@@ -289,14 +341,19 @@ impl Voice {
 impl Iterator for Voice {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        let on = self.parameters.audible.load(Ordering::Relaxed);
         if let Some(right) = self.right.take() {
             return Some(right);
         }
-        let shots = self.shots.frame(&self.clips);
-        let foreground = self.foreground.sample();
-        self.right = Some((foreground + if on { shots[1] } else { 0.0 }).clamp(-0.95, 0.95));
-        Some((foreground + if on { shots[0] } else { 0.0 }).clamp(-0.95, 0.95))
+        let shots = self.shots.buses(&self.clips);
+        let foreground = self.foreground.buses();
+        let mut buses = [[0.0; 2]; 9];
+        buses[Bus::Engine as usize] = [foreground[0] as f32; 2];
+        buses[Bus::Tyres as usize] = [foreground[1] as f32; 2];
+        buses[Bus::Bangs as usize] = shots[0];
+        buses[Bus::City as usize] = shots[1];
+        let output = self.mix.frame(buses);
+        self.right = Some(output[1]);
+        Some(output[0])
     }
 }
 impl Source for Voice {
@@ -317,6 +374,140 @@ impl Source for Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_engine_tyres_door_share_one_real_callback_graph_without_a_device() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/mixer.json")).unwrap();
+        let c = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "foreground-door")
+            .unwrap();
+        // A controlled clip tests graph composition, not recording decoding or a replacement asset.
+        let samples: Vec<f32> = (0..5292)
+            .map(|i| {
+                (0.18
+                    * (2.0 * std::f64::consts::PI * 180.0 * i as f64 / 44100.0).sin()
+                    * (-f64::from(i) / 3000.0).exp()) as f32
+            })
+            .collect();
+        let stereo = samples.iter().map(|v| [*v; 2]).collect();
+        let mut clips = vec![Clip::silent(); 7];
+        clips[oneshot::DOOR] = Clip {
+            samples: Arc::new(samples),
+            stereo: Arc::new(stereo),
+            rate: 44100,
+            channels: 1,
+        };
+        let (mut mix, processor) = mixer::Control::new();
+        let (mut foreground, dsp) = foreground::Foreground::new(7);
+        let mut events = OneShots::new(&clips);
+        events.attach_mix(mix.shared.clone());
+        let gate = Gate {
+            running: true,
+            on: true,
+            playing: true,
+        };
+        mix.set_state(gate, false);
+        foreground.set_state(gate, false);
+        events.set_state(gate, false, false);
+        assert!(matches!(
+            foreground.submit(ForegroundFrame {
+                source_dt: 0.05,
+                throttle: 0.4,
+                surface: Some(Surface::Asphalt),
+                wet: Some(0.0),
+                actor: Some(ForegroundCar {
+                    key: 1,
+                    kind: EngineKind::Petrol,
+                    vmax: 36.0,
+                    forward_speed: 6.0,
+                    speed: 6.0f64.hypot(5.0),
+                    lateral_slip: 5.0,
+                    two_wheels: false
+                })
+            }),
+            ForegroundSubmission::Queued { .. }
+        ));
+        assert!(matches!(
+            events.door(
+                EventStamp {
+                    epoch: 0,
+                    sequence: 0
+                },
+                DoorSpatial {
+                    distance: 0.0,
+                    east: 0.0,
+                    north: 0.0,
+                    right: Some(sop_app::sound::EarRight { x: 1.0, z: 0.0 })
+                },
+                || 0.5
+            ),
+            Submit::Queued(_)
+        ));
+        let mut voice = Voice::with_shots(
+            Arc::new(clips),
+            Arc::new(Parameters::default()),
+            events.shared.clone(),
+            dsp,
+            processor,
+        );
+        let mut pcm = Vec::with_capacity(44100 * 6);
+        let commands = c["events"].as_array().unwrap();
+        let mut at = 0;
+        // Audit the actual interleaved stereo callback (all buffers allocated above).
+        oneshot::audit_allocations(|| {
+            for frame in 0..44100 * 3 {
+                while at < commands.len() && commands[at]["frame"].as_u64() == Some(frame as u64) {
+                    let e = &commands[at];
+                    match e["kind"].as_str().unwrap() {
+                        "anc" => assert_eq!(mix.anc(e["on"].as_bool().unwrap()), MixSubmit::Queued),
+                        "duck" => assert_eq!(
+                            mix.duck(
+                                EventStamp {
+                                    epoch: 0,
+                                    sequence: at as u64
+                                },
+                                e["value"].as_f64().unwrap()
+                            ),
+                            MixSubmit::Queued
+                        ),
+                        _ => panic!(),
+                    }
+                    at += 1;
+                }
+                pcm.push(voice.next().unwrap());
+                pcm.push(voice.next().unwrap());
+            }
+        });
+        let (mut error, mut energy, mut max) = (0.0f64, 0.0f64, 0.0f64);
+        for sample in c["samples"].as_array().unwrap() {
+            let frame = sample["frame"].as_u64().unwrap() as usize;
+            for ch in 0..2 {
+                let expected = sample["output"][ch].as_f64().unwrap();
+                let delta = f64::from(pcm[frame * 2 + ch]) - expected;
+                error += delta * delta;
+                energy += expected * expected;
+                max = max.max(delta.abs());
+            }
+        }
+        assert!(
+            (error / energy).sqrt() < 0.03 && max < 0.03,
+            "composed graph norm={} max={max}",
+            (error / energy).sqrt()
+        );
+        assert_eq!(mix.stats().ducked, 1);
+        let q = Sound::foreground_qualification();
+        assert!(q.anc && q.duck && q.global_compressor);
+        if let Some(dir) = std::env::var_os("SOP_MIXER_PROBE_DIR") {
+            std::fs::write(
+                std::path::Path::new(&dir).join("native-foreground-door.f32"),
+                pcm.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>(),
+            )
+            .unwrap();
+        }
+    }
     #[test]
     fn recordings_decode_but_snapshots_never_create_a_recorded_foreground_bed() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
