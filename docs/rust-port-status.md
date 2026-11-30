@@ -929,3 +929,21 @@ mute/control edits through the existing opt-in profile. Four isolated actual
 native sessions check reload, forced mute and independent storage/runtime errors.
 Menus/localization, radio and platform release acceptance remain open; see
 [native audio preferences](rust-native-audio-preferences.md).
+
+Complete furniture placement now matches source inference, mapped replacements,
+grates, 480 spots and 6,238 ordered height queries, including every Float32 matrix
+bit across all 20 kinds. The actual zone producer and native admission remain
+required; see [furniture placement](rust-furniture-placement.md). Private quadratic
+state helpers are also qualified against source-compiled traces; circle pixel
+coverage remains unadmitted pending the complete walker and raw Chrome comparison.
+
+Longitudinal road profiles now preserve omitted side arguments separately from
+false and numeric zero in 23,256 exact source queries; see
+[road height](rust-road-height.md). Ordered road-surface sampling also preserves
+recursive grid feathering, polynomial direct-base calls and lower-only arithmetic
+in 147,240 source queries. File decoding and native ground composition remain
+gates; see [road surfaces](rust-road-surfaces.md).
+
+The complete nine-asset tram bank and pinned source resampling are qualified
+against original samples and decoded source PCM. Retained tram graphs and actual
+transit producers are still in progress; see [tram bank](rust-tram-bank-audio.md).

@@ -21,6 +21,7 @@ pub mod raster;
 pub mod rims;
 pub mod road_height;
 pub mod road_order;
+pub mod road_surfaces;
 pub mod roads;
 pub mod roof_surface;
 pub mod solid_stamp;
