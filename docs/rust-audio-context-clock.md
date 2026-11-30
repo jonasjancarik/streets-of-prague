@@ -82,6 +82,15 @@ poll. Full radio callback comparisons exposed this; moving the same single
 atomic store to quantum completion fixes scheduling and preserves the command
 poll order. Tests pin 0/127/128 frames, held polls, muted time and resume. This
 is a shared native audio clock correction, rather than a radio time offset.
+
+Root repeated the actual native output check after this correction in
+`docs/evidence/rust-stage8/audio-clock/1796038980969-36448`: hold/mute/resume,
+unpause-while-muted, toggle-on-while-paused, removed start listener, six footfalls
+and seven horn input/release calls pass. TPV, overhead and eye captures were
+inspected; they retain the existing MVP presentation limitations. This check
+uses an exclusive correctness lock, confirms this child's API port before
+commands, and makes no audible, OS-interruption or performance qualification.
+
 Reads do not advance time; no extra per-sample atomic, output
 readback or callback allocation is introduced. `node scripts/rust-audio-clock-smoke.mjs`
 opens the actual default output and verifies callback time through hold, mute,

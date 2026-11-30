@@ -1020,6 +1020,11 @@ Combined step-crossing, road-box, raster-road and bend refinement now matches
 budget. Arrangement cuts and complete native layer publication remain open; see
 [combined refinement](rust-ground-refinement.md).
 
+The final post-conformity height/depth and Float32 array handoff additionally
+matches all 64 source cases and 512 ordered calls, preserving prior resource
+charges. Full cut/layer composition and native installation remain open; see
+[ground array packing](rust-ground-packing.md).
+
 Full sign-file decoding preserves all three source maps and unsupported raw
 values; native projection refuses unsupported values explicitly. Parking signs
 add 53 source cases, 163 tile jobs and 468 ordered catalogue requests, including
@@ -1033,3 +1038,8 @@ and DSP tests pass. This is not live radio transport/decoding or native settings
 admission; see [radio DSP](rust-radio-dsp-audio.md). A source-observed mixer fix
 now publishes time at completed quantum boundaries instead of one quantum late;
 see [audio clock](rust-audio-context-clock.md).
+
+The opt-in controlled radio facade now reaches the actual Sound/Voice callback
+with one retained PCM owner and source constructor ordering. All 17 focused
+radio tests pass on the integration branch; live transport/decoding and actual
+gameplay/settings producers remain open. See [radio facade](rust-radio-facade-audio.md).

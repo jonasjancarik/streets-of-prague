@@ -10,14 +10,15 @@ import {checkIn} from './game-lock.mjs';
 import {sourceAmbienceInputs} from './rust-native-ambience-oracle.mjs';
 const root=resolve(import.meta.dirname,'..'),out=join(root,'docs/evidence/rust-stage8/audio-clock',`${Date.now()}-${process.pid}`);mkdirSync(out,{recursive:true});
 const oracle=await sourceAmbienceInputs(join(root,'public/data/ujezd_now'));
-const slot=await checkIn('game','Native source audio clock and actual output callback');await slot.take();
+const slot=await checkIn('bench','Exclusive native source audio clock correctness (no timing)');await slot.take();
 const reservation=createServer();await new Promise(r=>reservation.listen(0,'127.0.0.1',r));const port=reservation.address().port;await new Promise(r=>reservation.close(r));
-const child=spawn(join(root,'rust/target/release/sop-native.exe'),['--stream','--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--test-port',String(port),'--scripted'],{cwd:root,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
-let log='',exited=false;child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);const done=new Promise((r,j)=>{child.on('error',j);child.on('exit',code=>{exited=true;r(code);});});
-const sleep=ms=>new Promise(r=>setTimeout(r,ms)),command=v=>send(v,port),timeout=setTimeout(()=>child.kill(),120000),trace=[];let s;
+const child=spawn(join(root,'rust/target/release/sop-native.exe'),['--stream','--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--test-port',String(port),'--scripted'],{cwd:root,windowsHide:true,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
+let log='',exited=false,confirmed=false;child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);const done=new Promise(r=>{child.on('error',error=>{exited=true;r({error:String(error)});});child.on('exit',code=>{exited=true;r(code);});});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),command=v=>{assert(confirmed&&!exited,'own native API must be confirmed before commands');return send(v,port);},timeout=setTimeout(()=>child.kill(),120000),trace=[];let s;
 async function status(name){s=await command({op:'status'});trace.push({name,on:s.audio_on,paused:s.game.paused,context:s.audio_context,ambience:s.ambience});return s;}
 async function clockMoves(expected,name){await sleep(200);const a=(await status(name+'-a')).audio_context.clock_frames;await sleep(200);const b=(await status(name+'-b')).audio_context.clock_frames;assert(expected?b>a:b===a,`${name}: callback ${a} -> ${b}`);}
 try{
+ const listenUntil=Date.now()+15000;while(Date.now()<listenUntil){assert(!exited,log);const plain=log.replace(/\x1b\[[0-9;]*m/g,'');if(plain.split('\n').some(l=>l.includes('native test API listening')&&l.includes(String(port)))){confirmed=true;break;}await sleep(30);}assert(confirmed,'child did not confirm binding its own port');
  const deadline=Date.now()+60000;while(Date.now()<deadline){assert(!exited,log);try{s=await command({op:'status'});}catch{}if(s?.ambience?.load_error)throw Error(s.ambience.load_error);if(s?.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&s.ambience?.attached)break;await sleep(50);}assert(s?.ground_ready,log);assert(s.audio.device,`actual output unavailable: ${s.audio_context.error}`);assert(s.audio_context.present&&s.audio_context.running);assert(s.audio.samples.every(Boolean));
  function verifyAmbience(state){
  const a=state.ambience;assert(a.enabled&&a.density_ready&&a.attached);assert.equal(a.load_error,null);assert.equal(a.input_error,null);assert.equal(a.bank_and_filter_bytes,112080440);assert(a.density_bytes>0);assert.equal(a.queue_full,0);assert.equal(a.invalid,0);assert.equal(a.incomplete,0);assert.equal(a.attach_rejected,0);
