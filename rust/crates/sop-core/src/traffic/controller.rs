@@ -1,0 +1,1188 @@
+//! Ordinary source Traffic.update. Host providers preserve snapshot/live ordering.
+use super::*;
+use std::collections::{HashMap, HashSet};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct CarKey(pub u64);
+impl CarKey {
+    fn valid(self) -> bool {
+        self.0 == 2
+            || (self.0 >> 32 > 0
+                && (self.0 as u32)
+                    .checked_sub(3)
+                    .is_some_and(|slot| slot < 1_048_576))
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CarMode {
+    Traffic,
+    Other,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObstacleKind {
+    Car,
+    Player,
+    Person,
+    Tram,
+    Piece,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Obstacle {
+    pub x: f64,
+    pub y: f64,
+    pub z: Option<f64>,
+    pub r: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub kind: ObstacleKind,
+    pub car_key: Option<CarKey>,
+    pub piece_key: Option<u64>,
+}
+impl Obstacle {
+    fn valid(self) -> bool {
+        [self.x, self.y, self.r, self.vx, self.vy]
+            .into_iter()
+            .all(f64::is_finite)
+            && self.r >= 0.
+            && self.z.is_none_or(f64::is_finite)
+            && self.car_key.is_none_or(CarKey::valid)
+    }
+}
+#[derive(Debug)]
+pub struct ObstacleBuffer {
+    values: Vec<Obstacle>,
+    cap: usize,
+}
+impl ObstacleBuffer {
+    pub fn clear(&mut self) {
+        self.values.clear();
+    }
+    pub fn push(&mut self, o: Obstacle) -> Result<(), NetworkError> {
+        if !o.valid() {
+            return Err(NetworkError::Invalid("traffic obstacle"));
+        }
+        if self.values.len() >= self.cap {
+            return Err(NetworkError::Limit("traffic obstacles"));
+        }
+        self.values.push(o);
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ExternalCar {
+    pub key: CarKey,
+    pub mode: CarMode,
+    pub h: f64,
+    pub length: f64,
+    pub working: bool,
+    pub bin_round: bool,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Emergency {
+    pub key: Option<CarKey>,
+    pub x: f64,
+    pub y: f64,
+    pub h: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub gz: Option<f64>,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SignalAhead {
+    pub distance: f64,
+    pub held: bool,
+}
+type SignalFn<'a> = dyn FnMut(&Route, f64, f64) -> Result<SignalAhead, NetworkError> + 'a;
+pub enum SignalProvider<'a> {
+    Absent,
+    Query(&'a mut SignalFn<'a>),
+}
+type Near<'a> = dyn FnMut(Point, f64, &mut ObstacleBuffer) -> Result<(), NetworkError> + 'a;
+pub struct ControllerInputs<'a> {
+    pub near: &'a mut Near<'a>,
+    pub external_cars: &'a [ExternalCar],
+    pub emergencies: &'a [Emergency],
+    pub signals: SignalProvider<'a>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ControllerLimits {
+    pub obstacles: usize,
+    pub external_cars: usize,
+    pub emergencies: usize,
+    pub pass_keys: usize,
+    pub events: usize,
+    pub lane_pieces: usize,
+    pub bytes: usize,
+}
+impl Default for ControllerLimits {
+    fn default() -> Self {
+        Self {
+            obstacles: 65_536,
+            external_cars: 4096,
+            emergencies: 1024,
+            pass_keys: 256,
+            events: 2048,
+            lane_pieces: 65_536,
+            bytes: 32 * 1024 * 1024,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrafficEvent {
+    Honk { actor: CityActorId, long: bool },
+    Retired { actor: CityActorId },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum PassKey {
+    Car(CarKey),
+    Piece(u64),
+    PlayerFoot,
+}
+#[derive(Debug, Default)]
+pub(super) struct AgentController {
+    sides: HashMap<PassKey, bool>,
+    heard: Option<f64>,
+    wait: Option<f64>,
+    beep: Option<f64>,
+    honks: Option<u64>,
+    around: Option<f64>,
+    for_tram: Option<Point>,
+    gone: bool,
+    _allocation: Option<OwnedAllocation>,
+}
+#[derive(Debug)]
+pub(super) struct Scratch {
+    limits: ControllerLimits,
+    obstacles: ObstacleBuffer,
+    lane: Vec<f64>,
+    pieces: Vec<[f64; 6]>,
+    out: HashSet<CarKey>,
+    index: HashMap<CarKey, usize>,
+    external: HashMap<CarKey, ExternalCar>,
+    seen: HashSet<PassKey>,
+    memo: HashMap<CarKey, f64>,
+    events: Vec<TrafficEvent>,
+    _allocation: OwnedAllocation,
+}
+impl Scratch {
+    fn new(g: &DriveGraph, agents: usize, limits: ControllerLimits) -> Result<Self, NetworkError> {
+        if limits.lane_pieces > 65_536 {
+            return Err(NetworkError::Limit("traffic lane pieces"));
+        }
+        let bytes = limits
+            .obstacles
+            .checked_mul(std::mem::size_of::<Obstacle>() * 2)
+            .and_then(|n| n.checked_add(limits.lane_pieces.checked_mul(176)?))
+            .and_then(|n| n.checked_add(limits.external_cars.checked_mul(320)?))
+            .and_then(|n| n.checked_add(agents.checked_mul(192)?))
+            .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
+            .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
+            .and_then(|n| n.checked_add(4096))
+            .filter(|n| *n <= limits.bytes)
+            .ok_or(NetworkError::Limit("traffic controller bytes"))?;
+        let allocation = g.budget().reserve_owned(0, bytes)?;
+        Ok(Self {
+            limits,
+            obstacles: ObstacleBuffer {
+                values: Vec::new(),
+                cap: limits.obstacles,
+            },
+            lane: Vec::new(),
+            pieces: Vec::new(),
+            out: HashSet::new(),
+            index: HashMap::new(),
+            external: HashMap::new(),
+            seen: HashSet::new(),
+            memo: HashMap::new(),
+            events: Vec::new(),
+            _allocation: allocation,
+        })
+    }
+    fn event(&mut self, event: TrafficEvent) -> Result<(), NetworkError> {
+        if self.events.len() >= self.limits.events {
+            return Err(NetworkError::Limit("traffic events"));
+        }
+        self.events.push(event);
+        Ok(())
+    }
+}
+impl Traffic {
+    pub fn track_support(&mut self, world: &impl crate::play::Ground) -> Result<(), NetworkError> {
+        if self
+            .agents
+            .iter()
+            .any(|a| !world.ready(a.vehicle.car.x, a.vehicle.car.y))
+        {
+            return Err(NetworkError::Invalid("unready traffic support"));
+        }
+        for a in &mut self.agents {
+            a.vehicle
+                .support
+                .track(world, a.vehicle.car.x, a.vehicle.car.y);
+        }
+        Ok(())
+    }
+    pub fn prepare_controller(
+        &mut self,
+        g: &DriveGraph,
+        limits: ControllerLimits,
+    ) -> Result<(), NetworkError> {
+        if self
+            .agents
+            .first()
+            .is_some_and(|a| !g.owns_edge(a.route.head()))
+        {
+            return Err(NetworkError::Invalid("foreign controller graph"));
+        }
+        if self.controller.is_some() {
+            return Err(NetworkError::Invalid("controller already prepared"));
+        }
+        self.controller = Some(Scratch::new(g, self.limits.agents, limits)?);
+        Ok(())
+    }
+    /// Providers refer to one immutable obstacle-index snapshot, with car keys
+    /// resolving live ordered traffic state. Error can leave a partial step;
+    /// the host must stop/report it rather than continue another controller.
+    pub fn update(
+        &mut self,
+        g: &DriveGraph,
+        dt: f64,
+        inputs: &mut ControllerInputs<'_>,
+        r: &mut dyn FnMut() -> f64,
+    ) -> Result<&[TrafficEvent], NetworkError> {
+        if !dt.is_finite() || dt < 0. {
+            return Err(NetworkError::Invalid("traffic dt"));
+        }
+        let mut work = self
+            .controller
+            .take()
+            .ok_or(NetworkError::Invalid("traffic controller not prepared"))?;
+        let result = (|| {
+            if self
+                .agents
+                .first()
+                .is_some_and(|a| !g.owns_edge(a.route.head()))
+            {
+                return Err(NetworkError::Invalid("foreign controller graph"));
+            }
+            if inputs.external_cars.len() > work.limits.external_cars
+                || inputs.emergencies.len() > work.limits.emergencies
+            {
+                return Err(NetworkError::Limit("traffic frame inputs"));
+            }
+            work.events.clear();
+            work.index.clear();
+            work.out.clear();
+            work.external.clear();
+            for (i, a) in self.agents.iter_mut().enumerate() {
+                let key = CarKey(a.vehicle.id().encoded());
+                work.index.insert(key, i);
+                if a.off.abs() > 0.3 {
+                    work.out.insert(key);
+                }
+                if a.controller._allocation.is_none() {
+                    a.controller._allocation = Some(
+                        g.budget().reserve_owned(
+                            0,
+                            work.limits
+                                .pass_keys
+                                .checked_mul(96)
+                                .and_then(|n| n.checked_add(256))
+                                .ok_or(NetworkError::Limit("traffic pass bytes"))?,
+                        )?,
+                    );
+                }
+            }
+            for c in inputs.external_cars {
+                if !c.key.valid()
+                    || ![c.h, c.length].into_iter().all(f64::is_finite)
+                    || c.length <= 0.
+                    || work.index.contains_key(&c.key)
+                    || work.external.insert(c.key, *c).is_some()
+                {
+                    return Err(NetworkError::Invalid("external traffic car"));
+                }
+            }
+            for q in inputs.emergencies {
+                if ![q.x, q.y, q.h, q.vx, q.vy].into_iter().all(f64::is_finite)
+                    || q.gz.is_some_and(|v| !v.is_finite())
+                    || q.key.is_some_and(|k| !k.valid())
+                {
+                    return Err(NetworkError::Invalid("traffic emergency"));
+                }
+            }
+            let index = std::mem::take(&mut work.index);
+            let external = std::mem::take(&mut work.external);
+            let stepped = (|| {
+                for i in 0..self.agents.len() {
+                    work.memo.clear();
+                    let (before, tail) = self.agents.split_at_mut(i);
+                    let (a, after) = tail.split_first_mut().unwrap();
+                    let others = Others {
+                        before,
+                        after,
+                        at: i,
+                        index: &index,
+                        external: &external,
+                    };
+                    step(a, g, &others, &mut work, dt, inputs, r)?;
+                }
+                Ok(())
+            })();
+            work.index = index;
+            work.external = external;
+            stepped?;
+            for a in &self.agents {
+                if a.controller.gone {
+                    work.event(TrafficEvent::Retired {
+                        actor: a.vehicle.id(),
+                    })?;
+                }
+            }
+            self.agents.retain(|a| !a.controller.gone);
+            Ok(())
+        })();
+        self.controller = Some(work);
+        result?;
+        Ok(&self.controller.as_ref().unwrap().events)
+    }
+}
+impl Agent {
+    pub fn for_tram(&self) -> Option<Point> {
+        self.controller.for_tram
+    }
+}
+struct Others<'a> {
+    before: &'a [Agent],
+    after: &'a [Agent],
+    at: usize,
+    index: &'a HashMap<CarKey, usize>,
+    external: &'a HashMap<CarKey, ExternalCar>,
+}
+impl Others<'_> {
+    fn agent(&self, key: CarKey) -> Option<&Agent> {
+        let i = *self.index.get(&key)?;
+        if i < self.at {
+            self.before.get(i)
+        } else if i > self.at {
+            self.after.get(i - self.at - 1)
+        } else {
+            None
+        }
+    }
+    fn car(&self, key: CarKey) -> Option<ExternalCar> {
+        self.agent(key)
+            .map(|a| ExternalCar {
+                key,
+                mode: CarMode::Traffic,
+                h: a.vehicle.car.h,
+                length: a.vehicle.car.dimensions().length,
+                working: false,
+                bin_round: false,
+            })
+            .or_else(|| self.external.get(&key).copied())
+    }
+}
+fn current_id(a: &Agent) -> Option<&str> {
+    a.route.legs()[0].edge().map(|e| e.raw().id.as_str())
+}
+fn merge_progress(route: &Route) -> [Option<(&str, f64, f64)>; 2] {
+    let mut result = [None, None];
+    let mut d = -route.station();
+    let mut roads = 0;
+    for (i, l) in route.legs().iter().enumerate() {
+        if i > 0 {
+            d -= l.start();
+        }
+        if let Some(e) = l.edge() {
+            let old = roads;
+            roads += 1;
+            if old
+                >= if route.legs()[0].edge().is_some() {
+                    2
+                } else {
+                    1
+                }
+            {
+                break;
+            }
+            result[roads - 1] = Some((e.raw().id.as_str(), d, d + l.start()));
+        }
+        d += l.end();
+    }
+    result
+}
+fn merge_distance(a: &Agent, other: &Agent, other_index: usize, index: usize) -> f64 {
+    if current_id(a).is_some() && current_id(a) == current_id(other) {
+        return 0.;
+    }
+    let here = merge_progress(&a.route);
+    let there = merge_progress(&other.route);
+    let (mut common, mut delta, mut entry, mut shared) = (0, 0., 0., "");
+    for ha in here.into_iter().flatten() {
+        for th in there.into_iter().flatten() {
+            if ha.0 == th.0 {
+                common += 1;
+                shared = ha.0;
+                delta = ha.1 - th.1;
+                entry = ha.2;
+            }
+        }
+    }
+    let horizon = a.vehicle.car.dimensions().length / 2. + 9. + a.speed * 1.6;
+    let waiting = other.speed < 0.3 && current_id(other).is_some_and(|id| id != shared);
+    if common != 1 || entry > horizon || waiting {
+        0.
+    } else if f64::abs(delta) > 1e-6 {
+        delta
+    } else if other_index < index {
+        1e-6
+    } else {
+        -1e-6
+    }
+}
+fn straight_on(route: &Route) -> f64 {
+    let mut d = 0.;
+    for (i, l) in route.legs().iter().enumerate() {
+        if d >= 60. {
+            break;
+        }
+        if l.edge().is_none() && l.turn().unwrap_or(0.) > 0.35 {
+            return if i == 0 { f64::NEG_INFINITY } else { d + 2. };
+        }
+        d += l.end() - if i == 0 { route.station() } else { l.start() };
+    }
+    d + 2.
+}
+fn clamp(v: f64, a: f64, b: f64) -> f64 {
+    a.max(b.min(v))
+}
+fn apart(a: Option<f64>, b: Option<f64>) -> bool {
+    matches!((a,b),(Some(a),Some(b))if(a-b).abs()>3.)
+}
+fn cached_merge(
+    a: &Agent,
+    other: &Others<'_>,
+    memo: &mut HashMap<CarKey, f64>,
+    key: CarKey,
+) -> f64 {
+    if other.car(key).is_none_or(|c| c.mode != CarMode::Traffic) {
+        return 0.;
+    }
+    if let Some(value) = memo.get(&key) {
+        return *value;
+    }
+    let value = other.agent(key).map_or(0., |b| {
+        merge_distance(a, b, *other.index.get(&key).unwrap(), other.at)
+    });
+    memo.insert(key, value);
+    value
+}
+fn prepare_lane(a: &Agent, reach: f64, work: &mut Scratch) -> Result<[f64; 5], NetworkError> {
+    let length = a.vehicle.car.dimensions().length;
+    let count = a.route.ahead_bounded(
+        length / 2. + 3.,
+        reach + 4.,
+        &mut work.lane,
+        work.limits.lane_pieces,
+    )?;
+    if count > work.limits.lane_pieces {
+        return Err(NetworkError::Limit("traffic lane pieces"));
+    }
+    work.pieces.clear();
+    if count <= 1 {
+        return Ok([count as f64, 0., 0., 0., 0.]);
+    }
+    for p in work.lane[..count * 5].as_chunks::<5>().0 {
+        let ux = p[2] - p[0];
+        let uy = p[3] - p[1];
+        work.pieces.push([
+            p[0],
+            p[1],
+            ux,
+            uy,
+            crate::interaction::distance(ux, uy),
+            p[4],
+        ]);
+    }
+    let here = a.route.legs()[0].path().at(a.route.station());
+    let hx = here.ang.cos();
+    let hy = here.ang.sin();
+    let mut bounds = [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let mut take = |x: f64, y: f64| {
+        let al = (x - here.x) * hx + (y - here.y) * hy;
+        let la = (x - here.x) * hy - (y - here.y) * hx;
+        bounds[0] = bounds[0].min(al);
+        bounds[1] = bounds[1].max(al);
+        bounds[2] = bounds[2].min(la);
+        bounds[3] = bounds[3].max(la);
+    };
+    for p in work.lane[..count * 5].as_chunks::<5>().0 {
+        take(p[0], p[1]);
+        take(p[2], p[3]);
+    }
+    if work
+        .pieces
+        .iter()
+        .any(|p| !(p[4] > 0. && p[4] < f64::INFINITY))
+    {
+        bounds = [
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+        ];
+    } else {
+        let p = work.pieces[0];
+        let back = 0_f64.min(-(length / 2. + 0.5 + 1.5) - p[5]);
+        if back < 0. {
+            take(p[0] + p[2] * back / p[4], p[1] + p[3] * back / p[4]);
+        }
+        let p = work.pieces[count - 1];
+        let on = reach + 1.5 - p[5];
+        if on > p[4] {
+            take(p[0] + p[2] * on / p[4], p[1] + p[3] * on / p[4]);
+        }
+    }
+    Ok([count as f64, bounds[0], bounds[1], bounds[2], bounds[3]])
+}
+#[allow(clippy::too_many_arguments)]
+fn step(
+    a: &mut Agent,
+    g: &DriveGraph,
+    other: &Others<'_>,
+    work: &mut Scratch,
+    dt: f64,
+    inputs: &mut ControllerInputs<'_>,
+    r: &mut dyn FnMut() -> f64,
+) -> Result<(), NetworkError> {
+    let key = CarKey(a.vehicle.id().encoded());
+    let c = &a.vehicle.car;
+    let shape = c.dimensions();
+    let (length, width) = (shape.length, shape.width);
+    let look = a.route.lookahead(6. + a.speed * 1.2);
+    let mut target = (look.limit * a.cruise).min(c.physical_spec.vmax * 0.75);
+    let (fx, fy) = (c.h.cos(), c.h.sin());
+    let reach = length / 2. + 5. + a.speed * 1.6;
+    let here = a.route.legs()[0].path().at(a.route.station());
+    let (hx, hy) = (here.ang.cos(), here.ang.sin());
+    let edge = a.route.legs()[0].edge();
+    let keep_left = if edge.is_some_and(|e| e.raw().oneway) {
+        0.
+    } else {
+        -0.5
+    };
+    let along0 = edge.map_or(f64::NEG_INFINITY, |_| {
+        a.route.legs()[0].end() - a.route.station() + 2.
+    });
+    let along_you = if a.controller.around.unwrap_or(0.) > 0. {
+        straight_on(&a.route)
+    } else {
+        f64::NEG_INFINITY
+    };
+    let left = 3.2_f64.min(edge.map_or(3.2, |e| e.lane_offset() + e.raw().width / 2. - width / 2.));
+    let right = 3.2_f64.min(edge.map_or(0.5, |e| {
+        (e.raw().width / 2. - e.lane_offset() - width / 2.).max(0.)
+    }));
+    let (mut pieces, mut box_bounds, mut box_margin) = (-1_i64, [0.; 4], 0.);
+    let (mut gap, mut blocker) = (f64::INFINITY, None::<Obstacle>);
+    let (mut lo, mut hi, mut still_gap, mut still) = (
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::INFINITY,
+        None::<Obstacle>,
+    );
+    let (mut oncoming, mut passing_you, mut nudge) = (false, false, f64::INFINITY);
+    work.seen.clear();
+    work.obstacles.clear();
+    (inputs.near)([c.x, c.y], reach + 8., &mut work.obstacles)?;
+    for oi in 0..work.obstacles.values.len() {
+        let o = work.obstacles.values[oi];
+        let c = &a.vehicle.car;
+        let dx = o.x - c.x;
+        let dy = o.y - c.y;
+        if dx.abs() > reach + 8.
+            || dy.abs() > reach + 8.
+            || o.car_key == Some(key)
+            || apart(o.z, a.vehicle.support.height)
+        {
+            continue;
+        }
+        let oc = o
+            .car_key
+            .map(|k| {
+                other
+                    .car(k)
+                    .ok_or(NetworkError::Invalid("missing live obstacle car"))
+            })
+            .transpose()?;
+        let vv = o.vx * o.vx + o.vy * o.vy;
+        let ov = if vv < 0.08 {
+            0.
+        } else {
+            crate::interaction::distance(o.vx, o.vy)
+        };
+        let mut lat = (o.x - here.x) * hy - (o.y - here.y) * hx;
+        let mut along = (o.x - here.x) * hx + (o.y - here.y) * hy;
+        let you =
+            o.kind == ObstacleKind::Player && ov < 0.3 && a.controller.around.unwrap_or(0.) > 0.;
+        let along1 = if you { along_you } else { along0 };
+        if (o.kind == ObstacleKind::Car
+            && oc.is_none_or(|c| c.mode != CarMode::Traffic || c.working)
+            && ov < 0.3)
+            || you
+            || (o.kind == ObstacleKind::Piece && ov < 0.3)
+        {
+            if pieces < 0 {
+                let box_info = prepare_lane(a, reach, work)?;
+                pieces = box_info[0] as i64;
+                box_bounds.copy_from_slice(&box_info[1..]);
+                if pieces > 1 {
+                    box_margin = width / 2.
+                        + (if along0 > f64::NEG_INFINITY || along_you > f64::NEG_INFINITY {
+                            0.35_f64 + 3.2
+                        } else {
+                            0.
+                        })
+                        .max(0.1 + a.off.abs())
+                        + 0.05;
+                }
+            }
+            if pieces > 1 {
+                let m = box_margin + o.r;
+                if o.r <= 1.5
+                    && (along < box_bounds[0] - m
+                        || along > box_bounds[1] + m
+                        || lat < box_bounds[2] - m
+                        || lat > box_bounds[3] + m)
+                {
+                    continue;
+                }
+                let mut best = f64::INFINITY;
+                let last = work.pieces.len() - 1;
+                for (k, p) in work.pieces.iter().enumerate() {
+                    let u = ((o.x - p[0]) * p[2] + (o.y - p[1]) * p[3]) / p[4];
+                    let across = ((o.x - p[0]) * p[3] - (o.y - p[1]) * p[2]) / p[4];
+                    let over = if k > 0 && u < 0. {
+                        -u
+                    } else if k < last && u > p[4] {
+                        u - p[4]
+                    } else {
+                        0.
+                    };
+                    let ac = across.abs();
+                    if over.abs().max(ac) >= best {
+                        continue;
+                    }
+                    let d = if over == 0. {
+                        ac
+                    } else {
+                        crate::interaction::distance(over, across)
+                    };
+                    if d >= best {
+                        continue;
+                    }
+                    best = d;
+                    along = p[5]
+                        + clamp(
+                            u,
+                            if k > 0 { 0. } else { f64::NEG_INFINITY },
+                            if k < last { p[4] } else { f64::INFINITY },
+                        );
+                    lat = if over != 0. {
+                        (if across == 0. { 1. } else { across.signum() }) * d
+                    } else {
+                        across
+                    };
+                }
+            }
+            let need = width / 2. + o.r + 0.35 + if you && o.car_key.is_none() { 0.4 } else { 0. };
+            if along < along1
+                && along > -(length / 2. + o.r + 0.5)
+                && along < reach + o.r
+                && lat.abs() < need + 3.2
+            {
+                let pass_key = o
+                    .car_key
+                    .map(PassKey::Car)
+                    .or_else(|| o.piece_key.map(PassKey::Piece))
+                    .or(if you { Some(PassKey::PlayerFoot) } else { None });
+                let mut left_of = pass_key.and_then(|k| a.controller.sides.get(&k).copied());
+                if left_of.is_none() {
+                    let mut value = lat >= keep_left;
+                    if you
+                        && if value {
+                            lat - need < -left
+                        } else {
+                            lat + need > right
+                        }
+                    {
+                        value = !value;
+                    }
+                    if let Some(k) = pass_key {
+                        if a.controller.sides.len() >= work.limits.pass_keys {
+                            return Err(NetworkError::Limit("traffic pass identities"));
+                        }
+                        a.controller.sides.insert(k, value);
+                    }
+                    left_of = Some(value);
+                }
+                if let Some(k) = pass_key {
+                    work.seen.insert(k);
+                }
+                if you {
+                    passing_you = true;
+                }
+                if left_of.unwrap() {
+                    hi = hi.min(lat - need);
+                } else {
+                    lo = lo.max(lat + need);
+                }
+            }
+            let d = along
+                - length / 2.
+                - o.r
+                - if oc.is_some_and(|o| o.bin_round && (o.h - c.h).cos() > 0.5) {
+                    2.5
+                } else {
+                    0.
+                };
+            if along < 0. || along > reach + o.r || (lat - a.off).abs() >= width / 2. + o.r + 0.1 {
+                continue;
+            }
+            if o.kind == ObstacleKind::Piece && d < nudge {
+                nudge = d;
+            }
+            if along < along1 {
+                if d < still_gap {
+                    still_gap = d;
+                    still = Some(o);
+                }
+            } else if d < gap
+                && (a.ignore <= 0.
+                    || you
+                    || (oc.is_some_and(|c| c.working)
+                        && o.car_key
+                            .is_some_and(|k| cached_merge(a, other, &mut work.memo, k) > 0.)))
+            {
+                gap = d;
+                blocker = Some(o);
+            }
+            continue;
+        }
+        let merge = o
+            .car_key
+            .map_or(0., |k| cached_merge(a, other, &mut work.memo, k));
+        if merge > 0.
+            && ov >= 0.3
+            && let Some(oc) = oc
+        {
+            let d = merge - length / 2. - oc.length / 2.;
+            if d < gap {
+                gap = d;
+                blocker = Some(o);
+            }
+        }
+        let ahead = dx * fx + dy * fy;
+        if ahead < 0. || ahead > reach + o.r {
+            continue;
+        }
+        if o.kind == ObstacleKind::Person && ahead < length / 2. - o.r {
+            continue;
+        }
+        let side = dx * fy - dy * fx;
+        let in_path = side.abs() < width / 2. + o.r + 0.25;
+        if o.kind == ObstacleKind::Car
+            && ov > 1.
+            && (o.vx * fx + o.vy * fy) / ov < -0.5
+            && lat < 0.5
+            && lat > -6.
+            && !a.route.head().raw().oneway
+        {
+            oncoming = true;
+        }
+        if work.out.contains(&key)
+            && oc.is_some_and(|o| o.mode == CarMode::Traffic && (o.h - c.h).cos() < -0.5)
+            && side.abs() > width / 2. + o.r
+        {
+            continue;
+        }
+        if a.ignore > 0. && !matches!(o.kind, ObstacleKind::Person | ObstacleKind::Player) {
+            let queue = o.kind == ObstacleKind::Tram
+                || oc.is_some_and(|car| {
+                    car.mode == CarMode::Traffic
+                        && (car.h - c.h).cos() > 0.5
+                        && ahead > length / 2. - o.r
+                });
+            if !queue || !in_path || ahead - length / 2. - o.r > 2. {
+                let driver = o.car_key.and_then(|k| other.agent(k));
+                let on = driver.and_then(current_id);
+                let current = current_id(a);
+                let next = a
+                    .route
+                    .legs()
+                    .iter()
+                    .filter_map(|l| l.edge())
+                    .find(|e| Some(e.raw().id.as_str()) != current)
+                    .map(|e| e.raw().id.as_str());
+                if (on.is_none() || (on != current && on != next)) && merge <= 0. {
+                    continue;
+                }
+            }
+        }
+        if !in_path
+            && crate::interaction::distance(o.x - look.p.x, o.y - look.p.y)
+                >= width / 2. + o.r + 0.4
+        {
+            continue;
+        }
+        if o.kind == ObstacleKind::Car && ov > 1. {
+            let cos = (o.vx * fx + o.vy * fy) / ov;
+            if cos < -0.5
+                && side.abs() > 0.8
+                && !(o.car_key.is_some_and(|k| work.out.contains(&k)) && in_path)
+                && merge <= 0.
+            {
+                continue;
+            }
+            if cos.abs() < 0.6 && side < -0.5 && ahead > length && merge <= 0. {
+                continue;
+            }
+        }
+        let d = ahead
+            - length / 2.
+            - o.r
+            - if oc.is_some_and(|o| o.bin_round && (o.h - c.h).cos() > 0.5) {
+                2.5
+            } else {
+                0.
+            };
+        if d < gap {
+            gap = d;
+            blocker = Some(o);
+        }
+    }
+    a.controller.sides.retain(|k, _| work.seen.contains(k));
+    let mut want = clamp(0., lo, hi);
+    let room = lo <= hi && want >= -left && want <= right;
+    if !room || (want < a.off - 0.05 && a.off > -0.3 && oncoming) {
+        want = a.off;
+    }
+    let (mut behind, mut facing, mut in_lane, mut crossing, mut to_left, mut near_siren) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        false,
+        f64::INFINITY,
+        false,
+        false,
+    );
+    for q in inputs.emergencies {
+        let c = &a.vehicle.car;
+        if q.key == Some(key) || apart(q.gz, a.vehicle.support.height) {
+            continue;
+        }
+        let dx = c.x - q.x;
+        let dy = c.y - q.y;
+        if dx * dx + dy * dy > 90. * 90. {
+            continue;
+        }
+        near_siren = true;
+        let qx = q.h.cos();
+        let qy = q.h.sin();
+        let cos = qx * fx + qy * fy;
+        let qv = crate::interaction::distance(q.vx, q.vy);
+        if cos > 0.6 {
+            if qv < 1.5 {
+                continue;
+            }
+            let along = dx * qx + dy * qy;
+            let lat = dx * qy - dy * qx;
+            if along > 1. && along < 70. && lat.abs() < 6. && along < behind {
+                behind = along;
+                to_left = edge.is_some_and(|e| e.raw().oneway) && lat < -0.4;
+            }
+        } else if cos < -0.6 {
+            let ahead = -(dx * fx + dy * fy);
+            let lat = -(dx * fy - dy * fx);
+            if ahead > 0. && ahead < 60. && lat.abs() < 7. {
+                facing = facing.min(ahead);
+                if lat.abs() < width / 2. + 1.4 && qv > 1.5 {
+                    in_lane = true;
+                }
+            }
+        } else {
+            for i in 0..=8 {
+                let t = i as f64 * 0.5;
+                if t > 0. && qv < 2. {
+                    break;
+                }
+                let ex = q.x + q.vx * t - c.x;
+                let ey = q.y + q.vy * t - c.y;
+                let ahead = ex * fx + ey * fy;
+                let lat = ex * fy - ey * fx;
+                if ahead > 0. && ahead < 28. && lat.abs() < 4.5 {
+                    crossing = crossing.min(ahead);
+                    break;
+                }
+            }
+        }
+    }
+    if near_siren {
+        a.controller.heard = Some(a.controller.heard.unwrap_or(0.) + dt);
+    } else if a.controller.heard.unwrap_or(0.) != 0. {
+        a.controller.heard = Some((a.controller.heard.unwrap() - dt * 0.5).max(0.));
+    }
+    if a.notice.is_none() {
+        a.notice = Some(0.4 + sample(r)? * sample(r)? * 1.8);
+    }
+    let hearing = a.controller.heard.unwrap_or(0.) >= a.notice.unwrap();
+    if hearing && behind < f64::INFINITY {
+        if room {
+            want = clamp(if to_left { -left } else { right }, lo, hi);
+        }
+        let by = edge.map_or(f64::INFINITY, |e| {
+            if to_left {
+                e.raw().width / 2. - e.lane_offset() - want - width / 2.
+            } else {
+                e.raw().width / 2. + e.lane_offset() + want - width / 2.
+            }
+        });
+        if room && by > 2.8 {
+            let over = (want - a.off).abs() < 0.35;
+            target = target.min(if behind < 30. {
+                if over { 0. } else { 1.5 }
+            } else {
+                5.
+            });
+        } else {
+            target = target.min(8.);
+        }
+    }
+    if hearing && facing < f64::INFINITY {
+        if room && edge.is_some_and(|e| !e.raw().oneway) {
+            want = clamp(right, lo, hi);
+        }
+        target = target.min(if in_lane && facing < 35. {
+            (8. * (facing - length / 2. - 8.).max(0.)).sqrt()
+        } else if facing < 40. {
+            3.
+        } else {
+            7.
+        });
+    }
+    if hearing && crossing < f64::INFINITY {
+        target = target.min((8. * (crossing - length / 2. - 4.).max(0.)).sqrt());
+    }
+    if !room && still.is_some() && still_gap < gap {
+        gap = still_gap;
+        blocker = still;
+    }
+    if blocker.is_some() {
+        target = target.min(((gap - 1.5) * 0.9).max(0.));
+    }
+    if a.ignore > 0. && nudge < 4. {
+        target = target.min(1.2);
+    }
+    if room && still.is_some() {
+        target = target.min(2.5).min(((still_gap - 0.4) * 1.5).max(0.));
+    }
+    if want.abs() > 0.3 || a.off.abs() > 0.3 {
+        target = target.min(6.);
+    }
+    let held = match &mut inputs.signals {
+        SignalProvider::Absent => false,
+        SignalProvider::Query(query) => {
+            let light = query(&a.route, length / 2., a.speed)?;
+            if light.distance.is_nan() || light.distance == f64::NEG_INFINITY {
+                return Err(NetworkError::Invalid("traffic signal distance"));
+            }
+            if light.distance < f64::INFINITY {
+                target = target.min((6. * (light.distance - 0.3).max(0.)).sqrt());
+            }
+            light.held
+        }
+    };
+    a.controller.for_tram = if target < 0.3 && blocker.is_some_and(|o| o.kind == ObstacleKind::Tram)
+    {
+        blocker.map(|o| [o.x, o.y])
+    } else {
+        None
+    };
+    if target < 0.3 && blocker.is_some() {
+        a.stuck += dt;
+    } else {
+        a.stuck = (a.stuck - dt * 2.).max(0.);
+    }
+    if a.stuck > 3.5 {
+        a.ignore = 1.5;
+        a.stuck = 0.;
+    }
+    a.jam = if target < 0.3 && blocker.is_some() && !held {
+        a.jam + dt
+    } else {
+        0.
+    };
+    a.ignore = (a.ignore - dt).max(0.);
+    let front = blocker.and_then(|o| o.car_key).and_then(|k| other.agent(k));
+    let first = blocker.is_some_and(|o| o.kind == ObstacleKind::Player);
+    if target < 0.3
+        && a.speed < 0.3
+        && (first || front.is_some_and(|f| f.controller.wait.unwrap_or(0.) != 0.))
+        && !held
+        && !hearing
+    {
+        a.controller.wait = Some(a.controller.wait.unwrap_or(0.) + dt);
+        if a.controller.beep.is_none() {
+            a.controller.beep = Some(if first {
+                3.5
+            } else if sample(r)? < 0.35 {
+                f64::INFINITY
+            } else {
+                4.5 + sample(r)? * 5.
+            });
+        }
+        if a.controller.wait.unwrap() >= a.controller.beep.unwrap() {
+            let n = a
+                .controller
+                .honks
+                .unwrap_or(0)
+                .checked_add(1)
+                .filter(|n| *n <= 9_007_199_254_740_991)
+                .ok_or(NetworkError::Limit("traffic honk count"))?;
+            a.controller.honks = Some(n);
+            work.event(TrafficEvent::Honk {
+                actor: a.vehicle.id(),
+                long: n % 3 == 0,
+            })?;
+            a.controller.beep = Some(
+                a.controller.wait.unwrap()
+                    + if n % 3 == 0 { 2.5 } else { 0.8 }
+                    + sample(r)? * if first { 1.2 } else { 3.5 },
+            );
+        }
+        if first && a.controller.wait.unwrap() > 5. + (a.cruise - 0.9) * 16. {
+            a.controller.around = Some(8.);
+        }
+    } else if a.controller.wait.unwrap_or(0.) != 0. {
+        a.controller.wait = None;
+        a.controller.beep = None;
+        a.controller.honks = None;
+    }
+    if a.controller.around.unwrap_or(0.) != 0. {
+        a.controller.around = Some(if passing_you {
+            (a.controller.around.unwrap() - dt).max(1.)
+        } else {
+            (a.controller.around.unwrap() - dt).max(0.)
+        });
+    }
+    if let Some(around) = front.and_then(|f| f.controller.around).filter(|v| *v != 0.) {
+        a.controller.around = Some(a.controller.around.unwrap_or(0.).max((around + 3.).min(8.)));
+    }
+    let mut retreat = 0.;
+    if still.is_some_and(|o| o.kind == ObstacleKind::Player)
+        && still_gap < 3.2
+        && (want - a.off).abs() > 0.3
+        && a.off.abs() < 0.05
+        && a.speed < 0.3
+        && !held
+    {
+        let back = (1.2 * dt)
+            .min(3.2 - still_gap)
+            .min(a.route.station() - a.route.legs()[0].start());
+        if back > 0.001 {
+            let tail = a.vehicle.collision_offsets().next().unwrap();
+            retreat = back;
+            for o in &work.obstacles.values {
+                if o.car_key == Some(key) || apart(o.z, a.vehicle.support.height) {
+                    continue;
+                }
+                let dx = o.x - a.vehicle.car.x;
+                let dy = o.y - a.vehicle.car.y;
+                let along = dx * fx + dy * fy;
+                let side = dx * fy - dy * fx;
+                let rad = a.vehicle.collision_radius() + o.r + 0.55;
+                if along < tail
+                    && side.abs() < rad
+                    && tail - along < back + (rad * rad - side * side).sqrt()
+                {
+                    retreat = 0.;
+                    break;
+                }
+            }
+        }
+        if retreat != 0. || still_gap < 1.9 {
+            want = a.off;
+            target = 0.;
+        }
+    }
+    let acc = if target > a.speed { 3. } else { 9. };
+    a.vehicle.car.braking = target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
+    a.speed += clamp(target - a.speed, -acc * dt, acc * dt);
+    let p = a.route.advance(
+        g,
+        if retreat != 0. {
+            -retreat
+        } else {
+            a.speed * dt
+        },
+        &mut RouteChoice {
+            random: r,
+            pick: None,
+        },
+    )?;
+    if a.route.ended() {
+        a.controller.gone = true;
+        return Ok(());
+    }
+    let c = &mut a.vehicle.car;
+    let prev_x = c.x;
+    let prev_y = c.y;
+    c.x = p.x;
+    c.y = p.y;
+    let mut ang = p.ang;
+    let top = clamp(a.speed * 0.5, 0.3, 1.6);
+    let wish = clamp((want - a.off) * 1.5, -top, top);
+    let v = a.off_v.unwrap_or(0.) + clamp(wish - a.off_v.unwrap_or(0.), -2.5 * dt, 2.5 * dt);
+    a.off_v = Some(v);
+    a.off += v * dt;
+    if a.off != 0. {
+        c.x += p.ang.sin() * a.off;
+        c.y -= p.ang.cos() * a.off;
+        ang -= v.atan2(a.speed.max(1.5));
+    }
+    c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
+    c.vx = (c.x - prev_x) / dt.max(1e-4);
+    c.vy = (c.y - prev_y) / dt.max(1e-4);
+    c.w = 0.;
+    let on = a.route.legs()[0].edge();
+    let next_leg = a.route.legs().get(1);
+    let next = on.or_else(|| next_leg.and_then(|l| l.edge()));
+    let named = next.and_then(|e| {
+        level_on_lane(
+            e,
+            if on.is_some() {
+                a.route.station()
+            } else {
+                next_leg.unwrap().start()
+            },
+        )
+    });
+    a.vehicle.support.road_level = if on.is_some() || named == a.vehicle.support.road_level {
+        named
+    } else {
+        None
+    };
+    a.vehicle.support.grounded = next
+        .is_some_and(|e| named.map_or(!e.raw().bridge && !e.raw().tunnel, |n| n == 0))
+        && (on.is_some() || a.vehicle.support.grounded);
+    Ok(())
+}
+#[cfg(test)]
+mod tests;

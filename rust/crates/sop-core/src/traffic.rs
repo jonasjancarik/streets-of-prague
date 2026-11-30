@@ -8,6 +8,11 @@ use crate::{
     vehicle::FourWheelClass,
 };
 use std::sync::Arc;
+mod controller;
+pub use controller::{
+    CarKey, CarMode, ControllerInputs, ControllerLimits, Emergency, ExternalCar, Obstacle,
+    ObstacleBuffer, ObstacleKind, SignalAhead, SignalProvider, TrafficEvent,
+};
 #[derive(Clone, Copy, Debug)]
 pub struct TrafficLimits {
     pub agents: usize,
@@ -133,6 +138,37 @@ struct Body {
     variants: &'static [(&'static str, f64)],
 }
 include!("traffic_catalog.rs");
+fn constructor_profile(
+    body: &Body,
+    r: &mut dyn FnMut() -> f64,
+) -> Result<(crate::vehicle::Profile, &'static str), NetworkError> {
+    let class = body
+        .class
+        .ok_or(NetworkError::Invalid("unsupported traffic constructor"))?;
+    let paint = body.paints[(sample(r)? * body.paints.len() as f64).floor() as usize];
+    let variant = if body.variants.is_empty() {
+        None
+    } else {
+        let mut x = sample(r)? * body.variants.iter().fold(0., |a, b| a + b.1);
+        Some(
+            body.variants
+                .iter()
+                .find(|v| {
+                    if v.1 > 0. {
+                        x -= v.1;
+                        x < 0.
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(&body.variants[0])
+                .0,
+        )
+    };
+    let profile = crate::vehicle::profile(class, variant)
+        .ok_or(NetworkError::Invalid("unready source traffic variant"))?;
+    Ok((profile, paint))
+}
 fn sample(r: &mut dyn FnMut() -> f64) -> Result<f64, NetworkError> {
     let n = r();
     if n.is_finite() && (0. ..1.).contains(&n) {
@@ -230,6 +266,7 @@ pub struct Agent {
     off: f64,
     off_v: Option<f64>,
     notice: Option<f64>,
+    controller: controller::AgentController,
 }
 impl Agent {
     pub fn vehicle(&self) -> &CityVehicle {
@@ -273,6 +310,7 @@ pub struct Traffic {
     ids: CityIds,
     agents: Vec<Agent>,
     limits: TrafficLimits,
+    controller: Option<controller::Scratch>,
     _allocation: OwnedAllocation,
 }
 impl Traffic {
@@ -288,6 +326,7 @@ impl Traffic {
             ids,
             agents: Vec::with_capacity(limits.agents),
             limits,
+            controller: None,
             _allocation: allocation,
         })
     }
@@ -423,28 +462,7 @@ impl Traffic {
         }
         let allocation = g.budget().reserve_owned(0, 8192)?;
         let identity = self.ids.allocate()?;
-        let paint = body.paints[(sample(r)? * body.paints.len() as f64).floor() as usize];
-        let variant = if body.variants.is_empty() {
-            None
-        } else {
-            let mut x = sample(r)? * body.variants.iter().fold(0., |a, b| a + b.1);
-            Some(
-                body.variants
-                    .iter()
-                    .find(|v| {
-                        if v.1 > 0. {
-                            x -= v.1;
-                            x < 0.
-                        } else {
-                            false
-                        }
-                    })
-                    .unwrap_or(&body.variants[0])
-                    .0,
-            )
-        };
-        let profile = crate::vehicle::profile(class, variant)
-            .ok_or(NetworkError::Invalid("unready source traffic variant"))?;
+        let (profile, paint) = constructor_profile(body, r)?;
         let p = candidate.edge.path().at(candidate.station);
         let car = Car::from_profile(profile, p.x, p.y, p.ang)
             .ok_or(NetworkError::Invalid("traffic car profile"))?;
@@ -486,6 +504,7 @@ impl Traffic {
             off: 0.,
             off_v: None,
             notice: None,
+            controller: Default::default(),
         });
         Ok(SpawnOutcome::Spawned(id))
     }
@@ -502,10 +521,10 @@ impl Traffic {
         };
         self.admit(g, candidate, body_ready, r)
     }
-    /// No live empty-near shortcut. The next slice supplies source obstacle,
-    /// signal and emergency semantics before activating movement.
+    /// Host admission remains separate from CPU source controller qualification.
+    /// There is no live empty-near provider installed by this core module.
     pub fn movement_gate(&self) -> &'static str {
-        "ordinary obstacle/signal/emergency controller inputs not yet qualified"
+        "native obstacle/signal/emergency providers not yet qualified"
     }
 }
 pub fn road_load(t: f64) -> Option<f64> {

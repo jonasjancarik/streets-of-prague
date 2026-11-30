@@ -54,7 +54,7 @@ mod tests {
             for (a, b) in out.iter().zip(expected) {
                 assert!((a - b.as_f64().unwrap()).abs() < 1e-8);
             }
-            for p in out.chunks_exact(5) {
+            for p in out.as_chunks::<5>().0 {
                 assert!(
                     p[0] != p[2] || p[1] != p[3],
                     "identical endpoints are not a world-space segment"
@@ -372,6 +372,15 @@ impl Route {
         }
     }
     pub fn ahead(&self, back: f64, fwd: f64, out: &mut Vec<f64>) -> Result<usize, NetworkError> {
+        self.ahead_bounded(back, fwd, out, self.limits.line_points)
+    }
+    pub(crate) fn ahead_bounded(
+        &self,
+        back: f64,
+        fwd: f64,
+        out: &mut Vec<f64>,
+        max: usize,
+    ) -> Result<usize, NetworkError> {
         if !back.is_finite() || !fwd.is_finite() {
             return Err(NetworkError::Invalid("route ahead query"));
         }
@@ -418,7 +427,7 @@ impl Route {
                 if ax == bx && ay == by {
                     continue;
                 }
-                if n >= self.limits.line_points {
+                if n >= self.limits.line_points.min(max) {
                     return Err(NetworkError::Limit("route ahead pieces"));
                 }
                 let k = n * 5;

@@ -1,8 +1,8 @@
 # Source traffic admission and city identity
 
-This first Stage 6 traffic slice adds bounded actor identity and actual source
-spawn/constructor admission around the existing Car, Support, DriveGraph and
-Route. It does not activate native traffic movement or qualify population/render
+These Stage 6 traffic slices add bounded actor identity, actual source
+spawn/constructor admission and ordinary traffic control around the existing Car,
+Support, DriveGraph and Route. They do not activate native traffic or qualify population/render
 performance. The selectable handling remains Physical only. Source AI traffic
 uses its own lane-constrained kinematics; replacing it with Physical steering
 would change source behavior.
@@ -86,14 +86,13 @@ Fixed vector capacity is charged using `size_of::<Agent>()` on the current targe
 
 ## Movement gate and evidence
 
-There is deliberately no live update method accepting an empty-near stand-in.
-`movement_gate()` reports that ordinary obstacle/signal/emergency semantics are
-not yet qualified. A cfg(test)-only branch-free kernel matches actual source
-Traffic.update traces; it is not a live movement implementation or population
-qualification. It verifies source speed/acceleration/braking, route progression,
-heading smoothing, displacement velocity and level/grounding handover. Even with
-no emergency actors, source first update consumes two RNG draws for notice; that
-ordering is preserved in reference traces.
+There is no default empty-near stand-in or installed native provider.
+`movement_gate()` records the remaining native provider qualification. CPU source
+traces exercise the production controller, including ordinary passing/merging,
+queue escape, player wait/honks/retreat, loose-piece nudging, siren yielding and
+signal stopping, then source speed/braking, Route progression, heading smoothing,
+displacement velocity and level/grounding handover. Even with no emergency actors,
+source first update consumes two RNG draws for notice; that ordering is preserved.
 
 `node scripts/rust-reference-traffic.mjs` executes actual Traffic.spawn/update,
 Car constructor/refit, prepareSpawn/pickTraffic and roadLoad/trafficWanted after
@@ -110,13 +109,67 @@ tolerance is 1e-8; choices and call counts are exact. Resource tests cover actor
 and agent saturation, asset-ready retry without reroll, non-Clone transfer, stale
 and exhausted generations, foreign graph/lease rejection and retained budgets.
 
-The next controller slice must preserve source pre-step obstacle circles and
-live referenced Car/Agent state during stable sequential updates. Source near
-returns pooled data in spatial hash then resting-index order; positions/velocities
-are snapshots, but references see earlier agents' updated heading/route. Signals
-supply source ahead distance plus held, emergencies supply actual siren bodies,
-and honks/removals remain ordered outputs. Full ordinary passing/merging, queues,
-yielding and controller fixtures are required before live movement admission.
+`prepare_controller(graph, ControllerLimits)` reserves reusable controller scratch
+before movement. Default limits are 65,536 obstacles per query, 4,096 external
+cars, 1,024 emergencies, 256 retained pass identities per Agent, 2,048 events,
+65,536 lane pieces and a 32 MiB preparation ceiling. Shared budget reservations
+cover simultaneous source lane/piece arrays, obstacle records and ordered actor
+lookup/memo maps; each Agent lazily reserves pass-map capacity before processing.
+Lane-piece limits are checked before output growth, including when a host chooses
+a smaller cap. Scratch and map capacities remain charged until actually dropped.
+
+`update(graph, dt, &mut ControllerInputs, rng)` requires the host's explicit near
+provider, external live-car state, emergencies and signal provider. Near fills a
+bounded reusable ObstacleBuffer with source pre-step circle records in hash then
+resting-index order. Its push operation rejects invalid data/overflow. Positions,
+heights, radii and velocities remain frozen during the step; CarKey resolves live
+Car/Agent state. Stable split slices preserve earlier agents' updated headings,
+routes and queue state while later agents remain at their previous state. Source
+merge comparisons use raw directed edge ids across retired/reloaded incarnations.
+No copied whole-city snapshot or substitute movement controller is added.
+
+CarKey uses the encoded city ID or foreground-car key 2. Render player ID 1 is
+not a car key. Pass-side identity distinguishes Car(CarKey), Piece(key) and the
+source YOU/player-foot sentinel as separate tags. ExternalCar supplies mode,
+heading, length, working and bin_round; it is read-only input, not a spawned actor.
+The host holds the real corresponding vehicle lifetime through the step. Internal
+ordinary cars resolve directly from the current Traffic vector. Emergency inputs
+contain actual pose/velocity/height and optional car identity (so a driver's own
+siren can be excluded). SignalProvider is explicitly Absent when source has no
+signal object, or Query(route, front, speed) returning distance/held. NaN/negative
+infinite signal distances, invalid identities and duplicate external keys fail.
+The signal implementation itself remains a host/world producer, not a fake light.
+
+Update returns a borrowed ordered TrafficEvent slice: genuine Honk requests in
+source update order, then endpoint Retired transitions in stable actor order.
+Consume it before the next update; copying events is caller-owned memory. Endpoint
+retirement drops that vehicle/route/lease; detach instead transfers the same
+vehicle to the host. Errors may leave a partial step and the host must stop/report
+them; no resource error silently removes an actor or changes route/density.
+`track_support(world)` first checks all actor positions for readiness, then tracks
+Support in stable order after movement, matching source host ordering without
+sampling absent ground. `Agent::for_tram()` exposes the actual current stop marker.
+Renderer extraction must derive a city pose from Car x/y/h plus Support and the
+source body placement; stale Physical origin/axes are not a traffic transform.
+
+`scripts/rust-reference-traffic-controller.mjs` executes actual Traffic.update,
+Car/Route and actual Signals.prototype.ahead/light across 15 multi-actor cases /
+22,500 steps. It preserves actual live Car references inside frozen obstacles.
+Cases cover straight/bent parked cars, connectors, player foot and player-car
+identities, horn/retreat timing, loose pieces, people/trams, bridge separation,
+sirens behind/oncoming/crossing, red/amber cycles, opposing lanes and both stable
+merge orders. Tests compare every near/signal call, RNG count and ordered outcome,
+plus periodic complete source pose/route/pass-map/timer state at the unchanged
+1e-8 tolerance. The 24 branch-free traces now call the same production controller
+at 30/60/120 Hz. The common exact-zero endpoint fix and the unchanged baseline
+source queues/merges assertion gaps are recorded in
+[route world segments](rust-route-world-segments.md).
+
+Remaining controller gates include parked-car adoption/kerb transitions, taxi
+stops/reckless driving/crawl, bus runs/heavy vehicles, live traffic/free-body impact
+transfer and full actor producers. These states have no live constructor in this
+ordinary four-class slice. Native world providers and integrated scenarios must
+be qualified before movement admission; CPU source parity does not qualify them.
 Root owns world query adapters, native dynamic extraction and source population
 scheduling (lifeT .5 s, spawnT .25 s, up to ten refill attempts, surplus removal at
 most three). Wanted density remains source roadLoad/trafficWanted with actual

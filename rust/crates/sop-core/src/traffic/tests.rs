@@ -38,83 +38,21 @@ fn snapshot(a: &Agent) -> Value {
     let legs:Vec<_>=a.route.legs().iter().map(|l|json!({"edge":l.edge().map(|e|e.serial()),"s0":l.start(),"s1":l.end(),"turn":l.turn(),"speed":l.speed(),"path":l.path()})).collect();
     json!({"kind":c.class.body_key(),"variant":c.variant.as_ref().map(|v|&v.name),"paint":a.vehicle.paint(),"car":[c.x,c.y,c.h,c.vx,c.vy,c.w],"braking":c.braking,"support":{"hint":support.hint,"road_level":support.road_level,"grounded":support.grounded},"state":a.source_state(),"route":{"s":a.route.station(),"dead":a.route.dead(),"ended":a.route.ended(),"head":a.route.head().serial(),"legs":legs},"radius":a.vehicle.collision_radius(),"offsets":a.vehicle.collision_offsets().collect::<Vec<_>>()})
 }
-// This explicit branch-free fixture kernel is not a live update API. It follows
-// actual Traffic.update with no obstacles/signals/emergency/kerb/action producers.
+// Explicit source branch-free fixture inputs; this calls the same production
+// controller as multi-actor traces, with no native/default provider installed.
 fn reference_free_flow(t: &mut Traffic, g: &DriveGraph, dt: f64, r: &mut dyn FnMut() -> f64) {
-    let mut gone = vec![];
-    for (i, a) in t.agents.iter_mut().enumerate() {
-        let look = a.route.lookahead(6. + a.speed * 1.2);
-        let target = (look.limit * a.cruise).min(a.vehicle.car.physical_spec.vmax * 0.75);
-        a.notice = Some(match a.notice {
-            Some(n) => n,
-            None => 0.4 + sample(r).unwrap() * sample(r).unwrap() * 1.8,
-        });
-        a.stuck = (a.stuck - dt * 2.).max(0.);
-        a.jam = 0.;
-        a.ignore = (a.ignore - dt).max(0.);
-        let acc = if target > a.speed { 3. } else { 9. };
-        let c = &mut a.vehicle.car;
-        c.braking = target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
-        a.speed += (target - a.speed).clamp(-acc * dt, acc * dt);
-        let p = a
-            .route
-            .advance(
-                g,
-                a.speed * dt,
-                &mut RouteChoice {
-                    random: r,
-                    pick: None,
-                },
-            )
+    if t.controller.is_none() {
+        t.prepare_controller(g, ControllerLimits::default())
             .unwrap();
-        if a.route.ended() {
-            gone.push(i);
-            continue;
-        }
-        let prev_x = c.x;
-        let prev_y = c.y;
-        c.x = p.x;
-        c.y = p.y;
-        let top = (a.speed * 0.5).clamp(0.3, 1.6);
-        let wish = (-a.off * 1.5).clamp(-top, top);
-        let v = a.off_v.unwrap_or(0.) + (wish - a.off_v.unwrap_or(0.)).clamp(-2.5 * dt, 2.5 * dt);
-        a.off_v = Some(v);
-        a.off += v * dt;
-        let mut ang = p.ang;
-        if a.off != 0. {
-            c.x += p.ang.sin() * a.off;
-            c.y -= p.ang.cos() * a.off;
-            ang -= v.atan2(a.speed.max(1.5));
-        }
-        c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
-        c.vx = (c.x - prev_x) / dt.max(1e-4);
-        c.vy = (c.y - prev_y) / dt.max(1e-4);
-        c.w = 0.;
-        let on = a.route.legs()[0].edge();
-        let next_leg = a.route.legs().get(1);
-        let next = on.or_else(|| next_leg.and_then(|l| l.edge()));
-        let named = next.and_then(|e| {
-            level_on_lane(
-                e,
-                if on.is_some() {
-                    a.route.station()
-                } else {
-                    next_leg.unwrap().start()
-                },
-            )
-        });
-        a.vehicle.support.road_level = if on.is_some() || named == a.vehicle.support.road_level {
-            named
-        } else {
-            None
-        };
-        a.vehicle.support.grounded = next
-            .is_some_and(|e| named.map_or(!e.raw().bridge && !e.raw().tunnel, |n| n == 0))
-            && (on.is_some() || a.vehicle.support.grounded);
     }
-    for i in gone.into_iter().rev() {
-        t.agents.remove(i);
-    }
+    let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
+    let mut inputs = ControllerInputs {
+        near: &mut near,
+        external_cars: &[],
+        emergencies: &[],
+        signals: SignalProvider::Absent,
+    };
+    t.update(g, dt, &mut inputs, r).unwrap();
 }
 #[test]
 fn actual_source_spawn_constructor_refit_rng_and_branch_free_reference_motion() {

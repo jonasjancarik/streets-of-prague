@@ -1,0 +1,404 @@
+use super::*;
+use serde_json::{Value, json};
+use std::cell::Cell;
+fn compare(a: &Value, b: &Value, path: &str) {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => assert!(
+            (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-8,
+            "{path}: {a}!={b}"
+        ),
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{path} count");
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                compare(a, b, &format!("{path}[{i}]"));
+            }
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            assert_eq!(a.len(), b.len(), "{path} fields");
+            for (k, a) in a {
+                compare(a, &b[k], &format!("{path}.{k}"));
+            }
+        }
+        _ => assert_eq!(a, b, "{path}"),
+    }
+}
+fn snapshot(a: &Agent) -> Value {
+    let c = &a.vehicle.car;
+    let ctrl = &a.controller;
+    let legs:Vec<_>=a.route.legs().iter().map(|l|json!({"edge":l.edge().map(|e|e.serial()),"s0":l.start(),"s1":l.end(),"turn":l.turn(),"speed":l.speed(),"path":l.path()})).collect();
+    let mut pass: Vec<_> = ctrl
+        .sides
+        .iter()
+        .map(|(k, v)| {
+            let id = match k {
+                PassKey::Car(c) => json!(c.0),
+                PassKey::Piece(p) => json!(p),
+                PassKey::PlayerFoot => json!("foot"),
+            };
+            (id, *v)
+        })
+        .collect();
+    pass.sort_by_key(|v| match &v.0 {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    });
+    json!({"key":a.vehicle.id().encoded(),"car":[c.x,c.y,c.h,c.vx,c.vy,c.w],"braking":c.braking,"speed":a.speed,"cruise":a.cruise,"stuck":a.stuck,"jam":a.jam,"ignore":a.ignore,"off":a.off,"off_v":a.off_v,"notice":a.notice,"heard":ctrl.heard,"wait":ctrl.wait,"beep":ctrl.beep,"honks":ctrl.honks,"around":ctrl.around,"for_tram":ctrl.for_tram,"road_level":a.vehicle.support.road_level,"grounded":a.vehicle.support.grounded,"route":{"s":a.route.station(),"head":a.route.head().serial(),"dead":a.route.dead(),"ended":a.route.ended(),"legs":legs},"pass":pass})
+}
+fn seed_agent(t: &mut Traffic, g: &DriveGraph, d: &Value, r: &mut dyn FnMut() -> f64) {
+    let edge = g.edges()[d["edge"].as_u64().unwrap() as usize].clone();
+    let mut route = Route::new(
+        g,
+        edge,
+        d["s"].as_f64().unwrap(),
+        &mut RouteChoice {
+            random: r,
+            pick: None,
+        },
+        RouteOptions::default(),
+        SearchLimits::default(),
+    )
+    .unwrap();
+    if let Some(plan) = d["plan"].as_array() {
+        route
+            .follow(
+                g,
+                Some(
+                    plan.iter()
+                        .map(|n| g.edges()[n.as_u64().unwrap() as usize].clone())
+                        .collect(),
+                ),
+                &mut RouteChoice {
+                    random: r,
+                    pick: None,
+                },
+            )
+            .unwrap();
+    }
+    let p = route.legs()[0].path().at(route.station());
+    let body = BODIES
+        .iter()
+        .find(|b| b.kind == d["kind"].as_str().unwrap())
+        .unwrap();
+    let (profile, paint) = constructor_profile(body, r).unwrap();
+    let mut car = Car::from_profile(profile, p.x, p.y, p.ang).unwrap();
+    let speed = d["speed"].as_f64().unwrap();
+    car.vx = p.ang.cos() * speed;
+    car.vy = p.ang.sin() * speed;
+    let mut support = Support::default();
+    support.height = Some(d["gz"].as_f64().unwrap_or(0.));
+    let vehicle = CityVehicle {
+        identity: t.ids.allocate().unwrap(),
+        car,
+        support,
+        paint,
+        _allocation: g.budget().reserve_owned(0, 8192).unwrap(),
+    };
+    t.agents.push(Agent {
+        vehicle,
+        route,
+        speed,
+        cruise: 0.95 + sample(r).unwrap() * 0.25,
+        stuck: 0.,
+        jam: 0.,
+        ignore: 0.,
+        off: 0.,
+        off_v: None,
+        notice: None,
+        controller: Default::default(),
+    });
+}
+#[test]
+fn actual_source_ordinary_controller_keeps_frozen_obstacles_and_live_reference_order() {
+    let fixture: Value = serde_json::from_slice(include_bytes!(
+        "../../../../../tests/fixtures/traffic-controller.json"
+    ))
+    .unwrap();
+    for c in fixture["cases"].as_array().unwrap() {
+        let d = &c["definition"];
+        let label = d["name"].as_str().unwrap();
+        let mut g = DriveGraph::default();
+        let _receipt = g
+            .add_batch(serde_json::from_value(d["roads"].clone()).unwrap())
+            .unwrap();
+        let ids = CityIds::new(g.budget(), 1024).unwrap();
+        let mut traffic = Traffic::new(&g, ids, TrafficLimits::default()).unwrap();
+        let draws = Cell::new(0);
+        let mut rng = || {
+            let n = draws.get();
+            draws.set(n + 1);
+            c["random"][n].as_f64().unwrap()
+        };
+        for a in d["agents"].as_array().unwrap() {
+            seed_agent(&mut traffic, &g, a, &mut rng);
+        }
+        compare(
+            &json!(traffic.agents.iter().map(snapshot).collect::<Vec<_>>()),
+            &c["initial"],
+            label,
+        );
+        assert_eq!(draws.get(), c["initialDraws"].as_u64().unwrap() as usize);
+        traffic
+            .prepare_controller(&g, ControllerLimits::default())
+            .unwrap();
+        let external: Vec<ExternalCar> = c["external"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| serde_json::from_value(v.clone()).unwrap())
+            .collect();
+        for (frame, row) in c["rows"].as_array().unwrap().iter().enumerate() {
+            let dt = 1. / 60.;
+            let time = frame as f64 * dt;
+            let active = d["release"].as_f64().is_none_or(|t| time < t);
+            let mut obstacles = vec![];
+            for a in &traffic.agents {
+                let car = &a.vehicle.car;
+                let fx = car.h.cos();
+                let fy = car.h.sin();
+                for offset in a.vehicle.collision_offsets() {
+                    obstacles.push(Obstacle {
+                        x: car.x + fx * offset,
+                        y: car.y + fy * offset,
+                        z: a.vehicle.support.height,
+                        r: a.vehicle.collision_radius(),
+                        vx: car.vx,
+                        vy: car.vy,
+                        kind: ObstacleKind::Car,
+                        car_key: Some(CarKey(a.vehicle.id().encoded())),
+                        piece_key: None,
+                    });
+                }
+            }
+            if active {
+                for e in c["external"].as_array().unwrap() {
+                    for p in e["circles"].as_array().unwrap() {
+                        obstacles.push(Obstacle {
+                            x: p[0].as_f64().unwrap(),
+                            y: p[1].as_f64().unwrap(),
+                            z: e["z"].as_f64(),
+                            r: e["r"].as_f64().unwrap(),
+                            vx: e["vx"].as_f64().unwrap(),
+                            vy: e["vy"].as_f64().unwrap(),
+                            kind: serde_json::from_value(e["kind"].clone()).unwrap(),
+                            car_key: Some(CarKey(e["key"].as_u64().unwrap())),
+                            piece_key: None,
+                        });
+                    }
+                }
+                for e in d["extra"].as_array().into_iter().flatten() {
+                    obstacles.push(serde_json::from_value(e.clone()).unwrap());
+                }
+            }
+            let emergency: Vec<Emergency> =
+                d["emergency"].as_object().map_or_else(Vec::new, |_| {
+                    let mut q: Emergency = serde_json::from_value(d["emergency"].clone()).unwrap();
+                    q.x += q.vx * time;
+                    q.y += q.vy * time;
+                    vec![q]
+                });
+            let calls = Cell::new(0);
+            let mut near = |p, r, out: &mut ObstacleBuffer| {
+                let n = calls.get();
+                calls.set(n + 1);
+                let q = &row["near"][n];
+                compare(
+                    &json!(p),
+                    &q["point"],
+                    &format!("{label} frame{frame} near point"),
+                );
+                compare(&json!(r), &q["radius"], "near radius");
+                for o in &obstacles {
+                    out.push(*o)?;
+                }
+                Ok(())
+            };
+            let signals = Cell::new(0);
+            let mut query = |route: &Route, front, speed| {
+                let n = signals.get();
+                signals.set(n + 1);
+                let q = &row["signals"][n];
+                compare(&json!(front), &q["front"], "signal front");
+                compare(&json!(speed), &q["speed"], "signal speed");
+                compare(&json!(route.head().serial()), &q["head"], "signal head");
+                compare(&json!(route.station()), &q["s"], "signal station");
+                Ok(SignalAhead {
+                    distance: q["distance"].as_f64().unwrap_or(f64::INFINITY),
+                    held: q["held"].as_bool().unwrap(),
+                })
+            };
+            let mut inputs = ControllerInputs {
+                near: &mut near,
+                external_cars: &external,
+                emergencies: &emergency,
+                signals: if d["signals"] == true {
+                    SignalProvider::Query(&mut query)
+                } else {
+                    SignalProvider::Absent
+                },
+            };
+            let events = traffic
+                .update(&g, dt, &mut inputs, &mut rng)
+                .unwrap()
+                .iter()
+                .map(|e| match e {
+                    TrafficEvent::Honk { actor, long } => {
+                        json!({"kind":"honk","key":actor.encoded(),"long":long})
+                    }
+                    TrafficEvent::Retired { actor } => {
+                        json!({"kind":"retired","key":actor.encoded()})
+                    }
+                })
+                .collect::<Vec<_>>();
+            compare(
+                &json!(events),
+                &row["events"],
+                &format!("{label} frame{frame} events"),
+            );
+            assert_eq!(calls.get(), row["near"].as_array().unwrap().len());
+            assert_eq!(signals.get(), row["signals"].as_array().unwrap().len());
+            assert_eq!(
+                draws.get(),
+                row["draws"].as_u64().unwrap() as usize,
+                "{label} frame{frame} RNG"
+            );
+            if row["state"].is_array() {
+                compare(
+                    &json!(traffic.agents.iter().map(snapshot).collect::<Vec<_>>()),
+                    &row["state"],
+                    &format!("{label} frame{frame}"),
+                );
+            }
+        }
+    }
+}
+#[test]
+fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budgeted() {
+    let mut g = DriveGraph::default();
+    let _receipt=g.add_batch(serde_json::from_value(json!([{"id":"a","u":"a","v":"b","pts":[[0.,0.],[100.,0.]],"hw":"residential","width":9,"oneway":true}])).unwrap()).unwrap();
+    let budget = g.budget().clone();
+    let graph_bytes = budget.usage().bytes;
+    let ids = CityIds::new(&budget, 1).unwrap();
+    let mut traffic = Traffic::new(&g, ids, TrafficLimits::default()).unwrap();
+    let s = SpawnSampler::new(&g, g.edges().to_vec(), SpawnKind::Explicit("hatch".into())).unwrap();
+    assert!(matches!(
+        traffic
+            .spawn(&g, &s, &mut || 0.5, &mut |_, _, _| true, &mut |_| true)
+            .unwrap(),
+        SpawnOutcome::Spawned(_)
+    ));
+    drop(s);
+    let before = budget.usage().bytes;
+    assert!(
+        traffic
+            .prepare_controller(
+                &g,
+                ControllerLimits {
+                    bytes: 1,
+                    ..ControllerLimits::default()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(budget.usage().bytes, before);
+    let called = Cell::new(0);
+    let mut near = |_, _, _: &mut ObstacleBuffer| {
+        called.set(called.get() + 1);
+        Ok(())
+    };
+    let mut inputs = ControllerInputs {
+        near: &mut near,
+        external_cars: &[],
+        emergencies: &[],
+        signals: SignalProvider::Absent,
+    };
+    assert!(
+        traffic
+            .update(&g, 1. / 60., &mut inputs, &mut || 0.5)
+            .is_err()
+    );
+    assert_eq!(called.get(), 0);
+    traffic
+        .prepare_controller(
+            &g,
+            ControllerLimits {
+                obstacles: 0,
+                ..ControllerLimits::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        traffic
+            .prepare_controller(&g, ControllerLimits::default())
+            .is_err()
+    );
+    let state = snapshot(&traffic.agents[0]);
+    let mut over = |_, _, out: &mut ObstacleBuffer| {
+        out.push(Obstacle {
+            x: 0.,
+            y: 0.,
+            z: None,
+            r: 1.,
+            vx: 0.,
+            vy: 0.,
+            kind: ObstacleKind::Player,
+            car_key: None,
+            piece_key: None,
+        })
+    };
+    let mut inputs = ControllerInputs {
+        near: &mut over,
+        external_cars: &[],
+        emergencies: &[],
+        signals: SignalProvider::Absent,
+    };
+    assert!(
+        traffic
+            .update(&g, 1. / 60., &mut inputs, &mut || panic!(
+                "no RNG before validated obstacles"
+            ))
+            .is_err()
+    );
+    compare(
+        &snapshot(&traffic.agents[0]),
+        &state,
+        "input cap before actor movement",
+    );
+    let mut empty = |_, _, _: &mut ObstacleBuffer| Ok(());
+    let invalid = ExternalCar {
+        key: CarKey(1),
+        mode: CarMode::Other,
+        h: 0.,
+        length: 4.,
+        working: false,
+        bin_round: false,
+    };
+    let mut inputs = ControllerInputs {
+        near: &mut empty,
+        external_cars: &[invalid],
+        emergencies: &[],
+        signals: SignalProvider::Absent,
+    };
+    assert!(
+        traffic
+            .update(&g, 1. / 60., &mut inputs, &mut || 0.5)
+            .is_err()
+    );
+    struct Flat(bool);
+    impl crate::play::Ground for Flat {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            7.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+        fn ready(&self, _: f64, _: f64) -> bool {
+            self.0
+        }
+    }
+    assert!(traffic.track_support(&Flat(false)).is_err());
+    assert!(traffic.agents[0].vehicle.support.height.is_none());
+    traffic.track_support(&Flat(true)).unwrap();
+    assert_eq!(traffic.agents[0].vehicle.support.height, Some(7.));
+    drop(traffic);
+    assert_eq!(budget.usage().bytes, graph_bytes);
+}
