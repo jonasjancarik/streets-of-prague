@@ -10,6 +10,11 @@ mod native_audio_settings;
 mod native_contact_audio;
 mod native_crowd;
 mod native_crowd_view;
+#[allow(
+    dead_code,
+    reason = "Coordinator also exposes focused no-Crowd entry points"
+)]
+mod native_cycle_view;
 mod native_follow;
 mod native_motion;
 mod native_motion_bridge;
@@ -102,6 +107,9 @@ struct Options {
     /// First source civilian on the real footway graph, alongside live traffic.
     #[arg(long, requires = "traffic")]
     crowd: bool,
+    /// Preview real cycle riders and ejection beside the first civilian.
+    #[arg(long, requires_all = ["crowd", "source_atmosphere"])]
+    cycles: bool,
     /// Optional source-generated close traffic pages; missing/rejected keeps far bodies.
     #[arg(long, requires = "traffic")]
     near_traffic_cache: Option<PathBuf>,
@@ -162,6 +170,7 @@ enum Event {
         Option<Arc<[u8]>>,
         Option<Arc<sop_world::models::avatar::PreparedAvatar>>,
         Option<Result<Box<native_near_traffic::Prepared>, String>>,
+        Option<Arc<native_cycle_view::CycleAssets>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -344,6 +353,9 @@ struct App {
     camera_jitter: [f64; 2],
     camera_random: sop_core::random::SessionRandom,
     crowd_visuals: Option<native_crowd_view::CivilianView>,
+    cycle_visuals: Option<native_cycle_view::CycleView>,
+    cycle_contacts: Option<native_motion_bridge::cycles::NativeCycleContacts>,
+    cycle_error: Option<String>,
     city_traffic: Option<native_traffic::NativeTraffic>,
     city_motion: Option<(
         native_motion::NativeMotion,
@@ -735,11 +747,25 @@ impl App {
             self.city_traffic.take(),
             self.city_motion.take(),
             self.city_crowd.take(),
+            self.cycle_contacts.take(),
         );
         self.runtime.spawn_blocking(move || drop(retired));
         if let Some(view) = &mut self.crowd_visuals {
             view.reset();
         }
+        if let Some(view) = self.cycle_visuals.take() {
+            self.cycle_visuals = Some(native_cycle_view::CycleView::new(
+                view.assets.clone(),
+                &self.mvp.as_ref().context("cycle model absent")?.avatar,
+                self.crowd_visuals
+                    .as_ref()
+                    .context("cycle M013 source absent")?
+                    .prepared
+                    .clone(),
+                native_crowd_view::outfit,
+            )?);
+        }
+        self.cycle_error = None;
         if let Some(contacts) = &mut self.person_contacts {
             contacts.reset();
         }
@@ -1195,6 +1221,12 @@ impl App {
         }
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        if let Some(error) = &self.cycle_error {
+            anyhow::bail!("native cycle view: {error}");
+        }
+        if let Some(error) = self.cycle_contacts.as_ref().and_then(|c| c.fault()) {
+            return Err(error.into());
+        }
         if let Some(error) = self.city_crowd.as_ref().and_then(|c| c.fault()) {
             return Err(error.into());
         }
@@ -1366,14 +1398,26 @@ impl App {
         let world = GroundView::new(&mvp.world, Some(stream));
         if self.options.crowd && gpu.renderer.city_avatars_ready() {
             if self.city_crowd.is_none() {
-                self.city_crowd = Some(native_crowd::NativeCrowd::new(
-                    &stream.navigation.walk,
-                    self.city_ids
-                        .as_ref()
-                        .context("shared city IDs absent")?
-                        .clone(),
-                    1,
-                )?);
+                let ids = self
+                    .city_ids
+                    .as_ref()
+                    .context("shared city IDs absent")?
+                    .clone();
+                self.city_crowd = Some(if self.options.cycles {
+                    native_crowd::NativeCrowd::new_with_capacity(
+                        &stream.navigation.walk,
+                        ids,
+                        1,
+                        8,
+                    )?
+                } else {
+                    native_crowd::NativeCrowd::new(&stream.navigation.walk, ids, 1)?
+                });
+                if self.options.cycles {
+                    self.cycle_contacts = Some(
+                        native_motion_bridge::cycles::NativeCycleContacts::new(graph.budget())?,
+                    );
+                }
                 if self.person_contacts.is_none() {
                     self.person_contacts = Some(native_person_contacts::NativePersonContacts::new(
                         Default::default(),
@@ -1449,6 +1493,23 @@ impl App {
             .as_mut()
             .context("city motion owner absent")?;
         let initialized = traffic.initialized();
+        let season = sop_core::season::Season::at(self.progress.season_day)
+            .context("cycle season invalid")?;
+        let wardrobe = sop_core::crowd::Wardrobe {
+            cold: season.cold,
+            warm: season.shares()[1],
+        };
+        let cycle_ready = self.options.cycles
+            && self.cycle_visuals.is_some()
+            && native_cycle_view::Ready::from_renderer(&gpu.renderer).basic();
+        let admission = native_traffic::VehicleAdmission {
+            wardrobe,
+            spare_ejections: self.city_crowd.as_ref().map_or(0, |c| c.spare_ejections()),
+        };
+        let mut vehicle_ready = |need: sop_core::traffic::VehicleNeed| match need.kind {
+            sop_core::driving::VehicleKind::FourWheel(class) => body_ready(class),
+            sop_core::driving::VehicleKind::TwoWheel(_) => cycle_ready,
+        };
         if let Some(crowd) = &mut self.city_crowd {
             crowd.prepare_frame(&world)?;
         }
@@ -1456,32 +1517,71 @@ impl App {
             motion
                 .advance_loose_guarded(&world, dt, self.game.paused)
                 .map_err(|e| anyhow::anyhow!("native loose movement: {e:?}"))?;
-            bridge
-                .step_traffic_with_people(
+            if self.options.cycles {
+                bridge
+                    .step_traffic_with_vehicles(
+                        graph,
+                        &world,
+                        traffic,
+                        motion,
+                        &mut frame,
+                        self.city_crowd.as_ref().map_or(&[], |c| c.pre_traffic()),
+                        &mut random,
+                        admission,
+                        &mut vehicle_ready,
+                    )
+                    .map_err(|e| anyhow::anyhow!("native cycle traffic step: {e:?}"))?
+            } else {
+                bridge
+                    .step_traffic_with_people(
+                        graph,
+                        &world,
+                        traffic,
+                        motion,
+                        &mut frame,
+                        self.city_crowd.as_ref().map_or(&[], |c| c.pre_traffic()),
+                        &mut random,
+                        &mut body_ready,
+                    )
+                    .map_err(|e| anyhow::anyhow!("native traffic bridge step: {e:?}"))?
+            }
+        } else {
+            if self.options.cycles {
+                traffic.initialize_vehicles(
                     graph,
                     &world,
-                    traffic,
-                    motion,
                     &mut frame,
-                    self.city_crowd.as_ref().map_or(&[], |c| c.pre_traffic()),
                     &mut random,
-                    &mut body_ready,
-                )
-                .map_err(|e| anyhow::anyhow!("native traffic bridge step: {e:?}"))?
-        } else {
-            traffic.initialize(graph, &world, &mut frame, &mut random, &mut body_ready)?
+                    admission,
+                    &mut vehicle_ready,
+                )?
+            } else {
+                traffic.initialize(graph, &world, &mut frame, &mut random, &mut body_ready)?
+            }
         };
         if receipt.updated {
-            self.traffic_audio.consume_honks(
-                sop_app::sound::EventStamp {
-                    epoch: u64::from(self.scene_epoch),
-                    sequence: traffic.step_sequence(),
-                },
-                traffic.events(),
-                traffic.honk_origins(),
-                listener,
-                self.sound.as_mut(),
-            );
+            let stamp = sop_app::sound::EventStamp {
+                epoch: u64::from(self.scene_epoch),
+                sequence: traffic.step_sequence(),
+            };
+            if self.options.cycles {
+                self.traffic_audio.consume_vehicle_honks(
+                    stamp,
+                    traffic.events(),
+                    traffic.honk_origins(),
+                    traffic.cycle_honk_origins(),
+                    listener,
+                    self.sound.as_mut(),
+                );
+            } else {
+                self.traffic_audio.consume_honks(
+                    stamp,
+                    traffic.events(),
+                    traffic.honk_origins(),
+                    listener,
+                    self.sound.as_mut(),
+                );
+            }
         }
         if let Some(crowd) = &mut self.city_crowd {
             crowd.update_before_contacts(
@@ -1506,9 +1606,44 @@ impl App {
             )?;
         }
         if initialized {
-            bridge
-                .collide(motion, traffic, &mut self.game, &world)
-                .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
+            if self.options.cycles {
+                let crowd = self.city_crowd.as_mut().context("cycle Crowd absent")?;
+                let contacts = self
+                    .cycle_contacts
+                    .as_mut()
+                    .context("cycle effects absent")?;
+                let ambient = self
+                    .crowd_visuals
+                    .as_ref()
+                    .context("cycle civilian source absent")?;
+                bridge
+                    .collide_with_cycles(
+                        motion,
+                        traffic,
+                        &mut self.game,
+                        &world,
+                        contacts,
+                        &mut native_motion_bridge::cycles::Inputs {
+                            crowd,
+                            graph: &stream.navigation.walk,
+                            wardrobe,
+                            random: &mut random,
+                            ready: &mut |p| ambient.ready_person(p) || cycle_ready,
+                        },
+                    )
+                    .map_err(|e| anyhow::anyhow!("native cycle contacts: {e:?}"))?;
+                if receipt.updated
+                    && let Some(view) = &mut self.cycle_visuals
+                {
+                    for event in contacts.events() {
+                        view.transfer_ejected(event.car, event.person)?;
+                    }
+                }
+            } else {
+                bridge
+                    .collide(motion, traffic, &mut self.game, &world)
+                    .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
+            }
             if receipt.updated {
                 self.contact_audio.consume_contacts(
                     sop_app::sound::EventStamp {
@@ -1582,9 +1717,15 @@ impl App {
             }
             crowd.refresh(&world)?;
         }
-        bridge
-            .refresh_poses(motion, traffic, &world)
-            .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
+        if let Some(contacts) = &mut self.cycle_contacts {
+            bridge
+                .refresh_poses_with_cycles(motion, traffic, &world, contacts)
+                .map_err(|e| anyhow::anyhow!("native cycle presentation: {e:?}"))?;
+        } else {
+            bridge
+                .refresh_poses(motion, traffic, &world)
+                .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
+        }
         if let Some((view, crowd)) = self.crowd_visuals.as_mut().zip(self.city_crowd.as_ref()) {
             view.update(crowd, camera, dt)?;
         }
@@ -1916,6 +2057,7 @@ impl App {
         let material_assets = self.options.assets.clone();
         let prepare_city = self.options.traffic;
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
+        let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
         let traffic_driver_source = self.traffic_driver_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
@@ -2173,8 +2315,17 @@ impl App {
                     None
                 };
                 if let Some(source) = civilian_source {
-                    let ready = renderer.prepare_city_avatars(&source, 1).await?;
+                    let ready = renderer.prepare_city_avatars(&source, if cycle_source.is_some() {2} else {1}).await?;
                     renderer.install_city_avatars(ready, &source.source)?;
+                }
+                if let Some(source) = cycle_source {
+                    let model = &mvp.as_ref().context("cycle foreground model absent")?.avatar;
+                    let ready = renderer.prepare_city_cycles(&source.bodies, &source.parts).await?;
+                    renderer.install_city_cycles(ready, &source.bodies)?;
+                    let ready = renderer.prepare_simple_people(model, &source.figures).await?;
+                    renderer.install_simple_people(ready, model)?;
+                    let ready = renderer.prepare_ground_bags(&source.parts).await?;
+                    renderer.install_ground_bags(ready, &source.parts)?;
                 }
                 let mut near_traffic_error=None;
                 let mut traffic_driver_error=None;
@@ -2398,9 +2549,13 @@ impl App {
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
             },
         )?;
-        if let Some((view, gpu)) = self.crowd_visuals.as_ref().zip(self.gpu.as_deref_mut()) {
-            view.render(&mut gpu.renderer)?;
-        }
+        Self::render_city_people(
+            self.gpu.as_deref_mut(),
+            self.crowd_visuals.as_ref(),
+            self.cycle_visuals.as_ref(),
+            self.mvp.as_deref(),
+            self.cycle_error.as_deref(),
+        )?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         let (width, height) = (gpu.config.width, gpu.config.height);
@@ -2554,11 +2709,12 @@ impl App {
         record["frames"] = self.frames.into();
         record["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
         record["traffic"] = serde_json::json!({"state":self.city_traffic.as_ref().map(|t|t.status()),
-            "poses":self.city_traffic.as_ref().map(|t|t.poses()),"render":r.city_car_status(),
+            "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["crowd"] = self.crowd_status();
         record["near_traffic"] = self.near_traffic_status();
+        record["cycles"] = self.cycle_status();
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["audio_preferences"] = self.audio_preferences_status();
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
@@ -2703,6 +2859,18 @@ impl App {
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.near_city_driver_status()),
                 "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_driver_buffer_bytes()),
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_driver_cpu_bytes())}})
+    }
+    fn cycle_status(&self) -> serde_json::Value {
+        let renderer = self.gpu.as_ref().map(|g| &g.renderer);
+        serde_json::json!({"requested":self.options.cycles,"assets_ready":self.cycle_visuals.is_some(),
+            "ready":renderer.is_some_and(|r|native_cycle_view::Ready::from_renderer(r).basic()),"error":self.cycle_error,
+            "view":self.cycle_visuals.as_ref().map(|v|v.status()),"contacts":self.cycle_contacts.as_ref().map(|c|c.status()),
+            "render":renderer.and_then(|r|r.city_cycle_status()),"simple_people":renderer.and_then(|r|r.simple_people_status()),
+            "ground_bags":renderer.and_then(|r|r.ground_bag_status()),
+            "gpu_buffer_bytes":renderer.map(|r|r.retained_city_cycle_buffer_bytes()+r.retained_simple_people_buffer_bytes()+r.retained_ground_bag_buffer_bytes()),
+            "prepared_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.assets.retained_bytes()),
+            "view_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.retained_bytes()),
+            "renderer_cpu_bytes":renderer.map(|r|r.retained_city_cycle_cpu_bytes()+r.retained_simple_people_cpu_bytes()+r.retained_ground_bag_cpu_bytes())})
     }
     fn refresh(&mut self, dt: f64) {
         let pause_snapshot = self.pause_snapshot();
@@ -3068,6 +3236,116 @@ impl App {
                 gpu.config.height,
             );
         }
+        if let Err(error) = self.refresh_cycle_view(camera_dt) {
+            self.cycle_error = Some(format!("{error:#}"));
+        }
+    }
+    fn refresh_cycle_view(&mut self, dt: f64) -> Result<()> {
+        let (
+            Some(view),
+            Some(traffic),
+            Some((motion, bridge)),
+            Some(contacts),
+            Some(camera),
+            Some(gpu),
+            Some(mvp),
+        ) = (
+            self.cycle_visuals.as_mut(),
+            self.city_traffic.as_mut(),
+            self.city_motion.as_mut(),
+            self.cycle_contacts.as_mut(),
+            self.camera,
+            self.gpu.as_ref(),
+            self.mvp.as_ref(),
+        )
+        else {
+            return Ok(());
+        };
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        bridge
+            .advance_cycle_presentation(traffic, motion, dt)
+            .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
+        bridge
+            .refresh_poses_with_cycles(motion, traffic, &world, contacts)
+            .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
+        view.plan_claims(
+            bridge.merged_cycle_poses(traffic).copied(),
+            native_cycle_view::Input {
+                camera,
+                street: self.game.view != View::Overhead,
+                car_reach: 30.,
+                avatar_reach: 36.,
+                night: self
+                    .lighting_state
+                    .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
+            },
+            native_cycle_view::Ready::from_renderer(&gpu.renderer),
+        )?;
+        let mut claim = |id, car: &mut sop_core::driving::Car| {
+            view.commit_claim(id, car)
+                .map_err(|_| sop_core::network::NetworkError::Invalid("native cycle claim"))
+        };
+        traffic.visit_cycle_cars_mut(&mut claim)?;
+        motion
+            .visit_cycle_cars_mut(&mut claim)
+            .map_err(|e| anyhow::anyhow!("loose cycle claim: {e:?}"))?;
+        view.finish_claims()?;
+        bridge
+            .refresh_poses_with_cycles(motion, traffic, &world, contacts)
+            .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
+        view.update_with_people(
+            &mvp.avatar,
+            bridge.merged_cycle_poses(traffic).copied(),
+            self.city_crowd
+                .iter()
+                .flat_map(|c| c.poses())
+                .map(|p| native_cycle_view::PersonPose {
+                    id: p.id,
+                    appearance: p.appearance,
+                    rider_seed: p.rider_seed,
+                    animation: p.animation,
+                    transform: p.transform,
+                    held: p.held,
+                }),
+            contacts.bags(),
+            dt,
+        )?;
+        Ok(())
+    }
+    fn render_city_people(
+        gpu: Option<&mut Gpu>,
+        civilian: Option<&native_crowd_view::CivilianView>,
+        cycles: Option<&native_cycle_view::CycleView>,
+        mvp: Option<&Mvp>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        if let Some(error) = error {
+            anyhow::bail!("cycle presentation: {error}");
+        }
+        let Some(gpu) = gpu else {
+            return Ok(());
+        };
+        let Some(civilian) = civilian else {
+            return Ok(());
+        };
+        if let Some(view) = cycles {
+            let mvp = mvp.context("cycle model absent")?;
+            view.render(&mut gpu.renderer, &mvp.avatar)?;
+            match (civilian.instance(), view.instance()) {
+                (Some(a), Some(b)) => gpu
+                    .renderer
+                    .update_city_avatars(&civilian.prepared.source, &[a, b]),
+                (Some(a), None) | (None, Some(a)) => gpu
+                    .renderer
+                    .update_city_avatars(&civilian.prepared.source, &[a]),
+                (None, None) => {
+                    gpu.renderer.clear_city_avatars();
+                    Ok(())
+                }
+            }
+        } else {
+            civilian.render(&mut gpu.renderer)
+        }
     }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
         // A command may arrive before the next redraw after actual destruction.
@@ -3096,11 +3374,13 @@ impl App {
             value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
             value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
                 "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
+                "cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
             value["crowd"] = self.crowd_status();
             value["near_traffic"] = self.near_traffic_status();
+            value["cycles"] = self.cycle_status();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -3701,8 +3981,27 @@ impl ApplicationHandler<Event> for App {
                 sky_encoded,
                 civilian_source,
                 near_source,
+                cycle_source,
             ) => {
                 self.crowd_visuals = civilian_source.map(native_crowd_view::CivilianView::new);
+                if let Some(source) = cycle_source {
+                    match native_cycle_view::CycleView::new(
+                        source,
+                        &mvp.avatar,
+                        self.crowd_visuals
+                            .as_ref()
+                            .expect("cycles require prepared civilian")
+                            .prepared
+                            .clone(),
+                        native_crowd_view::outfit,
+                    ) {
+                        Ok(view) => self.cycle_visuals = Some(view),
+                        Err(error) => {
+                            self.fail(event_loop, format!("cycle source: {error:#}"));
+                            return;
+                        }
+                    }
+                }
                 if let Some(source) = near_source {
                     match source {
                         Ok(source) => {
@@ -4274,6 +4573,17 @@ impl ApplicationHandler<Event> for App {
                             .chain(self.city_motion.iter().flat_map(|(_, b)| b.loose_poses()))
                             .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.]))
                             .chain(
+                                self.city_traffic
+                                    .iter()
+                                    .flat_map(|t| t.cycle_poses())
+                                    .chain(
+                                        self.city_motion
+                                            .iter()
+                                            .flat_map(|(_, b)| b.loose_cycle_poses()),
+                                    )
+                                    .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.])),
+                            )
+                            .chain(
                                 self.city_crowd
                                     .iter()
                                     .flat_map(|c| c.poses())
@@ -4372,9 +4682,13 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("city render extraction: {error:#}"));
                     return;
                 }
-                if let Some((view, gpu)) = self.crowd_visuals.as_ref().zip(self.gpu.as_deref_mut())
-                    && let Err(error) = view.render(&mut gpu.renderer)
-                {
+                if let Err(error) = Self::render_city_people(
+                    self.gpu.as_deref_mut(),
+                    self.crowd_visuals.as_ref(),
+                    self.cycle_visuals.as_ref(),
+                    self.mvp.as_deref(),
+                    self.cycle_error.as_deref(),
+                ) {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
@@ -4763,6 +5077,7 @@ fn main() -> Result<()> {
     let mute = options.mute;
     let streamed = options.stream;
     let prepare_crowd = options.crowd;
+    let prepare_cycles = options.cycles;
     let near_cache = options.near_traffic_cache.clone();
     let source_atmosphere = options.source_atmosphere;
     let facade_cache = options
@@ -4874,6 +5189,14 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
+                let cycle_source = if prepare_cycles {
+                    Some(native_cycle_view::CycleAssets::prepare(
+                        &mvp.avatar,
+                        &model_assets.read("figures.glb").await?,
+                    )?)
+                } else {
+                    None
+                };
                 let near_source = if let Some(path) = near_cache {
                     Some(
                         native_near_traffic::prepare(&path, &model_assets)
@@ -4891,6 +5214,7 @@ fn main() -> Result<()> {
                     sky_encoded,
                     civilian_source,
                     near_source,
+                    cycle_source,
                 ))
             }
         }
@@ -5005,6 +5329,9 @@ fn main() -> Result<()> {
         camera_jitter: [0.; 2],
         camera_random: Default::default(),
         crowd_visuals: None,
+        cycle_visuals: None,
+        cycle_contacts: None,
+        cycle_error: None,
         city_traffic: None,
         city_motion: None,
         city_nearby: sop_world::streaming::NearbyTiles::new(4096)

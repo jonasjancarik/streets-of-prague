@@ -59,8 +59,11 @@ impl CivilianView {
     }
     /// This is called once per successful logical step, never per GPU draw.
     pub fn update(&mut self, crowd: &NativeCrowd, camera: Camera, dt: f64) -> Result<()> {
-        ensure!(crowd.poses().len() <= 1, "first civilian bank capacity");
-        let Some(p) = crowd.poses().first() else {
+        let Some(p) = crowd
+            .poses()
+            .iter()
+            .find(|p| p.appearance.group == 1 && p.appearance.person == 0)
+        else {
             self.actor = None;
             return Ok(());
         };
@@ -150,6 +153,14 @@ impl CivilianView {
             }
         }
     }
+    pub fn instance(&self) -> Option<sop_render::city_avatars::Instance<'_>> {
+        self.actor
+            .as_ref()
+            .map(|a| sop_render::city_avatars::Instance {
+                id: a.id,
+                packet: &a.packet,
+            })
+    }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"model":"male-adult-07","prepared_cpu_bytes":self.prepared.retained_bytes(),
             "actor":self.actor.as_ref().map(|a|serde_json::json!({"id":a.id,"appearance":a.appearance,
@@ -160,7 +171,7 @@ impl CivilianView {
     }
 }
 /// Source avatarDyes.outfit: stable colours, no gameplay RNG or per-frame heap.
-fn outfit(matching: &[[f64; 3]], look: AvatarLook) -> i8 {
+pub(crate) fn outfit(matching: &[[f64; 3]], look: AvatarLook) -> i8 {
     let linear = look.colors.map(f64::from);
     if linear[0] + linear[1] + linear[2] <= 0. {
         return -1;
