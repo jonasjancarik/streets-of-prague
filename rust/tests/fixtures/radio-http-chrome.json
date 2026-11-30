@@ -1,0 +1,159 @@
+{
+  "browser": "158.0.8127.89",
+  "fake_output": true,
+  "gpu": false,
+  "stations": false,
+  "cases": [
+    {
+      "name": "same",
+      "playing": true,
+      "errors": [],
+      "ended": true,
+      "requests": [
+        {
+          "url": "/audio",
+          "cookie": "test_anon=local_only",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "cors",
+      "playing": true,
+      "errors": [],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/audio",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "blocked",
+      "playing": false,
+      "errors": [
+        4
+      ],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/blocked",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "wrong",
+      "playing": true,
+      "errors": [],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/wrong",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "playing": false,
+      "errors": [
+        4
+      ],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/status",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "redirect",
+      "playing": true,
+      "errors": [],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/redirect",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        },
+        {
+          "url": "/audio",
+          "origin": "null",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "noactivation",
+      "playing": true,
+      "errors": [],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/audio",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "starve",
+      "playing": true,
+      "errors": [],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/starve",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    },
+    {
+      "name": "hold",
+      "playing": true,
+      "errors": [],
+      "ended": false,
+      "requests": [
+        {
+          "url": "/audio",
+          "origin": "http://127.0.0.1:SOURCE",
+          "range": "bytes=0-",
+          "accept": "*/*",
+          "encoding": "identity"
+        }
+      ]
+    }
+  ],
+  "autoplay": "Observed fresh headless fake/muted output admission only; production autoplay policy unqualified",
+  "hold": {
+    "media_delta": 0,
+    "context_delta": 0
+  }
+}

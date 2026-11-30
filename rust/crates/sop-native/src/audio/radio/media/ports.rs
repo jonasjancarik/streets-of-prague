@@ -46,6 +46,14 @@ impl Worker {
     }
 }
 impl EncodedProducer {
+    pub fn cancelled(&self) -> bool {
+        !self.0.active()
+            || self.0.shared.slots[self.0.slot]
+                .retired_parts
+                .load(Ordering::Acquire)
+                & 2
+                != 0
+    }
     pub fn push(&mut self, bytes: &[u8]) -> Push {
         let s = &self.0.shared.slots[self.0.slot];
         if s.input_end.load(Ordering::Acquire) != 0

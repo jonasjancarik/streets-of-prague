@@ -17,7 +17,7 @@ fn drain(reader: &mut Reader, key: MediaKey, pcm: &mut Vec<f32>) {
         reader.consume(key);
     }
 }
-fn decode(bytes: &[u8]) -> (Vec<f32>, Stop, u64) {
+pub(super) fn decode(bytes: &[u8]) -> (Vec<f32>, Stop, u64) {
     let (mut owner, mut reader, _guard, mut c, mut host) = setup();
     let token = enter(&mut owner, &mut c, &mut host);
     let (mut producer, ports) = owner.worker(token).unwrap().split();
