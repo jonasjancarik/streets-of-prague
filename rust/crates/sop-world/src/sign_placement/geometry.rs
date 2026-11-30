@@ -11,6 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+pub mod atlas;
 mod build;
 mod math;
 pub mod mount;

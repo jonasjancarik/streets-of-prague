@@ -142,3 +142,7 @@ the reference pack.
 
 The exact exporter is pinned to LF by `scripts/.gitattributes`, so Windows
 `core.autocrlf` cannot invalidate its recorded byte provenance on checkout.
+
+A bounded local-only whole-request/source-writer/CPU binding slice is documented
+in [rust-sign-atlas-artifacts.md](rust-sign-atlas-artifacts.md). Its sealed scope
+and two-artifact catalogue establish no native rendering or runtime coverage.
