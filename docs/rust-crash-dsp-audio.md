@@ -157,4 +157,7 @@ pressure, callback activation, separate end-list/filter-tail retirement and 32
 events with zero allocation **and zero frees** across callback/hold/mute/epoch work.
 All 59 native audio tests, including existing engine/tyre/door/footfall/reflection/
 horn/siren/weather/passing/ambience/compressor routes, pass together; strict
-all-targets Clippy also passes. Device/host collision admission remains separate.
+all-targets Clippy also passes. The later bounded native car-contact producer and
+actual recorded impact/save/resume receipt are documented in
+[recorded native impact](rust-crash-audio.md#recorded-native-impact-checkpoint-30-november);
+complete actor coverage and hardware loudness remain separate.

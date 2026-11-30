@@ -178,5 +178,24 @@ node scripts/rust-crash-recording-audio-levels.mjs
 
 Retained recorded **and procedural** parts, the true two-times waveshaper and
 whole shared callback are covered by the DSP notes. Actual ordered native
-collision producers remain integration-owned and unavailable until their event
-data and listener-time ordering are implemented.
+collision producers are now connected for the bounded native car-contact profile
+below; complete actor and per-pair listener-time coverage remain separate.
+
+## Recorded native impact checkpoint, 30 November
+
+The owned streamed Prague impact run at
+`docs/evidence/rust-traffic-smoke/1796063276092-12248` passed with binary SHA-256
+`79b52a20bd3060d5d8f16670c51d4c645469c30d6cfc87cb38c779eab747a0d2`.
+The real 5.313047870092081 m/s hatch/SUV contact reached the existing shared Sound
+callback with actual contact point and 2,100 kg mass. Source selection chose Mid:
+`recorded: true`, nine parts. All seven common-car recordings were ready; totals
+show one queued recorded event, zero procedural submissions, zero invalid inputs
+and zero mixer/pending/slot-full errors. This closes the earlier live missing-bank
+gap without changing source selection, gain or procedural fallback policy.
+
+The same run saved the actual dent and broken-lamp mask to `hand:2`, quit cleanly,
+and completed fresh-process timed entry with saved position/damage restored.
+Its native pause and GPU-recovery checks also passed. This is connected event,
+recording-readiness and lifecycle evidence, not a hardware loudness/performance
+measurement or complete collision/audio parity. Earlier procedural-only and
+failed save/exit receipts remain unchanged.
