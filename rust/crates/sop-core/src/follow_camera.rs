@@ -353,6 +353,7 @@ impl FollowCamera {
             target: s.target,
             up: [0., 1., 0.],
             fov: s.fov,
+            near: 0.2,
         })
     }
     pub fn chase(
