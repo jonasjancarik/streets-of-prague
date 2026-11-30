@@ -25,6 +25,9 @@ pub struct PreparedTile {
     /// Missing legacy graph fields do not masquerade as an empty graph, and
     /// does not prevent a separately ready collision/render tile from loading.
     pub navigation: Result<crate::navigation::Input, String>,
+    pub sound: Result<crate::sound_surface::PreparedTile, String>,
+    /// Shared map-wide evidence is counted once by the owning host.
+    pub source_context: Option<Arc<crate::tile_sources::TileSources>>,
     /// Conservative accounting includes a 16x metadata allowance for serde's
     /// pointer-rich arrays/maps. GPU copies and shared index are separate costs.
     pub cpu_budget_bytes: usize,
@@ -100,6 +103,13 @@ impl TileBytes {
         })
     }
     pub fn build(self, index: Arc<MapIndex>) -> Result<PreparedTile> {
+        self.build_with_sources(index, None)
+    }
+    pub fn build_with_sources(
+        self,
+        index: Arc<MapIndex>,
+        sources: Option<Arc<crate::tile_sources::TileSources>>,
+    ) -> Result<PreparedTile> {
         let decoded_metadata = unpack(&self.metadata)?;
         let metadata_budget = decoded_metadata
             .len()
@@ -107,6 +117,18 @@ impl TileBytes {
             .context("metadata budget overflow")?;
         checked_bytes([metadata_budget])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let sound = (|| -> Result<_> {
+            let source = sources
+                .as_ref()
+                .context("effective source context is not ready")?;
+            let tile = crate::sound_surface::SoundTile::decode(&decoded_metadata)?;
+            source.prepare_sound(self.id, tile)
+        })()
+        .map_err(|e| format!("{e:#}"));
+        let sound_bytes = sound.as_ref().map_or_else(
+            |e| e.capacity(),
+            crate::sound_surface::PreparedTile::retained_bytes,
+        );
         let navigation = crate::navigation::Input::prepare(&tile).map_err(|e| format!("{e:#}"));
         let navigation_bytes = navigation
             .as_ref()
@@ -176,11 +198,14 @@ impl TileBytes {
             metadata_budget,
             std::mem::size_of::<World>(),
             navigation_bytes,
+            sound_bytes,
         ])?;
         Ok(PreparedTile {
             world: Arc::new(world),
             chunks,
             navigation,
+            sound,
+            source_context: sources,
             cpu_budget_bytes,
             encoded_bytes: self.encoded_bytes,
         })

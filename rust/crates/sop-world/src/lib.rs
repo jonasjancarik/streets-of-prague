@@ -21,6 +21,7 @@ pub mod streaming;
 pub mod terrain;
 pub mod terrain_cut;
 pub mod tile_job;
+pub mod tile_sources;
 pub mod timetables;
 pub mod tin;
 pub mod tunnel_earth;
@@ -30,6 +31,11 @@ pub mod water_surface;
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
     fn read(&self, path: &str) -> impl Future<Output = Result<Vec<u8>>>;
+    /// Only an actual absent resource is None. Transport/decode/permission
+    /// failures must remain errors; hosts override this when they can prove it.
+    fn read_optional(&self, path: &str) -> impl Future<Output = Result<Option<Vec<u8>>>> {
+        async move { self.read(path).await.map(Some) }
+    }
 }
 pub fn validate_path(path: &str) -> Result<()> {
     ensure!(

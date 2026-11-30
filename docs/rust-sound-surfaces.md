@@ -154,3 +154,9 @@ denied, rustfmt and the world Wasm check pass. No GPU, game, sound device or
 performance measurement ran. Full native worker/residency wiring, qualified
 world roof/exposure producers, passage reflections, ANC/global compression and
 the remaining Stage 8 acceptance remain open.
+
+The subsequent [effective tile input integration](rust-effective-tile-inputs.md)
+now prepares these queries on native tile workers, charges their retained memory,
+and checks actual footing/passage answers and independent readiness in real
+native fault/reload scenes. Affected Hus transforms, qualified roof/exposure
+producers and full live FPV/audio admission remain gates.

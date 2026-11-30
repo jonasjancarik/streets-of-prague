@@ -791,6 +791,7 @@ impl App {
         }
         if let Some(stream) = &self.streaming {
             record["streaming"] = serde_json::to_value(stream.cache.counts())?;
+            record["tile_sound"] = stream.sound_status();
             record["tiles"] = stream.cache.counts().coarse_ready.into();
             record["world_triangles"] = r.world_triangles().into();
         }
@@ -934,6 +935,7 @@ impl App {
         if value.get("game").is_some() {
             value["recovery"] = self.recovery.status(&self.random);
             value["hospital_error"] = serde_json::json!(self.hospital_error);
+            value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
         }
         value
     }
@@ -1031,7 +1033,11 @@ impl App {
                     .streaming
                     .as_ref()
                     .is_none_or(|s| s.coverage.at([x, y]).is_some_and(|id| s.cache.playable(id)));
-                return serde_json::json!({"ready":ready,"terrain":world.ground(x,y),"water":world.water_at(x,y),"water_height":world.water_height(x,y),"rooftop":world.rooftop_at(x,y),"level":number,"height":h,"level_height":world.level_height(x,y,number),"cell":world.cell_at(x,y,number,h),"base_cell":world.base_cell(x,y),"layers":layers});
+                let sound = self
+                    .streaming
+                    .as_ref()
+                    .map(|s| s.sound_probe(x, y, number, ready && h.is_finite()));
+                return serde_json::json!({"ready":ready,"sound":sound,"terrain":world.ground(x,y),"water":world.water_at(x,y),"water_height":world.water_height(x,y),"rooftop":world.rooftop_at(x,y),"level":number,"height":h,"level_height":world.level_height(x,y,number),"cell":world.cell_at(x,y,number,h),"base_cell":world.base_cell(x,y),"layers":layers});
             }
             Command::Input { input } => {
                 if valid_controls(&input) {
@@ -2097,6 +2103,7 @@ fn main() -> Result<()> {
         let mut metadata = serde_json::json!({"handling":"physical","area":app.mvp.as_ref().map(|m|&m.world.index.area),"data_built":app.mvp.as_ref().map(|m|&m.world.index.built),"tiles":app.mvp.as_ref().map(|m|m.world.tiles.len()),"benchmark":app.options.benchmark,"seconds":app.options.seconds,"diagnostics":app.options.diagnostics,"present":app.options.present,"repeat":app.options.diagnostic_repeat,"ready_ms":app.ready_ms,"adapter":gpu.map(|g|format!("{:?}",g.renderer.adapter.get_info())),"profile":gpu.map(|g|format!("{:?}",g.renderer.capabilities.profile)),"enabled_features":gpu.map(|g|format!("{:?}",g.renderer.capabilities.enabled_features())),"gpu_timing":gpu.map(|g|g.renderer.gpu_status()),"preparation_ms":gpu.map(|g|&g.renderer.preparation_ms),"world_triangles":gpu.map(|g|g.renderer.world_triangles()),"distance":app.benchmark.as_ref().map(|b|b.distance),"game":app.game,"failure":app.failure});
         if let Some(stream) = &app.streaming {
             metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
+            metadata["tile_sound"] = stream.sound_status();
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
         metadata["tunnel_texture_gpu_bytes"] = gpu

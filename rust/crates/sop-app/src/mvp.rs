@@ -92,9 +92,16 @@ pub async fn load_streamed(
     let id = coverage
         .at(at)
         .context("initial position outside available map tiles")?;
+    let sources = match sop_world::tile_sources::TileSources::fetch(data).await {
+        Ok(sources) => sources,
+        Err(error) => {
+            tracing::warn!(%error,"effective source evidence unavailable; footing stays unready");
+            Default::default()
+        }
+    };
     let tile = sop_world::tile_job::TileBytes::fetch(data, &index, id)
         .await?
-        .build(index)?;
+        .build_with_sources(index, Some(Arc::new(sources)))?;
     let mut avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
     avatar
         .prepare_actions()

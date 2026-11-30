@@ -251,6 +251,8 @@ mod tests {
                 drive: vec![edge],
                 walk: vec![walk],
             }),
+            sound: Err("fixture has no effective source context".into()),
+            source_context: None,
             cpu_budget_bytes: 1,
             encoded_bytes: 1,
         }

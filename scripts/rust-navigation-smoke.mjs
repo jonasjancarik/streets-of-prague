@@ -17,13 +17,15 @@ const method=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='Ti
 const Around=new Function(ts.transpileModule(`class Around {${method.getText(ast)}};return Around;`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)();
 const around=new Around();Object.assign(around,{T:index.tile,ox:index.origin[0],oy:index.origin[1],has:(i,j)=>available.has(`${i}_${j}`)});
 const slot=await checkIn('game','Rust streamed navigation readiness and source graphs');await slot.take();
-let fault=true,log='',exited=false;const states=[],requests=[];
+let fault=true,log='',exited=false;const states=[],requests=[],sourceFailure=process.argv.includes('--source-failure');
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
+ if(path==='/landmarks.json'){res.writeHead(sourceFailure?503:404).end();return;}
  if(!/^\/(index\.json|tiles\/\d+_\d+\.(json|height\.bin\.gz|levels\.bin\.gz|ipr\.bin\.gz))$/.test(path)){res.writeHead(404).end();return;}
  try{let bytes=readFileSync(join(root,'public/data/ujezd_now',path.slice(1)));if(fault&&path==='/tiles/2_1.json'){const t=JSON.parse(bytes);delete t.drive[0].u;bytes=Buffer.from(JSON.stringify(t));}requests.push(path);res.end(bytes);}catch{res.writeHead(404).end();}
 });await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const port=5800,child=spawn(join(root,'rust/target/release',process.platform==='win32'?'sop-native.exe':'sop-native'),['--stream','--data',`http://127.0.0.1:${server.address().port}`,'--assets',join(root,'public'),'--test-port',String(port),'--scripted','--mute'],{cwd:root,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
+const reservation=createServer();await new Promise(r=>reservation.listen(0,'127.0.0.1',r));const port=reservation.address().port;await new Promise(r=>reservation.close(r));
+const child=spawn(join(root,'rust/target/release',process.platform==='win32'?'sop-native.exe':'sop-native'),['--stream','--data',`http://127.0.0.1:${server.address().port}`,'--assets',join(root,'public'),'--test-port',String(port),'--scripted','--mute'],{cwd:root,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
 child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);const done=new Promise((r,j)=>{child.on('error',j);child.on('exit',code=>{exited=true;r(code);});});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),timeout=setTimeout(()=>child.kill(),120000),command=v=>send(v,port);
 async function until(predicate){const deadline=Date.now()+45000;while(Date.now()<deadline){if(exited)throw Error(log);let s;try{s=await command({op:'status'});}catch{}if(s?.streaming){assert(s.streaming.wanted<=49);assert(s.navigation.budget.bytes<=128*1024*1024);if(predicate(s)){states.push(s);return s;}}await sleep(50);}throw Error('navigation convergence timeout');}
@@ -42,8 +44,20 @@ async function sourceNear(s,x,y,radius){
  assert(actual.ready);assert.deepEqual(actual.tiles,keys.map(k=>k.split('_').map(Number)));
  for(const kind of ['drive','walk'])assert.deepEqual(actual[kind],keys.flatMap(k=>by.get(k)[kind].map(e=>e.id)),`source ordered ${kind}`);
 }
+async function sourceFooting(s){
+ assert.equal(s.tile_sound.context_known,!sourceFailure);
+ assert.equal(s.tile_sound.ready_tiles,sourceFailure?0:s.streaming.coarse_ready);
+ if(sourceFailure){const p=await command({op:'surface',x:s.game.walker.x,y:s.game.walker.y,level:0});assert(!p.sound.ready);assert.match(p.sound.error,/landmark selection/);return;}
+ const f=JSON.parse(readFileSync(join(root,'rust/tests/fixtures/sound-surface.json')));let checked=0;
+ for(const c of f.captures.filter(c=>c.name.startsWith('ujezd_now/')))for(const q of c.queries.filter((_,i)=>i%5===0)){
+  const p=await command({op:'surface',x:q.x,y:q.y,level:0});if(!p.ready)continue;
+  assert(p.sound.ready,JSON.stringify(p.sound));assert.equal(p.sound.footing,q.foot);assert.equal(p.sound.passage,q.passage);checked++;
+ }
+ assert(checked>10,'real source footing probes were not exercised');
+}
 try{
  let s=await until(settled);assert.equal(s.navigation.failed_tiles,1);assert.equal(s.navigation.ready_tiles,s.streaming.coarse_ready-1);assert.match(s.navigation.errors[0].error,/start node/);assert(!s.blocked);sourceCounts(s);
+ await sourceFooting(s);
  await sourceNear(s,s.game.walker.x,s.game.walker.y,20);
  for(let i=0;i<30;i++)s=await command({op:'step',dt:1/60,input:{throttle:1}});assert(s.game.distance_walked>.5,'navigation-only fault incorrectly blocked human walking');
  const initial=s.navigation;fault=false;
@@ -63,5 +77,5 @@ try{
  states.push(s);
  for(let i=0;i<10;i++)s=await command({op:'step',dt:1/60});const again=await command({op:'status'});assert.equal(s.navigation.drive_edges,again.navigation.drive_edges);assert.equal(s.navigation.walk_edges,again.navigation.walk_edges);
  await command({op:'shutdown'});assert.equal(await done,0,log);assert(!log.includes('"level":"ERROR"'),log);
- writeFileSync(join(out,'result.json'),JSON.stringify({initial,states,requests},null,2));console.log('Passed: source graph counts and ordered candidates, material latch, independent navigation fault/continued walking, generation retirement, corrected reload and bounded accounting');
-}finally{clearTimeout(timeout);if(!exited){child.kill();await Promise.race([done,sleep(1000)]);}writeFileSync(join(out,'native.log'),log);await new Promise(r=>server.close(r));slot.out();}
+ writeFileSync(join(out,sourceFailure?'source-failure.json':'result.json'),JSON.stringify({sourceFailure,initial,states,requests},null,2));console.log('Passed: source graph counts/candidates, independent footing/passage readiness, material latch, navigation fault/continued walking, retirement/reload and bounded accounting');
+}finally{clearTimeout(timeout);if(!exited){child.kill();await Promise.race([done,sleep(1000)]);}writeFileSync(join(out,sourceFailure?'native-source-failure.log':'native.log'),log);await new Promise(r=>server.close(r));slot.out();}

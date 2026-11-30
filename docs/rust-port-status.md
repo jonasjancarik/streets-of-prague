@@ -713,3 +713,19 @@ boarding/flight/control tests, native strict Clippy and shared Wasm pass.
 See [native recovery](rust-native-recovery.md). Active transport/arrest/mission,
 occupied-car injury, response resets, hurt overlay and full native performance
 acceptance remain separate gates.
+
+### Worker-owned effective footing and passage inputs
+
+Native tile workers now prepare the complete source sound geometry independently
+of navigation/render readiness and charge retained allocations to the CPU cache.
+Map-wide evidence distinguishes a genuinely absent landmark manifest from an
+HTTP/permission/decode failure, and checks actual ordered Hus selection. The
+affected `8_8` lawn transform stays explicitly gated. Enabled preview profiles,
+in-map auxiliary retry and full roof/reflection inputs remain open.
+
+Actual source selection cases, real worker builds, loopback 404/503 tests and
+native footing/passage probes pass. The positive native scene retains 2,440,928
+bytes for 20 sound tiles; the negative 503 scene retains explicit unready sound
+results while walking/collision/rendering remain usable. Native/world strict
+Clippy and shared Wasm pass. See [effective inputs](rust-effective-tile-inputs.md).
+These are correctness checks; no audio device or performance acceptance is implied.

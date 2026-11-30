@@ -30,6 +30,24 @@ impl Assets {
     }
 }
 impl AssetSource for Assets {
+    async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        match self.read(path).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error)
+                if error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        || cause
+                            .downcast_ref::<reqwest::Error>()
+                            .is_some_and(|e| e.status() == Some(reqwest::StatusCode::NOT_FOUND))
+                }) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
         validate_path(path)?;
         let mut bytes = Vec::new();
@@ -83,7 +101,12 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let source = Assets::new(&format!("http://{}/data", listener.local_addr()?))?;
         let server = tokio::spawn(async move {
-            for status in ["200 OK", "404 Not Found"] {
+            for status in [
+                "200 OK",
+                "404 Not Found",
+                "404 Not Found",
+                "503 Service Unavailable",
+            ] {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut request = [0; 2048];
                 let n = stream.read(&mut request).await.unwrap();
@@ -104,6 +127,16 @@ mod tests {
                 .to_string()
                 .contains("index.json")
         );
+        assert!(source.read_optional("index.json").await?.is_none());
+        assert!(source.read_optional("index.json").await.is_err());
+        let local = Assets::Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        assert!(
+            local
+                .read_optional("missing-optional-manifest.json")
+                .await?
+                .is_none()
+        );
+        assert!(local.read_optional("../Cargo.toml").await.is_err());
         server.await?;
         Ok(())
     }

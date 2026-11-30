@@ -52,6 +52,16 @@ pub struct TrackedAssets {
     pub kind: &'static str,
 }
 impl sop_world::AssetSource for TrackedAssets {
+    async fn read_optional(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        let started = Instant::now();
+        let result = self.inner.read_optional(path).await;
+        self.trace.span(
+            format!("{}:{path}", self.kind),
+            started,
+            result.as_ref().ok().and_then(|r| r.as_ref().map(Vec::len)),
+        );
+        result
+    }
     async fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
         let started = Instant::now();
         let result = self.inner.read(path).await;

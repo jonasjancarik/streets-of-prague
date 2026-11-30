@@ -29,10 +29,60 @@ pub struct Streaming {
     uploads: BTreeMap<Ticket, usize>,
     last_demand: Option<Instant>,
     ready: bool,
+    sources: Option<Arc<sop_world::tile_sources::TileSources>>,
 }
 impl Streaming {
+    pub fn sound_probe(
+        &self,
+        x: f64,
+        y: f64,
+        level: i32,
+        support_ready: bool,
+    ) -> serde_json::Value {
+        let tile = self
+            .coverage
+            .at([x, y])
+            .and_then(|id| self.cache.resident(id))
+            .and_then(|r| r.payload.as_ref());
+        let Some(tile) = tile else {
+            return serde_json::json!({"ready":false,"error":"sound tile is not resident"});
+        };
+        match &tile.sound {
+            Ok(sound) => {
+                let footing = sound.foot_surface(x, y, level, support_ready);
+                let passage = sound.passage_at(x, y);
+                serde_json::json!({"ready":true,"footing":footing.as_ref().ok(),"footing_error":footing.err().map(|e|format!("{e:?}")),"passage":passage.as_ref().ok(),"passage_error":passage.err().map(|e|format!("{e:?}")),"bytes":sound.retained_bytes()})
+            }
+            Err(error) => serde_json::json!({"ready":false,"error":error}),
+        }
+    }
+    pub fn sound_status(&self) -> serde_json::Value {
+        let tiles = self
+            .cache
+            .residents()
+            .filter_map(|r| r.payload.as_ref().map(|p| (r.ticket, &p.sound)));
+        let mut ready = 0;
+        let mut bytes = 0;
+        let mut errors = Vec::new();
+        for (ticket, sound) in tiles {
+            match sound {
+                Ok(sound) => {
+                    ready += 1;
+                    bytes += sound.retained_bytes();
+                }
+                Err(error) => errors.push(serde_json::json!({"ticket":ticket,"error":error})),
+            }
+        }
+        serde_json::json!({"ready_tiles":ready,"bytes":bytes,"context_known":self.sources.as_ref().is_some_and(|s|s.known()),"context_bytes":self.retained_source_bytes(),"errors":errors})
+    }
+    pub fn retained_source_bytes(&self) -> usize {
+        self.sources
+            .as_ref()
+            .map_or(0, |s| s.retained_bytes() + 2 * std::mem::size_of::<usize>())
+    }
     pub fn new(seed: PreparedTile, location: &str, trace: Arc<Trace>) -> Result<Self> {
         let index = seed.world.index.clone();
+        let sources = seed.source_context.clone();
         let coverage = Coverage::new(&index);
         let mut cache = Cache::new(Budget {
             tiles: 49,
@@ -64,6 +114,7 @@ impl Streaming {
             uploads: BTreeMap::new(),
             last_demand: None,
             ready: false,
+            sources,
         })
     }
     pub fn invalidate(&mut self) {
@@ -120,13 +171,14 @@ impl Streaming {
             let source = self.source.clone();
             let index = self.index.clone();
             let proxy = proxy.clone();
+            let sources = self.sources.clone();
             runtime.spawn(async move {
                 let result = async {
                     let bytes = TileBytes::fetch(&*source, &index, ticket.tile).await?;
                     let trace = source.trace.clone();
                     tokio::task::spawn_blocking(move || {
                         let begin = Instant::now();
-                        let result = bytes.build(index);
+                        let result = bytes.build_with_sources(index, sources);
                         trace.span(
                             format!("tile_build_{}_{}", ticket.tile.0, ticket.tile.1),
                             begin,
