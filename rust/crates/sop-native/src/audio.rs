@@ -51,6 +51,12 @@ mod reflections;
     reason = "Explicit complete siren snapshots await real integration-owned responders"
 )]
 mod siren;
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "Tram assets are qualified before any live attachment or producer"
+)]
+mod tram;
 #[allow(
     unused_imports,
     reason = "Integration owner supplies real source siren snapshots"
