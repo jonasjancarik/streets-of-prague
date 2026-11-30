@@ -338,6 +338,58 @@ impl Crowd {
     pub fn people_mut(&mut self) -> &mut [Civilian] {
         &mut self.people
     }
+    /// Actual Crowd.leap mutation. z is deliberately left until animate next
+    /// step; a leap is neither a fabricated injury nor a downward knock.
+    pub fn leap(
+        &mut self,
+        id: CityActorId,
+        normal: [f64; 2],
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if !normal.into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid("crowd leap normal"));
+        }
+        let p = &mut self
+            .people
+            .iter_mut()
+            .find(|p| p.id() == id)
+            .ok_or(Error::Invalid("crowd leap actor"))?
+            .data;
+        let r = random();
+        if !r.is_finite() || !(0. ..1.).contains(&r) {
+            self.fault = Some(Error::Invalid("crowd leap random"));
+            return Err(self.fault.unwrap());
+        }
+        p.state = State::Flee;
+        p.time = 1. + r * 0.8;
+        p.vx = normal[0] * 6.;
+        p.vy = normal[1] * 6.;
+        if p.animation.name != Clip::Jump || p.animation.done() {
+            p.animation.play(Clip::Jump, true, 0.08)
+        }
+        Ok(())
+    }
+    /// Source bump's final grid-admitted position write; support is refreshed
+    /// by its actual owner after the complete ordered contact pass.
+    pub fn push_contact(&mut self, id: CityActorId, point: [f64; 2]) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if !point.into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid("crowd contact point"));
+        }
+        let p = &mut self
+            .people
+            .iter_mut()
+            .find(|p| p.id() == id)
+            .ok_or(Error::Invalid("crowd contact actor"))?
+            .data;
+        [p.x, p.y] = point;
+        Ok(())
+    }
     pub fn pending(&self) -> Option<&Person> {
         self.pending.as_ref()
     }

@@ -290,7 +290,10 @@ fn live_deployment_is_gated_and_landing_outcomes_do_not_replay() {
             ..Default::default()
         },
         0.05,
-        sop_core::play::PlayOptions { canopy_ready: true },
+        sop_core::play::PlayOptions {
+            canopy_ready: true,
+            ..Default::default()
+        },
     );
     assert!(ready.walker.flight.unwrap().open);
     assert!(ready.walker.flight_pose.canopy_visible);

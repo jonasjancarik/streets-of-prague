@@ -61,3 +61,4 @@ mod tests {
     }
 }
 pub mod crowd;
+pub mod person_contact;

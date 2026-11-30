@@ -104,6 +104,9 @@ pub enum View {
 pub struct PlayOptions {
     /// Host proves the visible canopy's retained resources are prepared.
     pub canopy_ready: bool,
+    /// Host runs the source person capsule pass after actual city/body updates.
+    /// It then owns car outlines/climbing instead of the old MVP rectangle.
+    pub external_person_contacts: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
@@ -443,7 +446,7 @@ impl Game {
             let car_solid = |x: f64, y: f64| {
                 let shape = self.car.dimensions();
                 // main.ts apart(): traffic on another deck cannot touch a walker.
-                if car_apart {
+                if car_apart || options.external_person_contacts {
                     return false;
                 }
                 let (c, s) = (self.car.h.cos(), self.car.h.sin());
