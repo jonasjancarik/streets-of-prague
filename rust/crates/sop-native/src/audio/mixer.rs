@@ -222,6 +222,18 @@ pub(super) struct Shared {
     clock_frames: AtomicU64,
 }
 impl Shared {
+    /// The crash producer reserves this same ordered queue before recipe RNG.
+    /// Its closure always publishes a command, including inert rejection packets.
+    pub(in crate::audio) fn source_crash_with(
+        &self,
+        prepare: impl FnOnce() -> [u64; WORDS],
+    ) -> bool {
+        let queued = self.queue.push_with(prepare);
+        if !queued {
+            self.full.fetch_add(1, Ordering::Relaxed);
+        }
+        queued
+    }
     fn new() -> Self {
         Self {
             queue: Queue::new(),
@@ -551,8 +563,13 @@ pub(super) struct Processor {
     held: bool,
     pub frames: u64,
     compressor: Compressor,
+    crashes: Option<super::crash::transport::Dsp>,
 }
 impl Processor {
+    pub(in crate::audio) fn with_crashes(mut self, crashes: super::crash::transport::Dsp) -> Self {
+        self.crashes = Some(crashes);
+        self
+    }
     fn new(shared: Arc<Shared>, shelves: Arc<Shelves>) -> Self {
         Self {
             shared,
@@ -571,6 +588,7 @@ impl Processor {
             held: true,
             frames: 0,
             compressor: Compressor::new(),
+            crashes: None,
         }
     }
     fn volume(&mut self, bus: Bus, v: f64) {
@@ -589,6 +607,24 @@ impl Processor {
     }
     fn apply(&mut self, w: [u64; WORDS]) {
         match w[0] {
+            10 => {
+                self.crashes
+                    .as_mut()
+                    .expect("crash transport attaches before publication")
+                    .activate(w[1] as usize, self.frames);
+                let dip = f64::from_bits(w[2]);
+                let current = self.duck.value as f32 as f64;
+                if dip > 0.02 && 1.0 - current < dip {
+                    self.duck.value = current;
+                    self.duck.target(1.0 - dip, 0.03);
+                    self.recover = Some(
+                        (((f64::from_bits(w[3]) + 0.25) * RATE).round() as u64).max(self.frames),
+                    );
+                    self.shared.ducked.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    self.shared.duck_guard.fetch_add(1, Ordering::Relaxed);
+                }
+            }
             9 => {
                 let level = self.volumes[Bus::Traffic as usize] * if self.anc { 0.5 } else { 1.0 };
                 self.bus[Bus::Traffic as usize]
@@ -659,7 +695,7 @@ impl Processor {
         let s = self.shared.state.load(Ordering::Acquire);
         s & RUN != 0 && s & PAUSED == 0
     }
-    pub fn frame(&mut self, inputs: BusFrame) -> [f32; 2] {
+    pub fn frame(&mut self, mut inputs: BusFrame) -> [f32; 2] {
         let running = self.running();
         if running && self.held {
             self.callback = 0;
@@ -680,6 +716,13 @@ impl Processor {
         let state = self.shared.state.load(Ordering::Acquire);
         if !running {
             return [0.0; 2];
+        }
+        let crashes = self
+            .crashes
+            .as_mut()
+            .map_or([0.0; 2], |c| c.frame(self.frames));
+        for ch in 0..2 {
+            inputs[Bus::Bangs as usize][ch] += crashes[ch];
         }
         let on = state & ON != 0;
         let quiet = state & QUIET != 0;

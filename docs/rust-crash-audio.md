@@ -1,8 +1,9 @@
 # Source crash audio: control and recording checkpoint
 
-This checkpoint prepares source crash recipes and individually ready recordings.
-It adds no `Sound::crash` facade, audible DSP, collision producer or native host
-call. The existing `Game.last_impact` aggregate cannot supply the source event's
+This module prepares source crash recipes and individually ready recordings.
+The [retained DSP and Sound facade](rust-crash-dsp-audio.md) are now qualified by
+CPU source comparisons. Actual native collision producers remain unavailable.
+The existing `Game.last_impact` aggregate cannot supply the source event's
 kind, contact, mass, ordering or object lifetimes and must not be used as one.
 Physical remains the only handling mode.
 
@@ -33,8 +34,9 @@ Ready returns a transactional `Pending`. Dropping it rolls back native resource
 failure. Its fixed `recipe` draws the original selection first, then either uses
 that recording or generates the exact missing-selected-recording recipe; it does
 not choose among ready recordings. `commit(end)` records admission. A future
-transport must reserve a full numeric queue packet **before recipe RNG**, publish
-the complete recipe and then commit. That transport is not present here.
+transport reserves a full numeric queue packet **before recipe RNG**, publishes
+the complete recipe and then commits; its implementation is described in the DSP
+notes linked above.
 
 The admitted native input profile is finite positive mass, nonnegative finite
 speed and finite spatial/context values with a monotonic context clock. This is
@@ -44,8 +46,8 @@ not universal equivalence for malformed/nonfinite direct JavaScript calls.
 
 Native capacities are 16 active crash events, 128 parts/event, and 512 recent
 identities. Event/identity exhaustion returns `Error` and is not source
-`Suppressed`. A planned four-event transport queue is separate from these caps
-and is not implemented yet. Source's six non-own voices is not an actor limit.
+`Suppressed`. Four pending crash publications share the existing mixer queue;
+that bound is separate from these caps. Source's six non-own voices is not an actor limit.
 Recent entries can be evicted at age >=1 second because neither source predicate
 can observe them again under the admitted monotonic clock. Failed resource
 admission leaves the control state unchanged.
@@ -60,8 +62,8 @@ shared owner. Empty and partially ready banks are valid source states. Preparati
 does not draw random values or read the context clock. It can run off-thread.
 Publication is exclusive, one-time, checked before ownership transfer, and
 existing views retain published PCM. Views borrow slices without cloning PCM.
-Final shared-owner destruction is a context teardown operation; this checkpoint
-has no callback bank owner to destroy or transfer.
+Final shared-owner destruction is a context teardown operation; the retained DSP
+borrows its immutable bank and keeps its shared context owner through sink shutdown.
 
 Limits: 256 KiB encoded input/clip, 2 MiB cumulative encoded bank, four seconds
 raw decode/clip, eight MiB retained PCM bank. `AssetSource::read` completes before
@@ -129,9 +131,7 @@ $env:SOP_CRASH_PROBE_DIR = Join-Path $PWD '.codex-attachments/audio-crash'
 node scripts/rust-crash-recording-audio-levels.mjs
 ```
 
-The next checkpoint must qualify retained recorded **and procedural** parts,
-source two-times waveshaper up/down filtering, whole shared Bangs/duck/compressor
-callback PCM, queue/resource behavior and hold/mute/tail lifetime. An approximate
-clipper, missing-selected omission or recording-only path cannot admit a facade.
-Actual ordered native collision producers remain integration-owned and unavailable
-until their event data and listener-time ordering are implemented.
+Retained recorded **and procedural** parts, the true two-times waveshaper and
+whole shared callback are covered by the DSP notes. Actual ordered native
+collision producers remain integration-owned and unavailable until their event
+data and listener-time ordering are implemented.

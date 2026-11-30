@@ -71,7 +71,7 @@ mod ambience;
 mod ambience_spatial;
 #[allow(
     dead_code,
-    reason = "Crash control and recipe checkpoint; audible DSP and actual ordered impacts remain gated"
+    reason = "Source crash facade awaits integration-owned actual ordered impacts"
 )]
 pub mod crash;
 #[allow(
@@ -81,6 +81,27 @@ pub mod crash;
 pub use ambience_spatial::{
     DensityRaster, LoadError as DensityLoadError, Phase as DensityLoadPhase,
     load as load_density_raster,
+};
+#[allow(
+    unused_imports,
+    reason = "Integration owner prepares actual source crash recordings off-thread"
+)]
+pub use crash::recordings::{
+    Error as CrashRecordingError, Name as CrashClip, Recording as PreparedCrashRecording,
+    prepare as prepare_crash_recording,
+};
+#[allow(
+    unused_imports,
+    reason = "Integration owner supplies actual source crash inputs and independent recordings"
+)]
+pub use crash::transport::{Error as CrashError, Stats as CrashStats, Submit as CrashSubmission};
+#[allow(
+    unused_imports,
+    reason = "Integration owner supplies actual source crash inputs and independent recordings"
+)]
+pub use crash::{
+    Error as CrashControlError, Input as CrashInput, Kind as CrashKind, Listener as CrashListener,
+    Suppressed as CrashSuppressed,
 };
 #[allow(
     dead_code,
@@ -255,6 +276,7 @@ pub struct Sound {
     weather: weather::Control,
     passing: passing::Control,
     ambience: ambience::LoopControl,
+    crashes: crash::transport::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
@@ -294,6 +316,10 @@ impl Sound {
         let (passing, passing_dsp) = passing::Control::new(foreground.noise())
             .map_err(|e| anyhow::anyhow!("source passing initialization: {e:?}"))?;
         let (ambience, ambience_dsp) = ambience::LoopControl::new();
+        let (crashes, crash_dsp) =
+            crash::transport::Control::new(foreground.noise(), mix.shared.clone())
+                .map_err(|e| anyhow::anyhow!("source crash initialization: {e:?}"))?;
+        let processor = processor.with_crashes(crash_dsp);
         let (horn, horn_dsp) = horn::Control::new();
         let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
@@ -322,6 +348,7 @@ impl Sound {
             weather,
             passing,
             ambience,
+            crashes,
             mix,
             _clips: clips,
             random,
@@ -333,7 +360,8 @@ impl Sound {
         self.parameters.update(g, ctl);
     }
     /// Authoritative actual audio-context state, owned by the host.
-    /// running alone clocks retained DSP; on/playing admit new events.
+    /// running alone clocks retained DSP; each event keeps its source admission
+    /// guard. Source crash ignores playing, and checks running/on itself.
     pub fn set_state(&self, gate: Gate, quiet: bool) {
         // Hold the shared clock before changing producers; resume after them.
         if !gate.running {
@@ -348,6 +376,7 @@ impl Sound {
         self.weather.set_state(gate);
         self.passing.set_state(gate);
         self.ambience.set_state(gate);
+        self.crashes.set_state(gate);
         if gate.running {
             self.mix.set_state(gate, quiet);
         }
@@ -380,6 +409,7 @@ impl Sound {
         self.weather.begin_epoch(epoch);
         self.passing.begin_epoch(epoch);
         self.ambience.begin_epoch(epoch);
+        self.crashes.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
     pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
@@ -474,6 +504,26 @@ impl Sound {
     }
     pub fn ambience_stats(&self) -> AmbienceStats {
         self.ambience.stats()
+    }
+    /// Copy the actual source event and listener state at their synchronous
+    /// invocation. Aggregate damage/last_impact is not a qualified producer.
+    pub fn crash(&mut self, input: CrashInput, listener: CrashListener) -> CrashSubmission {
+        let clock = &self.mix;
+        let random = &mut self.random;
+        self.crashes
+            .submit(input, listener, || clock.clock_frames(), || uniform(random))
+    }
+    pub fn attach_crash_recording(
+        &mut self,
+        recording: PreparedCrashRecording,
+    ) -> std::result::Result<(), CrashRecordingError> {
+        self.crashes.attach(recording)
+    }
+    pub fn crash_stats(&self) -> CrashStats {
+        self.crashes.stats()
+    }
+    pub fn crash_retained_pcm_bytes(&self) -> usize {
+        self.crashes.retained_pcm_bytes()
     }
 }
 #[allow(

@@ -1,11 +1,14 @@
-//! Source crash control and recipe preparation. No gameplay collision producer or
-//! audible facade is admitted until both recorded/procedural DSP are qualified.
+//! Source crash control, recipes and qualified retained DSP. Actual ordered
+//! gameplay collision events remain an integration-owned admission requirement.
 use sop_app::sound::{EarRight, Gate, source_pan};
 use sop_core::interaction::distance;
+mod dsp;
 pub mod recipe;
 pub mod recordings;
+mod shaper;
 #[cfg(test)]
 mod tests;
+pub(super) mod transport;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -282,6 +285,9 @@ impl Control {
         } else {
             source_pan(dx, dy, d, 30.0, listener.right, 0.85)
         };
+        if !pan.is_finite() {
+            return Err(Error::Invalid);
+        }
         Ok(Inspection::Ready(Pending {
             owner: self,
             next,

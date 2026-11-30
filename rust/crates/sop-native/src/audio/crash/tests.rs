@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
+use std::sync::Arc;
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
         "../../../../../tests/fixtures/crash-audio.json"
@@ -400,4 +401,314 @@ fn actual_mono_aac_edits_sparse_pcm_and_optional_full_export() {
             .failure,
         recordings::Failure::Frames
     );
+}
+#[test]
+fn retained_crash_raw_and_true_2x_kernel_offline_probe() {
+    let f: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/crash-dsp-audio.json"
+    ))
+    .unwrap();
+    let output = std::env::var_os("SOP_CRASH_DSP_PROBE_DIR").map(std::path::PathBuf::from);
+    if let Some(p) = &output {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    let write = |name: &str, pcm: &[f32]| {
+        if let Some(p) = &output {
+            std::fs::write(
+                p.join(format!("native-{name}.f32")),
+                pcm.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>(),
+            )
+            .unwrap();
+        }
+    };
+    let prepared = shaper::Prepared::new();
+    for c in f["kernels"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let mut shaper = shaper::Shaper::default();
+        let pcm: Vec<_> = (0..8192)
+            .map(|i| {
+                let x = if name == "impulse" {
+                    if i == 0 { 0.8 } else { 0.0 }
+                } else {
+                    (4.0 * (i as f64 * 0.37).sin() + 0.2 * (i as f64 * 1.1).cos()) as f32
+                };
+                shaper.sample(x, &prepared)
+            })
+            .collect();
+        write(&format!("kernel-{name}"), &pcm);
+        let max = c["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (f64::from(pcm[s["frame"].as_u64().unwrap() as usize])
+                    - s["output"][0].as_f64().unwrap())
+                .abs()
+            })
+            .fold(0.0, f64::max);
+        println!("kernel{name} max sparse{max}");
+        assert!(max < 0.00001);
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/audio");
+    let mut bank = recordings::Bank::default();
+    for name in recordings::NAMES {
+        bank.attach(
+            recordings::decode(
+                name,
+                std::fs::read(root.join(format!("{}.m4a", name.tag()))).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    let view = bank.view();
+    let empty = recordings::Bank::default();
+    let empty = empty.view();
+    let mut seed = 17;
+    let noise: Arc<[f32]> = (0..88200)
+        .map(|_| (random(&mut seed) * 2.0 - 1.0) as f32)
+        .collect();
+    let prepared = dsp::Prepared::new(noise).unwrap();
+    let after_noise = seed;
+    let mut worst = 0.0f64;
+    for c in f["cases"].as_array().unwrap() {
+        let n = |k: &str| c[k].as_f64().unwrap();
+        let kind: Kind = serde_json::from_value(c["kind"].clone()).unwrap();
+        let mut m = mix(n("speed"), kind, n("mass")).unwrap();
+        if let Some(component) = c["component"].as_str() {
+            if component.starts_with("thud") {
+                m.crunch = 0.0;
+                m.ring = 0.0;
+                m.glass = 0.0;
+                m.rustle = 0.0;
+            } else if component == "crunch" {
+                m.thud = 0.0;
+                m.ring = 0.0;
+                m.glass = 0.0;
+                m.rustle = 0.0;
+            }
+        }
+        let bank = if c["ready"] == true { &view } else { &empty };
+        let mut seed = after_noise;
+        let mut draws = 0;
+        let r = recipe::build(m, 0.83, 9750.0, n("at"), &bank.durations(), || {
+            draws += 1;
+            random(&mut seed)
+        })
+        .unwrap();
+        assert_eq!(draws, c["draws"].as_u64().unwrap());
+        close(r.end, n("end"));
+        let mut e = dsp::Event::new(&r, n("pan"), bank).unwrap();
+        e.activate(c["created"].as_u64().unwrap_or(0));
+        if let Some(component) = c["component"].as_str() {
+            e.isolate(component);
+        }
+        let pcm: Vec<_> = (0..c["length"].as_u64().unwrap())
+            .flat_map(|frame| e.frame(&prepared, bank, frame))
+            .collect();
+        write(c["name"].as_str().unwrap(), &pcm);
+        let max = c["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| {
+                let frame = s["frame"].as_u64().unwrap() as usize;
+                let a = &pcm;
+                [0, 1].map(move |ch| {
+                    (f64::from(a[frame * 2 + ch]) - s["output"][ch].as_f64().unwrap()).abs()
+                })
+            })
+            .fold(0.0, f64::max);
+        println!("{} max sparse{max}", c["name"]);
+        worst = worst.max(max);
+    }
+    assert!(worst < 0.03, "raw PCM sparse worst {worst}");
+}
+#[test]
+fn actual_source_crashes_through_shared_callback_and_real_voice_iterator() {
+    use crate::audio::{
+        self,
+        mixer::{self, Bus},
+    };
+    let f: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/crash-callback-audio.json"
+    ))
+    .unwrap();
+    let output = std::env::var_os("SOP_CRASH_CALLBACK_PROBE_DIR").map(std::path::PathBuf::from);
+    if let Some(p) = &output {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    for c in f["cases"].as_array().unwrap() {
+        let mut seed = 17;
+        let noise: Arc<[f32]> = (0..88200)
+            .map(|_| (random(&mut seed) * 2.0 - 1.0) as f32)
+            .collect();
+        let (mut mix, processor) = mixer::Control::new();
+        let (mut control, dsp) =
+            transport::Control::new(noise.clone(), mix.shared.clone()).unwrap();
+        let processor = processor.with_crashes(dsp);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/audio");
+        if c["ready"] != false {
+            for name in recordings::NAMES {
+                if c["ready"] == "except-selected" && name == recordings::Name::Car2 {
+                    continue;
+                }
+                control
+                    .attach(
+                        recordings::decode(
+                            name,
+                            std::fs::read(root.join(format!("{}.m4a", name.tag()))).unwrap(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+            }
+        }
+        let mut on = true;
+        let gate = |on, running| Gate {
+            on,
+            running,
+            playing: false,
+        };
+        control.set_state(gate(on, true));
+        mix.set_state(gate(on, true), false);
+        let bed = c["bed"].as_bool().unwrap();
+        let mut processor = Some(processor);
+        let mut voice = if !bed {
+            let clips = Arc::new(Vec::new());
+            let events = audio::OneShots::new(&clips);
+            let (_, foreground) = audio::foreground::Foreground::new(7);
+            Some(audio::Voice::with_shots(
+                clips,
+                Arc::new(audio::Parameters::default()),
+                events.shared.clone(),
+                foreground,
+                processor.take().unwrap(),
+            ))
+        } else {
+            None
+        };
+        let events = c["events"].as_array().unwrap();
+        let mut next = 0;
+        let length = c["length"].as_u64().unwrap();
+        let mut pcm = Vec::with_capacity(length as usize * 2);
+        for frame in 0..length {
+            while next < events.len() && events[next]["frame"] == frame {
+                let e = &events[next];
+                match e["op"].as_str().unwrap() {
+                    "crash" => {
+                        let n = |k: &str| e[k].as_f64().unwrap();
+                        let input = Input {
+                            a: e["a"].as_u64().unwrap(),
+                            b: e["b"].as_u64(),
+                            speed: n("speed"),
+                            kind: serde_json::from_value(e["kind"].clone()).unwrap(),
+                            x: n("x"),
+                            y: n("y"),
+                            mass: n("mass"),
+                        };
+                        let listener = Listener {
+                            x: 0.0,
+                            y: 0.0,
+                            occupied: e["occupied"].as_u64(),
+                            right: e["right"].as_object().map(|_| EarRight {
+                                x: e["right"]["x"].as_f64().unwrap(),
+                                z: e["right"]["z"].as_f64().unwrap(),
+                            }),
+                        };
+                        let mut draws = 0;
+                        let result = control.submit(
+                            input,
+                            listener,
+                            || e["source_frame"].as_u64().unwrap(),
+                            || {
+                                draws += 1;
+                                random(&mut seed)
+                            },
+                        );
+                        assert_eq!(draws, e["draws"].as_u64().unwrap(), "{} {e}", c["name"]);
+                        assert_eq!(
+                            matches!(result, transport::Submit::Queued { .. }),
+                            e["played"].as_bool().unwrap(),
+                            "{} {result:?}",
+                            c["name"]
+                        );
+                        if c["ready"] == "except-selected" {
+                            assert!(matches!(
+                                result,
+                                transport::Submit::Queued {
+                                    selected: recordings::Name::Car2,
+                                    recorded: false,
+                                    ..
+                                }
+                            ));
+                        }
+                    }
+                    "volume" => assert_eq!(
+                        mix.volume(Bus::Bangs, e["value"].as_f64().unwrap() as f32),
+                        mixer::Submit::Queued
+                    ),
+                    "anc" => assert_eq!(mix.anc(e["on"].as_bool().unwrap()), mixer::Submit::Queued),
+                    "toggle" => {
+                        on = !on;
+                        control.set_state(gate(on, true));
+                        mix.set_state(gate(on, true), false);
+                    }
+                    "epoch" => {
+                        let epoch = e["value"].as_u64().unwrap();
+                        control.begin_epoch(epoch);
+                        mix.begin_epoch(epoch);
+                    }
+                    "hold" => {
+                        control.set_state(gate(on, false));
+                        mix.set_state(gate(on, false), false);
+                        let p = processor.as_mut().unwrap();
+                        let before = p.frames;
+                        for _ in 0..e["wall_frames"].as_u64().unwrap() {
+                            assert_eq!(p.frame([[0.0; 2]; 9]), [0.0; 2]);
+                        }
+                        assert_eq!(p.frames, before);
+                        control.set_state(gate(on, true));
+                        mix.set_state(gate(on, true), false);
+                    }
+                    _ => panic!("unknown source fixture command"),
+                }
+                next += 1;
+            }
+            let frame = if let Some(v) = &mut voice {
+                [v.next().unwrap(), v.next().unwrap()]
+            } else {
+                let mut inputs = [[0.0; 2]; 9];
+                inputs[Bus::Engine as usize] = [noise[frame as usize % noise.len()] * 0.04f32; 2];
+                processor.as_mut().unwrap().frame(inputs)
+            };
+            pcm.extend(frame);
+        }
+        assert_eq!(next, events.len());
+        assert_eq!(control.stats().mixer_full, 0);
+        assert_eq!(control.stats().slots_full, 0);
+        assert_eq!(control.stats().pending_full, 0);
+        assert_eq!(control.stats().invalid, 0);
+        if let Some(p) = &output {
+            std::fs::write(
+                p.join(format!("native-{}.f32", c["name"].as_str().unwrap())),
+                pcm.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>(),
+            )
+            .unwrap();
+        }
+        let max = c["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| {
+                let frame = s["frame"].as_u64().unwrap() as usize;
+                let a = &pcm;
+                [0, 1].map(move |ch| {
+                    (f64::from(a[frame * 2 + ch]) - s["output"][ch].as_f64().unwrap()).abs()
+                })
+            })
+            .fold(0.0, f64::max);
+        println!("callback{} max sparse{max}", c["name"]);
+        assert!(max < 0.03, "{} sparse error{max}", c["name"]);
+    }
 }
