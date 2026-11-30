@@ -156,7 +156,7 @@ fn seed_agent(t: &mut Traffic, g: &DriveGraph, d: &Value, r: &mut dyn FnMut() ->
         identity: t.ids.allocate().unwrap(),
         car,
         support,
-        paint,
+        paint: paint.into(),
         _allocation: g.budget().reserve_owned(0, 8192).unwrap(),
     };
     t.agents.push(Agent {
