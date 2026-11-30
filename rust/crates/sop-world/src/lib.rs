@@ -4,6 +4,7 @@ use serde::Deserialize;
 use std::{future::Future, io::Read};
 pub mod bounded;
 pub mod bridges;
+pub mod canvas_lines;
 pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;

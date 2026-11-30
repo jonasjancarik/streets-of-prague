@@ -1,0 +1,97 @@
+{
+  "revision": "3279352fdf1fbbd01a6dd024a52d3f178a6d5f07",
+  "license": "LICENSE",
+  "scope": "line-only white-on-transparent even-odd Canvas occupancy, bounded Rust data preparation",
+  "sources": [
+    {
+      "path": "LICENSE",
+      "sha256": "5f787c1dee3c56547f09ccc2906ab5f5293c4d8dd6c8654e573216c38e908dbd",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/LICENSE"
+    },
+    {
+      "path": "src/core/SkAnalyticEdge.cpp",
+      "sha256": "37e8b5d840de18358b97aab4aebc51f7901c1ebd1fb6507eec26219adfde53b1",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkAnalyticEdge.cpp"
+    },
+    {
+      "path": "src/core/SkAnalyticEdge.h",
+      "sha256": "ef84bb3acf42b8a9fb891f745b53eba319777dd30823e719f983d6c27920c7a7",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkAnalyticEdge.h"
+    },
+    {
+      "path": "src/core/SkFDot6.h",
+      "sha256": "ff664c8293a286356b328079a3f75aa4d07e22d140e26cdd148bfcb37d062ced",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkFDot6.h"
+    },
+    {
+      "path": "src/core/SkScanPriv.h",
+      "sha256": "9d5fb7d56a91d4927b994efbf8051c1fca58934f9983e312a7d79233ae9fbca0",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkScanPriv.h"
+    },
+    {
+      "path": "src/core/SkScan_AAAPath.cpp",
+      "sha256": "32207e8ff3afff2a56cdc4998eea36a5b7f45c2af0dd169341e2ed4c447f3d17",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkScan_AAAPath.cpp"
+    },
+    {
+      "path": "src/core/SkColorData.h",
+      "sha256": "bfea4affa48971d7b13660fb1b12fa65651a8c0361fb96b75a42dffc31e3ea1d",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkColorData.h"
+    },
+    {
+      "path": "src/core/SkBlitter_ARGB32.cpp",
+      "sha256": "058443da1832d7ce09294c38dee95f101b5d68bb3218c9493ebd63bdc004d611",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkBlitter_ARGB32.cpp"
+    },
+    {
+      "path": "src/core/SkPathPriv.cpp",
+      "sha256": "7cf0a6dff154b1ec9b99adad837c5949939bbb07cc4a307ba2509753ff0a7906",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPathPriv.cpp"
+    },
+    {
+      "path": "src/core/SkEdgeBuilder.cpp",
+      "sha256": "1261e0d4cc6b4f4b38fdb4de8c8fcfe39927673f059bea6e871c31f5d48f7f68",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkEdgeBuilder.cpp"
+    },
+    {
+      "path": "src/core/SkLineClipper.cpp",
+      "sha256": "48eff4d3d08449677618dcfeb4887dee172c81ea4299411c3c7d641d61baaf4a",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkLineClipper.cpp"
+    },
+    {
+      "path": "src/core/SkTSort.h",
+      "sha256": "b7751f7f5b46a1b6b38c65a248299ba7ffb9783675354d065541854c41647d14",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkTSort.h"
+    },
+    {
+      "path": "src/core/SkBlitter.h",
+      "sha256": "5fc3ed0d16355d58908ae6731d91f3c13e254d95c952fcdb03082184c11743ea",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkBlitter.h"
+    },
+    {
+      "path": "src/core/SkBlitter.cpp",
+      "sha256": "2c33087c5e10fdf6dd4f6ac0864d5727d4021209e0e262a8624bae9a88939e93",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkBlitter.cpp"
+    },
+    {
+      "path": "src/core/SkScan_Path.cpp",
+      "sha256": "3bae4771c03b7a79e5383ae40bd90ac353a6e5332f0faaaa533f50d250c7f304",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkScan_Path.cpp"
+    },
+    {
+      "path": "src/core/SkAlphaRuns.h",
+      "sha256": "7bd91fb991abb7d4836095463796b918162e290b421bc62655043dd996356679",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkAlphaRuns.h"
+    },
+    {
+      "path": "include/core/SkScalar.h",
+      "sha256": "dd0f81cdf750725537baa134ec2343098f60a9515ad9a4b048f5d3b1c9dc4a18",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/core/SkScalar.h"
+    },
+    {
+      "path": "include/private/SkFloatingPoint.h",
+      "sha256": "5ec4fc13cf8a4830392fc33d9e85d642f055a1de4cc30195ca6bd60da8dc9c2f",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/include/private/SkFloatingPoint.h"
+    }
+  ]
+}

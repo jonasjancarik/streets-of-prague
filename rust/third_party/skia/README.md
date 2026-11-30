@@ -1,0 +1,19 @@
+# Skia line-mask derivation
+
+The pure Rust `sop_world::canvas_lines` implementation derives from Skia revision
+[`3279352fdf1fbbd01a6dd024a52d3f178a6d5f07`](https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/).
+It ports the bounded line-only white/even-odd Canvas mask path, not general Skia.
+
+[LICENSE](LICENSE) retains the complete upstream BSD terms. Derived Rust modules
+retain original copyright notices. Binary distributions must reproduce the
+license notice/terms/disclaimer alongside their third-party notices.
+
+[sources.json](sources.json) records original-file SHA-256 hashes and exact pinned
+upstream links, including analytic edges, clipping/building, convexity/rectangle
+classification, sorting, scan conversion and blitter arithmetic. No C++ code or
+shipping Skia/compiler dependency is required. The ignored local C++ investigation
+oracle is separate from the actual Chrome fixtures used to qualify this port.
+
+See [the port contract](../../../docs/rust-canvas-lines.md) for API/resource limits,
+source arithmetic boundaries, all 598 exact Chrome masks and remaining integration
+gates. Public level-mask/native adapters are owned by the integration branch.

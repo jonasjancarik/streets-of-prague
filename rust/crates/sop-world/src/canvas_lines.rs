@@ -1,0 +1,267 @@
+//! Bounded, line-only white/even-odd Canvas occupancy raster.
+//!
+//! Derived from Skia 3279352fdf1fbbd01a6dd024a52d3f178a6d5f07.
+//! Copyright 2006, 2016 The Android Open Source Project; Copyright 2011 Google Inc.
+//! Copyright 2025 Google LLC.
+//! BSD terms: rust/third_party/skia/LICENSE. See docs/rust-canvas-lines.md.
+//! This is data preparation, not a general Canvas/color/curve renderer.
+mod blit;
+mod edge;
+mod path;
+mod scan;
+use blit::Blitter;
+use edge::{Edge, ONE};
+pub type Point = [f32; 2];
+pub type Ring = Vec<Point>;
+pub type Polygon = Vec<Ring>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Limit,
+    Allocation,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "invalid line-mask input or scan state",
+            Self::Limit => "line-mask resource limit exceeded",
+            Self::Allocation => "line-mask allocation failed",
+        })
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub dimension: usize,
+    pub cells: usize,
+    pub polygons: usize,
+    pub contours: usize,
+    pub vertices: usize,
+    pub edges: usize,
+    pub coordinate: f32,
+    pub scratch_bytes: usize,
+    pub work: u64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            dimension: 4096,
+            cells: 16 * 1024 * 1024,
+            polygons: 4096,
+            contours: 16384,
+            vertices: 131072,
+            edges: 131072,
+            coordinate: 8192.,
+            scratch_bytes: 128 * 1024 * 1024,
+            work: 100_000_000,
+        }
+    }
+}
+#[derive(Debug)]
+pub struct Mask {
+    pub cells: Vec<u8>,
+    pub width: usize,
+    pub height: usize,
+    pub work: u64,
+}
+pub(super) struct Work {
+    remaining: u64,
+}
+impl Work {
+    fn take(&mut self, n: usize) -> Result<(), Error> {
+        self.remaining = self.remaining.checked_sub(n as u64).ok_or(Error::Limit)?;
+        Ok(())
+    }
+}
+fn zeros<T: Clone + Default>(n: usize) -> Result<Vec<T>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
+    v.resize(n, T::default());
+    Ok(v)
+}
+/// Points are already rounded to source Canvas SkScalar device coordinates.
+/// Every polygon is a separate source fill; rings within one fill use even-odd.
+/// The output is unpublished until all validation/work succeeds.
+pub fn rasterize(
+    width: usize,
+    height: usize,
+    polygons: &[Polygon],
+    limits: Limits,
+) -> Result<Mask, Error> {
+    if width == 0
+        || height == 0
+        || !limits.coordinate.is_finite()
+        || limits.coordinate <= 0.
+        || limits.coordinate > 8192.
+    {
+        return Err(Error::Invalid);
+    }
+    let cells = width.checked_mul(height).ok_or(Error::Limit)?;
+    if width > limits.dimension
+        || height > limits.dimension
+        || width > 4096
+        || height > 4096
+        || cells > limits.cells
+        || polygons.len() > limits.polygons
+    {
+        return Err(Error::Limit);
+    }
+    let mut contours = 0usize;
+    let mut vertices = 0usize;
+    let mut max_vertices = 0usize;
+    let mut work = Work {
+        remaining: limits.work,
+    };
+    for polygon in polygons {
+        work.take(1)?;
+        contours = contours.checked_add(polygon.len()).ok_or(Error::Limit)?;
+        let mut n = 0usize;
+        for ring in polygon {
+            work.take(1)?;
+            n = n.checked_add(ring.len()).ok_or(Error::Limit)?;
+            for p in ring {
+                work.take(1)?;
+                if p.iter().any(|v| !v.is_finite()) {
+                    return Err(Error::Invalid);
+                }
+                if p.iter().any(|v| v.abs() > limits.coordinate) {
+                    return Err(Error::Limit);
+                }
+            }
+        }
+        vertices = vertices.checked_add(n).ok_or(Error::Limit)?;
+        max_vertices = max_vertices.max(n);
+    }
+    // Clipping may produce three actual source segments per input line.
+    let max_edges = max_vertices
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(2))
+        .ok_or(Error::Limit)?;
+    let all_edges = vertices
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(2))
+        .ok_or(Error::Limit)?;
+    if contours > limits.contours || vertices > limits.vertices || all_edges > limits.edges {
+        return Err(Error::Limit);
+    }
+    let scratch = cells
+        .checked_mul(2)
+        .and_then(|n| {
+            n.checked_add(
+                max_edges
+                    .checked_mul(std::mem::size_of::<Edge>() + std::mem::size_of::<usize>())?,
+            )
+        })
+        .and_then(|n| n.checked_add((width + 1).checked_mul(2)?))
+        .ok_or(Error::Limit)?;
+    if scratch > limits.scratch_bytes {
+        return Err(Error::Limit);
+    }
+    work.take(
+        cells
+            .checked_mul(2)
+            .and_then(|n| n.checked_add((width + 1) * 2))
+            .ok_or(Error::Limit)?,
+    )?;
+    let mut output = zeros::<u8>(cells)?;
+    let mut alpha = zeros::<u8>(cells)?;
+    let mut edges = Vec::new();
+    edges
+        .try_reserve_exact(max_edges)
+        .map_err(|_| Error::Allocation)?;
+    let mut order = Vec::new();
+    order
+        .try_reserve_exact(max_edges)
+        .map_err(|_| Error::Allocation)?;
+    let mut row = zeros::<u8>(width + 1)?;
+    let mut temp = zeros::<u8>(width + 1)?;
+    for polygon in polygons {
+        work.take(1)?;
+        work.take(polygon.len() + polygon.iter().map(Vec::len).sum::<usize>())?;
+        if polygon.iter().all(Vec::is_empty) {
+            continue;
+        }
+        let bounds = path::bounds(polygon);
+        let ir = [
+            bounds[0].floor() as i32,
+            bounds[1].floor() as i32,
+            bounds[2].ceil() as i32,
+            bounds[3].ceil() as i32,
+        ];
+        if ir[0] >= width as i32 || ir[2] <= 0 || ir[1] >= height as i32 || ir[3] <= 0 {
+            continue;
+        }
+        let small = ir[2] - ir[0] <= 32
+            && ((ir[2] - ir[0] + 3) & !3) as i64 * (ir[3] - ir[1]) as i64 <= 1024;
+        let convex = path::convex(polygon, &mut work)?;
+        // SkScanClipper wraps the real blitter only for horizontal clipping;
+        // vertical clipping is handled by the walker start/stop coordinates.
+        let clipped = ir[0] < 0 || ir[2] > width as i32;
+        let mut blitter = Blitter {
+            width: width as i32,
+            height: height as i32,
+            output: &mut output,
+            alpha: &mut alpha,
+            row: &mut row,
+            temp: &mut temp,
+            small,
+            clipped,
+            work: &mut work,
+        };
+        blitter.clear()?;
+        if small && path::fat_rect(polygon, &mut blitter)? {
+            continue;
+        }
+        edges.clear();
+        order.clear();
+        edge::build(
+            polygon,
+            [0., 0., width as f32, height as f32],
+            convex,
+            &mut edges,
+            &mut work,
+        )?;
+        if edges.len() < 2 {
+            continue;
+        }
+        edge::sort_link(&mut edges, &mut order, &mut work)?;
+        let start = ir[1].max(0);
+        let stop = ir[3].min(height as i32);
+        let (left, right) = if small {
+            (ir[0].max(0) * ONE, ir[2].min(width as i32) * ONE)
+        } else {
+            (0, width as i32 * ONE)
+        };
+        let mut blitter = Blitter {
+            width: width as i32,
+            height: height as i32,
+            output: &mut output,
+            alpha: &mut alpha,
+            row: &mut row,
+            temp: &mut temp,
+            small,
+            clipped,
+            work: &mut work,
+        };
+        if convex {
+            scan::convex(&mut edges, &mut blitter, start, stop, left, right)?;
+        } else {
+            scan::general(
+                &mut edges,
+                &mut blitter,
+                start,
+                stop,
+                left,
+                right,
+                polygon.iter().map(Vec::len).sum::<usize>() > ((stop - start) * 2) as usize,
+            )?;
+        }
+        blitter.finish()?;
+    }
+    Ok(Mask {
+        cells: output,
+        width,
+        height,
+        work: limits.work - work.remaining,
+    })
+}

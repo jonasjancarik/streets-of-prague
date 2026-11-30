@@ -1,0 +1,362 @@
+// Copyright 2006, 2016 The Android Open Source Project.
+// Pinned SkScan_AAAPath/SkBlitter/SkColorData arithmetic; BSD license in rust/third_party/skia.
+use super::{
+    Error, Work,
+    edge::{ONE, ceil, mul, round},
+};
+pub(super) fn partial(a: u8, height: i32) -> u8 {
+    round(a as i32 * height) as u8
+}
+fn scaled(a: u8, full: u8) -> u8 {
+    ((a as u32 * full as u32) >> 8) as u8
+}
+pub(super) fn fixed_alpha(f: i32) -> u8 {
+    partial(255, f)
+}
+fn trap(a: i32, b: i32) -> u8 {
+    (((a + b) / 2) >> 8) as u8
+}
+fn triangle(a: i32, b: i32) -> u8 {
+    (((a >> 11).wrapping_mul(a >> 11).wrapping_mul(b >> 11)) >> 8) as u8
+}
+pub(super) struct Blitter<'a> {
+    pub width: i32,
+    pub height: i32,
+    pub output: &'a mut [u8],
+    pub alpha: &'a mut [u8],
+    pub row: &'a mut [u8],
+    pub temp: &'a mut [u8],
+    pub small: bool,
+    pub clipped: bool,
+    pub work: &'a mut Work,
+}
+impl Blitter<'_> {
+    fn index(&self, x: i32, y: i32) -> Option<usize> {
+        (x >= 0 && x < self.width && y >= 0 && y < self.height)
+            .then_some((y as i64 * self.width as i64 + x as i64) as usize)
+    }
+    pub fn clear(&mut self) -> Result<(), Error> {
+        self.work.take(self.alpha.len())?;
+        self.alpha.fill(0);
+        Ok(())
+    }
+    pub fn finish(&mut self) -> Result<(), Error> {
+        self.work.take(self.alpha.len())?;
+        let threshold = if self.small { 1 } else { 8 };
+        for (a, out) in self.alpha.iter().zip(self.output.iter_mut()) {
+            if *a >= threshold {
+                *out = 255;
+            }
+        }
+        Ok(())
+    }
+    pub fn direct(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
+        self.work.take(1)?;
+        if a != 0
+            && let Some(i) = self.index(x, y)
+        {
+            self.output[i] = 255;
+        }
+        Ok(())
+    }
+    pub fn add(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
+        self.work.take(1)?;
+        if let Some(i) = self.index(x, y) {
+            self.alpha[i] = self.alpha[i].saturating_add(a);
+        }
+        Ok(())
+    }
+    fn set(&mut self, x: i32, y: i32, a: u8) -> Result<(), Error> {
+        self.work.take(1)?;
+        if let Some(i) = self.index(x, y) {
+            self.alpha[i] = a;
+        }
+        Ok(())
+    }
+    pub fn add_span(&mut self, x: i32, y: i32, n: i32, a: u8) -> Result<(), Error> {
+        for i in 0..n {
+            self.add(x + i, y, a)?;
+        }
+        Ok(())
+    }
+    pub fn real_v(&mut self, x: i32, y: i32, n: i32, a: u8) -> Result<(), Error> {
+        if a == 0 {
+            return Ok(());
+        }
+        for j in 0..n {
+            if self.small {
+                self.set(x, y + j, a)?;
+            } else {
+                self.direct(x, y + j, a)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn real_h(&mut self, x: i32, y: i32, n: i32) -> Result<(), Error> {
+        for i in 0..n {
+            if self.small {
+                self.set(x + i, y, 255)?;
+            } else {
+                self.direct(x + i, y, 255)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn anti_rect(&mut self, x: i32, y: i32, w: i32, h: i32, a: u8, b: u8) -> Result<(), Error> {
+        self.real_v(x, y, h, a)?;
+        self.real_v(x + w + 1, y, h, b)?;
+        for j in 0..h {
+            self.real_h(x + 1, y + j, w)?;
+        }
+        Ok(())
+    }
+    fn single(&mut self, x: i32, y: i32, a: u8, full: u8, no_real: bool) -> Result<(), Error> {
+        if self.small {
+            if full == 255 && !no_real {
+                self.set(x, y, a)
+            } else {
+                self.add(x, y, scaled(a, full))
+            }
+        } else if full == 255 && !no_real {
+            self.real_v(x, y, 1, a)
+        } else {
+            self.add(x, y, scaled(a, full))
+        }
+    }
+    fn two(&mut self, x: i32, y: i32, a: u8, b: u8, full: u8, no_real: bool) -> Result<(), Error> {
+        if !self.small && full == 255 && !no_real {
+            // SkRectClipBlitter does not override blitAntiH2: the base
+            // implementation dispatches ordinary blitAntiH, preserving alpha1.
+            if self.clipped {
+                self.direct(x, y, a)?;
+                return self.direct(x + 1, y, b);
+            }
+            // Opaque_Blitter::blitAntiH2 uses SkFastFourByteInterp, a+(a>>7),
+            // unlike ordinary blitV/AntiH's a+1. White alpha1 truncates to0.
+            self.direct(x, y, ((255u32 * (a as u32 + (a as u32 >> 7))) >> 8) as u8)?;
+            self.direct(
+                x + 1,
+                y,
+                ((255u32 * (b as u32 + (b as u32 >> 7))) >> 8) as u8,
+            )
+        } else {
+            self.add(x, y, a)?;
+            self.add(x + 1, y, b)
+        }
+    }
+    fn full(&mut self, x: i32, y: i32, n: i32, full: u8, no_real: bool) -> Result<(), Error> {
+        if !self.small && full == 255 && !no_real {
+            self.real_h(x, y, n)
+        } else {
+            self.add_span(x, y, n, full)
+        }
+    }
+    fn above(&mut self, offset: usize, l: i32, r: i32, dy: i32, full: u8) -> Result<(), Error> {
+        let end = ceil(r);
+        self.work.take(end.max(0) as usize)?;
+        if end == 0 {
+            return Ok(());
+        }
+        if end == 1 {
+            self.temp[offset] = scaled((((end << 17) - l - r) >> 9) as u8, full);
+        } else {
+            let first = ONE - l;
+            let last = r - ((end - 1) << 16);
+            let first_h = mul(first, dy);
+            self.temp[offset] = (mul(first, first_h) >> 9) as u8;
+            let mut a = first_h.saturating_add(dy >> 1);
+            for i in 1..end - 1 {
+                self.temp[offset + i as usize] = (a >> 8) as u8;
+                a = a.saturating_add(dy);
+            }
+            self.temp[offset + end as usize - 1] = full.wrapping_sub(triangle(last, dy));
+        }
+        Ok(())
+    }
+    fn below(&mut self, offset: usize, l: i32, r: i32, dy: i32, full: u8) -> Result<(), Error> {
+        let end = ceil(r);
+        self.work.take(end.max(0) as usize)?;
+        if end == 0 {
+            return Ok(());
+        }
+        if end == 1 {
+            self.temp[offset] = scaled(trap(l, r), full);
+        } else {
+            let first = ONE - l;
+            let last = r - ((end - 1) << 16);
+            let last_h = mul(last, dy);
+            self.temp[offset + end as usize - 1] = (mul(last, last_h) >> 9) as u8;
+            let mut a = last_h.saturating_add(dy >> 1);
+            for i in (1..end - 1).rev() {
+                self.temp[offset + i as usize] = (a >> 8) as u8;
+                a = a.saturating_add(dy);
+            }
+            self.temp[offset] = full.wrapping_sub(triangle(first, dy));
+        }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn aaa(
+        &mut self,
+        y: i32,
+        ul: i32,
+        ur: i32,
+        ll: i32,
+        lr: i32,
+        ldy: i32,
+        rdy: i32,
+        full: u8,
+        no_real: bool,
+    ) -> Result<(), Error> {
+        let left = ul >> 16;
+        let right = ceil(lr);
+        let n = right - left;
+        if n <= 0 {
+            return Ok(());
+        }
+        if n == 1 {
+            return self.single(left, y, trap(ur - ul, lr - ll), full, no_real);
+        }
+        if n as usize > self.row.len() {
+            return Err(Error::Invalid);
+        }
+        self.work.take(n as usize)?;
+        self.row[..n as usize].fill(full);
+        let (upper_l, lower_l, upper_r, lower_r) = (ul >> 16, ceil(ll), ur >> 16, ceil(lr));
+        if upper_l + 2 == lower_l {
+            let first = (upper_l + 1) * ONE - ul;
+            let second = ll - ul - first;
+            let a = full.wrapping_sub(triangle(first, ldy));
+            let b = triangle(second, ldy);
+            self.row[0] = self.row[0].saturating_sub(a);
+            self.row[1] = self.row[1].saturating_sub(b);
+        } else {
+            self.below(
+                (upper_l - left) as usize,
+                ul - upper_l * ONE,
+                ll - upper_l * ONE,
+                ldy,
+                full,
+            )?;
+            for i in upper_l..lower_l {
+                self.work.take(1)?;
+                self.row[(i - left) as usize] =
+                    self.row[(i - left) as usize].saturating_sub(self.temp[(i - left) as usize]);
+            }
+        }
+        if upper_r + 2 == lower_r {
+            let first = (upper_r + 1) * ONE - ur;
+            let second = lr - ur - first;
+            let a = triangle(first, rdy);
+            let b = full.wrapping_sub(triangle(second, rdy));
+            self.row[n as usize - 2] = self.row[n as usize - 2].saturating_sub(a);
+            self.row[n as usize - 1] = self.row[n as usize - 1].saturating_sub(b);
+        } else {
+            self.above(
+                (upper_r - left) as usize,
+                ur - upper_r * ONE,
+                lr - upper_r * ONE,
+                rdy,
+                full,
+            )?;
+            for i in upper_r..lower_r {
+                self.work.take(1)?;
+                self.row[(i - left) as usize] =
+                    self.row[(i - left) as usize].saturating_sub(self.temp[(i - left) as usize]);
+            }
+        }
+        for i in 0..n {
+            let a = self.row[i as usize];
+            if !self.small && full == 255 && !no_real {
+                self.direct(left + i, y, a)?;
+            } else {
+                self.add(left + i, y, a)?;
+            }
+        }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn trapezoid(
+        &mut self,
+        y: i32,
+        mut ul: i32,
+        mut ur: i32,
+        mut ll: i32,
+        mut lr: i32,
+        ldy: i32,
+        rdy: i32,
+        full: u8,
+        no_real: bool,
+    ) -> Result<(), Error> {
+        self.work.take(1)?;
+        if ul > ur {
+            return Ok(());
+        }
+        if ll > lr {
+            let (l1, r1) = (ul.min(ll), ul.max(ll));
+            let (l2, r2) = (ur.min(lr), ur.max(lr));
+            ll = (l1.max(l2) + r1.min(r2)) / 2;
+            lr = ll;
+        }
+        if ul == ur && ll == lr {
+            return Ok(());
+        }
+        if ul > ll {
+            std::mem::swap(&mut ul, &mut ll);
+        }
+        if ur > lr {
+            std::mem::swap(&mut ur, &mut lr);
+        }
+        let (join_l, join_r) = (ceil(ll) * ONE, (ur >> 16) * ONE);
+        if join_l <= join_r {
+            if ul < join_l {
+                match ceil(join_l - ul) {
+                    1 => self.single(ul >> 16, y, trap(join_l - ul, join_l - ll), full, no_real)?,
+                    2 => {
+                        let first = join_l - ONE - ul;
+                        let second = ll - ul - first;
+                        self.two(
+                            ul >> 16,
+                            y,
+                            triangle(first, ldy),
+                            full.wrapping_sub(triangle(second, ldy)),
+                            full,
+                            no_real,
+                        )?;
+                    }
+                    _ => self.aaa(y, ul, join_l, ll, join_l, ldy, i32::MAX, full, no_real)?,
+                }
+            }
+            if join_l < join_r {
+                self.full(join_l >> 16, y, (join_r - join_l) >> 16, full, no_real)?;
+            }
+            if lr > join_r {
+                match ceil(lr - join_r) {
+                    1 => self.single(
+                        join_r >> 16,
+                        y,
+                        trap(ur - join_r, lr - join_r),
+                        full,
+                        no_real,
+                    )?,
+                    2 => {
+                        let first = join_r + ONE - ur;
+                        let second = lr - ur - first;
+                        self.two(
+                            join_r >> 16,
+                            y,
+                            full.wrapping_sub(triangle(first, rdy)),
+                            triangle(second, rdy),
+                            full,
+                            no_real,
+                        )?;
+                    }
+                    _ => self.aaa(y, join_r, ur, join_r, lr, i32::MAX, rdy, full, no_real)?,
+                }
+            }
+        } else {
+            self.aaa(y, ul, ur, ll, lr, ldy, rdy, full, no_real)?;
+        }
+        Ok(())
+    }
+}
