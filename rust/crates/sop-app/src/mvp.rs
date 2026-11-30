@@ -20,6 +20,8 @@ pub struct Mvp {
     /// Street-level foreground; the simple kit remains resident for overhead.
     pub detailed_avatar: Option<sop_world::models::avatar::PreparedAvatar>,
     pub driver_seats: Option<sop_world::models::avatar::AvatarDriverSeats>,
+    /// Shared ordinary traffic geometry, separate from the occupied close car.
+    pub traffic_bodies: Option<Arc<sop_world::models::traffic::PreparedTrafficBodies>>,
 }
 pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<Mvp> {
     let index = MapIndex::decode(&data.read("index.json").await?)?;
@@ -84,6 +86,7 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
         tunnel_finishes: None,
         detailed_avatar: None,
         driver_seats: None,
+        traffic_bodies: None,
     })
 }
 /// Start from one tile; independently completed jobs expand residency later.
@@ -125,6 +128,9 @@ pub async fn load_streamed_with_facades<D: AssetSource, A: AssetSource, C: Asset
     let car_bytes = assets.read("cars.glb").await?;
     let car = Model::decode(&car_bytes, false)?;
     let car_paint = sop_world::models::fallback_hatch_paint(&car_bytes)?;
+    let traffic_bodies = Some(Arc::new(
+        sop_world::models::traffic::PreparedTrafficBodies::decode(&car_bytes)?,
+    ));
     #[cfg(not(target_arch = "wasm32"))]
     let formed_hatch = Some(Model::prepare_formed_hatch(
         &car_bytes,
@@ -164,6 +170,7 @@ pub async fn load_streamed_with_facades<D: AssetSource, A: AssetSource, C: Asset
         formed_hatch,
         detailed_avatar,
         driver_seats,
+        traffic_bodies,
         tunnel_finishes: Some([
             assets.read("tunnel-wall.webp").await?,
             assets.read("tunnel-soffit.webp").await?,
