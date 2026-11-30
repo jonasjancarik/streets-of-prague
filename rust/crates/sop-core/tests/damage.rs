@@ -9,6 +9,33 @@ use sop_core::{
     vehicle::{self, FourWheelClass},
 };
 use std::io::Read;
+#[test]
+fn normalized_saved_zero_depth_and_optional_array_version_are_valid_without_physics_state() {
+    let blow = sop_core::damage::Blow {
+        x: 1.,
+        y: 0.5,
+        z: -0.8,
+        dx: -1.,
+        dy: 0.,
+        dz: 0.,
+        depth: 0.,
+        r: 0.3,
+        landed: false,
+    };
+    let state = DentState::from_saved(Some(&[blow]), 15, false).unwrap();
+    assert_eq!(state.version(), 1);
+    assert_eq!(state.broken(), 15);
+    assert_eq!(
+        serde_json::from_value::<DentState>(serde_json::to_value(state).unwrap()).unwrap(),
+        state
+    );
+    assert_eq!(DentState::from_saved(None, 0, false).unwrap().version(), 0);
+    assert!(DentState::from_saved(None, 16, false).is_err());
+    let mut car = Car::new(0., 0., 0.);
+    car.restore_dents(state).unwrap();
+    assert_eq!(car.damage_state().unwrap(), &state);
+    assert!(car.physical.is_none());
+}
 #[derive(Deserialize)]
 struct Golden {
     samples: Vec<Sequence>,

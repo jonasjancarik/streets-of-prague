@@ -11,6 +11,7 @@ use sop_app::{
 use sop_core::{play::Game, vehicle::FourWheelClass};
 use sop_world::MapIndex;
 use std::{path::PathBuf, sync::Arc};
+mod damage;
 pub mod restore;
 
 pub struct Session {
@@ -33,6 +34,7 @@ struct NativeHatch {
     key: u64,
     paint: String,
     damage: f64,
+    dents: sop_core::damage::DentState,
 }
 pub struct WriteJob {
     root: PathBuf,
@@ -98,20 +100,13 @@ impl Session {
                 "vehicle model is not prepared for save capture"
             );
             ensure!(
-                game.car.damage_state().is_some_and(|d| d.undamaged())
-                    && game.car.rollover().is_none(),
-                "vehicle dent/lamp/ram or rollover state is not prepared for native save capture"
-            );
-            ensure!(
-                game.car
-                    .bridge()
-                    .is_some_and(|b| b.fatal().is_none() && b.snapshot().overboard.is_none())
+                game.car.bridge().is_some_and(|b| b.fatal().is_none())
                     && game
                         .car
                         .physical
                         .as_ref()
                         .is_none_or(|p| p.fatal_rim().is_none()),
-                "vehicle bridge fall or failed query state is not prepared for native save capture"
+                "vehicle failed query state is not prepared for native save capture"
             );
             (
                 LocalPose {
@@ -123,6 +118,10 @@ impl Session {
                     key,
                     paint: paint.to_owned(),
                     damage: game.car.damage,
+                    dents: *game
+                        .car
+                        .damage_state()
+                        .context("vehicle dent state is absent")?,
                 }),
             )
         } else {
@@ -222,7 +221,7 @@ impl WriteJob {
             .map(|c| {
                 serde_json::value::to_raw_value(&serde_json::json!({
                     "type":"hatch", "paint":c.paint, "variant":null,
-                    "damage":c.damage, "broken":0, "blows":[]
+                    "damage":c.damage, "broken":c.dents.broken(), "blows":c.dents.blows(), "ram":c.dents.ram()
                 }))
             })
             .transpose()?;
@@ -250,11 +249,15 @@ impl WriteJob {
                 .is_some_and(|raw| raw.get().trim() == "null");
             let same_car = self.base_car_key == s.car.as_ref().map(|c| c.key);
             let new_vehicle = car_input.filter(|_| baseline_on_foot || !same_car);
-            return Ok(if let Some(car) = new_vehicle {
+            let data = if let Some(car) = new_vehicle {
                 live::capture_new_vehicle(base, &self.index, input, car)?
             } else {
                 live::capture_existing(base, &self.index, input)?
-            });
+            };
+            return match &s.car {
+                Some(c) => damage::patch(data, &c.dents),
+                None => Ok(data),
+            };
         }
         // These describe this fresh MVP session. They must never replace raw
         // state belonging to an imported document.
@@ -288,39 +291,4 @@ impl WriteJob {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn unsupported_owned_dents_and_undamaged_rollover_never_lose_state_in_capture() {
-        let mut game = Game::default();
-        game.driving = true;
-        game.car.damage = 7.5;
-        let progress = Progress::new(
-            sop_core::clock::PragueTime {
-                day: 0,
-                seconds: 0.,
-            },
-            110.,
-        )
-        .unwrap();
-        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_ok());
-        game.car.dent_at(0.1, 0.2, 2., None).unwrap();
-        assert!(!game.car.damage_state().unwrap().blows().is_empty());
-        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_err());
-        game.car = sop_core::driving::Car::new(1., -179., 0.);
-        let mut wire = serde_json::to_value(&game.car).unwrap();
-        wire["bridge"] = serde_json::json!({"overboard":{"level":1,"z":10.,"down":true}});
-        game.car = serde_json::from_value(wire).unwrap();
-        assert!(game.car.bridge().unwrap().snapshot().overboard.is_some());
-        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_err());
-        game.car = sop_core::driving::Car::new(1., -179., 0.);
-        let profile = sop_core::vehicle::profile(FourWheelClass::Hatch, None).unwrap();
-        let rollover = sop_core::rollover::Rollover::lying(&profile, std::f64::consts::PI).unwrap();
-        let mut wire = serde_json::to_value(&game.car).unwrap();
-        wire["rollover"] = serde_json::to_value(rollover.snapshot()).unwrap();
-        game.car = serde_json::from_value(wire).unwrap();
-        assert!(game.car.damage_state().unwrap().undamaged());
-        assert!(game.car.rollover().is_some());
-        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_err());
-    }
-}
+mod tests;

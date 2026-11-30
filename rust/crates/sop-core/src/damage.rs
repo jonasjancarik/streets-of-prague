@@ -40,6 +40,24 @@ impl Default for DentState {
     }
 }
 impl DentState {
+    /// A newly constructed source car resumes the first eight normalized blow
+    /// records, then increments dentVersion once when a blows array was present.
+    /// This installs records only; the host separately admits armour geometry.
+    pub fn from_saved(blows: Option<&[Blow]>, broken: u8, ram: bool) -> Result<Self, DamageError> {
+        let values = blows.unwrap_or(&[]);
+        if values.len() > CAPACITY || broken > 15 || values.iter().any(|b| !valid_saved_blow(b)) {
+            return Err(DamageError::Invalid);
+        }
+        let mut out = Self {
+            broken,
+            ram,
+            version: u64::from(blows.is_some()),
+            ..Self::default()
+        };
+        out.blows[..values.len()].copy_from_slice(values);
+        out.len = values.len() as u8;
+        Ok(out)
+    }
     pub fn blows(&self) -> &[Blow] {
         &self.blows[..self.len as usize]
     }
@@ -294,10 +312,13 @@ impl DentState {
     }
 }
 fn valid_blow(b: &Blow) -> bool {
+    b.depth > 0. && valid_saved_blow(b)
+}
+fn valid_saved_blow(b: &Blow) -> bool {
     [b.x, b.y, b.z, b.dx, b.dy, b.dz, b.depth, b.r]
         .into_iter()
         .all(f64::is_finite)
-        && b.depth > 0.
+        && b.depth >= 0.
         && b.depth <= 0.4
         && b.r > 0.
         && b.r <= 1.4
@@ -435,7 +456,7 @@ impl<'de> Deserialize<'de> for DentState {
         if w.broken > 15
             || w.blows.values[..w.blows.len as usize]
                 .iter()
-                .any(|b| !valid_blow(b))
+                .any(|b| !valid_saved_blow(b))
         {
             return Err(serde::de::Error::custom("invalid source dent state"));
         }

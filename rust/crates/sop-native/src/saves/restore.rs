@@ -18,13 +18,17 @@ pub struct Resume {
     pub plan: RestorePlan,
     pub target: [f64; 2],
     pub placing: bool,
+    dents: Option<Box<sop_core::damage::DentState>>,
 }
 impl Resume {
     pub fn read(root: &Path, slot: &str, index: &MapIndex) -> Result<Self> {
+        Self::read_optional(root, slot, index)?.context("save slot is absent")
+    }
+    pub fn read_optional(root: &Path, slot: &str, index: &MapIndex) -> Result<Option<Self>> {
         let storage = FileStorage::open(root)?;
-        let raw = storage
-            .get_item(&persistence::key(slot))?
-            .context("save slot is absent")?;
+        let Some(raw) = storage.get_item(&persistence::key(slot))? else {
+            return Ok(None);
+        };
         let data = match persistence::check(&raw, &index.area) {
             persistence::Check::Ok(data) => Arc::new(data),
             persistence::Check::OtherArea => {
@@ -35,6 +39,12 @@ impl Resume {
             }
         };
         let plan = persistence::live::prepare_restore(&data, index)?;
+        let dents = plan
+            .car
+            .as_ref()
+            .map(|_| super::damage::read(&data))
+            .transpose()?
+            .map(Box::new);
         let coverage = Coverage::new(index);
         // This host has no country provider. Available map-tile coverage is its
         // actual world.hasAt boundary, not current transient cache residency.
@@ -47,12 +57,13 @@ impl Resume {
             coverage.at(target).is_some(),
             "resume fallback has no available map tile"
         );
-        Ok(Self {
+        Ok(Some(Self {
             data,
             plan,
             target,
             placing: false,
-        })
+            dents,
+        }))
     }
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
@@ -74,28 +85,10 @@ impl Resume {
                 desc.type_key == "hatch" && desc.paint == paint && desc.model.is_none(),
                 "saved vehicle model/paint is not prepared; original retained"
             );
-            for field in ["box", "radio", "crush"] {
+            for field in ["box", "radio"] {
                 ensure!(
                     d.field_raw(&["car", field])?.is_none(),
                     "saved car {field} is not implemented; original retained"
-                );
-            }
-            ensure!(
-                d.field_value(&["car", "broken"])?
-                    .is_none_or(|v| v.as_f64() == Some(0.)),
-                "saved broken parts are not implemented; original retained"
-            );
-            ensure!(
-                d.field_value(&["car", "ram"])?
-                    .is_none_or(|v| v == serde_json::Value::Bool(false)),
-                "saved car armour is not implemented; original retained"
-            );
-            let blows = d.field_raw(&["car", "blows"])?;
-            if blows.is_some() {
-                ensure!(
-                    d.field_value(&["car", "blows"])?
-                        .is_some_and(|v| v.as_array().is_some_and(Vec::is_empty)),
-                    "saved dents are not implemented; original retained"
                 );
             }
         }
@@ -140,6 +133,9 @@ impl Resume {
             game.car =
                 sop_core::driving::Car::new(self.target[0], self.target[1], self.plan.car_heading);
             game.car.damage = car.damage;
+            game.car
+                .restore_dents(*self.dents.context("prepared saved dents are absent")?)
+                .map_err(|e| anyhow::anyhow!("restore dents: {e:?}"))?;
             game.car_support = Default::default();
             let side = game.car.dimensions().width / 2. + 0.6;
             game.walker.x = game.car.x - game.car.h.sin() * side;

@@ -1,0 +1,352 @@
+use super::*;
+use serde_json::{Value, json, value::RawValue};
+use sop_app::persistence::{RawObject, SavePatch};
+use sop_core::{damage::DentState, driving::Controls, play::Ground};
+fn index() -> Arc<MapIndex> {
+    let mut index = MapIndex::decode(include_bytes!(
+        "../../../../tests/fixtures/ujezd/index.json"
+    ))
+    .unwrap();
+    index.bbox_wgs84 = Some([14.3985, 50.0765, 14.4155, 50.0865]);
+    Arc::new(index)
+}
+fn fixture() -> Value {
+    serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/saved-damage.json"
+    ))
+    .unwrap()
+}
+fn progress() -> Progress {
+    let mut p = Progress::new(
+        sop_core::clock::PragueTime {
+            day: 0,
+            seconds: 43200.,
+        },
+        110.,
+    )
+    .unwrap();
+    p.weather.set(sop_core::weather::Kind::Clear, true);
+    p
+}
+fn game() -> Game {
+    let mut game = Game::default();
+    game.driving = true;
+    game.car.damage = 0.;
+    game
+}
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .unwrap()
+        .join(".codex-attachments")
+        .join(format!(
+            "damaged-save-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+}
+fn capture(game: &Game) -> SaveData {
+    WriteJob {
+        root: PathBuf::new(),
+        index: index(),
+        base: None,
+        base_car_key: None,
+        snapshot: Session::snapshot(1., game, &progress(), "#a03f3f", 7).unwrap(),
+        slot: "hand:1".into(),
+    }
+    .capture()
+    .unwrap()
+}
+fn with_blows(game: &Game, raw: &str) -> SaveData {
+    capture(game)
+        .patched([SavePatch::from_raw(&["car", "blows"], raw)])
+        .unwrap()
+}
+fn array(data: &SaveData) -> Vec<Box<RawValue>> {
+    serde_json::from_str(data.field_raw(&["car", "blows"]).unwrap().unwrap().get()).unwrap()
+}
+fn check_blows(actual: &SaveData, expected: &str) {
+    let actual = array(actual);
+    let expected: Vec<Box<RawValue>> = serde_json::from_str(expected).unwrap();
+    assert_eq!(actual.len(), expected.len());
+    for (a, e) in actual.iter().zip(expected.iter()) {
+        let a = RawObject::parse(a).unwrap();
+        let e = RawObject::parse(e).unwrap();
+        for key in ["x", "y", "z", "dx", "dy", "dz", "depth", "r"] {
+            let a: f64 = serde_json::from_str(a.get(key).unwrap().get()).unwrap();
+            let e: f64 = serde_json::from_str(e.get(key).unwrap().get()).unwrap();
+            assert!((a - e).abs() < 2e-12, "{key}: {a} != {e}");
+        }
+        for key in ["origin", "opaque"] {
+            assert_eq!(a.get(key).map(RawValue::get), e.get(key).map(RawValue::get));
+        }
+    }
+    assert!(
+        serde_json::to_string(&actual)
+            .unwrap()
+            .contains(r#"\ud800"#)
+    );
+}
+#[test]
+fn damaged_hatch_manual_file_resume_keeps_real_dents_lamps_and_opaque_source_fields() {
+    let f = fixture();
+    let mut game = game();
+    let data = with_blows(&game, f["legacy_raw"].as_str().unwrap())
+        .patched([
+            SavePatch::set(&["car", "broken"], json!(7)),
+            SavePatch::from_raw(&["car", "note"], r#"{"text":"\udfff"}"#),
+            SavePatch::from_raw(&["rep"], r#"{"unimplemented":{"text":"\ud800"}}"#),
+        ])
+        .unwrap();
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    assert!(
+        restore::Resume::read_optional(&root, "hand:1", &index())
+            .unwrap()
+            .is_none()
+    );
+    store
+        .set_item(
+            &persistence::key("hand:1"),
+            &persistence::encode(&data).unwrap(),
+        )
+        .unwrap();
+    let resume = restore::Resume::read(&root, "hand:1", &index()).unwrap();
+    resume.qualify("#a03f3f").unwrap();
+    let target = resume.target;
+    let mut p = progress();
+    let restored = resume.apply(&mut game, &mut p, target, &Flat).unwrap();
+    for _ in 0..120 {
+        if game.driving {
+            break;
+        }
+        game.tick(&Flat, Controls::default(), 1. / 60.);
+    }
+    assert!(game.driving, "actual timed source entry completes");
+    assert_eq!(game.car.damage_state().unwrap().broken(), 7);
+    assert_eq!(game.car.damage_state().unwrap().version(), 1);
+    assert_eq!(game.car.damage_state().unwrap().blows().len(), 8);
+    assert_eq!(game.car.damage_state().unwrap().blows()[0].depth, 0.);
+    let mut session = Session::new(Some(root.clone()));
+    session.install_restored(restored, Some(7)).unwrap();
+    let write = session
+        .begin(
+            index(),
+            Session::snapshot(2., &game, &p, "#a03f3f", 7).unwrap(),
+            Some("hand:1".into()),
+        )
+        .unwrap()
+        .run();
+    assert!(write.result.is_ok());
+    assert!(session.finish(write).0);
+    let raw = store
+        .get_item(&persistence::key("hand:1"))
+        .unwrap()
+        .unwrap();
+    let saved = persistence::decode(&raw).unwrap();
+    check_blows(&saved, f["normalized_raw"].as_str().unwrap());
+    assert_eq!(
+        saved.field_raw(&["rep"]).unwrap().unwrap().get(),
+        data.field_raw(&["rep"]).unwrap().unwrap().get()
+    );
+    assert_eq!(
+        saved.field_raw(&["car", "note"]).unwrap().unwrap().get(),
+        r#"{"text":"\udfff"}"#
+    );
+    assert_eq!(
+        saved.field_value(&["car", "broken"]).unwrap(),
+        Some(json!(7))
+    );
+    assert_eq!(
+        saved.field_value(&["car", "ram"]).unwrap(),
+        Some(json!(false))
+    );
+    assert!(restore::Resume::read(&root, "hand:1", &index()).is_ok());
+}
+#[test]
+fn actual_source_nearest_merge_at_eight_retains_correct_surviving_opaque_objects() {
+    let f = fixture();
+    let mut game = game();
+    let base = with_blows(&game, f["before_raw"].as_str().unwrap());
+    game.car
+        .restore_dents(damage::read(&base).unwrap())
+        .unwrap();
+    let n = &f["next"];
+    game.car
+        .dent_at(
+            n[0].as_f64().unwrap(),
+            n[1].as_f64().unwrap(),
+            n[2].as_f64().unwrap(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        game.car.damage, 0.,
+        "real dent can coexist with zero scalar damage"
+    );
+    let root = root();
+    let mut session = Session::new(Some(root));
+    session.install_restored(Arc::new(base), Some(7)).unwrap();
+    let job = session
+        .begin(
+            index(),
+            Session::snapshot(3., &game, &progress(), "#a03f3f", 7).unwrap(),
+            Some("hand:1".into()),
+        )
+        .unwrap();
+    let saved = job.capture().unwrap();
+    check_blows(&saved, f["after_raw"].as_str().unwrap());
+    assert_eq!(array(&saved).len(), 8);
+    // A fresh actual vehicle has no inherited opaque objects/provenance.
+    let fresh = capture(&game);
+    assert!(
+        !fresh
+            .field_raw(&["car", "blows"])
+            .unwrap()
+            .unwrap()
+            .get()
+            .contains("origin")
+    );
+    let before: Vec<Box<RawValue>> =
+        serde_json::from_str(f["before_raw"].as_str().unwrap()).unwrap();
+    let mut next_game = Game::default();
+    next_game.driving = true;
+    let small = with_blows(&next_game, &serde_json::to_string(&before[..2]).unwrap());
+    next_game
+        .car
+        .restore_dents(damage::read(&small).unwrap())
+        .unwrap();
+    next_game.car.dent_at(1.75, -0.8, 0.6, None).unwrap();
+    let appended = WriteJob {
+        root: PathBuf::new(),
+        index: index(),
+        base: Some(Arc::new(small)),
+        base_car_key: Some(7),
+        snapshot: Session::snapshot(4., &next_game, &progress(), "#a03f3f", 7).unwrap(),
+        slot: "hand:1".into(),
+    }
+    .capture()
+    .unwrap();
+    let records = array(&appended);
+    assert_eq!(records.len(), 3);
+    assert!(
+        RawObject::parse(&records[0])
+            .unwrap()
+            .get("origin")
+            .is_some()
+    );
+    assert!(
+        RawObject::parse(&records[2])
+            .unwrap()
+            .get("origin")
+            .is_none(),
+        "new source object inherits no old metadata"
+    );
+}
+#[test]
+fn source_transient_roll_and_bridge_are_omitted_while_failed_capture_preserves_last_good_slot() {
+    let mut game = game();
+    let mut wire = serde_json::to_value(&game.car).unwrap();
+    wire["bridge"] = json!({"overboard":{"level":1,"z":10.,"down":true}});
+    let profile = sop_core::vehicle::profile(FourWheelClass::Hatch, None).unwrap();
+    wire["rollover"] = serde_json::to_value(
+        sop_core::rollover::Rollover::lying(&profile, std::f64::consts::PI)
+            .unwrap()
+            .snapshot(),
+    )
+    .unwrap();
+    game.car = serde_json::from_value(wire).unwrap();
+    assert!(Session::snapshot(1., &game, &progress(), "#a03f3f", 7).is_ok());
+    let data = capture(&game);
+    for field in ["rollover", "roll", "pitch", "bridge", "physical"] {
+        assert!(data.field_raw(&["car", field]).unwrap().is_none());
+    }
+    let root = root();
+    let mut session = Session::new(Some(root.clone()));
+    let first = session
+        .begin(
+            index(),
+            Session::snapshot(4., &game, &progress(), "#a03f3f", 7).unwrap(),
+            Some("hand:1".into()),
+        )
+        .unwrap()
+        .run();
+    assert!(session.finish(first).0);
+    let store = FileStorage::open(&root).unwrap();
+    let before = store
+        .get_item(&persistence::key("hand:1"))
+        .unwrap()
+        .unwrap();
+    game.car.damage = f64::NAN;
+    let bad = session
+        .begin(
+            index(),
+            Session::snapshot(5., &game, &progress(), "#a03f3f", 7).unwrap(),
+            Some("hand:1".into()),
+        )
+        .unwrap()
+        .run();
+    assert!(bad.result.is_err());
+    assert!(!session.finish(bad).0);
+    assert_eq!(
+        store
+            .get_item(&persistence::key("hand:1"))
+            .unwrap()
+            .unwrap(),
+        before
+    );
+    assert!(!session.busy());
+}
+#[test]
+fn unsupported_ram_and_malformed_geometry_do_not_mutate_the_original_save() {
+    let game = game();
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    assert!(
+        capture(&game)
+            .patched([SavePatch::from_raw(
+                &["car", "blows"],
+                r#"[{"x":0,"y":null,"z":0,"dx":1,"dy":0,"dz":0,"depth":0.2,"r":0.3}]"#
+            )])
+            .is_err(),
+        "source rejects null optional numeric fields before resume"
+    );
+    for data in [
+        capture(&game)
+            .patched([SavePatch::set(&["car", "ram"], json!(true))])
+            .unwrap(),
+        with_blows(
+            &game,
+            r#"[{"x":0,"y":0.5,"z":0,"dx":1,"dy":0,"dz":0,"depth":0.2,"r":-1}]"#,
+        ),
+    ] {
+        let encoded = persistence::encode(&data).unwrap();
+        store
+            .set_item(&persistence::key("hand:1"), &encoded)
+            .unwrap();
+        assert!(restore::Resume::read(&root, "hand:1", &index()).is_err());
+        assert_eq!(
+            store
+                .get_item(&persistence::key("hand:1"))
+                .unwrap()
+                .unwrap(),
+            encoded
+        );
+    }
+    assert!(
+        DentState::from_saved(Some(&[sop_core::damage::Blow::default(); 9]), 0, false).is_err()
+    );
+}
+struct Flat;
+impl Ground for Flat {
+    fn height(&self, _: f64, _: f64) -> f64 {
+        0.
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        false
+    }
+}

@@ -67,6 +67,39 @@ impl SavePatch {
         }
     }
 }
+/// A bounded lossless object subtree, for owned field edits without decoding
+/// opaque metadata or unpaired UTF-16 strings into Rust String/Value.
+pub struct RawObject {
+    object: Object,
+    limits: DecodeLimits,
+}
+impl RawObject {
+    pub fn parse(raw: &RawValue) -> Result<Self, DecodeError> {
+        let limits = DecodeLimits::default();
+        json::bounded(raw.get(), limits)?;
+        Ok(Self {
+            object: Object::parse(raw.get(), limits)?,
+            limits,
+        })
+    }
+    pub fn get(&self, key: &str) -> Option<&RawValue> {
+        self.object.get(key)
+    }
+    pub fn patched(
+        mut self,
+        patches: impl IntoIterator<Item = SavePatch>,
+    ) -> Result<Box<RawValue>, DecodeError> {
+        for (i, patch) in patches.into_iter().enumerate() {
+            if i >= 256 {
+                return Err(DecodeError::ResourceLimit);
+            }
+            self.object.patch(&patch.path, patch.value?, self.limits)?;
+        }
+        let encoded = self.object.encode();
+        json::bounded(&encoded, self.limits)?;
+        json::raw_value(encoded)
+    }
+}
 impl SaveData {
     /// An optional UTF-8 view; None preserves an unpaired UTF-16 area opaquely.
     pub fn area(&self) -> Option<&str> {

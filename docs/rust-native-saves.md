@@ -32,7 +32,8 @@ conversion. The shipped asset yields `#a03f3f`, matching the actual Three loader
 Only the actual hatch/no-variant model is admitted; other Physical profiles do
 not become hatch saves by substitution. Entering from an on-foot baseline uses
 the explicit new-vehicle adapter. A completed exit captures `car:null`; an
-occupied baseline retains unported raw vehicle fields and updates live damage.
+occupied baseline retains unported raw vehicle fields and updates live scalar
+damage, broken lamps, blow records and ram flag.
 Future model/appearance switching must replace this identity qualification
 together with the real prepared resources and applied paint.
 
@@ -103,3 +104,42 @@ skip wasted/dead state. Closing while dead retains the last valid slot; a valid
 snapshot already owned by a worker finishes first. The actual mapped landing /
 hospital scene checks rejected dead saves and byte-identical last-slot retention
 on a second dead exit. See [native recovery](rust-native-recovery.md).
+
+## Damaged hatch capture and resume
+
+The native snapshot now copies the actual bounded `DentState`, including the
+case where body contact creates dents while scalar `Car.damage` remains zero.
+The worker writes the source `broken`, `blows` and `ram` fields. Native Physics,
+rollover, roll/pitch and bridge transients have no fields in source `main.ts`'s
+capture: source resume constructs an upright car. They are omitted here too;
+actual failed-query states still refuse capture. No replacement Game JSON is
+used. Save validation and atomic file replacement finish before installing the
+new authoritative raw baseline; a failed capture retains the last good file.
+
+Worker restore prepares the source first eight blows, defaults missing `y` to
+0.5 and `dy` to0, and applies the actual source depth clamp. A present blows
+array increments the fresh source car's dent version once, including an empty
+array; normalized zero-depth records are valid. The source validator still
+rejects null optional numbers before this step. Broken lamps are restored.
+Ram geometry and legacy `crush` without an overriding blows array remain explicit
+unsupported restore cases; their files remain unchanged. The worker retains a
+small boxed prepared dent state so event messages stay small; apply does not
+decode opaque metadata on the event thread. `Resume::read_optional` distinguishes
+an absent slot with one read, sharing the existing read/schema/admission path.
+
+The existing lossless object implementation now has a thin bounded `RawObject`
+wrapper. Same-car blow objects retain unknown keys, nested metadata and lone
+UTF-16 surrogates while their owned numerical fields change. This provenance
+uses the actual source stable-slot policy: append below eight, otherwise deepen
+the matching or nearest existing object. It does not assume an eviction/shift.
+Freshly appended records and replacement cars inherit no unrelated metadata.
+Source jobs/reputation and unknown car siblings remain raw.
+
+`scripts/rust-reference-saved-damage.mjs` records the actual source car's
+eight-record nearest merge plus the original main.ts restore assignment. Four
+native CPU tests cover manual file write/read, actual timed entry, source
+normalization, lamps/opaque metadata, stable-slot merge/new append, omitted
+transients, unsupported input and byte-identical last-good-file retention.
+Shared damage and persistence regressions cover normalized zero-depth records,
+UTF-16/duplicate-key handling and transactional failures. Actual impact/save/
+quit/resume scene acceptance is integration-owned, separate from these CPU checks.

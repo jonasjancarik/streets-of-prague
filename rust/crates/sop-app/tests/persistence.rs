@@ -2,6 +2,33 @@ use serde::Deserialize;
 use serde_json::Value;
 use sop_app::persistence::{self, Check, SavePatch, Storage};
 
+#[test]
+fn bounded_raw_object_edits_keep_unknown_utf16_keys_and_transactional_failures() {
+    use persistence::RawObject;
+    let raw = serde_json::value::RawValue::from_string(
+        r#"{"depth":1,"d\u0065pth":2,"opaque":{"text":"\ud800"},"\udfff":"kept"}"#.into(),
+    )
+    .unwrap();
+    let object = RawObject::parse(&raw).unwrap();
+    assert_eq!(object.get("depth").unwrap().get(), "2");
+    let edited = object
+        .patched([SavePatch::set(&["depth"], serde_json::json!(0.3))])
+        .unwrap();
+    let reread = RawObject::parse(&edited).unwrap();
+    assert_eq!(reread.get("opaque").unwrap().get(), r#"{"text":"\ud800"}"#);
+    assert!(edited.get().contains(r#""\udfff":"kept""#));
+    assert!(
+        RawObject::parse(&raw)
+            .unwrap()
+            .patched([SavePatch::set(&["absent", "depth"], serde_json::json!(0.1))])
+            .is_err()
+    );
+    assert_eq!(
+        RawObject::parse(&raw).unwrap().get("depth").unwrap().get(),
+        "2"
+    );
+}
+
 #[derive(Deserialize)]
 struct Case {
     name: String,

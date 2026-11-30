@@ -138,6 +138,16 @@ impl Car {
     pub fn damage_state(&self) -> Option<&crate::damage::DentState> {
         self.four_wheel().map(|c| &c.dents)
     }
+    pub fn restore_dents(
+        &mut self,
+        state: crate::damage::DentState,
+    ) -> Result<(), crate::damage::DamageError> {
+        let Chassis::FourWheel(car) = &mut self.chassis else {
+            return Err(crate::damage::DamageError::Invalid);
+        };
+        car.dents = state;
+        Ok(())
+    }
     pub fn knock_dent(
         &mut self,
         x: f64,

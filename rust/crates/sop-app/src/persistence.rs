@@ -3,8 +3,8 @@ mod json;
 pub mod live;
 mod lossless;
 pub use lossless::{
-    Check, DecodeError, DecodeLimits, GeographicPosition, SaveData, SavePatch, check, decode,
-    decode_with_limits, encode, upgrade,
+    Check, DecodeError, DecodeLimits, GeographicPosition, RawObject, SaveData, SavePatch, check,
+    decode, decode_with_limits, encode, upgrade,
 };
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
