@@ -5,6 +5,8 @@ use crate::bounded::{Polygon, cross};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod earcut;
+#[cfg(test)]
+mod recorded_source;
 const EPS: f64 = 1e-7;
 const CELL: f64 = 16.;
 const MAX_PARTS: usize = 65_536;

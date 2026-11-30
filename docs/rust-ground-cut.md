@@ -20,12 +20,21 @@ Repeated and reversed triangles and distinct original vertices with identical
 coordinates preserve source identity. Nonfinite alpha and signed zero remain
 numeric reference values. Source/Three/Earcut hashes are recorded.
 
-This is a reference checkpoint only. The complete indexed Rust cutter and its
-fallible allocation/work/retirement qualification remain required. It must join
+The test-only `terrain_cut::recorded_source` path now reproduces every recorded
+index segment/cell, near-query order, complete indexed output and label query bit
+for bit. Original vertex identity is retained separately from generated-point
+keys, including the source's Float32 alpha-key aliases. Source rounding and the
+source hypot arithmetic replace the older approximate key/length operations.
+The existing expanded native MVP path is unchanged.
+
+This is still a reference checkpoint only. The test-only path's collection
+allocations do not establish a cumulative native job bound. Its production
+fallible allocation/work/retirement qualification remains required. It must join
 the existing source refinement, conformity and final array handoff before a
 complete native adaptive-ground layer can be admitted. Expanded MVP triangles
 are not silently relabelled as that implementation.
 
 ```text
 node scripts/rust-reference-ground-cut.mjs --check
+scripts/rust.ps1 test -p sop-world --lib complete_recorded_source_indexed_cut_arrays_and_query_order --locked --offline
 ```
