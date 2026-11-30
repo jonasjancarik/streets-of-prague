@@ -1,0 +1,96 @@
+use super::super::tests::{capture, game, root};
+use super::*;
+use serde_json::json;
+use sop_app::persistence::SavePatch;
+
+fn put(store: &mut FileStorage, slot: &str, at: f64, area: &str, foot: bool) -> String {
+    let mut game = game();
+    game.driving = !foot;
+    let data = capture(&game)
+        .patched([
+            SavePatch::set(&["at"], json!(at)),
+            SavePatch::set(&["area"], json!(area)),
+            SavePatch::from_raw(&["opaque"], r#"{"lone":"\ud800"}"#),
+        ])
+        .unwrap();
+    let raw = persistence::encode(&data).unwrap();
+    store.set_item(&persistence::key(slot), &raw).unwrap();
+    raw
+}
+#[test]
+fn source_order_area_filter_unreadable_and_exact_slot_deletion() {
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    let original = put(&mut store, "hand:1", 10., "praha", true);
+    put(&mut store, "hand:2", 20., "praha", false);
+    put(&mut store, "hand:3", 30., "other", false);
+    put(&mut store, "auto", 40., "praha", true);
+    store.set_item("language", "cs").unwrap();
+    store.set_item("save:hand:broken", "{bad").unwrap();
+    let listing = read(&root, "praha");
+    assert_eq!(listing.issue, None);
+    assert_eq!(
+        listing
+            .entries
+            .iter()
+            .map(|e| e.slot.as_str())
+            .collect::<Vec<_>>(),
+        ["hand:2", "hand:1", "hand:broken"]
+    );
+    assert!(listing.entries[0].in_car);
+    assert!(!listing.entries[1].in_car);
+    assert!(!listing.entries[2].readable);
+    assert_eq!(store.get_item("save:hand:1").unwrap().unwrap(), original);
+    remove(&root, "hand:broken").unwrap();
+    assert_eq!(read(&root, "praha").entries.len(), 2);
+    assert!(remove(&root, "auto").is_err());
+    assert!(store.get_item("save:auto").unwrap().is_some());
+    assert_eq!(store.get_item("language").unwrap().as_deref(), Some("cs"));
+}
+#[test]
+fn partial_resource_and_actual_io_failures_are_not_empty_success() {
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    put(&mut store, "hand:1", 1., "praha", true);
+    put(&mut store, "hand:2", 2., "praha", true);
+    let keys = store
+        .key_snapshot(MAX_DIRECTORY_ENTRIES, MAX_KEYS, MAX_KEY_BYTES)
+        .unwrap();
+    let count = summarize(&store, keys.clone(), "praha", 1, MAX_RAW_BYTES);
+    assert_eq!(count.issue, Some(Issue::Resource));
+    assert_eq!(count.entries.len(), 1);
+    let bytes = summarize(&store, keys.clone(), "praha", MAX_MANUAL, 1);
+    assert_eq!(bytes.issue, Some(Issue::Resource));
+    assert!(bytes.entries.is_empty());
+    // Actual per-value FileStorage refusal is a resource outcome, not corrupt
+    // source data, while a real missing root shape is a read failure.
+    let tiny = FileStorage::open_with_limit(&root, 1).unwrap();
+    assert_eq!(
+        summarize(&tiny, keys, "praha", 128, MAX_RAW_BYTES).issue,
+        Some(Issue::Resource)
+    );
+    let file = root.join("not-a-directory");
+    std::fs::write(&file, b"leave me").unwrap();
+    assert_eq!(read(&file, "praha").issue, Some(Issue::Read));
+    assert_eq!(std::fs::read(file).unwrap(), b"leave me");
+}
+#[test]
+fn one_key_snapshot_obeys_scan_key_and_byte_bounds_without_changing_legacy_enumeration() {
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    store.set_item("save:hand:1", "{}").unwrap();
+    store.set_item("language", "en").unwrap();
+    assert_eq!(store.length().unwrap(), 2);
+    for (scans, keys, bytes) in [(1, 2, 100), (2, 1, 100), (2, 2, 1)] {
+        assert_eq!(
+            store.key_snapshot(scans, keys, bytes).unwrap_err().kind(),
+            io::ErrorKind::FileTooLarge
+        );
+    }
+    assert_eq!(
+        store.key_snapshot(2, 2, 100).unwrap(),
+        ["language", "save:hand:1"]
+    );
+    assert_eq!(store.length().unwrap(), 2);
+    assert_eq!(store.key(0).unwrap().as_deref(), Some("language"));
+}

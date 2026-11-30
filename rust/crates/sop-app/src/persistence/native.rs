@@ -50,8 +50,25 @@ impl FileStorage {
         self.root.join(name)
     }
     fn keys(&self) -> io::Result<Vec<String>> {
+        self.key_snapshot(usize::MAX, usize::MAX, usize::MAX)
+    }
+    /// Worker-side stable enumeration. Limits include ignored directory entries;
+    /// refusal never presents a truncated key set as a complete profile.
+    pub fn key_snapshot(
+        &self,
+        max_entries: usize,
+        max_keys: usize,
+        max_key_bytes: usize,
+    ) -> io::Result<Vec<String>> {
         let mut keys = Vec::new();
-        for entry in fs::read_dir(&self.root)? {
+        let mut key_bytes = 0usize;
+        for (scanned, entry) in fs::read_dir(&self.root)?.enumerate() {
+            if scanned >= max_entries {
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "profile directory entry limit",
+                ));
+            }
             let entry = entry?;
             if !entry.file_type()?.is_file() {
                 continue;
@@ -73,6 +90,12 @@ impl FileStorage {
             {
                 continue;
             }
+            if keys.len() >= max_keys || hex.len() / 2 > max_key_bytes.saturating_sub(key_bytes) {
+                return Err(io::Error::new(
+                    io::ErrorKind::FileTooLarge,
+                    "profile key limit",
+                ));
+            }
             let bytes = hex
                 .as_bytes()
                 .as_chunks::<2>()
@@ -81,6 +104,9 @@ impl FileStorage {
                 .map(|&[a, b]| (digit(a) << 4) | digit(b))
                 .collect::<Vec<_>>();
             if let Ok(key) = String::from_utf8(bytes) {
+                keys.try_reserve(1)
+                    .map_err(|e| io::Error::new(io::ErrorKind::OutOfMemory, e))?;
+                key_bytes += key.len();
                 keys.push(key);
             }
         }

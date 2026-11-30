@@ -58,3 +58,25 @@ transition or vehicle. Multi-slot listing/deletion, localized Unicode text,
 additional vehicle/progression restore, platform profiles/services and the full
 Stage 9 release matrix remain open. Earlier failed save/exit records remain
 unchanged; later successful receipts do not turn those runs into passes.
+
+## Prepared multi-slot catalog
+
+`saves::catalog::read(root, area)` is a worker-side prerequisite for the next UI
+slice; the connected menu above still uses `hand:1`. It runs the shared source
+`list_saves` validator, migration, same-area filter and newest-first ordering.
+Unreadable manual entries stay visible and deletable. The reply contains only
+slot/clock/money/foot-or-car summaries plus an explicit Read/Resource issue for
+an incomplete scan. It never presents a storage failure as an empty success.
+`catalog::remove` accepts only an exact manual slot and uses canonical FileStorage
+removal; it cannot delete `auto` or preferences and does not touch live state.
+
+One bounded FileStorage key snapshot replaces repeated directory scans: at most
+16,384 directory entries, 4,096 keys and 1 MiB of decoded key bytes. The source
+listing admits at most 128 manual values and 32 MiB aggregate raw JSON. Other-area
+and unreadable values still consume those work/resource budgets. Refusal retains
+any already processed source entries and marks the list incomplete; key-snapshot
+failure returns no entries with an explicit issue. These are enumeration/input
+bounds, not a process-heap guarantee: lossless decoding scratch and a just-read
+value up to FileStorage's existing 16 MiB cap are separate transient costs.
+Raw SaveData owners are released on the worker after summarization. No catalog
+read or formatting is scheduled per simulation/render frame.

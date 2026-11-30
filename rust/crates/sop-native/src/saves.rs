@@ -11,6 +11,7 @@ use sop_app::{
 use sop_core::{play::Game, vehicle::FourWheelClass};
 use sop_world::MapIndex;
 use std::{path::PathBuf, sync::Arc};
+pub mod catalog;
 mod damage;
 pub mod load;
 pub mod restore;
