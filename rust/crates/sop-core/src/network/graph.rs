@@ -229,6 +229,14 @@ impl DriveBatch {
     pub fn edges(&self) -> &[Arc<DriveEdge>] {
         &self.edges
     }
+    /// Conservative owned receipt/edge charge, including repeated references.
+    /// Edge leases remain charged until their actual final Arc is dropped.
+    pub fn retained_bytes_bound(&self) -> Result<usize, NetworkError> {
+        self.edges.iter().try_fold(self._lease.bytes, |n, e| {
+            n.checked_add(e._lease.bytes)
+                .ok_or(NetworkError::Limit("batch retained bytes"))
+        })
+    }
 }
 #[derive(Debug)]
 #[must_use = "retain the receipt and release it through its owning graph"]
@@ -384,6 +392,9 @@ impl Default for DriveGraph {
     }
 }
 impl DriveGraph {
+    pub fn owns_batch(&self, batch: &DriveBatch) -> bool {
+        Arc::ptr_eq(&self.owner, &batch.owner)
+    }
     pub fn owns_edge(&self, e: &DriveEdge) -> bool {
         Arc::ptr_eq(&self.owner, &e.owner)
     }
