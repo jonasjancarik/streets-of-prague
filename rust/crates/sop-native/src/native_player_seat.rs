@@ -23,13 +23,25 @@ pub enum ExitCause {
     ControllerFall(Fall),
     ContactThrow,
 }
-#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct PlayerOutcome {
     pub vehicle: CityActorId,
     pub cause: ExitCause,
     pub hurt_points: f64,
     pub shake: f64,
     pub knock_velocity: Option<[f64; 2]>,
+}
+impl PlayerOutcome {
+    /// Source throwOff hurts BEFORE its final knock; death may itself knock the
+    /// Walker down first. Ordinary fallOut already knocked before hurt, so this
+    /// consuming completion must not replay it. No health/lease work lives here.
+    pub fn after_hurt(self, game: &mut Game) {
+        if self.cause != ExitCause::Exit
+            && let Some([vx, vy]) = self.knock_velocity
+        {
+            game.walker.knock(vx, vy);
+        }
+    }
 }
 fn tracked(car: &Car, support: &Support, world: &impl Ground) -> Result<Support, Error> {
     if !world.ready(car.x, car.y) {
@@ -420,7 +432,9 @@ impl NativePlayerVehicle {
         [game.walker.x, game.walker.y] = placement.point;
         game.walker.h = placement.heading;
         game.walker_support = placement.support;
-        if let Some([vx, vy]) = outcome.knock_velocity {
+        if cause == ExitCause::Exit
+            && let Some([vx, vy]) = outcome.knock_velocity
+        {
             game.walker.knock(vx, vy);
         }
         game.boarding_camera_transition();

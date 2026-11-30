@@ -8,6 +8,9 @@ mod native_player_vehicle;
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+#[allow(dead_code)]
+#[path = "../src/recovery.rs"]
+mod recovery;
 use native_motion::Key;
 use native_player_vehicle::{Error, NativePlayerVehicle};
 use native_traffic::{Candidates, Density, Frame, NativeTraffic, Profile, VehicleAdmission};
@@ -557,6 +560,9 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
             .unwrap();
         assert_eq!(outcome.vehicle, id);
         assert!(!game.driving && player.city_id().is_none());
+        let hurt_points = outcome.hurt_points;
+        let shake = outcome.shake;
+        outcome.after_hurt(&mut game);
         let expected = &case["walker"];
         for (name, actual) in [
             ("x", game.walker.x),
@@ -574,9 +580,9 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
             game.walker.animation.name.as_str(),
             expected["animation"].as_str().unwrap()
         );
-        near(outcome.shake, case["shake"].as_f64().unwrap());
+        near(shake, case["shake"].as_f64().unwrap());
         near(
-            outcome.hurt_points,
+            hurt_points,
             case["events"]
                 .as_array()
                 .unwrap()
@@ -723,4 +729,71 @@ fn source_e_refuses_missing_exit_or_bag_priority_before_mutating_owners() {
     );
     assert!(player.controls(&game, Key::City(id)));
     assert!(game.car.rider_seed.is_none());
+}
+
+#[test]
+fn actual_recovery_death_knock_precedes_source_throw_knock_but_follows_ordinary_exit() {
+    use native_player_vehicle::ExitCause;
+    use sop_core::{clock::PragueTime, crowd::Look, random::SessionRandom};
+    for cause in [ExitCause::Exit, ExitCause::ContactThrow] {
+        let graph = DriveGraph::default();
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let mut support = Support::default();
+        support.track(&Flat, 0., 0.);
+        let vehicle = CityVehicle::from_restored_cycle(
+            graph.budget(),
+            &ids,
+            Car::from_two_wheel(Kind::Moto, 0., 0., 0.).unwrap(),
+            support,
+            "#123456",
+        )
+        .unwrap();
+        let id = vehicle.id();
+        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let transfer = motion.reserve_control_return(vehicle).unwrap();
+        let mut game = Game::default();
+        let mut player = NativePlayerVehicle::default();
+        player
+            .adopt_restored(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)
+            .unwrap();
+        game.car.vx = 13.;
+        game.last_impact = 13.;
+        let outcome = player
+            .quick_exit(&mut game, &mut motion, &Flat, cause)
+            .unwrap();
+        if cause == ExitCause::Exit {
+            assert_eq!(game.walker.down, 2.2);
+        } else {
+            assert_eq!(game.walker.down, 0.);
+        }
+        let mut recovery = recovery::Recovery::default();
+        let mut progress = sop_app::progress::Progress::new(
+            PragueTime {
+                day: 0,
+                seconds: 0.,
+            },
+            1.,
+        )
+        .unwrap();
+        progress.health.value = 5.;
+        let mut random = SessionRandom::default();
+        recovery
+            .hurt(&mut game, &mut progress, &mut random, outcome.hurt_points)
+            .unwrap();
+        assert!(progress.health.dead());
+        assert_eq!(game.walker.down, 99.);
+        assert_eq!(random.draws(), 2);
+        outcome.after_hurt(&mut game);
+        assert_eq!(recovery.state.frozen, 3.2);
+        assert_eq!(recovery.state.wasted_t, 3.);
+        if cause == ExitCause::Exit {
+            assert_eq!(game.walker.down, 99.);
+        } else {
+            assert_eq!(game.walker.down, 2.2);
+            assert_eq!(game.walker.vx, 13. * 0.6);
+            assert_eq!(game.walker.vy, 0.);
+        }
+        assert!(ids.is_live(id));
+        assert_eq!(motion.loose()[0].vehicle().id(), id);
+    }
 }
