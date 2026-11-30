@@ -46,12 +46,19 @@ mod lifecycle;
 )]
 mod oneshot;
 mod reflections;
-#[cfg(test)]
 #[allow(
     dead_code,
-    reason = "Rotor controller/DSP checkpoint precedes reviewed facade hooks"
+    reason = "Actual complete rotor actor snapshots remain integration-owned"
 )]
 mod rotor;
+#[allow(
+    unused_imports,
+    reason = "Integration owner supplies actual complete source rotor snapshots"
+)]
+pub use rotor::{
+    Error as RotorError, Frame as RotorFrame, Input as RotorInput, Listener as RotorListener,
+    Stats as RotorStats, Submit as RotorSubmission,
+};
 #[allow(
     dead_code,
     reason = "Explicit complete siren snapshots await real integration-owned responders"
@@ -316,6 +323,7 @@ pub struct Sound {
     passing: passing::Control,
     ambience: ambience::LoopControl,
     trams: tram::transport::Control,
+    rotors: rotor::Control,
     crashes: crash::transport::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
@@ -361,6 +369,9 @@ impl Sound {
                 .map_err(|e| anyhow::anyhow!("source weather initialization: {e:?}"))?;
         let (passing, passing_dsp) = passing::Control::new(foreground.noise())
             .map_err(|e| anyhow::anyhow!("source passing initialization: {e:?}"))?;
+        // Source RotorVoice follows PassingVoice and consumes no random draws.
+        let (rotors, rotor_dsp) = rotor::Control::new(foreground.noise())
+            .map_err(|e| anyhow::anyhow!("source rotor initialization: {e:?}"))?;
         let (ambience, ambience_dsp) = ambience::LoopControl::new();
         let (crashes, crash_dsp) =
             crash::transport::Control::new(foreground.noise(), mix.shared.clone())
@@ -383,7 +394,8 @@ impl Sound {
             )
             .with_passing(passing_dsp)
             .with_ambience(ambience_dsp)
-            .with_trams(tram_dsp),
+            .with_trams(tram_dsp)
+            .with_rotors(rotor_dsp),
         );
         Ok(Self {
             _sink: sink,
@@ -396,6 +408,7 @@ impl Sound {
             passing,
             ambience,
             trams,
+            rotors,
             crashes,
             mix,
             _clips: clips,
@@ -444,6 +457,7 @@ impl Sound {
         self.passing.set_state(gate);
         self.ambience.set_state(gate);
         self.trams.set_state(gate);
+        self.rotors.set_state(gate);
         self.crashes.set_state(gate);
         self.parameters
             .allowed
@@ -475,6 +489,7 @@ impl Sound {
         self.passing.begin_epoch(epoch);
         self.ambience.begin_epoch(epoch);
         self.trams.begin_epoch(epoch);
+        self.rotors.begin_epoch(epoch);
         self.crashes.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
@@ -587,6 +602,20 @@ impl Sound {
     pub fn tram_retained_pcm_bytes(&self) -> usize {
         self.trams.retained_pcm_bytes()
     }
+    pub fn rotors(&mut self, frame: RotorFrame<'_>) -> RotorSubmission {
+        let clock = &self.mix;
+        self.rotors.submit(frame, || clock.clock_frames())
+    }
+    pub fn rotor_stats(&self) -> RotorStats {
+        self.rotors.stats()
+    }
+    /// Actual shared noise, already retained by foreground; not additional PCM.
+    pub fn rotor_shared_noise_bytes(&self) -> usize {
+        self.rotors.retained_pcm_bytes()
+    }
+    pub fn rotor_retained_table_bytes(&self) -> usize {
+        self.rotors.retained_table_bytes()
+    }
     pub fn attach_ambience(&mut self, prepared: PreparedAmbience) -> AmbienceAttachment {
         let clock = &self.mix;
         let random = &mut self.random;
@@ -653,6 +682,7 @@ pub struct Voice {
     passing: Option<passing::Dsp>,
     ambience: Option<ambience::LoopDsp>,
     trams: Option<tram::dsp::Dsp>,
+    rotors: Option<rotor::dsp::Dsp>,
     mix: mixer::Processor,
     right: Option<f32>,
 }
@@ -706,6 +736,7 @@ impl Voice {
             passing: None,
             ambience: None,
             trams: None,
+            rotors: None,
             mix,
             right: None,
         }
@@ -738,6 +769,10 @@ impl Voice {
     }
     fn with_trams(mut self, trams: tram::dsp::Dsp) -> Self {
         self.trams = Some(trams);
+        self
+    }
+    fn with_rotors(mut self, rotors: rotor::dsp::Dsp) -> Self {
+        self.rotors = Some(rotors);
         self
     }
 }
@@ -774,6 +809,14 @@ impl Iterator for Voice {
         buses[Bus::Weather as usize] = [self.weather.as_mut().map_or(0.0, weather::Dsp::sample); 2];
         buses[Bus::Traffic as usize] = self.passing.as_mut().map_or([0.0; 2], passing::Dsp::frame);
         buses[Bus::Trams as usize] = self.trams.as_mut().map_or([0.; 2], tram::dsp::Dsp::frame);
+        let rotors = self
+            .rotors
+            .as_mut()
+            .map_or([[0.; 2]; 2], rotor::dsp::Dsp::frame);
+        for ch in 0..2 {
+            buses[Bus::Engine as usize][ch] += rotors[0][ch];
+            buses[Bus::Traffic as usize][ch] += rotors[1][ch];
+        }
         let output = self.mix.frame(buses);
         self.right = Some(output[1]);
         Some(output[0])

@@ -1,6 +1,6 @@
 //! Source RotorVoice backend only. Complete actual actor snapshots are caller-owned.
 mod controller;
-mod dsp;
+pub(super) mod dsp;
 mod transport;
 pub use controller::{Error, Frame, Input, Listener};
 pub use transport::{Control, Stats, Submit};

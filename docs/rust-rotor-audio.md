@@ -1,5 +1,8 @@
 # Source retained rotor audio checkpoint
 
+The later [Sound/Voice facade checkpoint](rust-rotor-facade-audio.md) extends
+this initial controller/DSP boundary into the real native callback.
+
 This ports `RotorVoice`, the rotor selection block of `Sound.update`, and
 `ROTORS`/`rotorFalloff` from the existing TypeScript source. It is initially
 compiled under audio.rs's test-only rotor declaration. It has no Sound/Voice

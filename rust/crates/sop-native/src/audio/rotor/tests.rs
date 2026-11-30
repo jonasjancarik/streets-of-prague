@@ -152,24 +152,172 @@ fn actual_source_selection_parameters_clock_order_and_source_keys() {
 }
 #[test]
 fn source_raw_four_channel_and_shared_stereo_graphs() {
+    let _ = source_graphs(false);
+}
+#[test]
+fn source_shared_graphs_through_actual_voice_iterator() {
+    let kernel = source_graphs(false);
+    let voice = source_graphs(true);
+    assert_eq!(kernel.len(), voice.len());
+    for (name, data) in voice {
+        let reference = &kernel.iter().find(|(n, _)| *n == name).unwrap().1;
+        assert_eq!(data.len(), reference.len());
+        assert!(
+            data.iter()
+                .zip(reference)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "actual Voice additions differ from composed kernel: {name}"
+        );
+    }
+}
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Offline fixture renderers own retained processors and never switch variants during callbacks"
+)]
+enum Render {
+    Kernel {
+        dsp: dsp::Dsp,
+        processor: crate::audio::mixer::Processor,
+        foreground: Option<crate::audio::foreground::Mixer>,
+        passing: Option<crate::audio::passing::Dsp>,
+    },
+    Voice(Box<crate::audio::Voice>),
+}
+impl Render {
+    fn frames(&self) -> (u64, u64) {
+        match self {
+            Self::Kernel { dsp, processor, .. } => (dsp.frames, processor.frames),
+            Self::Voice(v) => (v.rotors.as_ref().unwrap().frames, v.mix.frames),
+        }
+    }
+    fn frame(&mut self, mixed: bool) -> [f32; 4] {
+        use crate::audio::mixer::Bus;
+        match self {
+            Self::Voice(v) => {
+                let before = v.mix.frames;
+                let l = v.next().unwrap();
+                let after = v.mix.frames;
+                let r = v.next().unwrap();
+                assert_eq!(v.mix.frames, after);
+                assert_eq!(v.rotors.as_ref().unwrap().frames, after);
+                assert!(after == before || after == before + 1);
+                [l, r, 0., 0.]
+            }
+            Self::Kernel {
+                dsp,
+                processor,
+                foreground,
+                passing,
+            } => {
+                let raw = dsp.frame();
+                if !mixed {
+                    return [raw[0][0], raw[0][1], raw[1][0], raw[1][1]];
+                }
+                let mut buses = [[0.; 2]; 9];
+                let fg = foreground
+                    .as_mut()
+                    .map_or([0.; 2], crate::audio::foreground::Mixer::buses);
+                buses[Bus::Engine as usize] = [fg[0] as f32; 2];
+                buses[Bus::Tyres as usize] = [fg[1] as f32; 2];
+                buses[Bus::Traffic as usize] = passing
+                    .as_mut()
+                    .map_or([0.; 2], crate::audio::passing::Dsp::frame);
+                for ch in 0..2 {
+                    buses[Bus::Engine as usize][ch] += raw[0][ch];
+                    buses[Bus::Traffic as usize][ch] += raw[1][ch];
+                }
+                let out = processor.frame(buses);
+                [out[0], out[1], 0., 0.]
+            }
+        }
+    }
+}
+fn source_graphs(real_voice: bool) -> Vec<(String, Vec<f32>)> {
     use crate::audio::mixer::{self, Bus};
+    use crate::audio::{OneShots, Parameters, Voice, foreground, passing};
     let f = fixture();
-    let path = std::env::var_os("SOP_ROTOR_PROBE_DIR").map(std::path::PathBuf::from);
+    let path = std::env::var_os(if real_voice {
+        "SOP_ROTOR_VOICE_PROBE_DIR"
+    } else {
+        "SOP_ROTOR_PROBE_DIR"
+    })
+    .map(std::path::PathBuf::from);
     if let Some(p) = &path {
         std::fs::create_dir_all(p).unwrap();
     }
-    let noise = noise();
     let mut worst = 0f64;
+    let mut captured = Vec::new();
     for c in f["cases"].as_array().unwrap() {
-        let (mut control, mut dsp) = Control::new(noise.clone()).unwrap();
+        if real_voice && c["mixed"] != true {
+            continue;
+        }
+        let (mut foreground, foreground_dsp) = foreground::Foreground::new(17);
+        let noise = foreground.noise();
+        let (mut control, dsp) = Control::new(noise.clone()).unwrap();
+        let (mut passing, passing_dsp) = passing::Control::new(noise).unwrap();
         let mut state = gate();
         control.set_state(state);
-        let (mut mix, mut processor) = mixer::Control::new();
+        let (mut mix, processor) = mixer::Control::new();
         mix.source_state(Gate {
             playing: true,
             ..state
         });
         let mixed = c["mixed"] == true;
+        let coexist = !c["coexist"].is_null();
+        if coexist {
+            foreground.set_state(
+                Gate {
+                    playing: true,
+                    ..state
+                },
+                false,
+            );
+            passing.set_state(state);
+            let f = &c["coexist"]["foreground"];
+            let vx = number(&f["vx"]);
+            let vy = number(&f["vy"]);
+            let h = number(&f["h"]);
+            assert!(matches!(
+                foreground.submit(foreground::Frame {
+                    source_dt: number(&f["dt"]),
+                    actor: Some(foreground::CarInput {
+                        key: 99,
+                        kind: foreground::EngineKind::Petrol,
+                        vmax: number(&f["vmax"]),
+                        forward_speed: vx * h.cos() + vy * h.sin(),
+                        speed: sop_core::interaction::distance(vx, vy),
+                        lateral_slip: (vx * h.sin() - vy * h.cos()).abs(),
+                        two_wheels: false
+                    }),
+                    throttle: number(&f["throttle"]),
+                    surface: Some(foreground::Surface::Asphalt),
+                    wet: Some(0.)
+                }),
+                foreground::Submission::Queued { .. }
+            ));
+        }
+        let mut render = if real_voice {
+            let clips = Arc::new(Vec::new());
+            let events = OneShots::new(&clips);
+            Render::Voice(Box::new(
+                Voice::with_shots(
+                    clips,
+                    Arc::new(Parameters::default()),
+                    events.shared,
+                    foreground_dsp,
+                    processor,
+                )
+                .with_passing(passing_dsp)
+                .with_rotors(dsp),
+            ))
+        } else {
+            Render::Kernel {
+                dsp,
+                processor,
+                foreground: coexist.then_some(foreground_dsp),
+                passing: coexist.then_some(passing_dsp),
+            }
+        };
         let channels = c["channels"].as_u64().unwrap() as usize;
         let length = c["length"].as_u64().unwrap();
         let events = c["events"].as_array().unwrap();
@@ -193,6 +341,39 @@ fn source_raw_four_channel_and_shared_stereo_graphs() {
                                 mix.traffic_environment(e["aloft"].as_f64().unwrap_or(0.)),
                                 mixer::Submit::Queued
                             );
+                        }
+                        if coexist {
+                            let p = &c["coexist"]["passing"];
+                            let l = frame(e, &[]).listener;
+                            assert!(matches!(
+                                passing.submit(passing::Frame {
+                                    sources: &[passing::Input {
+                                        key: p["key"].as_u64().unwrap(),
+                                        x: number(&p["x"]),
+                                        y: number(&p["y"]),
+                                        vx: number(&p["vx"]),
+                                        vy: number(&p["vy"]),
+                                        traits: passing::Traits {
+                                            electric_variant: false,
+                                            heavy: false,
+                                            two: None
+                                        }
+                                    }],
+                                    listener: passing::Listener {
+                                        x: l.x,
+                                        y: l.y,
+                                        right: l.right,
+                                        occupied: l.occupied_car_velocity.map(|v| {
+                                            passing::Occupied {
+                                                key: 99,
+                                                vx: v[0],
+                                                vy: v[1],
+                                            }
+                                        })
+                                    }
+                                }),
+                                passing::Submit::Queued { .. }
+                            ));
                         }
                         let mut reads = 0;
                         let r = control.submit(frame(e, &sources), || {
@@ -231,16 +412,13 @@ fn source_raw_four_channel_and_shared_stereo_graphs() {
                             playing: true,
                             ..state
                         });
-                        let before = dsp.frames;
-                        let mb = processor.frames;
+                        let before = render.frames();
                         crate::audio::oneshot::audit_allocations(|| {
                             for _ in 0..e["silence_frames"].as_u64().unwrap() {
-                                assert_eq!(dsp.frame(), [[0.; 2]; 2]);
-                                assert_eq!(processor.frame([[0.; 2]; 9]), [0.; 2]);
+                                assert_eq!(render.frame(mixed), [0.; 4]);
                             }
                         });
-                        assert_eq!(dsp.frames, before);
-                        assert_eq!(processor.frames, mb);
+                        assert_eq!(render.frames(), before);
                         control.set_state(state);
                         mix.source_state(Gate {
                             playing: true,
@@ -284,15 +462,9 @@ fn source_raw_four_channel_and_shared_stereo_graphs() {
                 }
                 event += 1;
             }
-            let raw = dsp.frame();
-            if mixed {
-                let mut buses = [[0.; 2]; 9];
-                buses[Bus::Engine as usize] = raw[0];
-                buses[Bus::Traffic as usize] = raw[1];
-                pcm.extend(processor.frame(buses));
-            } else {
-                pcm.extend(raw.into_iter().flatten());
-            }
+            let before = render.frames();
+            pcm.extend_from_slice(&render.frame(mixed)[..channels]);
+            assert_eq!(render.frames().0, before.0 + 1);
         }
         let mut error = 0f64;
         for s in c["samples"].as_array().unwrap() {
@@ -303,6 +475,7 @@ fn source_raw_four_channel_and_shared_stereo_graphs() {
             }
         }
         eprintln!("{} sparse maxabs {error}", c["name"]);
+        assert!(pcm.iter().all(|v| v.is_finite()));
         worst = worst.max(error);
         if let Some(p) = &path {
             let bytes: Vec<_> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -312,8 +485,98 @@ fn source_raw_four_channel_and_shared_stereo_graphs() {
             )
             .unwrap();
         }
+        if mixed {
+            captured.push((c["name"].as_str().unwrap().to_owned(), pcm));
+        }
     }
     assert!(worst < 0.03, "source rotor drift {worst}");
+    captured
+}
+#[test]
+fn actual_voice_callback_rotor_mute_hold_epochs_keep_heap_and_pcm_owners_stable() {
+    use crate::audio::{OneShots, Parameters, Voice, foreground, mixer, passing};
+    let (foreground, foreground_dsp) = foreground::Foreground::new(17);
+    let noise = foreground.noise();
+    let (mut control, dsp) = Control::new(noise.clone()).unwrap();
+    control.set_state(gate());
+    let (passing, passing_dsp) = passing::Control::new(noise.clone()).unwrap();
+    passing.set_state(gate());
+    let (mix, processor) = mixer::Control::new();
+    mix.source_state(gate());
+    let clips = Arc::new(Vec::new());
+    let events = OneShots::new(&clips);
+    let mut voice = Voice::with_shots(
+        clips,
+        Arc::new(Parameters::default()),
+        events.shared,
+        foreground_dsp,
+        processor,
+    )
+    .with_passing(passing_dsp)
+    .with_rotors(dsp);
+    let f = fixture();
+    let input = &f["logs"][1]["steps"][2]["input"];
+    let mut sources = sources(&input["sources"]);
+    let base = frame(input, &[]);
+    let refs = Arc::strong_count(&noise);
+    crate::audio::oneshot::audit_allocations(|| {
+        for i in 0..1024 {
+            sources[0].x += 0.1;
+            let at = voice.mix.frames;
+            assert!(matches!(
+                control.submit(
+                    Frame {
+                        sources: &sources,
+                        ..base
+                    },
+                    || at
+                ),
+                Submit::Queued { .. }
+            ));
+            control.begin_epoch(i);
+            if i % 64 == 0 {
+                assert_eq!(mix.source_on(false), mixer::Submit::Queued);
+                mix.source_state(Gate {
+                    on: false,
+                    ..gate()
+                });
+                control.set_state(Gate {
+                    on: false,
+                    ..gate()
+                });
+            }
+            for _ in 0..128 {
+                let before = voice.mix.frames;
+                let _ = voice.next().unwrap();
+                assert_eq!(voice.mix.frames, before + 1);
+                let _ = voice.next().unwrap();
+                assert_eq!(voice.mix.frames, before + 1);
+                assert_eq!(voice.rotors.as_ref().unwrap().frames, before + 1);
+            }
+            if i % 64 == 0 {
+                assert_eq!(mix.source_on(true), mixer::Submit::Queued);
+                mix.source_state(Gate {
+                    running: false,
+                    ..gate()
+                });
+                control.set_state(Gate {
+                    running: false,
+                    ..gate()
+                });
+                let before = voice.mix.frames;
+                for _ in 0..31 {
+                    assert_eq!([voice.next().unwrap(), voice.next().unwrap()], [0.; 2]);
+                }
+                assert_eq!(voice.mix.frames, before);
+                assert_eq!(voice.rotors.as_ref().unwrap().frames, before);
+                mix.source_state(gate());
+                control.set_state(gate());
+            }
+        }
+    });
+    assert_eq!(Arc::strong_count(&noise), refs);
+    assert_eq!(voice.mix.frames, 1024 * 128);
+    assert_eq!(control.stats().queue_full, 0);
 }
 #[test]
 fn complete_frame_resources_rollback_and_lifecycle_have_explicit_outcomes() {
