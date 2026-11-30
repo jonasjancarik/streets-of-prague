@@ -175,6 +175,10 @@ pub enum Command {
     },
     /// Opt-in harness equivalent of the constructor's actual start gesture.
     AudioStart,
+    /// Same held/release input as the source foreground horn key.
+    Horn {
+        on: bool,
+    },
     /// Read-only source-ordered graph candidates; absence stays explicit.
     Navigation {
         x: f64,

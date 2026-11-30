@@ -56,7 +56,7 @@ production release. `docs/evidence/` and `screenshots/` remain local, uncommitte
 | E | Enter a nearby stopped car, or exit onto free ground |
 | Right mouse drag | Orbit and raise/lower the camera |
 | C | Centre the camera |
-| Q | Increment camera orbit, useful without a mouse |
+| Q | Increment camera orbit in this bounded baseline; streamed Stage 5 play uses Q horn and M sound toggle |
 | 1 / 2 / 3 | Third person / normal 100 m overhead / eye-height diagnostic |
 | P / R | Pause/resume / reset player, car and camera |
 | F12 / Esc | Save PNG plus state JSON / close |

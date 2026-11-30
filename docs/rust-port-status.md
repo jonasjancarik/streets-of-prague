@@ -789,3 +789,17 @@ default output callback passes hold/mute/toggle/start transitions and six normal
 footfall submissions. Hardware loudness/interruption, full settings, roof inputs,
 all remaining producers and performance acceptance remain open. See
 [context clock](rust-audio-context-clock.md).
+
+The source foreground horn/bell DSP and actual native Q press/release/M-toggle
+wiring are integrated. Normal timed car entry/exit, repeated press, held-context
+release, actual callback time and HUD views pass. Heavy/bike sound capability is
+not vehicle admission; traffic/transit horns and scare-ahead behavior remain open.
+See [foreground horn](rust-foreground-horn.md).
+
+Bridge fall/shore ownership, the Physical rim solver and world rim/cache query
+kernel now have separate source fixtures and explicit failure/readiness contracts.
+The full source movement adapter and real streamed provider remain required;
+the native MVP still does not acquire those behaviors from helper presence alone.
+Pure global lighting and inactive Standard scattering/DFG helpers also pass their
+source tests; active shared lighting, all material families and HDR grade remain
+separate renderer gates.

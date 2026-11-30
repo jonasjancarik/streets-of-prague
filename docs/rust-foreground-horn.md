@@ -7,6 +7,23 @@ otherwise car. Source tram driving rings its transit bell separately and a
 helicopter does not select this car horn. Supporting a sound kind does not admit
 an unsupported vehicle body or handling mode. Physical remains the only handling.
 
+Native streamed play now maps Q press/release and the opt-in horn command through
+the same source honk input boundary. Actual on-foot presses release instead of
+becoming an occupied-car horn. Leaving the car, focus loss, occlusion and suspend
+release held input. M maps the source sound toggle; it does not fabricate a horn
+release just because the master is muted. Status reads do not repeat input calls.
+The earlier bounded viewer retains its diagnostic Q camera shortcut. All currently
+admitted four-wheel bodies are ordinary source cars; Heavy sound capability does
+not invent a heavy gameplay chassis. Trams, traffic toots, scare-ahead responses,
+helicopters and genuine live bikes remain their own integration gates.
+
+The real default-output callback scene passes six FPV footfalls and seven horn
+input/release calls, including normal timed entry/exit, repeated press, held-context
+release and zero queue/bell overflow. The new controls caption is inspected in
+normal overhead and eye-height captures. All 31 selected audio/native-producer
+CPU tests, strict native Clippy and shared Wasm checks pass. These are correctness
+checks, not hardware loopback/loudness, full device interruption or FPS evidence.
+
 The source lazy Horn singleton has two saw notes (car 415/523 Hz, heavy 262/330,
 moto 620/780), a 2600 Hz lowpass with Q 0.7 dB, and 95 Hz sine amplitude modulation
 with base 0.85/depth 0.15. Frequency targets use 0.005 s; horn gain 0.16 rises

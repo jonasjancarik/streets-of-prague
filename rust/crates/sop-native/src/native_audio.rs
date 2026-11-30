@@ -36,6 +36,9 @@ pub struct Events {
     passage: sop_world::sound_surface::PassageCache,
     shelter: Option<f64>,
     shelter_error: Option<sop_world::sound_surface::Error>,
+    horn_held: bool,
+    horn_calls: u64,
+    horn_last: Option<audio::HornSubmission>,
 }
 impl Default for Events {
     fn default() -> Self {
@@ -56,6 +59,9 @@ impl Default for Events {
             passage: Default::default(),
             shelter: Some(0.),
             shelter_error: None,
+            horn_held: false,
+            horn_calls: 0,
+            horn_last: None,
         }
     }
 }
@@ -81,6 +87,8 @@ impl Events {
         self.passage.reset();
         self.shelter = Some(0.);
         self.shelter_error = None;
+        self.horn_held = false;
+        self.horn_last = None;
         if let Some(sound) = sound {
             sound.begin_epoch(self.epoch());
         }
@@ -93,6 +101,28 @@ impl Events {
     }
     pub fn gait_active(&self) -> bool {
         self.gait_active
+    }
+    pub fn horn_held(&self) -> bool {
+        self.horn_held
+    }
+    pub fn horn(&mut self, on: bool, game: &Game, sound: Option<&mut audio::Sound>) {
+        use sop_core::{driving::VehicleKind, two_wheel::Kind};
+        // All admitted four-wheel classes are source ordinary cars, not heavies.
+        let kind = if game.driving {
+            match game.car.kind() {
+                VehicleKind::TwoWheel(Kind::Bike) => audio::HornKind::Bike,
+                VehicleKind::TwoWheel(Kind::Moto) => audio::HornKind::Moto,
+                VehicleKind::FourWheel(_) => audio::HornKind::Car,
+            }
+        } else {
+            audio::HornKind::Car
+        };
+        self.horn_held = on && game.driving;
+        self.horn_calls = self
+            .horn_calls
+            .checked_add(1)
+            .expect("horn input count exhausted");
+        self.horn_last = sound.map(|s| s.horn(self.horn_held, kind));
     }
     pub fn gait_motion(&self) -> [f64; 2] {
         [self.gait.rise(), self.gait.sway()]
@@ -256,6 +286,7 @@ impl Events {
     }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let mut value = self.base_status(sound);
+        value["horn"] = serde_json::json!({"held":self.horn_held,"calls":self.horn_calls,"last":self.horn_last.map(|v|format!("{v:?}")),"stats":sound.map(|s|{let v=s.horn_stats();serde_json::json!({"queue_full":v.queue_full,"bell_full":v.bell_full,"retired":v.retired})})});
         value["mix"]=sound.map(|s|{let m=s.mix_stats();serde_json::json!({"queue_full":m.queue_full,"stale":m.stale,"duplicate":m.duplicate,"ducked":m.ducked,"duck_guard":m.duck_guard})}).into();
         value["feet"] = serde_json::json!({"active":self.gait_active,"contacts":self.contacts,"calls":self.foot_calls,"phase":self.gait.phase,"strength":self.gait.strength,"landing":self.gait.landing,"shelter":self.shelter,"shelter_error":self.shelter_error.map(|e|format!("{e:?}")),"recent":self.feet.iter().map(|r|serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"kind":match r.input.kind{Contact::Step=>"step",Contact::Land=>"land"},"strength":r.input.strength,"footing":r.input.footing,"world_error":r.error.map(|e|format!("{e:?}")),"shelter":r.input.shelter,"delivery":r.result.map_or_else(||"no_device".to_owned(),|s|format!("{s:?}"))})).collect::<Vec<_>>()});
         value

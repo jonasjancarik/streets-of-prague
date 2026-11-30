@@ -971,6 +971,10 @@ impl App {
     }
     fn refresh(&mut self, dt: f64) {
         self.sync_audio_state();
+        if self.audio_events.horn_held() && !self.game.driving {
+            self.audio_events
+                .horn(false, &self.game, self.sound.as_mut());
+        }
         let Some(mvp) = &self.mvp else {
             return;
         };
@@ -1188,7 +1192,11 @@ impl App {
                         if g.driving { "EXIT CAR" } else { "ENTER CAR" }
                     )
                 },
-                "RIGHT MOUSE ORBIT   C CENTRE   1 TPV  2 TOP  3 EYE".into(),
+                if self.streaming.is_some() {
+                    "Q HORN   M MUTE   RIGHT MOUSE ORBIT   1 TPV  2 TOP  3 EYE".into()
+                } else {
+                    "RIGHT MOUSE ORBIT   C CENTRE   1 TPV  2 TOP  3 EYE".into()
+                },
                 format!(
                     "{} {:02.0}:{:02.0}   {:.0} KC{}",
                     ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][clock.day() as usize],
@@ -1331,6 +1339,7 @@ impl App {
                 }
             }
             Command::AudioStart => self.audio_gesture(),
+            Command::Horn { on } => self.audio_events.horn(on, &self.game, self.sound.as_mut()),
             Command::Step { dt, input } => {
                 if !self.options.scripted {
                     error = Some("step requires --scripted".into());
@@ -1497,6 +1506,11 @@ impl ApplicationHandler<Event> for App {
         self.initializing = false;
         self.gpu = None;
         self.sync_audio_state();
+        self.keys.clear();
+        self.input = Controls::default();
+        self.mouse_down = false;
+        self.audio_events
+            .horn(false, &self.game, self.sound.as_mut());
         tracing::info!("suspended: surface released");
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
@@ -1699,6 +1713,13 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::Occluded(value) => {
                 self.occluded = value;
                 self.sync_audio_state();
+                if value {
+                    self.keys.clear();
+                    self.input = Controls::default();
+                    self.mouse_down = false;
+                    self.audio_events
+                        .horn(false, &self.game, self.sound.as_mut());
+                }
                 self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
             }
@@ -1707,6 +1728,8 @@ impl ApplicationHandler<Event> for App {
                 self.keys.clear();
                 self.input = Controls::default();
                 self.mouse_down = false;
+                self.audio_events
+                    .horn(false, &self.game, self.sound.as_mut());
                 self.last_frame = Instant::now();
             }
             WindowEvent::MouseInput {
@@ -1770,8 +1793,27 @@ impl ApplicationHandler<Event> for App {
                         jump: self.input.jump,
                         ..Default::default()
                     };
+                    if self.streaming.is_some()
+                        && key == KeyCode::KeyQ
+                        && event.state == ElementState::Released
+                    {
+                        self.audio_events
+                            .horn(false, &self.game, self.sound.as_mut());
+                    }
                     if event.state == ElementState::Pressed && !event.repeat {
                         match key {
+                            KeyCode::KeyQ => {
+                                if self.streaming.is_some() {
+                                    self.audio_events
+                                        .horn(true, &self.game, self.sound.as_mut());
+                                } else {
+                                    self.game.orbit_yaw += 0.4;
+                                }
+                            }
+                            KeyCode::KeyM if self.streaming.is_some() => {
+                                let request = self.audio_clock.toggle();
+                                self.audio_request(request);
+                            }
                             KeyCode::Space if !self.game.driving && !self.game.paused => {
                                 self.input.jump = true
                             }
@@ -1804,7 +1846,6 @@ impl ApplicationHandler<Event> for App {
                             KeyCode::Digit1 => self.game.view = View::Third,
                             KeyCode::Digit2 => self.game.view = View::Overhead,
                             KeyCode::Digit3 => self.game.view = View::Eye,
-                            KeyCode::KeyQ => self.game.orbit_yaw += 0.4,
                             KeyCode::KeyC => {
                                 self.game.orbit_yaw = 0.;
                                 self.game.orbit_pitch = 0.;
