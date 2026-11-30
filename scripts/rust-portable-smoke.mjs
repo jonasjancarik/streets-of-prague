@@ -51,6 +51,11 @@ function valid(s){
   if(s.tile_errors?.length)assert.fail(JSON.stringify(s.tile_errors));
   return s;
 }
+export function resumeNeedsBoarding(s){
+  if(s.game.driving&&!s.game.boarding.play)return false;
+  assert.equal(s.game.boarding.play?.kind,'in','resume requires occupied hatch or real source entry');
+  return true;
+}
 export function selfTest(){
   const p='C:\\preview & 3\\Streets of Prague (preview) & 3';
   const args=launcherArguments(p,'play.cmd',34567,'hand:1796070000000');
@@ -70,6 +75,11 @@ export function selfTest(){
   assert(!confirmsPort(JSON.stringify({...actual,target:'other_server'}),52927));
   assert(!confirmsPort(JSON.stringify({...actual,fields:{...actual.fields,port:'52927'}}),52927));
   assert(!confirmsPort('{"fields":"native test API listening port=52927"',52927));
+  assert(!resumeNeedsBoarding({game:{driving:true,boarding:{play:null}}}));
+  assert(resumeNeedsBoarding({game:{driving:false,boarding:{play:{kind:'in',phase:'walk',t:0}}}}));
+  assert(resumeNeedsBoarding({game:{driving:true,boarding:{play:{kind:'in',phase:'sit'}}}}));
+  assert.throws(()=>resumeNeedsBoarding({game:{driving:false,boarding:{play:null}}}));
+  assert.throws(()=>resumeNeedsBoarding({game:{driving:false,boarding:{play:{kind:'out'}}}}));
   console.log('Portable smoke CPU contracts passed; no launcher/game was run.');
 }
 
@@ -135,7 +145,9 @@ export async function main(argv){
   async function stop(){
     const a=active;await call({op:'shutdown'});const until=Date.now()+20000;
     while(!a.exited&&Date.now()<until){check();await sleep(30);}assert(a.exited,'launcher/final-save exit timeout');
-    const result=await a.done;receipt.runs[a.number].exit=result;assert.equal(result.code,0,a.console);
+    const result=await a.done;receipt.runs[a.number].exit=result;
+    receipt.runs[a.number].cleanup={exited:a.exited,method:'observed_launcher_exit'};
+    assert.equal(result.code,0,a.console);
     const log=read(logPath);assert(!/panicked|uncaptured GPU error/i.test(log.toString('utf8')),log.toString('utf8'));
     writeFileSync(join(out,`launcher-${a.number}.log`),a.console);writeFileSync(join(out,`native-${a.number}.log`),log);active=null;
   }
@@ -169,9 +181,21 @@ export async function main(argv){
     assert(!s.save.busy&&s.save.completed>completed&&/^hand:\d+$/.test(s.save.last_slot),'real F5/manual timestamp save failed');
     const saved={slot:s.save.last_slot,sha256:hash(read(savedFile(profile,s.save.last_slot),1024*1024)),game:s.game,progress:s.progress};receipt.saved=saved;
     await stop();s=await start('play.cmd',saved.slot);
-    assert(s.game.driving,'launcher resume lost occupied hatch');assert(Math.hypot(s.game.car.x-saved.game.car.x,s.game.car.y-saved.game.car.y)<.003,'launcher resume changed saved position');
+    assert(Math.hypot(s.game.car.x-saved.game.car.x,s.game.car.y-saved.game.car.y)<.003,'launcher resume changed saved position');
     for(const key of ['clock','money','health','season'])assert.equal(s.progress[key],saved.progress[key],`launcher resume ${key}`);
     assert.equal(hash(read(savedFile(profile,saved.slot),1024*1024)),saved.sha256,'manual document changed');
+    // Shipped Hatch restore enters through the ordinary source GetIn sequence.
+    // Check restored progress before advancing it, then finish genuine boarding.
+    const resumed={clock:s.progress.clock,boarding:s.game.boarding.play,driving:s.game.driving};
+    const beforeSteps=fixed.stats.completed,beforeSeconds=fixed.stats.simulated_seconds;
+    for(let n=0;n<360&&resumeNeedsBoarding(s);n++)s=await step();
+    assert(s.game.driving&&!s.game.boarding.play,'bounded source resume boarding did not finish');
+    const clockDelta=(s.progress.clock-resumed.clock+604800)%604800;
+    const seconds=fixed.stats.simulated_seconds-beforeSeconds;
+    assert(Math.abs(clockDelta-seconds)<1e-6,'resume boarding clock differs from actual fixed simulation time');
+    receipt.resume_boarding={initial:resumed,completed_steps:fixed.stats.completed-beforeSteps,
+      simulated_seconds:seconds,clock_after:s.progress.clock,clock_delta:clockDelta};
+    mark('resumed-source-boarding-finished',s);
     await capture('resumed-third','third');await stop();
     if(argv.includes('--city-life')){
       s=await start('play-city-life.cmd');const positions=new Map();let moved=false;
