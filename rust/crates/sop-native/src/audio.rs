@@ -49,6 +49,8 @@ pub use foreground::{
 )]
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[cfg(test)]
+mod crash_ready;
+#[cfg(test)]
 mod lifecycle;
 // CPU-only bridge for the sibling native traffic producer's tests. No device
 // constructor or production Sound/Voice ownership boundary changes.
@@ -174,8 +176,8 @@ pub use ambience_spatial::{
     reason = "Integration owner prepares actual source crash recordings off-thread"
 )]
 pub use crash::recordings::{
-    Error as CrashRecordingError, Name as CrashClip, Recording as PreparedCrashRecording,
-    prepare as prepare_crash_recording,
+    Error as CrashRecordingError, Name as CrashClip, Readiness as CrashRecordingReadiness,
+    Recording as PreparedCrashRecording, prepare as prepare_crash_recording,
 };
 #[allow(
     unused_imports,
@@ -258,6 +260,7 @@ pub struct Clip {
     stereo: Arc<Vec<[f32; 2]>>,
     rate: u32,
     channels: u8,
+    crash_common: Option<crash::recordings::Common>,
 }
 impl Clip {
     fn silent() -> Self {
@@ -266,6 +269,7 @@ impl Clip {
             stereo: Arc::new(Vec::new()),
             rate: 44100,
             channels: 1,
+            crash_common: None,
         }
     }
     pub fn ready(&self) -> bool {
@@ -275,6 +279,7 @@ impl Clip {
 pub async fn clips(source: &impl AssetSource) -> Result<Vec<Clip>> {
     let mut clips = Vec::new();
     let mut decoded_bytes = 0usize;
+    let mut common = crash::recordings::CommonBuilder::new();
     for file in [
         "engine-idle.wav",
         "engine-mid.wav",
@@ -284,6 +289,45 @@ pub async fn clips(source: &impl AssetSource) -> Result<Vec<Clip>> {
         "crash-car-2.m4a",
         "bump-door.m4a",
     ] {
+        if file == "crash-car-2.m4a" {
+            let decoded = crash::recordings::prepare(source, CrashClip::Car2).await;
+            let clip = match decoded {
+                Ok(recording)
+                    if decoded_bytes.saturating_add(recording.samples().len() * 12)
+                        <= 64 * 1024 * 1024 =>
+                {
+                    let samples = recording.shared_samples();
+                    let stereo = Arc::new(samples.iter().map(|&sample| [sample; 2]).collect());
+                    decoded_bytes += samples.len() * 12;
+                    if let Err(error) =
+                        common.push(recording, true, 64 * 1024 * 1024 - decoded_bytes)
+                    {
+                        common.failures[CrashClip::Car2 as usize] = Some(error.failure);
+                        tracing::warn!(%error,"optional crash recording unavailable");
+                    }
+                    Clip {
+                        samples,
+                        stereo,
+                        rate: 44100,
+                        channels: 1,
+                        crash_common: None,
+                    }
+                }
+                Ok(_) => {
+                    common.failures[CrashClip::Car2 as usize] =
+                        Some(crash::recordings::Failure::BankFull);
+                    tracing::warn!("Car2 shared audio bank unique PCM cap exceeded");
+                    Clip::silent()
+                }
+                Err(error) => {
+                    common.failures[CrashClip::Car2 as usize] = Some(error.failure);
+                    tracing::warn!(%error,"optional crash recording unavailable");
+                    Clip::silent()
+                }
+            };
+            clips.push(clip);
+            continue;
+        }
         let decoded = async {
             let bytes = source.read(&format!("audio/{file}")).await?;
             ensure!(
@@ -329,6 +373,7 @@ pub async fn clips(source: &impl AssetSource) -> Result<Vec<Clip>> {
                 stereo: Arc::new(stereo),
                 rate,
                 channels: channels as u8,
+                crash_common: None,
             })
         }
         .await;
@@ -343,6 +388,29 @@ pub async fn clips(source: &impl AssetSource) -> Result<Vec<Clip>> {
             }
         });
     }
+    for name in crash::recordings::COMMON_CARS {
+        if name == CrashClip::Car2 {
+            continue;
+        }
+        match crash::recordings::prepare(source, name).await {
+            Ok(recording) => {
+                match common.push(recording, false, 64 * 1024 * 1024 - decoded_bytes) {
+                    Ok(bytes) => decoded_bytes += bytes,
+                    Err(error) => {
+                        common.failures[name as usize] = Some(error.failure);
+                        tracing::warn!(%error,"optional crash recording unavailable");
+                    }
+                }
+            }
+            Err(error) => {
+                common.failures[name as usize] = Some(error.failure);
+                tracing::warn!(%error,"optional crash recording unavailable");
+            }
+        }
+    }
+    // Preserve all seven established generic indices; immutable optional crash
+    // metadata rides with Clip5, including independently failed asset outcomes.
+    clips[5].crash_common = Some(common.finish());
     Ok(clips)
 }
 pub struct Parameters {
@@ -517,9 +585,12 @@ impl Sound {
         let (rotors, rotor_dsp) = rotor::Control::new(foreground.noise())
             .map_err(|e| anyhow::anyhow!("source rotor initialization: {e:?}"))?;
         let (ambience, ambience_dsp) = ambience::LoopControl::new();
-        let (crashes, crash_dsp) =
+        let (mut crashes, crash_dsp) =
             crash::transport::Control::new(foreground.noise(), mix.shared.clone())
                 .map_err(|e| anyhow::anyhow!("source crash initialization: {e:?}"))?;
+        for common in clips.iter().filter_map(|clip| clip.crash_common.as_ref()) {
+            crashes.attach_common(common);
+        }
         let processor = processor.with_crashes(crash_dsp);
         let (horn, horn_dsp) = horn::Control::new();
         let (toots, toot_dsp) = toot::Control::new();
@@ -826,6 +897,9 @@ impl Sound {
     pub fn crash_retained_pcm_bytes(&self) -> usize {
         self.crashes.retained_pcm_bytes()
     }
+    pub fn crash_recording_readiness(&self) -> CrashRecordingReadiness {
+        self.crashes.recording_readiness()
+    }
 }
 #[allow(
     dead_code,
@@ -1056,6 +1130,7 @@ mod tests {
             stereo: Arc::new(stereo),
             rate: 44100,
             channels: 1,
+            crash_common: None,
         };
         let (mut mix, processor) = mixer::Control::new();
         let (mut foreground, dsp) = foreground::Foreground::new(7);

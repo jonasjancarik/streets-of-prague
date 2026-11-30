@@ -53,6 +53,22 @@ pub const NAMES: [Name; 13] = [
     Name::Body1,
     Name::Body2,
 ];
+pub(in crate::audio) const COMMON_CARS: [Name; 7] = [
+    Name::Car1,
+    Name::Car2,
+    Name::Car3,
+    Name::Mid,
+    Name::Bump1,
+    Name::Bump2,
+    Name::Bump3,
+];
+const COMMON_MASK: u16 = (1 << Name::Car1 as usize)
+    | (1 << Name::Car2 as usize)
+    | (1 << Name::Car3 as usize)
+    | (1 << Name::Mid as usize)
+    | (1 << Name::Bump1 as usize)
+    | (1 << Name::Bump2 as usize)
+    | (1 << Name::Bump3 as usize);
 impl Name {
     pub fn tag(self) -> &'static str {
         match self {
@@ -106,7 +122,7 @@ impl Name {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Failure {
     Read,
     EncodedLimit,
@@ -142,9 +158,10 @@ fn error(name: Name, failure: Failure, detail: impl Into<String>) -> Error {
         detail: detail.into(),
     }
 }
+#[derive(Clone)]
 pub struct Recording {
     name: Name,
-    samples: Arc<[f32]>,
+    samples: Arc<Vec<f32>>,
     encoded: usize,
     pub priming: usize,
     pub trailing: usize,
@@ -158,6 +175,9 @@ pub struct EditMetadata {
     pub media_time: u64,
 }
 impl Recording {
+    pub(in crate::audio) fn shared_samples(&self) -> Arc<Vec<f32>> {
+        self.samples.clone()
+    }
     pub fn name(&self) -> Name {
         self.name
     }
@@ -235,7 +255,7 @@ pub fn decode(name: Name, bytes: Vec<u8>) -> Result<Recording, Error> {
     drop(decoder);
     Ok(Recording {
         name,
-        samples: samples.into(),
+        samples: Arc::new(samples),
         encoded,
         priming: edit.skip,
         trailing: count - edit.skip - edit.frames,
@@ -246,6 +266,117 @@ pub fn decode(name: Name, bytes: Vec<u8>) -> Result<Recording, Error> {
             media_time: edit.media_time,
         },
     })
+}
+/// Immutable worker result, cheaply shared across actual context/device retry.
+#[derive(Clone)]
+pub(in crate::audio) struct Common {
+    pub records: Arc<[Recording]>,
+    pub failures: [Option<Failure>; 13],
+    pub generic_mask: u16,
+}
+pub(in crate::audio) struct CommonBuilder {
+    records: Vec<Recording>,
+    pub failures: [Option<Failure>; 13],
+    generic_mask: u16,
+    encoded: usize,
+    pcm: usize,
+}
+impl CommonBuilder {
+    pub fn new() -> Self {
+        Self {
+            records: Vec::with_capacity(7),
+            failures: [None; 13],
+            generic_mask: 0,
+            encoded: 0,
+            pcm: 0,
+        }
+    }
+    pub fn push(
+        &mut self,
+        recording: Recording,
+        shared_generic: bool,
+        remaining_unique: usize,
+    ) -> Result<usize, Error> {
+        let n = recording.name;
+        let bytes = recording.pcm_bytes();
+        let unique = if shared_generic { 0 } else { bytes };
+        if !COMMON_CARS.contains(&n) || self.records.iter().any(|r| r.name == n) {
+            return Err(error(
+                n,
+                Failure::Duplicate,
+                "duplicate/unsupported common-car attachment",
+            ));
+        }
+        if self.encoded.saturating_add(recording.encoded) > ENCODED_BANK
+            || self.pcm.saturating_add(bytes) > PCM_BANK
+            || unique > remaining_unique
+        {
+            return Err(error(
+                n,
+                Failure::BankFull,
+                "common-car bank or shared64MiB unique PCM cap",
+            ));
+        }
+        self.encoded += recording.encoded;
+        self.pcm += bytes;
+        if shared_generic {
+            self.generic_mask |= 1 << n as usize;
+        }
+        self.records.push(recording);
+        Ok(unique)
+    }
+    pub fn finish(self) -> Common {
+        Common {
+            records: self.records.into(),
+            failures: self.failures,
+            generic_mask: self.generic_mask,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Readiness {
+    pub requested_mask: u16,
+    pub ready_mask: u16,
+    pub ready_count: usize,
+    pub common_car_complete: bool,
+    pub logical_pcm_bytes: usize,
+    pub shared_generic_pcm_bytes: usize,
+    pub additional_unique_pcm_bytes: usize,
+    pub encoded_accepted_bytes: usize,
+    pub failures: [Option<Failure>; 13],
+}
+impl Bank {
+    pub(super) fn readiness(
+        &self,
+        requested_mask: u16,
+        generic_mask: u16,
+        failures: [Option<Failure>; 13],
+    ) -> Readiness {
+        let mut ready_mask = 0u16;
+        let mut shared = 0;
+        for n in NAMES {
+            if let Some(r) = self.shared.clips[n as usize].get() {
+                ready_mask |= 1 << n as usize;
+                if generic_mask & (1 << n as usize) != 0 {
+                    shared += r.pcm_bytes();
+                }
+            }
+        }
+        Readiness {
+            requested_mask,
+            ready_mask,
+            ready_count: self.ready_count(),
+            common_car_complete: ready_mask & COMMON_MASK == COMMON_MASK,
+            logical_pcm_bytes: self.pcm,
+            shared_generic_pcm_bytes: shared,
+            additional_unique_pcm_bytes: self.pcm - shared,
+            encoded_accepted_bytes: self.encoded,
+            failures,
+        }
+    }
+}
+pub(super) fn common_mask() -> u16 {
+    COMMON_MASK
 }
 struct Shared {
     clips: [OnceLock<Recording>; 13],

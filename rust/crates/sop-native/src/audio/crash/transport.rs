@@ -53,6 +53,9 @@ pub struct Control {
     shared: Arc<Shared>,
     mix: Arc<mixer::Shared>,
     bank: recordings::Bank,
+    requested_recordings: u16,
+    generic_recordings: u16,
+    recording_failures: [Option<recordings::Failure>; 13],
 }
 pub(in crate::audio) struct Dsp {
     shared: Arc<Shared>,
@@ -87,6 +90,9 @@ impl Control {
                 shared,
                 mix,
                 bank,
+                requested_recordings: 0,
+                generic_recordings: 0,
+                recording_failures: [None; 13],
             },
             dsp,
         ))
@@ -101,7 +107,33 @@ impl Control {
         self.model.begin_epoch(epoch);
     }
     pub fn attach(&mut self, recording: recordings::Recording) -> Result<(), recordings::Error> {
-        self.bank.attach(recording)
+        let name = recording.name();
+        self.requested_recordings |= 1 << name as usize;
+        let result = self.bank.attach(recording);
+        if result.is_ok() {
+            self.recording_failures[name as usize] = None;
+        }
+        result
+    }
+    pub(in crate::audio) fn attach_common(&mut self, common: &recordings::Common) {
+        self.requested_recordings |= recordings::common_mask();
+        self.generic_recordings |= common.generic_mask;
+        for n in recordings::COMMON_CARS {
+            self.recording_failures[n as usize] = common.failures[n as usize];
+        }
+        for r in common.records.iter() {
+            let n = r.name();
+            if let Err(e) = self.bank.attach(r.clone()) {
+                self.recording_failures[n as usize] = Some(e.failure);
+            }
+        }
+    }
+    pub fn recording_readiness(&self) -> recordings::Readiness {
+        self.bank.readiness(
+            self.requested_recordings,
+            self.generic_recordings,
+            self.recording_failures,
+        )
     }
     pub fn retained_pcm_bytes(&self) -> usize {
         self.bank.pcm_bytes()

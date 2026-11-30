@@ -714,6 +714,7 @@ mod tests {
                 stereo: stereo.clone(),
                 rate: 44100,
                 channels: 1,
+                crash_common: None,
             };
         }
         clips

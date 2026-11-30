@@ -2,10 +2,55 @@
 
 This module prepares source crash recipes and individually ready recordings.
 The [retained DSP and Sound facade](rust-crash-dsp-audio.md) are now qualified by
-CPU source comparisons. Actual native collision producers remain unavailable.
+CPU source comparisons. NativeKnownActors body contacts now supply real ordered
+events through the [native contact adapter](rust-traffic-audio.md#native-body-contacts);
+the full source motion-world listener remains a separate admission gate.
 The existing `Game.last_impact` aggregate cannot supply the source event's
 kind, contact, mass, ordering or object lifetimes and must not be used as one.
 Physical remains the only handling mode.
+
+## Runnable common-car recording attachment
+
+The existing audio worker prepares Mid, Car1/2/3 and Bump1/2/3 independently,
+covering all source selections for the admitted native car contacts. The seven
+generic clip indices remain unchanged. Immutable recording metadata rides with
+Clip 5; constructor attachment publishes the actual ready records before the
+Voice/sink can start. There are no new context, clock or RNG draws, no choice
+among ready alternatives, and no callback PCM/refcount work. A missing selected
+name still follows the existing source procedural fallback.
+
+The old generic Car2 decode yielded 130,048 mono samples at 44.1 kHz. The existing
+qualified MP4 edit reader derives 1,024 priming and 252 trailing samples for the
+actual source timeline of 128,772 frames. Car2 now takes that qualified decode
+path once, sharing the same immutable mono allocation with Clip 5 and the crash bank.
+The legacy generic stereo representation duplicates this genuinely mono asset;
+the crash source itself uses the original mono PCM. Other generic recordings,
+including the door, keep their existing path. Each additional common recording
+is decoded once with the already qualified source decoder; no new codec/SRC or
+precision corpus is introduced.
+
+Readiness reports requested/ready name masks, per-name failure, common-car
+completion, accepted encoded sizes, logical crash PCM and its generic alias.
+Do not double-charge the shared Car2 mono allocation. The current seven files
+accept 137,805 encoded bytes and 1,883,956 logical mono bytes. Of those, 515,088
+bytes alias Clip 5 and 1,368,868 are additional unique PCM. The actual combined
+generic and crash bank has 12,654,904 unique PCM bytes. Metadata/Arc headers and decoder scratch are
+separate. Overlapping contexts/device retries share these immutable PCM owners.
+
+Admission retains the existing 256 KiB encoded/four-second mono 44.1 kHz profile per
+recording, 2 MiB encoded/8 MiB logical crash-bank bounds, plus 64 MiB combined unique
+generic/crash PCM. Preparation is sequential and failures remain independent.
+AssetSource's existing read limits govern input allocation before the decoder
+can reject an oversized response; these are not hard process/network heap caps.
+Decoder/input scratch is transient, with no additional bulk mono copy at Arc
+publication. The callback retains only its existing fixed event/part budgets.
+
+Three actual-asset/Voice tests verify shared Car2 ownership, all seven ready,
+missing-Car2 fallback while six other names are ready, constructor RNG invariance,
+audibility, hold/mute/epoch behavior and zero callback heap/PCM-owner destruction.
+At the unchanged source gains, the 5.313 m/s Car2 case's first 100 ms measures
+-25.60 dBFS RMS and -13.66 dBFS peak. These are offline measurements, not a live
+device/loudness judgment. Native impact acceptance remains serialized at root.
 
 ## Source contract
 

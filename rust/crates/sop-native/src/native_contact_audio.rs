@@ -136,7 +136,8 @@ impl State {
             "duplicate_steps":self.duplicate_steps,"refused_steps":self.refused_steps,"event_cap":EVENTS,
             "last_input":self.last_input().map(|i|serde_json::json!({"a":i.a,"b":i.b,"speed":i.speed,"kind":"car","point":[i.x,i.y],"mass":i.mass})),
             "last_submit":self.last_submit.map(|s|format!("{s:?}")),
-            "backend":sound.map(|s|{let b=s.crash_stats();serde_json::json!({"slots_full":b.slots_full,"pending_full":b.pending_full,"mixer_full":b.mixer_full,"invalid":b.invalid,"retired":b.retired})})})
+            "backend":sound.map(|s|{let b=s.crash_stats();serde_json::json!({"slots_full":b.slots_full,"pending_full":b.pending_full,"mixer_full":b.mixer_full,"invalid":b.invalid,"retired":b.retired})}),
+            "recordings":sound.map(audio::Sound::crash_recording_readiness)})
     }
 }
 fn key(key: Key, foreground: u64) -> u64 {

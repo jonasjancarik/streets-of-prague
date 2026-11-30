@@ -16,6 +16,7 @@ fn playing_is_admission_not_a_second_audio_clock() {
         stereo,
         rate: 44100,
         channels: 1,
+        crash_common: None,
     };
     let (mix, processor) = mixer::Control::new();
     let (fg, dsp) = foreground::Foreground::new(7);
@@ -107,6 +108,7 @@ fn source_suspend_resume_and_mute_preserve_voices_returns_and_compressor() {
             stereo: Arc::new(stereo),
             rate: 44100,
             channels: 1,
+            crash_common: None,
         };
         let (mix, processor) = mixer::Control::new();
         let (fg, dsp) = foreground::Foreground::new(7);

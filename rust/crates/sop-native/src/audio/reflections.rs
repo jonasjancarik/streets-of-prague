@@ -121,6 +121,7 @@ mod tests {
                 stereo: Arc::new(stereo),
                 rate: bank_rate as u32,
                 channels: channels as u8,
+                crash_common: None,
             };
             let (mix, processor) = mixer::Control::with_settings(
                 mixer::Volumes::default(),
