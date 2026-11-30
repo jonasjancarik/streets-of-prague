@@ -33,3 +33,22 @@ Focused checks reuse the existing actual TS Car.move and Physical contact
 oracles. They cover Hatch/Bike/Moto wall speed/point/mass, the exact threshold,
 real landing before wall, no wall inferred from a preexisting aggregate, and
 drain/pause/held/serde reset. Original Physical and native gameplay checks pass.
+
+
+The native audio boundary consumes this owned batch through
+`Events::crashes(impacts, actual_car_key, PassingListener, sound.as_mut())`.
+The host calls it immediately after tick and before controller fall/exit, using
+that body's real current lifetime key and listener. It maps each original
+ImpactKind directly to the existing crash backend, preserving point, closing
+speed, mass and order. It reads no replacement Game body or aggregate impact.
+The backend keeps its existing source hold/distance/cooldown and sample/procedural
+rules; this adapter adds no DSP or retry queue.
+
+The shared audio sequence stamps a fixed-capacity 64-record diagnostic history
+under `audio_events.crashes` (where the host installs Events.status), including
+actual body key, listener and backend delivery. Missing audio records
+`no_device`, without later replay. Scene reset clears pending history; the
+cumulative observed counter remains diagnostic. Zero body keys refuse before
+mutation. A second Game drain is empty. Focused CPU checks exercise genuine
+Hatch/Bike/Moto map-collision batches, real city identity retained across body
+replacement, bounded history/reset and the existing offline crash backend.

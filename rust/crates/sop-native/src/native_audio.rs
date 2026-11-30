@@ -19,11 +19,20 @@ struct FootRecord {
     error: Option<sop_world::sound_surface::Error>,
     result: Option<audio::Submit>,
 }
+#[derive(Clone, Copy)]
+struct CrashRecord {
+    stamp: EventStamp,
+    input: audio::CrashInput,
+    listener: audio::CrashListener,
+    result: Option<audio::CrashSubmission>,
+}
 pub struct Events {
     epoch: u32,
     sequence: u64,
     total: u64,
     recent: VecDeque<DoorRecord>,
+    crashes: VecDeque<CrashRecord>,
+    crash_total: u64,
     pub foreground: Option<audio::ForegroundSubmission>,
     surface: Option<Result<sop_world::sound_surface::TyreSurface, sop_world::sound_surface::Error>>,
     surface_t: f64,
@@ -50,6 +59,8 @@ impl Default for Events {
             sequence: 0,
             total: 0,
             recent: VecDeque::with_capacity(HISTORY),
+            crashes: VecDeque::with_capacity(HISTORY),
+            crash_total: 0,
             foreground: None,
             surface: None,
             surface_t: 0.,
@@ -86,6 +97,7 @@ impl Events {
         self.epoch = epoch;
         self.sequence = 0;
         self.recent.clear();
+        self.crashes.clear();
         self.foreground = None;
         self.surface = None;
         self.surface_t = 0.;
@@ -319,8 +331,76 @@ impl Events {
             });
         }
     }
+    /// Drain the actual successful occupied native step immediately, before
+    /// ownership/health/throw transitions. This consumes copied real events,
+    /// never reads Game.last_impact or manufactures a missing ground producer.
+    #[allow(
+        dead_code,
+        reason = "Main installs this actual native notification consumer separately"
+    )]
+    pub fn crashes(
+        &mut self,
+        impacts: sop_core::play::native_car::Impacts,
+        car_key: u64,
+        listener: audio::PassingListener,
+        mut sound: Option<&mut audio::Sound>,
+    ) -> Result<(), &'static str> {
+        if car_key == 0 {
+            return Err("native impact body key is absent");
+        }
+        let listener = audio::CrashListener {
+            x: listener.x,
+            y: listener.y,
+            occupied: listener.occupied.map(|c| c.key),
+            right: listener.right,
+        };
+        for impact in impacts.iter() {
+            use sop_core::driving::motion::ImpactKind;
+            let kind = match impact.kind {
+                ImpactKind::Car => audio::CrashKind::Car,
+                ImpactKind::Wall => audio::CrashKind::Wall,
+                ImpactKind::Post => audio::CrashKind::Post,
+                ImpactKind::Fence => audio::CrashKind::Fence,
+                ImpactKind::Hedge => audio::CrashKind::Hedge,
+                ImpactKind::Rail => audio::CrashKind::Rail,
+            };
+            let input = audio::CrashInput {
+                a: car_key,
+                b: None,
+                speed: impact.speed,
+                kind,
+                x: impact.x,
+                y: impact.y,
+                mass: impact.mass,
+            };
+            self.sequence = self
+                .sequence
+                .checked_add(1)
+                .expect("native audio event sequence exhausted");
+            self.crash_total = self
+                .crash_total
+                .checked_add(1)
+                .expect("native crash count exhausted");
+            let stamp = EventStamp {
+                epoch: self.epoch(),
+                sequence: self.sequence,
+            };
+            let result = sound.as_deref_mut().map(|s| s.crash(input, listener));
+            if self.crashes.len() == HISTORY {
+                self.crashes.pop_front();
+            }
+            self.crashes.push_back(CrashRecord {
+                stamp,
+                input,
+                listener,
+                result,
+            });
+        }
+        Ok(())
+    }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let mut value = self.base_status(sound);
+        value["crashes"] = serde_json::json!({"scope":"actual_native_occupied_step_notifications","observed":self.crash_total,"capacity":HISTORY,"recent":self.crashes.iter().map(|r|serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"a":r.input.a,"b":r.input.b,"kind":r.input.kind,"speed":r.input.speed,"point":[r.input.x,r.input.y],"mass":r.input.mass,"listener":{"point":[r.listener.x,r.listener.y],"occupied":r.listener.occupied,"right":r.listener.right.map(|v|[v.x,v.z])},"delivery":r.result.map_or_else(||"no_device".to_owned(),|v|format!("{v:?}"))})).collect::<Vec<_>>()});
         value["horn"] = serde_json::json!({"held":self.horn_held,"calls":self.horn_calls,"last":self.horn_last.map(|v|format!("{v:?}")),"stats":sound.map(|s|{let v=s.horn_stats();serde_json::json!({"queue_full":v.queue_full,"bell_full":v.bell_full,"retired":v.retired})})});
         value["weather"] = serde_json::json!({"calls":self.weather_calls,"last":self.weather_last.map(|v|format!("{v:?}")),"input_error":self.weather_error,"stats":sound.map(|s|{let v=s.weather_stats();serde_json::json!({"queue_full":v.queue_full,"thunder_full":v.thunder_full,"invalid":v.invalid,"retired":v.retired})})});
         value["mix"]=sound.map(|s|{let m=s.mix_stats();serde_json::json!({"queue_full":m.queue_full,"stale":m.stale,"duplicate":m.duplicate,"ducked":m.ducked,"duck_guard":m.duck_guard})}).into();
@@ -390,6 +470,151 @@ pub fn foreground(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn wall_batch(
+        kind: Option<sop_core::two_wheel::Kind>,
+    ) -> (Game, sop_core::play::native_car::Impacts) {
+        struct Wall;
+        impl sop_core::play::Ground for Wall {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, x: f64, _: f64) -> bool {
+                x > 6.
+            }
+        }
+        let mut game = Game::default();
+        game.car = kind.map_or_else(
+            || sop_core::driving::Car::new(5.5, 0., 0.),
+            |k| sop_core::driving::Car::from_two_wheel(k, 5.5, 0., 0.).unwrap(),
+        );
+        game.driving = true;
+        game.car.vx = 8.;
+        game.tick(&Wall, Default::default(), 1. / 60.);
+        let batch = game.take_native_impacts();
+        assert_eq!(batch.iter().count(), 1);
+        (game, batch)
+    }
+    fn crash_listener(key: u64, game: &Game) -> audio::PassingListener {
+        audio::PassingListener {
+            x: game.car.x,
+            y: game.car.y,
+            occupied: Some(audio::PassingOccupied {
+                key,
+                vx: game.car.vx,
+                vy: game.car.vy,
+            }),
+            right: Some(EarRight { x: 1., z: 0. }),
+        }
+    }
+    #[test]
+    fn actual_wall_batch_keeps_owned_cycle_identity_after_exit_and_has_bounded_history() {
+        use sop_core::{
+            city_identity::CityIds,
+            network::{GraphBudget, GraphLimits},
+        };
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let key = lease.id().encoded();
+        let mut events = Events::default();
+        events.doors(1, &Game::default(), None, None);
+        assert_ne!(key, events.car_key());
+        for (i, kind) in [
+            None,
+            Some(sop_core::two_wheel::Kind::Bike),
+            Some(sop_core::two_wheel::Kind::Moto),
+        ]
+        .into_iter()
+        .cycle()
+        .take(70)
+        .enumerate()
+        {
+            let (mut game, batch) = wall_batch(kind);
+            let original = *batch.iter().next().unwrap();
+            let listener = crash_listener(key, &game);
+            // Body ownership may change after capture; the consumer never reads
+            // the replacement Hatch or aliases this genuine city lease to slot2.
+            game.car = sop_core::driving::Car::new(100., 100., 1.);
+            game.driving = false;
+            events.crashes(batch, key, listener, None).unwrap();
+            events
+                .crashes(game.take_native_impacts(), key, listener, None)
+                .unwrap();
+            let record = events.crashes.back().unwrap();
+            assert_eq!(record.stamp.sequence, i as u64 + 2);
+            assert_eq!(record.input.a, key);
+            assert_eq!(record.input.b, None);
+            assert_eq!(record.input.kind, audio::CrashKind::Wall);
+            assert_eq!(
+                [
+                    record.input.x,
+                    record.input.y,
+                    record.input.speed,
+                    record.input.mass
+                ],
+                [original.x, original.y, original.speed, original.mass]
+            );
+            assert_eq!(record.listener.occupied, Some(key));
+            assert_eq!(
+                [record.listener.x, record.listener.y],
+                [listener.x, listener.y]
+            );
+            assert!(record.result.is_none());
+        }
+        assert!(ids.is_live(lease.id()));
+        assert_eq!(events.crashes.len(), HISTORY);
+        assert_eq!(events.crash_total, 70);
+        let status = events.status(None);
+        assert_eq!(status["crashes"]["observed"], 70);
+        assert_eq!(status["crashes"]["recent"][63]["delivery"], "no_device");
+        let (_, batch) = wall_batch(None);
+        assert!(
+            events
+                .crashes(batch, 0, crash_listener(key, &Game::default()), None)
+                .is_err()
+        );
+        assert_eq!(events.sequence, 71);
+        assert_eq!(events.crash_total, 70);
+        events.reset(2, None);
+        assert!(events.crashes.is_empty());
+        assert_eq!(events.sequence, 0);
+        assert_eq!(events.crash_total, 70);
+    }
+    #[test]
+    fn actual_wall_batch_queues_existing_offline_crash_backend_with_occupied_key() {
+        let (game, batch) = wall_batch(Some(sop_core::two_wheel::Kind::Moto));
+        let key = 17;
+        let listener = crash_listener(key, &game);
+        let (mut sound, _voice) = audio::traffic_test_support::context();
+        sound.sync_source_state(
+            sop_app::sound::Gate {
+                running: true,
+                on: true,
+                playing: false,
+            },
+            false,
+        );
+        let mut events = Events::default();
+        events
+            .crashes(batch, key, listener, Some(&mut sound))
+            .unwrap();
+        assert!(
+            matches!(
+                events.crashes[0].result,
+                Some(audio::CrashSubmission::Queued { .. })
+            ),
+            "{:?}",
+            events.crashes[0].result
+        );
+        assert_eq!(events.crashes[0].input.a, key);
+        assert_eq!(events.crashes[0].listener.occupied, Some(key));
+        assert!(
+            events.status(Some(&sound))["crashes"]["recent"][0]["delivery"]
+                .as_str()
+                .unwrap()
+                .starts_with("Queued")
+        );
+    }
+
     #[test]
     fn weather_uses_owned_conditions_and_never_fabricates_unavailable_shelter_or_strikes() {
         let mut events = Events::default();
