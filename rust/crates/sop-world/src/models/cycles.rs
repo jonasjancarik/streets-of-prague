@@ -6,6 +6,9 @@ use sop_core::{driving::CourierColour, two_wheel::Kind};
 use std::{io::Read, sync::Arc};
 #[path = "cycles_descriptor.rs"]
 mod descriptor;
+#[path = "cycles_parts.rs"]
+mod parts;
+pub use parts::{BagMesh, CrankVertex, PreparedParts};
 const ENCODED: &[u8] = include_bytes!("../../../../assets/cycles-v1.bin.gz");
 const DECODED_BYTES: usize = 2_751_152;
 const VERTICES: usize = 50_720;

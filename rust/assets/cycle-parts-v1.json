@@ -1,0 +1,67 @@
+{
+  "schema": "SOPCYP01",
+  "sourceScale": 1.35,
+  "producer": "actual boxGeometry(ground,couriercolour); actual CycleCranks geometry",
+  "sources": [
+    {
+      "file": "src/car.ts",
+      "sha256": "51814db2120f636339c6bee408e4dc0afc82e4d31021f4c18c007157170f4d5b"
+    },
+    {
+      "file": "src/bags.ts",
+      "sha256": "6144550319e109f8ed86653b1522fe8bbcb183c501e54173b522bdea4b674f5b"
+    },
+    {
+      "file": "src/cycleCranks.ts",
+      "sha256": "18460321182744d5db8592cd25c5c7fb1e2c53da8824bf139fa2f6dd10a02931"
+    },
+    {
+      "file": "src/figures.ts",
+      "sha256": "ca8d184e9717568fc1f7f92e3bfe1cb3a64f8ed06e6d504eccb03cff40428d1d"
+    }
+  ],
+  "records": [
+    {
+      "id": 0,
+      "colour": "#d70f64",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "sha256": "c193343cc1e884a47eb8802ea2e737db06e68b6ab5733e35dd02fa37c97aab42"
+    },
+    {
+      "id": 1,
+      "colour": "#2fbf71",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "sha256": "a9ce3bca0846cc3fcd9116f590b194d5d87d644083bd3efb4adf839e5608e9a1"
+    },
+    {
+      "id": 2,
+      "colour": "#0a9fdc",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "sha256": "5dc4269bf820965efd87e9ae31ba2f7a25db86c830215058842ff1ebb9546689"
+    },
+    {
+      "id": 3,
+      "colour": null,
+      "vertices": 24,
+      "indices": 36,
+      "stride": 24,
+      "sha256": "52e2ace2aa0f91cdc380f6b2ee63bba8fd0e9bdec509db842dd823c411213826"
+    }
+  ],
+  "crankColours": [
+    0.2462013214826584,
+    0.30946892499923706,
+    0.32314321398735046,
+    0.03433980792760849,
+    0.0382043719291687,
+    0.03560131415724754
+  ],
+  "bytes": 7608,
+  "sha256": "76a24879ddc99b68fd72b831e6a39afbe16b6bc2cc654f50df3c2259dc84d9ed"
+}
