@@ -4,6 +4,7 @@ use sop_core::Camera;
 use sop_world::{Mesh, Vertex};
 use wgpu::util::DeviceExt;
 pub mod actors;
+pub mod avatar;
 pub mod hatch;
 mod hud;
 use actors::{Actor, Pose};
@@ -45,6 +46,8 @@ pub struct Renderer {
     canopy: Option<canopy::Canopy>,
     hatch: Option<hatch::ReadyHatch>,
     hatch_owner: std::sync::Arc<()>,
+    detailed_avatar: Option<avatar::ReadyAvatar>,
+    detailed_avatar_visible: bool,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -215,6 +218,8 @@ impl Renderer {
             tunnel_materials: None,
             canopy: None,
             hatch: None,
+            detailed_avatar: None,
+            detailed_avatar_visible: false,
             hatch_owner: std::sync::Arc::new(()),
             camera,
             bind,
@@ -326,8 +331,8 @@ impl Renderer {
         car: &sop_world::models::Model,
     ) -> Result<()> {
         anyhow::ensure!(
-            self.hatch.is_none(),
-            "cannot reprepare generic foreground while formed hatch is active"
+            self.hatch.is_none() && self.detailed_avatar.is_none(),
+            "cannot reprepare generic foreground while detailed foreground is active"
         );
         let started = Instant::now();
         avatar.validate_action_atlas(self.device.limits().max_texture_dimension_2d)?;
@@ -569,6 +574,7 @@ impl Renderer {
         self.camera.size()
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
+            + self.retained_detailed_avatar_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -578,9 +584,10 @@ impl Renderer {
                 .sum::<u64>()
             + self.hud.as_ref().map(|h| h.vertices.size()).unwrap_or(0)
     }
-    /// Actual resident RGBA32Float actor frame textures, separate from buffers.
+    /// Resident actor atlas and detailed avatar textures, separate from buffers.
     pub fn retained_actor_texture_bytes(&self) -> u64 {
-        self.actors.iter().map(Actor::texture_bytes).sum()
+        self.actors.iter().map(Actor::texture_bytes).sum::<u64>()
+            + self.retained_detailed_avatar_texture_bytes()
     }
     pub fn draw_frame(
         &self,
@@ -716,7 +723,7 @@ impl Renderer {
             if let Some(pipeline) = &self.actor_pipeline {
                 pass.set_pipeline(pipeline);
                 for (index, actor) in self.actors.iter().enumerate() {
-                    if index == 0 && !self.avatar_visible {
+                    if index == 0 && (!self.avatar_visible || self.detailed_avatar_visible) {
                         continue;
                     }
                     pass.set_bind_group(1, &actor.bind, &[]);
@@ -726,6 +733,13 @@ impl Renderer {
                     stats.actor_draws += 1;
                     stats.triangles += actor.count as u64 / 3;
                 }
+            }
+            if let Some(avatar) = self
+                .detailed_avatar
+                .as_ref()
+                .filter(|_| self.detailed_avatar_visible)
+            {
+                avatar.draw(&mut pass, &mut stats);
             }
             if let Some(hatch) = &self.hatch {
                 // Glazing follows every opaque actor. One double-sided pass,

@@ -119,6 +119,9 @@ pub struct AvatarPhone {
     local: DMat4,
 }
 impl AvatarPhone {
+    pub fn owns(&self, source: &AvatarSource) -> bool {
+        source.owns(&self.owner)
+    }
     pub fn prepare(source: &AvatarSource) -> Result<Self> {
         let hand = source
             .rig

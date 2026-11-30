@@ -1,0 +1,720 @@
+//! Inactive complete Rocketbox GPU resources; explicit view dispatch retains the
+//! simple overhead kit. No file IO, animation transitions or first-use resources.
+use crate::{Renderer, actors::Actor, diagnostics::DrawStats};
+use anyhow::{Result, ensure};
+use sop_world::models::{
+    ActorVertex, ModelIdentity,
+    avatar::{
+        AvatarAlpha, AvatarDrawPacket, AvatarDyeRegions, AvatarSource, AvatarSurfaceVertex,
+        AvatarUniform, PreparedAvatar,
+        texture::{Texture, TextureSpace},
+    },
+};
+use std::{ops::Range, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_AVATAR_GPU_BYTES: usize = 64 * 1024 * 1024;
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct MaterialUniform {
+    pub dye: AvatarDyeRegions,
+    pub base: [f32; 4],
+    /// normalScale.xy, alpha cutoff (-1 opaque), roughness.
+    pub surface: [f32; 4],
+    /// normal map, body dye, vertex colors, metallic.
+    pub flags: [f32; 4],
+}
+impl MaterialUniform {
+    pub fn body(source: &PreparedAvatar, draw: usize) -> Self {
+        let d = &source.source.draws[draw];
+        let m = &source.source.materials[d.material];
+        Self {
+            dye: source.wardrobe.regions(),
+            base: m.base_color,
+            surface: [
+                m.normal_scale[0],
+                m.normal_scale[1],
+                match m.alpha {
+                    AvatarAlpha::Opaque => -1.,
+                    AvatarAlpha::Mask(c) => c,
+                },
+                m.roughness,
+            ],
+            flags: [
+                f32::from(m.normal_image.is_some()),
+                f32::from(m.name.ends_with("_body")),
+                f32::from(d.vertex_colors),
+                m.metallic,
+            ],
+        }
+    }
+    fn phone(source: &PreparedAvatar) -> Self {
+        Self {
+            dye: bytemuck::Zeroable::zeroed(),
+            base: [
+                source.phone.color[0],
+                source.phone.color[1],
+                source.phone.color[2],
+                1.,
+            ],
+            surface: [1., 1., -1., 1.],
+            flags: [0.; 4],
+        }
+    }
+}
+pub fn sampler() -> wgpu::SamplerDescriptor<'static> {
+    wgpu::SamplerDescriptor {
+        label: Some("source avatar repeat linear authored mips"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: 1,
+        ..Default::default()
+    }
+}
+pub fn vertex_layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
+    const SURFACE: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![5=>Float32x2,6=>Float32];
+    [
+        Actor::layout(),
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<AvatarSurfaceVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &SURFACE,
+        },
+    ]
+}
+#[derive(Clone, Copy, Debug)]
+pub struct AvatarGpuBytes {
+    pub buffers: u64,
+    pub textures: u64,
+}
+impl AvatarGpuBytes {
+    pub fn total(self) -> u64 {
+        self.buffers + self.textures
+    }
+}
+/// CPU preflight. Both actual device limits and Portable's negotiated limits are
+/// checked by the same path; this does not imply actual browser acceptance.
+pub fn validate_source(source: &PreparedAvatar, limits: &wgpu::Limits) -> Result<AvatarGpuBytes> {
+    let s = &source.source;
+    ensure!(
+        source.clips.owns(s)
+            && source.phone.owns(s)
+            && source.wardrobe.id == s.choice.id()
+            && s.vertices.len() == s.surface.len()
+            && !s.vertices.is_empty()
+            && !s.indices.is_empty()
+            && !s.draws.is_empty()
+            && s.draws.len() <= 8
+            && !s.materials.is_empty()
+            && s.materials.len() <= 8,
+        "incomplete avatar GPU source/owner"
+    );
+    ensure!(
+        limits.max_vertex_buffers >= 2
+            && limits.max_vertex_attributes >= 7
+            && limits.max_vertex_buffer_array_stride >= 68
+            && limits.max_uniform_buffer_binding_size >= 5376
+            && limits.max_bind_groups >= 3
+            && limits.max_bindings_per_bind_group >= 4
+            && limits.max_uniform_buffers_per_shader_stage >= 3
+            && limits.max_sampled_textures_per_shader_stage >= 2
+            && limits.max_samplers_per_shader_stage >= 1,
+        "avatar vertex/uniform/material limits unsupported"
+    );
+    ensure!(
+        s.indices.iter().all(|&i| (i as usize) < s.vertices.len())
+            && s.vertices.iter().all(|v| v.joints.iter().all(|&i| i < 80)
+                && v.weights.iter().all(|w| (0. ..=1.).contains(w))
+                && v.weights.iter().sum::<f32>() > 0.
+                && v.position
+                    .iter()
+                    .chain(&v.normal)
+                    .chain(&v.color)
+                    .chain(&v.weights)
+                    .all(|v| v.is_finite()))
+            && s.surface.iter().all(|v| v.uv.iter().all(|v| v.is_finite())
+                && v.alpha.is_finite()
+                && (0. ..=1.).contains(&v.alpha))
+            && source
+                .phone
+                .indices
+                .iter()
+                .all(|&i| (i as usize) < source.phone.vertices.len())
+            && source.phone.vertices.iter().all(|v| v
+                .position
+                .iter()
+                .chain(&v.normal)
+                .all(|v| v.is_finite()))
+            && source
+                .phone
+                .color
+                .iter()
+                .all(|v| v.is_finite() && (0. ..=1.).contains(v)),
+        "invalid avatar streams"
+    );
+    let mut end = 0;
+    for d in &s.draws {
+        ensure!(
+            d.material < s.materials.len()
+                && d.indices.start == end
+                && d.indices.end <= s.indices.len() as u32
+                && d.indices.end > d.indices.start
+                && (d.indices.end - d.indices.start).is_multiple_of(3),
+            "invalid avatar draw ranges"
+        );
+        end = d.indices.end;
+    }
+    ensure!(
+        end == s.indices.len() as u32,
+        "incomplete avatar draw ranges"
+    );
+    ensure!(
+        source.textures.len() == s.images.len() && !source.textures.is_empty(),
+        "avatar authored upload chains missing"
+    );
+    let mut textures = 4u64;
+    for (t, image) in source.textures.iter().zip(&s.images) {
+        let info = image.info;
+        ensure!(
+            t.space == info.space
+                && t.levels.len() == info.levels as usize
+                && info.width <= limits.max_texture_dimension_2d
+                && info.height <= limits.max_texture_dimension_2d,
+            "avatar mip/texture limits mismatch"
+        );
+        for (i, mip) in t.levels.iter().enumerate() {
+            let (w, h) = ((info.width >> i).max(1), (info.height >> i).max(1));
+            ensure!(
+                mip.width == w && mip.height == h && mip.rgba.len() == w as usize * h as usize * 4,
+                "invalid authored avatar mip payload"
+            );
+            textures += mip.rgba.len() as u64;
+        }
+    }
+    for m in &s.materials {
+        ensure!(
+            m.double_sided
+                && m.color_image < source.textures.len()
+                && source.textures[m.color_image].space == TextureSpace::Srgb
+                && m.normal_image.is_none_or(|i| i < source.textures.len()
+                    && source.textures[i].space == TextureSpace::LinearNormal)
+                && m.base_color
+                    .iter()
+                    .chain(&m.normal_scale)
+                    .all(|v| v.is_finite())
+                && m.roughness.is_finite()
+                && (0. ..=1.).contains(&m.roughness)
+                && m.metallic.is_finite()
+                && (0. ..=1.).contains(&m.metallic),
+            "unsupported source avatar material"
+        );
+        if let AvatarAlpha::Mask(c) = m.alpha {
+            ensure!(
+                c.is_finite() && (0. ..=1.).contains(&c),
+                "invalid avatar alpha cutoff"
+            );
+        }
+    }
+    let sizes = [
+        s.vertices.len() * 68,
+        s.surface.len() * 12,
+        s.indices.len() * 4,
+        source.phone.vertices.len() * 68,
+        source.phone.surface.len() * 12,
+        source.phone.indices.len() * 4,
+        std::mem::size_of::<AvatarUniform>(),
+        std::mem::size_of::<MaterialUniform>(),
+    ];
+    ensure!(
+        sizes
+            .iter()
+            .all(|&n| n > 0 && n as u64 <= limits.max_buffer_size)
+            && source.phone.vertices.len() == 24
+            && source.phone.surface.len() == 24
+            && source.phone.indices.len() == 36,
+        "avatar buffer limits/required phone mismatch"
+    );
+    let buffers = sizes[..7].iter().sum::<usize>() + sizes[7] * (s.draws.len() + 1);
+    let result = AvatarGpuBytes {
+        buffers: buffers as u64,
+        textures,
+    };
+    ensure!(
+        result.total() <= MAX_AVATAR_GPU_BYTES as u64,
+        "avatar GPU payload budget"
+    );
+    Ok(result)
+}
+struct Streams {
+    vertices: wgpu::Buffer,
+    surface: wgpu::Buffer,
+    indices: wgpu::Buffer,
+}
+impl Streams {
+    fn new(
+        device: &wgpu::Device,
+        vertices: &[ActorVertex],
+        surface: &[AvatarSurfaceVertex],
+        indices: &[u32],
+    ) -> Self {
+        let upload = |label, contents, usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        Self {
+            vertices: upload(
+                "retained avatar vertices",
+                bytemuck::cast_slice(vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            surface: upload(
+                "retained avatar UV alpha",
+                bytemuck::cast_slice(surface),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: upload(
+                "retained avatar indices",
+                bytemuck::cast_slice(indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+        }
+    }
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, range: Range<u32>) {
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.surface.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(range, 0, 0..1);
+    }
+    fn bytes(&self) -> u64 {
+        self.vertices.size() + self.surface.size() + self.indices.size()
+    }
+}
+struct MaterialDraw {
+    uniform: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    indices: Range<u32>,
+}
+pub struct ReadyAvatar {
+    owner: ModelIdentity,
+    renderer: Arc<()>,
+    body: Streams,
+    phone: Streams,
+    pose: wgpu::Buffer,
+    pose_bind: wgpu::BindGroup,
+    materials: Vec<MaterialDraw>,
+    pipelines: [wgpu::RenderPipeline; 2],
+    _textures: Vec<wgpu::Texture>,
+    _sampler: wgpu::Sampler,
+    texture_bytes: u64,
+    phone_visible: bool,
+    /// CPU RGBA upload payload (authored chains plus four-byte neutral normal).
+    /// Original pixel ownership stays in PreparedAvatar until the host releases it.
+    pub preparation_chain_bytes: u64,
+}
+impl ReadyAvatar {
+    pub fn owns(&self, source: &AvatarSource) -> bool {
+        source.owns(&self.owner)
+    }
+    pub fn buffer_bytes(&self) -> u64 {
+        self.body.bytes()
+            + self.phone.bytes()
+            + self.pose.size()
+            + self.materials.iter().map(|m| m.uniform.size()).sum::<u64>()
+    }
+    pub fn texture_bytes(&self) -> u64 {
+        self.texture_bytes
+    }
+    pub fn retained_bytes(&self) -> u64 {
+        self.buffer_bytes() + self.texture_bytes()
+    }
+    pub(super) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        pass.set_bind_group(1, &self.pose_bind, &[]);
+        pass.set_pipeline(&self.pipelines[0]);
+        for m in &self.materials[..self.materials.len() - 1] {
+            pass.set_bind_group(2, &m.bind, &[]);
+            self.body.draw(pass, m.indices.clone());
+            stats.actor_draws += 1;
+            stats.triangles += u64::from(m.indices.end - m.indices.start) / 3;
+        }
+        if self.phone_visible {
+            let m = self.materials.last().unwrap();
+            pass.set_pipeline(&self.pipelines[1]);
+            pass.set_bind_group(2, &m.bind, &[]);
+            self.phone.draw(pass, m.indices.clone());
+            stats.actor_draws += 1;
+            stats.triangles += 12;
+        }
+    }
+}
+fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &Texture) -> wgpu::Texture {
+    let first = &texture.levels[0];
+    let gpu = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("retained authored avatar KTX chain"),
+        size: wgpu::Extent3d {
+            width: first.width,
+            height: first.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: texture.levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: match texture.space {
+            TextureSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+            TextureSpace::LinearNormal => wgpu::TextureFormat::Rgba8Unorm,
+        },
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (i, mip) in texture.levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &gpu,
+                mip_level: i as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &mip.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(mip.width * 4),
+                rows_per_image: Some(mip.height),
+            },
+            wgpu::Extent3d {
+                width: mip.width,
+                height: mip.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    gpu
+}
+impl Renderer {
+    pub async fn prepare_avatar(&self, source: &PreparedAvatar) -> Result<ReadyAvatar> {
+        let bytes = validate_source(source, &self.device.limits())?;
+        for format in [
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Rgba8Unorm,
+        ] {
+            let f = self.adapter.get_texture_format_features(format);
+            ensure!(
+                f.allowed_usages
+                    .contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST)
+                    && f.flags
+                        .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE),
+                "adapter cannot preserve avatar color/normal texture sampling"
+            );
+        }
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pose_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("complete80 avatar pose layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(5376),
+                    },
+                    count: None,
+                }],
+            });
+        let material_layout =
+            self.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("source avatar material layout"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: wgpu::BufferSize::new(432),
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                    ],
+                });
+        let s = &source.source;
+        let body = Streams::new(&self.device, &s.vertices, &s.surface, &s.indices);
+        let phone = Streams::new(
+            &self.device,
+            &source.phone.vertices,
+            &source.phone.surface,
+            &source.phone.indices,
+        );
+        let pose = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("retained avatar body and phone pose"),
+                contents: &[0u8; 5376],
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let pose_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("retained complete80 avatar pose"),
+            layout: &pose_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: pose.as_entire_binding(),
+            }],
+        });
+        let mut textures: Vec<_> = source
+            .textures
+            .iter()
+            .map(|t| upload_texture(&self.device, &self.queue, t))
+            .collect();
+        let flat = Texture {
+            space: TextureSpace::LinearNormal,
+            levels: vec![sop_world::models::avatar::texture::Mip {
+                width: 1,
+                height: 1,
+                rgba: vec![128, 128, 255, 255],
+            }],
+        };
+        let fallback = textures.len();
+        textures.push(upload_texture(&self.device, &self.queue, &flat));
+        let views: Vec<_> = textures
+            .iter()
+            .map(|t| t.create_view(&Default::default()))
+            .collect();
+        let sampler = self.device.create_sampler(&sampler());
+        let mut materials = Vec::with_capacity(s.draws.len() + 1);
+        for i in 0..=s.draws.len() {
+            let (uniform, color, normal, indices) = if i < s.draws.len() {
+                let draw = &s.draws[i];
+                let m = &s.materials[draw.material];
+                (
+                    MaterialUniform::body(source, i),
+                    m.color_image,
+                    m.normal_image.unwrap_or(fallback),
+                    draw.indices.clone(),
+                )
+            } else {
+                (
+                    MaterialUniform::phone(source),
+                    0,
+                    fallback,
+                    0..source.phone.indices.len() as u32,
+                )
+            };
+            let uniform = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("immutable source avatar material and regions"),
+                    contents: bytemuck::bytes_of(&uniform),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("retained source avatar material"),
+                layout: &material_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&views[color]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&views[normal]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                ],
+            });
+            materials.push(MaterialDraw {
+                uniform,
+                bind,
+                indices,
+            });
+        }
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("retained Rocketbox body and phone"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&pose_layout),
+                    Some(&material_layout),
+                ],
+                immediate_size: 0,
+            });
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("avatar.wgsl"),
+                source: wgpu::ShaderSource::Wgsl(
+                    include_str!("../../../shaders/avatar.wgsl").into(),
+                ),
+            });
+        let pipelines = [false, true].map(|phone| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(if phone {
+                        "source FrontSide Lambert phone"
+                    } else {
+                        "source DoubleSide Rocketbox/MASK"
+                    }),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(if phone { "vs_phone" } else { "vs_body" }),
+                        compilation_options: Default::default(),
+                        buffers: &vertex_layouts().map(Some),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(if phone { "fs_phone" } else { "fs_body" }),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: phone.then_some(wgpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+        });
+        // Pop both non-Send scope guards in LIFO order BEFORE awaiting either.
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let validation = validation.await;
+        let oom = oom.await;
+        if let Some(error) = validation.or(oom) {
+            anyhow::bail!("complete avatar GPU preparation: {error}");
+        }
+        let ready = ReadyAvatar {
+            owner: s.identity(),
+            renderer: self.hatch_owner.clone(),
+            body,
+            phone,
+            pose,
+            pose_bind,
+            materials,
+            pipelines,
+            _textures: textures,
+            _sampler: sampler,
+            texture_bytes: bytes.textures,
+            phone_visible: false,
+            preparation_chain_bytes: bytes.textures,
+        };
+        debug_assert_eq!(ready.buffer_bytes(), bytes.buffers);
+        Ok(ready)
+    }
+    pub fn install_avatar(
+        &mut self,
+        mut ready: ReadyAvatar,
+        source: &AvatarSource,
+        initial: &AvatarDrawPacket,
+    ) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.hatch_owner, &ready.renderer)
+                && ready.owns(source)
+                && initial.owns(source),
+            "avatar readiness/model/packet owner mismatch"
+        );
+        ensure!(
+            !self.actors.is_empty(),
+            "simple overhead foreground must be prepared before detailed activation"
+        );
+        self.queue.write_buffer(&ready.pose, 0, initial.bytes());
+        ready.phone_visible = initial.phone_visible();
+        self.detailed_avatar = Some(ready);
+        Ok(())
+    }
+    pub fn avatar_pose(&mut self, source: &AvatarSource, packet: &AvatarDrawPacket) -> Result<()> {
+        let actor = self
+            .detailed_avatar
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("detailed avatar not prepared"))?;
+        ensure!(
+            actor.owns(source) && packet.owns(source),
+            "avatar pose owner mismatch"
+        );
+        self.queue.write_buffer(&actor.pose, 0, packet.bytes());
+        actor.phone_visible = packet.phone_visible();
+        if self.profiling {
+            let mut upload = self.uploads.lock().unwrap();
+            upload.0 += packet.upload_bytes() as u64;
+            upload.1 += 1;
+        }
+        Ok(())
+    }
+    pub fn detailed_avatar_visible(&mut self, visible: bool) -> Result<()> {
+        ensure!(
+            !visible || self.detailed_avatar.is_some(),
+            "detailed avatar not ready"
+        );
+        self.detailed_avatar_visible = visible;
+        Ok(())
+    }
+    pub fn detailed_avatar_active(&self) -> bool {
+        self.detailed_avatar.is_some()
+    }
+    pub fn retained_detailed_avatar_buffer_bytes(&self) -> u64 {
+        self.detailed_avatar
+            .as_ref()
+            .map_or(0, ReadyAvatar::buffer_bytes)
+    }
+    pub fn retained_detailed_avatar_texture_bytes(&self) -> u64 {
+        self.detailed_avatar
+            .as_ref()
+            .map_or(0, ReadyAvatar::texture_bytes)
+    }
+    pub fn retained_detailed_avatar_bytes(&self) -> u64 {
+        self.detailed_avatar
+            .as_ref()
+            .map_or(0, ReadyAvatar::retained_bytes)
+    }
+}

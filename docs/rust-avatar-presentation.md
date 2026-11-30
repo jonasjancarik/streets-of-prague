@@ -303,6 +303,54 @@ attached-bind equations within 3e-5. Layout offsets/upload sizes, foreign owners
 full CPU preparation/released pixels and first/repeated packet updates are checked.
 Shader/device execution and native skin/material admission are still separate.
 
+## Retained GPU admission path
+
+`Renderer::prepare_avatar(&prepared)` builds an inactive `ReadyAvatar` with all
+five authored texture/mip chains, shared pose binding, immutable material/dye
+bindings, body/phone streams and pipelines before activation. Color textures use
+RGBA8 sRGB; normal textures use linear RGBA8. The source glTF repeat/repeat,
+linear/linear-mip sampler and anisotropy1 are preserved without flipping KTX UVs.
+A retained four-byte neutral normal serves materials with no normal map; that
+material flag keeps the actual geometric normal. No mip regeneration occurs.
+
+The shared WGSL preserves 80-joint attached skinning, source UV/vertex alpha,
+MASK .5, DoubleSide body and derivative tangent-frame normal sampling (including
+the actual loader's [1,-1] normal scale). It applies source dye regions/keys/
+brightness after diffuse map/vertex color, matching the default WebGPU source
+material path; a zero dye pair keeps the original diffuse color. The real phone
+uses a separate FrontSide opaque Lambert entrypoint. Both pipelines and every
+binding are retained. Current native ambient/sun illumination is an explicit
+approximation; source environment, local lamps, shadows, weather and eye cutaway
+remain independent consumers/qualification gates.
+
+`install_avatar(ready, source, initial_packet)` checks renderer/model/packet
+ownership and installs atomically. It retains generic actor0 and its atlas.
+`detailed_avatar_visible(bool)` selects the detailed actor independently of old
+walking-slot visibility, allowing a real seated player while driving. When
+selected it suppresses only the generic avatar; false restores the already
+prepared overhead path. `avatar_pose` makes one prefix/full uniform write and
+updates phone visibility without creating geometry, textures, bindings or
+pipelines. Native readiness must prepare the source controller before installing
+the full path. GPU error-scope guards are both popped LIFO before either future
+is awaited, keeping the native preparation future Send.
+
+Selected logical GPU payload is 306,624 buffer bytes + 19,573,416 texture bytes =
+19,880,040 bytes, excluding opaque driver/pipeline overhead. This includes all
+phone streams/materials and the full 5,376-byte pose binding. Both existing
+renderer buffer and actor-texture totals include the detailed actor; detailed
+line-item accessors must not be added again to those totals. The retained simple
+overhead kit/atlas is additional and remains in the totals. Ready records CPU
+upload-chain payload separately; the host releases its PreparedAvatar pixels
+after complete GPU preparation succeeds.
+
+CPU preflight checks actual device limits, filterable texture formats and
+complete owner/streams/material/mip/phone inputs before GPU creation. Selected
+data fits Native and Portable negotiated CPU limit checks. Naga validates shader
+entrypoints and exact 80-joint/5,376-byte/material layouts without requesting a
+device. Existing hatch, canopy and tunnel CPU shader regressions pass. These are
+component checks; actual device preparation, cold traversal, view changes and
+native avatar/material images belong to the integration owner.
+
 ## Remaining life-size contract
 
 Ordinary life-size placement ignores the simple figure's base scale; prepared
