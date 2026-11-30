@@ -12,6 +12,7 @@ pub fn update(
     prepared: Option<&Prepared>,
     world: &impl Ground,
     camera: Camera,
+    aspect: f32,
     street: bool,
 ) -> Result<()> {
     let mut poses = [Instance {
@@ -42,7 +43,7 @@ pub fn update(
                     [1., 0., 0., 0.],
                     [0., 1., 0., 0.],
                     [0., 0., 1., 0.],
-                    [stop.x as f32, height as f32, -stop.y as f32, 1.],
+                    [stop.x, height, -stop.y, 1.],
                 ],
                 angle: stop.angle,
             };
@@ -50,5 +51,5 @@ pub fn update(
         }
     }
     // Source default WEAR is 1. Its optional look setting is not yet a native UI.
-    renderer.update_stop_signs(source, camera, street, 1., &poses[..count])
+    renderer.update_stop_signs(source, camera, aspect, street, 1., &poses[..count])
 }

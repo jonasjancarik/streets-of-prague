@@ -192,6 +192,10 @@ async function main(){
     assert.notEqual(s.departures.availability,'Ready','board selected while20m away');
     s=await walkToBoard('monday-board');const mondayRows=s.departures.rows;
     await capture('monday-third','third');await capture('monday-eye','eye');await capture('monday-top','overhead');
+    await call({op:'view',view:'third'});
+    for(let frames=0;frames<180&&Math.hypot(last.game.walker.x-placed[0],last.game.walker.y-placed[1])>2.6;frames+=6)await step({throttle:1},6);
+    await step({},30);assert(Math.hypot(last.game.walker.x-placed[0],last.game.walker.y-placed[1])<2.8,'close ordinary pavement approach failed');
+    await capture('monday-close-third','third');await capture('monday-close-eye','eye');
     s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused&&s.pause_menu.state.open);
     const frozen={clock:s.progress.clock,elapsed:s.game.elapsed,walker:s.game.walker,rows:s.departures.rows,revision:s.departures.revision};
     s=await step({throttle:1},180);

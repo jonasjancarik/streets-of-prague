@@ -3322,6 +3322,7 @@ impl App {
                 self.departures.prepared.as_ref(),
                 &world,
                 self.camera.expect("actual refreshed camera"),
+                gpu.config.width as f32 / gpu.config.height as f32,
                 g.view != View::Overhead,
             )
         {
@@ -3330,6 +3331,7 @@ impl App {
             let _ = gpu.renderer.update_stop_signs(
                 source,
                 self.camera.unwrap(),
+                gpu.config.width as f32 / gpu.config.height as f32,
                 g.view != View::Overhead,
                 1.,
                 &[],

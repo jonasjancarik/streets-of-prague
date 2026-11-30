@@ -35,10 +35,23 @@ metadata separately and checks their actual Game pose matches.
 
 Visual review found a real remaining defect: diagonal case backing bleeds through
 the authored inserts at these map coordinates, although the original Canvas
-print is clean. A camera-relative projection repair is in progress; the functional
-receipt does not yet qualify complete sign appearance. The surrounding Centrum
+print is clean. That receipt did not qualify complete sign appearance; the
+following camera-relative repair addresses it. The surrounding Centrum
 buildings are the current coarse native presentation. Full materials, Czech HUD
 glyph coverage, standing-post collision/falling and live bus service remain open.
+
+The repaired native receipt `rust-departures-smoke/1796076857671-38144` passes
+with binary SHA-256
+`7258b5f20c8040285c9bedf53db0b8deac1d70cd0cd2afcd04bfc92a5f9ac039`.
+Reviewed normal TPV, actual close pedestrian eye and normal overhead views show
+the original inserts without diagonal backing bleed; the close view retains
+the authentic Czech route text. Nine captures include the same Monday/Saturday
+menu change and real GPU recovery. Model geometry, UVs and authored panel gaps
+remain unchanged. Source world positions stay in lighting/wear, while projection
+subtracts the actual eye in f64 and validates the real viewport aspect. The
+retained bank is3,601,656 GPU bytes; all25 tiles remain ready. This is a standing
+sign/scheduled-board receipt, not live transit, complete district materials,
+post collision, localization or native frame-performance qualification.
 
 This slice uses original `src/stopSign.ts`, its actual Three geometry/Canvas paint and the source bus catalog. It provides standing source pictures only: pavement placement/height, scheduled rows, post collision and loose falling furniture remain separate owners/readiness. There are no invented stops, labels or platform letters. `BusStops.build` omits the platform argument for bus signs; GTFS platform IDs identify the stop in metadata, never text on its insert.
 

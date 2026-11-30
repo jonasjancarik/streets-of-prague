@@ -195,7 +195,9 @@ impl HostBodies for Bodies<'_> {
     fn controlled_key(&self) -> Key {
         self.player.controlled_key()
     }
-    fn keys(&self) -> [Option<Key>; 2] { [Some(Key::Foreground), self.player.city_id().map(Key::City)] }
+    fn keys(&self) -> [Option<Key>; 2] {
+        [Some(Key::Foreground), self.player.city_id().map(Key::City)]
+    }
     fn active_keys(&self) -> [Option<Key>; 2] {
         let controlled = self.game.driving.then_some(self.controlled_key());
         let original = self

@@ -401,7 +401,13 @@ fn real_original_body_holds_locally_and_resumes_without_blocking_controlled_cycl
     player.take_control(&mut game, transfer, &motion).unwrap();
     player.advance_parked(&mut game, &Local, 1. / 60.).unwrap();
     assert!(player.parked().unwrap().held());
-    assert_eq!(player.retained_transform(Key::Foreground).unwrap().render_matrix(), original.render_matrix());
+    assert_eq!(
+        player
+            .retained_transform(Key::Foreground)
+            .unwrap()
+            .render_matrix(),
+        original.render_matrix()
+    );
     assert_eq!(
         player.bodies(&mut game).active_keys(),
         [Some(Key::City(id)), None]

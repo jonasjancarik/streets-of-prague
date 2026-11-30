@@ -12,7 +12,9 @@ pub struct Body<'a> {
 pub trait HostBodies {
     fn game(&self) -> &Game;
     fn controlled_key(&self) -> Key;
-    fn keys(&self) -> [Option<Key>; 2] { [Some(Key::Foreground), None] }
+    fn keys(&self) -> [Option<Key>; 2] {
+        [Some(Key::Foreground), None]
+    }
     fn active_keys(&self) -> [Option<Key>; 2];
     fn body(&self, key: Key) -> Option<Body<'_>>;
     fn car_mut(&mut self, key: Key) -> Option<&mut Car>;
