@@ -26,6 +26,9 @@ mod mp3;
 mod tests;
 #[path = "radio/transport.rs"]
 mod transport;
+#[cfg(all(test, windows))]
+#[path = "radio/windows_dns.rs"]
+mod windows_dns;
 use sop_app::sound::radio as source;
 const RATE: f64 = 44100.;
 const STATIC_SLOTS: usize = 8;
