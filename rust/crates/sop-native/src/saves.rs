@@ -102,6 +102,17 @@ impl Session {
                     && game.car.rollover().is_none(),
                 "vehicle dent/lamp/ram or rollover state is not prepared for native save capture"
             );
+            ensure!(
+                game.car
+                    .bridge()
+                    .is_some_and(|b| b.fatal().is_none() && b.snapshot().overboard.is_none())
+                    && game
+                        .car
+                        .physical
+                        .as_ref()
+                        .is_none_or(|p| p.fatal_rim().is_none()),
+                "vehicle bridge fall or failed query state is not prepared for native save capture"
+            );
             (
                 LocalPose {
                     east: game.car.x,
@@ -295,6 +306,12 @@ mod tests {
         assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_ok());
         game.car.dent_at(0.1, 0.2, 2., None).unwrap();
         assert!(!game.car.damage_state().unwrap().blows().is_empty());
+        assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_err());
+        game.car = sop_core::driving::Car::new(1., -179., 0.);
+        let mut wire = serde_json::to_value(&game.car).unwrap();
+        wire["bridge"] = serde_json::json!({"overboard":{"level":1,"z":10.,"down":true}});
+        game.car = serde_json::from_value(wire).unwrap();
+        assert!(game.car.bridge().unwrap().snapshot().overboard.is_some());
         assert!(Session::snapshot(1., &game, &progress, "#a03f3f", 1).is_err());
         game.car = sop_core::driving::Car::new(1., -179., 0.);
         let profile = sop_core::vehicle::profile(FourWheelClass::Hatch, None).unwrap();

@@ -54,6 +54,10 @@ fixed weather, zero police heat, on-foot saves, and the actually prepared hatch
 paint/no variant with supported damage state. Courier boxes/radio/armour/broken
 parts/dents and other vehicle models/paints remain named admission gates. This
 does not classify a decoder-valid unsupported save as corrupt or clear its file.
+Live capture also refuses an active bridge fall, fatal bridge/provider state or
+poisoned Physical rim query. A partly advanced failing actor cannot overwrite a
+good slot. Ordinary cached last-deck/shore history is transient, as in source;
+its presence alone does not reject a settled car.
 
 Map-tile availability supplies this host's `world.hasAt` boundary. Country data
 has no provider yet. A genuinely unavailable point uses the source index clamp,
