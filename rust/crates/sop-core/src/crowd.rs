@@ -93,7 +93,7 @@ impl Default for Wardrobe {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Look {
     pub hex: [u32; 4],
     pub sleeves: bool,
@@ -750,6 +750,11 @@ fn bucket_cell(i: i32, j: i32) -> usize {
     ((i.wrapping_mul(73856093) ^ j.wrapping_mul(19349663)) & 4095) as usize
 }
 fn random_look(q: &Queries<'_>, r: &mut dyn FnMut() -> f64, w: Wardrobe) -> Look {
+    look_from_samples(std::array::from_fn(|_| q.random(r)), w)
+}
+/// The actual source randomLook mapping, shared by civilian and rider
+/// constructors. The caller owns validation, query accounting and draw order.
+pub(crate) fn look_from_samples(draws: [f64; 5], w: Wardrobe) -> Look {
     const SHIRTS: [u32; 15] = [
         0x3b4a63, 0x5c3a3a, 0x2f2f33, 0x6a6f5a, 0x8a6d4e, 0xa8a39a, 0x264653, 0x7b4b6a, 0xc26a3d,
         0x4f6d7a, 0x1f2a36, 0x9c3b30, 0xd8d2c4, 0xb8893a, 0xe0e0dc,
@@ -765,16 +770,16 @@ fn random_look(q: &Queries<'_>, r: &mut dyn FnMut() -> f64, w: Wardrobe) -> Look
     const HAIR: [u32; 7] = [
         0x2a1d15, 0x4a3222, 0x8a6a44, 0x1a1a1a, 0xb9b1a6, 0x6e4a2c, 0xc9a063,
     ];
-    let top = q.random(r);
+    let top = draws[0];
     let coat = (top * 89.) % 1. < w.cold;
     let tops = if coat { COATS } else { SHIRTS };
     let hex = [
         tops[(top * 15.).floor() as usize],
-        PANTS[(q.random(r) * 8.).floor() as usize],
-        SKIN[(q.random(r) * 5.).floor() as usize],
-        HAIR[(q.random(r) * 7.).floor() as usize],
+        PANTS[(draws[1] * 8.).floor() as usize],
+        SKIN[(draws[2] * 5.).floor() as usize],
+        HAIR[(draws[3] * 7.).floor() as usize],
     ];
-    let bare = q.random(r) >= 0.2 + 0.7 * (1. - w.warm) + 0.1 * w.cold;
+    let bare = draws[4] >= 0.2 + 0.7 * (1. - w.warm) + 0.1 * w.cold;
     Look {
         hex,
         sleeves: coat || !bare,

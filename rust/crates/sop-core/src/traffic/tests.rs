@@ -399,3 +399,131 @@ fn traffic_preparation_caps_foreign_handles_and_retained_ownership_release_budge
     drop(ids);
     assert_eq!(budget.usage().bytes, 0);
 }
+
+#[test]
+fn actual_two_wheel_constructor_retained_gate_rider_and_route_rng() {
+    let f: Value = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/cycle_admission.json"
+    ))
+    .unwrap();
+    for c in f["cases"].as_array().unwrap() {
+        let (g, _batch) = graph(&f);
+        let ids = CityIds::new(g.budget(), 8).unwrap();
+        let mut t = Traffic::new(&g, ids.clone(), TrafficLimits::default()).unwrap();
+        let sampler =
+            SpawnSampler::new(&g, vec![g.edges()[0].clone()], SpawnKind::Ordinary).unwrap();
+        let draws = Cell::new(0);
+        let mut r = || {
+            let i = draws.get();
+            draws.set(i + 1);
+            c["random"][i].as_f64().unwrap()
+        };
+        let candidate = t
+            .prepare_candidate(&g, &sampler, &mut r, &mut |_, _, _| true)
+            .unwrap()
+            .unwrap();
+        let boundary = draws.get();
+        assert_eq!(candidate.kind(), c["kind"].as_str().unwrap());
+        let old = t
+            .admit(
+                &g,
+                candidate,
+                &mut |_| panic!("legacy callback must not see cycles"),
+                &mut r,
+            )
+            .unwrap();
+        let SpawnOutcome::Blocked {
+            candidate,
+            gate: AdmissionGate::UnsupportedProfile,
+        } = old
+        else {
+            panic!("legacy admission changed")
+        };
+        let w = crate::crowd::Wardrobe {
+            cold: c["wardrobe"]["cold"].as_f64().unwrap(),
+            warm: c["wardrobe"]["warm"].as_f64().unwrap(),
+        };
+        let mut need = None;
+        let blocked = t
+            .admit_vehicle(
+                &g,
+                candidate,
+                &mut |n| {
+                    need = Some(n);
+                    false
+                },
+                &mut r,
+                w,
+            )
+            .unwrap();
+        let SpawnOutcome::Blocked {
+            candidate,
+            gate: AdmissionGate::BodyNotReady,
+        } = blocked
+        else {
+            panic!("unready admission")
+        };
+        assert_eq!(draws.get(), boundary);
+        assert_eq!(ids.available(), 8);
+        assert_eq!(
+            need.unwrap().courier.map(CourierColour::as_str),
+            c["courier"].as_str()
+        );
+        let SpawnOutcome::Spawned(id) = t
+            .admit_vehicle(&g, candidate, &mut |_| true, &mut r, w)
+            .unwrap()
+        else {
+            panic!("ready admission")
+        };
+        assert_eq!(draws.get(), c["draws"].as_u64().unwrap() as usize);
+        let a = &t.agents()[0];
+        let car = &a.vehicle.car;
+        assert!(car.four_wheel().is_none());
+        assert!(car.physical.is_none());
+        assert!(car.two_wheel().is_some());
+        assert_eq!(a.vehicle.paint(), c["paint"].as_str().unwrap());
+        assert_eq!(
+            car.courier.map(CourierColour::as_str),
+            c["courier"].as_str()
+        );
+        let look = car.rider.unwrap();
+        for (i, k) in ["shirt", "trousers", "skin", "hair"]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                look.hex[i],
+                u32::from_str_radix(&c["rider"][k].as_str().unwrap()[1..], 16).unwrap()
+            );
+        }
+        assert_eq!(look.sleeves, c["rider"]["sleeves"].as_bool().unwrap());
+        compare(&json!([car.x, car.y, car.h]), &c["position"], "cycle pose");
+        compare(&json!(a.speed()), &c["speed"], "cycle speed");
+        compare(&json!(a.cruise()), &c["cruise"], "cycle cruise");
+        let legs: Vec<_> = a
+            .route
+            .legs()
+            .iter()
+            .map(|l| json!({"edge":l.edge().map(|e|e.serial()),"s0":l.start(),"s1":l.end()}))
+            .collect();
+        compare(
+            &json!({"s":a.route.station(),"head":a.route.head().serial(),"legs":legs}),
+            &c["route"],
+            "cycle Route",
+        );
+        let wire = serde_json::to_value(car).unwrap();
+        let restored: Car = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(restored.rider, car.rider);
+        assert_eq!(restored.courier, car.courier);
+        let loose = t.detach(id).unwrap();
+        assert_eq!(loose.id(), id);
+        assert_eq!(ids.available(), 7);
+        drop(loose);
+        assert_eq!(ids.available(), 8);
+    }
+    let c = Car::new(0., 0., 0.);
+    let mut wire = serde_json::to_value(c).unwrap();
+    assert!(wire.get("rider").is_none() && wire.get("courier").is_none());
+    wire["courier"] = json!("#d70f64");
+    assert!(serde_json::from_value::<Car>(wire).is_err());
+}

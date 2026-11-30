@@ -59,11 +59,47 @@ pub struct Aim {
 pub const LENGTH: f64 = 3.9;
 pub const WIDTH: f64 = 1.75;
 pub const HEIGHT: f64 = 1.45;
+/// The three actual source courier-box colours. This is a visual attachment,
+/// not a separate actor or collider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CourierColour {
+    #[serde(rename = "#d70f64")]
+    Pink,
+    #[serde(rename = "#2fbf71")]
+    Green,
+    #[serde(rename = "#0a9fdc")]
+    Blue,
+}
+impl CourierColour {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pink => "#d70f64",
+            Self::Green => "#2fbf71",
+            Self::Blue => "#0a9fdc",
+        }
+    }
+    pub const fn hex(self) -> u32 {
+        match self {
+            Self::Pink => 0xd70f64,
+            Self::Green => 0x2fbf71,
+            Self::Blue => 0x0a9fdc,
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Pink, Self::Green, Self::Blue]
+            .into_iter()
+            .find(|c| c.as_str() == s)
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "chassis::BodyWire")]
 pub struct Car {
     #[serde(flatten)]
     chassis: Chassis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rider: Option<crate::crowd::Look>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub courier: Option<CourierColour>,
     /// Source Float32Array: four current angles, then four target angles.
     #[serde(default)]
     pub door: Option<[f32; 8]>,
@@ -257,6 +293,8 @@ impl Car {
     ) -> Self {
         Self {
             chassis,
+            rider: None,
+            courier: None,
             interaction_geometry: geometry,
             door: None,
             x,

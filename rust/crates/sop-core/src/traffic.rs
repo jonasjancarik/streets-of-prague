@@ -1,7 +1,7 @@
 //! Source traffic admission. Live movement is gated until ordinary inputs land.
 use crate::{
     city_identity::{ActorLease, CityActorId, CityIds},
-    driving::Car,
+    driving::{Car, CourierColour, VehicleKind},
     network::*,
     routing::*,
     support::Support,
@@ -38,6 +38,13 @@ pub enum AdmissionGate {
     BodyNotReady,
     ActorCapacity,
     AgentCapacity,
+}
+/// A complete exact vehicle/box request, before source constructor RNG. Hosts
+/// must ready both frame and rider plus collision/ejection resources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VehicleNeed {
+    pub kind: VehicleKind,
+    pub courier: Option<CourierColour>,
 }
 #[derive(Debug)]
 pub enum SpawnOutcome {
@@ -140,6 +147,7 @@ struct Body {
     variants: &'static [(&'static str, f64)],
 }
 include!("traffic_catalog.rs");
+include!("traffic_cycle_catalog.rs");
 fn constructor_profile(
     body: &Body,
     r: &mut dyn FnMut() -> f64,
@@ -444,6 +452,43 @@ impl Traffic {
         body_ready: &mut impl FnMut(FourWheelClass) -> bool,
         r: &mut dyn FnMut() -> f64,
     ) -> Result<SpawnOutcome, NetworkError> {
+        self.admit_inner(
+            g,
+            candidate,
+            &mut |need| match need.kind {
+                VehicleKind::FourWheel(c) => body_ready(c),
+                VehicleKind::TwoWheel(_) => false,
+            },
+            r,
+            None,
+        )
+    }
+    /// Additive source two-wheel admission. Existing admit/spawn deliberately
+    /// remain four-wheel-only. A blocked candidate consumes no constructor RNG.
+    pub fn admit_vehicle(
+        &mut self,
+        g: &DriveGraph,
+        candidate: SpawnCandidate,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        r: &mut dyn FnMut() -> f64,
+        wardrobe: crate::crowd::Wardrobe,
+    ) -> Result<SpawnOutcome, NetworkError> {
+        if ![wardrobe.cold, wardrobe.warm]
+            .into_iter()
+            .all(|v| v.is_finite() && (0. ..=1.).contains(&v))
+        {
+            return Err(NetworkError::Invalid("traffic wardrobe"));
+        }
+        self.admit_inner(g, candidate, ready, r, Some(wardrobe))
+    }
+    fn admit_inner(
+        &mut self,
+        g: &DriveGraph,
+        candidate: SpawnCandidate,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        r: &mut dyn FnMut() -> f64,
+        wardrobe: Option<crate::crowd::Wardrobe>,
+    ) -> Result<SpawnOutcome, NetworkError> {
         if !g.owns_edge(&candidate.edge)
             || self
                 .agents
@@ -459,7 +504,14 @@ impl Traffic {
                 gate: AdmissionGate::BodySelectionUnavailable,
             });
         }
-        let Some(class) = body.class else {
+        let kind = body.class.map(VehicleKind::FourWheel).or_else(|| {
+            wardrobe.and(match body.kind {
+                "bike" => Some(VehicleKind::TwoWheel(crate::two_wheel::Kind::Bike)),
+                "moto" => Some(VehicleKind::TwoWheel(crate::two_wheel::Kind::Moto)),
+                _ => None,
+            })
+        });
+        let Some(kind) = kind else {
             return Ok(SpawnOutcome::Blocked {
                 candidate,
                 gate: AdmissionGate::UnsupportedProfile,
@@ -469,7 +521,10 @@ impl Traffic {
             Some(AdmissionGate::AgentCapacity)
         } else if self.ids.available() == 0 {
             Some(AdmissionGate::ActorCapacity)
-        } else if !body_ready(class) {
+        } else if !ready(VehicleNeed {
+            kind,
+            courier: candidate.courier.and_then(CourierColour::parse),
+        }) {
             Some(AdmissionGate::BodyNotReady)
         } else {
             None
@@ -479,10 +534,37 @@ impl Traffic {
         }
         let allocation = g.budget().reserve_owned(0, 8192)?;
         let identity = self.ids.allocate()?;
-        let (profile, paint) = constructor_profile(body, r)?;
         let p = candidate.edge.path().at(candidate.station);
-        let car = Car::from_profile(profile, p.x, p.y, p.ang)
-            .ok_or(NetworkError::Invalid("traffic car profile"))?;
+        let (car, paint) = match kind {
+            VehicleKind::FourWheel(_) => {
+                let (profile, paint) = constructor_profile(body, r)?;
+                (Car::from_profile(profile, p.x, p.y, p.ang), paint)
+            }
+            VehicleKind::TwoWheel(k) => {
+                let paints = if k == crate::two_wheel::Kind::Bike {
+                    BIKE_PAINT
+                } else {
+                    MOTO_PAINT
+                };
+                let paint = paints[(sample(r)? * paints.len() as f64).floor() as usize];
+                (Car::from_two_wheel(k, p.x, p.y, p.ang), paint)
+            }
+        };
+        let mut car = car.ok_or(NetworkError::Invalid("traffic car profile"))?;
+        if matches!(kind, VehicleKind::TwoWheel(_)) {
+            let mut draws = [0.; 5];
+            for v in &mut draws {
+                *v = sample(r)?;
+            }
+            let mut look = crate::crowd::look_from_samples(draws, wardrobe.unwrap());
+            car.courier = candidate.courier.and_then(CourierColour::parse);
+            if let Some(colour) = car.courier {
+                look.hex[0] = colour.hex();
+                look.hex[1] = 0x23272e;
+                look.sleeves = true;
+            }
+            car.rider = Some(look);
+        }
         let mut support = Support::default();
         support.hint = Some(road_hint(&candidate.edge, candidate.station));
         let mut choice = RouteChoice {

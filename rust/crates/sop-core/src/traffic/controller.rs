@@ -1143,7 +1143,8 @@ fn step(
         a.controller.around = Some(a.controller.around.unwrap_or(0.).max((around + 3.).min(8.)));
     }
     let mut retreat = 0.;
-    if still.is_some_and(|o| o.kind == ObstacleKind::Player)
+    if a.vehicle.car.two_wheel().is_none()
+        && still.is_some_and(|o| o.kind == ObstacleKind::Player)
         && still_gap < 3.2
         && (want - a.off).abs() > 0.3
         && a.off.abs() < 0.05

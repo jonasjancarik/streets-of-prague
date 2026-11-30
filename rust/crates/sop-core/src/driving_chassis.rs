@@ -200,6 +200,10 @@ pub(super) struct BodyWire {
     #[serde(flatten)]
     chassis: Chassis,
     #[serde(default)]
+    rider: Option<crate::crowd::Look>,
+    #[serde(default)]
+    courier: Option<super::CourierColour>,
+    #[serde(default)]
     interaction_geometry: Option<crate::interaction::VehicleGeometry>,
     #[serde(default)]
     door: Option<[f32; 8]>,
@@ -225,6 +229,15 @@ pub(super) struct BodyWire {
 impl TryFrom<BodyWire> for super::Car {
     type Error = &'static str;
     fn try_from(w: BodyWire) -> Result<Self, Self::Error> {
+        if (w.rider.is_some() || w.courier.is_some()) && !matches!(w.chassis, Chassis::TwoWheel(..))
+        {
+            return Err("rider/box requires a two-wheel chassis");
+        }
+        if w.rider
+            .is_some_and(|r| r.hex.into_iter().any(|c| c > 0xffffff))
+        {
+            return Err("invalid source rider colour");
+        }
         if !w.spin.is_finite() {
             return Err("nonfinite source spin");
         }
@@ -256,6 +269,8 @@ impl TryFrom<BodyWire> for super::Car {
             return Err("vehicle geometry does not match its selected source chassis");
         }
         let mut c = Self::body(w.chassis, geometry, w.x, w.y, w.h);
+        c.rider = w.rider;
+        c.courier = w.courier;
         c.door = w.door;
         c.vx = w.vx;
         c.vy = w.vy;
