@@ -1,9 +1,11 @@
 //! Ordered bridge/tunnel lattices and surveyed road/stair height wrappers.
 //! Heights stay independent of render visibility and actor support selection.
-use crate::{TerrainMetadata, bounded::Polygon};
+use crate::{TerrainMetadata, bounded::Polygon, source_math::hypot2};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+mod height_wrappers;
+pub use height_wrappers::{HeightQueryError, SourceGrades, SourceRamps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,15 +25,34 @@ pub struct Ramps {
 }
 impl Ramps {
     pub fn new(ramps: &[Ramp]) -> Result<Self> {
-        let mut boxes = Vec::with_capacity(ramps.len());
+        ensure!(ramps.len() <= 65_536, "ramp count budget");
+        let mut vertices = 0usize;
+        let mut bytes = std::mem::size_of_val(ramps) + ramps.len() * 40;
         for r in ramps {
+            vertices = vertices
+                .checked_add(r.pts.len())
+                .ok_or_else(|| anyhow::anyhow!("ramp vertex overflow"))?;
+            bytes = bytes
+                .checked_add(r.pts.capacity() * 24)
+                .ok_or_else(|| anyhow::anyhow!("ramp byte overflow"))?;
+            ensure!(
+                vertices <= 131_072 && bytes <= 64 * 1024 * 1024,
+                "ramp preparation budget"
+            );
             ensure!(
                 r.w.is_finite()
                     && r.w >= 0.
                     && r.w <= 1000.
-                    && r.pts.iter().flatten().all(|x| x.is_finite()),
+                    && r.pts
+                        .iter()
+                        .flatten()
+                        .all(|x| x.is_finite() && x.abs() <= 1e6),
                 "invalid structure ramp"
             );
+        }
+        let mut boxes = Vec::new();
+        boxes.try_reserve_exact(ramps.len())?;
+        for r in ramps {
             let pad = r.w / 2. + 0.05;
             let mut b = [
                 f64::INFINITY,
@@ -58,6 +79,23 @@ impl Ramps {
         y: f64,
         reference: f64,
     ) -> f64 {
+        self.sample_fallible(
+            ramps,
+            || Ok::<_, std::convert::Infallible>(base()),
+            x,
+            y,
+            reference,
+        )
+        .unwrap()
+    }
+    fn sample_fallible<E>(
+        &self,
+        ramps: &[Ramp],
+        mut base: impl FnMut() -> std::result::Result<f64, E>,
+        x: f64,
+        y: f64,
+        reference: f64,
+    ) -> std::result::Result<f64, E> {
         let find = |fallback| {
             let mut best = f64::INFINITY;
             let mut h = f64::NAN;
@@ -80,8 +118,8 @@ impl Ramps {
                     if (t < 0. && i == 0) || (t > 1. && i == last) {
                         continue;
                     }
-                    let u = t.clamp(0., 1.);
-                    let d = (x - ax - dx * u).hypot(y - ay - dy * u);
+                    let u = if t <= 0. { 0. } else { t.min(1.) };
+                    let d = hypot2(x - ax - dx * u, y - ay - dy * u);
                     if d <= b[4] && d < best {
                         best = d;
                         h = ah + (bh - ah) * u - reference;
@@ -90,11 +128,14 @@ impl Ramps {
             }
             (best < f64::INFINITY).then_some(h)
         };
-        let measured = find(false).unwrap_or_else(base);
+        let measured = match find(false) {
+            Some(h) => h,
+            None => base()?,
+        };
         if measured.is_finite() || !ramps.iter().any(|r| r.fallback) {
-            measured
+            Ok(measured)
         } else {
-            find(true).unwrap_or(f64::NAN)
+            Ok(find(true).unwrap_or(f64::NAN))
         }
     }
     fn bytes(&self) -> usize {
@@ -103,19 +144,20 @@ impl Ramps {
 }
 pub type Grade = [f64; 10];
 pub struct Grades {
-    bins: BTreeMap<(i32, i64, i64), Vec<usize>>,
+    bins: BTreeMap<(i32, i64), Vec<usize>>,
 }
 impl Grades {
     pub fn new(parts: &[Grade]) -> Result<Self> {
         let mut bins = BTreeMap::<_, Vec<_>>::new();
         let mut count = 0_usize;
+        ensure!(parts.len() <= 65_536, "road grade count budget");
+        let mut admission = std::mem::size_of_val(parts);
         for (k, p) in parts.iter().enumerate() {
             ensure!(
                 p.iter().all(|v| v.is_finite() && v.abs() <= 10_000_000.)
                     && p[0].fract() == 0.
                     && p[1] > 0.
-                    && p[1] <= 1000.
-                    && (p[6] - p[2]).hypot(p[7] - p[3]) > 0.,
+                    && p[1] <= 1000.,
                 "invalid surveyed road grade"
             );
             let pad = p[1] + 3.;
@@ -131,7 +173,11 @@ impl Grades {
             ensure!(count <= 1_000_000, "road grade index exceeds budget");
             for x in lo[0]..=hi[0] {
                 for y in lo[1]..=hi[1] {
-                    bins.entry((p[0] as i32, x, y)).or_default().push(k);
+                    let key = (p[0] as i32, x * 65536 + y);
+                    // Conservatively include map nodes and Vec growth overlap.
+                    admission += if bins.contains_key(&key) { 24 } else { 1048 };
+                    ensure!(admission <= 64 * 1024 * 1024, "road grade byte budget");
+                    bins.entry(key).or_default().push(k);
                 }
             }
         }
@@ -146,12 +192,36 @@ impl Grades {
         side: Option<u8>,
         reference: f64,
     ) -> f64 {
+        self.sample_fallible(
+            parts,
+            || Ok::<_, std::convert::Infallible>(base()),
+            point,
+            level,
+            side,
+            reference,
+        )
+        .unwrap()
+    }
+    fn sample_fallible<E>(
+        &self,
+        parts: &[Grade],
+        mut base: impl FnMut() -> std::result::Result<f64, E>,
+        point: [f64; 2],
+        level: i32,
+        side: Option<u8>,
+        reference: f64,
+    ) -> std::result::Result<f64, E> {
         let [x, y] = point;
-        let Some(list) = self
-            .bins
-            .get(&(level, (x / 24.).floor() as i64, (y / 24.).floor() as i64))
-            .filter(|_| side != Some(1))
+        if !x.is_finite() || !y.is_finite() {
+            return base();
+        }
+        let Some(key) = ((x / 24.).floor() as i64)
+            .checked_mul(65536)
+            .and_then(|i| i.checked_add((y / 24.).floor() as i64))
         else {
+            return base();
+        };
+        let Some(list) = self.bins.get(&(level, key)).filter(|_| side != Some(1)) else {
             return base();
         };
         let mut closest = f64::INFINITY;
@@ -163,7 +233,13 @@ impl Grades {
             let dy = by - ay;
             let length2 = dx * dx + dy * dy;
             let along = ((x - ax) * dx + (y - ay) * dy) / length2;
-            let u = along.clamp(0., 1.);
+            let u = if along.is_nan() {
+                f64::NAN
+            } else if along <= 0. {
+                0.
+            } else {
+                along.min(1.)
+            };
             let ex = x - ax - u * dx;
             let ey = y - ay - u * dy;
             let distance2 = ex * ex + ey * ey;
@@ -176,24 +252,27 @@ impl Grades {
             let lateral = (dy * ex - dx * ey) / length2.sqrt();
             height =
                 (az + u * (bz - az)) * 0.01 - reference + lateral * (ac + u * (bc - ac)) * 0.001;
-            let w = ((half + 3. - distance2.sqrt()) / 3.).min(1.);
+            let w = (half + 3. - distance2.sqrt()) / 3.;
+            let w = if w.is_nan() { f64::NAN } else { w.min(1.) };
             weight = w * w * (3. - 2. * w);
         }
         if weight == 1. {
-            return height;
+            return Ok(height);
         }
-        let original = base();
-        if weight != 0. {
-            original + (height - original) * weight
+        let original = base()?;
+        if weight != 0. && !weight.is_nan() {
+            Ok(original + (height - original) * weight)
         } else {
-            original
+            Ok(original)
         }
     }
     pub fn retained_bytes(&self) -> usize {
-        self.bins
-            .values()
-            .map(|v| v.capacity() * std::mem::size_of::<usize>() + 96)
-            .sum()
+        std::mem::size_of::<Self>()
+            + self
+                .bins
+                .values()
+                .map(|v| v.capacity() * std::mem::size_of::<usize>() + 1024)
+                .sum::<usize>()
     }
 }
 pub struct Grid {

@@ -947,6 +947,9 @@ remains gated. See [road surfaces](rust-road-surfaces.md). Bridge-walk compilati
 prepared kerb heights and their nested wrappers also preserve 47,646 exact source
 queries with no prepared query allocations; the complete kerb raster producer
 and effective native inputs remain open. See [ground walk](rust-ground-walk.md).
+Ramp and road-grade wrappers now preserve exact side forwarding, fallback/error
+order and source numeric bin-key aliases across 68,364 source queries, including
+their nested composition. See [height wrappers](rust-height-wrappers.md).
 
 The complete nine-asset tram bank and pinned source resampling are qualified
 against original samples and decoded source PCM. Retained tram graphs and actual
