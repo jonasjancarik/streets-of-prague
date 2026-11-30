@@ -75,6 +75,16 @@ impl Object {
         }
         Ok(())
     }
+    pub fn remove(&mut self, key: &str) {
+        if let Some(at) = self.index.remove(&key.encode_utf16().collect::<Vec<_>>()) {
+            self.members.remove(at);
+            for index in self.index.values_mut() {
+                if *index > at {
+                    *index -= 1;
+                }
+            }
+        }
+    }
     pub fn encode(&self) -> String {
         let mut out = String::from("{");
         for (i, m) in self.members.iter().enumerate() {

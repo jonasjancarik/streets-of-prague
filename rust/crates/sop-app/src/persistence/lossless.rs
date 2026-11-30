@@ -85,6 +85,12 @@ impl RawObject {
     pub fn get(&self, key: &str) -> Option<&RawValue> {
         self.object.get(key)
     }
+    /// Omit a source undefined property without decoding opaque siblings. Keys
+    /// use JavaScript UTF-16 identity, including escaped duplicate spellings.
+    pub fn without(mut self, key: &str) -> Result<Box<RawValue>, DecodeError> {
+        self.object.remove(key);
+        json::raw_value(self.object.encode())
+    }
     pub fn patched(
         mut self,
         patches: impl IntoIterator<Item = SavePatch>,
@@ -364,5 +370,39 @@ pub fn check(raw: &str, area: &str) -> Check {
         Ok(data) if data.matches_area(area) => Check::Ok(data),
         Ok(_) => Check::OtherArea,
         Err(_) => Check::Unreadable,
+    }
+}
+
+#[cfg(test)]
+mod omission_tests {
+    use super::*;
+    #[test]
+    fn undefined_omission_uses_js_key_identity_and_retains_opaque_siblings() {
+        let raw = json::raw_value(
+            r#"{"before":1,"box":"old","b\u006fx":"last","opaque":{"text":"\ud800"},"after":2}"#
+                .into(),
+        )
+        .unwrap();
+        let object = RawObject::parse(&raw).unwrap().without("box").unwrap();
+        let object = RawObject::parse(&object).unwrap();
+        assert!(object.get("box").is_none());
+        assert_eq!(object.get("before").unwrap().get(), "1");
+        assert_eq!(object.get("after").unwrap().get(), "2");
+        assert_eq!(object.get("opaque").unwrap().get(), r#"{"text":"\ud800"}"#);
+        let raw = object
+            .patched([SavePatch::set(&["after"], serde_json::json!(3))])
+            .unwrap();
+        assert_eq!(
+            RawObject::parse(&raw).unwrap().get("after").unwrap().get(),
+            "3"
+        );
+        assert_eq!(
+            RawObject::parse(&raw)
+                .unwrap()
+                .without("absent")
+                .unwrap()
+                .get(),
+            raw.get()
+        );
     }
 }
