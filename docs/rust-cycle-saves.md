@@ -45,3 +45,39 @@ Focused CPU tests cover actual source capture, Bike/Moto candidate preparation,
 unchanged hatch/raw auto, unsupported fields and missing readiness. Live native
 mount, renderer/dynamics admission, save-menu wiring and GPU/device qualification
 are integration work; this checkpoint alone does not enable them.
+
+## Owned scene candidate
+
+`native_cycle_scene::prepare` connects the typed save preparation to the actual
+reserved ownership and CPU presentation paths. It takes parsed Resume, fresh
+caller-owned Game/Progress, qualified foot point, Mvp/CycleAssets, the host's
+shared GraphBudget/CityIds and separate actual destination/original-hatch Ground
+providers. The source no-box slice refuses any carried courier colour before
+lease adoption or auto persistence. Missing CPU model identity, SELF rig/riding
+clip, cycle body/parts or renderer readiness likewise refuses.
+
+`Ready::from_renderer` copies actual cycle/basic/detailed, original hatch and
+detailed SELF resource readiness. No default admits a fallback. The host checks
+device generation/readiness again before committing after an asynchronous write.
+The helper prepares the real original transform, then uses
+`CityVehicle::from_restored_cycle`, fresh Motion's `reserve_control_return` and
+`NativePlayerVehicle::adopt_restored(Look::SOURCE_SELF)`. Zero-dt source rider
+initialization prepares actual ride/crank inputs without gameplay time or RNG.
+The detailed rig and both actual source body LODs are qualified on the CPU; normal
+Main refresh still owns camera-specific detailed visual evaluation and GPU work.
+
+The returned Candidate owns `prepared`, `player`, fresh `motion`/`bridge`, cold
+`appearance`, `poses`, `bodies`, `original_transform` and `city_id`. Its `car_key()`
+is the adopted city identity, while the retained hatch keeps reserved key 2. No
+storage or old live scene is passed to the helper. Root then runs only the existing
+`candidate.prepared.auto_job`, checks the matching successful document, and
+atomically installs the whole candidate with that city save baseline. A failed
+candidate/write is dropped without publishing a body or retiring an old lease.
+
+Focused CPU checks use the real local Mvp/rig/cycle assets and actual map Ground
+for Bike and Moto. They retain the original hatch and a prior live lease, prove
+one adopted identity/one reserved return/no duplicate loose body, preserve opaque
+source data and exact auto ordering, and check missing renderer/ground, courier
+and exhausted identity refusals. The existing Foot/Hatch save checks also run;
+explicit module path attributes only make those same modules path-importable.
+No live mount, GPU, sound or network run occurs in this lane.
