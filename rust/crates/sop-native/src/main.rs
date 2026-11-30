@@ -8,6 +8,8 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_follow;
+mod native_motion;
+mod native_motion_bridge;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
@@ -163,6 +165,7 @@ struct Gpu {
     depth: Option<wgpu::TextureView>,
     source_target: Option<ReadySourceTarget>,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
+    display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -275,6 +278,10 @@ struct App {
     presentation_error: Option<sop_core::presentation::ExtractError>,
     city_ids: Option<sop_core::city_identity::CityIds>,
     city_traffic: Option<native_traffic::NativeTraffic>,
+    city_motion: Option<(
+        native_motion::NativeMotion,
+        native_motion_bridge::NativeMotionBridge,
+    )>,
     city_nearby: sop_world::streaming::NearbyTiles,
     city_waiting_graph: bool,
     eye_camera: sop_core::camera::EyeCamera,
@@ -283,6 +290,7 @@ struct App {
     sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
     sky_encoded: Option<Arc<[u8]>>,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
+    display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     frames: u64,
     counter: Instant,
     counter_frames: u64,
@@ -307,6 +315,36 @@ fn valid_controls(input: &Controls) -> bool {
         && input
             .aim
             .is_none_or(|a| a.h.is_finite() && a.mag.is_finite() && (0. ..=1.).contains(&a.mag))
+}
+fn traffic_listener(game: &Game, camera: Option<Camera>, key: u64) -> audio::PassingListener {
+    let (x, y) = if game.driving {
+        (game.car.x, game.car.y)
+    } else {
+        (game.walker.x, game.walker.y)
+    };
+    let right = (game.view != View::Overhead)
+        .then_some(camera)
+        .flatten()
+        .and_then(|camera| {
+            let forward = glam::DVec3::from(camera.target) - glam::DVec3::from(camera.eye);
+            let right = forward
+                .cross(glam::DVec3::from(camera.up))
+                .try_normalize()?;
+            Some(sop_app::sound::EarRight {
+                x: right.x,
+                z: right.z,
+            })
+        });
+    audio::PassingListener {
+        x,
+        y,
+        occupied: game.driving.then_some(audio::PassingOccupied {
+            key,
+            vx: game.car.vx,
+            vy: game.car.vy,
+        }),
+        right,
+    }
 }
 impl App {
     fn car_key(&self) -> u64 {
@@ -542,40 +580,14 @@ impl App {
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
         let key = self.car_key();
-        let (x, y) = if self.game.driving {
-            (self.game.car.x, self.game.car.y)
-        } else {
-            (self.game.walker.x, self.game.walker.y)
-        };
-        let right = (self.game.view != View::Overhead)
-            .then_some(self.camera)
-            .flatten()
-            .and_then(|camera| {
-                let forward = glam::DVec3::from(camera.target) - glam::DVec3::from(camera.eye);
-                let right = forward
-                    .cross(glam::DVec3::from(camera.up))
-                    .try_normalize()?;
-                Some(sop_app::sound::EarRight {
-                    x: right.x,
-                    z: right.z,
-                })
-            });
+        let listener = traffic_listener(&self.game, self.camera, key);
         self.traffic_audio.update(
             self.city_traffic
                 .as_ref()
                 .map_or(native_traffic_audio::Sources::Unavailable, |traffic| {
                     native_traffic_audio::Sources::Known(traffic.agents())
                 }),
-            audio::PassingListener {
-                x,
-                y,
-                occupied: self.game.driving.then_some(audio::PassingOccupied {
-                    key,
-                    vx: self.game.car.vx,
-                    vy: self.game.car.vy,
-                }),
-                right,
-            },
+            listener,
             0., // No helicopter is admitted by the current native player profile.
             self.sound.as_mut(),
         );
@@ -614,6 +626,17 @@ impl App {
         }
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        if let Some(error) = self.city_traffic.as_ref().and_then(|t| t.fault()) {
+            return Err(error.into());
+        }
+        if let Some((motion, bridge)) = &self.city_motion {
+            if let Some(error) = motion.fatal() {
+                anyhow::bail!("native motion is faulted: {error:?}");
+            }
+            if let Some(error) = bridge.fault() {
+                anyhow::bail!("native motion bridge is faulted: {error:?}");
+            }
+        }
         let Some(mvp) = &self.mvp else {
             return Ok(false);
         };
@@ -719,6 +742,7 @@ impl App {
         if !self.options.traffic || self.game.paused {
             return Ok(());
         }
+        let listener = traffic_listener(&self.game, self.camera, self.car_key());
         let (Some(stream), Some(mvp), Some(camera), Some(window), Some(gpu)) = (
             &self.streaming,
             &self.mvp,
@@ -751,6 +775,12 @@ impl App {
                 Default::default(),
             )?);
             self.city_ids = Some(ids);
+            self.city_motion = Some((
+                native_motion::NativeMotion::new(Default::default())
+                    .map_err(|e| anyhow::anyhow!("native motion owner: {e:?}"))?,
+                native_motion_bridge::NativeMotionBridge::new()
+                    .map_err(|e| anyhow::anyhow!("native motion bridge: {e:?}"))?,
+            ));
         }
         let traffic = self.city_traffic.as_mut().expect("city owner prepared");
         if let Some(error) = traffic.fault() {
@@ -797,11 +827,49 @@ impl App {
                 .is_some_and(|b| b.get(class).is_some())
         };
         let world = GroundView::new(&mvp.world, Some(stream));
-        if traffic.initialized() {
-            traffic.step(graph, &world, &mut frame, &mut random, &mut body_ready)?;
+        let (motion, bridge) = self
+            .city_motion
+            .as_mut()
+            .context("city motion owner absent")?;
+        let initialized = traffic.initialized();
+        let receipt = if initialized {
+            motion
+                .advance_loose_guarded(&world, dt, self.game.paused)
+                .map_err(|e| anyhow::anyhow!("native loose movement: {e:?}"))?;
+            bridge
+                .step_traffic(
+                    graph,
+                    &world,
+                    traffic,
+                    motion,
+                    &mut frame,
+                    &mut random,
+                    &mut body_ready,
+                )
+                .map_err(|e| anyhow::anyhow!("native traffic bridge step: {e:?}"))?
         } else {
-            traffic.initialize(graph, &world, &mut frame, &mut random, &mut body_ready)?;
+            traffic.initialize(graph, &world, &mut frame, &mut random, &mut body_ready)?
+        };
+        if receipt.updated {
+            self.traffic_audio.consume_honks(
+                sop_app::sound::EventStamp {
+                    epoch: u64::from(self.scene_epoch),
+                    sequence: traffic.step_sequence(),
+                },
+                traffic.events(),
+                traffic.honk_origins(),
+                listener,
+                self.sound.as_mut(),
+            );
         }
+        if initialized {
+            bridge
+                .collide(motion, traffic, &mut self.game, &world)
+                .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
+        }
+        bridge
+            .refresh_poses(motion, traffic, &world)
+            .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
         Ok(())
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
@@ -1118,6 +1186,7 @@ impl App {
         let prepare_city = self.options.traffic;
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
+        let cached_displays = self.display_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
             .options
@@ -1239,6 +1308,7 @@ impl App {
                     .context("surface capabilities")?;
                 config.format = renderer.format;
                 let mut sky_source = cached_sky;
+                let mut display_source = cached_displays;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
                     let extent = SourceExtent::new(config.width, config.height)?;
@@ -1291,6 +1361,29 @@ impl App {
                             .await;
                             if let Err(error) = stone {
                                 tracing::warn!(%error, "native stone unavailable; retaining flat facade shading");
+                            }
+                            if renderer.native_stone_ready() {
+                                let displays = async {
+                                    if display_source.is_none() {
+                                        let assets = assets::Assets::new(&material_assets)?;
+                                        let (shops,strips) = tokio::try_join!(
+                                            assets.read("shop-displays.webp"),
+                                            assets.read("reflections.webp"),
+                                        )?;
+                                        display_source = Some(Arc::new(
+                                            sop_render::display_textures::CanonicalDisplayTextures::decode(
+                                                &shops, &strips, renderer.device.limits().max_texture_dimension_2d,
+                                            )?,
+                                        ));
+                                    }
+                                    renderer.prepare_native_displays(
+                                        display_source.as_deref().context("canonical displays absent")?,
+                                        packet.native_display_frame().context("initial display frame absent")?,
+                                    ).await
+                                }.await;
+                                if let Err(error) = displays {
+                                    tracing::warn!(%error, "native displays unavailable; retaining flat facade shading");
+                                }
                             }
                         }
                         SourceProfile::BaseLightingAtmosphereNoPost
@@ -1354,6 +1447,7 @@ impl App {
                     depth,
                     source_target,
                     sky_source,
+                    display_source,
                 })
             }
             .await;
@@ -1413,6 +1507,7 @@ impl App {
     fn update_city_view(
         gpu: Option<&mut Gpu>,
         traffic: Option<&native_traffic::NativeTraffic>,
+        bridge: Option<&native_motion_bridge::NativeMotionBridge>,
         camera: Option<Camera>,
         width: u32,
         height: u32,
@@ -1423,21 +1518,21 @@ impl App {
         if !gpu.renderer.city_cars_ready() {
             return Ok(());
         }
+        anyhow::ensure!(
+            traffic.is_some() == bridge.is_some(),
+            "city presentation owners disagree"
+        );
         gpu.renderer.update_city_cars(
             camera.context("city render camera absent")?,
             width.max(1) as f32 / height.max(1) as f32,
             traffic
-                .iter()
-                .flat_map(|t| t.poses())
+                .zip(bridge)
+                .into_iter()
+                .flat_map(|(t, b)| b.merged_poses(t))
                 .map(|p| sop_render::city_cars::Instance {
                     class: p.class,
                     paint: p.paint,
-                    model: (glam::Mat4::from_translation(glam::Vec3::new(
-                        p.x as f32,
-                        p.height as f32,
-                        -p.y as f32,
-                    )) * glam::Mat4::from_rotation_y(p.h as f32))
-                    .to_cols_array_2d(),
+                    model: p.transform.render_matrix(),
                 }),
         )
     }
@@ -1450,6 +1545,7 @@ impl App {
         Self::update_city_view(
             self.gpu.as_deref_mut(),
             self.city_traffic.as_ref(),
+            self.city_motion.as_ref().map(|(_, b)| b),
             self.camera,
             dimensions.0,
             dimensions.1,
@@ -1608,10 +1704,14 @@ impl App {
         record["traffic"] = serde_json::json!({"state":self.city_traffic.as_ref().map(|t|t.status()),
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
+        record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
+        record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
         record["profile"] = format!("{:?}", r.capabilities.profile).into();
         record["capture_draw"] = serde_json::to_value(capture_draw)?;
         record["stone_material"] = serde_json::json!({"ready":r.native_stone_ready(),"gpu_bytes":r.retained_native_stone_bytes(),"chunks":r.world_stone_chunks()});
+        record["display_material"] = serde_json::json!({"ready":r.native_displays_ready(),"gpu_bytes":r.retained_native_display_bytes(),"chunks":r.world_display_chunks(),
+            "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
         record["capture_samples"] = source_capture_target
             .as_ref()
@@ -2043,8 +2143,12 @@ impl App {
                 "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
+            value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
+            value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
+                "ready":gpu.renderer.native_displays_ready(),"gpu_bytes":gpu.renderer.retained_native_display_bytes(),"chunks":gpu.renderer.world_display_chunks(),
+                "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
             value["stone_material"] = self
                 .gpu
                 .as_ref()
@@ -2564,6 +2668,9 @@ impl ApplicationHandler<Event> for App {
                 if self.sky_source.is_none() {
                     self.sky_source = gpu.sky_source.clone();
                 }
+                if self.display_source.is_none() {
+                    self.display_source = gpu.display_source.clone();
+                }
                 if generation != self.generation || self.suspended {
                     return;
                 }
@@ -2950,6 +3057,7 @@ impl ApplicationHandler<Event> for App {
                         self.city_traffic
                             .iter()
                             .flat_map(|t| t.poses())
+                            .chain(self.city_motion.iter().flat_map(|(_, b)| b.loose_poses()))
                             .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.])),
                         &mut gpu.renderer,
                         &self.runtime,
@@ -3022,6 +3130,7 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error) = Self::update_city_view(
                     self.gpu.as_deref_mut(),
                     self.city_traffic.as_ref(),
+                    self.city_motion.as_ref().map(|(_, b)| b),
                     self.camera,
                     dimensions.0,
                     dimensions.1,
@@ -3586,6 +3695,7 @@ fn main() -> Result<()> {
         presentation_error: None,
         city_ids: None,
         city_traffic: None,
+        city_motion: None,
         city_nearby: sop_world::streaming::NearbyTiles::new(4096)
             .expect("bounded city nearby tiles"),
         city_waiting_graph: false,
@@ -3595,6 +3705,7 @@ fn main() -> Result<()> {
         sky_state: None,
         sky_encoded: None,
         sky_source: None,
+        display_source: None,
         frames: 0,
         counter: Instant::now(),
         counter_frames: 0,

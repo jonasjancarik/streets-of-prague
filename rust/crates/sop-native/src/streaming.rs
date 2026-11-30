@@ -133,8 +133,10 @@ impl Streaming {
                     "groups":facades.groups().len(),"parents":facades.replacement_parents().count(),
                     "primary_triangles":facades.primary_triangles(),"kinds":facades.triangle_counts(),
                     "prepared_cpu_bytes":facades.retained_bytes(),
-                    "stone_chunks":tile.stone_chunks.len(),
-                    "stone_gpu_bytes":tile.stone_chunks.iter().map(|c|c.bytes()).sum::<usize>()
+                    "facade_chunks":tile.facade_chunks.len(),
+                    "facade_gpu_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>(),
+                    "stone_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Stone).count(),
+                    "display_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Display).count()
                 }));
             }
             if let Some(error) = &tile.facade_error {
@@ -318,7 +320,7 @@ impl Streaming {
                 .as_ref()
                 .unwrap();
             let total = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
-                + tile.stone_chunks.iter().map(|c| c.bytes()).sum::<usize>();
+                + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>();
             if !self.cache.reserve_upload(ticket, total) {
                 continue;
             }
@@ -330,12 +332,12 @@ impl Streaming {
                 .as_ref()
                 .unwrap();
             let at = self.uploads.entry(ticket).or_default();
-            let count = tile.chunks.len() + tile.stone_chunks.len();
+            let count = tile.chunks.len() + tile.facade_chunks.len();
             while *at < count {
                 let bytes = if *at < tile.chunks.len() {
                     tile.chunks[*at].bytes()
                 } else {
-                    tile.stone_chunks[*at - tile.chunks.len()].bytes()
+                    tile.facade_chunks[*at - tile.chunks.len()].bytes()
                 };
                 if bytes > bytes_left {
                     break;
@@ -343,17 +345,19 @@ impl Streaming {
                 if *at < tile.chunks.len() {
                     renderer.upload_chunk(ticket, &tile.chunks[*at]);
                 } else {
-                    renderer
-                        .upload_stone_chunk(ticket, &tile.stone_chunks[*at - tile.chunks.len()])?;
+                    renderer.upload_facade_chunk(
+                        ticket,
+                        &tile.facade_chunks[*at - tile.chunks.len()],
+                    )?;
                 }
                 bytes_left -= bytes;
                 *at += 1;
             }
             if *at == count {
-                renderer.commit_tile_with_stone(
+                renderer.commit_tile_with_facades(
                     ticket,
                     tile.chunks.len(),
-                    tile.stone_chunks.len(),
+                    tile.facade_chunks.len(),
                 )?;
                 self.cache.coarse_ready(ticket, total);
                 self.uploads.remove(&ticket);

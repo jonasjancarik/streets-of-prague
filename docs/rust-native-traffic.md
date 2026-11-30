@@ -53,8 +53,8 @@ away, so this run does not prove a near-player stop or impact interaction.
 
 At that checkpoint the next exact candidate was an unsupported bike, leaving ten
 active cars of 46 requested. Full population, country terrain, signals, parked
-city cars, pedestrians, trams, responders and furniture remain open. NPC horns
-and traffic/free-body impact integration remain separate work. Missing systems
+city cars, pedestrians, trams, responders and furniture remain open. Full standing
+body-contact coverage and near-car detail remain separate work. Missing systems
 are explicit in status and cannot count as a speed improvement. Source-global
 randomness and full-source population parity are not claimed for interrupted
 native readiness. Source saves preserve player progress rather than this running
@@ -86,3 +86,27 @@ GPU recreation. Passing queues reported zero full, invalid or incomplete frames.
 Four affected CPU tests also check actual mixed output, spatial/occupied filtering,
 pause/mute/gain and steady callback allocations. This does not claim a listening
 review, NPC horn coverage or complete audio fidelity.
+
+Actual driver horns are now connected at the controller seam, with retained
+pre-movement positions and one consumption per successful controller step. F10
+has readable Traffic and Horns controls using the canonical saved preferences.
+The ordinary walking lane-wait scenario (`--noon --audio --honk`) passed in
+`docs/evidence/rust-traffic-smoke/1796057404056-17100/`: the player walks to
+(-1.30,-159.64), approaching traffic waits and emits three real controller horns.
+All three reach the shared output; no origin, duplicate, queue or tail errors
+occur. This does not inject an event or move an NPC. The later daylight and night
+display runs repeat it with close TPV/eye captures of the waiting SUV. Its current
+far body lacks the source near wheels, driver and complete car materials.
+
+The native host also connects guarded loose movement, the frozen source hash,
+real body contacts, same-lease Traffic-to-loose transfer, current body transforms
+and shared instanced rendering. A first 3m/s approach in
+`docs/evidence/rust-traffic-smoke/1796057837611-13348/` never reached the source
+high-closing threshold; its bounded shunt assertion failed. The 6m/s approach in
+`docs/evidence/rust-traffic-smoke/1796057921035-46268/` produced a real 5.313m/s
+contact and transferred SUV ID9 generation1 into loose motion. It coasted and
+retained its ID/pose through pause and actual GPU recreation. That run still
+**failed at exit**: the existing save capture refused its dent state and cancelled
+quit. Preserve this failed receipt; damage capture/reload must work before the
+full impact scenario passes. The ordinary source driving Eye view intentionally
+uses chase, so those driving captures do not claim a VR/cabin view.

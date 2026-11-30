@@ -279,7 +279,7 @@ mod tests {
             world: Arc::new(world),
             chunks: Vec::new(),
             facades: None,
-            stone_chunks: Vec::new(),
+            facade_chunks: Vec::new(),
             facade_error: None,
             navigation: Ok(Input {
                 drive: vec![edge],

@@ -604,6 +604,10 @@ impl NativeTraffic {
         })();
         self.latch(result)
     }
+    #[allow(
+        dead_code,
+        reason = "Standalone controller API; the live contact host supplies real external bodies"
+    )]
     pub fn step(
         &mut self,
         graph: &DriveGraph,

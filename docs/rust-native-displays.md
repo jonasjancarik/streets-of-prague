@@ -4,6 +4,25 @@ The first live family is source `F_SURFACE.display` (9). Ordinary glass is1;
 kind5 is joinery. Those still need the actual facade atlas. No colours or UVs are
 invented for those missing families.
 
+The native host now loads the actual two assets, retains one canonical CPU owner
+across device loss, prepares the kit after stone and before SourceScene, and
+publishes all typed facade buffers through the existing shared upload budget.
+Every actual sky packet includes the matching display frame.
+
+Daylight native integration passed in
+`docs/evidence/rust-traffic-smoke/1796058340086-10708/`; night passed in
+`docs/evidence/rust-traffic-smoke/1796058522638-11576/`. Both use executable SHA256
+`f653af32af1b682a032c1932558159b034d9df14980f73ea8636565e6bf695e5`.
+Actual TPV/eye draws submit14 display chunks with zero fallback; overhead submits
+zero fine displays. The material retains7,864,368 CPU bytes and10,485,776 additional
+GPU bytes; its26 installed chunks and canonical pixels survive real GPU
+destruction/recreation. Reviewed captures show shop stock and its night emission,
+with no obvious missing pane or ground-layer seam. The same scenarios exercise
+real close traffic, three driver horns, F10 gain, mute and pause/resume. These are
+correctness/representative-view checks, not pixel identity or performance results.
+Atlas glass/joinery, full local lights/shadows, traffic near detail and the rest of
+the complete-scene visual gates remain open.
+
 The original cache v1 retains complete primary geometry and all36-byte facade
 attributes. `apply_families` partitions display9 as well as stone2–4, with every
 other kind still on the fine FlatLit path. `FacadeChunk { family, geometry }`

@@ -36,8 +36,11 @@ defects are recorded there and remain open; this does not close a stage.
 The [live traffic preview](rust-native-traffic.md) now connects ten actual source
 cars, shared eight-class instancing, individual terrain holds, pause and real GPU
 recovery. Live passing sound uses the actual shared audio output and preferences;
-NPC horns, unsupported pending population, full world/actor inputs and impacts
-remain explicit gaps. The initial boundary-support failure is
+real driver horns and readable Traffic/Horns settings are connected. Active body
+contacts now transfer a real city lifetime into loose motion, but the integrated
+impact scenario still fails damaged-car save/exit. Unsupported pending population,
+full world/actor inputs, standing contact coverage and near-car detail remain gaps.
+The initial boundary-support failure is
 preserved alongside the successful repair; no density or performance claim follows.
 
 | Stage | Implementation | Acceptance / outstanding work |
@@ -50,7 +53,7 @@ preserved alongside the successful repair; no density or performance claim follo
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | In progress: ordinary source traffic preview with shared identity, retained instancing, individual terrain holds and passing sound | Complete population/world inputs, contact transfer, parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
-| 8 | In progress: retained source foreground, base lighting, fog/dome profile, shared audio mixer and multiple source voices | Full material/weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
+| 8 | In progress: retained source foreground, source stone/display materials with real day/night native draws, base lighting, fog/dome, shared mixer and live foreground/passing/horn producers | Atlas/remaining material, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
 | 9 native | Source v1/v2 readers and atomic opt-in native save/resume integrated for the supported settled foot/hatch state | Remaining save fields/transitions, services, full input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
 | 10 native | Pending | Final reconciled ledger, scenarios, visual/audio/save/recovery/long sessions, matched complete scenes and release artifact |

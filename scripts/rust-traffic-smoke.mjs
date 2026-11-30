@@ -12,11 +12,17 @@ import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
+import {encounter} from './rust-smoke-impact.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
 const noon=process.argv.includes('--noon');
 const audio=process.argv.includes('--audio');
+const impact=process.argv.includes('--impact');
+const honk=process.argv.includes('--honk');
+const displays=process.argv.includes('--display-check');
+assert(!honk||audio,'--honk requires --audio for the actual producer/output');
+assert(!(honk&&impact),'honk walking and driving impact are separate scenarios');
 const seconds=Number(option('seconds')??30);
 assert(Number.isInteger(seconds)&&seconds>=10&&seconds<=60,'--seconds must be an integer from10 to60');
 assert(option('facade-cache'), 'pass --facade-cache=PATH for the existing directed local cache');
@@ -32,6 +38,8 @@ const classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pic
 let child, done, port, hardTimer, confirmed = false, exited = false, log = '', last;
 let logName=noon?'native-initial.log':'native.log',noonSeed=null,runNumber=-1;
 let approaches = 0, stoppedNearPlayer = 0, nearest = Infinity;
+let impactReceipt=null;
+let honkCaptured=false;
 const slot = await checkIn('bench', 'Exclusive native moving/drawn traffic correctness (no timing)'); await slot.take();
 async function within(promise, ms, label) {
   let timer;
@@ -39,7 +47,7 @@ async function within(promise, ms, label) {
   finally { clearTimeout(timer); }
 }
 const key = p => `${p.id.slot}:${p.id.generation}`;
-const transforms = s => s.traffic.poses.map(p => ({...p}));
+const transforms = s => [...s.traffic.poses,...(s.motion?.poses??[])].map(p => ({...p}));
 async function call(command) {
   assert(confirmed && !exited, 'only the confirmed owned native child may receive commands');
   last = await send(command, port); return last;
@@ -48,12 +56,13 @@ function valid(s, population = false) {
   assert.equal(s.handling, 'physical'); assert(s.ground_ready && Number.isFinite(s.ground) && !s.blocked, 'invalid player ground');
   assert.equal(s.follow_camera.error, null); assert(!s.camera_blocked);
   assert.equal(s.presentation_error,null,'foreground presentation lost ready source support');
-  assert.equal(s.game.collisions, 0, 'unexpected foreground collision');
+  if(!impact)assert.equal(s.game.collisions, 0, 'unexpected foreground collision');
+  if(s.motion)assert.equal(s.motion.fault,null,'native loose/contact fault');
   assert(s.traffic?.requested, 'build must expose requested live traffic status');
   if (s.traffic.state) {
     assert.equal(s.traffic.state.fault, null, 'native traffic fault');
     assert.equal(s.traffic.state.active, s.traffic.poses.length);
-    const ids = s.traffic.poses.map(key); assert.equal(new Set(ids).size, ids.length, 'duplicate city lifetime');
+    const ids = [...s.traffic.poses,...(s.motion?.poses??[])].map(key); assert.equal(new Set(ids).size, ids.length, 'duplicate city lifetime');
     assert(s.traffic.available_ids >= 0 && s.traffic.available_ids + ids.length <= 1024);
     for (const p of s.traffic.poses) {
       assert(classes.includes(p.class), `unready traffic class ${p.class}`);
@@ -79,12 +88,16 @@ function valid(s, population = false) {
     assert(r.class_counts.every(n=>Number.isInteger(n)&&n>=0&&n<=1024));
     if (population) assert(ids.length > 0, `no admitted traffic; pending=${JSON.stringify(s.traffic.state.pending)}`);
   } else if (population) assert.fail('traffic coordinator did not initialize');
+  if(displays&&s.graphics?.ready&&!s.graphics.initializing){
+    assert(s.display_material?.ready&&s.display_material.chunks>0,'prepared native display material missing');
+    assert(s.display_material.cpu_bytes>0&&s.display_material.gpu_bytes>0,'display material ownership is unaccounted');
+  }
   return s;
 }
 function mark(label, s = last) {
   assert(trace.length < 48, 'bounded traffic trace exhausted');
   trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused},
-    progress:s.progress, traffic:s.traffic, traffic_audio:s.traffic_audio, audio_context:s.audio_context, graphics:s.graphics});
+    progress:s.progress, traffic:s.traffic, motion:s.motion, traffic_audio:s.traffic_audio, audio_context:s.audio_context, graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
   const until = Date.now()+90000;
@@ -108,12 +121,18 @@ async function shot(name, view, yaw = 0) {
   const metadata = JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert(metadata.traffic && metadata.traffic.render, 'capture must include actual traffic render metadata');
   const r = metadata.traffic.render;
-  assert.equal(r.candidates,metadata.traffic.poses.length); assert.equal(r.visible+r.culled,r.candidates);
+  const poses=[...metadata.traffic.poses,...(metadata.motion?.poses??[])];
+  assert.equal(r.candidates,poses.length); assert.equal(r.visible+r.culled,r.candidates);
   assert.equal(r.class_counts.reduce((a,b)=>a+b,0),r.visible);
-  for(const [i,cls]of classes.entries())assert(r.class_counts[i]<=metadata.traffic.poses.filter(p=>p.class===cls).length);
+  for(const [i,cls]of classes.entries())assert(r.class_counts[i]<=poses.filter(p=>p.class===cls).length);
   assert.equal(metadata.capture_draw.city_car_instances,r.visible,'capture did not draw its retained visible instances');
   assert.equal(metadata.capture_draw.city_car_draws,r.class_counts.filter(n=>n>0).length);
   assert(metadata.traffic_bodies_cpu_bytes > 0, 'ordinary body CPU owner absent');
+  if(displays){
+    assert(metadata.display_material.ready);
+    assert.equal(metadata.capture_draw.world_display_fallback_draws,0,'display panes unexpectedly used flat fallback');
+    if(view==='overhead')assert.equal(metadata.capture_draw.world_display_draws,0,'fine display panes leaked into overhead');
+  }
   captures.push({name, view, yaw, render:r, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
   return metadata;
 }
@@ -160,8 +179,23 @@ try {
   // Small real player approach; never place, reset or teleport a traffic actor.
   for(let i=0;i<45;i++)s=await step({throttle:1});
   assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
+  if(honk){
+    for(let i=0;i<150&&s.game.walker.x> -1.05;i++)s=await step({steer:1,strafe:true});
+    for(let i=0;i<30;i++)s=await step();
+    assert(s.game.walker.x> -2&&s.game.walker.x< -.7,'ordinary strafe missed the actual traffic lane');
+    for(let i=0;i<480&&s.game.walker.y< -160;i++)s=await step({throttle:1});
+    for(let i=0;i<30;i++)s=await step();
+    assert(s.game.walker.y>= -160&&s.game.walker.y< -158,'ordinary north walk missed the lane waiting point');
+    mark('standing-in-lane',s);
+  }
+  if(impact){const result=await encounter({call,step,mark});s=result.state;impactReceipt=result.receipt;}
   for(let i=0;i<seconds*60;i++){
     s=await step();if(i%120===119)mark(`traffic-${(i+1)/60}s`,s);
+    if(honk&&!honkCaptured&&s.traffic_audio.honks.total.observed>0){
+      honkCaptured=true;mark('actual-controller-honk',s);
+      await shot('honking-third','third');await shot('honking-eye','eye');
+      await call({op:'view',view:'third'});s=await step();
+    }
     if(i%600===599)console.log(`traffic ${(i+1)/60}/${seconds} simulation seconds: ${s.traffic.state.active} admitted, ${s.traffic.state.held_count??0} ground held, nearest ${nearest.toFixed(1)}m`);
   }
   assert(moved.size>0,`no city ID changed its current map transform over ${seconds} simulation seconds`);
@@ -170,6 +204,7 @@ try {
     assert(s.traffic_audio.submitted>0&&s.traffic_audio.max_heard>0,'actual nearby traffic was not submitted to passing output');
     assert.equal(s.traffic_audio.invalid,0,'invalid actual passing source/listener');
     assert(s.audio_context.clock_frames>0,'shared output clock did not run');
+    if(honk){assert(s.traffic_audio.honks.total.observed>0&&s.traffic_audio.honks.total.queued>0,'natural controller wait emitted no actual horn to output');}
     mark('passing-output',s);
     s=await call({op:'audio_volume',bus:'traffic',value:0});await step();
     assert.equal(last.audio_preferences.volumes[2],0);
@@ -179,6 +214,18 @@ try {
     s=await call({op:'audio',on:true});await step();
     assert(last.audio_on&&last.audio_context.running);
     mark('passing-gain-mute-restored',last);
+    s=await call({op:'audio_settings',action:'toggle'});
+    assert(s.audio_settings.open&&s.game.paused&&!s.audio_context.running);
+    for(let i=0;i<5;i++)await call({op:'audio_settings',action:'down'});
+    s=await call({op:'audio_settings',action:'left'});
+    assert(Math.abs(s.audio_preferences.volumes[2]-.95)<1e-12);
+    assert.equal(s.audio_preferences.last.persistence,'Stored');
+    await shot('traffic-audio-settings','third');
+    s=await call({op:'audio_settings',action:'right'});
+    assert.equal(s.audio_preferences.volumes[2],1);
+    s=await call({op:'audio_settings',action:'close'});
+    assert(!s.audio_settings.open&&!s.game.paused&&s.audio_context.running);
+    mark('passing-settings-restored',s);
   }
   for(const view of ['third','eye','overhead'])await shot(`traffic-${view}`,view);
   for(const [i,yaw]of [Math.PI/2,Math.PI,-Math.PI/2].entries()){
@@ -186,6 +233,7 @@ try {
     await shot(`traffic-orbit-${i}`,'third',yaw);
   }
   assert(captures.some(c=>c.draw.city_car_instances>0),'no actual city instance was drawn from any inspected view');
+  if(displays)assert(captures.some(c=>c.draw.world_display_draws>0),'no actual display pane draw was submitted');
 
   s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress};
   for(let i=0;i<30;i++)s=await step({throttle:1});
@@ -201,8 +249,8 @@ try {
   s=await call({op:'pause',value:false});for(let i=0;i<30;i++)s=await step();valid(s,true);mark('resumed',s);
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
-  writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:false,global_source_parity:false,
-    visual_review_required:true,audio_output_checked:audio,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+  writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,global_source_parity:false,
+    visual_review_required:true,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{

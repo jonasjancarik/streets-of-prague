@@ -227,6 +227,10 @@ impl NativeMotion {
     }
     /// Source loose mover phase, after the player and before frozen obstacle
     /// snapshot/Traffic.update. Newly shunted cars join the NEXT mover list.
+    #[allow(
+        dead_code,
+        reason = "All-ready reference API; the bounded-map host uses individual guarded holds"
+    )]
     pub fn advance_loose(
         &mut self,
         ground: &impl Ground,
