@@ -241,7 +241,6 @@ fn admission_is_atomic_and_retains_unsupported_raw() {
     for name in [
         "surrogates-overflow",
         "array-property:length",
-        "fractional-source-gantry",
         "nested-colours",
     ] {
         let c = f.cases.iter().find(|c| c.name == name).unwrap();
@@ -259,6 +258,24 @@ fn admission_is_atomic_and_retains_unsupported_raw() {
         assert!(peak < 128 * 1024 * 1024);
         compare(&output(&raw), &before, name);
     }
+}
+#[test]
+fn supported_fractional_gantry_is_projected_without_coercion() {
+    let c = fixture()
+        .cases
+        .into_iter()
+        .find(|c| c.name == "fractional-source-gantry")
+        .unwrap();
+    let input = bytes(&c.bytes);
+    let raw = decode_source(&input, ReaderLimits::default())
+        .unwrap()
+        .unwrap();
+    let native = admit_native(&raw, AdmissionLimits::default()).unwrap();
+    native_projection(&native, &raw);
+    let g = native.directions()[0].gantry.as_ref().unwrap();
+    assert_eq!(g.lanes, 2.5);
+    assert_eq!(g.panels[0].first, 0.5);
+    assert_eq!(g.panels[0].last, 1.5);
 }
 #[test]
 fn hard_limits_and_exact_resource_frontiers() {

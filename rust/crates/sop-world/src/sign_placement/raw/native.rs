@@ -170,14 +170,14 @@ pub fn admit_native(
         let gantry = if let Some(g) = &d.gantry {
             let lanes = finite(g.lanes)?;
             let half = finite(g.half)?;
-            if lanes.fract() != 0.0 || lanes <= 0.0 || half <= 0.0 {
+            if lanes <= 0.0 || lanes > 64.0 || half <= 0.0 || half > 128.0 {
                 return Err(AdmissionError::Unsupported);
             }
             let mut panels = Vec::new();
             for p in &g.panels {
                 let first = finite(p.first)?;
                 let last = finite(p.last)?;
-                if first.fract() != 0.0 || last.fract() != 0.0 {
+                if first < 0.0 || last < first || last >= lanes {
                     return Err(AdmissionError::Unsupported);
                 }
                 let panel = target::Panel {

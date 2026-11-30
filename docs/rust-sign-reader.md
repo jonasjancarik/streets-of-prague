@@ -43,8 +43,10 @@ the source-qualified, allocation-free core `money::number_from_string` helper.
 
 `admit_native` projects the complete receipt into the existing UTF8 catalogue,
 points, turns and direction DTOs. Unsupported UTF16, nonfinite or out-of-domain
-numbers, invalid point indices, non-string colours and fractional gantry lane
-indices refuse the entire projection. The raw receipt remains available. No row
+numbers, invalid point indices, non-string colours and unsupported gantry bounds
+refuse the entire projection. Fractional gantry lane counts and panel indices
+remain exact Float64 values, supported by the existing layout/placement consumers.
+The raw receipt remains available. No row
 is dropped, repaired or given a fallback. This validates native data representation;
 it does not qualify atlas pixels, geometry, streaming or renderer readiness.
 Global asset rows remain separate from the existing local placement limits.

@@ -202,6 +202,95 @@ fn actual_source_all_faces_shelf_rectangles_and_utf16_metrics_match() {
     eprintln!("Direction layout: {faces} exact source faces");
 }
 #[test]
+fn fractional_raw_projection_reaches_source_layout_and_worker_unchanged() {
+    use sop_world::sign_placement::raw::{
+        AdmissionLimits, ReaderLimits, admit_native, decode_source,
+    };
+    let c = fixture()
+        .cases
+        .into_iter()
+        .find(|c| c.name == "fractional-gantry")
+        .unwrap();
+    // Same actual source record as the existing directionGeometry/worker oracle,
+    // expressed in the asset's raw JSON row format. No integer-only consumer
+    // exists: lane count and first/last are source Float64 geometry inputs.
+    let input=br#"{"signs":[],"points":[],"directions":[[1.123456789,2.987654321,0,"gantry",[[0.5,2.5,"Praha","D1","","green","through"],[3,3.5,"Praha","D1","","green","through"]],4.5,null,7.25]]}"#;
+    let raw = decode_source(input, ReaderLimits::default())
+        .unwrap()
+        .unwrap();
+    let native = admit_native(&raw, AdmissionLimits::default()).unwrap();
+    assert_eq!(
+        serde_json::to_value(native.directions()).unwrap(),
+        serde_json::to_value(&c.directions).unwrap()
+    );
+    let layout = sign_placement::prepare_layout(native.directions(), Limits::default()).unwrap();
+    assert_eq!(
+        [layout.width, layout.height],
+        [c.layout.width, c.layout.height]
+    );
+    assert_eq!(layout.rects, c.layout.rects);
+    assert_eq!(layout.faces.len(), c.layout.faces.len());
+    for (a, b) in layout.faces.iter().zip(&c.layout.faces) {
+        assert_eq!(
+            [a.w, a.h, a.px].map(f64::to_bits),
+            [b.w, b.h, b.px].map(f64::to_bits)
+        );
+        assert_eq!(layout.face_places(a).unwrap(), b.places);
+        assert_eq!(layout.face_refs(a).unwrap(), b.refs);
+    }
+    let mut e = Recorded {
+        calls: &c.queries,
+        at: 0,
+        error: String::new(),
+        fail: None,
+    };
+    let worker = sign_placement::prepare_worker(
+        WorkerInput {
+            catalogue: Some(native.catalogue()),
+            points: native.points(),
+            directions: native.directions(),
+        },
+        &mut e,
+        Limits::default(),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}: {}", e.error));
+    assert_eq!(e.at, c.queries.len());
+    assert!(e.error.is_empty());
+    assert_eq!(
+        worker
+            .sign_post_list
+            .iter()
+            .flat_map(|r| r.map(f32::to_bits))
+            .collect::<Vec<_>>(),
+        c.sign_post_bits
+    );
+    assert_eq!(
+        worker
+            .directions
+            .posts
+            .iter()
+            .flat_map(|r| r.map(f32::to_bits))
+            .collect::<Vec<_>>(),
+        c.direction_posts.unwrap()
+    );
+    assert_eq!(
+        worker
+            .directions
+            .post_parts
+            .iter()
+            .map(|&p| (p as f32).to_bits())
+            .collect::<Vec<_>>(),
+        c.direction_parts.unwrap()
+    );
+    let g = worker.directions.layout.signs[0].gantry.as_ref().unwrap();
+    assert_eq!(g.lanes, 4.5);
+    assert_eq!(
+        [g.panels[0].first, g.panels[0].last, g.panels[1].last],
+        [0.5, 2.5, 3.5]
+    );
+    worker.validate_native_data().unwrap();
+}
+#[test]
 fn whole_layout_text_and_slot_budgets_preflight_before_publication() {
     let f = fixture();
     let c = f.cases.iter().find(|c| c.name == "plates:flat:0").unwrap();
