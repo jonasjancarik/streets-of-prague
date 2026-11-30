@@ -19,6 +19,7 @@ mod native_cycle_view;
 mod native_departures;
 mod native_departures_io;
 mod native_follow;
+mod native_minimap;
 mod native_motion;
 mod native_motion_bridge;
 mod native_near_traffic;
@@ -368,6 +369,9 @@ struct App {
     occluded: bool,
     camera: Option<Camera>,
     native_follow: native_follow::NativeFollow,
+    minimap: native_minimap::State,
+    minimap_nearby: sop_world::streaming::NearbyTiles,
+    minimap_error: Option<String>,
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
     player_vehicle: native_player_vehicle::NativePlayerVehicle,
@@ -487,6 +491,72 @@ fn departure_hud_line(value: &str) -> String {
     out
 }
 impl App {
+    fn refresh_minimap(&mut self, dt: f64) {
+        let show = self.started.is_some()
+            && self.streaming.is_some()
+            && self.pending_restore.is_none()
+            && !self.menu_loading;
+        let actor = if self.game.driving {
+            native_minimap::Actor {
+                x: self.game.car.x,
+                y: self.game.car.y,
+                h: self.game.car.h,
+            }
+        } else {
+            native_minimap::Actor {
+                x: self.game.walker.x,
+                y: self.game.walker.y,
+                h: self.game.walker.h,
+            }
+        };
+        let dpr = self.window.as_ref().map_or(1., |w| w.scale_factor() as f32);
+        let dt = if self.game.paused || self.suspended || self.occluded {
+            0.
+        } else {
+            dt
+        };
+        if let Some(stream) = &self.streaming {
+            self.minimap_error = self
+                .minimap
+                .update(
+                    dt,
+                    show,
+                    actor,
+                    stream.navigation.drive.count(),
+                    dpr,
+                    |centre, radius, builder| {
+                        stream.navigation.minimap_edges(
+                            &stream.coverage,
+                            centre,
+                            radius,
+                            &mut self.minimap_nearby,
+                            |edge| builder.add(edge),
+                        )
+                    },
+                )
+                .err()
+                .map(|e| format!("{e:#}"));
+        }
+        if let Some(gpu) = &mut self.gpu
+            && let Err(error) = gpu.renderer.update_minimap(
+                self.minimap.layer(),
+                show.then(|| self.minimap.frame(gpu.config.width, gpu.config.height))
+                    .flatten(),
+            )
+        {
+            self.minimap_error = Some(format!("{error:#}"));
+        }
+    }
+    fn minimap_status(&self) -> serde_json::Value {
+        let frame = self
+            .gpu
+            .as_ref()
+            .and_then(|gpu| self.minimap.frame(gpu.config.width, gpu.config.height));
+        serde_json::json!({"requested":self.streaming.is_some(),"state":self.minimap.status(),
+            "state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
+            "render":self.gpu.as_ref().and_then(|g|g.renderer.minimap_status()),
+            "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"offset":f.offset,"heading":f.heading}))})
+    }
     fn cycle_resources_ready(&self) -> bool {
         !self.initializing
             && self.gpu.as_ref().is_some_and(|gpu| {
@@ -1096,6 +1166,8 @@ impl App {
         }
         self.cycle_error = None;
         self.departures.reset_scene();
+        self.minimap.reset_scene();
+        self.minimap_error = None;
         if let Some(contacts) = &mut self.person_contacts {
             contacts.reset();
         }
@@ -1132,6 +1204,8 @@ impl App {
         self.controlled_appearance = None;
         self.foreground_bodies = None;
         self.original_hatch_pose = None;
+        self.minimap.reset_scene();
+        self.minimap_error = None;
         self.radio_remembered = None;
         self.audio_settings.dismiss();
         self.native_follow
@@ -3180,6 +3254,7 @@ impl App {
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
         record["player_vehicle"] = self.player_vehicle_status();
+        record["minimap"] = self.minimap_status();
         record["hud"] =
             serde_json::json!({"state":r.hud_status(),"cpu_bytes":r.retained_hud_cpu_bytes()});
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
@@ -3351,6 +3426,7 @@ impl App {
             "hud_lines":self.departures_hud,"placement":self.stop_placement.status()})
     }
     fn refresh(&mut self, dt: f64) {
+        self.refresh_minimap(dt);
         let pause_snapshot = self.pause_snapshot();
         let saved_snapshot = self.saved_snapshot();
         self.sync_audio_state();
@@ -4022,6 +4098,7 @@ impl App {
             value["cycles"] = self.cycle_status();
             value["departures"] = self.departures_status();
             value["player_vehicle"] = self.player_vehicle_status();
+            value["minimap"] = self.minimap_status();
             value["hud"] = self.gpu.as_ref().map(|g|serde_json::json!({"state":g.renderer.hud_status(),"cpu_bytes":g.renderer.retained_hud_cpu_bytes()})).into();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
@@ -6029,6 +6106,9 @@ fn main() -> Result<()> {
         occluded: false,
         camera: None,
         native_follow: native_follow::NativeFollow::new(1).expect("nonzero native camera host"),
+        minimap: native_minimap::State::new()?,
+        minimap_nearby: sop_world::streaming::NearbyTiles::new(4096)?,
+        minimap_error: None,
         follow_error: None,
         presentation_error: None,
         player_vehicle: Default::default(),
