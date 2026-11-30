@@ -6,6 +6,13 @@ mod context;
 pub use context::LiveMotionWorld;
 use context::{Context, Legacy, Live};
 
+/// Actual source mode distinction consumed by collideGrid, independent of IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Player,
+    Other,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImpactKind {
     Car,
@@ -176,6 +183,9 @@ impl Car {
         input: PlayerInput,
     ) -> Result<Step, MotionError> {
         self.bridge_motion_ready().map_err(MotionError::Bridge)?;
+        if self.tree_escape.is_some() {
+            return Err(MotionError::Unready);
+        }
         self.update_context(&mut Legacy { world }, input)
     }
     /// Complete ordinary Physical path. Required live producers and the owned
@@ -193,6 +203,7 @@ impl Car {
             world,
             admitted: false,
             solver: true,
+            role: Role::Player,
         };
         let result = self.update_context(&mut context, input);
         self.finish_live(result, context.admitted)
@@ -517,13 +528,19 @@ impl Car {
         touch_driving: bool,
     ) -> Result<f64, MotionError> {
         self.bridge_motion_ready().map_err(MotionError::Bridge)?;
+        if self.tree_escape.is_some() {
+            return Err(MotionError::Unready);
+        }
         steps(self, dt, limits)?;
         world.prepare(self, dt)?;
         self.move_prepared(&mut Legacy { world }, dt, limits, touch_driving)
     }
+    /// Actual source role is required: retained player escape and touch damage
+    /// scaling must never leak onto loose/traffic/responding cars.
     pub fn move_body_in_world(
         &mut self,
         world: &mut impl LiveMotionWorld,
+        role: Role,
         dt: f64,
         limits: Limits,
         touch_driving: bool,
@@ -533,10 +550,12 @@ impl Car {
             return Err(MotionError::Bridge(super::bridge::Error::RequiresFourWheel));
         }
         steps(self, dt, limits)?;
+        let touch_driving = touch_driving && role == Role::Player;
         let mut context = Live {
             world,
             admitted: false,
             solver: false,
+            role,
         };
         let input = PlayerInput {
             dt,
@@ -603,16 +622,18 @@ impl Car {
         Ok(impact)
     }
     fn collide_grid(&mut self, world: &mut impl Context, touch: bool) -> Result<f64, MotionError> {
+        // Source captures both once per call; hit() can mutate the owned state.
+        let filter = world.collision(self);
         let (mut nx, mut ny, mut hits, mut cx, mut cy) = (0., 0., 0., 0., 0.);
         for [x, y] in self.outline() {
-            if world.at(self, x, y)? == 0 {
+            if world.at(self, x, y, &filter)? == 0 {
                 continue;
             }
-            world.outline_hit(self, x, y)?;
-            nx += (world.at(self, x - 0.7, y)? != 0) as u8 as f64
-                - (world.at(self, x + 0.7, y)? != 0) as u8 as f64;
-            ny += (world.at(self, x, y - 0.7)? != 0) as u8 as f64
-                - (world.at(self, x, y + 0.7)? != 0) as u8 as f64;
+            world.outline_hit(self, x, y, &filter)?;
+            nx += (world.at(self, x - 0.7, y, &filter)? != 0) as u8 as f64
+                - (world.at(self, x + 0.7, y, &filter)? != 0) as u8 as f64;
+            ny += (world.at(self, x, y - 0.7, &filter)? != 0) as u8 as f64
+                - (world.at(self, x, y + 0.7, &filter)? != 0) as u8 as f64;
             cx += x;
             cy += y;
             hits += 1.;
@@ -636,7 +657,7 @@ impl Car {
             self.y += ny * 0.06;
             let mut blocked = false;
             for [x, y] in self.outline() {
-                if world.at(self, x, y)? != 0 {
+                if world.at(self, x, y, &filter)? != 0 {
                     blocked = true;
                     break;
                 }

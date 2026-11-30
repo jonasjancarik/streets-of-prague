@@ -80,6 +80,10 @@ pub struct Car {
     pub travel: [f64; 4],
     #[serde(skip)]
     pub physical: Option<Box<Physics>>,
+    /// Source transient object references, omitted by source saves. The world
+    /// owns raster admission; ordinary Physical never creates this controller.
+    #[serde(skip)]
+    pub tree_escape: Option<crate::tree_escape::TreeEscape>,
 }
 impl Car {
     pub fn rollover(&self) -> Option<&crate::rollover::Rollover> {
@@ -256,6 +260,7 @@ impl Car {
             ],
             travel: [0.; 4],
             physical: None,
+            tree_escape: None,
         }
     }
     /// Admission prepares simulation state only. The host must separately ready
@@ -446,7 +451,7 @@ impl Car {
         self.physical = Some(ph);
         landing.map_err(VelocityError::Rim)
     }
-    pub fn outline(&self) -> impl Iterator<Item = [f64; 2]> {
+    pub fn outline(&self) -> impl Iterator<Item = [f64; 2]> + use<> {
         let (c, s) = (self.h.cos(), self.h.sin());
         let shape = self.dimensions();
         let nl = (shape.length / 0.4).ceil() as usize;

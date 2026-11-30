@@ -1,11 +1,12 @@
 //! One movement algorithm, with an explicitly partial legacy view and a fully
 //! prepared ordinary Physical view. No native producer is supplied here.
-use super::{Car, Contact, Impact, ImpactKind, MotionError, MotionWorld, PlayerInput};
+use super::{Car, Contact, Impact, ImpactKind, MotionError, MotionWorld, PlayerInput, Role};
 use crate::{
     driving::bridge,
     physical::{Landing, LiveRimInput, Rim, RimError, RimLimits},
     play::Ground,
     support::Overboard,
+    tree_escape::Trunk,
 };
 use std::cell::Cell;
 
@@ -22,11 +23,14 @@ pub trait LiveMotionWorld: MotionWorld {
     fn physical_height(&mut self, car: &Car) -> Result<Option<Self::Height>, bridge::Error>;
     fn has_rim(&self) -> bool;
     fn has_water(&self) -> bool;
-    /// Source grid.at including real tree exemptions, BEFORE core rim open().
-    fn at_without_rim_live(&self, car: &Car, x: f64, y: f64) -> Result<u8, bridge::Error>;
-    /// Called only after a real outline solid hit, before gradient probes.
-    /// A seeking TreeEscape records the real trunk here, as source hit().
-    fn outline_hit_live(&mut self, car: &Car, x: f64, y: f64) -> Result<(), bridge::Error>;
+    /// Certified source callback presence, never inferred from missing tiles.
+    fn has_trunks(&self) -> bool;
+    /// Genuinely raw grid.at, BEFORE core tree identity/rim exemptions.
+    fn raw_at_live(&self, car: &Car, x: f64, y: f64) -> Result<u8, bridge::Error>;
+    /// Actual source object alias at this cell/current actor level. None means
+    /// ready with no unique owner; unavailable producer data is an error.
+    /// Source TileWorld.view uses exact level Some(0), including undefined != 0.
+    fn trunk_at_live(&self, car: &Car, x: f64, y: f64) -> Result<Option<&Trunk>, bridge::Error>;
     fn height_live(&self, car: &Car, x: f64, y: f64) -> Result<Option<f64>, bridge::Error>;
     fn rim_live(&self, car: &Car, x: f64, y: f64) -> Result<Option<Rim>, bridge::Error>;
     fn water_live(&self, car: &Car, x: f64, y: f64) -> Result<Option<f64>, bridge::Error>;
@@ -35,12 +39,24 @@ pub trait LiveMotionWorld: MotionWorld {
     /// Do not call Support::place or query a replacement shore height.
     fn restore_shore_live(&mut self, car: &Car, shore: bridge::Shore) -> Result<(), bridge::Error>;
 }
+#[derive(Default)]
+pub(super) struct Collision {
+    ignored: Option<Trunk>,
+    seeking: bool,
+}
 pub(super) trait Context {
     fn prepare(&mut self, car: &Car, input: PlayerInput) -> Result<(), MotionError>;
     fn has_height(&self) -> bool;
     fn height(&self, car: &Car, x: f64, y: f64) -> Result<f64, MotionError>;
-    fn at(&self, car: &Car, x: f64, y: f64) -> Result<u8, MotionError>;
-    fn outline_hit(&mut self, car: &Car, x: f64, y: f64) -> Result<(), MotionError>;
+    fn collision(&self, car: &Car) -> Collision;
+    fn at(&self, car: &Car, x: f64, y: f64, filter: &Collision) -> Result<u8, MotionError>;
+    fn outline_hit(
+        &mut self,
+        car: &mut Car,
+        x: f64,
+        y: f64,
+        filter: &Collision,
+    ) -> Result<(), MotionError>;
     fn velocity(
         &mut self,
         car: &mut Car,
@@ -101,10 +117,19 @@ impl<W: MotionWorld> Context for Legacy<'_, W> {
     fn height(&self, _: &Car, x: f64, y: f64) -> Result<f64, MotionError> {
         Ok(self.world.height(x, y))
     }
-    fn at(&self, car: &Car, x: f64, y: f64) -> Result<u8, MotionError> {
+    fn collision(&self, _: &Car) -> Collision {
+        Collision::default()
+    }
+    fn at(&self, car: &Car, x: f64, y: f64, _: &Collision) -> Result<u8, MotionError> {
         Ok(self.world.at(car, x, y))
     }
-    fn outline_hit(&mut self, _: &Car, _: f64, _: f64) -> Result<(), MotionError> {
+    fn outline_hit(
+        &mut self,
+        _: &mut Car,
+        _: f64,
+        _: f64,
+        _: &Collision,
+    ) -> Result<(), MotionError> {
         Ok(())
     }
     fn velocity(
@@ -145,6 +170,7 @@ pub(super) struct Live<'a, W> {
     pub world: &'a mut W,
     pub admitted: bool,
     pub solver: bool,
+    pub role: Role,
 }
 struct CheckedHeight<H> {
     inner: Option<H>,
@@ -229,12 +255,34 @@ impl<W: LiveMotionWorld> Context for Live<'_, W> {
         }
         Ok(z)
     }
-    fn at(&self, car: &Car, x: f64, y: f64) -> Result<u8, MotionError> {
+    fn collision(&self, car: &Car) -> Collision {
+        if self.role == Role::Player
+            && self.world.has_trunks()
+            && let Some(escape) = car.tree_escape.as_ref()
+        {
+            Collision {
+                ignored: escape.ignored().cloned(),
+                seeking: escape.seeking(),
+            }
+        } else {
+            Collision::default()
+        }
+    }
+    fn at(&self, car: &Car, x: f64, y: f64, filter: &Collision) -> Result<u8, MotionError> {
         let raw = self
             .world
-            .at_without_rim_live(car, x, y)
+            .raw_at_live(car, x, y)
             .map_err(MotionError::Bridge)?;
         if raw == 0 {
+            return Ok(0);
+        }
+        if let Some(ignored) = filter.ignored.as_ref()
+            && self
+                .world
+                .trunk_at_live(car, x, y)
+                .map_err(MotionError::Bridge)?
+                .is_some_and(|trunk| ignored.same(trunk))
+        {
             return Ok(0);
         }
         if let Some(ph) = car.physical.as_ref()
@@ -261,10 +309,23 @@ impl<W: LiveMotionWorld> Context for Live<'_, W> {
         }
         Ok(raw)
     }
-    fn outline_hit(&mut self, car: &Car, x: f64, y: f64) -> Result<(), MotionError> {
-        self.world
-            .outline_hit_live(car, x, y)
-            .map_err(MotionError::Bridge)
+    fn outline_hit(
+        &mut self,
+        car: &mut Car,
+        x: f64,
+        y: f64,
+        filter: &Collision,
+    ) -> Result<(), MotionError> {
+        if filter.seeking {
+            let trunk = self
+                .world
+                .trunk_at_live(car, x, y)
+                .map_err(MotionError::Bridge)?;
+            if let Some(escape) = car.tree_escape.as_mut() {
+                escape.hit(trunk);
+            }
+        }
+        Ok(())
     }
     fn velocity(
         &mut self,
@@ -387,3 +448,6 @@ pub(super) fn fatal_cause(error: MotionError) -> bridge::Fault {
 #[cfg(test)]
 #[path = "motion_live_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "motion_trunk_tests.rs"]
+mod trunk_tests;

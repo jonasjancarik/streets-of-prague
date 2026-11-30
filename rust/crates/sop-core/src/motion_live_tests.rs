@@ -377,7 +377,10 @@ impl LiveMotionWorld for World {
     fn has_water(&self) -> bool {
         self.water_present
     }
-    fn at_without_rim_live(&self, car: &Car, x: f64, y: f64) -> Result<u8, bridge::Error> {
+    fn has_trunks(&self) -> bool {
+        false
+    } // Certified absent callback, not missing data.
+    fn raw_at_live(&self, car: &Car, x: f64, y: f64) -> Result<u8, bridge::Error> {
         self.at_calls.set(self.at_calls.get() + 1);
         if self.fail_at {
             return Err(bridge::Error::Unready);
@@ -390,9 +393,9 @@ impl LiveMotionWorld for World {
         self.record(car, "at", x, y, json!(v));
         Ok(v)
     }
-    fn outline_hit_live(&mut self, _: &Car, _: f64, _: f64) -> Result<(), bridge::Error> {
-        Ok(())
-    } // Certified absent seeker/trunk registry in this fixture.
+    fn trunk_at_live(&self, _: &Car, _: f64, _: f64) -> Result<Option<&Trunk>, bridge::Error> {
+        panic!("fixture certifies source trunkAt callback absent")
+    }
     fn height_live(&self, car: &Car, x: f64, y: f64) -> Result<Option<f64>, bridge::Error> {
         if !self.height_present {
             return Ok(None);
@@ -661,7 +664,13 @@ fn live_preflight_caps_are_clean_and_unexpected_producer_failures_poison_the_car
             expected
         );
         assert_eq!(
-            car.move_body_in_world(&mut world, 1. / 60., Default::default(), false),
+            car.move_body_in_world(
+                &mut world,
+                Role::Player,
+                1. / 60.,
+                Default::default(),
+                false
+            ),
             Err(expected)
         );
         assert_eq!(
@@ -724,6 +733,7 @@ fn full_move_shares_position_owner_and_certifies_overboard_bypass_without_solver
     assert_eq!(
         car.move_body_in_world(
             &mut world,
+            Role::Player,
             1. / 60.,
             Limits {
                 rim_queries: 0,
