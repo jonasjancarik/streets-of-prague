@@ -1,0 +1,843 @@
+//! Actual source two-wheel frames and Core-owned crank packets. No gameplay,
+//! rider claims/clocks or detail selection are invented by renderer readiness.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{city_identity::CityActorId, driving::CourierColour, two_wheel::Kind};
+use sop_world::models::cycles::{Detail, Key, PreparedCycles, PreparedParts, SOURCE_SCALE};
+use std::{mem::size_of, ops::Range, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_INSTANCES: usize = 1024;
+#[derive(Clone, Copy)]
+pub struct CycleInstance {
+    pub id: CityActorId,
+    pub key: Key,
+    pub frame: [[f32; 4]; 4],
+    pub paint: [f32; 4],
+    pub lamps: u32,
+    pub figure_size: f32,
+    /// Exact Core cycle::crank_matrices packet, ORIGINAL frame +figure_size.
+    /// Required for fitted Bike, absent for every other source layout.
+    pub cranks: Option<[[f32; 16]; 4]>,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    model: [[f32; 4]; 4],
+    paint: [f32; 4],
+}
+const _: () = assert!(size_of::<Packed>() == 80);
+#[derive(Clone, Copy)]
+struct Tagged {
+    key: usize,
+    pose: Packed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{
+        city_identity::CityIds,
+        network::{GraphBudget, GraphLimits},
+    };
+    fn instance(id: CityActorId, key: Key) -> CycleInstance {
+        let frame = glam::DMat4::from_translation(glam::dvec3(3., 4., -7.))
+            * glam::DMat4::from_rotation_y(0.7);
+        CycleInstance {
+            id,
+            key,
+            frame: frame.as_mat4().to_cols_array_2d(),
+            paint: [0.2, 0.3, 0.4, 1.],
+            lamps: 0,
+            figure_size: 1.,
+            cranks: if key.kind == Kind::Bike && key.detail == Detail::Fitted {
+                Some(sop_core::driving::cycle::crank_matrices(frame, 0.37, 1.).unwrap())
+            } else {
+                None
+            },
+        }
+    }
+    #[test]
+    fn all_actual_layouts_and_core_cranks_pack_without_double_scale() {
+        let source = PreparedCycles::prepare().unwrap();
+        let parts = PreparedParts::prepare().unwrap();
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 16).unwrap();
+        let leases: Vec<_> = (0..16).map(|_| ids.allocate().unwrap()).collect();
+        let input: Vec<_> = source
+            .meshes()
+            .iter()
+            .zip(&leases)
+            .map(|(m, l)| instance(l.id(), m.key()))
+            .collect();
+        let mut f = Frame::new(&parts);
+        let (s, r) = f.prepare(&input).unwrap();
+        assert_eq!((s.frames, s.fitted, s.crank_parts), (16, 8, 16));
+        for (k, i) in input.iter().enumerate() {
+            assert_eq!(r[k], k as u32..k as u32 + 1);
+            let expected = glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
+                * glam::DMat4::from_scale(glam::DVec3::splat(1. / SOURCE_SCALE));
+            assert_eq!(f.packed[k].model, expected.as_mat4().to_cols_array_2d());
+        }
+        let original: Vec<_> = input.iter().filter_map(|i| i.cranks).flatten().collect();
+        for (i, p) in f.cranks.iter().enumerate() {
+            assert_eq!(
+                glam::Mat4::from_cols_array_2d(&p.model).to_cols_array(),
+                original[i]
+            );
+            assert_eq!(p.paint[..3], parts.crank_colours()[i % 2]);
+        }
+        let gpu = source
+            .meshes()
+            .iter()
+            .map(|m| m.vertices().len() * 40 + m.indices().len() * 4)
+            .sum::<usize>()
+            + 24 * 40
+            + 36 * 4
+            + MAX_INSTANCES * 5 * 80;
+        assert_eq!(gpu, 3_161_424);
+    }
+    #[test]
+    fn full_capacity_reordered_frames_do_not_allocate_and_invalid_packets_preserve_draw_data() {
+        let parts = PreparedParts::prepare().unwrap();
+        let mut f = Frame::new(&parts);
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), MAX_INSTANCES).unwrap();
+        let leases: Vec<_> = (0..MAX_INSTANCES)
+            .map(|_| ids.allocate().unwrap())
+            .collect();
+        let key = Key {
+            kind: Kind::Bike,
+            courier: None,
+            detail: Detail::Fitted,
+        };
+        let mut input: Vec<_> = leases.iter().map(|l| instance(l.id(), key)).collect();
+        let cap = f.cpu_bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for _ in 0..32 {
+            input.rotate_left(1);
+            let (s, r) = f.prepare(&input).unwrap();
+            f.status = s;
+            f.ranges = r;
+        }
+        let n = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(f.cpu_bytes(), cap);
+        assert_eq!(f.status.crank_parts, 4096);
+        let bytes = bytemuck::cast_slice::<_, u8>(&f.packed).to_vec();
+        for invalid in 0..6 {
+            let mut bad = input[0];
+            match invalid {
+                0 => bad.frame[0][0] = f32::NAN,
+                1 => bad.frame[0][0] *= 2.,
+                2 => bad.cranks = None,
+                3 => bad.figure_size = 0.,
+                4 => bad.lamps = 128,
+                _ => bad.paint[3] = 0.5,
+            };
+            assert!(f.prepare(&[bad]).is_err());
+        }
+        assert!(f.prepare(&[input[0], input[0]]).is_err());
+        assert_eq!(bytemuck::cast_slice::<_, u8>(&f.packed), bytes);
+        assert_eq!(f.status.frames, MAX_INSTANCES);
+        let (s, r) = f.prepare(&[]).unwrap();
+        assert_eq!(s.frames, 0);
+        assert!(r.iter().all(Range::is_empty));
+    }
+    #[test]
+    fn both_cycle_and_crank_shaders_validate_for_legacy_and_both_source_profiles() {
+        for p in [
+            None,
+            Some(SourceProfile::BaseLightingNoPost),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost),
+        ] {
+            let cycle = shader(p).unwrap();
+            let crank = match p {
+                None => crate::city_cars::legacy_shader(),
+                Some(SourceProfile::BaseLightingNoPost) => {
+                    source_shaders::shader(Family::World).unwrap()
+                }
+                Some(_) => source_shaders::atmosphere_shader(Family::World).unwrap(),
+            };
+            for (code, entry) in [(cycle, "vs_cycle"), (crank, "vs_traffic")] {
+                let module = wgpu::naga::front::wgsl::parse_str(&code)
+                    .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+                wgpu::naga::valid::Validator::new(
+                    wgpu::naga::valid::ValidationFlags::all(),
+                    wgpu::naga::valid::Capabilities::empty(),
+                )
+                .validate(&module)
+                .unwrap();
+                assert!(module.entry_points.iter().any(|e| e.name == entry));
+            }
+        }
+        fn compile_send(r: &Renderer, p: &PreparedCycles, parts: &PreparedParts) {
+            fn send(_: impl Send) {}
+            send(r.prepare_city_cycles(p, parts));
+        }
+        let _ = compile_send;
+    }
+}
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Status {
+    pub frames: usize,
+    pub fitted: usize,
+    pub crank_parts: usize,
+    pub key_counts: [usize; 16],
+}
+struct Frame {
+    crank_colours: [[f32; 4]; 4],
+    ids: Vec<u64>,
+    tagged: Vec<Tagged>,
+    packed: Vec<Packed>,
+    cranks: Vec<Packed>,
+    ranges: [Range<u32>; 16],
+    status: Status,
+}
+fn slot(key: Key) -> usize {
+    let k = usize::from(key.kind == Kind::Moto);
+    let c = match key.courier {
+        None => 0,
+        Some(CourierColour::Pink) => 1,
+        Some(CourierColour::Green) => 2,
+        Some(CourierColour::Blue) => 3,
+    };
+    k * 8 + c * 2 + usize::from(key.detail == Detail::Fitted)
+}
+fn affine(matrix: [[f32; 4]; 4]) -> Result<glam::Mat4> {
+    let m = glam::Mat4::from_cols_array_2d(&matrix);
+    ensure!(
+        m.is_finite()
+            && matrix[0][3] == 0.
+            && matrix[1][3] == 0.
+            && matrix[2][3] == 0.
+            && matrix[3][3] == 1.
+            && m.determinant().is_finite()
+            && m.determinant() > 1e-14,
+        "invalid source cycle affine transform"
+    );
+    Ok(m)
+}
+impl Frame {
+    fn new(parts: &PreparedParts) -> Self {
+        Self {
+            crank_colours: std::array::from_fn(|i| {
+                let c = parts.crank_colours()[i % 2];
+                [c[0], c[1], c[2], 1.]
+            }),
+            ids: Vec::with_capacity(MAX_INSTANCES),
+            tagged: Vec::with_capacity(MAX_INSTANCES),
+            packed: Vec::with_capacity(MAX_INSTANCES),
+            cranks: Vec::with_capacity(MAX_INSTANCES * 4),
+            ranges: std::array::from_fn(|_| 0..0),
+            status: Status::default(),
+        }
+    }
+    fn prepare(&mut self, instances: &[CycleInstance]) -> Result<(Status, [Range<u32>; 16])> {
+        ensure!(instances.len() <= MAX_INSTANCES, "cycle frame capacity");
+        self.ids.clear();
+        for i in instances {
+            let m = affine(i.frame)?;
+            for a in 0..3 {
+                for b in a..3 {
+                    ensure!(
+                        (m.col(a).truncate().dot(m.col(b).truncate())
+                            - if a == b { 1. } else { 0. })
+                        .abs()
+                            < 0.001,
+                        "cycle packet must supply original rigid frame"
+                    );
+                }
+            }
+            ensure!(
+                i.paint[..3]
+                    .iter()
+                    .all(|v| v.is_finite() && (0.0..=1.).contains(v))
+                    && i.paint[3] == 1.
+                    && i.lamps < 128
+                    && i.figure_size.is_finite()
+                    && i.figure_size > 0.
+                    && f64::from(i.figure_size) <= SOURCE_SCALE + 1e-6,
+                "invalid cycle paint/size/lamp inputs"
+            );
+            let moving = i.key.kind == Kind::Bike && i.key.detail == Detail::Fitted;
+            ensure!(
+                i.cranks.is_some() == moving,
+                "source fitted Bike requires real moving-crank packet only"
+            );
+            if let Some(parts) = i.cranks {
+                for m in parts {
+                    affine(glam::Mat4::from_cols_array(&m).to_cols_array_2d())?;
+                }
+            }
+            self.ids.push(i.id.encoded());
+        }
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|p| p[0] != p[1]),
+            "duplicate cycle identity"
+        );
+        self.tagged.clear();
+        self.cranks.clear();
+        let mut status = Status {
+            frames: instances.len(),
+            ..Default::default()
+        };
+        for i in instances {
+            let key = slot(i.key);
+            let scale = (f64::from(i.figure_size) / SOURCE_SCALE).min(1.);
+            let model = (glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
+                * glam::DMat4::from_scale(glam::DVec3::splat(scale)))
+            .as_mat4()
+            .to_cols_array_2d();
+            self.tagged.push(Tagged {
+                key,
+                pose: Packed {
+                    model,
+                    paint: [i.paint[0], i.paint[1], i.paint[2], i.lamps as f32],
+                },
+            });
+            status.key_counts[key] += 1;
+            status.fitted += usize::from(i.key.detail == Detail::Fitted);
+            if let Some(matrices) = i.cranks {
+                for (matrix, paint) in matrices.into_iter().zip(self.crank_colours) {
+                    self.cranks.push(Packed {
+                        model: glam::Mat4::from_cols_array(&matrix).to_cols_array_2d(),
+                        paint,
+                    });
+                }
+            }
+        }
+        status.crank_parts = self.cranks.len();
+        self.tagged.sort_unstable_by_key(|v| v.key);
+        self.packed.clear();
+        let ranges = std::array::from_fn(|key| {
+            let start = self.packed.len() as u32;
+            for t in &self.tagged {
+                if t.key == key {
+                    self.packed.push(t.pose);
+                }
+            }
+            start..self.packed.len() as u32
+        });
+        Ok((status, ranges))
+    }
+    fn cpu_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.ids.capacity() * 8
+            + self.tagged.capacity() * size_of::<Tagged>()
+            + (self.packed.capacity() + self.cranks.capacity()) * 80
+    }
+}
+/// Same current Native vehicle profile as near four-wheel cars, specialized to
+/// genuine unhinged/unplated cycle attributes. No dummy plate/environment texture.
+pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+    let mut code = match profile {
+        None => include_str!("../../../shaders/hatch.wgsl").to_owned(),
+        Some(SourceProfile::BaseLightingNoPost) => source_shaders::shader(Family::Hatch)?,
+        Some(SourceProfile::BaseLightingAtmosphereNoPost) => {
+            source_shaders::atmosphere_shader(Family::Hatch)?
+        }
+    };
+    let start = code
+        .find("struct Hatch")
+        .context("cycle vehicle shader moved")?;
+    let end = code
+        .find("struct Output")
+        .context("cycle vehicle output moved")?;
+    code.replace_range(
+        start..end,
+        "@group(0) @binding(0) var<uniform> camera:Camera;\n",
+    );
+    let begin = code
+        .find("@vertex fn vs_main")
+        .context("cycle vehicle vertex moved")?;
+    let lighting = if profile.is_some() {
+        "lighting"
+    } else {
+        "light"
+    };
+    let end = code
+        .find(&format!("fn {lighting}(in:Output"))
+        .context("cycle lighting moved")?;
+    let depth = if profile == Some(SourceProfile::BaseLightingAtmosphereNoPost) {
+        "out.view_depth=out.clip.w;"
+    } else {
+        ""
+    };
+    let vertex = format!(
+        r#"fn cycle_normal(m:mat4x4<f32>,n:vec3<f32>)->vec3<f32>{{let a=m[0].xyz;let b=m[1].xyz;let c=m[2].xyz;let bc=cross(b,c);return (bc*n.x+cross(c,a)*n.y+cross(a,b)*n.z)/dot(a,bc);}}
+@vertex fn vs_cycle(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) painted:f32,@location(4) m0:vec4<f32>,@location(5) m1:vec4<f32>,@location(6) m2:vec4<f32>,@location(7) m3:vec4<f32>,@location(8) paint:vec4<f32>)->Output{{
+ let model=mat4x4<f32>(m0,m1,m2,m3);var out:Output;let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);out.color=color*mix(vec3(1.),paint.rgb,own-2.*lamp);out.lit=0.;
+ if(lamp>.5){{let flags=u32(paint.w);let tail=f32((flags/32u)%4u);out.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){{out.lit=-1.;out.color=vec3(.05,.05,.055);}}}}
+ let brightness=dot(color,vec3(.3,.59,.11));let glazed=brightness<.04&&color.b>color.r*1.25;out.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);out.plate=vec2(-1.);
+ let world=model*vec4(position,1.);out.world=world.xyz;out.normal=cycle_normal(model,normal);out.clip=camera.view_projection*world;{depth}return out;
+}}
+"#
+    );
+    code.replace_range(begin..end, &vertex);
+    let begin = code.find("@fragment fn fs_opaque").unwrap();
+    let end = code.find("@fragment fn fs_glazing").unwrap();
+    let value = format!("vec4({lighting}(in,front,vec3(1.),in.coat),1.)");
+    let value = if profile == Some(SourceProfile::BaseLightingAtmosphereNoPost) {
+        format!("source_apply_fog({value},in.view_depth)")
+    } else {
+        value
+    };
+    code.replace_range(begin..end,&format!("@fragment fn fs_opaque(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{return {value};}}\n"));
+    Ok(code)
+}
+struct Mesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+struct Scene {
+    token: Arc<()>,
+    profile: SourceProfile,
+    samples: u32,
+}
+pub struct ReadyCityCycles {
+    source: PreparedCycles,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Option<Scene>,
+    meshes: Vec<Mesh>,
+    crank: Mesh,
+    frames: wgpu::Buffer,
+    cranks: wgpu::Buffer,
+    legacy: [wgpu::RenderPipeline; 2],
+    pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    empty: wgpu::BindGroup,
+    _empty_layout: wgpu::BindGroupLayout,
+    frame: Frame,
+}
+impl ReadyCityCycles {
+    pub fn owns(&self, s: &PreparedCycles) -> bool {
+        std::ptr::eq(self.source.meshes(), s.meshes())
+    }
+    pub fn buffer_bytes(&self) -> u64 {
+        self.frames.size()
+            + self.cranks.size()
+            + self.crank.vertices.size()
+            + self.crank.indices.size()
+            + self
+                .meshes
+                .iter()
+                .map(|m| m.vertices.size() + m.indices.size())
+                .sum::<u64>()
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() - size_of::<Frame>()
+            + self.frame.cpu_bytes()
+            + self.meshes.capacity() * size_of::<Mesh>()
+    }
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
+            "cycle renderer/generation mismatch"
+        );
+        match (&self.scene, &r.source_scene) {
+            (Some(a), Some(b)) => {
+                r.check_source_owner(b)?;
+                ensure!(
+                    Arc::ptr_eq(&a.token, b.city_token())
+                        && a.profile == b.profile()
+                        && a.samples == b.sample_count(),
+                    "cycle scene/profile owner mismatch"
+                );
+            }
+            (None, None) => {}
+            _ => anyhow::bail!("cycle source profile changed; prepare again"),
+        };
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        if self.frame.status.frames == 0 {
+            return;
+        }
+        let pipelines = if source {
+            self.pipelines.as_ref().unwrap()
+        } else {
+            &self.legacy
+        };
+        if source {
+            p.set_bind_group(1, &self.empty, &[]);
+            p.set_bind_group(2, &self.empty, &[]);
+        }
+        p.set_pipeline(&pipelines[0]);
+        p.set_vertex_buffer(1, self.frames.slice(..));
+        for (m, range) in self.meshes.iter().zip(&self.frame.ranges) {
+            if range.is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, m.vertices.slice(..));
+            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..m.count, 0, range.clone());
+            stats.actor_draws += 1;
+            stats.city_cycle_draws += 1;
+            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
+        }
+        if self.frame.status.crank_parts > 0 {
+            p.set_pipeline(&pipelines[1]);
+            p.set_vertex_buffer(0, self.crank.vertices.slice(..));
+            p.set_vertex_buffer(1, self.cranks.slice(..));
+            p.set_index_buffer(self.crank.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(
+                0..self.crank.count,
+                0,
+                0..self.frame.status.crank_parts as u32,
+            );
+            stats.actor_draws += 1;
+            stats.cycle_crank_draws += 1;
+            stats.triangles +=
+                u64::from(self.crank.count) * self.frame.status.crank_parts as u64 / 3;
+        }
+        stats.city_cycle_instances += self.frame.status.frames as u64;
+        stats.cycle_crank_instances += self.frame.status.crank_parts as u64;
+    }
+}
+fn pipeline(
+    r: &Renderer,
+    code: String,
+    empty: &wgpu::BindGroupLayout,
+    shared: Option<&wgpu::BindGroupLayout>,
+    samples: u32,
+    crank: bool,
+) -> wgpu::RenderPipeline {
+    let mut groups = vec![Some(&r.camera_layout)];
+    if let Some(s) = shared {
+        groups.extend([Some(empty), Some(empty), Some(s)]);
+    }
+    let layout = r
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("retained source cycle layouts"),
+            bind_group_layouts: &groups,
+            immediate_size: 0,
+        });
+    let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("source cycle/crank material"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("retained cycle actual source family"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(if crank { "vs_traffic" } else { "vs_cycle" }),
+                compilation_options: Default::default(),
+                buffers: &crate::city_cars::vertex_layouts().map(Some),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(if crank {
+                    if shared.is_some() {
+                        "fs_main"
+                    } else {
+                        "fs_traffic"
+                    }
+                } else {
+                    "fs_opaque"
+                }),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: if shared.is_some() {
+                        SCENE_FORMAT
+                    } else {
+                        r.format
+                    },
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: if crank { Some(wgpu::Face::Back) } else { None },
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub async fn prepare_city_cycles(
+        &self,
+        source: &PreparedCycles,
+        parts: &PreparedParts,
+    ) -> Result<ReadyCityCycles> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let l = self.device.limits();
+        ensure!(
+            l.max_vertex_buffers >= 2
+                && l.max_vertex_attributes >= 9
+                && l.max_vertex_buffer_array_stride >= 80
+                && l.max_buffer_size >= (MAX_INSTANCES * 4 * 80) as u64,
+            "cycle instance/vertex limits"
+        );
+        let scene = self.source_scene.as_ref().map(|s| Scene {
+            token: s.city_token().clone(),
+            profile: s.profile(),
+            samples: s.sample_count(),
+        });
+        if let Some(s) = &self.source_scene {
+            self.check_source_owner(s)?;
+        }
+        let shared = if let Some(s) = &scene {
+            let light = self
+                .shared_lighting
+                .as_ref()
+                .context("cycle lighting missing")?;
+            Some(
+                if s.profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                    &self
+                        .shared_atmosphere
+                        .as_ref()
+                        .context("cycle atmosphere missing")?
+                        .layout
+                } else {
+                    light.layout()
+                },
+            )
+        } else {
+            None
+        };
+        let code = shader(None)?;
+        let source_code = scene
+            .as_ref()
+            .map(|s| shader(Some(s.profile)))
+            .transpose()?;
+        let crank_source = scene
+            .as_ref()
+            .map(|s| {
+                if s.profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                    source_shaders::atmosphere_shader(Family::World)
+                } else {
+                    source_shaders::shader(Family::World)
+                }
+            })
+            .transpose()?;
+        for m in source.meshes() {
+            ensure!(
+                m.vertices().len() * 40 <= l.max_buffer_size as usize
+                    && m.indices().len() * 4 <= l.max_buffer_size as usize,
+                "cycle static stream limit"
+            );
+        }
+        // Adapt the exact shared source unit box to the shared 40B traffic
+        // stream once, cold. Colours belong to the source instance attribute.
+        let box_vertices = parts
+            .crank_vertices()
+            .map(|v| sop_world::models::cycles::Vertex {
+                position: v.position,
+                normal: v.normal,
+                color: [1.; 3],
+                painted: 1.,
+            });
+        let payload = source
+            .meshes()
+            .iter()
+            .map(|m| m.vertices().len() * 40 + m.indices().len() * 4)
+            .sum::<usize>()
+            + box_vertices.len() * 40
+            + parts.crank_indices().len() * 4
+            + MAX_INSTANCES * 5 * 80;
+        ensure!(payload <= 16 * 1024 * 1024, "cycle GPU bank budget");
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mesh = |vertices: &[sop_world::models::cycles::Vertex], indices: &[u32]| Mesh {
+            vertices: self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("actual source cycle vertices"),
+                    contents: bytemuck::cast_slice(vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            indices: self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("actual source cycle triangles"),
+                    contents: bytemuck::cast_slice(indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+            count: indices.len() as u32,
+        };
+        let meshes = source
+            .meshes()
+            .iter()
+            .map(|m| mesh(m.vertices(), m.indices()))
+            .collect();
+        let crank = mesh(&box_vertices, parts.crank_indices());
+        let buffer = |count, label| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (count * 80) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let frames = buffer(MAX_INSTANCES, "retained cycle frames");
+        let cranks = buffer(MAX_INSTANCES * 4, "retained source crank parts");
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("cycle unused slots"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cycle unused slots"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let legacy = [
+            pipeline(self, code, &empty_layout, None, 1, false),
+            pipeline(
+                self,
+                crate::city_cars::legacy_shader(),
+                &empty_layout,
+                None,
+                1,
+                true,
+            ),
+        ];
+        let pipelines = source_code.map(|code| {
+            [
+                pipeline(
+                    self,
+                    code,
+                    &empty_layout,
+                    shared,
+                    scene.as_ref().unwrap().samples,
+                    false,
+                ),
+                pipeline(
+                    self,
+                    crank_source.unwrap(),
+                    &empty_layout,
+                    shared,
+                    scene.as_ref().unwrap().samples,
+                    true,
+                ),
+            ]
+        });
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submission = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        if let Some(e) = validation.or(oom) {
+            anyhow::bail!("complete cycle GPU preparation: {e}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let ready = ReadyCityCycles {
+            source: source.clone(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene,
+            meshes,
+            crank,
+            frames,
+            cranks,
+            legacy,
+            pipelines,
+            empty,
+            _empty_layout: empty_layout,
+            frame: Frame::new(parts),
+        };
+        ensure!(
+            ready.buffer_bytes() <= 16 * 1024 * 1024,
+            "cycle GPU bank budget"
+        );
+        ready.check(self)?;
+        Ok(ready)
+    }
+    pub fn install_city_cycles(
+        &mut self,
+        ready: ReadyCityCycles,
+        source: &PreparedCycles,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(ready.owns(source), "cycle model owner mismatch");
+        self.city_cycles = Some(ready);
+        Ok(())
+    }
+    pub fn update_city_cycles(&mut self, instances: &[CycleInstance]) -> Result<()> {
+        self.city_cycles
+            .as_ref()
+            .context("cycles not prepared")?
+            .check(self)?;
+        let bank = self.city_cycles.as_mut().unwrap();
+        let (status, ranges) = bank.frame.prepare(instances)?;
+        for (buffer, data) in [
+            (&bank.frames, bank.frame.packed.as_slice()),
+            (&bank.cranks, bank.frame.cranks.as_slice()),
+        ] {
+            if !data.is_empty() {
+                self.queue
+                    .write_buffer(buffer, 0, bytemuck::cast_slice(data));
+                if self.profiling {
+                    let mut u = self.uploads.lock().unwrap();
+                    u.0 += (data.len() * 80) as u64;
+                    u.1 += 1;
+                }
+            }
+        }
+        bank.frame.status = status;
+        bank.frame.ranges = ranges;
+        Ok(())
+    }
+    pub fn city_cycles_ready(&self) -> bool {
+        self.city_cycles
+            .as_ref()
+            .is_some_and(|c| c.check(self).is_ok())
+    }
+    pub fn city_cycle_status(&self) -> Option<Status> {
+        self.city_cycles.as_ref().map(|c| c.frame.status)
+    }
+    pub fn retained_city_cycle_buffer_bytes(&self) -> u64 {
+        self.city_cycles
+            .as_ref()
+            .map_or(0, ReadyCityCycles::buffer_bytes)
+    }
+    /// Staging/handles only. PreparedCycles arrays share one Arc with host and
+    /// are charged once to that CPU asset, never copied by this readiness.
+    pub fn retained_city_cycle_cpu_bytes(&self) -> usize {
+        self.city_cycles
+            .as_ref()
+            .map_or(0, ReadyCityCycles::retained_cpu_bytes)
+    }
+    pub(crate) fn check_city_cycles_source(&self) -> Result<()> {
+        if let Some(c) = &self.city_cycles
+            && c.frame.status.frames > 0
+        {
+            c.check(self)?;
+            ensure!(c.pipelines.is_some(), "cycle source profile not prepared");
+        }
+        Ok(())
+    }
+}

@@ -8,6 +8,7 @@ mod appearance;
 pub mod avatar;
 pub mod cycles;
 mod decoder;
+pub mod figure_parts;
 mod hatch;
 mod hatch_cabin;
 mod hatch_geometry;

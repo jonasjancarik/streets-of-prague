@@ -1018,6 +1018,7 @@ impl Renderer {
         );
         self.check_near_city_cars_source(&camera)?;
         self.check_near_city_drivers_source()?;
+        self.check_city_cycles_source()?;
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
@@ -1292,6 +1293,11 @@ impl Renderer {
             }
             if let Some(drivers) = &self.near_city_drivers {
                 drivers.draw(&mut pass, &mut stats, true);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if let Some(cycles) = &self.city_cycles {
+                cycles.draw(&mut pass, &mut stats, true);
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }

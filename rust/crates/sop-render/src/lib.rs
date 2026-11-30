@@ -28,6 +28,7 @@ use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
 pub mod city_cars;
+pub mod city_cycles;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
 pub mod device_loss;
@@ -90,6 +91,7 @@ pub struct Renderer {
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
     near_city_drivers: Option<near_city_drivers::ReadyNearCityDrivers>,
+    city_cycles: Option<city_cycles::ReadyCityCycles>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -268,6 +270,7 @@ impl Renderer {
             city_avatars: None,
             near_city_cars: None,
             near_city_drivers: None,
+            city_cycles: None,
             lighting_owner,
             device_loss,
             shared_lighting: None,
@@ -772,6 +775,7 @@ impl Renderer {
             + self.retained_city_car_buffer_bytes()
             + self.retained_near_city_car_buffer_bytes()
             + self.retained_near_city_driver_buffer_bytes()
+            + self.retained_city_cycle_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -958,6 +962,9 @@ impl Renderer {
             }
             if let Some(drivers) = &self.near_city_drivers {
                 drivers.draw(&mut pass, &mut stats, false);
+            }
+            if let Some(cycles) = &self.city_cycles {
+                cycles.draw(&mut pass, &mut stats, false);
             }
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, false);
