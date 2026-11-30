@@ -262,8 +262,8 @@ fn source_seat_and_phone_first_visibility_and_repeated_updates_allocate_zero() {
 #[test]
 fn source_visual_controller_first_actions_mounting_seating_and_reclaim_allocate_zero() {
     use sop_world::models::avatar::{
-        AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarSeat, AvatarSource,
-        AvatarVisualInput,
+        AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarDrawPacket, AvatarPhone,
+        AvatarSeat, AvatarSource, AvatarVisualInput, AvatarWardrobe,
     };
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
     let source = AvatarSource::decode(
@@ -278,6 +278,11 @@ fn source_visual_controller_first_actions_mounting_seating_and_reclaim_allocate_
     )
     .unwrap();
     let mut controller = AvatarController::new(&source, &clips, 0, 0).unwrap();
+    let phone = AvatarPhone::prepare(&source).unwrap();
+    let dye = AvatarWardrobe::prepare(source.choice)
+        .unwrap()
+        .wear(0)
+        .unwrap();
     let retained = controller.retained_bytes();
     let names = [
         "run", "jump", "fall", "idle", "getin", "bike", "moto", "getup",
@@ -322,6 +327,18 @@ fn source_visual_controller_first_actions_mounting_seating_and_reclaim_allocate_
             controller
                 .update(&source, &clips, input, Some(&mut ground))
                 .unwrap(),
+        );
+        let state = controller.state();
+        std::hint::black_box(
+            AvatarDrawPacket::new(
+                &source,
+                controller.evaluator(),
+                state.root,
+                dye,
+                &phone,
+                i % 2 == 0,
+            )
+            .unwrap(),
         );
     }
     let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());

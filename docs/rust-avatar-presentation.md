@@ -259,6 +259,50 @@ Registration/order/clocks/weights, final roots and visual state match within
 mount changes, seat updates and 2,048 updates/reclaims allocate zero heap blocks.
 Foreign source/clip owners and invalid input fail before mutating the pose.
 
+## Prepared CPU admission bundle and shared skin packet
+
+`PreparedAvatar::prepare` assembles the chosen source skin, complete named clips,
+all decoded authored KTX mip chains, immutable wardrobe, explicit resolved
+appearance and real phone. It checks a 64 MiB aggregate owned CPU bound before
+pixel decoding, reserving 256 KiB for one foreground controller, then checks
+actual capacities again. `controller(group, person)` prepares the retained
+evaluator/contact state before GPU Ready and enforces the same aggregate bound.
+Decoder temporary/aligned view budgets remain separate preparation limits;
+`retained_bytes` reports owned persistent capacities, not an unmeasured decoder
+peak or allocator/driver overhead.
+
+The selected texture payload is 19,573,412 bytes. After successful complete GPU
+preparation, `release_upload_pixels` frees all CPU mip payloads/headers while
+retaining the source skin/encoded data, clips, appearance, wardrobe and phone.
+The renderer must reject missing upload chains during a later GPU preparation;
+runtime view changes retain their already prepared GPU resources.
+
+`AvatarDrawPacket` is constructed from the checked source/evaluator, final root,
+dye and phone. Its immutable owner-qualified packet exposes a byte slice for
+one buffer write: 5,264 bytes for the body prefix, 5,376 when the phone is visible.
+`AvatarBodyUniform` is model64 + attached-skin normal factor48 + dye32 + all80
+bone matrices5120. The full uniform appends phone model64 and normal48. The
+renderer retains the full binding in both cases. No actor/world vertex stride
+or old64-joint/hatch contract changes.
+
+The source attached skin applies the current mesh inverse, drops weighted
+homogeneous w, then applies mesh/model transforms. Its compact equivalent is
+`root * (weighted.xyz + meshTranslation * (1-weighted.w))`. Current asset-space
+mesh translation occupies the three previously unused normal-column `.w`
+components. Normal xyz stores
+`normalMatrix(root) * normalMatrix(mesh) * inverseLinear(mesh)`, preserving the
+source bind/normal space under cabin scale and imported rig transforms.
+
+Eight rooted source shader-equation fixtures cover every real vertex and normals
+under gait/jump/fall/phone poses and nonuniform seat roots. The real asset has
+1,438 vertices with small non-unit Float32 weight sums (maximum difference
+4.85e-8). An explicitly labelled controlled weight-scale case amplifies the
+weighted-w correction to catch an omitted term; it is not a changed asset.
+Packed Float32 positions/unit normals match the actual rooted Three palette and
+attached-bind equations within 3e-5. Layout offsets/upload sizes, foreign owners,
+full CPU preparation/released pixels and first/repeated packet updates are checked.
+Shader/device execution and native skin/material admission are still separate.
+
 ## Remaining life-size contract
 
 Ordinary life-size placement ignores the simple figure's base scale; prepared
