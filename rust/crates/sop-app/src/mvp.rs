@@ -211,6 +211,9 @@ pub enum Command {
     AudioSettings {
         action: AudioSettingsAction,
     },
+    PauseMenu {
+        action: PauseMenuAction,
+    },
     /// Same held/release input as the source foreground horn key.
     Horn {
         on: bool,
@@ -282,4 +285,15 @@ pub enum AudioSettingsAction {
     Right,
     Activate,
     Mute,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseMenuAction {
+    Toggle,
+    Close,
+    Up,
+    Down,
+    Activate,
+    Sound,
 }

@@ -13,6 +13,7 @@ import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 import {encounter} from './rust-smoke-impact.mjs';
+import {checkMenu} from './rust-smoke-menu.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -21,6 +22,9 @@ const audio=process.argv.includes('--audio');
 const impact=process.argv.includes('--impact');
 const honk=process.argv.includes('--honk');
 const displays=process.argv.includes('--display-check');
+const atlas=process.argv.includes('--atlas-check');
+const menu=process.argv.includes('--menu-check');
+assert(!(menu&&impact),'menu foot/car loop and impact/process resume are separate scenarios');
 assert(!honk||audio,'--honk requires --audio for the actual producer/output');
 assert(!(honk&&impact),'honk walking and driving impact are separate scenarios');
 const seconds=Number(option('seconds')??30);
@@ -92,12 +96,16 @@ function valid(s, population = false) {
     assert(s.display_material?.ready&&s.display_material.chunks>0,'prepared native display material missing');
     assert(s.display_material.cpu_bytes>0&&s.display_material.gpu_bytes>0,'display material ownership is unaccounted');
   }
+  if(atlas&&s.graphics?.ready&&!s.graphics.initializing){
+    assert(s.window_material?.ready&&s.window_material.chunks>0,'prepared atlas windows/joinery material missing');
+    assert(s.window_material.cpu_bytes>0&&s.window_material.gpu_bytes>0,'atlas ownership is unaccounted');
+  }
   return s;
 }
 function mark(label, s = last) {
   assert(trace.length < 48, 'bounded traffic trace exhausted');
-  trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused},
-    progress:s.progress, traffic:s.traffic, motion:s.motion, traffic_audio:s.traffic_audio, audio_context:s.audio_context, graphics:s.graphics});
+  trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused,driving:s.game.driving,car:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h,damage:s.game.car.damage}},
+    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,motion:s.motion,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
   const until = Date.now()+90000;
@@ -132,6 +140,11 @@ async function shot(name, view, yaw = 0) {
     assert(metadata.display_material.ready);
     assert.equal(metadata.capture_draw.world_display_fallback_draws,0,'display panes unexpectedly used flat fallback');
     if(view==='overhead')assert.equal(metadata.capture_draw.world_display_draws,0,'fine display panes leaked into overhead');
+  }
+  if(atlas){
+    assert(metadata.window_material.ready);
+    assert.equal(metadata.capture_draw.world_atlas_fallback_draws,0,'atlas windows/joinery unexpectedly used flat fallback');
+    if(view==='overhead')assert.equal(metadata.capture_draw.world_atlas_draws,0,'fine atlas windows leaked into overhead');
   }
   captures.push({name, view, yaw, render:r, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
   return metadata;
@@ -234,6 +247,7 @@ try {
   }
   assert(captures.some(c=>c.draw.city_car_instances>0),'no actual city instance was drawn from any inspected view');
   if(displays)assert(captures.some(c=>c.draw.world_display_draws>0),'no actual display pane draw was submitted');
+  if(atlas)assert(captures.some(c=>c.draw.world_atlas_draws>0),'no actual atlas window/joinery draw was submitted');
 
   s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress};
   for(let i=0;i<30;i++)s=await step({throttle:1});
@@ -247,13 +261,39 @@ try {
   assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids},stable,'device recreation changed actual city lifetimes/core state');
   const meta=await shot('traffic-recovered','third');assert.equal(meta.traffic_bodies_cpu_bytes,bodyBefore,'device loss replaced/dropped retained body CPU owner');
   s=await call({op:'pause',value:false});for(let i=0;i<30;i++)s=await step();valid(s,true);mark('resumed',s);
+  const menuReceipts=menu?await checkMenu({call,step,shot,mark,profile,audio}):null;
+  let damagedSave=null;
+  if(impact){
+    const damage=d=>({damage:d.damage,broken:d.broken??0,ram:!!d.ram,blows:(d.blows??[]).map(b=>({
+      x:b.x,y:b.y??.5,z:b.z,dx:b.dx,dy:b.dy??0,dz:b.dz,depth:b.depth,r:b.r,landed:!!b.landed}))});
+    assert(s.vehicle_damage.blows.length>0,'actual impact did not retain its owned dent state');
+    if(audio){assert(s.contact_audio.total.queued>0,'actual impact produced no shared crash output');assert.equal(s.contact_audio.total.invalid,0);}
+    const expected=damage(s.vehicle_damage),pose=[s.game.car.x,s.game.car.y,s.game.car.h];
+    await call({op:'save',slot:'hand:2'});
+    const until=Date.now()+15000;
+    while(Date.now()<until){s=await call({op:'status'});if(!s.save.busy)break;await sleep(30);}
+    assert(!s.save.busy&&s.save.last_slot==='hand:2','damaged manual save did not finish');
+    const file=join(profile,`kv-${Buffer.from('save:hand:2').toString('hex')}.json`),raw=readFileSync(file,'utf8'),saved=JSON.parse(raw);
+    assert.equal(saved.v,2);assert(saved.car);assert.deepEqual(damage(saved.car),expected,'source save lost actual damaged-car fields');
+    damagedSave={slot:'hand:2',sha256:createHash('sha256').update(raw).digest('hex'),damage:expected,pose};
+    mark('damaged-manual-saved',s);await stopOwned();
+    logName='native-damaged-resume.log';positions.clear();
+    s=await launch(['--resume','hand:2']);
+    if(audio){s=await call({op:'audio_start'});assert(s.audio.device&&s.audio_context.running,'resumed source output unavailable');}
+    assert.deepEqual(damage(s.vehicle_damage),expected,'real resume lost source-normalized dent/lamp state');
+    for(let i=0;i<360&&(s.game.boarding.play||!s.game.driving);i++)s=await step();
+    assert(s.game.driving&&!s.game.boarding.play,'real damaged-car resume timed entry failed');
+    assert(Math.hypot(s.game.car.x-pose[0],s.game.car.y-pose[1])<.001,'resume changed the saved car position');
+    assert.deepEqual(damage(s.vehicle_damage),expected);mark('damaged-car-resumed',s);
+    await shot('damaged-car-resumed','third');
+  }
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
-  writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,global_source_parity:false,
-    visual_review_required:true,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+  writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
+    visual_review_required:true,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{
   if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}try{await within(done,3000,'cleanup wait');}catch{}if(!exited){child.kill();try{await within(done,3000,'cleanup kill');}catch{}}}
-  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,trace,captures,last},null,2));slot.out();
+  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,impact:impactReceipt,trace,captures,last},null,2));slot.out();
 }

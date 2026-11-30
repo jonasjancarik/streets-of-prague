@@ -96,5 +96,6 @@ pub fn sky_frame(
     )?;
     sop_render::source_scene::SourceFramePacket::from_sky_frame(state, true, view)?
         .with_native_stone(camera, extent, wet, true)?
-        .with_native_display(true)
+        .with_native_display(true)?
+        .with_native_windows(true)
 }

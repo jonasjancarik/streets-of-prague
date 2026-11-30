@@ -20,6 +20,10 @@ use std::{
 };
 use winit::event_loop::EventLoopProxy;
 
+pub struct StreamView {
+    pub eye: [f64; 2],
+    pub load_target: Option<[f64; 2]>,
+}
 pub struct Streaming {
     pub cache: Cache<PreparedTile>,
     pub coverage: Coverage,
@@ -136,7 +140,8 @@ impl Streaming {
                     "facade_chunks":tile.facade_chunks.len(),
                     "facade_gpu_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>(),
                     "stone_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Stone).count(),
-                    "display_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Display).count()
+                    "display_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Display).count(),
+                    "atlas_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Atlas).count()
                 }));
             }
             if let Some(error) = &tile.facade_error {
@@ -203,12 +208,13 @@ impl Streaming {
     pub fn update(
         &mut self,
         game: &mut sop_core::play::Game,
-        eye: [f64; 2],
+        view: StreamView,
         city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
         renderer: &mut Renderer,
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
+        let StreamView { eye, load_target } = view;
         if self
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
@@ -231,6 +237,11 @@ impl Streaming {
                     [game.car.x, game.car.y],
                     0,
                 )?);
+            }
+            // Keep the current scene intact while an owned load candidate waits
+            // for real destination collision/coarse data. No actor teleport yet.
+            if let Some(target) = load_target {
+                demand.extend(self.coverage.demand(target, target, target, 1)?);
             }
             // Collision/coarse interest follows actual city actors too. Unknown
             // coordinates outside the declared map never become invented tiles.

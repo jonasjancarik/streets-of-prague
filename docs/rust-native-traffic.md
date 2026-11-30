@@ -110,3 +110,21 @@ retained its ID/pose through pause and actual GPU recreation. That run still
 quit. Preserve this failed receipt; damage capture/reload must work before the
 full impact scenario passes. The ordinary source driving Eye view intentionally
 uses chase, so those driving captures do not claim a VR/cabin view.
+
+The subsequent complete impact/save check passed in
+`docs/evidence/rust-traffic-smoke/1796059756274-34452/`, executable SHA256
+`4125bc8dec2835f0a72b97c5ffd1106f08c956921a2be20de3a9a384ba21f988`.
+The same 5.313m/s contact transferred the SUV, emitted one real shared crash
+submission (procedural fallback, no queue errors), and left an actual hatch dent
+plus broken-lamp mask1 despite scalar damage0. The native host writes those source
+fields to manual `hand:2`, quits cleanly, then starts a fresh process and completes
+the source timed entry. Car position, dent geometry and lamp state agree with the
+save. The original failed receipts above remain failed. Rendered dent deformation,
+complete lamp presentation and recorded crash layers are still separate visual/
+audio consumers; saved logical state alone does not qualify them.
+
+Source moving-traffic impacts against standing owned cars are also installed in
+the same bridge after its active body pass. Exact source caller/order tests and
+actual controller CPU integration cover high/low closing branches, stable leases,
+queued hits, terrain holds and the source settling-car membership. Live parked-car
+encounters and the remaining actor/prop families still need scene acceptance.

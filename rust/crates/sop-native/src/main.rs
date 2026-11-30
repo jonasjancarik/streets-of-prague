@@ -7,9 +7,11 @@ mod native_ambience;
 mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
+mod native_contact_audio;
 mod native_follow;
 mod native_motion;
 mod native_motion_bridge;
+mod native_pause_menu;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
@@ -24,7 +26,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
-use sop_app::mvp::{AudioSettingsAction, Command, Mvp};
+use sop_app::mvp::{AudioSettingsAction, Command, Mvp, PauseMenuAction};
 use sop_core::Camera;
 use sop_core::{
     driving::Controls,
@@ -41,7 +43,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use streaming::{GroundView, PreparedGround, Streaming};
+use streaming::{GroundView, PreparedGround, StreamView, Streaming};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -157,6 +159,17 @@ enum Event {
     HospitalPlaced(u32, Result<[f64; 2], String>),
     AmbienceReady(Result<Box<native_ambience::Prepared>, String>),
     TramReady(Result<Arc<audio::TramBank>, String>),
+    MenuLoadRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
+    MenuLoadWritten(
+        u64,
+        Result<Arc<sop_app::persistence::SaveData>, saves::load::Error>,
+    ),
+}
+struct MenuCandidate {
+    prepared: saves::load::Prepared,
+    poses: presentation::ForegroundPoses,
+    epoch: u32,
+    written: bool,
 }
 struct Gpu {
     renderer: Renderer,
@@ -166,6 +179,7 @@ struct Gpu {
     source_target: Option<ReadySourceTarget>,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
+    facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -248,6 +262,7 @@ struct App {
     sound: Option<audio::Sound>,
     audio_events: native_audio::Events,
     traffic_audio: native_traffic_audio::State,
+    contact_audio: native_contact_audio::State,
     ambience: native_ambience::State,
     tram_audio: native_tram::State,
     scene_epoch: u32,
@@ -255,6 +270,10 @@ struct App {
     audio_preferences: native_audio_preferences::Session,
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_settings: native_audio_settings::Panel,
+    pause_menu: native_pause_menu::Menu,
+    menu_loading: bool,
+    menu_load_serial: u64,
+    menu_candidate: Option<Box<MenuCandidate>>,
     audio_hidden: bool,
     audio_start_listener: bool,
     audio_pending: Option<Vec<audio::Clip>>,
@@ -291,6 +310,7 @@ struct App {
     sky_encoded: Option<Arc<[u8]>>,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
+    facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     frames: u64,
     counter: Instant,
     counter_frames: u64,
@@ -350,6 +370,235 @@ impl App {
     fn car_key(&self) -> u64 {
         (u64::from(self.scene_epoch) << 32) | 2
     }
+    fn vehicle_damage_status(&self) -> serde_json::Value {
+        self.game.car.damage_state().map(|d|serde_json::json!({
+            "damage":self.game.car.damage,"broken":d.broken(),"ram":d.ram(),"blows":d.blows(),"version":d.version()
+        })).into()
+    }
+    fn pause_snapshot(&self) -> native_pause_menu::Snapshot {
+        use native_pause_menu::{Gate, Operation, Snapshot};
+        let operation = if self.menu_loading || self.pending_restore.is_some() {
+            Operation::Loading
+        } else if self.saves.busy() {
+            Operation::Saving
+        } else {
+            Operation::Idle
+        };
+        let gate = if !self.saves.enabled() {
+            Gate::ProfileDisabled
+        } else if self.started.is_none() || self.mvp.is_none() || self.exit_requested {
+            Gate::Preparing
+        } else if operation != Operation::Idle {
+            Gate::Busy
+        } else if !self.save_settled() {
+            Gate::Unsettled
+        } else {
+            Gate::Ready
+        };
+        let supported_car = self.game.car.four_wheel().is_some_and(|c| {
+            c.class == sop_core::vehicle::FourWheelClass::Hatch && c.variant.is_none()
+        });
+        Snapshot {
+            save: if gate == Gate::Ready && self.game.driving && !supported_car {
+                Gate::Unsupported
+            } else {
+                gate
+            },
+            load: gate,
+            operation,
+        }
+    }
+    fn clear_play_input(&mut self) {
+        self.keys.clear();
+        self.input = Controls::default();
+        self.mouse_down = false;
+        self.mouse_position = None;
+        self.audio_events
+            .horn(false, &self.game, self.sound.as_mut());
+    }
+    fn pause_action(
+        &mut self,
+        action: PauseMenuAction,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<()> {
+        use native_pause_menu::{Action, Key, MANUAL_SLOT, Notice, Transition};
+        let snapshot = self.pause_snapshot();
+        if matches!(action, PauseMenuAction::Toggle) {
+            match self.pause_menu.toggle(self.game.paused, snapshot.operation) {
+                Transition::Opened => {
+                    self.clear_play_input();
+                    self.game.paused = true;
+                }
+                Transition::Closed { restore_pause } => self.game.paused = restore_pause,
+                Transition::Blocked => {}
+            }
+        } else {
+            let key = match action {
+                PauseMenuAction::Close => Key::Close,
+                PauseMenuAction::Up => Key::Up,
+                PauseMenuAction::Down => Key::Down,
+                PauseMenuAction::Activate => Key::Activate,
+                PauseMenuAction::Sound => Key::Sound,
+                PauseMenuAction::Toggle => unreachable!(),
+            };
+            match self.pause_menu.input(key, snapshot) {
+                Action::Resume { restore_pause } => {
+                    self.game.paused = restore_pause;
+                    self.clear_play_input();
+                }
+                Action::SaveManual => {
+                    if let Err(error) = self.request_save(Some(MANUAL_SLOT.into())) {
+                        self.pause_menu.report(Notice::WriteFailed);
+                        tracing::warn!(%error,"manual menu save unavailable");
+                    }
+                }
+                Action::LoadManual => self.begin_menu_load()?,
+                Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
+                Action::Quit => self.request_exit(event_loop),
+                Action::Ignored | Action::Consumed => {}
+            }
+        }
+        self.sync_audio_state();
+        Ok(())
+    }
+    fn begin_menu_load(&mut self) -> Result<()> {
+        anyhow::ensure!(
+            !self.menu_loading && self.pending_restore.is_none() && !self.saves.busy(),
+            "profile operation is busy"
+        );
+        let root = self.options.save_dir.clone().context("saving is off")?;
+        let mvp = self.mvp.as_ref().context("game is preparing")?;
+        let index = mvp.world.index.clone();
+        let paint = mvp.car_paint.clone();
+        self.scene_epoch
+            .checked_add(1)
+            .context("scene lifetime exhausted")?;
+        self.menu_load_serial = self
+            .menu_load_serial
+            .checked_add(1)
+            .context("load lifetime exhausted")?;
+        let serial = self.menu_load_serial;
+        self.menu_loading = true;
+        self.clear_play_input();
+        self.game.paused = true;
+        let proxy = self.proxy.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = saves::load::read(&root, native_pause_menu::MANUAL_SLOT, &index, &paint)
+                .map(Box::new);
+            let _ = proxy.send_event(Event::MenuLoadRead(serial, result));
+        });
+        Ok(())
+    }
+    fn menu_load_failed(&mut self, kind: saves::load::Kind, error: impl std::fmt::Display) {
+        use native_pause_menu::Notice;
+        tracing::warn!(%error,"manual menu load failed; current scene retained");
+        self.pending_restore = None;
+        self.menu_candidate = None;
+        self.menu_loading = false;
+        self.pause_menu.report(match kind {
+            saves::load::Kind::NoSave => Notice::NoSave,
+            saves::load::Kind::Read => Notice::ReadFailed,
+            saves::load::Kind::Unsupported => Notice::UnsupportedSave,
+            saves::load::Kind::Write => Notice::WriteFailed,
+        });
+        self.sync_audio_state();
+    }
+    fn prepare_menu_candidate(
+        &mut self,
+        resume: saves::restore::Resume,
+        foot: [f64; 2],
+    ) -> Result<()> {
+        let mvp = self.mvp.as_ref().context("resume model not ready")?;
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let mut game = Game::default();
+        game.view = self.game.view;
+        game.walker.x = resume.target[0];
+        game.walker.y = resume.target[1];
+        game.car = sop_core::driving::Car::new(
+            resume.target[0] - 2.,
+            resume.target[1] + 5.,
+            game.walker.h,
+        );
+        let now = self.civil_clock.now()?;
+        let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
+        let prepared = saves::load::prepare(resume, game, progress, foot, &world)?;
+        sop_core::presentation::try_extract(&prepared.game, &world)
+            .map_err(|e| anyhow::anyhow!("loaded presentation: {e:?}"))?;
+        let poses = presentation::ForegroundPoses::new(
+            mvp,
+            presentation::HatchInput::from_game(&prepared.game, prepared.progress.clock.night()),
+        )?;
+        let _ = poses.avatar_packet(mvp)?;
+        let epoch = self
+            .scene_epoch
+            .checked_add(1)
+            .context("scene lifetime exhausted")?;
+        let job = prepared.auto_job(self.options.save_dir.clone().context("saving is off")?);
+        self.menu_candidate = Some(Box::new(MenuCandidate {
+            prepared,
+            poses,
+            epoch,
+            written: false,
+        }));
+        let proxy = self.proxy.clone();
+        let serial = self.menu_load_serial;
+        self.runtime.spawn_blocking(move || {
+            let _ = proxy.send_event(Event::MenuLoadWritten(serial, job.run()));
+        });
+        Ok(())
+    }
+    fn maybe_commit_menu_load(&mut self) -> Result<()> {
+        if !self.menu_candidate.as_ref().is_some_and(|c| c.written)
+            || self.gpu.is_none()
+            || self.initializing
+        {
+            return Ok(());
+        }
+        let candidate = self.menu_candidate.take().context("prepared load absent")?;
+        anyhow::ensure!(!self.saves.busy(), "profile writer changed during load");
+        let MenuCandidate {
+            prepared,
+            poses,
+            epoch,
+            ..
+        } = *candidate;
+        self.saves.install_restored(
+            prepared.data,
+            prepared.had_car.then_some((u64::from(epoch) << 32) | 2),
+        )?;
+        self.game = prepared.game;
+        self.progress = prepared.progress;
+        self.poses = Some(poses);
+        self.scene_epoch = epoch;
+        self.native_follow = native_follow::NativeFollow::new(u64::from(epoch))
+            .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
+        self.eye_camera = Default::default();
+        self.eye_error = None;
+        self.camera = None;
+        self.follow_error = None;
+        self.presentation_error = None;
+        let retired = (self.city_traffic.take(), self.city_motion.take());
+        self.runtime.spawn_blocking(move || drop(retired));
+        // CityIds remains host-wide; new actors receive fresh generations.
+        self.city_waiting_graph = false;
+        self.traffic_audio = native_traffic_audio::State::new();
+        self.contact_audio = native_contact_audio::State::default();
+        self.recovery = Default::default();
+        self.hospital_placing = false;
+        self.hospital_error = None;
+        self.audio_events
+            .reset(self.scene_epoch, self.sound.as_mut());
+        self.audio_settings.dismiss();
+        self.pause_menu.dismiss();
+        self.pause_menu.report(native_pause_menu::Notice::Loaded);
+        self.menu_loading = false;
+        self.clear_play_input();
+        if let Some(stream) = &mut self.streaming {
+            stream.invalidate();
+        }
+        self.sync_audio_state();
+        Ok(())
+    }
     fn reset_car_presentation(&mut self) -> Result<()> {
         self.audio_settings.dismiss();
         self.native_follow
@@ -377,6 +626,7 @@ impl App {
             on: self.audio_clock.on() && !self.options.mute,
             playing: self.started.is_some()
                 && self.pending_restore.is_none()
+                && !self.menu_loading
                 && self.recovery.pending.is_none()
                 && !self.exit_requested,
         }
@@ -515,7 +765,7 @@ impl App {
     }
     fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
         use native_audio_settings::{Action, Key, Transition};
-        if self.exit_requested || self.pending_restore.is_some() {
+        if self.exit_requested || self.pending_restore.is_some() || self.menu_loading {
             anyhow::bail!("settings unavailable during scene transition");
         }
         let transition = match action {
@@ -742,7 +992,8 @@ impl App {
         if !self.options.traffic || self.game.paused {
             return Ok(());
         }
-        let listener = traffic_listener(&self.game, self.camera, self.car_key());
+        let foreground_key = self.car_key();
+        let listener = traffic_listener(&self.game, self.camera, foreground_key);
         let (Some(stream), Some(mvp), Some(camera), Some(window), Some(gpu)) = (
             &self.streaming,
             &self.mvp,
@@ -768,7 +1019,10 @@ impl App {
         }
         let graph = &stream.navigation.drive;
         if self.city_traffic.is_none() {
-            let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1024)?;
+            let ids = match &self.city_ids {
+                Some(ids) => ids.clone(),
+                None => sop_core::city_identity::CityIds::new(graph.budget(), 1024)?,
+            };
             self.city_traffic = Some(native_traffic::NativeTraffic::new(
                 graph,
                 ids.clone(),
@@ -866,6 +1120,18 @@ impl App {
             bridge
                 .collide(motion, traffic, &mut self.game, &world)
                 .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
+            if receipt.updated {
+                self.contact_audio.consume_contacts(
+                    sop_app::sound::EventStamp {
+                        epoch: u64::from(self.scene_epoch),
+                        sequence: traffic.step_sequence(),
+                    },
+                    motion.events(),
+                    foreground_key,
+                    traffic_listener(&self.game, self.camera, foreground_key),
+                    self.sound.as_mut(),
+                );
+            }
         }
         bridge
             .refresh_poses(motion, traffic, &world)
@@ -873,6 +1139,7 @@ impl App {
         Ok(())
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
+        anyhow::ensure!(!self.menu_loading, "saved game is restoring");
         anyhow::ensure!(
             self.save_settled(),
             "cannot save during death or hospital placement"
@@ -898,6 +1165,7 @@ impl App {
     }
     fn maybe_autosave(&mut self) {
         if self.saves.enabled()
+            && !self.menu_loading
             && !self.saves.busy()
             && self.saves.interval > 5.
             && !self.exit_requested
@@ -931,7 +1199,8 @@ impl App {
         if self.exit_requested {
             return;
         }
-        if !self.saves.enabled()
+        if self.menu_loading
+            || !self.saves.enabled()
             || self.options.foundation
             || self.started.is_none()
             || self.pending_restore.is_some()
@@ -1187,6 +1456,7 @@ impl App {
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
+        let cached_facade_atlas = self.facade_atlas_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
             .options
@@ -1309,6 +1579,7 @@ impl App {
                 config.format = renderer.format;
                 let mut sky_source = cached_sky;
                 let mut display_source = cached_displays;
+                let mut facade_atlas_source = cached_facade_atlas;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
                     let extent = SourceExtent::new(config.width, config.height)?;
@@ -1384,6 +1655,27 @@ impl App {
                                 if let Err(error) = displays {
                                     tracing::warn!(%error, "native displays unavailable; retaining flat facade shading");
                                 }
+                                if renderer.native_displays_ready() {
+                                    let windows = async {
+                                        if facade_atlas_source.is_none() {
+                                            let assets = assets::Assets::new(&material_assets)?;
+                                            let (color,mask) = tokio::try_join!(
+                                                assets.read("facades.webp"),
+                                                assets.read("facades-mask.webp"),
+                                            )?;
+                                            facade_atlas_source = Some(Arc::new(
+                                                sop_render::facade_atlas::CanonicalFacadeAtlas::decode(&color,&mask)?,
+                                            ));
+                                        }
+                                        renderer.prepare_native_windows(
+                                            facade_atlas_source.as_deref().context("canonical facade atlas absent")?,
+                                            packet.native_window_frame().context("initial window frame absent")?,
+                                        ).await
+                                    }.await;
+                                    if let Err(error) = windows {
+                                        tracing::warn!(%error, "native windows unavailable; retaining flat facade shading");
+                                    }
+                                }
                             }
                         }
                         SourceProfile::BaseLightingAtmosphereNoPost
@@ -1448,6 +1740,7 @@ impl App {
                     source_target,
                     sky_source,
                     display_source,
+                    facade_atlas_source,
                 })
             }
             .await;
@@ -1706,12 +1999,16 @@ impl App {
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
+        record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
+        record["vehicle_damage"] = self.vehicle_damage_status();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
         record["profile"] = format!("{:?}", r.capabilities.profile).into();
         record["capture_draw"] = serde_json::to_value(capture_draw)?;
         record["stone_material"] = serde_json::json!({"ready":r.native_stone_ready(),"gpu_bytes":r.retained_native_stone_bytes(),"chunks":r.world_stone_chunks()});
         record["display_material"] = serde_json::json!({"ready":r.native_displays_ready(),"gpu_bytes":r.retained_native_display_bytes(),"chunks":r.world_display_chunks(),
             "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())});
+        record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
+            "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
         record["capture_samples"] = source_capture_target
             .as_ref()
@@ -1814,6 +2111,7 @@ impl App {
         })
     }
     fn refresh(&mut self, dt: f64) {
+        let pause_snapshot = self.pause_snapshot();
         self.sync_audio_state();
         if self.audio_events.horn_held() && !self.game.driving {
             self.audio_events
@@ -2049,6 +2347,9 @@ impl App {
                 last: self.audio_preference_receipt,
             });
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+        } else if self.pause_menu.is_open() {
+            let rows = self.pause_menu.rows(pause_snapshot);
+            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         } else {
             gpu.renderer.hud(
                 &[
@@ -2136,7 +2437,11 @@ impl App {
             });
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
+            value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
+            value["restoring"] = (self.menu_loading || self.pending_restore.is_some()).into();
             value["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
+            value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
+            value["vehicle_damage"] = self.vehicle_damage_status();
             value["hospital_error"] = serde_json::json!(self.hospital_error);
             value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
             value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
@@ -2149,6 +2454,9 @@ impl App {
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_displays_ready(),"gpu_bytes":gpu.renderer.retained_native_display_bytes(),"chunks":gpu.renderer.world_display_chunks(),
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
+            value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
+                "ready":gpu.renderer.native_windows_ready(),"gpu_bytes":gpu.renderer.retained_native_window_bytes(),"chunks":gpu.renderer.world_atlas_chunks(),
+                "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
             value["stone_material"] = self
                 .gpu
                 .as_ref()
@@ -2183,7 +2491,7 @@ impl App {
         {
             return serde_json::json!({"error":"final save is in progress"});
         }
-        if self.pending_restore.is_some()
+        if (self.pending_restore.is_some() || self.menu_loading)
             && !matches!(
                 command,
                 Command::Status
@@ -2311,6 +2619,11 @@ impl App {
             Command::AudioSettings { action } => {
                 if let Err(e) = self.settings_action(action) {
                     error = Some(e.to_string());
+                }
+            }
+            Command::PauseMenu { action } => {
+                if let Err(e) = self.pause_action(action, event_loop) {
+                    error = Some(format!("{e:#}"));
                 }
             }
             Command::Horn { on } => self.audio_events.horn(on, &self.game, self.sound.as_mut()),
@@ -2500,7 +2813,15 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
             Event::Saved(written) => {
+                let manual = written.slot == native_pause_menu::MANUAL_SLOT;
                 let (saved, retired) = self.saves.finish(written);
+                if manual {
+                    self.pause_menu.report(if saved {
+                        native_pause_menu::Notice::Saved
+                    } else {
+                        native_pause_menu::Notice::WriteFailed
+                    });
+                }
                 if let Some(retired) = retired {
                     self.runtime.spawn_blocking(move || drop(retired));
                 }
@@ -2522,6 +2843,15 @@ impl ApplicationHandler<Event> for App {
                 let Some(resume) = self.pending_restore.take() else {
                     return;
                 };
+                if self.menu_loading {
+                    let result = result
+                        .map_err(anyhow::Error::msg)
+                        .and_then(|foot| self.prepare_menu_candidate(resume, foot));
+                    if let Err(error) = result {
+                        self.menu_load_failed(saves::load::Kind::Unsupported, error);
+                    }
+                    return;
+                }
                 let result = (|| -> Result<()> {
                     let foot = result.map_err(anyhow::Error::msg)?;
                     let had_car = resume.plan.car.is_some();
@@ -2537,6 +2867,43 @@ impl ApplicationHandler<Event> for App {
                 })();
                 if let Err(error) = result {
                     self.fail(event_loop, format!("resume failed: {error:#}"));
+                }
+            }
+            Event::MenuLoadRead(serial, result) => {
+                if !self.menu_loading || serial != self.menu_load_serial {
+                    return;
+                }
+                match result {
+                    Ok(resume) => {
+                        self.pending_restore = Some(*resume);
+                        if let Some(stream) = &mut self.streaming {
+                            stream.invalidate();
+                        }
+                    }
+                    Err(error) => self.menu_load_failed(error.kind(), error),
+                }
+            }
+            Event::MenuLoadWritten(serial, result) => {
+                if !self.menu_loading || serial != self.menu_load_serial {
+                    return;
+                }
+                match result {
+                    Ok(data) => {
+                        if let Some(candidate) = &mut self.menu_candidate {
+                            if !Arc::ptr_eq(&data, &candidate.prepared.data) {
+                                self.menu_load_failed(
+                                    saves::load::Kind::Unsupported,
+                                    "load writer returned another document",
+                                );
+                                return;
+                            }
+                            candidate.written = true;
+                        }
+                        if let Err(error) = self.maybe_commit_menu_load() {
+                            self.menu_load_failed(saves::load::Kind::Unsupported, error);
+                        }
+                    }
+                    Err(error) => self.menu_load_failed(error.kind(), error),
                 }
             }
             Event::HospitalPlaced(epoch, result) => {
@@ -2671,6 +3038,9 @@ impl ApplicationHandler<Event> for App {
                 if self.display_source.is_none() {
                     self.display_source = gpu.display_source.clone();
                 }
+                if self.facade_atlas_source.is_none() {
+                    self.facade_atlas_source = gpu.facade_atlas_source.clone();
+                }
                 if generation != self.generation || self.suspended {
                     return;
                 }
@@ -2695,6 +3065,9 @@ impl ApplicationHandler<Event> for App {
                         .map_or(0, ReadySourceTarget::texture_bytes),
                 );
                 self.gpu = Some(gpu);
+                if let Err(error) = self.maybe_commit_menu_load() {
+                    self.menu_load_failed(saves::load::Kind::Unsupported, error);
+                }
                 self.last_frame = Instant::now();
                 self.refresh(0.);
                 self.counter = Instant::now();
@@ -2771,6 +3144,8 @@ impl ApplicationHandler<Event> for App {
                 if self.exit_requested
                     || self.pending_restore.is_some()
                     || self.audio_settings.is_open()
+                    || self.pause_menu.is_open()
+                    || self.menu_loading
                 {
                     return;
                 }
@@ -2780,6 +3155,8 @@ impl ApplicationHandler<Event> for App {
                 if self.exit_requested
                     || self.pending_restore.is_some()
                     || self.audio_settings.is_open()
+                    || self.pause_menu.is_open()
+                    || self.menu_loading
                 {
                     return;
                 }
@@ -2796,6 +3173,9 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::KeyboardInput { event, .. } if self.mvp.is_some() => {
                 if self.exit_requested {
+                    return;
+                }
+                if self.menu_loading {
                     return;
                 }
                 if self.pending_restore.is_some() {
@@ -2825,6 +3205,27 @@ impl ApplicationHandler<Event> for App {
                                 && let Err(error) = self.settings_action(action)
                             {
                                 tracing::warn!(%error,"audio setting unavailable");
+                            }
+                        }
+                        self.window.as_ref().unwrap().request_redraw();
+                        return;
+                    }
+                    if key == KeyCode::Escape || key == KeyCode::KeyP || self.pause_menu.is_open() {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            let action = match key {
+                                KeyCode::Escape if self.pause_menu.is_open() => {
+                                    Some(PauseMenuAction::Close)
+                                }
+                                KeyCode::Escape | KeyCode::KeyP => Some(PauseMenuAction::Toggle),
+                                KeyCode::ArrowUp => Some(PauseMenuAction::Up),
+                                KeyCode::ArrowDown => Some(PauseMenuAction::Down),
+                                KeyCode::Enter => Some(PauseMenuAction::Activate),
+                                _ => None,
+                            };
+                            if let Some(action) = action
+                                && let Err(error) = self.pause_action(action, event_loop)
+                            {
+                                tracing::warn!(%error,"pause menu action unavailable");
                             }
                         }
                         self.window.as_ref().unwrap().request_redraw();
@@ -3053,7 +3454,14 @@ impl ApplicationHandler<Event> for App {
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
                     if let Err(e) = stream.update(
                         &mut self.game,
-                        eye,
+                        StreamView {
+                            eye,
+                            load_target: self
+                                .pending_restore
+                                .as_ref()
+                                .filter(|_| self.menu_loading)
+                                .map(|r| r.target),
+                        },
                         self.city_traffic
                             .iter()
                             .flat_map(|t| t.poses())
@@ -3665,6 +4073,7 @@ fn main() -> Result<()> {
         sound: None,
         audio_events: native_audio::Events::default(),
         traffic_audio: native_traffic_audio::State::new(),
+        contact_audio: native_contact_audio::State::default(),
         ambience: native_ambience::State::new(streamed && !mute),
         tram_audio: native_tram::State::new(streamed && !mute),
         scene_epoch: 1,
@@ -3672,6 +4081,10 @@ fn main() -> Result<()> {
         audio_preferences,
         audio_preference_receipt: None,
         audio_settings: Default::default(),
+        pause_menu: native_pause_menu::Menu::default(),
+        menu_loading: false,
+        menu_load_serial: 0,
+        menu_candidate: None,
         audio_hidden: false,
         audio_start_listener: true,
         audio_pending: None,
@@ -3706,6 +4119,7 @@ fn main() -> Result<()> {
         sky_encoded: None,
         sky_source: None,
         display_source: None,
+        facade_atlas_source: None,
         frames: 0,
         counter: Instant::now(),
         counter_frames: 0,
