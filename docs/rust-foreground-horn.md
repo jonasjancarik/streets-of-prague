@@ -79,7 +79,8 @@ silence gaps; queue overflow, bell capacity and epochs have separate CPU tests.
 Full stereo K-weighted max-400 ms/50 ms-hop comparisons have maximum loudness
 delta 0.000487 LU, normalized waveform error 0.00755 and sample error 0.003073.
 They pass the established foreground 0.3 LU / 0.995 correlation / 0.03 normalized
-error gates plus 0.03 sample error. Sparse source samples are always tested; full
+error gates plus 0.03 sample error. The shared wave-bank regression now measures
+maximum sample error 0.003075 with the same other gates. Sparse source samples are always tested; full
 native PCM is opt-in with `SOP_HORN_PROBE_DIR`, compared by `rust-horn-levels.mjs`.
 All 28 audio CPU tests, all-target native Clippy with warnings denied and rustfmt
 pass. There was no game, live sound device, playback or performance measurement.

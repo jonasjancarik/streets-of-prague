@@ -46,6 +46,20 @@ mod lifecycle;
 )]
 mod oneshot;
 mod reflections;
+#[allow(
+    dead_code,
+    reason = "Explicit complete siren snapshots await real integration-owned responders"
+)]
+mod siren;
+#[allow(
+    unused_imports,
+    reason = "Integration owner supplies real source siren snapshots"
+)]
+pub use siren::{
+    Error as SirenError, Frame as SirenFrame, Input as SirenInput, Kind as SirenKind,
+    Listener as SirenListener, Stats as SirenStats, Submit as SirenSubmission,
+};
+mod wave;
 /// Rate of the retained software context, before the OS sink resamples output.
 pub const CONTEXT_SAMPLE_RATE: u32 = 44_100;
 use anyhow::{Context, Result, ensure};
@@ -175,6 +189,7 @@ pub struct Sound {
     pub events: OneShots,
     foreground: foreground::Foreground,
     horn: horn::Control,
+    sirens: siren::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
@@ -203,20 +218,23 @@ impl Sound {
         let parameters = Arc::new(Parameters::default());
         let mut events = OneShots::new(&clips);
         let clips = Arc::new(clips);
-        let random = std::time::SystemTime::now()
+        let mut random = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64)
             | 1;
         let (foreground, mixer) = foreground::Foreground::new(random % 2_147_483_646 + 1);
         let (horn, horn_dsp) = horn::Control::new();
+        let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
+            .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
         events.attach_mix(mix.shared.clone());
-        sink.mixer().add(Voice::with_horn(
+        sink.mixer().add(Voice::with_sirens(
             clips.clone(),
             parameters.clone(),
             events.shared.clone(),
             mixer,
             processor,
             horn_dsp,
+            siren_dsp,
         ));
         Ok(Self {
             _sink: sink,
@@ -224,6 +242,7 @@ impl Sound {
             events,
             foreground,
             horn,
+            sirens,
             mix,
             _clips: clips,
             random,
@@ -246,6 +265,7 @@ impl Sound {
         self.mix.set_paused(false);
         self.foreground.set_state(gate, quiet);
         self.horn.set_state(gate);
+        self.sirens.set_state(gate);
         if gate.running {
             self.mix.set_state(gate, quiet);
         }
@@ -274,6 +294,7 @@ impl Sound {
         self.events.begin_epoch(epoch);
         self.foreground.begin_epoch(epoch);
         self.horn.begin_epoch(epoch);
+        self.sirens.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
     pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
@@ -328,6 +349,14 @@ impl Sound {
     pub fn horn_stats(&self) -> HornStats {
         self.horn.stats()
     }
+    pub fn sirens(&mut self, frame: SirenFrame<'_>) -> SirenSubmission {
+        let time = self.mix.clock_frames();
+        self.sirens
+            .submit(frame, time, || uniform(&mut self.random))
+    }
+    pub fn siren_stats(&self) -> SirenStats {
+        self.sirens.stats()
+    }
 }
 #[allow(
     dead_code,
@@ -353,6 +382,7 @@ pub struct Voice {
     shots: oneshot::Mixer,
     foreground: foreground::Mixer,
     horn: horn::Dsp,
+    sirens: siren::Dsp,
     mix: mixer::Processor,
     right: Option<f32>,
 }
@@ -375,6 +405,7 @@ impl Voice {
         let (_, horn) = horn::Control::new();
         Self::with_horn(clips, _parameters, shared, foreground, mix, horn)
     }
+    #[cfg(test)]
     fn with_horn(
         clips: Arc<Vec<Clip>>,
         _parameters: Arc<Parameters>,
@@ -383,11 +414,24 @@ impl Voice {
         mix: mixer::Processor,
         horn: horn::Dsp,
     ) -> Self {
+        let (_, sirens) = siren::Control::new(|| 0.5).unwrap();
+        Self::with_sirens(clips, _parameters, shared, foreground, mix, horn, sirens)
+    }
+    fn with_sirens(
+        clips: Arc<Vec<Clip>>,
+        _parameters: Arc<Parameters>,
+        shared: Arc<oneshot::Shared>,
+        foreground: foreground::Mixer,
+        mix: mixer::Processor,
+        horn: horn::Dsp,
+        sirens: siren::Dsp,
+    ) -> Self {
         Self {
             clips,
             shots: oneshot::Mixer::new(shared),
             foreground,
             horn,
+            sirens,
             mix,
             right: None,
         }
@@ -412,6 +456,10 @@ impl Iterator for Voice {
         buses[Bus::Bangs as usize] = shots[0];
         buses[Bus::City as usize] = shots[1];
         buses[Bus::Horns as usize] = [self.horn.sample(); 2];
+        let sirens = self.sirens.frame();
+        for (channel, siren) in sirens.into_iter().enumerate() {
+            buses[Bus::Horns as usize][channel] += siren;
+        }
         let output = self.mix.frame(buses);
         self.right = Some(output[1]);
         Some(output[0])

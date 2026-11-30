@@ -167,8 +167,7 @@ impl Control {
 }
 struct Prepared {
     sine: Vec<f32>,
-    saw: [Vec<f32>; 7],
-    weights: Vec<[f32; 7]>,
+    saw: super::wave::WaveBank<7>,
     bell: [Vec<f32>; 2],
 }
 fn lookup(wave: &[f32], phase: f64) -> f64 {
@@ -177,49 +176,12 @@ fn lookup(wave: &[f32], phase: f64) -> f64 {
     let k = p - i as f64;
     f64::from(wave[i % TABLE]) * (1.0 - k) + f64::from(wave[(i + 1) % TABLE]) * k
 }
-fn saw_coefficient(n: usize) -> f64 {
-    f64::from(2.0f32 / (n as f32 * std::f32::consts::PI) * if n % 2 == 1 { 1.0 } else { -1.0 })
-}
 impl Prepared {
     fn new() -> Self {
         let sine: Vec<f32> = (0..TABLE)
             .map(|i| (2.0 * std::f64::consts::PI * i as f64 / TABLE as f64).sin() as f32)
             .collect();
-        // Standard Fourier saw, normalized on the full 4096-point grid. Its
-        // maximum lies immediately beside the half-period discontinuity.
-        let peak = (1..2048)
-            .map(|n| {
-                saw_coefficient(n) * (2.0 * std::f64::consts::PI * n as f64 * 2047.0 / 4096.0).sin()
-            })
-            .sum::<f64>()
-            .abs();
-        // Source pitch bands 14..20 cover every actual 262..780 Hz horn note.
-        let saw = std::array::from_fn(|band| {
-            let partials = (2048.0 * 2.0f64.powf(-(band as f64 + 14.0) / 3.0)) as usize;
-            (0..TABLE)
-                .map(|i| {
-                    let p = 2.0 * std::f64::consts::PI * i as f64 / TABLE as f64;
-                    (1..=partials)
-                        .map(|n| saw_coefficient(n) * (n as f64 * p).sin())
-                        .sum::<f64>()
-                        / peak
-                })
-                .map(|v| v as f32)
-                .collect()
-        });
-        // Prepared pitch weights avoid log/pow/trig in the sample callback.
-        let weights = (0..=2176)
-            .map(|i| {
-                let hz = 256.0 + i as f32 * 0.25;
-                let pitch = (1.0 + 3.0 * (hz / (44100.0 / 4096.0)).log2()).clamp(14.0, 20.0);
-                let band = (pitch as usize).min(19);
-                let k = pitch - band as f32;
-                let mut out = [0.0; 7];
-                out[band - 14] = 1.0 - k;
-                out[band - 13] = k;
-                out
-            })
-            .collect();
+        let saw = super::wave::WaveBank::new(super::wave::Shape::Saw, 14, 256.0, 800.0, 0.25);
         let bell = std::array::from_fn(|delay| {
             (0usize..44100)
                 .map(|i| {
@@ -238,27 +200,10 @@ impl Prepared {
                 })
                 .collect()
         });
-        Self {
-            sine,
-            saw,
-            weights,
-            bell,
-        }
+        Self { sine, saw, bell }
     }
     fn saw(&self, hz: f64, phase: f64) -> f64 {
-        let pos = ((hz - 256.0) * 4.0).clamp(0.0, 2176.0);
-        let i = (pos as usize).min(2175);
-        let k = (pos - i as f64) as f32;
-        let a = self.weights[i];
-        let b = self.weights[i + 1];
-        let mut out = 0.0;
-        for band in 0..7 {
-            let weight = a[band] * (1.0 - k) + b[band] * k;
-            if weight != 0.0 {
-                out += lookup(&self.saw[band], phase) * f64::from(weight);
-            }
-        }
-        out
+        self.saw.sample(hz, phase)
     }
 }
 #[derive(Clone, Copy)]
@@ -403,7 +348,7 @@ impl Dsp {
                 let hz = f64::from(self.hz[i].sample() as f32);
                 if !skip {
                     sum += self.prepared.saw(hz, self.phase[i]) as f32;
-                    self.phase[i] = (self.phase[i] + hz / RATE).fract();
+                    self.phase[i] = super::wave::advance(self.phase[i], hz);
                 }
             }
             let tone = self.filter.sample(sum as f64) as f32;
