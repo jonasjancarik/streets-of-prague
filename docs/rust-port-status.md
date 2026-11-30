@@ -1025,6 +1025,11 @@ matches all 64 source cases and 512 ordered calls, preserving prior resource
 charges. Full cut/layer composition and native installation remain open; see
 [ground array packing](rust-ground-packing.md).
 
+The remaining indexed arrangement-cut reference now contains 216 actual source
+jobs with complete identity/topology/alpha and query observations. Its Rust
+implementation and cumulative resource qualification remain open; see
+[terrain-cut reference](rust-ground-cut.md).
+
 Full sign-file decoding preserves all three source maps and unsupported raw
 values; native projection refuses unsupported values explicitly. Parking signs
 add 53 source cases, 163 tile jobs and 468 ordered catalogue requests, including
