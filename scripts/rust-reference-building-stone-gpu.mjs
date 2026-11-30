@@ -22,9 +22,11 @@ const directory = value('--geometry');
 if (!directory)
     throw Error('--geometry <CPU exported directory> required');
 const reference = fixture(root), geometry = readGeometry(directory, reference), bundle = sourceBundle(root), limits = plan(), three = new URL('../', import.meta.resolve('three'));
+const samplerProbe=args.includes('--sampler-probe');
 const referenceHelperHashes = {};
 for (const path of ['scripts/lib/building-stone-gpu-page.mjs', 'scripts/rust-reference-building-stone-gpu.mjs', 'scripts/lib/building-stone-reference.mjs', 'scripts/lib/source-reference-device.mjs', 'scripts/lib/source-reference-session.mjs', 'scripts/rust-reference-grade.mjs', 'rust/crates/sop-world/examples/stone_reference_geometry.rs'])
     referenceHelperHashes[path] = hash(bounded(new URL(path, root), 512 * 1024));
+if(samplerProbe){for(const path of ['scripts/lib/building-stone-sampler.mjs','scripts/rust-reference-stone-sampler.mjs'])referenceHelperHashes[path]=hash(bounded(new URL(path,root),64*1024));limits.max_jobs=63;limits.max_saved_raw_bytes=63*128*128*16;limits.max_readback_bytes=2*limits.max_saved_raw_bytes;}
 const assets = {}, assetMetadata = {};
 let encodedBytes = 0;
 for (const n of ['facades.webp', 'facades-mask.webp', 'street-plaster.webp', 'street-facade-masks.webp', 'shop-displays.webp', 'passage-finishes.webp', 'reflections.webp']) {
@@ -122,6 +124,7 @@ else {
                     bundle.hashes['scripts/lib/source-reference-device.mjs'] = hash(b);
                     return route.fulfill({ contentType: 'application/javascript', body: b });
                 }
+                if(p==='/stone-sampler.js'&&samplerProbe){const b=bounded(new URL('scripts/lib/building-stone-sampler.mjs',root),64*1024);return route.fulfill({contentType:'application/javascript',body:b});}
                 if (p === '/proj4.js')
                     return route.fulfill({ contentType: 'application/javascript', body: 'const module={exports:{}};const exports=module.exports;\n' + proj + '\nexport default module.exports;' });
                 if (p.startsWith('/three/')) {
@@ -144,7 +147,8 @@ else {
             });
             await page.goto('http://localhost/');
             deadline.check('device source draw capture');
-            record = await page.evaluate(runSource, { bundle, instantiateText: instantiate.toString(), walls: geometry.walls, limits });
+            record = await page.evaluate(runSource, { bundle, instantiateText: instantiate.toString(), walls: geometry.walls, limits, samplerProbe });
+            if(samplerProbe&&record.jobs.length!==63)throw Error('all63 sampler diagnostics required');
             await deadline.checkpoint('source draw capture complete');
             assertBrowser();
             const globalMetadataBytes = Buffer.byteLength(JSON.stringify(record));
@@ -169,7 +173,7 @@ else {
                 }
             await deadline.checkpoint('complete reference report');
             assertBrowser();
-            const complete = { ...record, browser_messages: browserMessages, page_errors: pageErrors, session_complete: true, gpu_qualified: false, cpu_grade_bytes: cpuGradeWrittenBytes, version, node: { node: process.versions.node, v8: process.versions.v8 }, three: pkg.version, geometry, source_hashes: bundle.hashes, reference_helper_hashes: referenceHelperHashes, grade_oracle_hashes: gradeOracleHashes, metadata_bytes: metadataBytes, saved_raw_bytes: outputBytes, encoded_input_bytes: encodedBytes, assets: assetMetadata, limits, cpu_grade: cpuGrade };
+            const complete = { ...record, ...(samplerProbe?{sampler_probe:{version:1,frames:7,kinds:9,frozen130_changed:false,substitution_qualified:false}}:{}), browser_messages: browserMessages, page_errors: pageErrors, session_complete: true, gpu_qualified: false, cpu_grade_bytes: cpuGradeWrittenBytes, version, node: { node: process.versions.node, v8: process.versions.v8 }, three: pkg.version, geometry, source_hashes: bundle.hashes, reference_helper_hashes: referenceHelperHashes, grade_oracle_hashes: gradeOracleHashes, metadata_bytes: metadataBytes, saved_raw_bytes: outputBytes, encoded_input_bytes: encodedBytes, assets: assetMetadata, limits, cpu_grade: cpuGrade };
             const finalized = finalizeReferenceReport(complete, metadataBytes, limits.max_metadata_bytes);
             reportText = finalized.text;
             await deadline.checkpoint('complete report byte accounting');
@@ -178,6 +182,6 @@ else {
         cleanup: async () => { const owned = browser ?? await launching?.catch(() => null); await owned?.close(); }, release: () => slot.out(),
         onFailure: (error, details) => { writeFileSync(resolve(out, 'source-stone-failure.json'), JSON.stringify({ ...details, error: String(error), stack: error.stack, browser_messages: browserMessages, page_errors: pageErrors, browser_evidence_overflow: browserEvidenceOverflow, browser_created: !!browser, raw_artifact_count: files, saved_raw_bytes: outputBytes, metadata_bytes: metadataBytes, cpu_grade_reserved_bytes: cpuGradeReservedBytes, cpu_grade_written_bytes: cpuGradeWrittenBytes, reference_helper_hashes: referenceHelperHashes, source_hashes: bundle.hashes }, null, 2)); }
     });
-    writeFileSync(resolve(out, 'source-stone-reference.json'), reportText);
+    writeFileSync(resolve(out, samplerProbe?'source-stone-sampler-reference.json':'source-stone-reference.json'), reportText);
     console.log(JSON.stringify({ out, jobs: record.jobs.length, readback_bytes: record.readback_bytes, cpu_grade_bytes: record.cpu_grade_bytes, session_complete: true, gpu_qualified: false, errors: record.errors }));
 }

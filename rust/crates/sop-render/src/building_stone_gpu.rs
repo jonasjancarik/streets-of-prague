@@ -1,4 +1,6 @@
 //! Private qualification kit. No Renderer exports, installation or coarse hiding.
+#[path = "building_stone_sampler_probe.rs"]
+pub mod sampler_probe;
 use super::{
     building_plaster_mips::ReadyPlaster, building_stone_frame::StoneTransforms,
     building_stone_material::StoneFrame, building_stone_world::PreparedFacade,

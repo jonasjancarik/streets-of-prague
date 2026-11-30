@@ -5,12 +5,12 @@ import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {checkIn} from './game-lock.mjs';
 export function command(args){
- const keys=new Set(['--exe','--assets','--geometry','--out']);const options={};let plan=false,gpu=false;
+ const keys=new Set(['--exe','--assets','--geometry','--out','--sampler-source']);const options={};let plan=false,gpu=false;
  for(let i=0;i<args.length;i++){const k=args[i];if(k==='--plan'){if(plan)throw Error('duplicate --plan');plan=true;}else if(k==='--gpu-authorized'){if(gpu)throw Error('duplicate lease flag');gpu=true;}else if(keys.has(k)){if(options[k]||!args[i+1]||args[i+1].startsWith('--'))throw Error('missing/duplicate '+k);options[k]=resolve(args[++i]);}else throw Error('unknown argument '+k);}
  if(plan===gpu)throw Error('choose CPU --plan OR explicit root lease --gpu-authorized');
  for(const k of ['--exe','--assets','--geometry'])if(!options[k])throw Error(k+' required');
  if(gpu&&!options['--out'])throw Error('fresh --out required');if(options['--out']&&existsSync(options['--out']))throw Error('preserve existing evidence');
- return {gpu,exe:options['--exe'],out:options['--out'],args:[plan?'--plan':'--gpu-authorized','--assets',options['--assets'],'--geometry',options['--geometry'],...(options['--out']?['--out',options['--out']]:[])]};
+ return {gpu,exe:options['--exe'],out:options['--out'],args:[plan?'--plan':'--gpu-authorized','--assets',options['--assets'],'--geometry',options['--geometry'],...(options['--out']?['--out',options['--out']]:[]),...(options['--sampler-source']?['--sampler-source',options['--sampler-source']]:[])]};
 }
 export async function run(args){
  const c=command(args);let slot,child,interrupted=false,timedOut=false;let timer;

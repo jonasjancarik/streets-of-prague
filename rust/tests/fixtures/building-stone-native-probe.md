@@ -125,3 +125,71 @@ texture samples and frozen gates are unchanged. No CPU source audit proves
 device pixels: the root's next serialized run must still satisfy every gate.
 Implicit plaster LOD and any remaining relief/HDR difference are independently
 open; this checkpoint does not assume an explicit-gradient texture substitute.
+
+## Separate sampler diagnosis
+
+After the coarse fix the root's `stone-native-1796045500` run passed all seven
+footprints (maximum error4.396e-6); 25 comparisons per device still failed.
+Every relief case failed, five color cases and thirteen HDR cases failed.
+UV coordinates differ at most4.77e-7 U /2.98e-8 V in the six front diagnostics;
+wall16 has exact U everywhere, and all277 of its sample discrepancies above
+.0005 occur at bit-identical UV. Matching coordinates and all mip bytes do not
+prove an implicit-gradient sampling choice across backend/compiler paths.
+
+The separate sampler mode adds counterfactual **diagnostic** graphs only.
+It does not change the candidate's `scan` or the immutable frozen130 bundle or
+policy. Seven existing diagnostic views (six front, first eye-oblique) use nine
+kinds: coverage; actual UV; raw default/coarse/fine WGSL gradients; the actual
+source `plasterScan` implicit sample; and the same TextureNode's default/coarse/
+fine `.grad` samples. Texture gradient Y is positive WGSL dpdy, preserving the
+WebGPU sampling coordinate convention rather than TSL's WebGL derivative flip.
+No gradients are baked or estimated from CPU pixel neighbors. All40 complete
+source packets/181014 vertices are preflighted; selected walls retain all their
+original stone indices, authored attributes and source camera matrices.
+
+Source uses the existing real-Three WebGPU loader, exact-device observer,
+canonical seven assets/readiness, active uniform snapshots and warning/error
+guards. A separate helper hash pins the graph generator and entry wrapper.
+Limits tighten to63 raw jobs,16,515,072 saved bytes,33,030,144 repeated readback
+bytes; metadata remains32 MiB. No HDR grade is performed in this mode.
+The default source runner remains the original130-job experiment.
+
+CPU-only source preparation:
+
+```text
+node scripts/rust-reference-stone-sampler.mjs --inspect-only --geometry ABS_GEOMETRY
+```
+
+Integration owner only, serial correctness lease (fresh output):
+
+```text
+node scripts/rust-reference-stone-sampler.mjs --gpu-authorized --geometry ABS_GEOMETRY --out docs/evidence/rust-stage8/stone-sampler-source-FRESH
+```
+
+Then rebuild the native example on the same committed source/helper files.
+The capture reader preflights the complete source report and63 records before
+requesting a device. It checks exact geometry/material/assets, pinned Chrome,
+production hashes, exact observation-helper bytes, packed camera matrices,
+actual WebGPU/active uploads, repeated uniform bytes, actual generated WGSL
+sample/derivative operations via Naga, canonical sampler descriptors and shared
+GPU texture/sampler identities. Existing seven coverage and six implicit sample
+images must remain byte-exact to the immutable original source anchor. It
+rejects missing/duplicate records, nonfinite values and nonzero clear pixels.
+
+```text
+node scripts/rust-native-stone-gpu.mjs --plan --exe rust/target/debug/examples/stone_gpu.exe --assets public --geometry ABS_GEOMETRY --sampler-source ABS_SOURCE_CAPTURE
+node scripts/rust-native-stone-gpu.mjs --gpu-authorized --exe rust/target/debug/examples/stone_gpu.exe --assets public --geometry ABS_GEOMETRY --sampler-source ABS_SOURCE_CAPTURE --out docs/evidence/rust-stage8/stone-sampler-native-FRESH
+```
+
+Native retains the existing complete kit plus eight new diagnostic pipelines
+borrowing its exact resources/bindings. The extra pipelines add no uniform,
+texture, geometry or bind-group payload. Targets/views/readback are prepared
+before the first draw; every actual draw and upload repeats exactly. The probe
+compares every component with its corresponding source diagnostic and reports
+every sample alternative against actual source implicit output, both within
+source and across backends. This is explanation, not a newly fitted tolerance
+or exclusion. `sampler_protocol_complete` only means a stable, complete
+diagnostic capture; `substitution_qualified` and `native_qualified` remain
+false. A subsequent substitution requires observed operation evidence and then
+the unchanged full frozen130 every-pixel gates; failure to reproduce source
+must remain explicit. Root owns all GPU execution. No benchmarks or host edits.

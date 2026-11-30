@@ -24,6 +24,10 @@ mod frame;
 mod gpu;
 #[path = "support/stone_reference.rs"]
 mod reference;
+#[path = "support/stone_sampler_run.rs"]
+mod sampler;
+#[path = "support/stone_sampler_reference.rs"]
+mod sampler_reference;
 use anyhow::{Context, Result, ensure};
 use reference::hex;
 use serde_json::{Value, json};
@@ -693,8 +697,8 @@ fn actual(
 }
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let (mut plan, mut authorized, mut assets, mut geometry, mut out) =
-        (false, false, None, None, None);
+    let (mut plan, mut authorized, mut assets, mut geometry, mut out, mut sampler_source) =
+        (false, false, None, None, None, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--plan" => plan = true,
@@ -702,6 +706,9 @@ fn main() -> Result<()> {
             "--assets" => assets = Some(PathBuf::from(args.next().context("--assets")?)),
             "--geometry" => geometry = Some(PathBuf::from(args.next().context("--geometry")?)),
             "--out" => out = Some(PathBuf::from(args.next().context("--out")?)),
+            "--sampler-source" => {
+                sampler_source = Some(PathBuf::from(args.next().context("--sampler-source")?))
+            }
             _ => anyhow::bail!("unknown argument {a}"),
         }
     }
@@ -744,6 +751,10 @@ fn main() -> Result<()> {
     let base = building_plaster_base::CanonicalPlasterBase::decode(&encoded, 8192)?;
     let encoded_bank = bounded(&assets.join("cloud-bank.webp"), 1_368_848)?;
     let bank = CanonicalSkyTextures::decode(&encoded_bank, 8192)?;
+    let sampler_input = sampler_source
+        .as_deref()
+        .map(|p| sampler_reference::Input::load(p, &r))
+        .transpose()?;
     if plan {
         println!(
             "{}",
@@ -751,6 +762,14 @@ fn main() -> Result<()> {
                 &json!({"gpu_executed":false,"native_qualified":false,"candidate_source_hashes":candidate_hashes(),"jobs":130,"bundle_decoded_sha256":std::str::from_utf8(reference::BUNDLE_SHA)?,"geometry_gpu_bytes":gp.gpu,"geometry_cpu_reserved_bytes":gp.cpu,"geometry_buffers":gp.buffers,"empty_stone_packets":gp.empty,"kit_payload_bytes":4_755_432,"shared_payload_bytes_counted_once":gpu::ReadyShared::payload_bytes(),"canonical_bank_cpu_bytes":bank.retained_cpu_bytes(),"canonical_plaster_cpu_bytes":base.retained_cpu_bytes(),"canonical_plaster_source_version":base.source_version(),"canonical_plaster_decode_regression_budget":building_plaster_base::CANONICAL_DECODE_REGRESSION_BUDGET,"encoded_input_overlap_bytes":encoded.len()+encoded_bank.len(),"fixture_decoded_bytes":45_014_762,"fixture_decoded_cap":67_108_864,"fixture_json_heap":"reference tool separately allocated, no general64MiB JSON heap assertion","depth":"source Depth24Plus; host Depth32Float unqualified","portable":"canonical2760 exceeds2048 profile; no browser inference"})
             )?
         );
+        if let Some(input) = &sampler_input {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &json!({"sampler_probe_source_preflight":true,"source_report_sha256":input.report_sha,"source_jobs":input.records.len(),"gpu_executed":false,"substitution_qualified":false})
+                )?
+            );
+        }
         return Ok(());
     }
     let out = out.context("fresh --out")?;
@@ -771,7 +790,11 @@ fn main() -> Result<()> {
             adapter.get_info().device_type != wgpu::DeviceType::Cpu,
             "actual hardware required"
         );
-        actual(&adapter, &r, &geometry, &base, &bank, &out)
+        if let Some(input) = &sampler_input {
+            sampler::actual(&adapter, &r, &geometry, &base, &bank, &out, input)
+        } else {
+            actual(&adapter, &r, &geometry, &base, &bank, &out)
+        }
     }));
     let report = match attempt {
         Ok(Ok(v)) => v,
@@ -783,12 +806,20 @@ fn main() -> Result<()> {
         }
     };
     save(
-        &out.join("native-stone-gpu.json"),
+        &out.join(if sampler_input.is_some() {
+            "native-stone-sampler.json"
+        } else {
+            "native-stone-gpu.json"
+        }),
         &serde_json::to_vec_pretty(&report)?,
     )?;
-    println!("report {}", out.join("native-stone-gpu.json").display());
+    println!("report {}", out.display());
     ensure!(
-        report["all_device_gates_pass"] == true,
+        if sampler_input.is_some() {
+            report["sampler_protocol_complete"] == true
+        } else {
+            report["all_device_gates_pass"] == true
+        },
         "frozen source stone device gates failed; evidence preserved"
     );
     Ok(())

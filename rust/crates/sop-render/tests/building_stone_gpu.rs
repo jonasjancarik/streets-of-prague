@@ -32,6 +32,9 @@ mod gpu;
 #[path = "../examples/support/stone_reference.rs"]
 #[allow(dead_code)]
 mod reference;
+#[path = "../examples/support/stone_sampler_reference.rs"]
+#[allow(dead_code)]
+mod sampler_reference;
 use building_stone_frame::{HOT_BYTES, StoneTransforms, TRANSFORM_BYTES};
 const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
 use std::{
@@ -85,6 +88,7 @@ fn retained_futures_are_send(
     bank: &sop_render::sky_admission::CanonicalSkyTextures,
     frame: &gpu::SharedFrame,
     shared: &gpu::ReadyShared,
+    kit: &gpu::ReadyStone,
     plaster: building_plaster_mips::ReadyPlaster,
     walls: Vec<building_stone_world::PreparedFacade>,
     t: &StoneTransforms,
@@ -93,6 +97,9 @@ fn retained_futures_are_send(
     fn send(_: impl Send) {}
     send(gpu::ReadyShared::prepare(
         adapter, d, q, owner, loss, bank, frame,
+    ));
+    send(gpu::sampler_probe::Probe::prepare(
+        adapter, d, q, owner, loss, kit, shared,
     ));
     send(gpu::ReadyStone::prepare(
         adapter, d, q, owner, loss, shared, plaster, walls, t, f,
@@ -231,6 +238,81 @@ fn footprint_derivatives_pin_the_actual_reference_compiler_choice() {
     assert_eq!(controls, [DerivativeControl::None, DerivativeControl::None]);
     // This checkpoint deliberately keeps implicit texture LOD behavior separate.
     assert!(WGSL.contains("return textureSample(plaster,plaster_sampler,plaster_uv(f,d));"));
+}
+#[test]
+fn separate_sampler_probe_preserves_all_explicit_controls_and_implicit_baseline() {
+    use wgpu::naga::{DerivativeControl, Expression, SampleLevel};
+    let code = format!("{}\n{}", WGSL, gpu::sampler_probe::WGSL);
+    let m = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
+    wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::empty(),
+    )
+    .validate(&m)
+    .unwrap();
+    for (name, control) in [
+        ("sampler_default_grad", DerivativeControl::None),
+        ("sampler_coarse_grad", DerivativeControl::Coarse),
+        ("sampler_fine_grad", DerivativeControl::Fine),
+    ] {
+        let f = &m
+            .entry_points
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .function;
+        let controls = f
+            .expressions
+            .iter()
+            .filter_map(|(_, e)| {
+                if let Expression::Derivative { ctrl, .. } = e {
+                    Some(*ctrl)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(controls, [control, control]);
+    }
+    for name in ["sampler_default", "sampler_coarse", "sampler_fine"] {
+        let f = &m
+            .entry_points
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .function;
+        assert!(f.expressions.iter().any(|(_, e)| matches!(
+            e,
+            Expression::ImageSample {
+                level: SampleLevel::Gradient { .. },
+                ..
+            }
+        )));
+    }
+    assert!(WGSL.contains("return textureSample(plaster,plaster_sampler,plaster_uv(f,d));"));
+    let r = reference::Reference::load().unwrap();
+    assert_eq!(sampler_reference::expected(&r).unwrap().len(), 63);
+    let source = r
+        .jobs()
+        .unwrap()
+        .iter()
+        .find(|j| j["capture"]["kind"] == "plaster")
+        .unwrap();
+    sampler_reference::require_operation(
+        "sampler_implicit",
+        r.program(&source["capture"], "fragmentShader").unwrap(),
+    )
+    .unwrap();
+    sampler_reference::require_sampler(&source["capture"], &r.data["report"]).unwrap();
+    let mut changed = source["capture"].clone();
+    let group = changed["binding_groups"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|g| g["index"] == 1)
+        .unwrap();
+    group["binding_entries"][0]["value"]["anisotropy"] = serde_json::json!(1);
+    assert!(sampler_reference::require_sampler(&changed, &r.data["report"]).is_err());
 }
 #[test]
 fn source_packed_signed_zero_and_immutable_scope_are_preserved() {
