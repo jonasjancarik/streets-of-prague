@@ -1,0 +1,275 @@
+//! Actual original/controlled body references and the one source loose scheduler.
+use super::*;
+use crate::native_motion::{self, Body, HostBodies};
+use sop_core::{
+    driving::{cycle::Ride, native_coast},
+    play::{Ground, PlayOptions, native_car},
+    presentation::{self, Transform},
+};
+
+pub struct Bodies<'a> {
+    player: &'a mut NativePlayerVehicle,
+    game: &'a mut Game,
+}
+impl ParkedHatch {
+    pub fn held(&self) -> bool {
+        self.motion.held
+    }
+    pub fn retained_transform(&self) -> Option<Transform> {
+        self.motion.transform
+    }
+}
+fn ready_pose(
+    car: &Car,
+    support: &Support,
+    world: &impl Ground,
+) -> Result<(Support, Transform), Error> {
+    let mut support = support.clone();
+    if support.height.is_none() {
+        if !world.ready(car.x, car.y) {
+            return Err(Error::Motion(native_motion::Error::Unready));
+        }
+        support.track(world, car.x, car.y);
+    }
+    if support.height.is_none_or(|h| !h.is_finite()) {
+        return Err(Error::InvalidGame);
+    }
+    let pose = presentation::car_transform(car, &support, world).map_err(|e| {
+        Error::Motion(match e {
+            presentation::ExtractError::Unready => native_motion::Error::Unready,
+            _ => native_motion::Error::MissingBody,
+        })
+    })?;
+    Ok((support, pose))
+}
+fn advance_body(
+    car: &mut Car,
+    support: &mut Support,
+    state: &mut ReturnMotionState,
+    world: &impl Ground,
+    dt: f64,
+) -> Result<(), Error> {
+    state.active = false;
+    match native_car::readiness(car, world, dt) {
+        Ok(()) => (),
+        Err(native_car::Error::Unready) => {
+            state.held = true;
+            car.vx = 0.;
+            car.vy = 0.;
+            car.w = 0.;
+            car.braking = true;
+            return Ok(());
+        }
+        Err(error) => return Err(Error::Motion(native_motion::Error::Motion(error))),
+    }
+    let resumed = state.held;
+    state.held = false;
+    let moving = native_coast::moving(car);
+    state.active = moving || !state.settled || resumed;
+    if state.active {
+        state.settled = !moving;
+        native_car::advance(car, support, world, None, dt)
+            .map_err(|e| Error::Motion(native_motion::Error::Motion(e)))?;
+        state.transform = Some(ready_pose(car, support, world)?.1);
+    }
+    Ok(())
+}
+impl NativePlayerVehicle {
+    pub fn bodies<'a>(&'a mut self, game: &'a mut Game) -> Bodies<'a> {
+        Bodies { player: self, game }
+    }
+    pub fn fault(&self) -> Option<Error> {
+        self.fault
+    }
+    pub fn play_options(&self, mut options: PlayOptions) -> PlayOptions {
+        options.actor_local_parked_car = true;
+        options.external_parked_car_motion = true;
+        options
+    }
+    /// Prepare a genuine original-hatch pose from its actual ready CPU world.
+    /// On cold restore Main may use the retained initial seed world here while
+    /// streaming prepares the saved rider's different tile. No ground is invented.
+    pub fn prepare_original(&mut self, game: &mut Game, world: &impl Ground) -> Result<(), Error> {
+        if let Some(p) = &mut self.parked {
+            let (support, pose) = ready_pose(&p.car, &p.support, world)?;
+            p.support = support;
+            p.motion.transform = Some(pose);
+        } else {
+            let (support, pose) = ready_pose(&game.car, &game.car_support, world)?;
+            game.car_support = support;
+            self.original_motion.transform = Some(pose);
+        }
+        Ok(())
+    }
+    /// After actual Game tick, before city-loose advance/frozen Traffic snapshot.
+    /// Only the real unoccupied original hatch advances here; Game retains the
+    /// controlled driving/boarding update. Same native null-control integrator.
+    pub fn advance_parked(
+        &mut self,
+        game: &mut Game,
+        world: &impl Ground,
+        dt: f64,
+    ) -> Result<(), Error> {
+        if let Some(error) = self.fault {
+            return Err(error);
+        }
+        if game.paused || dt == 0. {
+            return Ok(());
+        }
+        if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
+            return Err(Error::InvalidGame);
+        }
+        let result = if let Some(p) = &mut self.parked {
+            advance_body(&mut p.car, &mut p.support, &mut p.motion, world, dt)
+        } else if !game.driving && !game.boarding.active() {
+            let result = advance_body(
+                &mut game.car,
+                &mut game.car_support,
+                &mut self.original_motion,
+                world,
+                dt,
+            );
+            game.car_held = self.original_motion.held;
+            result
+        } else {
+            self.original_motion.active = false;
+            Ok(())
+        };
+        if let Err(error) = result {
+            self.fault = Some(error);
+        }
+        result
+    }
+    /// Once per actual render refresh, AFTER the owned presentation preflight.
+    /// SELF gets driven cadence and never consumes an NPC rider ordinal.
+    pub fn advance_presentation(
+        &mut self,
+        game: &mut Game,
+        dt: f64,
+    ) -> Result<Option<Ride>, Error> {
+        if let Some(error) = self.fault {
+            return Err(error);
+        }
+        if self.city.is_none() {
+            return Ok(None);
+        }
+        if !game.driving || self.city_kind() != Some(game.car.kind()) {
+            return Err(Error::InvalidGame);
+        }
+        game.car.rider_seed = None;
+        game.car
+            .advance_cycle_lean(dt)
+            .and_then(|_| game.car.advance_cycle_rider(dt, true))
+            .map_err(|_| Error::InvalidGame)
+    }
+    pub fn retained_transform(&self, key: Key) -> Option<Transform> {
+        if key == Key::Foreground {
+            self.parked
+                .as_ref()
+                .map_or(self.original_motion.transform, |p| p.motion.transform)
+        } else if key == self.controlled_key() {
+            self.return_motion.transform
+        } else {
+            None
+        }
+    }
+}
+impl Bodies<'_> {
+    pub fn game(&self) -> &Game {
+        self.game
+    }
+    fn held(&self, key: Key) -> bool {
+        if key == self.player.controlled_key() {
+            self.game.car_held
+        } else if key == Key::Foreground {
+            self.player.parked.as_ref().is_some_and(|p| p.motion.held)
+        } else {
+            false
+        }
+    }
+}
+impl HostBodies for Bodies<'_> {
+    fn game(&self) -> &Game {
+        self.game
+    }
+    fn controlled_key(&self) -> Key {
+        self.player.controlled_key()
+    }
+    fn keys(&self) -> [Option<Key>; 2] { [Some(Key::Foreground), self.player.city_id().map(Key::City)] }
+    fn active_keys(&self) -> [Option<Key>; 2] {
+        let controlled = self.game.driving.then_some(self.controlled_key());
+        let original = self
+            .player
+            .parked
+            .as_ref()
+            .map_or(self.player.original_motion.active, |p| p.motion.active);
+        [
+            controlled,
+            (!self.game.driving || self.player.city.is_some())
+                .then_some(Key::Foreground)
+                .filter(|_| original && !self.held(Key::Foreground)),
+        ]
+    }
+    fn body(&self, key: Key) -> Option<Body<'_>> {
+        let (car, support) = self.player.body(self.game, key)?;
+        Some(Body {
+            car,
+            support,
+            held: self.held(key),
+            transform: self.player.retained_transform(key),
+        })
+    }
+    fn car_mut(&mut self, key: Key) -> Option<&mut Car> {
+        if key == self.controlled_key() {
+            Some(&mut self.game.car)
+        } else if key == Key::Foreground {
+            self.player.parked.as_mut().map(|p| &mut p.car)
+        } else {
+            None
+        }
+    }
+    fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)> {
+        if a == b {
+            return None;
+        }
+        let controlled = self.controlled_key();
+        let parked = self.player.parked.as_mut()?;
+        if a == controlled && b == Key::Foreground {
+            Some((&mut self.game.car, &mut parked.car))
+        } else if b == controlled && a == Key::Foreground {
+            Some((&mut parked.car, &mut self.game.car))
+        } else {
+            None
+        }
+    }
+    fn refresh_transform(
+        &mut self,
+        key: Key,
+        world: &impl Ground,
+    ) -> Result<(), native_motion::Error> {
+        let body = HostBodies::body(self, key).ok_or(native_motion::Error::MissingBody)?;
+        if body.held {
+            return Ok(());
+        }
+        let pose = presentation::car_transform(body.car, body.support, world)
+            .map_err(|_| native_motion::Error::MissingBody)?;
+        if key == self.controlled_key() {
+            if self.player.city.is_some() {
+                self.player.return_motion.transform = Some(pose)
+            } else {
+                self.player.original_motion.transform = Some(pose)
+            }
+        } else if let Some(p) = &mut self.player.parked {
+            p.motion.transform = Some(pose)
+        } else {
+            return Err(native_motion::Error::MissingBody);
+        }
+        Ok(())
+    }
+    fn record_impact(&mut self, a: Key, b: Key, hit: f64) {
+        if a == self.controlled_key() || b == self.controlled_key() {
+            self.game.last_impact = self.game.last_impact.max(hit);
+            self.game.collisions = self.game.collisions.saturating_add(1);
+        }
+    }
+}

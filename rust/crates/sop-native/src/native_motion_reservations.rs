@@ -13,10 +13,18 @@ impl ReturnReservation {
         self.id
     }
     pub(crate) fn attach(self, vehicle: CityVehicle) -> ControlTransfer {
+        self.attach_with_state(vehicle, ReturnMotionState::default())
+    }
+    pub(crate) fn attach_with_state(
+        self,
+        vehicle: CityVehicle,
+        state: ReturnMotionState,
+    ) -> ControlTransfer {
         debug_assert_eq!(self.id, vehicle.id());
         ControlTransfer {
             vehicle,
             reservation: self,
+            state,
         }
     }
 }
@@ -31,6 +39,17 @@ impl Drop for ReturnReservation {
 pub struct ControlTransfer {
     vehicle: CityVehicle,
     reservation: ReturnReservation,
+    state: ReturnMotionState,
+}
+/// Source Car.settled survives changing who controls the same object. Current
+/// genuine pose can be refreshed while controlled; no source wheel reset is
+/// invented by leaving the seat itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ReturnMotionState {
+    pub settled: bool,
+    pub transform: Option<Transform>,
+    pub held: bool,
+    pub active: bool,
 }
 impl ControlTransfer {
     pub fn vehicle(&self) -> &CityVehicle {
@@ -42,8 +61,8 @@ impl ControlTransfer {
     pub fn reservation(&self) -> &ReturnReservation {
         &self.reservation
     }
-    pub(crate) fn into_parts(self) -> (CityVehicle, ReturnReservation) {
-        (self.vehicle, self.reservation)
+    pub(crate) fn into_parts(self) -> (CityVehicle, ReturnReservation, ReturnMotionState) {
+        (self.vehicle, self.reservation, self.state)
     }
 }
 #[derive(Debug)]
@@ -138,7 +157,15 @@ impl NativeMotion {
         for (index, v) in self.loose.iter().enumerate().skip(i) {
             self.indices[v.vehicle.id().slot() as usize] = Some(index);
         }
-        Ok(reservation.attach(v.vehicle))
+        Ok(reservation.attach_with_state(
+            v.vehicle,
+            ReturnMotionState {
+                settled: v.settled,
+                transform: v.transform,
+                held: v.held,
+                active: v.active,
+            },
+        ))
     }
     /// Validate the REAL destination before Game/ownership fields change.
     /// Foreign/cancelled reservations never authorize another Motion owner.
@@ -176,14 +203,14 @@ impl NativeMotion {
         if let Err(error) = result {
             return Err(RejectedTransfer { error, transfer });
         }
-        let (vehicle, reservation) = transfer.into_parts();
+        let (vehicle, reservation, state) = transfer.into_parts();
         let id = vehicle.id();
         let i = self.loose.len();
         self.loose.push(LooseVehicle {
             vehicle,
-            settled: false,
+            settled: state.settled,
             held: false,
-            transform: None,
+            transform: state.transform,
             active: false,
         });
         self.indices[id.slot() as usize] = Some(i);

@@ -121,6 +121,9 @@ pub struct PlayOptions {
     /// NativeKnown opt-in: unavailable unoccupied car holds independently while
     /// the actual on-foot footprint stays ready. Driving/boarding never bypass.
     pub actor_local_parked_car: bool,
+    /// An installed native owner advances the real unoccupied original body in
+    /// the guarded loose phase. This never bypasses driving/boarding controls.
+    pub external_parked_car_motion: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
@@ -476,6 +479,8 @@ impl Game {
             self.car.vx = 0.;
             self.car.vy = 0.;
             self.car.w = 0.;
+            native_car::Step::default()
+        } else if options.external_parked_car_motion && !self.driving && !scripted {
             native_car::Step::default()
         } else {
             native_car::advance_on(

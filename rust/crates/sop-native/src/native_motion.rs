@@ -22,6 +22,22 @@ use std::sync::{
 mod reservations;
 #[allow(
     unused_imports,
+    reason = "Private metadata also follows the actual controlled owner"
+)]
+pub(crate) use reservations::ReturnMotionState;
+#[path = "native_motion_bodies.rs"]
+#[allow(
+    dead_code,
+    reason = "Identity-aware bodies install with the native mounting host"
+)]
+mod bodies;
+#[allow(
+    unused_imports,
+    reason = "Owned body provider is shared with the mounting host"
+)]
+pub use bodies::{Body, HostBodies};
+#[allow(
+    unused_imports,
     reason = "Shared handoff types also serve path-imported legacy harnesses"
 )]
 pub use reservations::{ControlTransfer, RejectedTransfer, RejectedVehicle, ReturnReservation};
@@ -534,10 +550,19 @@ impl NativeMotion {
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
+        self.collide_owned(game, traffic, ground, effects)
+    }
+    pub fn collide_owned(
+        &mut self,
+        game: &mut impl HostBodies,
+        traffic: &mut impl TrafficAccess,
+        ground: &impl Ground,
+        effects: &mut impl CycleEffects,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fatal {
             return Err(e);
         }
-        if game.paused {
+        if game.game().paused {
             return Ok(());
         }
         if !self.advanced {
@@ -569,10 +594,19 @@ impl NativeMotion {
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
+        self.collide_standing_owned(game, traffic, ground, effects)
+    }
+    pub fn collide_standing_owned(
+        &mut self,
+        game: &mut impl HostBodies,
+        traffic: &mut impl StandingTrafficAccess,
+        ground: &impl Ground,
+        effects: &mut impl CycleEffects,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fatal {
             return Err(e);
         }
-        if game.paused {
+        if game.game().paused {
             return Ok(());
         }
         if !self.standing_pending {
@@ -595,7 +629,7 @@ impl NativeMotion {
     }
     fn standing_inner(
         &mut self,
-        game: &mut Game,
+        game: &mut impl HostBodies,
         traffic: &mut impl StandingTrafficAccess,
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
@@ -624,17 +658,18 @@ impl NativeMotion {
                 if circle.body == Key::City(actor) {
                     continue;
                 }
-                let bheight = match circle.body {
-                    Key::Foreground => game.car_support.height,
-                    Key::City(id) => {
-                        if let Some(i) = self.index(id) {
-                            self.loose[i].vehicle.support.height
-                        } else if traffic.vehicle(id).is_some() {
-                            continue;
-                        } else {
-                            return Err(Error::Provider);
-                        }
+                let bheight = if let Some(body) = game.body(circle.body) {
+                    body.support.height
+                } else if let Key::City(id) = circle.body {
+                    if let Some(i) = self.index(id) {
+                        self.loose[i].vehicle.support.height
+                    } else if traffic.vehicle(id).is_some() {
+                        continue;
+                    } else {
+                        return Err(Error::Provider);
                     }
+                } else {
+                    return Err(Error::Provider);
                 };
                 if body_contact::apart(height, bheight) {
                     continue;
@@ -685,30 +720,28 @@ impl NativeMotion {
     }
     fn resolve_standing(
         &mut self,
-        game: &mut Game,
+        game: &mut impl HostBodies,
         traffic: &mut impl StandingTrafficAccess,
         ground: &impl Ground,
         hit: StandingHit,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
         let a = traffic.vehicle(hit.actor).ok_or(Error::Provider)?;
-        let bi = match hit.body {
-            Key::Foreground => None,
-            Key::City(id) => Some(self.index(id).ok_or(Error::Provider)?),
-        };
-        let (b, bsupport) = if let Some(i) = bi {
-            (&self.loose[i].vehicle.car, &self.loose[i].vehicle.support)
+        let bi = if game.body(hit.body).is_some() {
+            None
+        } else if let Key::City(id) = hit.body {
+            Some(self.index(id).ok_or(Error::Provider)?)
         } else {
-            (&game.car, &game.car_support)
+            return Err(Error::Provider);
         };
-        let kinematic_b = bi.is_some_and(|i| self.loose[i].held);
+        let body = self.actual_body(game, traffic, hit.body)?;
+        let (b, bsupport) = (body.car, body.support);
+        let kinematic_b = body.held;
         if !native_car::ready(&a.car, ground, 0.05) {
             return Err(Error::Unready);
         }
         if kinematic_b {
-            if bsupport.height.is_none_or(|z| !z.is_finite())
-                || bi.is_some_and(|i| self.loose[i].transform.is_none())
-            {
+            if bsupport.height.is_none_or(|z| !z.is_finite()) || body.transform.is_none() {
                 return Err(Error::MissingBody);
             }
         } else {
@@ -752,29 +785,12 @@ impl NativeMotion {
         } else {
             None
         };
-        let b_role = if hit.body == Key::Foreground && game.driving {
+        let b_role = if game.controls(hit.body) {
             Role::Player
         } else {
             Role::Loose
         };
-        let (a, b) = if let Some(ai) = ai {
-            if let Some(bi) = bi {
-                let (left, right) = self.loose.split_at_mut(ai);
-                (&mut right[0].vehicle.car, &mut left[bi].vehicle.car)
-            } else {
-                (&mut self.loose[ai].vehicle.car, &mut game.car)
-            }
-        } else if let Some(bi) = bi {
-            (
-                &mut traffic.vehicle_mut(hit.actor).ok_or(Error::Provider)?.car,
-                &mut self.loose[bi].vehicle.car,
-            )
-        } else {
-            (
-                &mut traffic.vehicle_mut(hit.actor).ok_or(Error::Provider)?.car,
-                &mut game.car,
-            )
-        };
+        let (a, b) = self.mutable_pair(game, traffic, Key::City(hit.actor), hit.body)?;
         if shunt {
             effects.throw_rider(
                 Key::City(hit.actor),
@@ -796,7 +812,7 @@ impl NativeMotion {
             ib,
         )
         .map_err(Error::Contact)?;
-        self.events.push(ContactEvent {
+        let event = ContactEvent {
             a: Key::City(hit.actor),
             b: hit.body,
             contact,
@@ -805,11 +821,12 @@ impl NativeMotion {
             mass: a.mass().max(b.mass()),
             kinematic_a: !shunt,
             kinematic_b,
-        });
+        };
         if shunt {
             body_contact::smash_for_roles(a, Role::Loose, b, b_role, contact, true, false)
                 .map_err(Error::Contact)?;
         }
+        self.events.push(event);
         if let Some(i) = bi {
             self.loose[i].settled = false;
         }
@@ -822,39 +839,49 @@ impl NativeMotion {
                 );
             }
         }
+        if game.body(hit.body).is_some() {
+            game.refresh_transform(hit.body, ground)?;
+        }
         self.counters.standing_resolved += 1;
         Ok(())
     }
     fn collide_inner(
         &mut self,
-        game: &mut Game,
+        game: &mut impl HostBodies,
         traffic: &mut impl TrafficAccess,
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
         let mut foreground_done = false;
-        let count = self.active.len() + usize::from(game.driving);
+        let keys = game.active_keys();
+        let host_count = keys.iter().flatten().count();
+        let count = self.active.len() + host_count;
         for index in 0..count {
-            let a = if game.driving && index == 0 {
-                foreground_done = true;
-                Key::Foreground
+            let a = if index < host_count {
+                keys.iter()
+                    .flatten()
+                    .nth(index)
+                    .copied()
+                    .ok_or(Error::Provider)?
             } else {
-                let id = self.active[index - usize::from(game.driving)];
-                self.done[id.slot() as usize] = Some(id);
-                Key::City(id)
+                Key::City(self.active[index - host_count])
             };
-            let (ca, center) = match a {
-                Key::Foreground => (
-                    game.car.collision_circles().map_err(Error::Contact)?,
-                    [game.car.x, game.car.y],
-                ),
+            match a {
+                Key::Foreground => foreground_done = true,
                 Key::City(id) => {
-                    let c = &self.loose[self.index(id).ok_or(Error::Provider)?]
-                        .vehicle
-                        .car;
-                    (c.collision_circles().map_err(Error::Contact)?, [c.x, c.y])
+                    let slot = self
+                        .done
+                        .get_mut(id.slot() as usize)
+                        .ok_or(Error::Provider)?;
+                    if *slot == Some(id) {
+                        return Err(Error::Provider);
+                    }
+                    *slot = Some(id);
                 }
-            };
+            }
+            let c = self.actual_body(game, traffic, a)?.car;
+            let ca = c.collision_circles().map_err(Error::Contact)?;
+            let center = [c.x, c.y];
             self.candidates.values.clear();
             traffic.candidates(center, 8., &mut self.candidates)?;
             self.counters.queries += 1;
@@ -896,7 +923,7 @@ impl NativeMotion {
     #[allow(clippy::too_many_arguments)] // Actual source bodies, frozen circles and effects remain separate owners.
     fn pair(
         &mut self,
-        game: &mut Game,
+        game: &mut impl HostBodies,
         traffic: &mut impl TrafficAccess,
         ground: &impl Ground,
         a: Key,
@@ -904,34 +931,25 @@ impl NativeMotion {
         ca: &body_contact::Circles,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
-        let ai = match a {
-            Key::Foreground => None,
-            Key::City(id) => Some(self.index(id).ok_or(Error::Provider)?),
-        };
-        let bi = match b {
-            Key::Foreground => None,
-            Key::City(id) => self.index(id),
-        };
-        let (ac, asupport) = if let Some(i) = ai {
-            (&self.loose[i].vehicle.car, &self.loose[i].vehicle.support)
+        let ai = if game.body(a).is_some() {
+            None
+        } else if let Key::City(id) = a {
+            Some(self.index(id).ok_or(Error::Provider)?)
         } else {
-            (&game.car, &game.car_support)
+            return Err(Error::Provider);
         };
-        let (bc, bsupport, is_traffic) = match b {
-            Key::Foreground => (&game.car, &game.car_support, false),
-            Key::City(id) => {
-                if let Some(i) = bi {
-                    (
-                        &self.loose[i].vehicle.car,
-                        &self.loose[i].vehicle.support,
-                        false,
-                    )
-                } else {
-                    let v = traffic.vehicle(id).ok_or(Error::Provider)?;
-                    (&v.car, &v.support, true)
-                }
-            }
+        let bi = if game.body(b).is_some() {
+            None
+        } else if let Key::City(id) = b {
+            self.index(id)
+        } else {
+            None
         };
+        let abody = self.actual_body(game, traffic, a)?;
+        let bbody = self.actual_body(game, traffic, b)?;
+        let (ac, asupport) = (abody.car, abody.support);
+        let (bc, bsupport) = (bbody.car, bbody.support);
+        let is_traffic = game.body(b).is_none() && bi.is_none();
         // Source main's near is an axis-aligned strict box, not a circle.
         let dx = ac.x - bc.x;
         let dy = ac.y - bc.y;
@@ -945,11 +963,10 @@ impl NativeMotion {
         }
         let ar_ready = native_car::ready(ac, ground, 0.05);
         let br_ready = native_car::ready(bc, ground, 0.05);
-        let kinematic_a = ai.is_some_and(|i| self.loose[i].held);
+        let kinematic_a = abody.held;
         // An already-held Traffic actor remains in Traffic until its real
         // footprint is available; it cannot be detached into unready coast.
-        let kinematic_b =
-            bi.is_some_and(|i| self.loose[i].held) || (self.guarded && is_traffic && !br_ready);
+        let kinematic_b = bbody.held || (self.guarded && is_traffic && !br_ready);
         if !self.guarded && (!ar_ready || !br_ready) {
             return Ok(());
         }
@@ -957,10 +974,10 @@ impl NativeMotion {
             if (!ar_ready && !kinematic_a) || (!br_ready && !kinematic_b) {
                 return Err(Error::Unready);
             }
-            for (i, z, kinematic) in [(ai, az, kinematic_a), (bi, bz, kinematic_b)] {
+            for (body, z, kinematic) in [(abody, az, kinematic_a), (bbody, bz, kinematic_b)] {
                 if kinematic
                     && (z.is_none_or(|z| !z.is_finite())
-                        || i.is_some_and(|i| self.loose[i].transform.is_none()))
+                        || (!is_traffic && body.transform.is_none()))
                 {
                     return Err(Error::MissingBody);
                 }
@@ -1016,42 +1033,19 @@ impl NativeMotion {
         } else {
             None
         };
-        let ar = if a == Key::Foreground && game.driving {
+        let ar = if game.controls(a) {
             Role::Player
         } else {
             Role::Loose
         };
         let br = if is_traffic && !shunt {
             Role::Traffic
-        } else if b == Key::Foreground && game.driving {
+        } else if game.controls(b) {
             Role::Player
         } else {
             Role::Loose
         };
-        let (ac, bc) = match (a, b, ai, bi) {
-            (Key::Foreground, _, _, Some(bi)) => (&mut game.car, &mut self.loose[bi].vehicle.car),
-            (Key::City(_), Key::Foreground, Some(ai), _) => {
-                (&mut self.loose[ai].vehicle.car, &mut game.car)
-            }
-            (_, Key::City(id), Some(ai), None) => (
-                &mut self.loose[ai].vehicle.car,
-                &mut traffic.vehicle_mut(id).ok_or(Error::Provider)?.car,
-            ),
-            (_, _, Some(ai), Some(bi)) => {
-                if ai < bi {
-                    let (l, r) = self.loose.split_at_mut(bi);
-                    (&mut l[ai].vehicle.car, &mut r[0].vehicle.car)
-                } else {
-                    let (l, r) = self.loose.split_at_mut(ai);
-                    (&mut r[0].vehicle.car, &mut l[bi].vehicle.car)
-                }
-            }
-            (Key::Foreground, Key::City(id), _, None) => (
-                &mut game.car,
-                &mut traffic.vehicle_mut(id).ok_or(Error::Provider)?.car,
-            ),
-            _ => return Err(Error::Provider),
-        };
+        let (ac, bc) = self.mutable_pair(game, traffic, a, b)?;
         if shunt {
             effects.throw_rider(b, bc, [ac.vx, ac.vy], u8::from(closing > 9.))?;
         }
@@ -1063,7 +1057,7 @@ impl NativeMotion {
         };
         let c = body_contact::resolve(ac, ar, ca, ia, bc, br, &cb, ib).map_err(Error::Contact)?;
         if c.hit > 0. {
-            self.events.push(ContactEvent {
+            let event = ContactEvent {
                 a,
                 b,
                 contact: c,
@@ -1072,18 +1066,21 @@ impl NativeMotion {
                 mass: ac.mass().max(bc.mass()),
                 kinematic_a,
                 kinematic_b,
-            });
+            };
             body_contact::smash_for_roles(ac, ar, bc, br, c, br != Role::Traffic, false)
                 .map_err(Error::Contact)?;
+            self.events.push(event);
             if let Some(i) = ai {
                 self.loose[i].settled = false;
             }
             if let Some(i) = bi {
                 self.loose[i].settled = false;
             }
-            if a == Key::Foreground || b == Key::Foreground {
-                game.last_impact = game.last_impact.max(c.hit);
-                game.collisions = game.collisions.saturating_add(1);
+            game.record_impact(a, b, c.hit);
+            for key in [a, b] {
+                if game.body(key).is_some() {
+                    game.refresh_transform(key, ground)?;
+                }
             }
             // Publish only actual ready poses after correction. Held bodies
             // retain the prior genuine transform and are never floor-sampled.
@@ -1098,5 +1095,117 @@ impl NativeMotion {
             }
         }
         Ok(())
+    }
+    fn actual_body<'a>(
+        &'a self,
+        host: &'a impl HostBodies,
+        traffic: &'a impl TrafficAccess,
+        key: Key,
+    ) -> Result<Body<'a>, Error> {
+        if let Some(body) = host.body(key) {
+            return Ok(body);
+        }
+        let Key::City(id) = key else {
+            return Err(Error::Provider);
+        };
+        if let Some(i) = self.index(id) {
+            let v = &self.loose[i];
+            Ok(Body {
+                car: &v.vehicle.car,
+                support: &v.vehicle.support,
+                held: v.held,
+                transform: v.transform,
+            })
+        } else {
+            let v = traffic.vehicle(id).ok_or(Error::Provider)?;
+            Ok(Body {
+                car: &v.car,
+                support: &v.support,
+                held: false,
+                transform: None,
+            })
+        }
+    }
+    fn mutable_pair<'a>(
+        &'a mut self,
+        host: &'a mut impl HostBodies,
+        traffic: &'a mut impl TrafficAccess,
+        a: Key,
+        b: Key,
+    ) -> Result<
+        (
+            &'a mut sop_core::driving::Car,
+            &'a mut sop_core::driving::Car,
+        ),
+        Error,
+    > {
+        let ah = host.body(a).is_some();
+        let bh = host.body(b).is_some();
+        let ai = if let Key::City(id) = a {
+            self.index(id)
+        } else {
+            None
+        };
+        let bi = if let Key::City(id) = b {
+            self.index(id)
+        } else {
+            None
+        };
+        if ah && bh {
+            return host.pair_mut(a, b).ok_or(Error::Provider);
+        }
+        if ah {
+            let ac = host.car_mut(a).ok_or(Error::Provider)?;
+            let bc = if let Some(i) = bi {
+                &mut self.loose[i].vehicle.car
+            } else if let Key::City(id) = b {
+                &mut traffic.vehicle_mut(id).ok_or(Error::Provider)?.car
+            } else {
+                return Err(Error::Provider);
+            };
+            return Ok((ac, bc));
+        }
+        if bh {
+            let bc = host.car_mut(b).ok_or(Error::Provider)?;
+            let ac = if let Some(i) = ai {
+                &mut self.loose[i].vehicle.car
+            } else if let Key::City(id) = a {
+                &mut traffic.vehicle_mut(id).ok_or(Error::Provider)?.car
+            } else {
+                return Err(Error::Provider);
+            };
+            return Ok((ac, bc));
+        }
+        match (ai, bi) {
+            (Some(ai), Some(bi)) if ai < bi => {
+                let (l, r) = self.loose.split_at_mut(bi);
+                Ok((&mut l[ai].vehicle.car, &mut r[0].vehicle.car))
+            }
+            (Some(ai), Some(bi)) if ai > bi => {
+                let (l, r) = self.loose.split_at_mut(ai);
+                Ok((&mut r[0].vehicle.car, &mut l[bi].vehicle.car))
+            }
+            (Some(ai), None) => {
+                if let Key::City(id) = b {
+                    Ok((
+                        &mut self.loose[ai].vehicle.car,
+                        &mut traffic.vehicle_mut(id).ok_or(Error::Provider)?.car,
+                    ))
+                } else {
+                    Err(Error::Provider)
+                }
+            }
+            (None, Some(bi)) => {
+                if let Key::City(id) = a {
+                    Ok((
+                        &mut traffic.vehicle_mut(id).ok_or(Error::Provider)?.car,
+                        &mut self.loose[bi].vehicle.car,
+                    ))
+                } else {
+                    Err(Error::Provider)
+                }
+            }
+            _ => Err(Error::Provider),
+        }
     }
 }

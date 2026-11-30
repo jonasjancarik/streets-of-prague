@@ -365,3 +365,61 @@ fn production_control_requires_same_motion_return_capacity_before_either_body_mo
     assert!(!ids.is_live(id));
     assert_eq!(ids.available(), 1024);
 }
+
+#[test]
+fn real_original_body_holds_locally_and_resumes_without_blocking_controlled_cycle() {
+    use native_motion::HostBodies;
+    struct Local;
+    impl Ground for Local {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x > -50.
+        }
+    }
+    let mut graph = DriveGraph::default();
+    let _batch = graph
+        .add_batch(serde_json::from_value(fixture()["raws"].clone()).unwrap())
+        .unwrap();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut player = NativePlayerVehicle::default();
+    let mut game = Game::default();
+    game.car.x = -100.;
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let original = player.retained_transform(Key::Foreground).unwrap();
+    let mut vehicle = source_vehicle(&graph, &ids);
+    vehicle.car.x = 0.;
+    vehicle.car.y = 0.;
+    vehicle.support.track(&Flat, 0., 0.);
+    let id = vehicle.id();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    player.take_control(&mut game, transfer, &motion).unwrap();
+    player.advance_parked(&mut game, &Local, 1. / 60.).unwrap();
+    assert!(player.parked().unwrap().held());
+    assert_eq!(player.retained_transform(Key::Foreground).unwrap().render_matrix(), original.render_matrix());
+    assert_eq!(
+        player.bodies(&mut game).active_keys(),
+        [Some(Key::City(id)), None]
+    );
+    let options = player.play_options(Default::default());
+    assert!(game.step_ready_with_options(&Local, 1. / 60., options));
+    let returned = player.release_control(&mut game, &motion).unwrap();
+    motion.return_controlled(returned).unwrap();
+    assert!(game.step_ready_with_options(&Local, 1. / 60., options));
+    assert!(game.car_held);
+    player.advance_parked(&mut game, &Flat, 1. / 60.).unwrap();
+    assert!(!game.car_held);
+    assert_eq!(
+        player.bodies(&mut game).active_keys(),
+        [None, Some(Key::Foreground)]
+    );
+    player.advance_parked(&mut game, &Flat, 1. / 60.).unwrap();
+    assert_eq!(player.bodies(&mut game).active_keys(), [None, None]);
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    assert!(ids.is_live(id));
+}

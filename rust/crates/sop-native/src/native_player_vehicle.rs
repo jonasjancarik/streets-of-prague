@@ -2,7 +2,9 @@
 //! The Game stores the one controlled mutable body; this owner retains its
 //! genuine city lease and parks the original reserved hatch intact. Host
 //! admission remains closed until interaction, movement, render and saves agree.
-use crate::native_motion::{ControlTransfer, Key, NativeMotion, ReturnReservation};
+use crate::native_motion::{
+    ControlTransfer, Key, NativeMotion, ReturnMotionState, ReturnReservation,
+};
 use sop_core::{
     city_identity::CityActorId,
     driving::Car,
@@ -18,6 +20,7 @@ pub enum Error {
     InvalidGame,
     NotControlled,
     Reservation,
+    Motion(crate::native_motion::Error),
 }
 /// A clean refusal returns the actual caller's body AND lease unchanged.
 #[derive(Debug)]
@@ -34,12 +37,16 @@ pub struct RejectedControl {
 pub struct ParkedHatch {
     pub car: Car,
     pub support: Support,
+    motion: ReturnMotionState,
 }
 #[derive(Debug, Default)]
 pub struct NativePlayerVehicle {
     city: Option<CityVehicleOwner>,
     parked: Option<ParkedHatch>,
     return_slot: Option<ReturnReservation>,
+    return_motion: ReturnMotionState,
+    original_motion: ReturnMotionState,
+    fault: Option<Error>,
 }
 impl NativePlayerVehicle {
     /// Key is permanent body identity. Foreground always identifies the original
@@ -110,10 +117,15 @@ impl NativePlayerVehicle {
         let original = ParkedHatch {
             car: std::mem::replace(&mut game.car, car),
             support: std::mem::replace(&mut game.car_support, support),
+            motion: ReturnMotionState {
+                held: game.car_held,
+                ..self.original_motion
+            },
         };
         self.parked = Some(original);
         self.city = Some(owner);
         game.driving = true;
+        game.car_held = false;
         Ok(())
     }
     /// The production handoff requires the real Motion return destination;
@@ -137,15 +149,16 @@ impl NativePlayerVehicle {
                 transfer,
             });
         }
-        let (vehicle, reservation) = transfer.into_parts();
+        let (vehicle, reservation, state) = transfer.into_parts();
         match self.take_control_body(game, vehicle) {
             Ok(()) => {
                 self.return_slot = Some(reservation);
+                self.return_motion = state;
                 Ok(())
             }
             Err(rejected) => Err(RejectedControl {
                 error: rejected.error,
-                transfer: reservation.attach(rejected.vehicle),
+                transfer: reservation.attach_with_state(rejected.vehicle, state),
             }),
         }
     }
@@ -177,6 +190,8 @@ impl NativePlayerVehicle {
         let owner = self.city.take().expect("checked controlled ownership slot");
         let car = std::mem::replace(&mut game.car, original.car);
         let support = std::mem::replace(&mut game.car_support, original.support);
+        self.original_motion = original.motion;
+        game.car_held = original.motion.held;
         game.driving = false;
         Ok(owner.join(car, support))
     }
@@ -197,10 +212,17 @@ impl NativePlayerVehicle {
             .return_slot
             .take()
             .expect("validated return destination");
-        Ok(reservation.attach(vehicle))
+        Ok(reservation.attach_with_state(vehicle, self.return_motion))
     }
     #[cfg(test)]
     pub fn release_unreserved_control(&mut self, game: &mut Game) -> Result<CityVehicle, Error> {
         self.release_control_body(game)
     }
 }
+#[path = "native_player_bodies.rs"]
+mod bodies;
+#[allow(
+    unused_imports,
+    reason = "Shared owner view is also used by path-imported harnesses"
+)]
+pub use bodies::Bodies;
