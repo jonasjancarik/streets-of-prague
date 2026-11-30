@@ -729,3 +729,28 @@ bytes for 20 sound tiles; the negative 503 scene retains explicit unready sound
 results while walking/collision/rendering remain usable. Native/world strict
 Clippy and shared Wasm pass. See [effective inputs](rust-effective-tile-inputs.md).
 These are correctness checks; no audio device or performance acceptance is implied.
+
+### Shared movement, avatar controller and engine follow-ups
+
+Shared Car movement and tagged two-wheel dispatch now preserve actual source
+position/collision callback order, bike fall retention and exact Physical hull
+contact locations. Root integration tests pass the 65 movement traces and 108
+contact traces alongside vehicle profiles. Native still uses its earlier MVP
+movement loop until real furniture/glass/post/fence/impact providers and damage
+aftermath are admitted; the new helper does not qualify missing dynamic systems.
+See [tagged vehicles](rust-tagged-vehicles.md) and
+[Physical aftermath](rust-physical-aftermath.md).
+
+The retained source 80-bone sampler, gaze/footing corrections, seated DriverExit,
+real phone geometry and foreground LifeSize visual controller are merged. They
+retain source action ownership and allocation-free prepared updates. Native
+detailed-avatar GPU/resource/appearance admission remains open; the live scene
+still uses its earlier figure presentation. See
+[avatar presentation](rust-avatar-presentation.md).
+
+All actual procedural engine voices and electric AVAS are now CPU-qualified and
+merged, retaining the voice chosen for a real car lifetime. The independently
+qualified Chromium/Blink compressor kernel is also merged with its BSD notice
+and public credit, but is not yet routed into production audio. Shared buses,
+ANC/duck/global mixer and device acceptance remain open. See
+[engine voices](rust-engine-voices.md) and [compressor](rust-compressor.md).

@@ -137,6 +137,8 @@ libraries to `dist/licenses.txt`.
   [CodePawl](https://huggingface.co/datasets/codepawl/rocketbox-avatars-glb).
 - Drawing: [three.js](https://threejs.org/) (MIT); map projections:
   [proj4js](https://proj4js.github.io/proj4js/) (MIT).
+- Native audio compressor: Chromium/Blink DynamicsCompressor, © 2011 Google,
+  under the [BSD terms and full notice](docs/rust-audio-notices.txt).
 - Maps on the start screen and in the developer panel:
   [MapLibre GL JS](https://maplibre.org/) (BSD-3-Clause) with
   [OpenFreeMap](https://openfreemap.org/)'s vector tiles of OpenStreetMap
