@@ -1,7 +1,7 @@
 # Source foreground direct bus audio
 
 This replaces the former native recorded engine/roll/squeal approximation with
-the source ordinary PETROL engine and tyre squeal graph. Application wiring is a
+the source procedural engine voices and tyre squeal graph. Application wiring is a
 separate integration step. Full Stage 8 sound, the global mixer and device
 lifecycle acceptance remain open. Physical is the only gameplay handling mode.
 
@@ -19,16 +19,17 @@ with gain derived from absolute lateral velocity, surface and two-wheel status.
 The admitted PETROL engine preserves source idle/redline/cylinders/gears,
 smoothed load and shift point, hard-brake clutch behavior, downshift blips,
 pull-away clutch rise, periodic harmonics, pitch wobble, softClip curve, tone and
-level targets. Its sub-octave and intake branches are zero for EVERYDAY and can
-be pruned. Entering a new actual car constructs a fresh drivetrain, including
+level targets. The extension includes every actual ENGINES voice, intake branches,
+the V8 sub-octave and electric AVAS; see [engine voice evidence](rust-engine-voices.md).
+Entering a new actual car constructs a fresh drivetrain, including
 constructor `update(0,0)` before the frame update. Exiting starts the source
 0.08-second gain target and stops the graph after 0.6 audio seconds; a new
 engine may overlap that tail.
 
 `engine_kind(type, variant)` follows the exact source variant-before-type
 selection. Unrecognized keys use the actual PETROL fallback. Known diesel,
-three-cylinder, van, flat6, V8, electric/AVAS and motorcycle voices are explicitly
-unsupported in this first graph. Bike engine silence is source behavior; testing
+three-cylinder, van, flat6, V8, electric/AVAS and motorcycle voices now pass
+direct-bus source qualification. Bike engine silence is source behavior; testing
 its tyre factor does not qualify a native bike producer. Neither SPORTY nor
 RecordedEngine is independently admitted as gameplay behavior.
 
@@ -67,8 +68,8 @@ untagged-street asphalt mapping, not proof that an unknown location is asphalt.
 Submission reports `Queued { tyres_ready }`, `Held` or a typed error. A missing
 surface admits the real engine but suppresses squeal and reports
 `tyres_ready: false`. Missing wetness does not affect an audible branch while
-the source hiss and rumble constants remain zero. Known unsupported voices or
-malformed numeric inputs invalidate the prior graph and report the failure;
+the source hiss and rumble constants remain zero. Malformed numeric inputs
+invalidate the prior graph and report the failure;
 they cannot leave an unrelated old car sounding indefinitely. Queue/voice
 overflow is counted and invalidates the audio context for a fresh retry. These
 resource failures are explicit limits, not source gameplay behavior.
@@ -86,7 +87,7 @@ ordinary enter/exit transitions use actual actor identity and the source fade.
 and silence this graph until a qualified request is supplied. The source ANC
 includes a -22 dB low shelf at 500 Hz as well as its gain reduction; it is not
 faked with a scalar. `foreground_qualification()` exposes the remaining
-other-engine, ANC, duck and global-compressor gaps. Global compression, source
+voice qualification and remaining ANC, duck and global-compressor gaps. Global compression, source
 duck triggers and the complete shared mixer remain separate requirements. The
 existing final native ±0.95 limiter remains; it does not establish compressor
 parity. Direct-bus offline measurements below bypass master, ANC, duck and
@@ -105,9 +106,9 @@ device callback scheduling or latency. Overflow is reported in foreground stats
 and requests a bounded fresh retry rather than permanently losing the new car.
 
 Setup builds a two-second shared noise buffer with independent audio randomness,
-a 16384-entry peak-normalized harmonic table, the actual 1024-float source
-softClip curve and a 16385-entry tone coefficient table. Retained preparation is
-approximately 1.03 MiB, independent of actor count. Source waveform normalization
+eight 16384-entry peak-normalized harmonic tables, their actual 1024-float source
+softClip curves, a sine table, and 16385-entry tone/intake coefficient tables.
+Retained preparation is approximately 2.18 MiB, independent of actor count. Source waveform normalization
 and shaper interpolation follow [Web Audio](https://www.w3.org/TR/webaudio-1.0/#PeriodicWave).
 Per-sample work uses table interpolation, fixed filter/envelope arithmetic and
 bounded voice iteration. There is no trigonometry or allocation per sample.
@@ -126,7 +127,7 @@ node scripts/rust-foreground-levels.mjs .codex-attachments/audio-foreground
 ```
 
 The exporter extracts actual `Drivetrain`, `Engine`, `Tyres`, `noiseBuffer` and
-their constants/helpers from source ASTs. Recording nodes produce 212 exact
+their constants/helpers from source ASTs. Recording nodes produce 1657 exact
 control steps and 80 surface/wet/light-tyre cases, including acceleration,
 reverse, braking, gears, blips and enter/exit transitions. Native numeric targets
 and drivetrain fields match bit-for-bit. Source hiss and rumble stay zero in
@@ -148,8 +149,10 @@ introduced to match the reference.
 | Setts squeal | -39.816 | -39.816 | <0.001 |
 | Actor transitions | -37.915 | -37.913 | +0.002 |
 
-Waveform correlations range 0.999976–0.999992; normalized RMS error ranges
-0.003897–0.006900. The diagnostic gate requires differences <=0.3 LU,
+The expanded suite has 44 direct graph renders, including every voice at idle,
+throttle/reverse and high revs, AVAS boundaries and same-car voice/vmax changes.
+The largest difference is 0.01463 LU; minimum waveform correlation is 0.999704
+and maximum normalized RMS error is 0.024334. The diagnostic gate requires differences <=0.3 LU,
 correlation >=0.995 and normalized error <=0.03. This tolerance admits DSP
 implementation error, not gameplay/gain retuning. The repository sound skill's
 K-weighted maximum 400 ms / 50 ms-hop method measures linearly resampled 48 kHz
@@ -163,7 +166,7 @@ bounded overflow and recovery, pending-packet drop safety, and zero allocations
 **and frees** while submitting/draining/mixing/resetting. Native all-target
 Clippy with warnings denied and rustfmt pass. No sound device, game scene or
 performance measurement was run. Live root input/world wiring, actual device
-interruption checks, remaining engines/effects, traffic and complete Stage 8
+interruption checks, remaining mixer effects, traffic and complete Stage 8
 acceptance remain open.
 
 Native host wiring now submits foreground control once per admitted scripted

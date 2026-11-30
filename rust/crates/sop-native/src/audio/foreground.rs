@@ -8,8 +8,10 @@ use std::sync::{
 const RATE: f64 = 44_100.0;
 const TABLE: usize = 16_384;
 const MAX_ENGINES: usize = 16;
+mod specs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum EngineKind {
     Petrol,
     Diesel,
@@ -22,7 +24,7 @@ pub enum EngineKind {
     SilentBike,
 }
 /// Same variant-before-type lookup as Sound.update. Unknown keys have the actual
-/// PETROL fallback; known but unimplemented voices stay explicitly unsupported.
+/// PETROL fallback; test-only RECORDED/SPORTY are never gameplay selections.
 pub fn engine_kind(car_type: &str, variant: Option<&str>) -> EngineKind {
     let lookup = |s| match s {
         "diesel" => Some(EngineKind::Diesel),
@@ -107,9 +109,16 @@ pub struct Targets {
     pub tone: f64,
     pub level: f64,
     pub settle: f64,
+    pub roar_hz: f64,
+    pub roar_gain: f64,
+    pub avas_pitch: f64,
+    pub avas_pulse: f64,
+    pub avas_gain: f64,
 }
 impl Drive {
-    fn update(&mut self, car: CarInput, dt: f64, throttle: f64) -> Targets {
+    fn update(&mut self, car: CarInput, kind: EngineKind, dt: f64, throttle: f64) -> Targets {
+        let spec = specs::get(kind).expect("admitted source engine kind");
+        let voice = spec.voice;
         let v = car.forward_speed.abs();
         let load = if car.forward_speed < 0.5 && throttle < 0.0 {
             -throttle
@@ -117,17 +126,20 @@ impl Drive {
             throttle.clamp(0.0, 1.0)
         };
         let hard = car.forward_speed > 0.5 && throttle < -0.5;
-        let gears = [0.25, 0.42, 0.6, 0.8, 1.02];
-        let revs =
-            |g: usize| 850.0 + (6200.0 - 850.0) * (v / (gears[g] * car.vmax)).clamp(0.0, 1.0);
+        let gears = spec.gears;
+        let revs = |g: usize| {
+            spec.idle + (spec.redline - spec.idle) * (v / (gears[g] * car.vmax)).clamp(0.0, 1.0)
+        };
         self.load += (load - self.load) * (dt / 0.3).min(1.0);
-        let up = 850.0 + (6200.0 - 850.0) * (0.28 + (0.6 - 0.28) * self.load);
-        if self.gear < 4 && revs(self.gear) > up {
+        let up = spec.idle
+            + (spec.redline - spec.idle)
+                * (voice.shift[0] + (voice.shift[1] - voice.shift[0]) * self.load);
+        if self.gear < gears.len() - 1 && revs(self.gear) > up {
             self.gear += 1;
             self.shift = 0.18;
         } else if !hard
             && self.gear > 0
-            && revs(self.gear) < 850.0 * 1.9
+            && revs(self.gear) < spec.idle * 1.9
             && revs(self.gear - 1) < up * 0.9
         {
             self.gear -= 1;
@@ -137,14 +149,14 @@ impl Drive {
         }
         self.shift = (self.shift - dt).max(0.0);
         self.blip = (self.blip - dt).max(0.0);
-        let kick = 0.5 * (self.blip / 0.25);
+        let kick = voice.blip * (self.blip / 0.25);
         let mut rpm = revs(self.gear);
-        let declutched = hard && rpm < 850.0 * 1.25;
+        let declutched = hard && rpm < spec.idle * 1.25;
         if declutched {
-            rpm = 850.0;
+            rpm = spec.idle;
         }
         if self.gear == 0 {
-            rpm = rpm.max(850.0 + load * 500.0);
+            rpm = rpm.max(spec.idle + load * voice.clutch);
         }
         rpm *= 1.0 + 0.12 * kick;
         self.rpm = rpm;
@@ -153,13 +165,27 @@ impl Drive {
         } else {
             load.max(kick * 0.7)
         };
-        let hz = (rpm / 60.0) * 4.0 / 2.0;
+        let hz = (rpm / 60.0) * spec.cylinders / 2.0;
+        let (avas_pitch, avas_pulse, avas_gain) =
+            voice.avas.map_or((0.0, 0.0, 0.0), |[level, base, _]| {
+                let kmh = car.forward_speed.abs() * 3.6;
+                (
+                    base * (1.0 + kmh.min(30.0) * 0.01),
+                    1.2 + kmh.min(30.0) * 0.08,
+                    level * ((30.0 - kmh) / (30.0 - 20.0)).clamp(0.0, 1.0),
+                )
+            });
         Targets {
             hz,
-            depth: hz * 0.006,
-            tone: 120.0 + hz * 1.2 + pull * 80.0,
-            level: 0.014 + pull * 0.004 + (rpm / 6200.0) * 0.004,
+            depth: hz * spec.rough,
+            tone: voice.tone[0] + hz * voice.tone[1] + pull * voice.tone[2],
+            level: voice.level[0] + pull * voice.level[1] + (rpm / spec.redline) * voice.level[2],
             settle: if declutched { 0.2 } else { 0.06 },
+            roar_hz: hz * voice.roar[2],
+            roar_gain: voice.roar[0] + pull * voice.roar[1],
+            avas_pitch,
+            avas_pulse,
+            avas_gain,
         }
     }
 }
@@ -177,10 +203,12 @@ pub(super) struct Command {
     pub start: bool,
     pub targets: Targets,
     pub squeal: f64,
+    pub kind: Option<EngineKind>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Model {
     key: Option<u64>,
+    kind: Option<EngineKind>,
     pub drive: Drive,
 }
 impl Model {
@@ -195,41 +223,45 @@ impl Model {
         {
             return Err(Error::Invalid);
         }
-        if let Some(c) = frame.actor {
-            if ![c.vmax, c.forward_speed, c.speed, c.lateral_slip]
+        if frame.actor.is_some_and(|c| {
+            ![c.vmax, c.forward_speed, c.speed, c.lateral_slip]
                 .iter()
                 .all(|v| v.is_finite())
                 || c.vmax <= 0.0
                 || c.speed < 0.0
                 || c.lateral_slip < 0.0
-            {
-                return Err(Error::Invalid);
-            }
-            if !matches!(c.kind, EngineKind::Petrol | EngineKind::SilentBike) {
-                return Err(Error::UnsupportedVoice);
-            }
+        }) {
+            return Err(Error::Invalid);
         }
         // Source zero hiss/rumble means wetness never affects an audible branch.
         let squeal = squeal(frame.actor, frame.surface).unwrap_or(0.0);
-        let key = frame
+        let key = frame.actor.map(|c| c.key);
+        if key != self.key {
+            self.kind = None;
+            self.drive = Drive::default();
+        }
+        let start = frame
             .actor
-            .filter(|c| c.kind != EngineKind::SilentBike)
-            .map(|c| c.key);
-        let start = key.is_some() && key != self.key;
+            .is_some_and(|c| self.kind.is_none() && specs::get(c.kind).is_some());
         let mut targets = Targets::default();
-        if let Some(car) = frame.actor.filter(|c| c.kind != EngineKind::SilentBike) {
+        if let Some(car) = frame.actor {
             if start {
-                self.drive = Drive::default();
-                self.drive.update(car, 0.0, 0.0);
+                self.kind = Some(car.kind);
+                self.drive.update(car, car.kind, 0.0, 0.0);
             }
-            targets = self.drive.update(car, frame.source_dt, frame.throttle);
+            if let Some(kind) = self.kind {
+                targets = self
+                    .drive
+                    .update(car, kind, frame.source_dt, frame.throttle);
+            }
         }
         self.key = key;
         Ok(Command {
-            key,
+            key: self.kind.and(key),
             start,
             targets,
             squeal,
+            kind: self.kind,
         })
     }
 }
@@ -276,9 +308,12 @@ impl Filter {
 }
 pub(super) struct Prepared {
     noise: Vec<f32>,
-    wave: Vec<f32>,
-    curve: [f32; 1024],
+    wave: [Vec<f32>; 8],
+    curve: [[f32; 1024]; 8],
+    sine: Vec<f32>,
     tones: Vec<Coeff>,
+    roars: Vec<Coeff>,
+    hum: Coeff,
     slow: Coeff,
     band: [Coeff; 2],
 }
@@ -292,27 +327,44 @@ impl Prepared {
             })
             .collect();
         // Source createPeriodicWave defaults to fixed peak normalization.
-        let mut wave: Vec<f64> = (0..TABLE)
-            .map(|i| {
-                let p = i as f64 / TABLE as f64 * 2.0 * std::f64::consts::PI;
-                p.sin()
-                    + f64::from(0.18f32) * (2.0 * p).sin()
-                    + f64::from(0.03f32) * (3.0 * p).sin()
-            })
-            .collect();
-        let peak = wave.iter().map(|v| v.abs()).fold(0.0, f64::max);
-        for v in &mut wave {
-            *v /= peak;
-        }
+        let wave = std::array::from_fn(|kind| {
+            let mut wave: Vec<f64> = (0..TABLE)
+                .map(|i| {
+                    let p = i as f64 / TABLE as f64 * 2.0 * std::f64::consts::PI;
+                    specs::ALL[kind]
+                        .voice
+                        .harmonics
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &v)| f64::from(v as f32) * (k as f64 * p).sin())
+                        .sum()
+                })
+                .collect();
+            let peak = wave.iter().map(|v| v.abs()).fold(0.0, f64::max);
+            for v in &mut wave {
+                *v /= peak;
+            }
+            wave.into_iter().map(|v| v as f32).collect()
+        });
         Self {
             noise,
-            wave: wave.into_iter().map(|v| v as f32).collect(),
-            curve: std::array::from_fn(|i| {
-                (((i as f64 / 1023.0 * 2.0 - 1.0) * 0.3).tanh() / 0.3f64.tanh()) as f32
+            wave,
+            curve: std::array::from_fn(|kind| {
+                std::array::from_fn(|i| {
+                    let drive = specs::ALL[kind].voice.drive;
+                    (((i as f64 / 1023.0 * 2.0 - 1.0) * drive).tanh() / drive.tanh()) as f32
+                })
             }),
+            sine: (0..TABLE)
+                .map(|i| (i as f64 / TABLE as f64 * 2.0 * std::f64::consts::PI).sin() as f32)
+                .collect(),
             tones: (0..=TABLE)
                 .map(|i| Coeff::low(i as f64 / TABLE as f64 * RATE / 2.0, 0.9))
                 .collect(),
+            roars: (0..=TABLE)
+                .map(|i| Coeff::band(i as f64 / TABLE as f64 * RATE / 2.0, 1.2))
+                .collect(),
+            hum: Coeff::low(900.0, 0.5),
             slow: Coeff::low(25.0, 0.7),
             band: [Coeff::band(1900.0, 12.0), Coeff::band(1900.0, 6.0)],
         }
@@ -323,28 +375,41 @@ impl Prepared {
         f64::from(self.noise[i % self.noise.len()]) * (1.0 - k)
             + f64::from(self.noise[(i + 1) % self.noise.len()]) * k
     }
-    fn wave(&self, phase: f64) -> f64 {
+    fn lookup(wave: &[f32], phase: f64) -> f64 {
         let p = phase * TABLE as f64;
         let i = p as usize;
         let k = p - i as f64;
-        f64::from(self.wave[i % TABLE]) * (1.0 - k) + f64::from(self.wave[(i + 1) % TABLE]) * k
+        f64::from(wave[i % TABLE]) * (1.0 - k) + f64::from(wave[(i + 1) % TABLE]) * k
     }
-    fn shape(&self, x: f64) -> f64 {
+    fn wave(&self, kind: EngineKind, phase: f64) -> f64 {
+        Self::lookup(&self.wave[kind as usize], phase)
+    }
+    fn sine(&self, phase: f64) -> f64 {
+        Self::lookup(&self.sine, phase)
+    }
+    fn shape(&self, kind: EngineKind, x: f64) -> f64 {
         let p = (x.clamp(-1.0, 1.0) + 1.0) * 0.5 * 1023.0;
         let i = p as usize;
         let k = p - i as f64;
-        f64::from(self.curve[i]) * (1.0 - k) + f64::from(self.curve[(i + 1).min(1023)]) * k
+        let curve = &self.curve[kind as usize];
+        f64::from(curve[i]) * (1.0 - k) + f64::from(curve[(i + 1).min(1023)]) * k
     }
-    fn tone(&self, hz: f64) -> Coeff {
+    fn interpolate(table: &[Coeff], hz: f64) -> Coeff {
         let p = hz.clamp(0.0, RATE / 2.0) * TABLE as f64 / (RATE / 2.0);
         let i = (p as usize).min(TABLE - 1);
         let k = p - i as f64;
-        let a = self.tones[i];
-        let b = self.tones[i + 1];
+        let a = table[i];
+        let b = table[i + 1];
         Coeff {
             b: std::array::from_fn(|j| a.b[j] * (1.0 - k) + b.b[j] * k),
             a: std::array::from_fn(|j| a.a[j] * (1.0 - k) + b.a[j] * k),
         }
+    }
+    fn tone(&self, hz: f64) -> Coeff {
+        Self::interpolate(&self.tones, hz)
+    }
+    fn roar(&self, hz: f64) -> Coeff {
+        Self::interpolate(&self.roars, hz)
     }
 }
 #[derive(Clone, Copy)]
@@ -372,41 +437,119 @@ impl Envelope {
     }
 }
 #[derive(Clone, Copy)]
+struct Avas {
+    phase: [f64; 6],
+    hz: [Envelope; 6],
+    pulse_phase: f64,
+    pulse_hz: Envelope,
+    pulse_depth: Envelope,
+    swell: Envelope,
+    level: Envelope,
+    filter: Filter,
+}
+const AVAS_NOTES: [(f64, f64); 6] = [
+    (1.0, 1.0),
+    (1.004, 0.7),
+    (1.5, 0.5),
+    (1.497, 0.3),
+    (2.003, 0.3),
+    (3.0, 0.06),
+];
+impl Avas {
+    fn new() -> Self {
+        Self {
+            phase: [0.0; 6],
+            hz: [Envelope::new(440.0); 6],
+            pulse_phase: 0.0,
+            pulse_hz: Envelope::new(440.0),
+            pulse_depth: Envelope::new(0.0),
+            swell: Envelope::new(1.0),
+            level: Envelope::new(0.0),
+            filter: Filter::default(),
+        }
+    }
+    fn update(&mut self, t: Targets, depth: f64) {
+        for (i, (ratio, _)) in AVAS_NOTES.into_iter().enumerate() {
+            self.hz[i].target(t.avas_pitch * ratio, 0.06);
+        }
+        self.pulse_hz.target(t.avas_pulse, 0.2);
+        self.pulse_depth.target(depth / 2.0, 0.06);
+        self.swell.target(1.0 - depth / 2.0, 0.06);
+        self.level.target(t.avas_gain, 0.1);
+    }
+    fn sample(&mut self, p: &Prepared) -> f64 {
+        let mut x = 0.0;
+        for (i, (_, level)) in AVAS_NOTES.into_iter().enumerate() {
+            x += p.sine(self.phase[i]) * level;
+            self.phase[i] = (self.phase[i] + self.hz[i].sample() / RATE).rem_euclid(1.0);
+        }
+        let pulse = p.sine(self.pulse_phase);
+        self.pulse_phase = (self.pulse_phase + self.pulse_hz.sample() / RATE).rem_euclid(1.0);
+        self.filter.sample(
+            x * self.level.sample() * (self.swell.sample() + pulse * self.pulse_depth.sample()),
+            p.hum,
+        )
+    }
+}
+#[derive(Clone, Copy)]
 struct Engine {
     key: u64,
+    kind: EngineKind,
     phase: f64,
+    sub_phase: f64,
     noise: f64,
     slow: Filter,
     tone_filter: Filter,
+    roar_filter: Filter,
     hz: Envelope,
+    sub_hz: Envelope,
     depth: Envelope,
     tone: Envelope,
     level: Envelope,
+    roar_hz: Envelope,
+    roar_gain: Envelope,
+    avas: Option<Avas>,
     remaining: Option<usize>,
 }
 impl Engine {
-    fn new(key: u64) -> Self {
+    fn new(key: u64, kind: EngineKind) -> Self {
         Self {
             key,
+            kind,
             phase: 0.0,
+            sub_phase: 0.0,
             noise: 0.0,
             slow: Filter::default(),
             tone_filter: Filter::default(),
+            roar_filter: Filter::default(),
             hz: Envelope::new(440.0),
+            sub_hz: Envelope::new(440.0),
             depth: Envelope::new(1.0),
             tone: Envelope::new(400.0),
             level: Envelope::new(0.0),
+            roar_hz: Envelope::new(300.0),
+            roar_gain: Envelope::new(0.0),
+            avas: (kind == EngineKind::Electric).then(Avas::new),
             remaining: None,
         }
     }
     fn update(&mut self, t: Targets) {
         self.hz.target(t.hz, t.settle);
+        self.sub_hz.target(t.hz / 2.0, t.settle);
         self.depth.target(t.depth, 0.2);
         self.tone.target(t.tone, 0.06);
         self.level.target(t.level, 0.1);
+        self.roar_hz.target(t.roar_hz, 0.06);
+        self.roar_gain.target(t.roar_gain, 0.06);
+        if let Some(a) = &mut self.avas {
+            a.update(t, specs::get(self.kind).unwrap().voice.avas.unwrap()[2]);
+        }
     }
     fn stop(&mut self) {
         self.level.target(0.0, 0.08);
+        if let Some(a) = &mut self.avas {
+            a.level.target(0.0, 0.08);
+        }
         self.remaining = Some((RATE * 0.6) as usize);
     }
     fn sample(&mut self, p: &Prepared) -> Option<f64> {
@@ -416,12 +559,35 @@ impl Engine {
         if let Some(n) = &mut self.remaining {
             *n -= 1;
         }
-        let wobble = self.slow.sample(p.noise(self.noise), p.slow);
+        let noise = p.noise(self.noise);
+        let wobble = self.slow.sample(noise, p.slow) * self.depth.sample();
         self.noise = (self.noise + 1.0) % p.noise.len() as f64;
-        let x = p.shape(p.wave(self.phase));
-        self.phase =
-            (self.phase + (self.hz.sample() + wobble * self.depth.sample()) / RATE).rem_euclid(1.0);
-        Some(self.tone_filter.sample(x, p.tone(self.tone.sample())) * self.level.sample())
+        let voice = specs::get(self.kind).expect("admitted source engine").voice;
+        let triangle = if self.sub_phase < 0.25 {
+            4.0 * self.sub_phase
+        } else if self.sub_phase < 0.75 {
+            2.0 - 4.0 * self.sub_phase
+        } else {
+            4.0 * self.sub_phase - 4.0
+        };
+        let x = p.shape(
+            self.kind,
+            p.wave(self.kind, self.phase) + triangle * voice.sub,
+        );
+        self.phase = (self.phase + (self.hz.sample() + wobble) / RATE).rem_euclid(1.0);
+        self.sub_phase = (self.sub_phase + (self.sub_hz.sample() + wobble) / RATE).rem_euclid(1.0);
+        let intake = if voice.roar[0] == 0.0 && voice.roar[1] == 0.0 {
+            0.0
+        } else {
+            self.roar_filter
+                .sample(noise, p.roar(self.roar_hz.sample()))
+                * self.roar_gain.sample()
+        };
+        let main = self
+            .tone_filter
+            .sample(x + intake, p.tone(self.tone.sample()))
+            * self.level.sample();
+        Some(main + self.avas.as_mut().map_or(0.0, |a| a.sample(p)))
     }
 }
 pub(super) struct Dsp {
@@ -435,7 +601,7 @@ pub(super) struct Dsp {
 }
 
 const CAPACITY: usize = 64;
-const WORDS: usize = 9;
+const WORDS: usize = 14;
 struct Queue {
     slots: [[AtomicU64; WORDS]; CAPACITY],
     head: AtomicUsize,
@@ -558,7 +724,7 @@ impl Foreground {
         Qualification {
             petrol_direct_bus: true,
             tyre_squeal: true,
-            other_engines: false,
+            other_engines: true,
             anc: false,
             duck: false,
             global_compressor: false,
@@ -641,13 +807,20 @@ impl Foreground {
         let words = [
             self.shared.generation.load(Ordering::Acquire),
             command.key.unwrap_or(0),
-            u64::from(command.key.is_some()) | (u64::from(command.start) << 1),
+            u64::from(command.key.is_some())
+                | (u64::from(command.start) << 1)
+                | (command.kind.map_or(0, |k| k as u64) << 8),
             t.hz.to_bits(),
             t.depth.to_bits(),
             t.tone.to_bits(),
             t.level.to_bits(),
             t.settle.to_bits(),
             command.squeal.to_bits(),
+            t.roar_hz.to_bits(),
+            t.roar_gain.to_bits(),
+            t.avas_pitch.to_bits(),
+            t.avas_pulse.to_bits(),
+            t.avas_gain.to_bits(),
         ];
         if !self.shared.queue.push(words) {
             self.shared.full.fetch_add(1, Ordering::Relaxed);
@@ -713,6 +886,20 @@ impl Mixer {
                 if w[0] != generation {
                     continue;
                 }
+                let kinds = [
+                    EngineKind::Petrol,
+                    EngineKind::Diesel,
+                    EngineKind::ThreeCylinder,
+                    EngineKind::Van,
+                    EngineKind::Flat6,
+                    EngineKind::V8,
+                    EngineKind::Electric,
+                    EngineKind::Moto,
+                ];
+                let kind = kinds.get((w[2] >> 8) as usize).copied();
+                if w[2] & 1 != 0 && kind.is_none() {
+                    continue;
+                }
                 let before = self.dsp.overflow;
                 self.dsp.command(Command {
                     key: (w[2] & 1 != 0).then_some(w[1]),
@@ -723,8 +910,14 @@ impl Mixer {
                         tone: f64::from_bits(w[5]),
                         level: f64::from_bits(w[6]),
                         settle: f64::from_bits(w[7]),
+                        roar_hz: f64::from_bits(w[9]),
+                        roar_gain: f64::from_bits(w[10]),
+                        avas_pitch: f64::from_bits(w[11]),
+                        avas_pulse: f64::from_bits(w[12]),
+                        avas_gain: f64::from_bits(w[13]),
                     },
                     squeal: f64::from_bits(w[8]),
+                    kind,
                 });
                 if self.dsp.overflow != before {
                     self.shared.voice_full.fetch_add(1, Ordering::Relaxed);
@@ -787,7 +980,9 @@ impl Dsp {
         }
         if c.start {
             if let Some(slot) = self.engines.iter_mut().find(|s| s.is_none()) {
-                *slot = Some(Engine::new(c.key.unwrap()));
+                if let (Some(key), Some(kind)) = (c.key, c.kind) {
+                    *slot = Some(Engine::new(key, kind));
+                }
             } else {
                 self.overflow += 1;
             }
@@ -858,7 +1053,7 @@ mod tests {
             wet: Some(n(&v["wet"])),
             actor: (!c.is_null()).then(|| CarInput {
                 key: c["key"].as_u64().unwrap(),
-                kind: EngineKind::Petrol,
+                kind: engine_kind("hatch", c["kind"].as_str()),
                 vmax: n(&c["vmax"]),
                 forward_speed: n(&c["forward"]),
                 speed: n(&c["speed"]),
@@ -895,6 +1090,8 @@ mod tests {
                         (command.targets.depth, "depth"),
                         (command.targets.tone, "tone"),
                         (command.targets.level, "level"),
+                        (command.targets.roar_hz, "roar_hz"),
+                        (command.targets.roar_gain, "roar_gain"),
                     ] {
                         assert_eq!(
                             actual.to_bits(),
@@ -903,6 +1100,37 @@ mod tests {
                             case["name"]
                         );
                     }
+                    if e["avas"].is_object() {
+                        for (actual, key) in [
+                            (command.targets.avas_pitch, "pitch"),
+                            (command.targets.avas_pulse, "pulse"),
+                            (command.targets.avas_gain, "gain"),
+                        ] {
+                            assert_eq!(
+                                actual.to_bits(),
+                                n(&e["avas"][key]["value"]).to_bits(),
+                                "{} {key}",
+                                case["name"]
+                            );
+                        }
+                        let mut avas = Avas::new();
+                        avas.update(command.targets, 0.45);
+                        for (actual, expected) in
+                            avas.hz.iter().zip(e["avas"]["notes"].as_array().unwrap())
+                        {
+                            assert_eq!(actual.target.to_bits(), n(&expected["value"]).to_bits());
+                        }
+                        assert_eq!(
+                            avas.swell.target.to_bits(),
+                            n(&e["avas"]["swell"]["value"]).to_bits()
+                        );
+                        assert_eq!(
+                            avas.pulse_depth.target.to_bits(),
+                            n(&e["avas"]["depth"]["value"]).to_bits()
+                        );
+                    }
+                } else {
+                    assert!(command.kind.is_none() && command.key.is_none());
                 }
                 assert_eq!(
                     command.squeal.to_bits(),
@@ -935,12 +1163,10 @@ mod tests {
     #[test]
     fn offline_direct_bus_pcm_no_device() {
         let prepared = Arc::new(Prepared::new(7));
-        for case in fixture()["logs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|c| c["name"] != "gears")
-        {
+        for case in fixture()["logs"].as_array().unwrap().iter().filter(|c| {
+            let name = c["name"].as_str().unwrap();
+            !name.starts_with("gears") && !name.starts_with("no-pcm")
+        }) {
             let mut model = Model::default();
             let mut dsp = Dsp::new(prepared.clone());
             let mut at = 0;
@@ -1022,15 +1248,25 @@ mod tests {
                 .any(|e| e.level.value > 0.0)
         );
         assert_eq!(mixer.dsp.squeal.target, 0.0);
-        let mut bad = input();
-        bad.actor.as_mut().unwrap().kind = EngineKind::Electric;
-        assert_eq!(
-            host.submit(bad),
-            Submission::Rejected(Error::UnsupportedVoice)
+        let mut refit = input();
+        refit.actor.as_mut().unwrap().kind = EngineKind::Electric;
+        refit.actor.as_mut().unwrap().vmax = 44.0;
+        assert!(matches!(host.submit(refit), Submission::Queued { .. }));
+        assert_eq!(host.model.kind, Some(EngineKind::Petrol)); // same source car keeps its original voice
+        refit.actor.as_mut().unwrap().key = 2;
+        assert!(matches!(host.submit(refit), Submission::Queued { .. }));
+        for _ in 0..128 {
+            mixer.sample();
+        }
+        assert!(
+            mixer
+                .dsp
+                .engines
+                .iter()
+                .flatten()
+                .any(|e| e.kind == EngineKind::Electric)
         );
-        assert_eq!(mixer.sample(), 0.0);
-        assert!(mixer.dsp.engines.iter().all(Option::is_none));
-        assert_eq!(host.stats().unsupported, 1);
+        assert_eq!(host.stats().unsupported, 0);
         for bad in [
             Frame {
                 source_dt: 0.051,
@@ -1068,7 +1304,7 @@ mod tests {
         assert!(matches!(host.submit(input()), Submission::Queued { .. }));
         assert!(!Foreground::qualification().global_compressor);
         let q = Foreground::qualification();
-        assert!(q.petrol_direct_bus && q.tyre_squeal && !q.other_engines && !q.anc && !q.duck);
+        assert!(q.petrol_direct_bus && q.tyre_squeal && q.other_engines && !q.anc && !q.duck);
     }
     #[test]
     fn mute_keeps_audio_clock_and_drivetrain_hold_freezes_and_epochs_clear() {
@@ -1170,7 +1406,20 @@ mod tests {
         super::super::oneshot::audit_allocations(|| {
             for i in 0..8192 {
                 if i % 512 == 0 {
-                    std::hint::black_box(host.submit(input()));
+                    let mut f = input();
+                    let kinds = [
+                        EngineKind::Petrol,
+                        EngineKind::Diesel,
+                        EngineKind::ThreeCylinder,
+                        EngineKind::Van,
+                        EngineKind::Flat6,
+                        EngineKind::V8,
+                        EngineKind::Electric,
+                        EngineKind::Moto,
+                    ];
+                    f.actor.as_mut().unwrap().kind = kinds[(i / 512) % 8];
+                    f.actor.as_mut().unwrap().key = (i / 512 + 1) as u64;
+                    std::hint::black_box(host.submit(f));
                 }
                 std::hint::black_box(mixer.sample());
             }
