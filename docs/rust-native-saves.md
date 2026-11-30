@@ -78,7 +78,10 @@ unrelated background render demand. The first Centrum stop-sign check exposed
 this distinction: tile `4_10` failed its stair preparation cap while the real
 destination in `4_8` was ready. The failed result remains in streaming status;
 the destination regression proves that an in-search missing/failed tile still
-blocks. The separate stair preparation defect remains open until repaired.
+blocks. The separate stair preparation defect was subsequently
+[repaired within its existing limits](rust-native-stairs.md); the native
+stop-walking run loads all25 wanted tiles. This does not claim that every stair
+in the district has received visual acceptance.
 
 `scripts/rust-reference-placement.mjs` executes the real private source placement
 helper; 288 cases check point selection, probe counts, short-circuit order and

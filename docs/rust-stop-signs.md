@@ -16,6 +16,30 @@ being repaired without changing clipping output or widening limits.
 
 ## Prepared source pictures
 
+Functional native receipt `rust-departures-smoke/1796075403521-10800` passes
+with binary SHA-256
+`48d090703d9c4cf5a6881fe57c78e132c71a5c526e96e8ebd97edced7f6eb543`.
+All 25 wanted Centrum tiles load after the stair repair. Ordinary walking enters
+the real sign's 9 m selection range; the board shows 194 Florenc at Monday12:08,
+trip `194_1056_260330`. Loading the exact Saturday source slot through the real
+two-press save menu changes the next departure to12:23,
+`194_1067_260330`. Pause freezes player/clock/board, and actual GPU generation0→1
+retains the catalogue, placements and CPU owner. Seven TPV/eye/overhead captures
+and owned-child cleanup complete; 834 fixed steps retain1/60 timing, without
+audio or a performance claim.
+
+The immediately preceding failed capture check
+`1796075212196-41560` used a status validator on a draw-metadata document. Its
+record is preserved; the corrected harness validates command status and draw
+metadata separately and checks their actual Game pose matches.
+
+Visual review found a real remaining defect: diagonal case backing bleeds through
+the authored inserts at these map coordinates, although the original Canvas
+print is clean. A camera-relative projection repair is in progress; the functional
+receipt does not yet qualify complete sign appearance. The surrounding Centrum
+buildings are the current coarse native presentation. Full materials, Czech HUD
+glyph coverage, standing-post collision/falling and live bus service remain open.
+
 This slice uses original `src/stopSign.ts`, its actual Three geometry/Canvas paint and the source bus catalog. It provides standing source pictures only: pavement placement/height, scheduled rows, post collision and loose falling furniture remain separate owners/readiness. There are no invented stops, labels or platform letters. `BusStops.build` omits the platform argument for bus signs; GTFS platform IDs identify the stop in metadata, never text on its insert.
 
 Cold pipeline:

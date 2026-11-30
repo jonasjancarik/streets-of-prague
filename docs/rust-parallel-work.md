@@ -25,6 +25,17 @@ or map builds were needed. The camera-only refactor was integrated separately as
 | `codex/rust-save-ui` | Source v1/v2 save decode/migration/validation and lossless compatibility; UI later | Source `SaveData` v2 is the external schema; integration owner adds native commands/storage wiring |
 
 Audio follows once its first recorded-event fields/order have real producers.
+
+On 30 November the user also explicitly requested an additional Claude CLI
+worker. The installed CLI 2.1.332 supports `--model opus --effort high`; the
+running session resolved to `claude-opus-5-5`, without changing Codex's model.
+Its separate `codex/rust-windows-portable` worktree starts at `3c94eff2` under
+`.claude/worktrees/rust-claude-packaging`. It owns a bounded Windows preview
+folder/launcher/asset-manifest packaging slice, with independent outputs and
+CPU-only integrity checks. Main, runtime contracts and device acceptance remain
+integration-owned. No installer, publishing or Windows release qualification is
+implied by preparing this tool. Other feature lanes remain active.
+
 Traffic, transit and responders must consume the established movement/interaction
 contracts; they may not create competing boarding or player transition logic.
 
