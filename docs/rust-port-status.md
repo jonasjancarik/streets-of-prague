@@ -1054,3 +1054,10 @@ as do strict all-target app/render/native Clippy and shared core/world/render/ap
 Wasm compilation. The latest native release's existing default audio path passes
 the actual output regression after the Sound/Voice facade refactor. These checks
 do not close the unimplemented world, presentation, live media or release gates.
+
+The complete 130-job source stone WebGPU reference now passes exact repeats,
+actual active-binding/upload checks and the unchanged resource caps. Root froze
+the numeric/coverage comparison policy before native-kit implementation; source
+pixels, bindings and WGSL are retained in a bounded compressed fixture. This is
+not an installed native material or complete facade; see
+[stone GPU reference](../rust/tests/fixtures/building-stone-gpu-reference.md).

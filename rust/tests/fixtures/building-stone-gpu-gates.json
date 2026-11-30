@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "scope": "Source stone kinds 2-4, identity model, BaseLightingAtmosphereNoPost without local lamps. Frozen before native kit implementation; not whole-wall, arbitrary-device, browser or performance qualification.",
+  "extent": [128, 128],
+  "source_capture": "stone-source-1796040500",
+  "coverage": "Exact binary RGBA on every pixel, including every edge and clear background. No exclusions, percentile allowances, missing jobs or reduced geometry.",
+  "inputs": "Exact complete source CPU geometry/triangle identity and source noise bytes. Exact canonical plaster base and all ten previously qualified GPU mip levels; matching formats, filtering, wrapping and anisotropy.",
+  "alpha": "Exact source alpha on every pixel for HDR, diagnostics and encoded output.",
+  "emissive": "Exact zero RGB for every source stone pixel; source coverage/alpha exact.",
+  "diagnostics": {
+    "color": {"absolute": 0.0005, "relative": 0},
+    "normal_geometry": {"absolute": 0.0002, "relative": 0},
+    "normal_relief_view": {"absolute": 0.0002, "relative": 0},
+    "plaster": {"absolute": 0.00393156862745098, "relative": 0},
+    "plaster_uv_footprint": {"absolute": 0.0002, "relative": 0.00002},
+    "depth": {"absolute": 0.002, "relative": 0.00001},
+    "sky_ao": {"absolute": 0.000001, "relative": 0}
+  },
+  "diagnostic_rule": "For each finite RGB component of each pixel: abs(native-source) <= absolute + relative*abs(source). Clear pixels exact zero. depth_ao maps depth to red, sky_ao to green, blue exact zero.",
+  "hdr": {
+    "format": "rgba16float",
+    "maximum_ordered_half_steps": 4,
+    "absolute": 0.002,
+    "relative": 0.002,
+    "rule": "Every finite RGB pixel component must satisfy BOTH the ordered finite-half distance and abs(native-source) <= absolute + relative*abs(source). Signed zeros compare equal. Background exact, alpha exact."
+  },
+  "encoded": {
+    "maximum_rgb_byte_difference": 2,
+    "rule": "Every RGB byte against the independent actual source CPU grade of source HDR. Alpha/coverage exact; this does not qualify the source GPU output pass or full postFX."
+  },
+  "repeat": "Source and candidate raw pixels and active packed uniform bytes repeat exactly within each run.",
+  "failure": "Investigate source inputs, operation order, ABI, shader or backend differences. Do not widen these gates, remove edge pixels, change geometry or weaken scope after observing a native candidate."
+}

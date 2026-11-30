@@ -167,6 +167,51 @@ half-float HDR/alpha, mutated inputs and reordered/interleaved closures. These
 tests and mocked brand/backend guards are CPU contracts, not the still-required
 corrected real GPU source capture. The native material kit remains unapproved.
 
+## Completed root source capture and frozen comparison policy
+
+Root's completed source-only capture is
+`docs/evidence/rust-stage8/stone-source-1796040500`. All 130 jobs use the exact
+real Chrome WebGPU device on the nonfallback NVIDIA Blackwell adapter. Raw
+pixels and current active packed uniform bytes repeat exactly. Browser warnings,
+page errors and uncaptured GPU errors are empty; cleanup completes. The capture
+uses 56,885,248 readback bytes, 28,442,624 saved raw bytes, 2,818,048 CPU-grade bytes
+and 8,168,781 metadata bytes. Logical source-reference creation is 125,872,972
+texture bytes and 59,854,632 buffer bytes. The uniform observer creates 398,824
+CPU bytes. These remain reference-only costs, not native stone-kit performance.
+
+The two object mat3 uniforms in the actual HDR shader are identity for the
+identity-model corpus, including the oblique eye case. Actual cameraViewMatrix
+GPU bytes drive the source normal round trips. Mesh normal/modelView fields are
+stale in several cases; their explicit nonauthoritative status must be respected.
+The final family camera/normal ABI must follow the actual shader/binding facts,
+without reconstructing a view matrix from VP or changing the shared Camera80 and
+Lighting layouts by inference.
+
+The source-only preview of front/wet/clean/cut/fog/eye and rotated/style examples
+was inspected. It shows the selected stone pieces, not complete facades: the
+other fourteen surface kinds and auxiliary drawables remain gates.
+
+Before any native kit implementation, root froze the exact per-pixel rules in
+`building-stone-gpu-gates.json`. Coverage/background/alpha, geometry identity,
+input texture bytes/mips and zero emissive are exact. Fixed small float/filter
+allowances apply to named diagnostics; HDR must satisfy both a four-finite-half
+step bound and its absolute/relative bound. The independent CPU-grade comparison
+allows at most two RGB byte codes per pixel. No edge exclusion, percentile
+allowance or post-candidate widening is permitted. These deliberately scoped
+first-profile gates are not universal GPU accuracy guarantees or a source GPU
+output-pass qualification.
+
+`scripts/rust-pack-building-stone-reference.mjs` packages this completed capture
+offline, checking provenance, every raw/grade artifact, repeat receipts and the
+existing input/output bounds. It deduplicates the 18 actual WGSL programs without
+dropping active bindings or uniform bytes. The committed gzip reference has a
+64 MiB inflated bound and preserves all 130 raw images and 43 source CPU grades.
+It is a source reference, not native readiness or complete-scene qualification.
+
+```text
+node scripts/rust-pack-building-stone-reference.mjs --evidence docs/evidence/rust-stage8/stone-source-1796040500 --check
+```
+
 A later genuine WebGPU attempt passed 102 raw draws/repeats without browser
 messages, then correctly aborted on the 32 MiB metadata gate. The old observer
 selected historic builders using mesh **or** reused material identity and kept
