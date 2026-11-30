@@ -265,6 +265,8 @@ pub struct NativeTraffic {
     poses: Vec<Pose>,
     paint_cache: Vec<Option<(CityActorId, [f32; 4])>>,
     retire: Vec<(CityActorId, Recycle)>,
+    held_actors: Vec<CityActorId>,
+    held_mask: Vec<Option<CityActorId>>,
     life_t: f64,
     spawn_t: f64,
     initial_requested: usize,
@@ -316,6 +318,8 @@ impl NativeTraffic {
             poses: Vec::with_capacity(limits.agents),
             paint_cache: vec![None; 1024],
             retire: Vec::with_capacity(limits.agents),
+            held_actors: Vec::with_capacity(limits.agents),
+            held_mask: vec![None; 1024],
             life_t: 0.,
             spawn_t: 0.,
             initial_requested: 0,
@@ -417,12 +421,7 @@ impl NativeTraffic {
                 ..Default::default()
             });
         }
-        if !foreground_ready(world, frame.game)
-            || self
-                .agents()
-                .iter()
-                .any(|a| !world.ready(a.vehicle().car.x, a.vehicle().car.y))
-        {
+        if !foreground_ready(world, frame.game) {
             return Ok(Receipt {
                 held: Some(Held::Ground),
                 ..Default::default()
@@ -483,7 +482,22 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
-        self.traffic.track_support(world)?;
+        self.held_actors.clear();
+        self.held_mask.fill(None);
+        for a in self.traffic.agents() {
+            let id = a.vehicle().id();
+            if !traffic_footprint_ready(world, &a.vehicle().car) {
+                *self
+                    .held_mask
+                    .get_mut(id.slot() as usize)
+                    .ok_or(NetworkError::Limit("native traffic shared identity slots"))? = Some(id);
+                self.held_actors.push(id);
+            }
+        }
+        let mask = &self.held_mask;
+        let mut admitted = |a: &traffic::Agent| !held(mask, a.vehicle().id());
+        self.traffic.hold_unready(&mut admitted);
+        self.traffic.track_support_guarded(world, &mut admitted)?;
         self.snapshot.circles.clear();
         for a in self.traffic.agents() {
             self.snapshot.car(
@@ -529,10 +543,13 @@ impl NativeTraffic {
             emergencies: &[],
             signals: SignalProvider::Absent,
         };
-        for event in self.traffic.update(graph, frame.dt, &mut inputs, random)? {
+        for event in
+            self.traffic
+                .update_guarded(graph, frame.dt, &mut inputs, random, &mut admitted)?
+        {
             self.events.push(Event::Controller(*event));
         }
-        self.traffic.track_support(world)?;
+        self.traffic.track_support_guarded(world, &mut admitted)?;
         self.steps += 1;
         let mut receipt = Receipt {
             updated: true,
@@ -550,6 +567,9 @@ impl NativeTraffic {
                 let [x, y] = actor(g);
                 self.retire.clear();
                 for a in self.traffic.agents() {
+                    if held(&self.held_mask, a.vehicle().id()) {
+                        continue;
+                    }
                     let c = &a.vehicle().car;
                     if (a.source_state().jam > 30.
                         || distance(c.x - x, c.y - y) > LIFE_RADIUS * 1.3)
@@ -566,6 +586,9 @@ impl NativeTraffic {
                 let mut surplus = self.agents().len().saturating_sub(self.wanted).min(3);
                 self.retire.clear();
                 for a in self.traffic.agents() {
+                    if held(&self.held_mask, a.vehicle().id()) {
+                        continue;
+                    }
                     if surplus == 0 {
                         break;
                     }
@@ -595,7 +618,9 @@ impl NativeTraffic {
                 self.continue_batch(graph, world, frame, random, ready, &mut receipt)?;
             }
         }
-        self.traffic.track_support(world)?;
+        let mask = &self.held_mask;
+        self.traffic
+            .track_support_guarded(world, &mut |a| !held(mask, a.vehicle().id()))?;
         self.extract()?;
         Ok(receipt)
     }
@@ -760,9 +785,34 @@ impl NativeTraffic {
             "initial_complete":self.initialized && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
             "remaining_attempts":self.batch.as_ref().map(|b|b.remaining),"pending":self.pending.as_ref().map(|p|serde_json::json!({"kind":p.candidate.kind(),"gate":p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}")),"station":p.candidate.station(),"edge":p.candidate.edge().serial()})),
             "life_t":self.life_t,"spawn_t":self.spawn_t,"steps":self.steps,"life_rounds":self.life_rounds,"refill_rounds":self.refill_rounds,
-            "circles":self.snapshot.circles.len(),"scratch_bytes":self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()+self.poses.capacity()*std::mem::size_of::<Pose>()+self.events.capacity()*std::mem::size_of::<Event>()+self.retire.capacity()*std::mem::size_of::<(CityActorId,Recycle)>()+self.paint_cache.capacity()*std::mem::size_of::<Option<(CityActorId,[f32;4])>>(),
+            "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
+            "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
+            "held_snapshot_moving":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))&&(c.value.vx!=0.||c.value.vy!=0.)).count(),
+            "circles":self.snapshot.circles.len(),"scratch_bytes":self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()+self.poses.capacity()*std::mem::size_of::<Pose>()+self.events.capacity()*std::mem::size_of::<Event>()+self.retire.capacity()*std::mem::size_of::<(CityActorId,Recycle)>()+self.paint_cache.capacity()*std::mem::size_of::<Option<(CityActorId,[f32;4])>>()+self.held_actors.capacity()*std::mem::size_of::<CityActorId>()+self.held_mask.capacity()*std::mem::size_of::<Option<CityActorId>>(),
             "fault":self.fault.map(|e|format!("{e:?}"))})
     }
+}
+fn held(mask: &[Option<CityActorId>], id: CityActorId) -> bool {
+    mask.get(id.slot() as usize) == Some(&Some(id))
+}
+fn held_key(mask: &[Option<CityActorId>], key: CarKey) -> bool {
+    (key.0 as u32)
+        .checked_sub(3)
+        .and_then(|slot| mask.get(slot as usize))
+        .is_some_and(|id| id.is_some_and(|id| id.encoded() == key.0))
+}
+fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
+    if !world.ready(car.x, car.y) {
+        return false;
+    }
+    for dx in [-8., 0., 8.] {
+        for dy in [-8., 0., 8.] {
+            if (dx != 0. || dy != 0.) && !world.ready(car.x + dx, car.y + dy) {
+                return false;
+            }
+        }
+    }
+    true
 }
 fn actor(g: &Game) -> [f64; 2] {
     if g.driving {

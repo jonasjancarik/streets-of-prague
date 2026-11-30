@@ -556,3 +556,111 @@ fn unavailable_candidate_query_is_a_latched_error_not_an_empty_road() {
     assert_eq!(t.fault(), Some(error));
     assert!(t.agents().is_empty());
 }
+
+#[test]
+fn one_ground_held_actor_keeps_identity_route_timers_and_zero_snapshot_while_another_moves() {
+    struct Boundary {
+        limited: Cell<bool>,
+        ready_calls: Cell<usize>,
+    }
+    impl Ground for Boundary {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            self.ready_calls.set(self.ready_calls.get() + 1);
+            !self.limited.get() || x < 77.
+        }
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let edges = [g.edges()[0].clone(), g.edges()[1].clone()];
+    let mut t = NativeTraffic::new(&g, ids.clone(), Limits::default()).unwrap();
+    let game = Game::default();
+    let world = Boundary {
+        limited: Cell::new(false),
+        ready_calls: Cell::new(0),
+    };
+    let unseen = Cell::new(false);
+    let mut offscreen = |_, _| unseen.get();
+    let mut n = 0;
+    let mut random = || {
+        let value = c["random"][n].as_f64().unwrap_or(0.5);
+        n += 1;
+        value
+    };
+    let mut input = frame(&game, &edges, &mut offscreen);
+    input.density.graphics *= 2.;
+    t.initialize(&g, &world, &mut input, &mut random, &mut |_| true)
+        .unwrap();
+    assert_eq!(t.agents().len(), 2);
+    t.step(&g, &world, &mut input, &mut random, &mut |_| true)
+        .unwrap();
+    let id = t.agents()[0].vehicle().id();
+    let route = t.agents()[0].route().station();
+    let mut expected = serde_json::to_value(t.agents()[0].source_state()).unwrap();
+    expected["speed"] = serde_json::json!(0.);
+    assert!(t.poses()[0].vx > 0.);
+    let position = [t.poses()[0].x, t.poses()[0].y];
+    let other = t.poses()[1];
+    world.limited.set(true);
+    for _ in 0..16 {
+        t.step(
+            &g,
+            &world,
+            &mut input,
+            &mut || panic!("readiness-held actor consumed route/controller RNG"),
+            &mut |_| panic!(),
+        )
+        .unwrap();
+    }
+    assert_eq!(t.status()["held_count"], 1);
+    assert_eq!(t.status()["held_reason"], "ground readiness");
+    assert_eq!(t.status()["held_circles"], 3);
+    assert_eq!(t.status()["held_snapshot_moving"], 0);
+    assert_eq!(t.poses()[0].id, id);
+    assert!(ids.is_live(id));
+    assert_eq!([t.poses()[0].x, t.poses()[0].y], position);
+    assert_eq!(t.poses()[0].vx, 0.);
+    assert_eq!(t.poses()[0].vy, 0.);
+    assert!(t.poses()[0].braking);
+    assert_eq!(t.agents()[0].route().station(), route);
+    assert_eq!(
+        serde_json::to_value(t.agents()[0].source_state()).unwrap(),
+        expected
+    );
+    assert!(
+        t.poses()[1].x > other.x,
+        "ready actor was frozen with its cohort"
+    );
+    assert!(t.fault().is_none());
+    // Native ground holds have no release qualification: even a quiet/surplus
+    // life round may retire a ready car, but must retain the unavailable actor.
+    unseen.set(true);
+    input.density.quiet = true;
+    for _ in 0..40 {
+        t.step(&g, &world, &mut input, &mut random, &mut |_| true)
+            .unwrap();
+    }
+    assert_eq!(t.poses().len(), 1);
+    assert_eq!(t.poses()[0].id, id);
+    assert!(ids.is_live(id));
+    assert_eq!(t.agents()[0].route().station(), route);
+    assert_eq!(
+        serde_json::to_value(t.agents()[0].source_state()).unwrap(),
+        expected
+    );
+    input.density.quiet = false;
+    world.limited.set(false);
+    t.step(&g, &world, &mut input, &mut random, &mut |_| true)
+        .unwrap();
+    assert_eq!(t.status()["held_count"], 0);
+    assert!(t.status()["held_reason"].is_null());
+    assert_eq!(t.poses()[0].id, id);
+    assert!(t.poses()[0].x > position[0]);
+    assert!(t.agents()[0].speed() > 0.);
+}

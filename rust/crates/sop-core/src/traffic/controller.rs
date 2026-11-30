@@ -164,6 +164,7 @@ pub(super) struct Scratch {
     seen: HashSet<PassKey>,
     memo: HashMap<CarKey, f64>,
     events: Vec<TrafficEvent>,
+    allowed: Vec<bool>,
     _allocation: OwnedAllocation,
 }
 impl Scratch {
@@ -179,6 +180,7 @@ impl Scratch {
             .and_then(|n| n.checked_add(agents.checked_mul(192)?))
             .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
             .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
+            .and_then(|n| n.checked_add(agents.div_ceil(8).checked_add(64)?))
             .and_then(|n| n.checked_add(4096))
             .filter(|n| *n <= limits.bytes)
             .ok_or(NetworkError::Limit("traffic controller bytes"))?;
@@ -197,6 +199,7 @@ impl Scratch {
             seen: HashSet::new(),
             memo: HashMap::new(),
             events: Vec::new(),
+            allowed: Vec::with_capacity(agents),
             _allocation: allocation,
         })
     }
@@ -209,15 +212,40 @@ impl Scratch {
     }
 }
 impl Traffic {
+    /// Explicit native readiness hold, before the host freezes obstacle circles.
+    /// Identity, route and every controller timer remain intact. Calling the
+    /// guarded update also applies this hold before any actor can see another.
+    pub fn hold_unready(&mut self, can_advance: &mut impl FnMut(&Agent) -> bool) -> usize {
+        let mut held = 0;
+        for a in &mut self.agents {
+            if !can_advance(a) {
+                hold(a);
+                held += 1;
+            }
+        }
+        held
+    }
     pub fn track_support(&mut self, world: &impl crate::play::Ground) -> Result<(), NetworkError> {
+        self.track_support_guarded(world, &mut |_| true)
+    }
+    /// Preserve a held actor's last actual support; never query a missing tile
+    /// for a replacement floor. The predicate must be stable for this call.
+    pub fn track_support_guarded(
+        &mut self,
+        world: &impl crate::play::Ground,
+        can_track: &mut impl FnMut(&Agent) -> bool,
+    ) -> Result<(), NetworkError> {
         if self
             .agents
             .iter()
-            .any(|a| !world.ready(a.vehicle.car.x, a.vehicle.car.y))
+            .any(|a| can_track(a) && !world.ready(a.vehicle.car.x, a.vehicle.car.y))
         {
             return Err(NetworkError::Invalid("unready traffic support"));
         }
         for a in &mut self.agents {
+            if !can_track(a) {
+                continue;
+            }
             a.vehicle
                 .support
                 .track(world, a.vehicle.car.x, a.vehicle.car.y);
@@ -252,6 +280,20 @@ impl Traffic {
         inputs: &mut ControllerInputs<'_>,
         r: &mut dyn FnMut() -> f64,
     ) -> Result<&[TrafficEvent], NetworkError> {
+        self.update_guarded(g, dt, inputs, r, &mut |_| true)
+    }
+    /// Native admission over the unchanged source controller. A denied actor
+    /// stops before every live-state lookup and skips movement/timers/RNG. The
+    /// host's frozen obstacle snapshot must already contain the held velocity;
+    /// call hold_unready with the same stable predicate before constructing it.
+    pub fn update_guarded(
+        &mut self,
+        g: &DriveGraph,
+        dt: f64,
+        inputs: &mut ControllerInputs<'_>,
+        r: &mut dyn FnMut() -> f64,
+        can_advance: &mut impl FnMut(&Agent) -> bool,
+    ) -> Result<&[TrafficEvent], NetworkError> {
         if !dt.is_finite() || dt < 0. {
             return Err(NetworkError::Invalid("traffic dt"));
         }
@@ -276,7 +318,13 @@ impl Traffic {
             work.index.clear();
             work.out.clear();
             work.external.clear();
+            work.allowed.clear();
             for (i, a) in self.agents.iter_mut().enumerate() {
+                let allowed = can_advance(a);
+                if !allowed {
+                    hold(a);
+                }
+                work.allowed.push(allowed);
                 let key = CarKey(a.vehicle.id().encoded());
                 work.index.insert(key, i);
                 if a.off.abs() > 0.3 {
@@ -317,6 +365,9 @@ impl Traffic {
             let external = std::mem::take(&mut work.external);
             let stepped = (|| {
                 for i in 0..self.agents.len() {
+                    if !work.allowed[i] {
+                        continue;
+                    }
                     work.memo.clear();
                     let (before, tail) = self.agents.split_at_mut(i);
                     let (a, after) = tail.split_first_mut().unwrap();
@@ -348,6 +399,12 @@ impl Traffic {
         result?;
         Ok(&self.controller.as_ref().unwrap().events)
     }
+}
+fn hold(a: &mut Agent) {
+    a.vehicle.car.vx = 0.;
+    a.vehicle.car.vy = 0.;
+    a.speed = 0.;
+    a.vehicle.car.braking = true;
 }
 impl Agent {
     pub fn for_tram(&self) -> Option<Point> {

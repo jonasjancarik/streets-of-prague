@@ -1,6 +1,72 @@
 use super::*;
 use serde_json::{Value, json};
 use std::cell::Cell;
+#[test]
+fn guarded_readiness_preserves_every_private_controller_timer_and_route_without_rng() {
+    let fixture: Value = serde_json::from_slice(include_bytes!(
+        "../../../../../tests/fixtures/traffic-controller.json"
+    ))
+    .unwrap();
+    let c = &fixture["cases"][0];
+    let d = &c["definition"];
+    let mut g = DriveGraph::default();
+    let _receipt = g
+        .add_batch(serde_json::from_value(d["roads"].clone()).unwrap())
+        .unwrap();
+    let ids = CityIds::new(g.budget(), 1024).unwrap();
+    let mut traffic = Traffic::new(&g, ids.clone(), TrafficLimits::default()).unwrap();
+    let mut n = 0;
+    let mut rng = || {
+        let value = c["random"][n].as_f64().unwrap_or(0.5);
+        n += 1;
+        value
+    };
+    for a in d["agents"].as_array().unwrap() {
+        seed_agent(&mut traffic, &g, a, &mut rng);
+    }
+    traffic
+        .prepare_controller(&g, ControllerLimits::default())
+        .unwrap();
+    // Nonzero existing timer state makes a skipped/reset controller observable.
+    for a in &mut traffic.agents {
+        a.controller.heard = Some(2.);
+        a.controller.wait = Some(3.);
+        a.controller.beep = Some(4.);
+        a.controller.honks = Some(5);
+        a.controller.around = Some(6.);
+    }
+    let mut expected: Vec<Value> = traffic.agents.iter().map(snapshot).collect();
+    for a in &mut expected {
+        a["car"][3] = serde_json::json!(0.);
+        a["car"][4] = serde_json::json!(0.);
+        a["speed"] = serde_json::json!(0.);
+        a["braking"] = serde_json::json!(true);
+    }
+    let mut near = |_, _, _: &mut ObstacleBuffer| panic!("held actor queried motion obstacles");
+    let mut inputs = ControllerInputs {
+        near: &mut near,
+        external_cars: &[],
+        emergencies: &[],
+        signals: SignalProvider::Absent,
+    };
+    let events = traffic
+        .update_guarded(
+            &g,
+            0.05,
+            &mut inputs,
+            &mut || panic!("held actor used RNG"),
+            &mut |_| false,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert_eq!(
+        traffic.agents.iter().map(snapshot).collect::<Vec<_>>(),
+        expected
+    );
+    for a in &traffic.agents {
+        assert!(ids.is_live(a.vehicle.id()));
+    }
+}
 fn compare(a: &Value, b: &Value, path: &str) {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => assert!(
