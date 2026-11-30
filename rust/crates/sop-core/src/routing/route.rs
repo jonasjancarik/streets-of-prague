@@ -1,0 +1,368 @@
+use super::*;
+use std::collections::VecDeque;
+type Pick<'a> = dyn FnMut(&DriveEdge, &[Arc<DriveEdge>]) -> Option<Arc<DriveEdge>> + 'a;
+pub struct RouteChoice<'a> {
+    pub random: &'a mut dyn FnMut() -> f64,
+    pub pick: Option<&'a mut Pick<'a>>,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RouteOptions {
+    pub main: bool,
+    pub lean: bool,
+}
+#[derive(Debug)]
+enum LegPath {
+    Lane(Arc<DriveEdge>),
+    Curve(Polyline),
+}
+#[derive(Debug)]
+pub struct RouteLeg {
+    path: LegPath,
+    s0: f64,
+    s1: f64,
+    turn: Option<f64>,
+    speed: Option<f64>,
+}
+impl RouteLeg {
+    pub fn path(&self) -> &Polyline {
+        match &self.path {
+            LegPath::Lane(e) => e.path(),
+            LegPath::Curve(p) => p,
+        }
+    }
+    pub fn edge(&self) -> Option<&Arc<DriveEdge>> {
+        match &self.path {
+            LegPath::Lane(e) => Some(e),
+            _ => None,
+        }
+    }
+    pub fn start(&self) -> f64 {
+        self.s0
+    }
+    pub fn end(&self) -> f64 {
+        self.s1
+    }
+    pub fn turn(&self) -> Option<f64> {
+        self.turn
+    }
+    pub fn speed(&self) -> Option<f64> {
+        self.speed
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct RouteLook {
+    pub p: PathPoint,
+    pub limit: f64,
+}
+#[derive(Debug)]
+pub struct Route {
+    legs: VecDeque<RouteLeg>,
+    s: f64,
+    dead: bool,
+    ended: bool,
+    options: RouteOptions,
+    plan: Option<VecDeque<Arc<DriveEdge>>>,
+    limits: SearchLimits,
+    _allocation: crate::network::OwnedAllocation,
+    plan_allocation: Option<crate::network::OwnedAllocation>,
+}
+impl Route {
+    pub fn new(
+        g: &DriveGraph,
+        edge: Arc<DriveEdge>,
+        s: f64,
+        choice: &mut RouteChoice<'_>,
+        options: RouteOptions,
+        limits: SearchLimits,
+    ) -> Result<Self, NetworkError> {
+        if !g.owns_edge(&edge) || !s.is_finite() {
+            return Err(NetworkError::Invalid("route start"));
+        }
+        let allocation = g.budget().reserve_owned(36, 8192)?;
+        let length = edge.path().length();
+        let mut route = Self {
+            legs: VecDeque::from([RouteLeg {
+                path: LegPath::Lane(edge),
+                s0: 0.,
+                s1: length,
+                turn: None,
+                speed: None,
+            }]),
+            s,
+            dead: false,
+            ended: false,
+            options,
+            plan: None,
+            limits,
+            _allocation: allocation,
+            plan_allocation: None,
+        };
+        route.extend(g, choice)?;
+        Ok(route)
+    }
+    pub fn legs(&self) -> &VecDeque<RouteLeg> {
+        &self.legs
+    }
+    pub fn station(&self) -> f64 {
+        self.s
+    }
+    pub fn dead(&self) -> bool {
+        self.dead
+    }
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+    pub fn plan(&self) -> Option<&VecDeque<Arc<DriveEdge>>> {
+        self.plan.as_ref()
+    }
+    pub fn head(&self) -> &Arc<DriveEdge> {
+        self.legs
+            .iter()
+            .find_map(RouteLeg::edge)
+            .expect("route always retains a lane")
+    }
+    fn owned_by(&self, g: &DriveGraph) -> Result<(), NetworkError> {
+        if g.owns_edge(self.head()) {
+            Ok(())
+        } else {
+            Err(NetworkError::Invalid("foreign route graph"))
+        }
+    }
+    pub fn extend(
+        &mut self,
+        g: &DriveGraph,
+        choice: &mut RouteChoice<'_>,
+    ) -> Result<(), NetworkError> {
+        self.owned_by(g)?;
+        while !self.dead && self.legs.iter().filter(|l| l.edge().is_some()).count() < 4 {
+            let Some(e) = self.legs.back().and_then(RouteLeg::edge).cloned() else {
+                return Ok(());
+            };
+            let next = if let Some(plan) = &mut self.plan {
+                plan.pop_front()
+            } else {
+                let picked = if let Some(pick) = &mut choice.pick {
+                    let out = g.outgoing(&e.raw().v);
+                    if out.len() > g.budget().limits().candidates {
+                        return Err(NetworkError::Limit("route pick candidates"));
+                    }
+                    let _picked = g.budget().reserve_owned(
+                        0,
+                        out.len()
+                            .checked_mul(16)
+                            .ok_or(NetworkError::Limit("route pick bytes"))?,
+                    )?;
+                    let opts: Vec<_> = out
+                        .iter()
+                        .filter(|f| Some(f.serial()) != e.twin())
+                        .cloned()
+                        .collect();
+                    pick(&e, &opts)
+                } else {
+                    None
+                };
+                if picked.is_some() {
+                    picked
+                } else if g.outgoing(&e.raw().v).is_empty() {
+                    None
+                } else {
+                    g.next_edge(&e, (choice.random)(), self.options.main, self.options.lean)?
+                }
+            };
+            let Some(f) = next else {
+                if self.plan.is_none() {
+                    self.dead = true;
+                }
+                return Ok(());
+            };
+            if !g.owns_edge(&f) {
+                return Err(NetworkError::Invalid("foreign route plan edge"));
+            }
+            let trim = junction_trim(&e, &f, self.options.main);
+            let last = self.legs.back().unwrap();
+            let to = last.s0.max(e.path().length() - trim);
+            let a = e.path().at(to);
+            let b = f.path().at(trim);
+            let turn = turn_of(a.ang, b.ang).abs();
+            let path = junction_curve(a, b)?;
+            self.legs.back_mut().unwrap().s1 = to;
+            self.legs.push_back(RouteLeg {
+                path: LegPath::Curve(path),
+                s0: 0.,
+                s1: 0.,
+                turn: Some(turn),
+                speed: Some(e.speed().min(f.speed())),
+            });
+            let last = self.legs.back_mut().unwrap();
+            last.s1 = last.path().length();
+            let length = f.path().length();
+            self.legs.push_back(RouteLeg {
+                path: LegPath::Lane(f),
+                s0: trim,
+                s1: length,
+                turn: None,
+                speed: None,
+            });
+        }
+        Ok(())
+    }
+    pub fn follow(
+        &mut self,
+        g: &DriveGraph,
+        plan: Option<Vec<Arc<DriveEdge>>>,
+        choice: &mut RouteChoice<'_>,
+    ) -> Result<(), NetworkError> {
+        self.owned_by(g)?;
+        let (plan, allocation) = if let Some(mut plan) = plan {
+            if plan.len() > self.limits.route_plan || plan.iter().any(|e| !g.owns_edge(e)) {
+                return Err(NetworkError::Limit("route plan"));
+            }
+            plan.shrink_to_fit();
+            let bytes = plan
+                .capacity()
+                .checked_mul(16)
+                .ok_or(NetworkError::Limit("route plan bytes"))?;
+            (
+                Some(VecDeque::from(plan)),
+                Some(g.budget().reserve_owned(0, bytes)?),
+            )
+        } else {
+            (None, None)
+        };
+        let i = self.legs.iter().position(|l| l.edge().is_some()).unwrap();
+        self.legs.truncate(i + 1);
+        self.legs[i].s1 = self.head().path().length();
+        self.plan = plan;
+        self.plan_allocation = allocation;
+        self.dead = false;
+        self.extend(g, choice)
+    }
+    pub fn to(&self, edge: &Arc<DriveEdge>, s: f64) -> f64 {
+        let mut d = 0.;
+        let mut from = self.s;
+        for (i, l) in self.legs.iter().enumerate() {
+            if l.edge().is_some_and(|e| Arc::ptr_eq(e, edge)) && s >= from - 0.5 {
+                return d + s - from;
+            }
+            d += l.s1 - from;
+            from = self.legs.get(i + 1).map_or(0., |l| l.s0);
+        }
+        f64::INFINITY
+    }
+    pub fn advance(
+        &mut self,
+        g: &DriveGraph,
+        ds: f64,
+        choice: &mut RouteChoice<'_>,
+    ) -> Result<PathPoint, NetworkError> {
+        self.owned_by(g)?;
+        if !ds.is_finite() || !(self.s + ds).is_finite() {
+            return Err(NetworkError::Invalid("route distance"));
+        }
+        self.s += ds;
+        let mut transitions = 0;
+        while self.s > self.legs[0].s1 {
+            if self.legs.len() == 1 {
+                self.s = self.legs[0].s1;
+                self.ended = true;
+                break;
+            }
+            if transitions >= self.limits.route_transitions {
+                return Err(NetworkError::Limit("route transitions"));
+            }
+            transitions += 1;
+            let over = self.s - self.legs[0].s1;
+            self.legs.pop_front();
+            self.s = self.legs[0].s0 + over;
+            self.extend(g, choice)?;
+        }
+        Ok(self.legs[0].path().at(self.s))
+    }
+    pub fn lookahead(&self, mut d: f64) -> RouteLook {
+        let mut s = self.s;
+        let mut limit = f64::INFINITY;
+        for (i, l) in self.legs.iter().enumerate() {
+            limit = limit
+                .min(
+                    l.edge()
+                        .map_or(l.speed.unwrap_or(f64::INFINITY), |e| e.speed()),
+                )
+                .min(if l.edge().is_none() && l.turn.unwrap_or(0.) > 1.1 {
+                    4.5
+                } else if l.edge().is_none() && l.turn.unwrap_or(0.) > 0.5 {
+                    7.
+                } else {
+                    f64::INFINITY
+                });
+            if s + d <= l.s1 {
+                return RouteLook {
+                    p: l.path().at(s + d),
+                    limit,
+                };
+            }
+            d -= l.s1 - s;
+            s = self.legs.get(i + 1).map_or(l.s1, |l| l.s0);
+        }
+        let last = self.legs.back().unwrap();
+        RouteLook {
+            p: last.path().at(last.s1),
+            limit,
+        }
+    }
+    pub fn ahead(&self, back: f64, fwd: f64, out: &mut Vec<f64>) -> Result<usize, NetworkError> {
+        if !back.is_finite() || !fwd.is_finite() {
+            return Err(NetworkError::Invalid("route ahead query"));
+        }
+        let mut n = 0;
+        let mut d = -back.min(self.s);
+        for (li, l) in self.legs.iter().enumerate() {
+            if d >= fwd {
+                break;
+            }
+            let p = l.path();
+            let from = if li == 0 { self.s + d } else { l.s0 };
+            let to = l.s1.min(from + fwd - d);
+            let mut lo = 1;
+            let mut hi = p.cum().len() - 1;
+            while lo < hi {
+                let mid = (lo + hi) >> 1;
+                if p.cum()[mid] <= from {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            for i in lo..p.cum().len() {
+                if p.cum()[i - 1] >= to {
+                    break;
+                }
+                let a = p.pts()[i - 1];
+                let b = p.pts()[i];
+                let len = p.cum()[i] - p.cum()[i - 1];
+                if len < 1e-6 {
+                    continue;
+                }
+                let t0 = ((from - p.cum()[i - 1]) / len).max(0.);
+                let t1 = ((to - p.cum()[i - 1]) / len).min(1.);
+                if t1 <= t0 {
+                    continue;
+                }
+                if n >= self.limits.line_points {
+                    return Err(NetworkError::Limit("route ahead pieces"));
+                }
+                let k = n * 5;
+                n += 1;
+                if out.len() < k + 5 {
+                    out.resize(k + 5, 0.);
+                }
+                out[k] = a[0] + (b[0] - a[0]) * t0;
+                out[k + 1] = a[1] + (b[1] - a[1]) * t0;
+                out[k + 2] = a[0] + (b[0] - a[0]) * t1;
+                out[k + 3] = a[1] + (b[1] - a[1]) * t1;
+                out[k + 4] = d + p.cum()[i - 1] + t0 * len - from;
+            }
+            d += (to - from).max(0.);
+        }
+        Ok(n)
+    }
+}

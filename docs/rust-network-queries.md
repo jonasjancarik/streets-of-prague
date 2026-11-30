@@ -3,7 +3,8 @@
 This first Stage 6 preparation slice ports source `network.ts` DriveGraph and
 WalkGraph admission/removal plus their geometric/query foundation. It creates no
 traffic, population, responders, actor identifiers, boarding or movement policy.
-Full Route advancement and satnav/walking searches remain separate source ports.
+[Route advancement and satnav/walking searches](rust-routing.md) are separate
+source consumers of these owned graphs.
 
 `network::RawStreetEdge` reads the actual source format: required string id/u/v/hw,
 point array and width; optional name, lanes, maxspeed, level/levels, surface,
@@ -92,8 +93,8 @@ plus degenerate polylines and backward slices, with exact choices and 1e-9 numer
 tolerance. Separate tests cover atomic format/budget failure, retained geometry,
 shared budgets, foreign receipt recovery, serial incarnation and query caps.
 
-Remaining gates: world/streamed graph wiring and source retention policy, full
-Route and A*/resumable walking search, spatial indexes/names, access-world queries,
+Remaining gates: world/streamed graph wiring and source retention policy,
+native Route/A*/walking host wiring, spatial indexes/names, access-world queries,
 retired twin-data semantics where needed, dynamic actor contracts and all living
 city behavior. Native scenarios/device measurements remain serialized under the
 integration owner; this CPU preparation slice does not complete Stage 6.

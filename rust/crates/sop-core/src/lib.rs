@@ -12,6 +12,7 @@ pub mod physical;
 pub mod play;
 pub mod player;
 pub mod presentation;
+pub mod routing;
 pub mod support;
 pub mod timetables;
 pub mod vehicle;

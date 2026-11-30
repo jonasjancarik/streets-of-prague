@@ -2,6 +2,7 @@
 use crate::interaction::distance;
 use serde::{Deserialize, Serialize};
 mod graph;
+pub(crate) use graph::Lease as OwnedAllocation;
 pub use graph::{
     BudgetUsage, DriveBatch, DriveEdge, DriveGraph, EdgeSerial, GraphBudget, GraphLimits,
     ReleaseError, WalkBatch, WalkEdge, WalkGraph,

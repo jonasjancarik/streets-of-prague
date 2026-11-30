@@ -1,0 +1,510 @@
+use super::*;
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct WalkSpot {
+    pub x: f64,
+    pub y: f64,
+    pub level: Option<i32>,
+}
+#[derive(Debug)]
+pub struct WalkingWay {
+    line: Polyline,
+    turns: Vec<Turn>,
+    reached: bool,
+    streets: usize,
+    nearest_path: bool,
+    _allocation: crate::network::OwnedAllocation,
+}
+impl WalkingWay {
+    pub fn line(&self) -> &Polyline {
+        &self.line
+    }
+    pub fn turns(&self) -> &[Turn] {
+        &self.turns
+    }
+    pub fn reached(&self) -> bool {
+        self.reached
+    }
+    pub fn streets(&self) -> usize {
+        self.streets
+    }
+    pub fn nearest_path(&self) -> bool {
+        self.nearest_path
+    }
+}
+#[derive(Debug)]
+pub enum WalkingStep {
+    Yield,
+    Complete(Option<WalkingWay>),
+}
+#[derive(Clone, Debug)]
+struct Leg {
+    edge: Arc<WalkEdge>,
+    from: f64,
+    to: f64,
+}
+#[derive(Debug)]
+struct Node {
+    cost: f64,
+    parent: Option<Arc<str>>,
+    leg: Leg,
+}
+#[derive(Debug)]
+struct State {
+    start: Arc<WalkEdge>,
+    end_spot: Option<(Arc<WalkEdge>, Projection)>,
+    target: Point,
+    nodes: HashMap<Arc<str>, Node>,
+    heap: Heap,
+    end: Option<Arc<str>>,
+    remaining: f64,
+    best_cost: f64,
+    finish: Option<Leg>,
+    iterations: usize,
+    skip_check: bool,
+}
+impl State {
+    fn relax(
+        &mut self,
+        node: &str,
+        parent: Option<Arc<str>>,
+        leg: Leg,
+        cost: f64,
+        scratch: &mut Scratch,
+    ) -> Result<(), NetworkError> {
+        if self.nodes.get(node).is_some_and(|n| cost >= n.cost) {
+            return Ok(());
+        }
+        let key = if let Some((key, _)) = self.nodes.get_key_value(node) {
+            key.clone()
+        } else {
+            scratch.node(self.nodes.len(), node)?
+        };
+        let p = leg.edge.path().at(leg.to);
+        let d = distance(self.target[0] - p.x, self.target[1] - p.y);
+        self.nodes.insert(key.clone(), Node { cost, parent, leg });
+        self.heap.push(cost + d, key.clone(), scratch)?;
+        if self.finish.is_none() && d < self.remaining {
+            self.remaining = d;
+            self.end = Some(key.clone());
+        }
+        if let Some((e, b)) = &self.end_spot
+            && (node == e.raw().u || node == e.raw().v)
+        {
+            let s = if node == e.raw().u {
+                0.
+            } else {
+                e.path().length()
+            };
+            let total = cost + (b.s - s).abs();
+            if total < self.best_cost {
+                self.best_cost = total;
+                self.end = Some(key);
+                self.finish = Some(Leg {
+                    edge: e.clone(),
+                    from: s,
+                    to: b.s,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Debug)]
+enum Phase {
+    Initial,
+    AfterStart(Arc<WalkEdge>, Projection),
+    Loop(Box<State>),
+    Finished,
+}
+#[derive(Debug)]
+pub struct WalkingSearch {
+    from: WalkSpot,
+    goal: WalkSpot,
+    limits: SearchLimits,
+    phase: Phase,
+    scratch: Option<Scratch>,
+}
+struct Parts {
+    line: Polyline,
+    turns: Vec<Turn>,
+    reached: bool,
+    streets: usize,
+    nearest_path: bool,
+}
+impl WalkingSearch {
+    pub fn new(from: WalkSpot, goal: WalkSpot, limits: SearchLimits) -> Result<Self, NetworkError> {
+        finite_point([from.x, from.y])?;
+        finite_point([goal.x, goal.y])?;
+        Ok(Self {
+            from,
+            goal,
+            limits,
+            phase: Phase::Initial,
+            scratch: None,
+        })
+    }
+    pub fn resume(
+        &mut self,
+        g: &WalkGraph,
+        near: &mut impl FnMut(Point, f64) -> Vec<Arc<WalkEdge>>,
+        access: &mut impl FnMut(Point, Point, i32) -> bool,
+        clock_ms: &mut impl FnMut() -> f64,
+    ) -> Result<WalkingStep, NetworkError> {
+        if matches!(self.phase, Phase::Finished) {
+            return Err(NetworkError::Invalid("finished walking search"));
+        }
+        let mut scratch = if let Some(s) = self.scratch.take() {
+            s
+        } else {
+            Scratch::new(g.budget(), self.limits)?
+        };
+        let mut phase = std::mem::replace(&mut self.phase, Phase::Finished);
+        let mut began = None;
+        let mut read_clock = || {
+            let t = clock_ms();
+            if t.is_finite() {
+                Ok(t)
+            } else {
+                Err(NetworkError::Invalid("walking clock"))
+            }
+        };
+        let result = (|| -> Result<Result<Option<Parts>, Phase>, NetworkError> {
+            loop {
+                match phase {
+                    Phase::Initial => {
+                        began = Some(read_clock()?);
+                        let candidates = near([self.from.x, self.from.y], 30.);
+                        if candidates.len() > g.budget().limits().candidates {
+                            return Err(NetworkError::Limit("walking start candidates"));
+                        }
+                        scratch.add(
+                            candidates
+                                .len()
+                                .checked_mul(32)
+                                .ok_or(NetworkError::Limit("walking candidates"))?,
+                        )?;
+                        let Some((a, hit)) = g.nearest(
+                            &candidates,
+                            [self.from.x, self.from.y],
+                            self.from.level,
+                            30.,
+                            &mut *access,
+                        )?
+                        else {
+                            return Ok(Ok(None));
+                        };
+                        if read_clock()? - began.unwrap() > 1.5 {
+                            return Ok(Err(Phase::AfterStart(a, hit)));
+                        }
+                        phase = Phase::AfterStart(a, hit);
+                    }
+                    Phase::AfterStart(a, hit) => {
+                        if !g.owns_edge(&a) {
+                            return Err(NetworkError::Invalid("foreign resumed graph"));
+                        }
+                        if began.is_none() {
+                            began = Some(read_clock()?);
+                        }
+                        let candidates = near([self.goal.x, self.goal.y], 20.);
+                        if candidates.len() > g.budget().limits().candidates {
+                            return Err(NetworkError::Limit("walking goal candidates"));
+                        }
+                        scratch.add(
+                            candidates
+                                .len()
+                                .checked_mul(32)
+                                .ok_or(NetworkError::Limit("walking candidates"))?,
+                        )?;
+                        let b = g.nearest(
+                            &candidates,
+                            [self.goal.x, self.goal.y],
+                            self.goal.level,
+                            20.,
+                            |_, _, _| true,
+                        )?;
+                        if let Some((e, p)) = &b
+                            && Arc::ptr_eq(e, &a)
+                        {
+                            return Ok(Ok(follow(
+                                &[Leg {
+                                    edge: a,
+                                    from: hit.s,
+                                    to: p.s,
+                                }],
+                                Some(self.goal),
+                                access,
+                                self.limits,
+                            )?));
+                        }
+                        let target = b.as_ref().map_or([self.goal.x, self.goal.y], |(e, p)| {
+                            let q = e.path().at(p.s);
+                            [q.x, q.y]
+                        });
+                        let mut state = State {
+                            start: a.clone(),
+                            end_spot: b,
+                            target,
+                            nodes: HashMap::new(),
+                            heap: Heap::default(),
+                            end: None,
+                            remaining: f64::INFINITY,
+                            best_cost: f64::INFINITY,
+                            finish: None,
+                            iterations: 0,
+                            skip_check: false,
+                        };
+                        state.relax(
+                            &a.raw().u,
+                            None,
+                            Leg {
+                                edge: a.clone(),
+                                from: hit.s,
+                                to: 0.,
+                            },
+                            hit.s,
+                            &mut scratch,
+                        )?;
+                        state.relax(
+                            &a.raw().v,
+                            None,
+                            Leg {
+                                edge: a.clone(),
+                                from: hit.s,
+                                to: a.path().length(),
+                            },
+                            a.path().length() - hit.s,
+                            &mut scratch,
+                        )?;
+                        phase = Phase::Loop(Box::new(state));
+                    }
+                    Phase::Loop(mut state) => {
+                        if !g.owns_edge(&state.start) {
+                            return Err(NetworkError::Invalid("foreign resumed graph"));
+                        }
+                        if began.is_none() {
+                            began = Some(read_clock()?);
+                        }
+                        while !state.heap.is_empty() && state.iterations < 7000 {
+                            if !state.skip_check
+                                && (state.iterations & 31) == 31
+                                && read_clock()? - began.unwrap() > 1.5
+                            {
+                                state.skip_check = true;
+                                return Ok(Err(Phase::Loop(state)));
+                            }
+                            state.skip_check = false;
+                            let (score, node) = state.heap.pop().unwrap();
+                            state.iterations += 1;
+                            if score >= state.best_cost {
+                                break;
+                            }
+                            let entry = state.nodes.get(node.as_ref()).unwrap();
+                            let cost = entry.cost;
+                            let leg = entry.leg.clone();
+                            let p = leg.edge.path().at(leg.to);
+                            if score
+                                > cost
+                                    + distance(state.target[0] - p.x, state.target[1] - p.y)
+                                    + 1e-5
+                            {
+                                continue;
+                            }
+                            let adj = g.adjacent(node.as_ref());
+                            if adj.len() > g.budget().limits().candidates {
+                                return Err(NetworkError::Limit("walking adjacency"));
+                            }
+                            for (e, fwd) in adj {
+                                let next = if *fwd { &e.raw().v } else { &e.raw().u };
+                                let length = e.path().length();
+                                let next_cost =
+                                    cost + length * if e.side() > 0. { 1.08 } else { 1. };
+                                if state
+                                    .nodes
+                                    .get(next.as_str())
+                                    .is_some_and(|n| next_cost >= n.cost)
+                                {
+                                    continue;
+                                }
+                                state.relax(
+                                    next,
+                                    Some(node.clone()),
+                                    Leg {
+                                        edge: e.clone(),
+                                        from: if *fwd { 0. } else { length },
+                                        to: if *fwd { length } else { 0. },
+                                    },
+                                    next_cost,
+                                    &mut scratch,
+                                )?;
+                            }
+                        }
+                        if state.end.is_none()
+                            || (state.finish.is_none()
+                                && state.remaining + 2.
+                                    >= distance(
+                                        state.target[0] - self.from.x,
+                                        state.target[1] - self.from.y,
+                                    ))
+                        {
+                            return Ok(Ok(None));
+                        }
+                        let mut legs = vec![];
+                        let mut node = state.end.clone();
+                        while let Some(n) = node {
+                            if legs.len() > self.limits.route_plan {
+                                return Err(NetworkError::Limit("walking chain"));
+                            }
+                            let step = state
+                                .nodes
+                                .get(n.as_ref())
+                                .ok_or(NetworkError::Invalid("walking predecessor"))?;
+                            legs.push(step.leg.clone());
+                            node = step.parent.clone();
+                        }
+                        legs.reverse();
+                        let reached = state.finish.is_some();
+                        if let Some(finish) = state.finish.take() {
+                            legs.push(finish);
+                        }
+                        return Ok(Ok(follow(
+                            &legs,
+                            if reached { Some(self.goal) } else { None },
+                            access,
+                            self.limits,
+                        )?));
+                    }
+                    Phase::Finished => {
+                        return Err(NetworkError::Invalid("finished walking search"));
+                    }
+                }
+            }
+        })();
+        match result {
+            Ok(Err(phase)) => {
+                self.phase = phase;
+                self.scratch = Some(scratch);
+                Ok(WalkingStep::Yield)
+            }
+            Ok(Ok(Some(parts))) => {
+                let allocation = scratch.finish(&parts.line, &parts.turns, 0)?;
+                Ok(WalkingStep::Complete(Some(WalkingWay {
+                    line: parts.line,
+                    turns: parts.turns,
+                    reached: parts.reached,
+                    streets: parts.streets,
+                    nearest_path: parts.nearest_path,
+                    _allocation: allocation,
+                })))
+            }
+            Ok(Ok(None)) => Ok(WalkingStep::Complete(None)),
+            Err(error) => Err(error),
+        }
+    }
+}
+fn follow(
+    legs: &[Leg],
+    goal: Option<WalkSpot>,
+    access: &mut impl FnMut(Point, Point, i32) -> bool,
+    limits: SearchLimits,
+) -> Result<Option<Parts>, NetworkError> {
+    let mut pts: Vec<Point> = vec![];
+    let mut turns = vec![];
+    let mut distance_so_far = 0.;
+    let mut previous: Option<&WalkEdge> = None;
+    let mut incoming = None;
+    let mut name_bytes = 0_usize;
+    for leg in legs {
+        if (leg.to - leg.from).abs() < 0.02 {
+            continue;
+        }
+        let e = &leg.edge;
+        let points = slice_path(e.path(), leg.from, leg.to);
+        let a = points[0];
+        let b = points[1];
+        let out = (b[1] - a[1]).atan2(b[0] - a[0]);
+        let angle = incoming.map_or(0., |h| turn_of(h, out));
+        let kind = if e.raw().hw == "steps" && previous.is_none_or(|p| p.raw().hw != "steps") {
+            Some(TurnKind::Stairs)
+        } else if angle.abs() > 2.65 {
+            Some(TurnKind::Back)
+        } else if angle.abs() > 0.82 {
+            Some(if angle > 0. {
+                TurnKind::Left
+            } else {
+                TurnKind::Right
+            })
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
+            let onto = e.raw().name.as_ref().filter(|n| {
+                !n.is_empty() && previous.and_then(|p| p.raw().name.as_ref()) != Some(*n)
+            });
+            name_bytes = name_bytes
+                .checked_add(onto.map_or(0, |n| n.len()))
+                .filter(|n| *n <= limits.bytes)
+                .ok_or(NetworkError::Limit("walking turn text"))?;
+            turns.push(Turn {
+                at: distance_so_far,
+                kind,
+                onto: onto.cloned(),
+            });
+        }
+        for p in points {
+            let d = pts
+                .last()
+                .map_or(0., |last| distance(p[0] - last[0], p[1] - last[1]));
+            if !pts.is_empty() && d < 0.02 {
+                continue;
+            }
+            distance_so_far += d;
+            push_point(&mut pts, p, limits.line_points)?;
+        }
+        if pts.len() > 1 {
+            let last = pts[pts.len() - 1];
+            let before = pts[pts.len() - 2];
+            incoming = Some((last[1] - before[1]).atan2(last[0] - before[0]));
+        }
+        previous = Some(e);
+    }
+    let mut nearest_path = false;
+    if let Some(goal) = goal
+        && let Some(leg) = legs.last()
+    {
+        let q = leg.edge.path().at(leg.to);
+        let last = pts.last().copied().unwrap_or([q.x, q.y]);
+        let pin = [goal.x, goal.y];
+        if pts.is_empty() {
+            push_point(&mut pts, last, limits.line_points)?;
+        }
+        if distance(last[0] - pin[0], last[1] - pin[1]) > 0.25 {
+            let level = leg.edge.raw().level.unwrap_or(if leg.edge.raw().bridge {
+                1
+            } else if leg.edge.raw().tunnel {
+                -1
+            } else {
+                0
+            });
+            if access(last, pin, level) {
+                push_point(&mut pts, pin, limits.line_points)?;
+            } else {
+                nearest_path = true;
+            }
+        }
+    }
+    if pts.len() == 1 && nearest_path {
+        let p = pts[0];
+        push_point(&mut pts, p, limits.line_points)?;
+    }
+    if pts.len() > 1 {
+        Ok(Some(Parts {
+            line: Polyline::new(pts)?,
+            turns,
+            reached: goal.is_some(),
+            streets: legs.len(),
+            nearest_path,
+        }))
+    } else {
+        Ok(None)
+    }
+}

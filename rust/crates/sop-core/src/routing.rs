@@ -1,0 +1,239 @@
+//! Actual source route cursor and directions searches; no actor movement/RNG policy.
+use crate::{interaction::distance, network::*};
+use std::{collections::HashMap, sync::Arc};
+mod route;
+pub use route::{Route, RouteChoice, RouteLeg, RouteLook, RouteOptions};
+mod driving;
+pub use driving::{DriveWay, Driver, find_way, turn_at};
+mod walking;
+pub use walking::{WalkSpot, WalkingSearch, WalkingStep, WalkingWay};
+#[derive(Clone, Copy, Debug)]
+pub struct SearchLimits {
+    pub nodes: usize,
+    pub heap_entries: usize,
+    pub bytes: usize,
+    pub line_points: usize,
+    pub route_plan: usize,
+    pub route_transitions: usize,
+}
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            nodes: 65_536,
+            heap_entries: 131_072,
+            bytes: 32 * 1024 * 1024,
+            line_points: 65_536,
+            route_plan: 7003,
+            route_transitions: 4096,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum TurnKind {
+    #[serde(rename = "left")]
+    Left,
+    #[serde(rename = "right")]
+    Right,
+    #[serde(rename = "keep-left")]
+    KeepLeft,
+    #[serde(rename = "keep-right")]
+    KeepRight,
+    #[serde(rename = "back")]
+    Back,
+    #[serde(rename = "stairs")]
+    Stairs,
+}
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Turn {
+    pub at: f64,
+    pub kind: TurnKind,
+    pub onto: Option<String>,
+}
+#[derive(Debug)]
+struct Scratch {
+    limits: SearchLimits,
+    used: usize,
+    heap_peak: usize,
+    allocation: crate::network::OwnedAllocation,
+}
+impl Scratch {
+    fn new(budget: &GraphBudget, limits: SearchLimits) -> Result<Self, NetworkError> {
+        if limits.line_points > 65_536 {
+            return Err(NetworkError::Limit("routing line points"));
+        }
+        // Scratch and output coexist while a way is laid out. Reserve both, plus
+        // the bounded slicePath temporary, before invoking producer callbacks.
+        // This is a conservative live allocation charge, not an RSS estimate.
+        let bytes = limits
+            .bytes
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(limits.line_points.checked_mul(96)?))
+            .and_then(|n| n.checked_add(limits.route_plan.checked_add(2)?.checked_mul(256)?))
+            .and_then(|n| n.checked_add(budget.limits().edge_points.checked_mul(64)?))
+            .and_then(|n| n.checked_add(4096))
+            .ok_or(NetworkError::Limit("routing reservation"))?;
+        Ok(Self {
+            limits,
+            used: 0,
+            heap_peak: 0,
+            allocation: budget.reserve_owned(limits.line_points, bytes)?,
+        })
+    }
+    fn add(&mut self, bytes: usize) -> Result<(), NetworkError> {
+        self.used = self
+            .used
+            .checked_add(bytes)
+            .filter(|n| *n <= self.limits.bytes)
+            .ok_or(NetworkError::Limit("routing scratch bytes"))?;
+        Ok(())
+    }
+    fn node(&mut self, count: usize, key: &str) -> Result<Arc<str>, NetworkError> {
+        if count >= self.limits.nodes {
+            return Err(NetworkError::Limit("routing nodes"));
+        }
+        self.add(
+            256_usize
+                .checked_add(key.len())
+                .ok_or(NetworkError::Limit("routing node bytes"))?,
+        )?;
+        Ok(Arc::from(key))
+    }
+    fn heap(&mut self, len: usize) -> Result<(), NetworkError> {
+        if len > self.limits.heap_entries {
+            return Err(NetworkError::Limit("routing heap"));
+        }
+        if len > self.heap_peak {
+            self.add((len - self.heap_peak) * 64)?;
+            self.heap_peak = len;
+        }
+        Ok(())
+    }
+    fn finish(
+        mut self,
+        line: &Polyline,
+        turns: &[Turn],
+        edges: usize,
+    ) -> Result<crate::network::OwnedAllocation, NetworkError> {
+        let bytes = output_bytes(line, turns, edges)?;
+        self.allocation.retain_owned(line.pts().len(), bytes)?;
+        Ok(self.allocation)
+    }
+}
+fn output_bytes(line: &Polyline, turns: &[Turn], edges: usize) -> Result<usize, NetworkError> {
+    line.pts()
+        .len()
+        .checked_mul(96)
+        .and_then(|n| n.checked_add(edges.checked_mul(16)?))
+        .and_then(|n| n.checked_add(turns.len().checked_mul(128)?))
+        .and_then(|n| {
+            n.checked_add(turns.iter().try_fold(0_usize, |n, t| {
+                n.checked_add(t.onto.as_ref().map_or(0, String::capacity))
+            })?)
+        })
+        .and_then(|n| n.checked_add(1024))
+        .ok_or(NetworkError::Limit("routing output bytes"))
+}
+fn finite_point(p: Point) -> Result<(), NetworkError> {
+    if p.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(NetworkError::Invalid("routing point"))
+    }
+}
+fn push_point(pts: &mut Vec<Point>, point: Point, max: usize) -> Result<(), NetworkError> {
+    if pts.len() >= max {
+        return Err(NetworkError::Limit("routing line points"));
+    }
+    pts.push(point);
+    Ok(())
+}
+/// Cost-only comparisons and source array swaps preserve Heap's equal-cost ties.
+#[derive(Debug, Default)]
+struct Heap {
+    a: Vec<(f64, Arc<str>)>,
+}
+impl Heap {
+    fn push(
+        &mut self,
+        cost: f64,
+        node: Arc<str>,
+        scratch: &mut Scratch,
+    ) -> Result<(), NetworkError> {
+        if !cost.is_finite() {
+            return Err(NetworkError::Invalid("routing score"));
+        }
+        scratch.heap(self.a.len() + 1)?;
+        self.a.push((cost, node));
+        let mut i = self.a.len() - 1;
+        while i > 0 {
+            let p = (i - 1) >> 1;
+            if self.a[p].0 <= self.a[i].0 {
+                break;
+            }
+            self.a.swap(p, i);
+            i = p;
+        }
+        Ok(())
+    }
+    fn pop(&mut self) -> Option<(f64, Arc<str>)> {
+        if self.a.is_empty() {
+            return None;
+        }
+        let last = self.a.pop().unwrap();
+        if self.a.is_empty() {
+            return Some(last);
+        }
+        let top = std::mem::replace(&mut self.a[0], last);
+        let mut i = 0;
+        loop {
+            let l = 2 * i + 1;
+            let r = l + 1;
+            let mut m = i;
+            if l < self.a.len() && self.a[l].0 < self.a[m].0 {
+                m = l;
+            }
+            if r < self.a.len() && self.a[r].0 < self.a[m].0 {
+                m = r;
+            }
+            if m == i {
+                break;
+            }
+            self.a.swap(m, i);
+            i = m;
+        }
+        Some(top)
+    }
+    fn is_empty(&self) -> bool {
+        self.a.is_empty()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn equal_cost_heap_order_is_the_actual_source_array_swap_order() {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../tests/fixtures/routing.json")).unwrap();
+        let budget = GraphBudget::new(GraphLimits::default());
+        let mut scratch = Scratch::new(&budget, SearchLimits::default()).unwrap();
+        let mut heap = Heap::default();
+        for item in fixture["heapInput"].as_array().unwrap() {
+            heap.push(
+                item[0].as_f64().unwrap(),
+                Arc::from(item[1].as_str().unwrap()),
+                &mut scratch,
+            )
+            .unwrap();
+        }
+        let mut output = vec![];
+        while let Some((cost, key)) = heap.pop() {
+            output.push(serde_json::json!([cost, key.as_ref()]));
+        }
+        let expected = fixture["heapOutput"].as_array().unwrap();
+        assert_eq!(output.len(), expected.len());
+        for (actual, expected) in output.iter().zip(expected) {
+            assert_eq!(actual[0].as_f64(), expected[0].as_f64());
+            assert_eq!(actual[1], expected[1]);
+        }
+    }
+}

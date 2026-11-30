@@ -49,6 +49,12 @@ struct Budget {
 #[derive(Clone, Debug)]
 pub struct GraphBudget(Arc<Budget>);
 impl GraphBudget {
+    pub fn limits(&self) -> GraphLimits {
+        self.0.limits
+    }
+    pub(crate) fn reserve_owned(&self, points: usize, bytes: usize) -> Result<Lease, NetworkError> {
+        self.acquire(0, points, bytes, 0)
+    }
     pub fn new(limits: GraphLimits) -> Self {
         Self(Arc::new(Budget {
             limits,
@@ -104,12 +110,27 @@ impl GraphBudget {
     }
 }
 #[derive(Debug)]
-struct Lease {
+pub(crate) struct Lease {
     budget: GraphBudget,
     edges: usize,
     points: usize,
     bytes: usize,
     references: usize,
+}
+impl Lease {
+    pub(crate) fn retain_owned(&mut self, points: usize, bytes: usize) -> Result<(), NetworkError> {
+        if points > self.points || bytes > self.bytes {
+            return Err(NetworkError::Limit("owned routing output"));
+        }
+        self.budget
+            .0
+            .points
+            .fetch_sub(self.points - points, Relaxed);
+        self.budget.0.bytes.fetch_sub(self.bytes - bytes, Relaxed);
+        self.points = points;
+        self.bytes = bytes;
+        Ok(())
+    }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -363,6 +384,9 @@ impl Default for DriveGraph {
     }
 }
 impl DriveGraph {
+    pub fn owns_edge(&self, e: &DriveEdge) -> bool {
+        Arc::ptr_eq(&self.owner, &e.owner)
+    }
     pub fn with_budget(budget: GraphBudget) -> Self {
         Self {
             budget,
@@ -574,6 +598,9 @@ fn no_strolling(hw: &str) -> bool {
     )
 }
 impl WalkGraph {
+    pub fn owns_edge(&self, e: &WalkEdge) -> bool {
+        Arc::ptr_eq(&self.owner, &e.owner)
+    }
     pub fn with_budget(budget: GraphBudget) -> Self {
         Self {
             budget,
@@ -722,7 +749,7 @@ impl WalkGraph {
         p: Point,
         level: Option<i32>,
         radius: f64,
-        access: impl Fn(Point, Point, i32) -> bool,
+        mut access: impl FnMut(Point, Point, i32) -> bool,
     ) -> Result<Option<(Arc<WalkEdge>, Projection)>, NetworkError> {
         if candidates.len() > self.budget.0.limits.candidates {
             return Err(NetworkError::Limit("nearest candidates"));
