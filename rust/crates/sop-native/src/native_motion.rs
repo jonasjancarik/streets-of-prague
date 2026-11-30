@@ -24,6 +24,7 @@ pub enum Error {
     Provider,
     Sequence,
     MissingBody,
+    MissingCycleEffects,
     Contact(body_contact::Error),
     Motion(native_car::Error),
 }
@@ -59,6 +60,40 @@ impl Candidates {
         }
         self.values.push(key);
         Ok(())
+    }
+}
+/// Real source rider side effects, owned outside the car controller. Admission
+/// must reserve the required person/visual/bag resources before the same shunt.
+pub trait CycleEffects {
+    fn preflight(&mut self, key: Key, car: &sop_core::driving::Car) -> Result<(), Error>;
+    fn throw_rider(
+        &mut self,
+        key: Key,
+        car: &mut sop_core::driving::Car,
+        velocity: [f64; 2],
+        hurt: u8,
+    ) -> Result<(), Error>;
+}
+struct NoCycleEffects;
+impl CycleEffects for NoCycleEffects {
+    fn preflight(&mut self, _: Key, car: &sop_core::driving::Car) -> Result<(), Error> {
+        if car.two_wheel().is_some() && car.rider.is_some() {
+            Err(Error::MissingCycleEffects)
+        } else {
+            Ok(())
+        }
+    }
+    fn throw_rider(
+        &mut self,
+        key: Key,
+        car: &mut sop_core::driving::Car,
+        velocity: [f64; 2],
+        _: u8,
+    ) -> Result<(), Error> {
+        self.preflight(key, car)?;
+        car.tip_cycle(velocity[0], velocity[1])
+            .map(|_| ())
+            .map_err(Error::Contact)
     }
 }
 pub trait TrafficAccess {
@@ -232,6 +267,78 @@ impl NativeMotion {
             standing_pending: false,
         })
     }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; standalone four-wheel harness remains compatible"
+    )]
+    pub fn visit_cycle_cars_mut(
+        &mut self,
+        visit: &mut impl FnMut(
+            CityActorId,
+            &mut sop_core::driving::Car,
+        ) -> Result<(), sop_core::network::NetworkError>,
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fatal {
+            return Err(e);
+        }
+        let result = self
+            .loose
+            .iter_mut()
+            .filter(|v| v.vehicle.car.two_wheel().is_some())
+            .try_for_each(|v| {
+                visit(v.vehicle.id(), &mut v.vehicle.car).map_err(|_| Error::Provider)
+            });
+        if let Err(e) = result {
+            self.fatal = Some(e);
+        }
+        result
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; standalone four-wheel harness remains compatible"
+    )]
+    pub fn mounted_riders(&self) -> usize {
+        self.loose
+            .iter()
+            .filter(|v| v.vehicle.car.two_wheel().is_some() && v.vehicle.car.rider.is_some())
+            .count()
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; standalone four-wheel harness remains compatible"
+    )]
+    pub fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle> {
+        let i = self.index(id)?;
+        Some(&mut self.loose[i].vehicle)
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; standalone four-wheel harness remains compatible"
+    )]
+    pub fn advance_cycle_presentation(&mut self, dt: f64) -> Result<(), Error> {
+        if let Some(e) = self.fatal {
+            return Err(e);
+        }
+        if !dt.is_finite() || dt < 0. {
+            return Err(Error::Invalid);
+        }
+        let result = (|| {
+            for v in &mut self.loose {
+                if v.vehicle.car.two_wheel().is_some() {
+                    v.vehicle
+                        .car
+                        .advance_cycle_lean(dt)
+                        .and_then(|_| v.vehicle.car.advance_cycle_rider(dt, false))
+                        .map_err(Error::Contact)?;
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.fatal = Some(e);
+        }
+        result
+    }
     pub fn loose(&self) -> &[LooseVehicle] {
         &self.loose
     }
@@ -401,6 +508,15 @@ impl NativeMotion {
         traffic: &mut impl TrafficAccess,
         ground: &impl Ground,
     ) -> Result<(), Error> {
+        self.collide_with_cycles(game, traffic, ground, &mut NoCycleEffects)
+    }
+    pub fn collide_with_cycles(
+        &mut self,
+        game: &mut Game,
+        traffic: &mut impl TrafficAccess,
+        ground: &impl Ground,
+        effects: &mut impl CycleEffects,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fatal {
             return Err(e);
         }
@@ -412,7 +528,7 @@ impl NativeMotion {
         }
         self.advanced = false;
         self.done.fill(None);
-        let result = self.collide_inner(game, traffic, ground);
+        let result = self.collide_inner(game, traffic, ground, effects);
         self.standing_pending = result.is_ok();
         if let Err(e) = result {
             self.fatal = Some(e);
@@ -427,6 +543,15 @@ impl NativeMotion {
         traffic: &mut impl StandingTrafficAccess,
         ground: &impl Ground,
     ) -> Result<(), Error> {
+        self.collide_standing_with_cycles(game, traffic, ground, &mut NoCycleEffects)
+    }
+    pub fn collide_standing_with_cycles(
+        &mut self,
+        game: &mut Game,
+        traffic: &mut impl StandingTrafficAccess,
+        ground: &impl Ground,
+        effects: &mut impl CycleEffects,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fatal {
             return Err(e);
         }
@@ -437,7 +562,7 @@ impl NativeMotion {
             return Err(Error::Sequence);
         }
         self.standing_pending = false;
-        let result = self.standing_inner(game, traffic, ground);
+        let result = self.standing_inner(game, traffic, ground, effects);
         if let Err(e) = result {
             self.fatal = Some(e);
         }
@@ -456,6 +581,7 @@ impl NativeMotion {
         game: &mut Game,
         traffic: &mut impl StandingTrafficAccess,
         ground: &impl Ground,
+        effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
         self.candidates.values.clear();
         self.standing_hits.clear();
@@ -536,7 +662,7 @@ impl NativeMotion {
             if traffic.vehicle(hit.actor).is_none() || (hit.closing <= 3.5 && hit.pen < 0.25) {
                 continue;
             }
-            self.resolve_standing(game, traffic, ground, hit)?;
+            self.resolve_standing(game, traffic, ground, hit, effects)?;
         }
         Ok(())
     }
@@ -546,6 +672,7 @@ impl NativeMotion {
         traffic: &mut impl StandingTrafficAccess,
         ground: &impl Ground,
         hit: StandingHit,
+        effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
         let a = traffic.vehicle(hit.actor).ok_or(Error::Provider)?;
         let bi = match hit.body {
@@ -582,6 +709,9 @@ impl NativeMotion {
         }
         if shunt && self.loose.len() == self.limits.loose {
             return Err(Error::Limit);
+        }
+        if shunt {
+            effects.preflight(Key::City(hit.actor), &a.car)?;
         }
         let ai = if shunt {
             if hit.actor.slot() as usize >= self.indices.len() {
@@ -628,6 +758,14 @@ impl NativeMotion {
                 &mut game.car,
             )
         };
+        if shunt {
+            effects.throw_rider(
+                Key::City(hit.actor),
+                a,
+                [a.vx, a.vy],
+                u8::from(hit.closing > 9.),
+            )?;
+        }
         let ia = if shunt { 1. / a.mass() } else { 0. };
         let ib = if kinematic_b { 0. } else { 1. / b.mass() };
         let contact = body_contact::resolve(
@@ -652,7 +790,8 @@ impl NativeMotion {
             kinematic_b,
         });
         if shunt {
-            body_contact::smash(a, b, contact, true, false).map_err(Error::Contact)?;
+            body_contact::smash_for_roles(a, Role::Loose, b, b_role, contact, true, false)
+                .map_err(Error::Contact)?;
         }
         if let Some(i) = bi {
             self.loose[i].settled = false;
@@ -674,6 +813,7 @@ impl NativeMotion {
         game: &mut Game,
         traffic: &mut impl TrafficAccess,
         ground: &impl Ground,
+        effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
         let mut foreground_done = false;
         let count = self.active.len() + usize::from(game.driving);
@@ -731,11 +871,12 @@ impl NativeMotion {
                     return Err(Error::Limit);
                 }
                 self.counters.pairs += 1;
-                self.pair(game, traffic, ground, a, b, &ca)?;
+                self.pair(game, traffic, ground, a, b, &ca, effects)?;
             }
         }
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)] // Actual source bodies, frozen circles and effects remain separate owners.
     fn pair(
         &mut self,
         game: &mut Game,
@@ -744,6 +885,7 @@ impl NativeMotion {
         a: Key,
         b: Key,
         ca: &body_contact::Circles,
+        effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
         let ai = match a {
             Key::Foreground => None,
@@ -818,7 +960,11 @@ impl NativeMotion {
         if !kinematic_b {
             presentation::car_transform(bc, bsupport, ground).map_err(|_| Error::MissingBody)?;
         }
-        let shunt = is_traffic && !kinematic_b && body_contact::center_closing(ac, bc) > 3.5;
+        let closing = body_contact::center_closing(ac, bc);
+        let shunt = is_traffic && !kinematic_b && closing > 3.5;
+        if shunt {
+            effects.preflight(b, bc)?;
+        }
         if self.events.len() == self.limits.events {
             return Err(Error::Limit);
         }
@@ -889,6 +1035,9 @@ impl NativeMotion {
             ),
             _ => return Err(Error::Provider),
         };
+        if shunt {
+            effects.throw_rider(b, bc, [ac.vx, ac.vy], u8::from(closing > 9.))?;
+        }
         let ia = if kinematic_a { 0. } else { 1. / ac.mass() };
         let ib = if br == Role::Traffic || kinematic_b {
             0.
@@ -907,7 +1056,8 @@ impl NativeMotion {
                 kinematic_a,
                 kinematic_b,
             });
-            body_contact::smash(ac, bc, c, br != Role::Traffic, false).map_err(Error::Contact)?;
+            body_contact::smash_for_roles(ac, ar, bc, br, c, br != Role::Traffic, false)
+                .map_err(Error::Contact)?;
             if let Some(i) = ai {
                 self.loose[i].settled = false;
             }

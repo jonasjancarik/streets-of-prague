@@ -600,6 +600,24 @@ impl NativeTraffic {
         dead_code,
         reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
     )]
+    pub fn visit_cycle_cars_mut(
+        &mut self,
+        visit: &mut impl FnMut(CityActorId, &mut Car) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        let result = self
+            .traffic
+            .vehicles_mut()
+            .filter(|v| v.car.two_wheel().is_some())
+            .try_for_each(|v| visit(v.id(), &mut v.car));
+        self.latch(result)
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
+    )]
     pub fn cycle_poses(&self) -> &[CyclePose] {
         &self.cycle_poses
     }

@@ -1,4 +1,7 @@
 #[allow(dead_code)]
+#[path = "../src/native_crowd.rs"]
+mod native_crowd;
+#[allow(dead_code)]
 #[path = "../src/native_motion.rs"]
 mod native_motion;
 #[allow(dead_code)]

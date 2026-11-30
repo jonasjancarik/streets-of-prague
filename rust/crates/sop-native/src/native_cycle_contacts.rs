@@ -1,0 +1,278 @@
+//! Actual retained native cycle side effects. Uses the same NativeKnown world,
+//! Crowd, gameplay RNG and city leases; no alternate movement or render-ready flag.
+use crate::{
+    native_crowd::{EjectionInput, NativeCrowd},
+    native_motion::{self, CycleEffects, Key},
+};
+use serde::Serialize;
+use sop_core::{
+    city_identity::CityActorId,
+    crowd::{Person, Wardrobe},
+    driving::{
+        Car, CourierColour,
+        cycle::{bags, ejection},
+    },
+    network::{GraphBudget, NetworkError, WalkGraph},
+    play::Ground,
+};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Sequence,
+    Limit,
+    Crowd(NetworkError),
+    Bag(bags::Error),
+    Ejection(ejection::Error),
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "native cycle contacts: {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Event {
+    pub car: CityActorId,
+    pub person: CityActorId,
+    pub bag: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct BagPose {
+    pub bag_id: u64,
+    pub colour: CourierColour,
+    pub x: f64,
+    pub y: f64,
+    pub height: f64,
+    pub age: f64,
+    pub model: [[f32; 4]; 4],
+}
+pub struct Inputs<'a> {
+    pub crowd: &'a mut NativeCrowd,
+    pub graph: &'a WalkGraph,
+    pub wardrobe: Wardrobe,
+    pub random: &'a mut dyn FnMut() -> f64,
+    pub ready: &'a mut dyn FnMut(&Person) -> bool,
+}
+pub struct NativeCycleContacts {
+    bags: bags::Bags,
+    throw: ejection::ThrowRider,
+    events: Vec<Event>,
+    poses: Vec<BagPose>,
+    next: Vec<BagPose>,
+    stamp: Option<u64>,
+    fault: Option<Error>,
+    work: usize,
+}
+pub struct Step<'a, 'b, G> {
+    owner: &'a mut NativeCycleContacts,
+    world: &'a G,
+    input: &'a mut Inputs<'b>,
+}
+impl NativeCycleContacts {
+    pub fn new(budget: &GraphBudget) -> Result<Self, Error> {
+        fn reserve<T>(n: usize) -> Result<Vec<T>, Error> {
+            let mut v = Vec::new();
+            v.try_reserve_exact(n).map_err(|_| Error::Limit)?;
+            Ok(v)
+        }
+        Ok(Self {
+            bags: bags::Bags::new(budget, 128).map_err(|_| Error::Limit)?,
+            throw: Default::default(),
+            events: reserve(8)?,
+            poses: reserve(128)?,
+            next: reserve(128)?,
+            stamp: None,
+            fault: None,
+            work: 0,
+        })
+    }
+    pub fn fault(&self) -> Option<Error> {
+        self.fault
+    }
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+    pub fn bag_poses(&self) -> &[BagPose] {
+        &self.poses
+    }
+    pub fn bags(&self) -> &[bags::Bag] {
+        self.bags.list()
+    }
+    pub fn stamp(&self) -> Option<u64> {
+        self.stamp
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.bags.retained_bytes()
+            + self.events.capacity() * std::mem::size_of::<Event>()
+            + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<BagPose>()
+    }
+    /// Bridge invokes only for an actual new successful Traffic step, after Crowd
+    /// update and before both body passes. Initialization/Held never ages bags.
+    pub fn begin_step<'a, 'b, G: Ground>(
+        &'a mut self,
+        stamp: u64,
+        dt: f64,
+        eye: [f64; 2],
+        world: &'a G,
+        input: &'a mut Inputs<'b>,
+    ) -> Result<Step<'a, 'b, G>, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if stamp == 0 || self.stamp.is_some_and(|s| stamp <= s) {
+            return Err(Error::Sequence);
+        }
+        if !dt.is_finite() || !(0. ..=0.05).contains(&dt) || !eye.into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid);
+        }
+        self.events.clear();
+        self.stamp = Some(stamp);
+        self.work = 0;
+        let result = self
+            .bags
+            .update(dt, eye, &mut |x, y| {
+                if !world.ready(x, y) {
+                    return Err(bags::Error::Unready);
+                }
+                let z = world.height(x, y);
+                if z.is_finite() {
+                    Ok(z)
+                } else {
+                    Err(bags::Error::Invalid)
+                }
+            })
+            .map_err(Error::Bag);
+        if let Err(e) = result {
+            self.fault = Some(e);
+            return Err(e);
+        }
+        Ok(Step {
+            owner: self,
+            world,
+            input,
+        })
+    }
+    /// One post-contact CPU packet extraction. Newly dropped bags are age0 and
+    /// use actual source heading/height. Failed publication retains the old packet.
+    pub fn refresh_poses(&mut self) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        self.next.clear();
+        for b in self.bags.list() {
+            let m = glam::DMat4::from_translation(glam::DVec3::new(b.x, b.height, -b.y))
+                * glam::DMat4::from_rotation_y(b.heading);
+            let m = m.as_mat4();
+            if !m.is_finite() {
+                self.fault = Some(Error::Invalid);
+                return Err(Error::Invalid);
+            }
+            if self.next.len() == 128 {
+                self.fault = Some(Error::Limit);
+                return Err(Error::Limit);
+            }
+            self.next.push(BagPose {
+                bag_id: b.id,
+                colour: b.colour,
+                x: b.x,
+                y: b.y,
+                height: b.height,
+                age: b.age,
+                model: m.to_cols_array_2d(),
+            });
+        }
+        std::mem::swap(&mut self.poses, &mut self.next);
+        Ok(())
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","carried_bag_pickup","player_cycle_boarding"]})
+    }
+}
+impl<G: Ground> CycleEffects for Step<'_, '_, G> {
+    fn preflight(&mut self, key: Key, car: &Car) -> Result<(), native_motion::Error> {
+        if self.owner.fault.is_some() {
+            return Err(native_motion::Error::Provider);
+        }
+        if car.two_wheel().is_none() || car.rider.is_none() {
+            return Ok(());
+        }
+        let Key::City(_) = key else {
+            return Err(native_motion::Error::MissingCycleEffects);
+        };
+        if self.owner.events.len() == 8 {
+            return Err(native_motion::Error::Limit);
+        }
+        self.input
+            .crowd
+            .preflight_cycle_ejection(self.input.graph)
+            .map_err(|e| {
+                self.owner.fault = Some(Error::Crowd(e));
+                native_motion::Error::Provider
+            })?;
+        if car.courier.is_some() {
+            self.owner.bags.can_drop().map_err(|e| {
+                self.owner.fault = Some(Error::Bag(e));
+                native_motion::Error::Provider
+            })?;
+        }
+        Ok(())
+    }
+    fn throw_rider(
+        &mut self,
+        key: Key,
+        car: &mut Car,
+        velocity: [f64; 2],
+        hurt: u8,
+    ) -> Result<(), native_motion::Error> {
+        self.preflight(key, car)?;
+        if car.two_wheel().is_none() {
+            return Ok(());
+        }
+        let had_rider = car.rider.is_some();
+        let mut input = EjectionInput {
+            graph: self.input.graph,
+            owner: &mut self.owner.throw,
+            bags: &mut self.owner.bags,
+            wardrobe: self.input.wardrobe,
+            random: self.input.random,
+            ready: self.input.ready,
+        };
+        let result = self
+            .input
+            .crowd
+            .throw_cycle_rider(self.world, car, velocity, hurt, &mut input);
+        self.owner.work = self
+            .owner
+            .work
+            .checked_add(self.owner.throw.work())
+            .filter(|w| *w <= 1_000_000)
+            .ok_or_else(|| {
+                self.owner.fault = Some(Error::Limit);
+                native_motion::Error::Limit
+            })?;
+        match result {
+            Ok(Some(out)) => {
+                let Key::City(id) = key else {
+                    return Err(native_motion::Error::MissingCycleEffects);
+                };
+                self.owner.events.push(Event {
+                    car: id,
+                    person: out.person,
+                    bag: out.bag,
+                });
+                Ok(())
+            }
+            Ok(None) => {
+                if had_rider {
+                    self.owner.fault = Some(Error::Invalid);
+                    return Err(native_motion::Error::Provider);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.owner.fault = Some(Error::Ejection(e));
+                Err(native_motion::Error::Provider)
+            }
+        }
+    }
+}

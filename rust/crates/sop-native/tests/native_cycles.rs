@@ -1,0 +1,284 @@
+// Actual native owners/controllers with focused analytic NativeKnown world.
+// This does not install a GPU asset or mint live resource readiness.
+#[allow(dead_code)]
+#[path = "../src/native_crowd.rs"]
+mod native_crowd;
+#[allow(dead_code)]
+#[path = "../src/native_motion.rs"]
+mod native_motion;
+#[allow(dead_code)]
+#[path = "../src/native_motion_bridge.rs"]
+mod native_motion_bridge;
+#[allow(dead_code)]
+#[path = "../src/native_person_contacts.rs"]
+mod native_person_contacts;
+#[allow(dead_code)]
+#[path = "../src/native_traffic.rs"]
+mod native_traffic;
+use native_crowd::NativeCrowd;
+use native_motion::NativeMotion;
+use native_motion_bridge::{NativeMotionBridge, cycles};
+use native_traffic::{Candidates, Density, Frame, NativeTraffic, Profile, VehicleAdmission};
+use serde_json::json;
+use sop_core::{
+    city_identity::CityIds,
+    crowd::Wardrobe,
+    driving::{Car, Controls},
+    network::{DriveGraph, GraphBudget, GraphLimits, WalkGraph},
+    play::{Game, Ground, PlayOptions},
+    traffic::traffic_wanted,
+};
+struct World {
+    edge: bool,
+}
+impl Ground for World {
+    fn height(&self, _: f64, _: f64) -> f64 {
+        0.
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        false
+    }
+    fn ready(&self, x: f64, _: f64) -> bool {
+        !self.edge || x < 20.
+    }
+}
+fn frame<'a>(
+    g: &'a Game,
+    edges: &'a [std::sync::Arc<sop_core::network::DriveEdge>],
+    off: &'a mut dyn FnMut(f64, f64) -> bool,
+) -> Frame<'a> {
+    Frame {
+        game: g,
+        dt: 1. / 60.,
+        clock: 0.,
+        density: Density {
+            graphics: 1. / f64::from(traffic_wanted(0.).unwrap()),
+            country: 1.,
+            quiet: false,
+        },
+        edges: Candidates::Ready(edges),
+        offscreen: off,
+        profile: Profile::NativeKnownActors,
+    }
+}
+#[test]
+fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases() {
+    let f: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/cycle_admission.json"
+    ))
+    .unwrap();
+    let case = f["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| {
+            c["kind"] == "bike"
+                && c["box"] == true
+                && c["wardrobe"]["cold"] == 0
+                && c["wardrobe"]["warm"] == 0.4
+        })
+        .unwrap();
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 1024).unwrap();
+    let mut drive = DriveGraph::with_budget(budget.clone());
+    let _db = drive
+        .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+        .unwrap();
+    let mut walk = WalkGraph::with_budget(budget.clone());
+    let _wb=walk.add_batch(serde_json::from_value(json!([{"id":"walk","u":"w0","v":"w1","pts":[[-30,-3],[0,-3],[30,-3],[60,-3],[100,-3]],"hw":"footway","width":4}])).unwrap()).unwrap();
+    let mut crowd = NativeCrowd::new_with_capacity(&walk, ids.clone(), 1, 8).unwrap();
+    assert_eq!(crowd.spare_ejections(), 7);
+    let mut traffic = NativeTraffic::new(&drive, ids.clone(), Default::default()).unwrap();
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut bridge = NativeMotionBridge::new().unwrap();
+    let mut state = cycles::NativeCycleContacts::new(&budget).unwrap();
+    let mut contacts =
+        native_person_contacts::NativePersonContacts::new(Default::default()).unwrap();
+    let edges = [drive.edges()[0].clone()];
+    let mut game = Game::default();
+    let world = World { edge: false };
+    let mut draws = 0;
+    let mut r = || {
+        let v = case["random"][draws].as_f64().unwrap_or(0.5);
+        draws += 1;
+        v
+    };
+    let mut off = |_, _| false;
+    let wardrobe = Wardrobe::default();
+    let admission = VehicleAdmission {
+        wardrobe,
+        spare_ejections: crowd.spare_ejections(),
+    };
+    traffic
+        .initialize_vehicles(
+            &drive,
+            &world,
+            &mut frame(&game, &edges, &mut off),
+            &mut r,
+            admission,
+            &mut |_| true,
+        )
+        .unwrap();
+    let original = traffic.cycle_poses()[0];
+    let id = original.id;
+    assert_eq!(original.rider.unwrap().seed, None);
+    crowd
+        .prepare_first(&walk, &world, [-20., -3.], wardrobe, &mut r)
+        .unwrap();
+    let civilian = crowd.admit(&world, &mut |_| true).unwrap().unwrap();
+    assert_eq!(crowd.spare_ejections(), 7);
+    game.driving = true;
+    game.car = Car::new(original.x - 2.8, original.y + 0.05, 0.);
+    game.car.vx = 16.;
+    game.tick_with_options(
+        &world,
+        Controls::default(),
+        1. / 60.,
+        PlayOptions {
+            external_person_contacts: true,
+            ..Default::default()
+        },
+    );
+    motion
+        .advance_loose_guarded(&world, 1. / 60., false)
+        .unwrap();
+    crowd.prepare_frame(&world).unwrap();
+    let admission = VehicleAdmission {
+        wardrobe,
+        spare_ejections: crowd.spare_ejections(),
+    };
+    let receipt = bridge
+        .step_traffic_with_vehicles(
+            &drive,
+            &world,
+            &mut traffic,
+            &motion,
+            &mut frame(&game, &edges, &mut off),
+            crowd.pre_traffic(),
+            &mut r,
+            admission,
+            &mut |_| true,
+        )
+        .unwrap();
+    assert!(receipt.updated);
+    crowd
+        .update_before_contacts(
+            &walk,
+            &world,
+            &game,
+            &traffic,
+            &motion,
+            1. / 60.,
+            true,
+            1.,
+            false,
+            &mut r,
+            &mut |_, _| true,
+        )
+        .unwrap();
+    bridge
+        .collide_with_cycles(
+            &mut motion,
+            &mut traffic,
+            &mut game,
+            &world,
+            &mut state,
+            &mut cycles::Inputs {
+                crowd: &mut crowd,
+                graph: &walk,
+                wardrobe,
+                random: &mut r,
+                ready: &mut |_| true,
+            },
+        )
+        .unwrap();
+    assert!(motion.events().iter().any(|e| e.detached == Some(id)));
+    assert_eq!(state.events().len(), 1);
+    let event = state.events()[0];
+    assert_eq!(event.car, id);
+    assert_ne!(event.person, civilian);
+    assert!(event.bag.is_some());
+    assert_eq!(traffic.agents().len(), 0);
+    assert_eq!(motion.loose().len(), 1);
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    assert!(motion.loose()[0].vehicle().car.physical.is_none());
+    assert_eq!(motion.loose()[0].vehicle().car.rider, None);
+    contacts
+        .step(
+            &mut crowd,
+            &mut game,
+            &traffic,
+            &motion,
+            &world,
+            1. / 60.,
+            true,
+            &mut r,
+        )
+        .unwrap();
+    crowd.refresh(&world).unwrap();
+    let fallen = crowd.poses().iter().find(|p| p.id == event.person).unwrap();
+    assert_eq!(fallen.state, sop_core::crowd::State::Down);
+    assert!(fallen.then.is_some());
+    assert_eq!(fallen.rider_seed, None);
+    bridge
+        .advance_cycle_presentation(&mut traffic, &mut motion, 1. / 60.)
+        .unwrap();
+    bridge
+        .refresh_poses_with_cycles(&motion, &mut traffic, &world, &mut state)
+        .unwrap();
+    assert_eq!(bridge.loose_poses().len(), 0);
+    assert_eq!(bridge.loose_cycle_poses().len(), 1);
+    let loose = bridge.loose_cycle_poses()[0];
+    assert_eq!(loose.id, id);
+    assert_eq!(loose.courier, None);
+    assert_eq!(loose.rider, None);
+    assert_eq!(state.bag_poses().len(), 1);
+    assert_eq!(state.bag_poses()[0].age, 0.);
+    assert_eq!(ids.available(), 1021);
+    let available = ids.available();
+    // The same CPU objects/leases survive pause/GPU-resource-only recreation.
+    let before = serde_json::to_value(state.bag_poses()).unwrap();
+    assert!(
+        !motion
+            .advance_loose_guarded(&world, 1. / 60., true)
+            .unwrap()
+    );
+    bridge
+        .refresh_poses_with_cycles(&motion, &mut traffic, &world, &mut state)
+        .unwrap();
+    assert_eq!(serde_json::to_value(state.bag_poses()).unwrap(), before);
+    assert_eq!(ids.available(), available);
+    let x = loose.x;
+    motion
+        .advance_loose_guarded(&world, 1. / 60., false)
+        .unwrap();
+    assert_ne!(motion.loose()[0].vehicle().car.x, x);
+    motion.finish_frame_without_contacts().unwrap();
+    bridge.refresh_poses(&motion, &mut traffic, &world).unwrap();
+    let x = motion.loose()[0].vehicle().car.x;
+    motion
+        .advance_loose_guarded(&World { edge: true }, 1. / 60., false)
+        .unwrap();
+    assert!(motion.loose()[0].held());
+    assert_eq!(motion.loose()[0].vehicle().car.x, x);
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    motion.finish_frame_without_contacts().unwrap();
+    bridge
+        .refresh_poses(&motion, &mut traffic, &World { edge: true })
+        .unwrap();
+    assert_eq!(bridge.loose_cycle_poses()[0].id, id);
+    assert_eq!(ids.available(), available);
+    motion
+        .advance_loose_guarded(&world, 1. / 60., false)
+        .unwrap();
+    assert!(!motion.loose()[0].held());
+    motion.finish_frame_without_contacts().unwrap();
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    assert!(crowd.retire(event.person));
+    assert!(crowd.retire(civilian));
+    assert_eq!(ids.available(), 1023);
+    drop(bridge);
+    drop(motion);
+    drop(traffic);
+    assert_eq!(ids.available(), 1024);
+}

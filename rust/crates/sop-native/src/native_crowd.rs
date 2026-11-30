@@ -9,6 +9,10 @@ use serde::Serialize;
 use sop_core::{
     city_identity::{CityActorId, CityIds},
     crowd::{self, Appearance, Crowd, Environment, Person, PlayerFoot, Threat, Wardrobe},
+    driving::{
+        Car,
+        cycle::{bags, ejection},
+    },
     interaction::distance,
     network::{NetworkError, WalkGraph},
     play::{Game, Ground, View},
@@ -28,6 +32,10 @@ pub struct Pose {
     pub state: crowd::State,
     pub pace: f64,
     pub animation: AnimationState,
+    pub then: Option<[f64; 2]>,
+    pub hurt: Option<f64>,
+    pub grave: bool,
+    pub rider_seed: Option<u64>,
     pub transform: Transform,
     pub held: bool,
 }
@@ -114,11 +122,26 @@ pub struct Receipt {
     pub held: usize,
     pub work: usize,
 }
+/// Exact borrowed source providers for one synchronous throwRider execution.
+#[allow(
+    dead_code,
+    reason = "Actual cycle contact path is additive until main installs its consumers"
+)]
+pub(crate) struct EjectionInput<'a> {
+    pub graph: &'a WalkGraph,
+    pub owner: &'a mut ejection::ThrowRider,
+    pub bags: &'a mut bags::Bags,
+    pub wardrobe: Wardrobe,
+    pub random: &'a mut dyn FnMut() -> f64,
+    pub ready: &'a mut dyn FnMut(&Person) -> bool,
+}
 pub struct NativeCrowd {
     core: Crowd,
     ids: CityIds,
     revision: Option<u64>,
     limit: usize,
+    capacity: usize,
+    ambient_actors: Vec<CityActorId>,
     poses: Vec<Pose>,
     next: Vec<Pose>,
     people: Vec<PersonObstacle>,
@@ -132,10 +155,28 @@ pub struct NativeCrowd {
 }
 impl NativeCrowd {
     pub fn new(graph: &WalkGraph, ids: CityIds, limit: usize) -> Result<Self, NetworkError> {
+        Self::new_with_capacity(graph, ids, limit, limit)
+    }
+    /// Ambient target and reserved source ejection slots are independent. The
+    /// bounded preview defaults to ambient1/capacity8 in the actual host.
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its first-person cohort"
+    )]
+    pub fn new_with_capacity(
+        graph: &WalkGraph,
+        ids: CityIds,
+        ambient: usize,
+        capacity: usize,
+    ) -> Result<Self, NetworkError> {
+        if capacity == 0 || capacity > 8 || ambient > capacity {
+            return Err(NetworkError::Limit("native crowd capacity"));
+        }
+        let limit = ambient;
         let core = Crowd::new(
             graph,
             crowd::Limits {
-                people: limit,
+                people: capacity,
                 ..Default::default()
             },
         )?;
@@ -144,9 +185,11 @@ impl NativeCrowd {
             ids,
             revision: None,
             limit,
-            poses: Vec::with_capacity(limit),
-            next: Vec::with_capacity(limit),
-            people: Vec::with_capacity(limit),
+            capacity,
+            ambient_actors: Vec::with_capacity(limit),
+            poses: Vec::with_capacity(capacity),
+            next: Vec::with_capacity(capacity),
+            people: Vec::with_capacity(capacity),
             velocities: vec![None; 1024],
             threats: Vec::with_capacity(1025),
             held: [false; 8],
@@ -155,6 +198,102 @@ impl NativeCrowd {
             last_traffic: None,
             prepared: false,
         })
+    }
+    pub fn spare_ejections(&self) -> usize {
+        if self.fault().is_some() || self.core.pending().is_some() {
+            return 0;
+        }
+        let ambient = self.limit.saturating_sub(self.ambient_actors.len());
+        self.core
+            .available()
+            .min(self.ids.available())
+            .saturating_sub(ambient)
+    }
+    #[allow(dead_code, reason = "Additive cycle contact host API")]
+    pub(crate) fn preflight_cycle_ejection(&self, graph: &WalkGraph) -> Result<(), NetworkError> {
+        if let Some(e) = self.fault() {
+            return Err(e);
+        }
+        if self.spare_ejections() == 0 {
+            return Err(NetworkError::Limit("reserved native ejection slots"));
+        }
+        self.core.preflight_spawn_at(graph, &self.ids)
+    }
+    #[allow(dead_code, reason = "Additive cycle contact host API")]
+    pub(crate) fn throw_cycle_rider(
+        &mut self,
+        world: &impl Ground,
+        car: &mut Car,
+        velocity: [f64; 2],
+        hurt: u8,
+        input: &mut EjectionInput<'_>,
+    ) -> Result<Option<ejection::Ejected>, ejection::Error> {
+        let env = NativeEnvironment {
+            ground: world,
+            traffic: None,
+            velocities: &[],
+            foreground: [0.; 2],
+        };
+        let mut height = |x, y| {
+            if !world.ready(x, y) {
+                return Err(bags::Error::Unready);
+            }
+            let z = world.height(x, y);
+            if z.is_finite() {
+                Ok(z)
+            } else {
+                Err(bags::Error::Invalid)
+            }
+        };
+        let mut context = ejection::Context {
+            graph: input.graph,
+            env: &env,
+            ids: &self.ids,
+            crowd: &mut self.core,
+            bags: input.bags,
+            wardrobe: input.wardrobe,
+            random: input.random,
+            ready: input.ready,
+            height: &mut height,
+        };
+        let result = input.owner.run(car, velocity, hurt, &mut context);
+        if result.is_err() && input.owner.fault().is_some() {
+            self.fault = Some(NetworkError::Invalid("native rider ejection failed"));
+        }
+        if let Ok(Some(out)) = result {
+            let i = self
+                .core
+                .people()
+                .iter()
+                .position(|p| p.id() == out.person)
+                .ok_or(ejection::Error::Invalid)?;
+            self.held[i] = false;
+            self.prepared = false;
+        }
+        result
+    }
+    /// Explicit source owner retirement; no invented distance/population policy.
+    #[allow(
+        dead_code,
+        reason = "Source actor retirement is driven by actual later consumers"
+    )]
+    pub fn retire(&mut self, id: CityActorId) -> bool {
+        let Some(i) = self.core.people().iter().position(|p| p.id() == id) else {
+            return false;
+        };
+        let last = self.core.people().len() - 1;
+        let held = self.held[last];
+        if !self.core.retire(id) {
+            return false;
+        }
+        self.held[i] = held;
+        self.held[last] = false;
+        self.ambient_actors.retain(|p| *p != id);
+        self.poses.retain(|p| p.id != id);
+        self.next.clear();
+        self.rebuild_people();
+        self.prepared = false;
+        true
     }
     pub fn pending(&self) -> Option<&Person> {
         self.core.pending()
@@ -204,6 +343,7 @@ impl NativeCrowd {
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
             + self.velocities.capacity() * std::mem::size_of::<Option<Velocity>>()
             + self.threats.capacity() * std::mem::size_of::<Threat>()
+            + self.ambient_actors.capacity() * std::mem::size_of::<CityActorId>()
     }
     pub fn sync_graph(&mut self, graph: &WalkGraph, revision: u64) -> Result<(), NetworkError> {
         if let Some(e) = self.fault() {
@@ -231,7 +371,7 @@ impl NativeCrowd {
         if self.pending().is_some() {
             return Ok(true);
         }
-        if self.core.people().len() >= self.limit
+        if self.ambient_actors.len() >= self.limit
             || graph.edges().is_empty()
             || !ground.ready(near[0], near[1])
         {
@@ -265,6 +405,7 @@ impl NativeCrowd {
         };
         let id = self.core.admit(&self.ids, ready)?;
         if let Some(id) = id {
+            self.ambient_actors.push(id);
             let a = self
                 .core
                 .people_mut()
@@ -542,6 +683,10 @@ impl NativeCrowd {
                     state: p.state,
                     pace: p.pace,
                     animation: p.animation,
+                    then: p.then,
+                    hurt: p.hurt,
+                    grave: p.grave,
+                    rider_seed: p.rider_seed,
                     transform: Transform {
                         origin: [p.x, p.y, height + p.z],
                         axes: [[cos, sin, 0.], [-sin, cos, 0.], [0., 0., 1.]],
@@ -575,7 +720,7 @@ impl NativeCrowd {
         });
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"active":self.poses.len(),"steps":self.steps,
+        serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"capacity":self.capacity,"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
             "pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
             "fault":self.fault().map(|e|format!("{e:?}")),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","umbrellas"]})

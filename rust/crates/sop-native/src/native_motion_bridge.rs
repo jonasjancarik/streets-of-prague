@@ -1,16 +1,27 @@
 //! NativeKnownActors live ownership bridge. No renderer/GPU owner or substitute
 //! actors live here. Main owns the Game/Clock order and keeps these CPU owners
 //! across pause and GPU recovery.
+#[allow(
+    dead_code,
+    reason = "Cycle host resources remain gated until main installs all consumers"
+)]
+#[path = "native_cycle_contacts.rs"]
+pub mod cycles;
 use crate::{
     native_motion::{self, Key, NativeMotion, TrafficAccess},
-    native_traffic::{self, BodyKey, ExternalBody, Frame, Held, NativeTraffic, Pose, Receipt},
+    native_traffic::{
+        self, BodyKey, CyclePose, ExternalBody, Frame, Held, NativeTraffic, Pose, Receipt,
+        VehicleAdmission,
+    },
 };
 use sop_core::{
     city_identity::CityActorId,
+    driving::VehicleKind,
     network::{DriveGraph, NetworkError},
     play::{Game, Ground},
     presentation,
     traffic::CityVehicle,
+    traffic::VehicleNeed,
     vehicle::FourWheelClass,
 };
 
@@ -22,6 +33,7 @@ pub enum Error {
     Limit,
     Sequence,
     Ownership,
+    Cycle(cycles::Error),
 }
 impl native_motion::StandingTrafficAccess for Access<'_> {
     fn traffic_actors(
@@ -66,6 +78,7 @@ impl std::fmt::Display for Error {
             Self::Limit => f.write_str("native motion bridge limit"),
             Self::Sequence => f.write_str("native motion bridge phase mismatch"),
             Self::Ownership => f.write_str("duplicate native body ownership"),
+            Self::Cycle(e) => write!(f, "{e}"),
         }
     }
 }
@@ -101,13 +114,23 @@ impl TrafficAccess for Access<'_> {
         self.0.take_for_shunt(id)
     }
 }
+enum BodyReadiness<'a> {
+    Legacy(&'a mut dyn FnMut(FourWheelClass) -> bool),
+    #[allow(
+        dead_code,
+        reason = "Additive cycle readiness overload remains gated in old main"
+    )]
+    Vehicles(VehicleAdmission, &'a mut dyn FnMut(VehicleNeed) -> bool),
+}
 pub struct NativeMotionBridge {
     external: Vec<ExternalBody>,
     poses: Vec<Pose>,
     next: Vec<Pose>,
+    cycle_poses: Vec<CyclePose>,
+    next_cycles: Vec<CyclePose>,
     colors: Vec<Option<(CityActorId, [f32; 4])>>,
     seen: Vec<Option<CityActorId>>,
-    pending: Option<(u64, Receipt)>,
+    pending: Option<(u64, Receipt, f64)>,
     fault: Option<Error>,
     skipped: Option<Held>,
 }
@@ -126,12 +149,52 @@ impl NativeMotionBridge {
             external: reserve(1024)?,
             poses: reserve(1024)?,
             next: reserve(1024)?,
+            cycle_poses: reserve(1024)?,
+            next_cycles: reserve(1024)?,
             colors,
             seen,
             pending: None,
             fault: None,
             skipped: None,
         })
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel path"
+    )]
+    pub fn loose_cycle_poses(&self) -> &[CyclePose] {
+        &self.cycle_poses
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel path"
+    )]
+    pub fn merged_cycle_poses<'a>(
+        &'a self,
+        traffic: &'a NativeTraffic,
+    ) -> impl Iterator<Item = &'a CyclePose> {
+        traffic.cycle_poses().iter().chain(&self.cycle_poses)
+    }
+    /// Real source CPU presentation phase. Actual close-rider claims stay in
+    /// the host view, which mutates these same leased cars before extraction.
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel path"
+    )]
+    pub fn advance_cycle_presentation(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        dt: f64,
+    ) -> Result<(), Error> {
+        if traffic.mounted_riders() + motion.mounted_riders() > 7 {
+            return Err(Error::Limit);
+        }
+        let result = traffic
+            .advance_cycle_presentation(dt)
+            .map_err(Error::Traffic)
+            .and_then(|_| motion.advance_cycle_presentation(dt).map_err(Error::Motion));
+        self.latch(result)
     }
     pub fn loose_poses(&self) -> &[Pose] {
         &self.poses
@@ -176,6 +239,57 @@ impl NativeMotionBridge {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, Error> {
+        self.step_traffic_impl(
+            graph,
+            world,
+            traffic,
+            motion,
+            frame,
+            people,
+            random,
+            &mut BodyReadiness::Legacy(ready),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel path"
+    )]
+    pub fn step_traffic_with_vehicles(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        traffic: &mut NativeTraffic,
+        motion: &NativeMotion,
+        frame: &mut Frame<'_>,
+        people: &[native_traffic::PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+    ) -> Result<Receipt, Error> {
+        self.step_traffic_impl(
+            graph,
+            world,
+            traffic,
+            motion,
+            frame,
+            people,
+            random,
+            &mut BodyReadiness::Vehicles(admission, ready),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn step_traffic_impl(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        traffic: &mut NativeTraffic,
+        motion: &NativeMotion,
+        frame: &mut Frame<'_>,
+        people: &[native_traffic::PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut BodyReadiness<'_>,
+    ) -> Result<Receipt, Error> {
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -193,18 +307,29 @@ impl NativeMotionBridge {
                         .map_err(Error::Traffic)?,
                 );
             }
-            let receipt = traffic
-                .step_with_people(
+            let receipt = match ready {
+                BodyReadiness::Legacy(ready) => traffic.step_with_people(
                     graph,
                     world,
                     frame,
                     self.external.iter().copied(),
                     people,
                     random,
-                    ready,
-                )
-                .map_err(Error::Traffic)?;
-            self.pending = Some((traffic.step_sequence(), receipt));
+                    &mut |k| ready(k),
+                ),
+                BodyReadiness::Vehicles(admission, ready) => traffic.step_with_vehicles(
+                    graph,
+                    world,
+                    frame,
+                    self.external.iter().copied(),
+                    people,
+                    random,
+                    *admission,
+                    &mut |k| ready(k),
+                ),
+            }
+            .map_err(Error::Traffic)?;
+            self.pending = Some((traffic.step_sequence(), receipt, frame.dt));
             Ok(receipt)
         })();
         self.latch(result)
@@ -218,10 +343,35 @@ impl NativeMotionBridge {
         game: &mut Game,
         world: &impl Ground,
     ) -> Result<(), Error> {
+        self.collide_impl(motion, traffic, game, world, None)
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel path"
+    )]
+    pub fn collide_with_cycles(
+        &mut self,
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        game: &mut Game,
+        world: &impl Ground,
+        state: &mut cycles::NativeCycleContacts,
+        input: &mut cycles::Inputs<'_>,
+    ) -> Result<(), Error> {
+        self.collide_impl(motion, traffic, game, world, Some((state, input)))
+    }
+    fn collide_impl(
+        &mut self,
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        game: &mut Game,
+        world: &impl Ground,
+        cycles: Option<(&mut cycles::NativeCycleContacts, &mut cycles::Inputs<'_>)>,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fault {
             return Err(e);
         }
-        let Some((sequence, receipt)) = self.pending.take() else {
+        let Some((sequence, receipt, dt)) = self.pending.take() else {
             return Err(Error::Sequence);
         };
         if sequence != traffic.step_sequence() {
@@ -230,10 +380,32 @@ impl NativeMotionBridge {
         }
         let result = if receipt.updated {
             self.skipped = None;
-            motion
-                .collide(game, &mut Access(traffic), world)
-                .and_then(|()| motion.collide_standing(game, &mut Access(traffic), world))
-                .map_err(Error::Motion)
+            if let Some((state, input)) = cycles {
+                let eye = if game.driving {
+                    [game.car.x, game.car.y]
+                } else {
+                    [game.walker.x, game.walker.y]
+                };
+                match state.begin_step(sequence, dt, eye, world, input) {
+                    Ok(mut effects) => motion
+                        .collide_with_cycles(game, &mut Access(traffic), world, &mut effects)
+                        .and_then(|()| {
+                            motion.collide_standing_with_cycles(
+                                game,
+                                &mut Access(traffic),
+                                world,
+                                &mut effects,
+                            )
+                        })
+                        .map_err(Error::Motion),
+                    Err(e) => Err(Error::Cycle(e)),
+                }
+            } else {
+                motion
+                    .collide(game, &mut Access(traffic), world)
+                    .and_then(|()| motion.collide_standing(game, &mut Access(traffic), world))
+                    .map_err(Error::Motion)
+            }
         } else {
             self.skipped = receipt.held;
             if motion.frame_pending() {
@@ -261,6 +433,7 @@ impl NativeMotionBridge {
         let result = (|| {
             traffic.refresh_poses(world).map_err(Error::Traffic)?;
             self.next.clear();
+            self.next_cycles.clear();
             self.seen.fill(None);
             for pose in traffic.poses() {
                 let slot = self
@@ -272,8 +445,18 @@ impl NativeMotionBridge {
                 }
                 *slot = Some(pose.id);
             }
+            for pose in traffic.cycle_poses() {
+                let slot = self
+                    .seen
+                    .get_mut(pose.id.slot() as usize)
+                    .ok_or(Error::Limit)?;
+                if slot.is_some() {
+                    return Err(Error::Ownership);
+                }
+                *slot = Some(pose.id);
+            }
             for v in motion.loose() {
-                if self.next.len() == 1024 {
+                if self.next.len() + self.next_cycles.len() == 1024 {
                     return Err(Error::Limit);
                 }
                 let vehicle = v.vehicle();
@@ -284,7 +467,6 @@ impl NativeMotionBridge {
                 }
                 *slot = Some(id);
                 let c = &vehicle.car;
-                let class = c.four_wheel().ok_or(Error::Pose)?.class;
                 let transform = if v.held() {
                     v.retained_transform().ok_or(Error::Pose)?
                 } else {
@@ -309,39 +491,78 @@ impl NativeMotionBridge {
                     *cached = Some((id, color));
                     color
                 };
-                self.next.push(Pose {
-                    id,
-                    class,
-                    paint: color,
-                    x: c.x,
-                    y: c.y,
-                    h: c.h,
-                    height,
-                    level: vehicle.support.level,
-                    vx: c.vx,
-                    vy: c.vy,
-                    braking: c.braking,
-                    angular_velocity: c.w,
-                    loose: true,
-                    broken: c.damage_state().map_or(0, |d| d.broken()),
-                    transform,
-                });
+                match c.kind() {
+                    VehicleKind::TwoWheel(kind) => self.next_cycles.push(CyclePose {
+                        id,
+                        kind,
+                        courier: c.courier,
+                        paint: color,
+                        x: c.x,
+                        y: c.y,
+                        h: c.h,
+                        height,
+                        level: vehicle.support.level,
+                        vx: c.vx,
+                        vy: c.vy,
+                        angular_velocity: c.w,
+                        loose: true,
+                        braking: c.braking,
+                        transform,
+                        ride: c.cycle_animation(),
+                        rider: c.cycle_rider(),
+                    }),
+                    VehicleKind::FourWheel(class) => self.next.push(Pose {
+                        id,
+                        class,
+                        paint: color,
+                        x: c.x,
+                        y: c.y,
+                        h: c.h,
+                        height,
+                        level: vehicle.support.level,
+                        vx: c.vx,
+                        vy: c.vy,
+                        braking: c.braking,
+                        angular_velocity: c.w,
+                        loose: true,
+                        broken: c.damage_state().map_or(0, |d| d.broken()),
+                        transform,
+                    }),
+                }
             }
             std::mem::swap(&mut self.poses, &mut self.next);
+            std::mem::swap(&mut self.cycle_poses, &mut self.next_cycles);
             Ok(())
         })();
+        self.latch(result)
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel path"
+    )]
+    pub fn refresh_poses_with_cycles(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        world: &impl Ground,
+        state: &mut cycles::NativeCycleContacts,
+    ) -> Result<(), Error> {
+        self.refresh_poses(motion, traffic, world)?;
+        let result = state.refresh_poses().map_err(Error::Cycle);
         self.latch(result)
     }
     pub fn scratch_bytes(&self) -> usize {
         self.external.capacity() * std::mem::size_of::<ExternalBody>()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()
+            + (self.cycle_poses.capacity() + self.next_cycles.capacity())
+                * std::mem::size_of::<CyclePose>()
             + self.colors.capacity() * std::mem::size_of::<Option<(CityActorId, [f32; 4])>>()
             + self.seen.capacity() * std::mem::size_of::<Option<CityActorId>>()
     }
     pub fn status(&self, motion: &NativeMotion) -> serde_json::Value {
         let c = motion.counters();
         serde_json::json!({"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
-            "loose":motion.loose().len(),"poses":self.poses,"skipped_contacts":self.skipped,
+            "loose":motion.loose().len(),"poses":self.poses,"cycles":self.cycle_poses,"skipped_contacts":self.skipped,
             "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
             "counters":{"queries":c.queries,"candidates":c.candidates,"pairs":c.pairs,"moved":c.moved,"held":c.held,"resumed":c.resumed,
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},
