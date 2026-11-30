@@ -89,3 +89,39 @@ mip uniform concurrently: 49,191,556 logical GPU bytes. The replacement shared
 generation is dropped before recreation. This overcounts disjoint resource
 lifetimes; it excludes opaque physical depth storage and driver allocation
 overhead, and is not a general renderer/device memory measurement.
+
+## Explicit reference derivative choice
+
+The first actual Native/recreated run (`stone-native-1796045000`) passed all
+coverage, repeated bytes, ten mip hashes and lifecycle gates, but each device
+failed 56 of 130 frozen pixel comparisons. The footprint's first mismatch was
+channel2 at (90,19), source0.3424568176/native0.3377523422. This is a failed
+candidate, not a reason to alter the frozen policy or exclude pixels.
+
+The frozen source calculates derivatives **after** facade unpacking; Native
+already preserved that operation. Its plain WGSL `dpdx`/`dpdy` requests do not
+pin coarse versus fine across backends. The exact reference compiler chain is:
+
+- Chromium revision `1de57fa19722fa6d6841d4f596c394d015580656`
+  [DEPS](https://chromium.googlesource.com/chromium/src/+/1de57fa19722fa6d6841d4f596c394d015580656/DEPS)
+  pins Dawn `6e24542436a3ef58d4a1110f01712da9afbff3e3`.
+- That Dawn revision's [HLSL printer](https://dawn.googlesource.com/dawn/+/6e24542436a3ef58d4a1110f01712da9afbff3e3/src/tint/lang/hlsl/writer/printer/printer.cc)
+  maps plain WGSL derivatives to `ddx`/`ddy`. Full file SHA256:
+  `177f3fd209b3b44e543fdfa2bdea06efee23556224c35c7ff102f9aabb9cf935`.
+- Its [DEPS](https://dawn.googlesource.com/dawn/+/6e24542436a3ef58d4a1110f01712da9afbff3e3/DEPS)
+  (SHA256 `e30817f8d9db9c3805e0cb669662921457d96f3d3c04290ad5dcb3f6648bf264`)
+  pins DXC `1527671533a955c40a7e43a68f767fde734c4cb5`.
+- That DXC revision's [HLOperationLower.cpp](https://github.com/microsoft/DirectXShaderCompiler/blob/1527671533a955c40a7e43a68f767fde734c4cb5/lib/HLSL/HLOperationLower.cpp)
+  maps default `ddx`/`ddy` to `DerivCoarseX`/`DerivCoarseY`. Full file SHA256:
+  `6fa4d197dcfe073b0ddf69945af32452e615631c2c69b595c33a52845502d960`.
+
+Cached Naga30.0.2 `src/back/spv/block.rs` instead maps unspecified control to
+`OpDPdx`/`OpDPdy`, and explicit coarse to `OpDPdxCoarse`/`OpDPdyCoarse`.
+The candidate now uses explicit coarse only for the source footprint. This
+preserves the pinned reference choice without asking the Vulkan driver to
+choose it. Naga IR tests check both axes/control and the frozen source's
+unpacked default derivatives. Discard ordering, geometry, source snapshots,
+texture samples and frozen gates are unchanged. No CPU source audit proves
+device pixels: the root's next serialized run must still satisfy every gate.
+Implicit plaster LOD and any remaining relief/HDR difference are independently
+open; this checkpoint does not assume an explicit-gradient texture substitute.

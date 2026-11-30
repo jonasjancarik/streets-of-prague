@@ -172,6 +172,67 @@ fn literal_source_derivative_header_and_all_entries_validate() {
     );
 }
 #[test]
+fn footprint_derivatives_pin_the_actual_reference_compiler_choice() {
+    use wgpu::naga::{DerivativeAxis, DerivativeControl, Expression};
+    let candidate = wgpu::naga::front::wgsl::parse_str(WGSL).unwrap();
+    let width = candidate
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_deref() == Some("width_at"))
+        .unwrap()
+        .1;
+    let derivatives = width
+        .expressions
+        .iter()
+        .filter_map(|(_, e)| {
+            if let Expression::Derivative { axis, ctrl, .. } = e {
+                Some((*axis, *ctrl))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        derivatives,
+        [
+            (DerivativeAxis::X, DerivativeControl::Coarse),
+            (DerivativeAxis::Y, DerivativeControl::Coarse)
+        ]
+    );
+    assert!(!WGSL.contains("dpdx(f)"));
+    assert!(!WGSL.contains("dpdy(f)"));
+    // The frozen Three source requests plain derivatives after facade unpacking.
+    // Pinned Dawn/DXC's default-to-coarse lowering, documented alongside the
+    // probe, is why the Native Vulkan implementation must be explicit here.
+    let r = reference::Reference::load().unwrap();
+    let job = r
+        .jobs()
+        .unwrap()
+        .iter()
+        .find(|j| j["capture"]["kind"] == "plaster_uv_footprint")
+        .unwrap();
+    let text = r.program(&job["capture"], "fragmentShader").unwrap();
+    assert!(text.contains("let nodeConst0 = vec4<f32>"));
+    assert!(text.contains("dpdx( nodeConst0 ).xy"));
+    assert!(text.contains("- dpdy( nodeConst0 ).xy"));
+    let source = wgpu::naga::front::wgsl::parse_str(text).unwrap();
+    let controls = source.entry_points[0]
+        .function
+        .expressions
+        .iter()
+        .filter_map(|(_, e)| {
+            if let Expression::Derivative { ctrl, .. } = e {
+                Some(*ctrl)
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(controls, [DerivativeControl::None, DerivativeControl::None]);
+    // This checkpoint deliberately keeps implicit texture LOD behavior separate.
+    assert!(WGSL.contains("return textureSample(plaster,plaster_sampler,plaster_uv(f,d));"));
+}
+#[test]
 fn source_packed_signed_zero_and_immutable_scope_are_preserved() {
     let i4 =
         bytemuck::cast_slice::<[f32; 4], u8>(&glam::Mat4::IDENTITY.to_cols_array_2d()).to_vec();

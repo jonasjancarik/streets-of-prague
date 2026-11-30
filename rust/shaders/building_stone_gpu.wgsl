@@ -30,7 +30,9 @@ struct Output {@location(0) view_position:vec3<f32>,@location(1) world:vec3<f32>
 }
 fn cut(world:vec3<f32>){if(world.y>frame.cut.y&&distance(world.xz,frame.cut.xz)<frame.cut.w){discard;}}
 fn facade_at(raw:vec4<f32>)->vec4<f32>{return vec4(raw.xy,raw.z-1024.*floor(raw.z/1024.),raw.w);}
-fn width_at(f:vec4<f32>)->f32{let dx=dpdx(f);let dy=-dpdy(f);return length(abs(dx.xy)+abs(dy.xy));}
+// Pinned Chrome158 Dawn HLSL ddx/ddy -> pinned DXC DerivCoarseX/Y.
+// Plain Vulkan OpDPdx/OpDPdy permits a different implementation choice.
+fn width_at(f:vec4<f32>)->f32{let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);return length(abs(dx.xy)+abs(dy.xy));}
 fn plaster_uv(f:vec4<f32>,d:vec4<f32>)->vec2<f32>{return (f.xy+vec2(.71,.83)*vec2(d.w))*.5;}
 fn scan(f:vec4<f32>,d:vec4<f32>)->vec4<f32>{return textureSample(plaster,plaster_sampler,plaster_uv(f,d));}
 fn fade(width:f32,lower:f32,upper:f32)->f32{return 1.-smoothstep(lower,upper,width);}
