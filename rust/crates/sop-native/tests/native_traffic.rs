@@ -1,0 +1,471 @@
+// Compile the additive child without changing the integration owner's main.
+#[path = "../src/native_traffic.rs"]
+mod native_traffic;
+use native_traffic::*;
+use sop_core::{
+    city_identity::CityIds,
+    network::DriveGraph,
+    play::{Game, Ground},
+    traffic::traffic_wanted,
+};
+use std::{cell::Cell, sync::Arc};
+struct Flat {
+    ready: bool,
+}
+impl Ground for Flat {
+    fn ready(&self, _: f64, _: f64) -> bool {
+        self.ready
+    }
+    fn height(&self, _: f64, _: f64) -> f64 {
+        0.
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        false
+    }
+}
+fn fixture() -> serde_json::Value {
+    serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap()
+}
+fn setup() -> (DriveGraph, sop_core::network::DriveBatch, CityIds) {
+    let mut g = DriveGraph::default();
+    let receipt = g
+        .add_batch(serde_json::from_value(fixture()["raws"].clone()).unwrap())
+        .unwrap();
+    let ids = CityIds::new(g.budget(), 1024).unwrap();
+    (g, receipt, ids)
+}
+fn frame<'a>(
+    game: &'a Game,
+    edges: &'a [Arc<sop_core::network::DriveEdge>],
+    offscreen: &'a mut dyn FnMut(f64, f64) -> bool,
+) -> Frame<'a> {
+    Frame {
+        game,
+        dt: 1. / 60.,
+        clock: 0.,
+        density: Density {
+            graphics: 1. / f64::from(traffic_wanted(0.).unwrap()),
+            country: 1.,
+            quiet: false,
+        },
+        edges,
+        offscreen,
+        profile: Profile::NativeKnownActors,
+    }
+}
+fn source_case(f: &serde_json::Value) -> &serde_json::Value {
+    f["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "hatch" && c["mode"] == "ordinary")
+        .unwrap()
+}
+#[test]
+fn actual_source_initial_spawn_and_motion_feed_current_owned_render_poses() {
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let future = ids.allocate().unwrap();
+    let mut t = NativeTraffic::new(&g, ids.clone(), Limits::default()).unwrap();
+    let edges = [g.edges()[0].clone()];
+    let game = Game::default();
+    let world = Flat { ready: true };
+    let draws = Cell::new(0);
+    let mut random = || {
+        let n = draws.get();
+        draws.set(n + 1);
+        c["random"][n].as_f64().unwrap()
+    };
+    let mut seen = |_, _| panic!("source initial spawn must not query offscreen");
+    let mut input = frame(&game, &edges, &mut seen);
+    let receipt = t
+        .initialize(&g, &world, &mut input, &mut random, &mut |_| true)
+        .unwrap();
+    assert!(t.initialized());
+    assert_eq!(receipt.spawned, 1);
+    assert_eq!(draws.get(), c["spawnDraws"].as_u64().unwrap() as usize);
+    assert_eq!(ids.available(), 1022);
+    assert!(ids.is_live(future.id()));
+    assert!(matches!(t.events(), [Event::Spawned(_)]));
+    let p = t.poses()[0];
+    assert_eq!(p.x, c["initial"]["car"][0].as_f64().unwrap());
+    assert_eq!(p.height, 0.);
+    let mut offscreen = |_, _| false;
+    let mut input = frame(&game, &edges, &mut offscreen);
+    input.dt = c["dt"].as_f64().unwrap();
+    for step in 1..=16 {
+        assert!(
+            t.step(&g, &world, &mut input, &mut random, &mut |_| true)
+                .unwrap()
+                .updated
+        );
+        if let Some(row) = c["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["step"] == step)
+        {
+            let p = t.poses()[0];
+            for (actual, index) in [(p.x, 0), (p.y, 1), (p.h, 2), (p.vx, 3), (p.vy, 4)] {
+                assert!((actual - row["state"]["car"][index].as_f64().unwrap()).abs() < 1e-8);
+            }
+        }
+    }
+    let p = t.poses()[0];
+    let car = &t.agents()[0].vehicle().car;
+    assert_eq!([p.x, p.y, p.h], [car.x, car.y, car.h]);
+    assert!(p.x > c["initial"]["car"][0].as_f64().unwrap());
+    assert!(t.status()["scratch_bytes"].as_u64().unwrap() < 2 * 1024 * 1024);
+    drop(t);
+    assert_eq!(ids.available(), 1023);
+    assert!(ids.is_live(future.id()));
+    drop(future);
+    assert_eq!(ids.available(), 1024);
+}
+#[test]
+fn blocked_body_resumes_same_candidate_without_reroll_and_pause_or_unready_is_inert() {
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let mut t = NativeTraffic::new(&g, ids.clone(), Limits::default()).unwrap();
+    let edges = [g.edges()[0].clone()];
+    let mut game = Game::default();
+    let draws = Cell::new(0);
+    let mut random = || {
+        let n = draws.get();
+        draws.set(n + 1);
+        c["random"][n].as_f64().unwrap()
+    };
+    let mut offscreen = |_, _| false;
+    assert_eq!(
+        t.initialize(
+            &g,
+            &Flat { ready: false },
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut random,
+            &mut |_| false
+        )
+        .unwrap()
+        .held,
+        Some(Held::Ground)
+    );
+    assert_eq!(draws.get(), 0);
+    t.initialize(
+        &g,
+        &Flat { ready: true },
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut random,
+        &mut |_| false,
+    )
+    .unwrap();
+    assert_eq!(draws.get(), 3);
+    let pending = t.status()["pending"].clone();
+    assert_eq!(pending["gate"], "BodyNotReady");
+    assert_eq!(pending["kind"], "hatch");
+    assert_eq!(t.status()["initial_complete"], false);
+    assert_eq!(ids.available(), 1024);
+    for _ in 0..3 {
+        t.step(
+            &g,
+            &Flat { ready: true },
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut || panic!("constructor reroll"),
+            &mut |_| false,
+        )
+        .unwrap();
+    }
+    assert_eq!(t.status()["pending"], pending);
+    assert_eq!(t.status()["life_t"], 0.);
+    assert_eq!(t.status()["spawn_t"], 0.);
+    t.step(
+        &g,
+        &Flat { ready: true },
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut random,
+        &mut |_| true,
+    )
+    .unwrap();
+    assert_eq!(draws.get(), c["spawnDraws"].as_u64().unwrap() as usize);
+    assert!(t.status()["pending"].is_null());
+    assert_eq!(t.poses().len(), 1);
+    let pose = serde_json::to_value(t.poses()).unwrap();
+    let status = t.status();
+    game.paused = true;
+    assert_eq!(
+        t.step(
+            &g,
+            &Flat { ready: true },
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut || panic!(),
+            &mut |_| panic!()
+        )
+        .unwrap()
+        .held,
+        Some(Held::Paused)
+    );
+    assert_eq!(serde_json::to_value(t.poses()).unwrap(), pose);
+    assert_eq!(t.status(), status);
+    assert!(t.events().is_empty());
+    game.paused = false;
+    assert_eq!(
+        t.step(
+            &g,
+            &Flat { ready: false },
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut || panic!(),
+            &mut |_| panic!()
+        )
+        .unwrap()
+        .held,
+        Some(Held::Ground)
+    );
+    assert_eq!(t.status(), status);
+}
+#[test]
+fn unsupported_actual_ordinary_selection_stays_visible_pending_not_replaced_by_hatch() {
+    let (g, _receipt, ids) = setup();
+    let mut t = NativeTraffic::new(&g, ids.clone(), Limits::default()).unwrap();
+    let edges = [g.edges()[0].clone()];
+    let game = Game::default();
+    let mut offscreen = |_, _| false;
+    let numbers = [0.02, 0.9, 0.75, 0.9];
+    let mut n = 0;
+    let mut random = || {
+        let x = numbers[n];
+        n += 1;
+        x
+    };
+    t.initialize(
+        &g,
+        &Flat { ready: true },
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut random,
+        &mut |_| panic!("unsupported class must gate before body query"),
+    )
+    .unwrap();
+    assert_eq!(n, 4);
+    assert_eq!(t.status()["pending"]["kind"], "bike");
+    assert_eq!(t.status()["pending"]["gate"], "UnsupportedProfile");
+    assert_eq!(t.status()["remaining_attempts"], 1);
+    assert!(t.poses().is_empty());
+    assert_eq!(ids.available(), 1024);
+    t.step(
+        &g,
+        &Flat { ready: true },
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut || panic!("unavailable constructor must not reroll"),
+        &mut |_| true,
+    )
+    .unwrap();
+    assert_eq!(t.status()["pending"]["kind"], "bike");
+    assert_eq!(t.status()["initial_complete"], false);
+}
+#[test]
+fn known_foreground_player_and_car_are_real_obstacles_and_surplus_retires_shared_ids() {
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let edges = [g.edges()[0].clone()];
+    let world = Flat { ready: true };
+    let mut baseline = None;
+    for mode in [0, 1, 2] {
+        let mut t = NativeTraffic::new(&g, ids.clone(), Limits::default()).unwrap();
+        let mut game = Game::default();
+        let mut n = 0;
+        let mut random = || {
+            let x = c["random"][n].as_f64().unwrap();
+            n += 1;
+            x
+        };
+        let mut offscreen = |_, _| false;
+        t.initialize(
+            &g,
+            &world,
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut random,
+            &mut |_| true,
+        )
+        .unwrap();
+        let p = t.poses()[0];
+        if mode == 1 {
+            game.walker.x = p.x + 5.;
+            game.walker.y = p.y;
+            game.walker_support.height = Some(0.);
+        }
+        if mode == 2 {
+            game.car.x = p.x + 6.;
+            game.car.y = p.y;
+            game.car.h = p.h;
+            game.driving = true;
+            game.car_support.height = Some(0.);
+        }
+        for _ in 0..16 {
+            t.step(
+                &g,
+                &world,
+                &mut frame(&game, &edges, &mut offscreen),
+                &mut random,
+                &mut |_| true,
+            )
+            .unwrap();
+        }
+        if mode == 0 {
+            baseline = Some(t.agents()[0].speed());
+        } else {
+            assert!(
+                t.agents()[0].speed() < baseline.unwrap(),
+                "actual foreground obstacle was ignored"
+            );
+        }
+        let id = t.poses()[0].id;
+        assert!(ids.is_live(id));
+        let mut offscreen = |_, _| true;
+        for _ in 0..40 {
+            let mut input = frame(&game, &edges, &mut offscreen);
+            input.density.quiet = true;
+            let receipt = t
+                .step(&g, &world, &mut input, &mut random, &mut |_| true)
+                .unwrap();
+            if receipt.recycled > 0 {
+                assert!(matches!(
+                    t.events().last(),
+                    Some(Event::Recycled {
+                        reason: Recycle::Surplus,
+                        ..
+                    })
+                ));
+                break;
+            }
+        }
+        assert!(!ids.is_live(id));
+        assert!(t.poses().is_empty());
+        assert!(t.fault().is_none());
+    }
+}
+
+#[test]
+fn resource_failure_latches_without_retry_or_silent_obstacle_cut() {
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let edges = [g.edges()[0].clone()];
+    let mut t = NativeTraffic::new(
+        &g,
+        ids,
+        Limits {
+            circles: 4,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let game = Game::default();
+    let mut offscreen = |_, _| false;
+    let mut n = 0;
+    let mut random = || {
+        let value = c["random"][n].as_f64().unwrap();
+        n += 1;
+        value
+    };
+    t.initialize(
+        &g,
+        &Flat { ready: true },
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut random,
+        &mut |_| true,
+    )
+    .unwrap();
+    let before = serde_json::to_value(t.poses()).unwrap();
+    let error = t
+        .step(
+            &g,
+            &Flat { ready: true },
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut || panic!("snapshot must fail before controller RNG"),
+            &mut |_| true,
+        )
+        .unwrap_err();
+    assert_eq!(
+        error,
+        sop_core::network::NetworkError::Limit("native traffic circles")
+    );
+    assert_eq!(t.fault(), Some(error));
+    assert_eq!(serde_json::to_value(t.poses()).unwrap(), before);
+    assert_eq!(
+        t.step(
+            &g,
+            &Flat { ready: true },
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut || panic!("latched retry"),
+            &mut |_| panic!()
+        )
+        .unwrap_err(),
+        error
+    );
+}
+
+#[test]
+fn missing_selected_ground_retains_exact_candidate_until_real_readiness() {
+    struct Partial {
+        loaded: Cell<bool>,
+    }
+    impl Ground for Partial {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x < 20. || self.loaded.get()
+        }
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let edges = [g.edges()[0].clone()];
+    let mut t = NativeTraffic::new(&g, ids, Limits::default()).unwrap();
+    let game = Game::default();
+    let world = Partial {
+        loaded: Cell::new(false),
+    };
+    let mut n = 0;
+    let mut random = || {
+        let value = c["random"][n].as_f64().unwrap();
+        n += 1;
+        value
+    };
+    let mut offscreen = |_, _| false;
+    t.initialize(
+        &g,
+        &world,
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut random,
+        &mut |_| panic!("unknown ground is not an admitted constructor"),
+    )
+    .unwrap();
+    let selected = t.status()["pending"].clone();
+    assert_eq!(selected["gate"], "Ground");
+    assert_eq!(selected["station"], 73.);
+    t.step(
+        &g,
+        &world,
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut || panic!("missing ground reroll"),
+        &mut |_| panic!(),
+    )
+    .unwrap();
+    assert_eq!(t.status()["pending"], selected);
+    world.loaded.set(true);
+    t.step(
+        &g,
+        &world,
+        &mut frame(&game, &edges, &mut offscreen),
+        &mut random,
+        &mut |_| true,
+    )
+    .unwrap();
+    assert_eq!(n, c["spawnDraws"].as_u64().unwrap() as usize);
+    assert_eq!(t.poses()[0].x, 73.);
+    assert!(t.status()["pending"].is_null());
+}
