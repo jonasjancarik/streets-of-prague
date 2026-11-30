@@ -137,6 +137,8 @@ pub struct Game {
     pub boarding: crate::boarding::Boarding,
     #[serde(skip)]
     pub player_outcomes: crate::flight::PlayerOutcomes,
+    #[serde(skip)]
+    native_impacts: native_car::Impacts,
     pub driving: bool,
     pub paused: bool,
     pub elapsed: f64,
@@ -170,6 +172,7 @@ impl Default for Game {
             car_support: Default::default(),
             boarding: Default::default(),
             player_outcomes: Default::default(),
+            native_impacts: Default::default(),
             driving: false,
             paused: false,
             elapsed: 0.,
@@ -187,6 +190,11 @@ impl Default for Game {
     }
 }
 impl Game {
+    /// Drain the successful native step notifications BEFORE changing body owner.
+    /// A second drain, paused/held/invalid tick or restored Game has no replay.
+    pub fn take_native_impacts(&mut self) -> native_car::Impacts {
+        std::mem::take(&mut self.native_impacts)
+    }
     pub fn refresh_support(&mut self, ground: &impl Ground) {
         if ground.ready(self.car.x, self.car.y) {
             self.car_support.track(ground, self.car.x, self.car.y);
@@ -419,6 +427,7 @@ impl Game {
         options: PlayOptions,
     ) {
         self.player_outcomes = Default::default();
+        self.native_impacts = Default::default();
         if !self.step_ready_with_options(ground, dt, options) {
             return;
         }
@@ -494,6 +503,7 @@ impl Game {
             )
             .expect("native gameplay requires a validated ready admitted vehicle")
         };
+        self.native_impacts = step.impacts;
         self.last_impact = step.impact;
         self.collisions += step.collisions;
         self.distance_driven += step.distance;

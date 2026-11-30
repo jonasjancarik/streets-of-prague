@@ -21,6 +21,41 @@ pub struct Step {
     pub collisions: u64,
     pub distance: f64,
     pub fall: Option<two_wheel::Fall>,
+    pub impacts: Impacts,
+}
+/// Source notification order has at most one real Physical landing and one
+/// Car.move wall maximum. Fixed owned storage, no callback/heap/actor identity.
+/// The host binds its genuine body key before an ownership transition.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Impacts {
+    records: [Option<motion::Impact>; 2],
+}
+impl Impacts {
+    pub fn iter(&self) -> impl Iterator<Item = &motion::Impact> {
+        self.records.iter().flatten()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.records[0].is_none()
+    }
+    fn push(&mut self, impact: motion::Impact) {
+        let slot = self
+            .records
+            .iter_mut()
+            .find(|r| r.is_none())
+            .expect("one landing plus one move notification");
+        *slot = Some(impact);
+    }
+    fn landing(&mut self, landing: crate::physical::Landing, mass: f64) {
+        if landing.speed > 0.8 {
+            self.push(motion::Impact {
+                speed: landing.speed * 2.2,
+                kind: motion::ImpactKind::Car,
+                x: landing.x,
+                y: landing.y,
+                mass,
+            });
+        }
+    }
 }
 fn blocked(view: &impl Ground, world: &impl Ground, x: f64, y: f64) -> bool {
     !world.ready(x, y) || view.solid(x, y)
@@ -163,11 +198,12 @@ pub fn advance_on(
             .map_err(Error::Cycle)?;
         } else {
             let landing = car
-                .velocity_on(ctl, &support.view(ground), dt, conditions)
+                .velocity_contact_on(ctl, &support.view(ground), dt, conditions)
                 .map_err(|_| Error::Unsupported)?;
-            if landing > 0.8 {
-                out.impact = landing * 2.2;
-                car.damage += landing * 2. * 0.85;
+            if let Some(landing) = landing.filter(|l| l.speed > 0.8) {
+                out.impact = landing.speed * 2.2;
+                car.damage += landing.speed * 2. * 0.85;
+                out.impacts.landing(landing, car.mass());
             }
         }
     } else {
@@ -175,7 +211,25 @@ pub fn advance_on(
             native_coast::velocity(car, &support.view(ground), dt).map_err(Error::Motion)?;
     }
     let across = -car.vx * car.h.sin() + car.vy * car.h.cos();
+    move_on(car, support, ground, dt, controls.is_some(), &mut out);
+
+    if controls.is_none() && !was_roll && car.rollover().is_none() && car.physical.is_none() {
+        native_coast::stopped(car, across).map_err(Error::Motion)?;
+    }
+    body_contact::validate(car).map_err(Error::Motion)?;
+    Ok(out)
+}
+
+fn move_on(
+    car: &mut Car,
+    support: &mut Support,
+    ground: &impl Ground,
+    dt: f64,
+    occupied: bool,
+    out: &mut Step,
+) {
     let before = [car.x, car.y];
+    let mut wall_impact = 0_f64;
     let steps = (car.speed() * dt / 0.25).ceil().max(1.) as usize;
     for _ in 0..steps {
         car.x += car.vx * dt / steps as f64;
@@ -233,6 +287,7 @@ pub fn advance_on(
             };
             car.damage += (-vn - tough).max(0.) * scale;
             out.impact = out.impact.max(-vn);
+            wall_impact = wall_impact.max(-vn);
             out.collisions += 1;
         }
     }
@@ -241,9 +296,260 @@ pub fn advance_on(
         support.track(ground, car.x, car.y);
     }
 
-    if controls.is_none() && !was_roll && car.rollover().is_none() && car.physical.is_none() {
-        native_coast::stopped(car, across).map_err(Error::Motion)?;
+    // Source Car.move calls crash once at final body position, after its whole
+    // substep loop. This is the actual wall maximum, never Step.impact (which
+    // may contain an earlier Physical landing). Grid occupancy is source Wall.
+    if occupied && wall_impact >= 1.2 {
+        out.impacts.push(motion::Impact {
+            speed: wall_impact,
+            kind: motion::ImpactKind::Wall,
+            x: car.x,
+            y: car.y,
+            mass: car.mass(),
+        });
     }
-    body_contact::validate(car).map_err(Error::Motion)?;
-    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    fn fixture(bytes: &[u8]) -> serde_json::Value {
+        let mut data = Vec::new();
+        flate2::read::GzDecoder::new(bytes)
+            .take(64 * 1024 * 1024 + 1)
+            .read_to_end(&mut data)
+            .unwrap();
+        assert!(data.len() <= 64 * 1024 * 1024);
+        serde_json::from_slice(&data).unwrap()
+    }
+    struct Wall;
+    impl Ground for Wall {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, x: f64, _: f64) -> bool {
+            x > 6.
+        }
+    }
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-7, "{a}!={b}");
+    }
+    fn compare(actual: &motion::Impact, expected: &serde_json::Value) {
+        assert_eq!(actual.kind, motion::ImpactKind::Wall);
+        close(actual.speed, expected["speed"].as_f64().unwrap());
+        close(actual.x, expected["x"].as_f64().unwrap());
+        close(actual.y, expected["y"].as_f64().unwrap());
+        close(actual.mass, expected["mass"].as_f64().unwrap());
+    }
+    #[test]
+    fn actual_source_move_wall_notifications_use_final_position_mass_and_threshold() {
+        let source = fixture(include_bytes!("../../../tests/fixtures/car-motion.json.gz"));
+        let mut tested = 0;
+        for case in source["cases"].as_array().unwrap().iter().filter(|c| {
+            c["definition"]["move"] == true
+                && c["definition"]["scene"] == "wall"
+                && matches!(
+                    c["definition"]["kind"].as_str(),
+                    Some("hatch" | "bike" | "moto")
+                )
+        }) {
+            let p = &case["initial"]["body"];
+            let mut car = match case["definition"]["kind"].as_str().unwrap() {
+                "hatch" => Car::new(
+                    p[0].as_f64().unwrap(),
+                    p[1].as_f64().unwrap(),
+                    p[2].as_f64().unwrap(),
+                ),
+                kind => Car::from_two_wheel(
+                    if kind == "bike" {
+                        two_wheel::Kind::Bike
+                    } else {
+                        two_wheel::Kind::Moto
+                    },
+                    p[0].as_f64().unwrap(),
+                    p[1].as_f64().unwrap(),
+                    p[2].as_f64().unwrap(),
+                )
+                .unwrap(),
+            };
+            car.vx = p[3].as_f64().unwrap();
+            car.vy = p[4].as_f64().unwrap();
+            car.w = p[5].as_f64().unwrap();
+            let mut support = Support::default();
+            support.track(&Wall, car.x, car.y);
+            let f = &case["frames"][0];
+            let mut step = Step::default();
+            // Same production native map loop, without a second velocity phase:
+            // these actual TS records explicitly invoke Car.move directly.
+            move_on(
+                &mut car,
+                &mut support,
+                &Wall,
+                f["dt"].as_f64().unwrap(),
+                true,
+                &mut step,
+            );
+            let impacts: Vec<_> = step.impacts.iter().collect();
+            assert_eq!(impacts.len(), 1);
+            compare(impacts[0], &f["crashes"][0]);
+            assert_eq!(impacts[0].x, car.x);
+            assert_eq!(impacts[0].y, car.y);
+            close(step.impact, f["impact"].as_f64().unwrap());
+            tested += 1;
+        }
+        assert_eq!(tested, 3);
+        // A preexisting aggregate must not manufacture a wall notification.
+        let mut car = Car::new(0., 0., 0.);
+        let mut support = Support::default();
+        support.track(&Wall, 0., 0.);
+        let mut step = Step {
+            impact: 100.,
+            ..Default::default()
+        };
+        move_on(&mut car, &mut support, &Wall, 0., true, &mut step);
+        assert!(step.impacts.is_empty());
+        for speed in [1.199999999, 1.2] {
+            let mut car = Car::from_two_wheel(two_wheel::Kind::Bike, 5.5, 0., 0.).unwrap();
+            car.vx = speed;
+            let mut step = Step::default();
+            move_on(&mut car, &mut support, &Wall, 0., true, &mut step);
+            assert_eq!(step.impacts.iter().count(), usize::from(speed >= 1.2));
+        }
+    }
+    #[test]
+    fn genuine_physical_contact_precedes_map_wall_and_never_uses_aggregate_for_point() {
+        let source = fixture(include_bytes!(
+            "../../../tests/fixtures/physical-contacts.json.gz"
+        ));
+        let c = source["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| {
+                c["definition"]["kind"] == "hatch"
+                    && c["definition"]["drop"] == 12
+                    && c["definition"]["dt"]
+                        .as_f64()
+                        .is_some_and(|dt| (dt - 1. / 120.).abs() < 1e-12)
+                    && c["frames"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["landing"]["speed"].as_f64().is_some_and(|s| s > 0.8))
+            })
+            .unwrap();
+        struct Plane<'a> {
+            d: &'a serde_json::Value,
+            frame: usize,
+            wall: Option<[f64; 2]>,
+        }
+        impl Ground for Plane<'_> {
+            fn height(&self, x: f64, y: f64) -> f64 {
+                self.d["base"].as_f64().unwrap()
+                    + self.d["grade"].as_f64().unwrap() * x
+                    + self.d["cross"].as_f64().unwrap() * y
+                    - if self.frame >= self.d["change_frame"].as_u64().unwrap() as usize {
+                        self.d["drop"].as_f64().unwrap()
+                    } else {
+                        0.
+                    }
+            }
+            fn solid(&self, x: f64, y: f64) -> bool {
+                self.wall.is_some_and(|wall| x < wall[0] || y < wall[1])
+            }
+        }
+        let mut car = Car::new(12.5, -18.25, 0.37);
+        let mut support = Support::default();
+        let mut found = false;
+        for (frame, f) in c["frames"].as_array().unwrap().iter().enumerate() {
+            let expected = &f["landing"];
+            let hard = expected["speed"].as_f64().is_some_and(|s| s > 0.8);
+            let plane = Plane {
+                d: &c["definition"],
+                frame,
+                wall: hard.then_some([car.x - 0.1, car.y - 0.1]),
+            };
+            let step = advance_on(
+                &mut car,
+                &mut support,
+                &plane,
+                Some(serde_json::from_value(f["controls"].clone()).unwrap()),
+                f["dt"].as_f64().unwrap(),
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
+            if hard {
+                let events: Vec<_> = step.impacts.iter().collect();
+                assert_eq!(events.len(), 2);
+                assert_eq!(events[0].kind, motion::ImpactKind::Car);
+                close(events[0].speed, expected["speed"].as_f64().unwrap() * 2.2);
+                close(events[0].x, expected["x"].as_f64().unwrap());
+                close(events[0].y, expected["y"].as_f64().unwrap());
+                close(events[0].mass, car.mass());
+                assert_eq!(events[1].kind, motion::ImpactKind::Wall);
+                assert_eq!([events[1].x, events[1].y], [car.x, car.y]);
+                found = true;
+                break;
+            }
+            assert!(step.impacts.is_empty());
+        }
+        assert!(found);
+    }
+    #[test]
+    fn game_owned_batch_is_consumed_once_and_pause_or_missing_support_cancels_replay() {
+        struct Missing;
+        impl Ground for Missing {
+            fn ready(&self, _: f64, _: f64) -> bool {
+                false
+            }
+            fn height(&self, _: f64, _: f64) -> f64 {
+                panic!("unready ground sampled")
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                panic!("unready grid sampled")
+            }
+        }
+        for kind in [
+            None,
+            Some(two_wheel::Kind::Bike),
+            Some(two_wheel::Kind::Moto),
+        ] {
+            let mut car = kind.map_or_else(
+                || Car::new(5.5, 0., 0.),
+                |k| Car::from_two_wheel(k, 5.5, 0., 0.).unwrap(),
+            );
+            car.vx = 8.;
+            let mut game = crate::play::Game {
+                car,
+                driving: true,
+                ..Default::default()
+            };
+            game.tick(&Wall, Controls::default(), 1. / 60.);
+            assert_eq!(game.take_native_impacts().iter().count(), 1);
+            assert!(game.take_native_impacts().is_empty());
+            game.car.x = 5.5;
+            game.car.vx = 8.;
+            game.tick(&Wall, Controls::default(), 1. / 60.);
+            assert!(!game.native_impacts.is_empty());
+            game.paused = true;
+            game.tick(&Wall, Controls::default(), 1. / 60.);
+            assert!(game.take_native_impacts().is_empty());
+            game.paused = false;
+            game.car.x = 5.5;
+            game.car.vx = 8.;
+            game.tick(&Wall, Controls::default(), 1. / 60.);
+            assert!(!game.native_impacts.is_empty());
+            game.tick(&Missing, Controls::default(), 1. / 60.);
+            assert!(game.take_native_impacts().is_empty());
+            game.car.x = 5.5;
+            game.car.vx = 8.;
+            game.tick(&Wall, Controls::default(), 1. / 60.);
+            let encoded = serde_json::to_value(&game).unwrap();
+            assert!(encoded.get("native_impacts").is_none());
+            let mut restored: crate::play::Game = serde_json::from_value(encoded).unwrap();
+            assert!(restored.take_native_impacts().is_empty());
+        }
+    }
 }
