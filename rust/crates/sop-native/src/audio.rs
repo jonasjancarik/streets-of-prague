@@ -67,7 +67,7 @@ pub(crate) mod traffic_test_support {
         )
         .unwrap();
         assert!(owner.is_none());
-        (sound, voice)
+        (sound, *voice)
     }
     pub(crate) fn random(sound: &super::Sound) -> u64 {
         sound.random
@@ -96,7 +96,7 @@ pub(crate) mod radio_test_support {
     {
         let (sound, voice, owner) =
             Sound::prepare_context(vec![], volumes, anc, on, 0x1234, Some(factory)).unwrap();
-        (sound, voice, owner.unwrap())
+        (sound, *voice, owner.unwrap())
     }
 }
 #[allow(
@@ -561,6 +561,8 @@ impl Sound {
             .map_or(1, |d| d.as_nanos() as u64)
             | 1
     }
+    // Keep cold callback construction out of caller/menu event stack frames.
+    #[inline(never)]
     fn prepare_context<F>(
         clips: Vec<Clip>,
         volumes: MixVolumes,
@@ -568,7 +570,7 @@ impl Sound {
         on: bool,
         mut random: u64,
         factory: Option<F>,
-    ) -> Result<(Self, Voice, Option<RadioOwner>)>
+    ) -> Result<(Self, Box<Voice>, Option<RadioOwner>)>
     where
         F: FnOnce(RadioConstruction<'_>) -> Result<RadioAttachment>,
     {
@@ -624,7 +626,9 @@ impl Sound {
         let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
         events.attach_mix(mix.shared.clone());
-        let mut voice = Voice::with_weather(
+        // Heap once before installing optional retained DSP. Consuming Voice
+        // builders would copy this ~56 KiB callback through several temporaries.
+        let mut voice = Box::new(Voice::with_weather(
             clips.clone(),
             parameters.clone(),
             events.shared.clone(),
@@ -633,18 +637,18 @@ impl Sound {
             horn_dsp,
             siren_dsp,
             weather_dsp,
-        )
-        .with_passing(passing_dsp)
-        .with_ambience(ambience_dsp)
-        .with_trams(tram_dsp)
-        .with_rotors(rotor_dsp);
-        voice = voice.with_toots(toot_dsp);
+        ));
+        voice.passing = Some(passing_dsp);
+        voice.ambience = Some(ambience_dsp);
+        voice.trams = Some(tram_dsp);
+        voice.rotors = Some(rotor_dsp);
+        voice.toots = Some(toot_dsp);
         let (radio_link, radio_retained, radio_owner) = if let Some(r) = radio {
             assert!(
                 Arc::ptr_eq(&r.mixer, &mix.shared),
                 "foreign radio construction hook/context"
             );
-            voice = voice.with_radio(r.callback);
+            voice.radio = Some(r.callback);
             (Some(r.link), Some(r.retained), Some(r.owner))
         } else {
             (None, None, None)
@@ -1041,26 +1045,40 @@ impl Voice {
         voice.weather = Some(weather);
         voice
     }
+    #[cfg(test)]
     fn with_passing(mut self, passing: passing::Dsp) -> Self {
         self.passing = Some(passing);
         self
     }
+    #[cfg(test)]
     fn with_ambience(mut self, ambience: ambience::LoopDsp) -> Self {
         self.ambience = Some(ambience);
         self
     }
+    #[cfg(test)]
     fn with_trams(mut self, trams: tram::dsp::Dsp) -> Self {
         self.trams = Some(trams);
         self
     }
+    #[cfg(test)]
     fn with_rotors(mut self, rotors: rotor::dsp::Dsp) -> Self {
         self.rotors = Some(rotors);
         self
     }
+    #[cfg(test)]
+    #[allow(
+        dead_code,
+        reason = "Legacy offline Voice builder; production installs boxed fields in place"
+    )]
     fn with_radio(mut self, radio: radio::Callback) -> Self {
         self.radio = Some(radio);
         self
     }
+    #[cfg(test)]
+    #[allow(
+        dead_code,
+        reason = "Legacy offline Voice builder; production installs boxed fields in place"
+    )]
     fn with_toots(mut self, toots: toot::Dsp) -> Self {
         self.toots = Some(toots);
         self

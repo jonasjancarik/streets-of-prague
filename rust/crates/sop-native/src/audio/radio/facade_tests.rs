@@ -289,7 +289,7 @@ fn prepared(
     .unwrap();
     (
         sound,
-        voice,
+        *voice,
         owner.unwrap(),
         Host::new(feed.clone()),
         feed,

@@ -22,8 +22,11 @@ bytes in that release (the bootstrap copy size), including all retained DSP.
 This is a concrete by-value publication problem; the fixed-capacity event
 history uses VecDeque allocation and is not an inline 64-event stack array.
 
-Both device open paths now use the same private publication helper, transferring
-the already prepared Voice into one Box before entering Rodio normalization.
+Both device open paths now use the same private cold context constructor. It
+returns one Box<Voice> and installs optional DSP in place in the same source
+order, avoiding consuming callback builder copies. The shared publication
+helper transfers that existing Box into Rodio normalization without allocating
+a second owner.
 Rodio sees a concrete one-pointer DeviceVoice, with statically delegated Source
 and Iterator methods. DSP operations, clocks, RNG order, radio ownership and sink
 shutdown order are unchanged. This adds one cold allocation; sampling adds no
@@ -39,3 +42,25 @@ against the old inline publication at 44,100 and 48,000 Hz using genuine active
 foreground DSP. No device/game/GPU is opened. Integration must still rerun the
 real unmuted wall and radio lifecycle checks; this CPU check is not a claim that
 all Windows audio devices or startup paths have been qualified.
+
+
+The first publication fix passed the actual unmuted wall run in
+`rust-wall-audio-smoke/1796081394409-22812`. Mandatory radio menu reload then
+exposed the remaining constructor peak in binary
+`1b0680398af7a26ded81663d3f4f307bdfeb74c0492516320d993989e0b66446`:
+`maybe_commit_menu_load` adds 118,432 bytes (context recreation itself 64) to
+main 227,544 + user_event 187,496 + audio_request 58,632 + open_with_radio 370,296,
+about 962,464 bytes before deeper constructors/OS calls. This failed run remains
+recorded at `rust-playable-route/1796081484468-2976` and is not accepted as a
+successful menu lifecycle.
+
+The follow-up keeps private prepare_context out of caller inlining, returns the
+boxed callback directly and updates passing/ambience/trams/rotors/toots/radio
+fields in place. The former private offline Voice builders remain available to
+existing source tests; their context adapters unbox only when that test API
+requires it. Source factory/RNG/ownership/drop order and public device APIs are
+unchanged. A 512 KiB CPU-thread check constructs, publishes and drops three whole
+contexts with all ordinary DSP fields and exact original RNG draw count. Both
+that check and the 128 KiB publication/bit-PCM check pass. Final release prolog and
+actual radio menu-recreation acceptance are integration checks, not replaced by
+this bounded CPU result.

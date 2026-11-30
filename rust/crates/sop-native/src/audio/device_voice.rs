@@ -8,8 +8,8 @@ use std::time::Duration;
 struct DeviceVoice(Box<Voice>);
 
 #[inline(never)]
-pub(super) fn publish(mixer: &rodio::mixer::Mixer, voice: Voice) {
-    add(mixer, DeviceVoice(Box::new(voice)));
+pub(super) fn publish(mixer: &rodio::mixer::Mixer, voice: Box<Voice>) {
+    add(mixer, DeviceVoice(voice));
 }
 fn add(mixer: &rodio::mixer::Mixer, voice: DeviceVoice) {
     mixer.add(voice);
@@ -75,6 +75,62 @@ mod tests {
             ForegroundSubmission::Queued { .. }
         ));
         (sound, voice)
+    }
+
+    #[test]
+    fn whole_context_recreation_constructs_and_drops_on_512k_stack() {
+        std::thread::Builder::new()
+            .name("audio-context-512k".into())
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                for _ in 0..3 {
+                    let (sound, voice, owner) = audio::Sound::prepare_context(
+                        vec![],
+                        audio::MixVolumes::default(),
+                        false,
+                        true,
+                        17,
+                        None::<
+                            fn(
+                                audio::RadioConstruction<'_>,
+                            )
+                                -> anyhow::Result<audio::RadioAttachment>,
+                        >,
+                    )
+                    .unwrap();
+                    assert!(owner.is_none());
+                    assert!(
+                        voice.weather.is_some()
+                            && voice.passing.is_some()
+                            && voice.ambience.is_some()
+                            && voice.trams.is_some()
+                            && voice.rotors.is_some()
+                            && voice.toots.is_some()
+                    );
+                    assert!(voice.radio.is_none());
+                    let mut expected = 17;
+                    for _ in 0..(6615 + 799200 + 3) {
+                        audio::uniform(&mut expected);
+                    }
+                    assert_eq!(
+                        sound.random, expected,
+                        "source initialization draw order changed"
+                    );
+                    let (mixer, mut output) =
+                        rodio::mixer::mixer(2.try_into().unwrap(), 44100.try_into().unwrap());
+                    publish(&mixer, voice);
+                    for _ in 0..256 {
+                        assert_eq!(output.next(), Some(0.));
+                    }
+                    // Same owner release order as the device path: callback first.
+                    drop(output);
+                    drop(mixer);
+                    drop(sound);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

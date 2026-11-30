@@ -61,7 +61,7 @@ fn boot(store: &Store, pool: http::Pool, target: Option<String>) -> (Session, So
         },
         false,
     );
-    (prepared.finish(owner.unwrap()).unwrap(), sound, voice)
+    (prepared.finish(owner.unwrap()).unwrap(), sound, *voice)
 }
 fn render(voice: &mut Voice, n: usize) -> f64 {
     (0..n * 2)

@@ -32,7 +32,7 @@ fn context(clips: Vec<Clip>) -> (Sound, Voice) {
         },
         false,
     );
-    (s, v)
+    (s, *v)
 }
 fn impact() -> CrashInput {
     CrashInput {
