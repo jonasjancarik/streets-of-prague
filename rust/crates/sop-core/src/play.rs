@@ -115,6 +115,9 @@ pub struct PlayOptions {
     /// Host runs the source person capsule pass after actual city/body updates.
     /// It then owns car outlines/climbing instead of the old MVP rectangle.
     pub external_person_contacts: bool,
+    /// Actual host weather/tuning. Defaults retain the existing dry MVP.
+    pub road_conditions: crate::vehicle::RoadConditions,
+    pub cycle_tuning: crate::two_wheel::Tuning,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
@@ -430,14 +433,16 @@ impl Game {
         } else {
             ctl
         };
-        let step = native_car::advance(
+        let step = native_car::advance_on(
             &mut self.car,
             &mut self.car_support,
             ground,
             self.driving.then_some(ctl),
             dt,
+            options.road_conditions,
+            options.cycle_tuning,
         )
-        .expect("the current MVP admits a validated ready four-wheel car only");
+        .expect("native gameplay requires a validated ready admitted vehicle");
         self.last_impact = step.impact;
         self.collisions += step.collisions;
         self.distance_driven += step.distance;
