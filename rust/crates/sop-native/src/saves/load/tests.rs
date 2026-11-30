@@ -1,0 +1,195 @@
+use super::super::tests::{capture, game, index, progress, root};
+use super::*;
+use serde_json::{json, value::RawValue};
+use sop_app::persistence::{RawObject, SavePatch};
+const HAND: &str = "hand:1";
+struct Floor {
+    ready: bool,
+    blocked: bool,
+}
+impl Ground for Floor {
+    fn ready(&self, _: f64, _: f64) -> bool {
+        self.ready
+    }
+    fn height(&self, _: f64, _: f64) -> f64 {
+        0.
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        self.blocked
+    }
+}
+fn floor() -> Floor {
+    Floor {
+        ready: true,
+        blocked: false,
+    }
+}
+fn foot_data() -> SaveData {
+    let mut g = game();
+    g.driving = false;
+    capture(&g)
+}
+fn put(store: &mut FileStorage, slot: &str, data: &SaveData) {
+    store
+        .set_item(&persistence::key(slot), &persistence::encode(data).unwrap())
+        .unwrap();
+}
+#[test]
+fn v1_migration_and_opaque_document_are_written_exactly_not_recaptured_from_clamped_candidate() {
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    let original = foot_data();
+    put(&mut store, "auto", &original);
+    let old_auto = store.get_item(&persistence::key("auto")).unwrap().unwrap();
+    let raw = RawValue::from_string(persistence::encode(&original).unwrap()).unwrap();
+    let v1 = RawObject::parse(&raw)
+        .unwrap()
+        .patched([
+            SavePatch::set(&["v"], json!(1)),
+            SavePatch::set(&["money"], json!(-4.7)),
+            SavePatch::set(&["health"], json!(-8)),
+            SavePatch::set(&["season"], json!(0)),
+            SavePatch::from_raw(
+                &["opaque"],
+                r#"{"lone":"\ud800","nested":{"keep":[1,2,3]}}"#,
+            ),
+        ])
+        .unwrap();
+    store.set_item(&persistence::key(HAND), v1.get()).unwrap();
+    let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
+    let target = resume.target;
+    let expected = persistence::encode(&resume.data).unwrap();
+    assert_eq!(resume.data.field_value(&["v"]).unwrap(), Some(json!(2)));
+    let live_game = game();
+    let live_progress = progress();
+    let live_before = serde_json::to_value(&live_game).unwrap();
+    let progress_before = live_progress.snapshot();
+    let mut fresh = Game::default();
+    fresh.car = sop_core::driving::Car::new(target[0] - 2., target[1] + 5., fresh.walker.h);
+    let mut fresh_progress = progress();
+    fresh_progress.season_day = 222.;
+    let candidate = prepare(resume, fresh, fresh_progress, target, &floor()).unwrap();
+    assert!(!candidate.had_car);
+    assert_eq!(candidate.progress.wallet.balance, 0.);
+    assert_eq!(candidate.progress.health.value, 1.);
+    assert_eq!(candidate.progress.season_day, 222.);
+    assert_eq!(candidate.game.walker.h, std::f64::consts::FRAC_PI_2);
+    assert!((candidate.game.walker.x - target[0]).abs() < 1e-8);
+    assert_eq!(
+        candidate.data.field_value(&["money"]).unwrap(),
+        Some(json!(-4.7))
+    );
+    assert_eq!(
+        store.get_item(&persistence::key("auto")).unwrap().unwrap(),
+        old_auto
+    );
+    let written = candidate.auto_job(root.clone()).run().unwrap();
+    assert!(Arc::ptr_eq(&written, &candidate.data));
+    assert_eq!(
+        store.get_item(&persistence::key("auto")).unwrap().unwrap(),
+        expected
+    );
+    assert!(expected.contains(r#""lone":"\ud800""#));
+    assert_eq!(serde_json::to_value(&live_game).unwrap(), live_before);
+    assert_eq!(live_progress.snapshot(), progress_before);
+}
+#[test]
+fn candidate_late_entry_failure_and_actual_write_failure_retain_live_scene_and_last_good_auto() {
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    let mut damaged = game();
+    damaged.car.dent_at(0.1, 0.8, 2., None).unwrap();
+    put(&mut store, HAND, &capture(&damaged));
+    put(&mut store, "auto", &foot_data());
+    let before = store.get_item(&persistence::key("auto")).unwrap().unwrap();
+    let live_game = game();
+    let live_progress = progress();
+    let game_before = serde_json::to_value(&live_game).unwrap();
+    let progress_before = live_progress.snapshot();
+    let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
+    let target = resume.target;
+    let mut bad_fresh = Game::default();
+    bad_fresh.walker.down = 1.; // Actual source entry guard fails after typed progress application.
+    let error = prepare(resume, bad_fresh, progress(), target, &floor())
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), Kind::Unsupported);
+    assert_eq!(
+        store.get_item(&persistence::key("auto")).unwrap().unwrap(),
+        before
+    );
+    let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
+    let mut candidate = prepare(resume, Game::default(), progress(), target, &floor()).unwrap();
+    assert!(candidate.had_car);
+    assert!(!candidate.game.driving, "ordinary timed entry is retained");
+    assert!(
+        !candidate
+            .game
+            .car
+            .damage_state()
+            .unwrap()
+            .blows()
+            .is_empty()
+    );
+    candidate.data = Arc::new(
+        candidate
+            .data
+            .patched([SavePatch::set(&["payload"], json!("x".repeat(8192)))])
+            .unwrap(),
+    );
+    let mut quota = FileStorage::open_with_limit(&root, before.len() + 1).unwrap();
+    let error = write_auto(&mut quota, &candidate.data).unwrap_err();
+    assert_eq!(error.kind(), Kind::Write);
+    assert_eq!(
+        store.get_item(&persistence::key("auto")).unwrap().unwrap(),
+        before
+    );
+    assert_eq!(serde_json::to_value(&live_game).unwrap(), game_before);
+    assert_eq!(live_progress.snapshot(), progress_before);
+}
+#[test]
+fn missing_io_and_native_admission_errors_have_typed_kinds_without_message_matching() {
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    assert_eq!(
+        read(&root, HAND, &index(), "#a03f3f").err().unwrap().kind(),
+        Kind::NoSave
+    );
+    store.set_item(&persistence::key(HAND), "{}").unwrap();
+    assert_eq!(
+        read(&root, HAND, &index(), "#a03f3f").err().unwrap().kind(),
+        Kind::Unsupported
+    );
+    put(&mut store, HAND, &capture(&game()));
+    assert_eq!(
+        read(&root, HAND, &index(), "#ffffff").err().unwrap().kind(),
+        Kind::Unsupported
+    );
+    let not_directory = root.join("not-a-profile");
+    std::fs::write(&not_directory, b"owned fixture").unwrap();
+    assert_eq!(
+        read(&not_directory, HAND, &index(), "#a03f3f")
+            .err()
+            .unwrap()
+            .kind(),
+        Kind::Read
+    );
+    let resume = read(&root, HAND, &index(), "#a03f3f").unwrap();
+    let target = resume.target;
+    assert_eq!(
+        prepare(
+            resume,
+            Game::default(),
+            progress(),
+            target,
+            &Floor {
+                ready: false,
+                blocked: false
+            }
+        )
+        .err()
+        .unwrap()
+        .kind(),
+        Kind::Unsupported
+    );
+}

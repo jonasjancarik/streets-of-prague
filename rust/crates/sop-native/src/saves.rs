@@ -12,6 +12,7 @@ use sop_core::{play::Game, vehicle::FourWheelClass};
 use sop_world::MapIndex;
 use std::{path::PathBuf, sync::Arc};
 mod damage;
+pub mod load;
 pub mod restore;
 
 pub struct Session {

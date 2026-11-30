@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json, value::RawValue};
 use sop_app::persistence::{RawObject, SavePatch};
 use sop_core::{damage::DentState, driving::Controls, play::Ground};
-fn index() -> Arc<MapIndex> {
+pub(super) fn index() -> Arc<MapIndex> {
     let mut index = MapIndex::decode(include_bytes!(
         "../../../../tests/fixtures/ujezd/index.json"
     ))
@@ -16,7 +16,7 @@ fn fixture() -> Value {
     ))
     .unwrap()
 }
-fn progress() -> Progress {
+pub(super) fn progress() -> Progress {
     let mut p = Progress::new(
         sop_core::clock::PragueTime {
             day: 0,
@@ -28,13 +28,13 @@ fn progress() -> Progress {
     p.weather.set(sop_core::weather::Kind::Clear, true);
     p
 }
-fn game() -> Game {
+pub(super) fn game() -> Game {
     let mut game = Game::default();
     game.driving = true;
     game.car.damage = 0.;
     game
 }
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)
@@ -49,7 +49,7 @@ fn root() -> PathBuf {
                 .as_nanos()
         ))
 }
-fn capture(game: &Game) -> SaveData {
+pub(super) fn capture(game: &Game) -> SaveData {
     WriteJob {
         root: PathBuf::new(),
         index: index(),

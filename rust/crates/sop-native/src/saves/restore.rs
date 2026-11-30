@@ -19,6 +19,7 @@ pub struct Resume {
     pub target: [f64; 2],
     pub placing: bool,
     dents: Option<Box<sop_core::damage::DentState>>,
+    season_day: Option<f64>,
 }
 impl Resume {
     pub fn read(root: &Path, slot: &str, index: &MapIndex) -> Result<Self> {
@@ -39,6 +40,11 @@ impl Resume {
             }
         };
         let plan = persistence::live::prepare_restore(&data, index)?;
+        let season_day = data
+            .field_value(&["season"])?
+            .and_then(|v| v.as_f64())
+            .filter(|v| *v != 0.)
+            .map(|v| js_round(v).clamp(1., 365.));
         let dents = plan
             .car
             .as_ref()
@@ -63,6 +69,7 @@ impl Resume {
             target,
             placing: false,
             dents,
+            season_day,
         }))
     }
     pub fn qualify(&self, paint: &str) -> Result<()> {
@@ -121,13 +128,8 @@ impl Resume {
         progress.wallet.set_held(self.plan.held_ticket);
         progress.health.resume_value(self.plan.vitals.health);
         progress.ticket_capture = persistence::live::TicketCapture::Unchanged;
-        if let Some(day) = self
-            .data
-            .field_value(&["season"])?
-            .and_then(|v| v.as_f64())
-            .filter(|v| *v != 0.)
-        {
-            progress.season_day = js_round(day).clamp(1., 365.);
+        if let Some(day) = self.season_day {
+            progress.season_day = day;
         }
         if let Some(car) = self.plan.car {
             game.car =

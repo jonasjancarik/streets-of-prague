@@ -143,3 +143,31 @@ transients, unsupported input and byte-identical last-good-file retention.
 Shared damage and persistence regressions cover normalized zero-depth records,
 UTF-16/duplicate-key handling and transactional failures. Actual impact/save/
 quit/resume scene acceptance is integration-owned, separate from these CPU checks.
+
+## In-session load preparation
+
+`saves::load::read` runs on the worker, reuses the single-read source migration
+and admission path, and returns typed NoSave/Read/Unsupported errors without
+message matching. It prepares season truthiness/round/clamp together with dent
+state. `load::prepare` applies those typed values to caller-owned fresh Game and
+Progress plus the actual placed foot point and ready Ground. It returns an owned
+Prepared only on success. The caller supplies its own actual fresh-time/season
+policy and default parked car; this helper creates no clocks or defaults and
+does no file I/O or JSON decoding while applying the candidate.
+
+The host keeps the live game paused and retains the candidate while checking
+presentation/camera resources. Prepared provides an AutoWrite worker job holding
+only an immutable SaveData reference. The job atomically writes the exact loaded,
+migrated source document to `auto`, matching browser load's write-before-restart
+policy. It does not recapture normalized live health/money, advance timestamps,
+write preferences, or discard opaque fields. Only after the matching write and
+qualification succeed may the host install the candidate and retire the old city.
+The host serializes profile writes and rejects stale load generations; the helper
+adds no queue or implicit retry.
+
+Three focused CPU tests cover V1 migration and opaque UTF-16 preservation, raw
+auto equality despite candidate vitals clamps, missing/IO/unsupported error kinds,
+late candidate entry failure and a real FileStorage quota failure. Original live
+Game/Progress and the previous auto file stay unchanged on either failure. This
+is the data/application boundary; keyboard, menu, scene retirement and live load
+acceptance remain host integration work.
