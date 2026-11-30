@@ -30,6 +30,7 @@ pub mod capabilities;
 pub mod city_cars;
 pub mod city_cycles;
 pub mod simple_people;
+pub mod ground_bags;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
 pub mod device_loss;
@@ -94,6 +95,7 @@ pub struct Renderer {
     near_city_drivers: Option<near_city_drivers::ReadyNearCityDrivers>,
     city_cycles: Option<city_cycles::ReadyCityCycles>,
     simple_people: Option<simple_people::ReadySimplePeople>,
+    ground_bags: Option<ground_bags::ReadyGroundBags>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -274,6 +276,7 @@ impl Renderer {
             near_city_drivers: None,
             city_cycles: None,
             simple_people: None,
+            ground_bags: None,
             lighting_owner,
             device_loss,
             shared_lighting: None,
@@ -780,6 +783,7 @@ impl Renderer {
             + self.retained_near_city_driver_buffer_bytes()
             + self.retained_city_cycle_buffer_bytes()
             + self.retained_simple_people_buffer_bytes()
+            + self.retained_ground_bag_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -973,6 +977,9 @@ impl Renderer {
             }
             if let Some(people) = &self.simple_people {
                 people.draw(&mut pass, &mut stats, false);
+            }
+            if let Some(bags) = &self.ground_bags {
+                bags.draw(&mut pass, &mut stats, false);
             }
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, false);

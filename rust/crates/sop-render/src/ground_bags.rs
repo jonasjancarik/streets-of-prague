@@ -1,0 +1,636 @@
+//! Actual source dropped courier pictures. Core owns their IDs, ground/sink
+//! height and lifetime. No collision, carried bag or gameplay claim lives here.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::driving::CourierColour;
+use sop_world::models::cycles::PreparedParts;
+use std::{mem::size_of, ops::Range, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_INSTANCES: usize = 128;
+const COLOURS: [CourierColour; 3] = [
+    CourierColour::Pink,
+    CourierColour::Green,
+    CourierColour::Blue,
+];
+#[derive(Clone, Copy)]
+pub struct Instance {
+    /// Actual Core bag ID, not a city actor identity.
+    pub id: u64,
+    pub colour: CourierColour,
+    /// T(x,height,-y)*Ry(heading), no SCALE/FIGURE_SIZE. Source SCALE is baked.
+    pub model: [[f32; 4]; 4],
+}
+#[derive(Clone, Copy)]
+struct Tagged {
+    colour: usize,
+    model: [[f32; 4]; 4],
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub visible: usize,
+    pub colour_counts: [usize; 3],
+}
+struct Frame {
+    ids: Vec<u64>,
+    tagged: Vec<Tagged>,
+    packed: Vec<[[f32; 4]; 4]>,
+    ranges: [Range<u32>; 3],
+    status: Status,
+}
+impl Frame {
+    fn new() -> Self {
+        Self {
+            ids: Vec::with_capacity(MAX_INSTANCES),
+            tagged: Vec::with_capacity(MAX_INSTANCES),
+            packed: Vec::with_capacity(MAX_INSTANCES),
+            ranges: std::array::from_fn(|_| 0..0),
+            status: Status::default(),
+        }
+    }
+    fn prepare(&mut self, instances: &[Instance]) -> Result<(Status, [Range<u32>; 3])> {
+        ensure!(instances.len() <= MAX_INSTANCES, "ground bag capacity");
+        self.ids.clear();
+        for i in instances {
+            ensure!(i.id > 0, "ground bag ID is unset");
+            let m = crate::city_cycles::affine(i.model)?;
+            // Source Bags never rotates out of Y or scales its baked picture.
+            ensure!(
+                m.y_axis == glam::Vec4::Y
+                    && m.x_axis.y == 0.
+                    && m.z_axis.y == 0.
+                    && (m.x_axis.length_squared() - 1.).abs() < 0.001
+                    && (m.z_axis.length_squared() - 1.).abs() < 0.001
+                    && m.x_axis.dot(m.z_axis).abs() < 0.001,
+                "ground bag expects unscaled source T*Ry"
+            );
+            self.ids.push(i.id);
+        }
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|p| p[0] != p[1]),
+            "duplicate ground bag ID"
+        );
+        self.tagged.clear();
+        let mut status = Status {
+            visible: instances.len(),
+            ..Default::default()
+        };
+        for i in instances {
+            let colour = match i.colour {
+                CourierColour::Pink => 0,
+                CourierColour::Green => 1,
+                CourierColour::Blue => 2,
+            };
+            self.tagged.push(Tagged {
+                colour,
+                model: i.model,
+            });
+            status.colour_counts[colour] += 1;
+        }
+        self.tagged.sort_unstable_by_key(|i| i.colour);
+        self.packed.clear();
+        let ranges = std::array::from_fn(|colour| {
+            let start = self.packed.len() as u32;
+            for i in &self.tagged {
+                if i.colour == colour {
+                    self.packed.push(i.model);
+                }
+            }
+            start..self.packed.len() as u32
+        });
+        Ok((status, ranges))
+    }
+    fn cpu_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.ids.capacity() * 8
+            + self.tagged.capacity() * size_of::<Tagged>()
+            + self.packed.capacity() * 64
+    }
+}
+const VERTEX: &str = r#"
+fn bag_normal(m:mat4x4<f32>,n:vec3<f32>)->vec3<f32>{let a=m[0].xyz;let b=m[1].xyz;let c=m[2].xyz;let bc=cross(b,c);return (bc*n.x+cross(c,a)*n.y+cross(a,b)*n.z)/dot(a,bc);}
+@vertex fn vs_bag(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) painted:f32,@location(4) m0:vec4<f32>,@location(5) m1:vec4<f32>,@location(6) m2:vec4<f32>,@location(7) m3:vec4<f32>)->Output{
+ let model=mat4x4<f32>(m0,m1,m2,m3);let world=model*vec4(position,1.);var out:Output;out.clip=camera.view_projection*world;out.normal=bag_normal(model,normal);out.color=color;
+ BAG_WORLD
+ BAG_DEPTH
+ return out;
+}
+"#;
+pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+    let mut s = match profile {
+        None => include_str!("../../../shaders/mesh.wgsl").to_owned(),
+        Some(SourceProfile::BaseLightingNoPost) => source_shaders::shader(Family::World)?,
+        Some(SourceProfile::BaseLightingAtmosphereNoPost) => {
+            source_shaders::atmosphere_shader(Family::World)?
+        }
+    };
+    let begin = s
+        .find("@vertex fn vs_main")
+        .context("bag source vertex moved")?;
+    let end = s[begin..].find("@fragment").context("bag fragment moved")? + begin;
+    let vertex = VERTEX
+        .replace(
+            "BAG_WORLD",
+            if profile.is_some() {
+                "out.world=world.xyz;"
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "BAG_DEPTH",
+            if profile == Some(SourceProfile::BaseLightingAtmosphereNoPost) {
+                "out.view_depth=out.clip.w;"
+            } else {
+                ""
+            },
+        );
+    s.replace_range(begin..end, &vertex);
+    Ok(s)
+}
+fn layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
+    const V: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32];
+    const I: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4];
+    [
+        wgpu::VertexBufferLayout {
+            array_stride: 40,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &V,
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: 64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &I,
+        },
+    ]
+}
+struct Mesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+struct Scene {
+    token: Arc<()>,
+    profile: SourceProfile,
+    samples: u32,
+}
+pub struct ReadyGroundBags {
+    source: PreparedParts,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Option<Scene>,
+    meshes: [Mesh; 3],
+    instances: wgpu::Buffer,
+    legacy: wgpu::RenderPipeline,
+    source_pipeline: Option<wgpu::RenderPipeline>,
+    _empty_layout: wgpu::BindGroupLayout,
+    empty: wgpu::BindGroup,
+    frame: Frame,
+}
+impl ReadyGroundBags {
+    pub fn owns(&self, s: &PreparedParts) -> bool {
+        std::ptr::eq(
+            self.source.bag(CourierColour::Pink),
+            s.bag(CourierColour::Pink),
+        )
+    }
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
+            "bag renderer/generation mismatch"
+        );
+        match (&self.scene, &r.source_scene) {
+            (Some(a), Some(b)) => {
+                r.check_source_owner(b)?;
+                ensure!(
+                    Arc::ptr_eq(&a.token, b.city_token())
+                        && a.profile == b.profile()
+                        && a.samples == b.sample_count(),
+                    "bag scene/profile owner mismatch"
+                );
+            }
+            (None, None) => {}
+            _ => anyhow::bail!("bag source profile changed"),
+        };
+        Ok(())
+    }
+    pub fn buffer_bytes(&self) -> u64 {
+        self.instances.size()
+            + self
+                .meshes
+                .iter()
+                .map(|m| m.vertices.size() + m.indices.size())
+                .sum::<u64>()
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() - size_of::<Frame>() + self.frame.cpu_bytes()
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        if self.frame.status.visible == 0 {
+            return;
+        }
+        p.set_pipeline(if source {
+            self.source_pipeline.as_ref().unwrap()
+        } else {
+            &self.legacy
+        });
+        if source {
+            p.set_bind_group(1, &self.empty, &[]);
+            p.set_bind_group(2, &self.empty, &[]);
+        }
+        p.set_vertex_buffer(1, self.instances.slice(..));
+        for (m, range) in self.meshes.iter().zip(&self.frame.ranges) {
+            if range.is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, m.vertices.slice(..));
+            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..m.count, 0, range.clone());
+            stats.actor_draws += 1;
+            stats.ground_bag_draws += 1;
+            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
+        }
+        stats.ground_bag_instances += self.frame.status.visible as u64;
+    }
+}
+fn pipeline(
+    r: &Renderer,
+    code: String,
+    empty: &wgpu::BindGroupLayout,
+    shared: Option<&wgpu::BindGroupLayout>,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    let mut groups = vec![Some(&r.camera_layout)];
+    if let Some(s) = shared {
+        groups.extend([Some(empty), Some(empty), Some(s)]);
+    }
+    let layout = r
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("source ground bag layouts"),
+            bind_group_layouts: &groups,
+            immediate_size: 0,
+        });
+    let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("source bag Lambert vertex colors"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("retained source ground bags"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_bag"),
+                compilation_options: Default::default(),
+                buffers: &layouts().map(Some),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: if shared.is_some() {
+                        SCENE_FORMAT
+                    } else {
+                        r.format
+                    },
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub async fn prepare_ground_bags(&self, s: &PreparedParts) -> Result<ReadyGroundBags> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let l = self.device.limits();
+        ensure!(
+            l.max_vertex_buffers >= 2
+                && l.max_vertex_attributes >= 8
+                && l.max_vertex_buffer_array_stride >= 64
+                && l.max_buffer_size >= (MAX_INSTANCES * 64) as u64,
+            "ground bag vertex/instance limits"
+        );
+        let payload = COLOURS
+            .iter()
+            .map(|c| {
+                let m = s.bag(*c);
+                m.vertices().len() * 40 + m.indices().len() * 4
+            })
+            .sum::<usize>()
+            + MAX_INSTANCES * 64;
+        ensure!(payload <= 64 * 1024, "ground bag GPU budget");
+        let scene = self.source_scene.as_ref().map(|s| Scene {
+            token: s.city_token().clone(),
+            profile: s.profile(),
+            samples: s.sample_count(),
+        });
+        if let Some(s) = &self.source_scene {
+            self.check_source_owner(s)?;
+        }
+        let shared = if let Some(s) = &scene {
+            let light = self
+                .shared_lighting
+                .as_ref()
+                .context("bag lighting missing")?;
+            Some(
+                if s.profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                    &self
+                        .shared_atmosphere
+                        .as_ref()
+                        .context("bag atmosphere missing")?
+                        .layout
+                } else {
+                    light.layout()
+                },
+            )
+        } else {
+            None
+        };
+        let legacy_code = shader(None)?;
+        let source_code = scene
+            .as_ref()
+            .map(|s| shader(Some(s.profile)))
+            .transpose()?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let meshes = COLOURS.map(|c| {
+            let m = s.bag(c);
+            Mesh {
+                vertices: self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("actual source ground bag vertices"),
+                        contents: bytemuck::cast_slice(m.vertices()),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                indices: self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("actual source ground bag indices"),
+                        contents: bytemuck::cast_slice(m.indices()),
+                        usage: wgpu::BufferUsages::INDEX,
+                    }),
+                count: m.indices().len() as u32,
+            }
+        });
+        let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained ground bag poses"),
+            size: (MAX_INSTANCES * 64) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("bag unused slots"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bag unused slots"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let legacy = pipeline(self, legacy_code, &empty_layout, None, 1);
+        let source_pipeline = source_code.map(|code| {
+            pipeline(
+                self,
+                code,
+                &empty_layout,
+                shared,
+                scene.as_ref().unwrap().samples,
+            )
+        });
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submission = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        if let Some(e) = validation.or(oom) {
+            anyhow::bail!("ground bag GPU preparation: {e}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let ready = ReadyGroundBags {
+            source: s.clone(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene,
+            meshes,
+            instances,
+            legacy,
+            source_pipeline,
+            _empty_layout: empty_layout,
+            empty,
+            frame: Frame::new(),
+        };
+        ready.check(self)?;
+        Ok(ready)
+    }
+    pub fn install_ground_bags(&mut self, ready: ReadyGroundBags, s: &PreparedParts) -> Result<()> {
+        ready.check(self)?;
+        ensure!(ready.owns(s), "ground bag asset owner mismatch");
+        self.ground_bags = Some(ready);
+        Ok(())
+    }
+    pub fn update_ground_bags(&mut self, instances: &[Instance]) -> Result<()> {
+        self.ground_bags
+            .as_ref()
+            .context("ground bag bank not prepared")?
+            .check(self)?;
+        let b = self.ground_bags.as_mut().unwrap();
+        let (status, ranges) = b.frame.prepare(instances)?;
+        if !b.frame.packed.is_empty() {
+            let bytes = bytemuck::cast_slice(&b.frame.packed);
+            self.queue.write_buffer(&b.instances, 0, bytes);
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += bytes.len() as u64;
+                u.1 += 1;
+            }
+        }
+        b.frame.status = status;
+        b.frame.ranges = ranges;
+        Ok(())
+    }
+    pub fn ground_bags_ready(&self) -> bool {
+        self.ground_bags
+            .as_ref()
+            .is_some_and(|b| b.check(self).is_ok())
+    }
+    pub fn ground_bag_status(&self) -> Option<Status> {
+        self.ground_bags.as_ref().map(|b| b.frame.status)
+    }
+    pub fn retained_ground_bag_buffer_bytes(&self) -> u64 {
+        self.ground_bags
+            .as_ref()
+            .map_or(0, ReadyGroundBags::buffer_bytes)
+    }
+    /// Staging/handles; immutable PreparedParts is shared with the host/cycle kit.
+    pub fn retained_ground_bag_cpu_bytes(&self) -> usize {
+        self.ground_bags
+            .as_ref()
+            .map_or(0, ReadyGroundBags::retained_cpu_bytes)
+    }
+    pub(crate) fn check_ground_bags_source(&self) -> Result<()> {
+        if let Some(b) = &self.ground_bags
+            && b.frame.status.visible > 0
+        {
+            b.check(self)?;
+            ensure!(
+                b.source_pipeline.is_some(),
+                "ground bag source profile not prepared"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn instance(id: u64, colour: CourierColour) -> Instance {
+        Instance {
+            id,
+            colour,
+            model: (glam::DMat4::from_translation(glam::dvec3(3., 7.25, -8.))
+                * glam::DMat4::from_rotation_y(0.7))
+            .as_mat4()
+            .to_cols_array_2d(),
+        }
+    }
+    #[test]
+    fn actual_three_colours_use_baked_geometry_and_unscaled_ground_sink_matrices() {
+        let parts = PreparedParts::prepare().unwrap();
+        let mut f = Frame::new();
+        let mut input = [
+            instance(8, COLOURS[2]),
+            instance(1, COLOURS[0]),
+            instance(6, COLOURS[1]),
+        ];
+        // Core already supplies the end-of-life sunk height; renderer neither
+        // fades alpha nor re-applies SCALE/FIGURE_SIZE to the original picture.
+        input[0].model[3][1] -= 0.25;
+        let (s, r) = f.prepare(&input).unwrap();
+        assert_eq!(s.visible, 3);
+        assert_eq!(s.colour_counts, [1, 1, 1]);
+        assert_eq!(r, [0..1, 1..2, 2..3]);
+        assert_eq!(f.packed[2], input[0].model);
+        assert_eq!(f.packed[2][3][1], 7.);
+        let gpu = MAX_INSTANCES * 64
+            + COLOURS
+                .iter()
+                .map(|c| {
+                    let m = parts.bag(*c);
+                    m.vertices().len() * 40 + m.indices().len() * 4
+                })
+                .sum::<usize>();
+        assert_eq!(gpu, 14_816);
+        assert_ne!(
+            bytemuck::cast_slice::<_, u8>(parts.bag(COLOURS[0]).vertices()),
+            bytemuck::cast_slice::<_, u8>(parts.bag(COLOURS[1]).vertices())
+        );
+    }
+    #[test]
+    fn complete_reordered_frames_reuse_storage_and_rejections_preserve_last_draw() {
+        let mut f = Frame::new();
+        let mut input: Vec<_> = (0..MAX_INSTANCES)
+            .map(|i| instance(i as u64 + 1, COLOURS[i % 3]))
+            .collect();
+        let cap = f.cpu_bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for _ in 0..32 {
+            input.rotate_left(1);
+            let (s, r) = f.prepare(&input).unwrap();
+            f.status = s;
+            f.ranges = r;
+        }
+        let n = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(f.cpu_bytes(), cap);
+        let old = bytemuck::cast_slice::<_, u8>(&f.packed).to_vec();
+        for edit in 0..4 {
+            let mut bad = input[0];
+            match edit {
+                0 => bad.id = 0,
+                1 => bad.model[3][0] = f32::NAN,
+                2 => bad.model[0][0] *= 1.35,
+                _ => bad.model = glam::Mat4::from_rotation_x(0.1).to_cols_array_2d(),
+            };
+            assert!(f.prepare(&[bad]).is_err());
+        }
+        assert!(f.prepare(&[input[0], input[0]]).is_err());
+        input.push(instance(999, COLOURS[0]));
+        assert!(f.prepare(&input).is_err());
+        assert_eq!(bytemuck::cast_slice::<_, u8>(&f.packed), old);
+        assert_eq!(f.status.visible, MAX_INSTANCES);
+        let (s, r) = f.prepare(&[]).unwrap();
+        assert_eq!(s.visible, 0);
+        assert!(r.iter().all(Range::is_empty));
+    }
+    #[test]
+    fn bag_lambert_opaque_shader_and_retained_matrix_stream_match_all_profiles() {
+        for profile in [
+            None,
+            Some(SourceProfile::BaseLightingNoPost),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost),
+        ] {
+            let code = shader(profile).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&code)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+            assert!(module.entry_points.iter().any(|e| e.name == "vs_bag"));
+            assert!(code.contains("out.color=color;"));
+            assert!(!code.contains("FIGURE_SIZE"));
+        }
+        let l = layouts();
+        assert_eq!((l[0].array_stride, l[1].array_stride), (40, 64));
+        assert_eq!(l[1].attributes[3].shader_location, 7);
+        fn compile_send(r: &Renderer, p: &PreparedParts) {
+            fn send(_: impl Send) {}
+            send(r.prepare_ground_bags(p));
+        }
+        let _ = compile_send;
+    }
+}
