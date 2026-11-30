@@ -83,3 +83,41 @@ logical/animation field and per-step RNG consumption (1e-8 numeric tolerance).
 These controller checks are not native-world or full population readiness.
 Focused ownership tests cover retained asset waits, independent per-person
 holds/resume, source-edge retirement, accounting cleanup and fatal query errors.
+
+## Native application wiring
+
+`NativeCrowd` is an additive CPU child; main owns its lifecycle alongside
+NativeTraffic and NativeMotion, keeping all three through device recovery.
+Create it with the SAME host `CityIds` and `nav.walk`, limit 1. On graph revision
+changes call `sync_graph`. `prepare_first` uses actual nearest-segment lookup
+around the requested player-area coordinate; `pending()` exposes the exact
+appearance/position for streaming and authored asset preparation. `admit` waits
+for both that actual asset callback and the actual ready support footprint.
+Main retains `PreparedAvatar::civilian_controller` keyed by the admitted ID;
+the renderer receives its existing actual `AvatarDrawPacket`, never an FG rig
+substitution. `poses()` provides the unscaled source transform and animation.
+
+Per fixed step: Game tick → guarded loose advance →
+`crowd.prepare_frame(ground)` →
+`bridge.step_traffic_with_people(..., crowd.pre_traffic(), ...)` →
+`crowd.update(..., traffic_receipt.updated, ...)` → existing body passes →
+bridge's one post-contact car-pose extraction. `prepare_frame` updates individual
+terrain holds BEFORE the frozen person hash. Person circles retain actual
+source `vx/vy` (walk has zero, flee/rejoin can be nonzero); NativeKnown held
+snapshots explicitly use zero. They have kind Person and no CarKey/body alias.
+The native hook refuses duplicate person/car identities and combined slot
+overflow. The existing no-people Traffic/bridge APIs keep their behavior.
+
+Crowd's car query visits raw frozen moving/resting circles in source order, with
+a retained full-generation ID velocity table populated from actual Traffic and
+loose owners after the traffic controller. It neither clones Cars nor performs
+a whole-agent scan per circle. The foreground driven car stays source kind
+Player, so Crowd avoid ignores it and the separate threat logic handles it.
+`update` refuses sequence replay; false receipt/pause advances no person clock
+or RNG. A ready neighbor proceeds when another person is held. The bounded
+native path-import test executes real Traffic, Crowd and bridge owners and
+checks genuine pedestrian braking, hold/resume, IDs, pause and phase integrity.
+
+No GPU check is claimed by this CPU slice. Main/renderer registration and the
+actual Prague route are root-owned follow-through; full source population,
+effective world colliders and car/person capsule contacts remain named gaps.

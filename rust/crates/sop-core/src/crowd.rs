@@ -353,7 +353,8 @@ impl Crowd {
             + self.limits.people * 4096
             + self.cache_bytes
             + self.indexed.len() * 128
-            + self.segments.values().map(|v| v.len() * 160).sum::<usize>()
+            + self.segments.values().map(|v| v.len() * 320).sum::<usize>()
+            + 256
     }
     pub fn retire(&mut self, id: CityActorId) -> bool {
         if let Some(i) = self.people.iter().position(|p| p.id() == id) {
@@ -377,7 +378,10 @@ impl Crowd {
             return Err(e);
         }
         if self.pending.is_some() {
-            return self.pending.as_ref().ok_or(Error::Invalid("crowd candidate"));
+            return self
+                .pending
+                .as_ref()
+                .ok_or(Error::Invalid("crowd candidate"));
         }
         if self.people.len() == self.limits.people {
             return Err(Error::Limit("crowd cohort full"));
@@ -487,11 +491,14 @@ impl Crowd {
     }
     /// Source Traffic sees PRE-Crowd positions. No pavement-driver extension is
     /// invented here; host may separately include the actual pavementNear branch.
-    pub fn traffic_people(&self, visit: &mut dyn FnMut(CityActorId, f64, f64, Option<f64>)) {
+    pub fn traffic_people(
+        &self,
+        visit: &mut dyn FnMut(CityActorId, f64, f64, Option<f64>, f64, f64),
+    ) {
         for a in &self.people {
             let p = &a.data;
             if p.state != State::Walk || p.edge.side() == 0. {
-                visit(a.id(), p.x, p.y, p.support.height)
+                visit(a.id(), p.x, p.y, p.support.height, p.vx, p.vy)
             }
         }
     }

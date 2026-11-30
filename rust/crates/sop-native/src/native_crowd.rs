@@ -1,0 +1,518 @@
+//! First ordinary native civilians. Source Crowd math consumes honest current
+//! NativeKnown collision/Support, not an invented complete source grid/fences.
+//! CPU leases/appearance survive pause and renderer/device recreation.
+use crate::{
+    native_motion::NativeMotion,
+    native_traffic::{BodyKey, NativeTraffic, PersonObstacle},
+};
+use serde::Serialize;
+use sop_core::{
+    city_identity::{CityActorId, CityIds},
+    crowd::{self, Appearance, Crowd, Environment, Person, PlayerFoot, Threat, Wardrobe},
+    interaction::distance,
+    network::{NetworkError, WalkGraph},
+    play::{Game, Ground, View},
+    player::AnimationState,
+    presentation::Transform,
+    support::{EdgeHint, Support},
+};
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Pose {
+    pub id: CityActorId,
+    pub appearance: Appearance,
+    pub x: f64,
+    pub y: f64,
+    pub h: f64,
+    pub height: f64,
+    pub level: Option<i32>,
+    pub state: crowd::State,
+    pub pace: f64,
+    pub animation: AnimationState,
+    pub transform: Transform,
+    pub held: bool,
+}
+#[derive(Clone, Copy)]
+struct Velocity {
+    id: CityActorId,
+    vx: f64,
+    vy: f64,
+}
+struct NativeEnvironment<'a, G> {
+    ground: &'a G,
+    traffic: Option<&'a NativeTraffic>,
+    velocities: &'a [Option<Velocity>],
+    foreground: [f64; 2],
+}
+impl<G: Ground> Environment for NativeEnvironment<'_, G> {
+    fn cell(&self, x: f64, y: f64) -> Result<u8, NetworkError> {
+        if ![x, y]
+            .into_iter()
+            .all(|v| v.is_finite() && v.abs() <= 600_000.)
+        {
+            return Err(NetworkError::Invalid("native crowd query"));
+        }
+        // Source absent tile is solid. This asks the SAME collision policy used
+        // by the existing native game; no SourceGridReady claim.
+        Ok(if !self.ground.ready(x, y) {
+            255
+        } else {
+            self.ground.base_cell(x, y)
+        })
+    }
+    fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, NetworkError> {
+        // NativeKnown has no registered fence actor provider. This named native
+        // profile intentionally lacks source fence fidelity; it is not a
+        // fabricated ready/empty source registry receipt.
+        Ok(false)
+    }
+    fn road(&self, _: f64, _: f64) -> Result<Option<bool>, NetworkError> {
+        Ok(None)
+    }
+    fn obstacles(
+        &self,
+        x: f64,
+        y: f64,
+        r: f64,
+        visit: &mut dyn FnMut(crowd::Obstruction),
+    ) -> Result<(), NetworkError> {
+        let traffic = self.traffic.ok_or(NetworkError::Invalid(
+            "crowd cars queried before traffic snapshot",
+        ))?;
+        traffic.frozen_body_circles([x, y], r, &mut |body, circle| {
+            let [vx, vy] = match body {
+                BodyKey::Foreground => self.foreground,
+                BodyKey::City(id) => {
+                    let v = self
+                        .velocities
+                        .get(id.slot() as usize)
+                        .and_then(|v| *v)
+                        .filter(|v| v.id == id)
+                        .ok_or(NetworkError::Invalid("missing live crowd car reference"))?;
+                    [v.vx, v.vy]
+                }
+            };
+            visit(crowd::Obstruction {
+                x: circle.x,
+                y: circle.y,
+                height: circle.z,
+                radius: circle.r,
+                vx,
+                vy,
+                kind: if circle.kind == sop_core::traffic::ObstacleKind::Car {
+                    crowd::ObstructionKind::Car
+                } else {
+                    crowd::ObstructionKind::Other
+                },
+            });
+            Ok(())
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct Receipt {
+    pub updated: bool,
+    pub held: usize,
+    pub work: usize,
+}
+pub struct NativeCrowd {
+    core: Crowd,
+    ids: CityIds,
+    revision: Option<u64>,
+    limit: usize,
+    poses: Vec<Pose>,
+    next: Vec<Pose>,
+    people: Vec<PersonObstacle>,
+    velocities: Vec<Option<Velocity>>,
+    threats: Vec<Threat>,
+    held: [bool; 8],
+    fault: Option<NetworkError>,
+    steps: u64,
+    last_traffic: Option<u64>,
+    prepared: bool,
+}
+impl NativeCrowd {
+    pub fn new(graph: &WalkGraph, ids: CityIds, limit: usize) -> Result<Self, NetworkError> {
+        let core = Crowd::new(
+            graph,
+            crowd::Limits {
+                people: limit,
+                ..Default::default()
+            },
+        )?;
+        Ok(Self {
+            core,
+            ids,
+            revision: None,
+            limit,
+            poses: Vec::with_capacity(limit),
+            next: Vec::with_capacity(limit),
+            people: Vec::with_capacity(limit),
+            velocities: vec![None; 1024],
+            threats: Vec::with_capacity(1025),
+            held: [false; 8],
+            fault: None,
+            steps: 0,
+            last_traffic: None,
+            prepared: false,
+        })
+    }
+    pub fn pending(&self) -> Option<&Person> {
+        self.core.pending()
+    }
+    pub fn poses(&self) -> &[Pose] {
+        &self.poses
+    }
+    pub fn pre_traffic(&self) -> &[PersonObstacle] {
+        &self.people
+    }
+    /// Individual terrain holds affect the SAME upcoming Traffic snapshot.
+    /// No pose/controller advance or RNG occurs here.
+    pub fn prepare_frame(&mut self, ground: &impl Ground) -> Result<(), NetworkError> {
+        if let Some(e) = self.fault() {
+            return Err(e);
+        }
+        if self.prepared {
+            return Ok(());
+        }
+        let result = (|| {
+            self.held.fill(false);
+            for (i, a) in self.core.people_mut().iter_mut().enumerate() {
+                if let Some(s) = support(ground, a.person())? {
+                    *a.support_mut() = s
+                } else {
+                    self.held[i] = true
+                }
+            }
+            self.rebuild_people();
+            self.prepared = true;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.fault = Some(e)
+        }
+        result
+    }
+    pub fn fault(&self) -> Option<NetworkError> {
+        self.fault.or(self.core.fault())
+    }
+    pub fn step_sequence(&self) -> u64 {
+        self.steps
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.core.retained_bytes()
+            + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()
+            + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
+            + self.velocities.capacity() * std::mem::size_of::<Option<Velocity>>()
+            + self.threats.capacity() * std::mem::size_of::<Threat>()
+    }
+    pub fn sync_graph(&mut self, graph: &WalkGraph, revision: u64) -> Result<(), NetworkError> {
+        if let Some(e) = self.fault() {
+            return Err(e);
+        }
+        if self.revision != Some(revision) {
+            self.core.sync_graph(graph)?;
+            self.revision = Some(revision)
+        }
+        Ok(())
+    }
+    /// Real loaded WalkGraph nearest/add path, not a preselected fake coordinate.
+    /// Host streams toward pending().x/y and resolves its exact authored assets.
+    pub fn prepare_first(
+        &mut self,
+        graph: &WalkGraph,
+        ground: &impl Ground,
+        near: [f64; 2],
+        wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<bool, NetworkError> {
+        if let Some(e) = self.fault() {
+            return Err(e);
+        }
+        if self.pending().is_some() {
+            return Ok(true);
+        }
+        if self.core.people().len() >= self.limit
+            || graph.edges().is_empty()
+            || !ground.ready(near[0], near[1])
+        {
+            return Ok(false);
+        }
+        let env = NativeEnvironment {
+            ground,
+            traffic: None,
+            velocities: &[],
+            foreground: [0.; 2],
+        };
+        let Some(spot) = self.core.nearest(&env, near[0], near[1])? else {
+            return Ok(false);
+        };
+        self.core.prepare_at(graph, &env, spot, wardrobe, random)?;
+        Ok(true)
+    }
+    pub fn admit(
+        &mut self,
+        ground: &impl Ground,
+        ready: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<Option<CityActorId>, NetworkError> {
+        if let Some(e) = self.fault() {
+            return Err(e);
+        }
+        let Some(p) = self.core.pending() else {
+            return Ok(None);
+        };
+        let Some(support) = support(ground, p)? else {
+            return Ok(None);
+        };
+        let id = self.core.admit(&self.ids, ready)?;
+        if let Some(id) = id {
+            let a = self
+                .core
+                .people_mut()
+                .iter_mut()
+                .find(|a| a.id() == id)
+                .ok_or(NetworkError::Invalid("admitted crowd owner"))?;
+            *a.support_mut() = support;
+            self.refresh(ground)?;
+        }
+        Ok(id)
+    }
+    /// Called after actual Traffic receipt.updated and before both body passes.
+    /// Pause/held Traffic receipts do not call this; false updated is also safe.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        graph: &WalkGraph,
+        ground: &impl Ground,
+        game: &Game,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        dt: f64,
+        updated: bool,
+        figure_size: f64,
+        eye_gait_active: bool,
+        random: &mut dyn FnMut() -> f64,
+        seen: &mut dyn FnMut(f64, f64) -> bool,
+    ) -> Result<Receipt, NetworkError> {
+        if let Some(e) = self.fault() {
+            return Err(e);
+        }
+        if !updated || game.paused || dt == 0. {
+            self.prepared = false;
+            return Ok(Receipt::default());
+        }
+        if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
+            return Err(NetworkError::Invalid("native crowd dt"));
+        }
+        let sequence = traffic.step_sequence();
+        if sequence == 0 || self.last_traffic == Some(sequence) {
+            return Err(NetworkError::Invalid("native crowd traffic phase/replay"));
+        }
+        let result = (|| {
+            self.prepare_frame(ground)?;
+            self.prepared = false;
+            self.velocities.fill(None);
+            self.threats.clear();
+            if game.driving {
+                self.threats.push(Threat {
+                    x: game.car.x,
+                    y: game.car.y,
+                    vx: game.car.vx,
+                    vy: game.car.vy,
+                })
+            }
+            for a in traffic.agents() {
+                let v = a.vehicle();
+                self.velocity(v.id(), v.car.vx, v.car.vy)?;
+            }
+            for a in motion.loose() {
+                let v = a.vehicle();
+                self.velocity(v.id(), v.car.vx, v.car.vy)?;
+                if distance(v.car.vx, v.car.vy) > 5. {
+                    if self.threats.len() == 1025 {
+                        return Err(NetworkError::Limit("crowd threats"));
+                    }
+                    self.threats.push(Threat {
+                        x: v.car.x,
+                        y: v.car.y,
+                        vx: v.car.vx,
+                        vy: v.car.vy,
+                    })
+                }
+            }
+            let env = NativeEnvironment {
+                ground,
+                traffic: Some(traffic),
+                velocities: &self.velocities,
+                foreground: [game.car.vx, game.car.vy],
+            };
+            let player = (eye_gait_active
+                && game.view == View::Eye
+                && !game.driving
+                && game.walker.flight.is_none()
+                && game.walker.z < 0.5
+                && game.walker.perch < 0.4)
+                .then_some(PlayerFoot {
+                    x: game.walker.x,
+                    y: game.walker.y,
+                    vx: game.walker.vx,
+                    vy: game.walker.vy,
+                    height: game.walker_support.height.unwrap_or(0.),
+                });
+            let ids: [Option<CityActorId>; 8] =
+                std::array::from_fn(|i| self.core.people().get(i).map(|p| p.id()));
+            let held = self.held;
+            self.core.update(
+                graph,
+                &env,
+                dt,
+                &self.threats,
+                player,
+                figure_size,
+                random,
+                &mut |p| {
+                    ids.iter()
+                        .position(|id| *id == Some(p.id()))
+                        .is_some_and(|i| !held[i])
+                },
+                seen,
+            )?;
+            self.refresh(ground)?;
+            self.steps = self
+                .steps
+                .checked_add(1)
+                .ok_or(NetworkError::Limit("native crowd sequence"))?;
+            self.last_traffic = Some(sequence);
+            Ok(Receipt {
+                updated: true,
+                held: self.held.iter().filter(|v| **v).count(),
+                work: self.core.last_work(),
+            })
+        })();
+        if let Err(e) = result {
+            self.fault = Some(e)
+        }
+        result
+    }
+    fn velocity(&mut self, id: CityActorId, vx: f64, vy: f64) -> Result<(), NetworkError> {
+        if ![vx, vy].into_iter().all(f64::is_finite) {
+            return Err(NetworkError::Invalid("crowd live velocity"));
+        }
+        let slot = self
+            .velocities
+            .get_mut(id.slot() as usize)
+            .ok_or(NetworkError::Limit("crowd shared actor slots"))?;
+        if slot.is_some() {
+            return Err(NetworkError::Invalid("duplicate live crowd car owner"));
+        }
+        *slot = Some(Velocity { id, vx, vy });
+        Ok(())
+    }
+    /// Height is sampled only for ready actors; held actors retain their actual
+    /// prior support/transform. This never creates a solver or substitute floor.
+    pub fn refresh(&mut self, ground: &impl Ground) -> Result<(), NetworkError> {
+        if let Some(e) = self.fault() {
+            return Err(e);
+        }
+        let result = self.refresh_inner(ground);
+        if let Err(e) = result {
+            self.fault = Some(e)
+        }
+        result
+    }
+    fn refresh_inner(&mut self, ground: &impl Ground) -> Result<(), NetworkError> {
+        self.next.clear();
+        for (i, a) in self.core.people_mut().iter_mut().enumerate() {
+            let old = self.poses.iter().find(|p| p.id == a.id());
+            let sampled = if self.held[i] {
+                None
+            } else {
+                support(ground, a.person())?
+            };
+            if let Some(s) = sampled {
+                *a.support_mut() = s
+            } else {
+                self.held[i] = true
+            }
+            let p = a.person();
+            let pose = if self.held[i] {
+                let mut pose = *old.ok_or(NetworkError::Invalid("held crowd pose unavailable"))?;
+                pose.held = true;
+                pose
+            } else {
+                let height = p
+                    .support
+                    .height
+                    .filter(|v| v.is_finite())
+                    .ok_or(NetworkError::Invalid("crowd floor"))?;
+                let (sin, cos) = p.heading.sin_cos();
+                Pose {
+                    id: a.id(),
+                    appearance: p.appearance,
+                    x: p.x,
+                    y: p.y,
+                    h: p.heading,
+                    height,
+                    level: p.support.level,
+                    state: p.state,
+                    pace: p.pace,
+                    animation: p.animation,
+                    transform: Transform {
+                        origin: [p.x, p.y, height + p.z],
+                        axes: [[cos, sin, 0.], [-sin, cos, 0.], [0., 0., 1.]],
+                    },
+                    held: false,
+                }
+            };
+            self.next.push(pose);
+        }
+        std::mem::swap(&mut self.poses, &mut self.next);
+        self.rebuild_people();
+        Ok(())
+    }
+    fn rebuild_people(&mut self) {
+        self.people.clear();
+        self.core.traffic_people(&mut |id, x, y, height, vx, vy| {
+            let held = self
+                .core
+                .people()
+                .iter()
+                .position(|p| p.id() == id)
+                .is_some_and(|i| self.held[i]);
+            self.people.push(PersonObstacle {
+                id,
+                x,
+                y,
+                height,
+                vx: if held { 0. } else { vx },
+                vy: if held { 0. } else { vy },
+            })
+        });
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"active":self.poses.len(),"steps":self.steps,
+            "pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
+            "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
+            "fault":self.fault().map(|e|format!("{e:?}")),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","car_person_capsule_contacts","umbrellas"]})
+    }
+}
+fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {
+    for dx in [-8., 0., 8.] {
+        for dy in [-8., 0., 8.] {
+            if !ground.ready(p.x + dx, p.y + dy) {
+                return Ok(None);
+            }
+        }
+    }
+    let mut support = p.support.clone();
+    let raw = p.edge.raw();
+    support.edge = Some(EdgeHint {
+        bridge: raw.bridge,
+        tunnel: raw.tunnel,
+        level: raw.level,
+    });
+    support.track(ground, p.x, p.y);
+    if support.height.is_none_or(|h| !h.is_finite()) {
+        return Err(NetworkError::Invalid("native crowd support height"));
+    }
+    Ok(Some(support))
+}

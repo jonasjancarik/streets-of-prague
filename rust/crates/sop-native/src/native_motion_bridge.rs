@@ -162,6 +162,20 @@ impl NativeMotionBridge {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, Error> {
+        self.step_traffic_with_people(graph, world, traffic, motion, frame, &[], random, ready)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_traffic_with_people(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        traffic: &mut NativeTraffic,
+        motion: &NativeMotion,
+        frame: &mut Frame<'_>,
+        people: &[native_traffic::PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut impl FnMut(FourWheelClass) -> bool,
+    ) -> Result<Receipt, Error> {
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -180,11 +194,12 @@ impl NativeMotionBridge {
                 );
             }
             let receipt = traffic
-                .step_with_external(
+                .step_with_people(
                     graph,
                     world,
                     frame,
                     self.external.iter().copied(),
+                    people,
                     random,
                     ready,
                 )

@@ -1,6 +1,6 @@
 //! Runnable native ordinary traffic, using the shared source controller/identity.
 //! Main owns graph receipts, ready body assets, camera visibility and update order.
-//! NativeKnownActors omits signals, city parked cars, crowd, trams, responders and
+//! NativeKnownActors omits signals, city parked cars, full crowd population, trams, responders and
 //! furniture explicitly; it is not a receipt for the full source world population.
 //! Supply the host-wide 1024-slot CityIds clone; this owner never creates an
 //! allocator. A pending body/world candidate blocks its batch without rerolling.
@@ -127,6 +127,16 @@ pub struct HonkOrigin {
 pub enum BodyKey {
     Foreground,
     City(CityActorId),
+}
+/// Actual pre-Crowd person; no car-key alias or proxy city vehicle.
+#[derive(Clone, Copy, Debug)]
+pub struct PersonObstacle {
+    pub id: CityActorId,
+    pub x: f64,
+    pub y: f64,
+    pub height: Option<f64>,
+    pub vx: f64,
+    pub vy: f64,
 }
 /// A bounded Copy snapshot derived from one genuinely owned city vehicle.
 /// Source motion holds/ownership remain with NativeMotion, never with this copy.
@@ -381,6 +391,7 @@ pub struct NativeTraffic {
     paint_cache: Vec<Option<(CityActorId, [f32; 4], Transform)>>,
     next_poses: Vec<Pose>,
     external_bodies: Vec<ExternalBody>,
+    people: Vec<PersonObstacle>,
     external: Vec<ExternalCar>,
     external_mask: Vec<Option<CityActorId>>,
     retired_mask: Vec<Option<CityActorId>>,
@@ -446,6 +457,7 @@ impl NativeTraffic {
             paint_cache: vec![None; 1024],
             next_poses: Vec::with_capacity(limits.agents),
             external_bodies: Vec::with_capacity(1024),
+            people: Vec::with_capacity(8),
             external: Vec::with_capacity(1025),
             external_mask: vec![None; 1024],
             retired_mask: vec![None; 1024],
@@ -565,6 +577,26 @@ impl NativeTraffic {
             Ok(())
         })
     }
+    /// Source carsOnly: raw frozen circles, moving hash then resting hash. The
+    /// consumer resolves CURRENT velocities separately, never frozen vxy.
+    pub fn frozen_body_circles(
+        &self,
+        p: [f64; 2],
+        radius: f64,
+        visit: &mut dyn FnMut(BodyKey, Obstacle) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        self.snapshot.visit(p, radius, &mut |circle| {
+            let Some(key) = circle.body else {
+                return Ok(());
+            };
+            if let BodyKey::City(id) = key
+                && held(&self.retired_mask, id)
+            {
+                return Ok(());
+            }
+            visit(key, circle.value)
+        })
+    }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
     }
@@ -638,6 +670,7 @@ impl NativeTraffic {
             world,
             frame,
             std::iter::empty(),
+            &[],
             random,
             ready,
             false,
@@ -653,7 +686,20 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
-        self.step_impl(graph, world, frame, bodies, random, ready, true)
+        self.step_impl(graph, world, frame, bodies, &[], random, ready, true)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_people(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        bodies: impl IntoIterator<Item = ExternalBody>,
+        people: &[PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut impl FnMut(FourWheelClass) -> bool,
+    ) -> Result<Receipt, NetworkError> {
+        self.step_impl(graph, world, frame, bodies, people, random, ready, true)
     }
     #[allow(clippy::too_many_arguments)]
     fn step_impl(
@@ -662,12 +708,14 @@ impl NativeTraffic {
         world: &impl Ground,
         frame: &mut Frame<'_>,
         bodies: impl IntoIterator<Item = ExternalBody>,
+        people: &[PersonObstacle],
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
         defer_extract: bool,
     ) -> Result<Receipt, NetworkError> {
         self.honk_origins.clear();
         self.external_bodies.clear();
+        self.people.clear();
         self.external_mask.fill(None);
         self.retired_mask.fill(None);
         self.check(frame)?;
@@ -690,6 +738,21 @@ impl NativeTraffic {
                 ..Default::default()
             });
         }
+        if people.len() > 8 {
+            return Err(NetworkError::Limit("native crowd snapshot"));
+        }
+        for (i, p) in people.iter().enumerate() {
+            if p.id.slot() >= 1024 {
+                return Err(NetworkError::Limit("native crowd shared identity slots"));
+            }
+            if ![p.x, p.y, p.vx, p.vy].into_iter().all(f64::is_finite)
+                || p.height.is_some_and(|v| !v.is_finite())
+                || people[..i].iter().any(|o| o.id == p.id)
+            {
+                return Err(NetworkError::Invalid("native crowd snapshot"));
+            }
+            self.people.push(*p);
+        }
         for body in bodies {
             if self.external_bodies.len() == 1024 {
                 return Err(NetworkError::Limit("native external loose bodies"));
@@ -704,7 +767,7 @@ impl NativeTraffic {
             *slot = Some(body.id);
             self.external_bodies.push(body);
         }
-        if self.external_bodies.len() + self.traffic.agents().len() > 1024 {
+        if self.external_bodies.len() + self.traffic.agents().len() + self.people.len() > 1024 {
             return Err(NetworkError::Limit("shared native city actors"));
         }
         if self
@@ -714,6 +777,16 @@ impl NativeTraffic {
             .any(|a| held(&self.external_mask, a.vehicle().id()))
         {
             return Err(NetworkError::Invalid("duplicate traffic/loose ownership"));
+        }
+        if self.people.iter().any(|p| {
+            held(&self.external_mask, p.id)
+                || self
+                    .traffic
+                    .agents()
+                    .iter()
+                    .any(|a| a.vehicle().id() == p.id)
+        }) {
+            return Err(NetworkError::Invalid("duplicate person/car city ownership"));
         }
         let result = self.advance(graph, world, frame, random, ready, defer_extract);
         self.latch(result)
@@ -849,6 +922,19 @@ impl NativeTraffic {
                 vx: g.walker.vx,
                 vy: g.walker.vy,
                 kind: ObstacleKind::Player,
+                car_key: None,
+                piece_key: None,
+            })?;
+        }
+        for p in &self.people {
+            self.snapshot.push(Obstacle {
+                x: p.x,
+                y: p.y,
+                z: p.height,
+                r: 0.4,
+                vx: p.vx,
+                vy: p.vy,
+                kind: ObstacleKind::Person,
                 car_key: None,
                 piece_key: None,
             })?;
@@ -1176,12 +1262,14 @@ impl NativeTraffic {
                 * std::mem::size_of::<Option<CityActorId>>()
             + self.honk_origins.capacity() * std::mem::size_of::<HonkOrigin>()
             + self.external_bodies.capacity() * std::mem::size_of::<ExternalBody>()
+            + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
             + self.external.capacity() * std::mem::size_of::<ExternalCar>()
             + self.query.borrow().slots.capacity()
                 * std::mem::size_of::<(Option<CityActorId>, u64)>()
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","crowd","trams","responders","furniture"],
+        serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","full_crowd_population","trams","responders","furniture"],
+            "people_snapshot":self.people.len(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
             "remaining_attempts":self.batch.as_ref().map(|b|b.remaining),"pending":self.pending.as_ref().map(|p|serde_json::json!({"kind":p.candidate.kind(),"gate":p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}")),"station":p.candidate.station(),"edge":p.candidate.edge().serial()})),
