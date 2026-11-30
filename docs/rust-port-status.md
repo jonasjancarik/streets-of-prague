@@ -803,3 +803,10 @@ the native MVP still does not acquire those behaviors from helper presence alone
 Pure global lighting and inactive Standard scattering/DFG helpers also pass their
 source tests; active shared lighting, all material families and HDR grade remain
 separate renderer gates.
+
+Inactive shared lighting is now prepared on the actual native GPU from owned
+Clock/season/weather/view inputs. Exact source cloud/DFG payloads, cross-renderer
+ownership rejection,257 updates, Native/Portable resource recreation and full
+native avatar/lights lifecycle pass. The integrated scene passes2581 controls
+and12 captures. Actual family lighting/HDR output remains inactive and separate
+from this resource readiness result; see [shared lighting](rust-shared-lighting-resources.md).

@@ -217,7 +217,7 @@ impl Profiler {
             return;
         }
         let allocator = renderer.device.generate_allocator_report();
-        self.memories.push(json!({"phase":label,"at_ms":self.trace.ms(),"process":process_memory(),"retained_buffer_bytes":renderer.retained_buffer_bytes(),"actor_texture_gpu_bytes":renderer.retained_actor_texture_bytes(),"hatch_texture_gpu_bytes":renderer.retained_hatch_texture_bytes(),"tunnel_texture_gpu_bytes":renderer.retained_tunnel_texture_bytes(),"gpu_allocator":allocator.map(|a|json!({"allocated_bytes":a.total_allocated_bytes,"reserved_bytes":a.total_reserved_bytes,"allocation_count":a.allocations.len(),"blocks":a.blocks.len()}))}));
+        self.memories.push(json!({"phase":label,"at_ms":self.trace.ms(),"process":process_memory(),"retained_buffer_bytes":renderer.retained_buffer_bytes(),"retained_texture_bytes":renderer.retained_texture_bytes(),"lighting_buffer_bytes":renderer.retained_lighting_buffer_bytes(),"lighting_texture_bytes":renderer.retained_lighting_texture_bytes(),"actor_texture_gpu_bytes":renderer.retained_actor_texture_bytes(),"hatch_texture_gpu_bytes":renderer.retained_hatch_texture_bytes(),"tunnel_texture_gpu_bytes":renderer.retained_tunnel_texture_bytes(),"gpu_allocator":allocator.map(|a|json!({"allocated_bytes":a.total_allocated_bytes,"reserved_bytes":a.total_reserved_bytes,"allocation_count":a.allocations.len(),"blocks":a.blocks.len()}))}));
     }
     pub fn write(&self, path: &Path, metadata: Value) -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {

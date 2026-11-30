@@ -2,6 +2,7 @@ mod assets;
 mod audio;
 mod benchmark;
 mod civil_time;
+mod lighting;
 mod native_audio;
 mod navigation;
 mod presentation;
@@ -194,6 +195,7 @@ struct App {
     camera: Option<Camera>,
     eye_camera: sop_core::camera::EyeCamera,
     eye_error: Option<&'static str>,
+    lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
     frames: u64,
     counter: Instant,
     counter_frames: u64,
@@ -653,6 +655,27 @@ impl App {
         let immediate = self.options.present == "immediate";
         let repeat = self.options.diagnostic_repeat;
         let streamed = self.streaming.is_some();
+        let initial_lighting = if streamed {
+            match lighting::sample(
+                &self.progress,
+                self.game.view,
+                self.launched.elapsed().as_secs_f64(),
+            ) {
+                Ok((state, uniform)) => {
+                    self.lighting_state = Some(state);
+                    Some(uniform)
+                }
+                Err(error) => {
+                    let _ = proxy.send_event(Event::Failed(
+                        Some(generation),
+                        format!("source lighting inputs: {error:#}"),
+                    ));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let initial_avatar = match self.poses.as_ref().zip(self.mvp.as_ref()) {
             Some((poses, mvp)) => match poses.avatar_packet(mvp) {
                 Ok(packet) => packet,
@@ -712,6 +735,11 @@ impl App {
                 let mut renderer = Renderer::new(&instance, Some(&surface), mesh, profile).await?;
                 if streamed {
                     renderer.prepare_streaming().await?;
+                    let uniform = initial_lighting
+                        .as_ref()
+                        .context("source lighting packet absent")?;
+                    let ready = renderer.prepare_lighting(uniform).await?;
+                    renderer.install_lighting(ready)?;
                 }
                 if let Some(mvp) = &mvp {
                     if let Some([wall, soffit]) = &mvp.tunnel_finishes {
@@ -921,6 +949,8 @@ impl App {
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
         record["hatch_active"] = r.hatch_active().into();
         record["detailed_avatar"] = self.detailed_avatar_status();
+        record["shared_lighting"] = self.lighting_status();
+        record["retained_texture_bytes"] = r.retained_texture_bytes().into();
         record["hatch_buffer_gpu_bytes"] = r.retained_hatch_buffer_bytes().into();
         record["hatch_texture_gpu_bytes"] = r.retained_hatch_texture_bytes().into();
         record["formed_hatch_cpu_bytes"] = self
@@ -954,6 +984,13 @@ impl App {
         )?;
         tracing::info!(path=%path.display(),width,height,"capture saved");
         Ok(())
+    }
+    fn lighting_status(&self) -> serde_json::Value {
+        serde_json::json!({"active":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
+            "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_buffer_bytes()),
+            "texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_texture_bytes()),
+            "static_source_bytes":sop_render::shared_lighting::STATIC_SOURCE_BYTES,
+            "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows}))})
     }
     fn detailed_avatar_status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -1108,6 +1145,18 @@ impl App {
         let Some(gpu) = &mut self.gpu else {
             return;
         };
+        if self.streaming.is_some() {
+            let (state, uniform) = lighting::sample(
+                &self.progress,
+                self.game.view,
+                self.launched.elapsed().as_secs_f64(),
+            )
+            .expect("validated source lighting owners");
+            gpu.renderer
+                .lighting_uniform(&uniform)
+                .expect("prepared lighting owner");
+            self.lighting_state = Some(state);
+        }
         let g = &self.game;
         let level = if g.driving {
             g.car_support.level
@@ -1473,7 +1522,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -2421,6 +2470,7 @@ fn main() -> Result<()> {
         camera: None,
         eye_camera: Default::default(),
         eye_error: None,
+        lighting_state: None,
         frames: 0,
         counter: Instant::now(),
         counter_frames: 0,
@@ -2444,6 +2494,7 @@ fn main() -> Result<()> {
         }
         let gpu = app.gpu.as_ref();
         let detailed_avatar = app.detailed_avatar_status();
+        let shared_lighting = app.lighting_status();
         let mut metadata = serde_json::json!({"handling":"physical","area":app.mvp.as_ref().map(|m|&m.world.index.area),"data_built":app.mvp.as_ref().map(|m|&m.world.index.built),"tiles":app.mvp.as_ref().map(|m|m.world.tiles.len()),"benchmark":app.options.benchmark,"seconds":app.options.seconds,"diagnostics":app.options.diagnostics,"present":app.options.present,"repeat":app.options.diagnostic_repeat,"ready_ms":app.ready_ms,"adapter":gpu.map(|g|format!("{:?}",g.renderer.adapter.get_info())),"profile":gpu.map(|g|format!("{:?}",g.renderer.capabilities.profile)),"enabled_features":gpu.map(|g|format!("{:?}",g.renderer.capabilities.enabled_features())),"gpu_timing":gpu.map(|g|g.renderer.gpu_status()),"preparation_ms":gpu.map(|g|&g.renderer.preparation_ms),"world_triangles":gpu.map(|g|g.renderer.world_triangles()),"distance":app.benchmark.as_ref().map(|b|b.distance),"game":app.game,"failure":app.failure});
         if let Some(stream) = &app.streaming {
             metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
@@ -2451,6 +2502,9 @@ fn main() -> Result<()> {
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
         metadata["detailed_avatar"] = detailed_avatar;
+        metadata["shared_lighting"] = shared_lighting;
+        metadata["retained_texture_bytes"] =
+            gpu.map(|g| g.renderer.retained_texture_bytes()).into();
         metadata["tunnel_texture_gpu_bytes"] = gpu
             .map(|g| g.renderer.retained_tunnel_texture_bytes())
             .into();
