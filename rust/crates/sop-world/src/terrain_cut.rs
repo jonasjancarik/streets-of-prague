@@ -4,17 +4,31 @@
 use crate::bounded::{Polygon, cross};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) mod arrangement;
 pub(crate) mod earcut;
 #[cfg(test)]
 mod recorded_source;
 const EPS: f64 = 1e-7;
 const CELL: f64 = 16.;
-const MAX_PARTS: usize = 65_536;
 type Key = (i64, i64);
 #[derive(Clone, Copy, Debug)]
 pub struct Vertex {
     pub p: [f64; 2],
     pub alpha: f64,
+}
+impl arrangement::ClipVertex for Vertex {
+    fn point(self) -> [f64; 2] {
+        self.p
+    }
+    fn between(self, other: Self, t: f64) -> Self {
+        Self {
+            p: [
+                self.p[0] + (other.p[0] - self.p[0]) * t,
+                self.p[1] + (other.p[1] - self.p[1]) * t,
+            ],
+            alpha: self.alpha + (other.alpha - self.alpha) * t,
+        }
+    }
 }
 fn key(p: [f64; 2]) -> Key {
     (
@@ -27,6 +41,11 @@ struct Segment {
     a: [f64; 2],
     b: [f64; 2],
     normal: [f64; 2],
+}
+impl arrangement::ClipPlane for Segment {
+    fn distance(&self, p: [f64; 2]) -> f64 {
+        (*self).distance(p)
+    }
 }
 impl Segment {
     fn distance(self, p: [f64; 2]) -> f64 {
@@ -218,18 +237,12 @@ impl Index {
                 tri,
             )]);
         }
-        let mut parts = vec![tri.to_vec()];
-        for s in segments {
-            parts = parts.into_iter().flat_map(|part| split(part, *s)).collect();
-            ensure!(
-                parts.len() <= MAX_PARTS,
-                "terrain cut arrangement exceeds budget"
-            );
-        }
+        let parts = arrangement::arrange(tri, &segments)?;
         // Vec preserves Map insertion order; labels are at most 256 values.
         let mut sides: Vec<(u8, Vec<Vec<Vertex>>)> = Vec::new();
-        for part in parts {
-            let label = centre(&part);
+        for part in parts.parts() {
+            let label = centre(part);
+            let part = part.to_vec();
             if let Some((_, list)) = sides.iter_mut().find(|(l, _)| *l == label) {
                 list.push(part);
             } else {
@@ -303,38 +316,6 @@ impl Index {
         }
         Ok(output)
     }
-}
-fn split(poly: Vec<Vertex>, s: Segment) -> Vec<Vec<Vertex>> {
-    let ds = poly.iter().map(|v| s.distance(v.p)).collect::<Vec<_>>();
-    if !ds.iter().any(|&d| d > EPS) || !ds.iter().any(|&d| d < -EPS) {
-        return vec![poly];
-    }
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    for i in 0..poly.len() {
-        let a = poly[i];
-        let b = poly[(i + 1) % poly.len()];
-        let da = ds[i];
-        let db = ds[(i + 1) % poly.len()];
-        if da >= -EPS {
-            left.push(a);
-        }
-        if da <= EPS {
-            right.push(a);
-        }
-        if (da > EPS && db < -EPS) || (da < -EPS && db > EPS) {
-            let t = da / (da - db);
-            let v = Vertex {
-                p: [
-                    a.p[0] + (b.p[0] - a.p[0]) * t,
-                    a.p[1] + (b.p[1] - a.p[1]) * t,
-                ],
-                alpha: a.alpha + (b.alpha - a.alpha) * t,
-            };
-            left.push(v);
-            right.push(v);
-        }
-    }
-    vec![left, right]
 }
 fn simplify(mut ring: Vec<Vertex>) -> Vec<Vertex> {
     while ring.len() > 3 {

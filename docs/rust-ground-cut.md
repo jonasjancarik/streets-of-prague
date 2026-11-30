@@ -36,6 +36,23 @@ The Earcut kernel now accepts that same cumulative budget and fallibly meters
 its own scratch/output, with a separate exact source corpus; see
 [triangulation](rust-ground-triangulation.md).
 
+Supporting-line clipping now uses a shared flat arrangement kernel in both the
+expanded MVP and the recorded indexed adapter. Its internal `arrange_in` accepts
+the same cumulative budget; flat vertex/span buffers and distance scratch grow
+fallibly, account overlapping generations and release retired intermediates.
+All 96 direct source cases match every intermediate part, vertex identity and
+alpha, as do the complete recorded indexed jobs. Exact byte/work frontiers and
+ten allocator failure sites pass. The representative allocation peak is 2,176
+requested bytes within a 2,296-byte logical charge. This is not a full-city bound.
+The MVP adapter still starts a separate per-triangle budget, and subsequent
+label grouping, outline joining and indexed output remain outside this bound.
+They must join one cumulative layer job before native adaptive-ground admission.
+
+```text
+node scripts/rust-reference-ground-arrangement.mjs --check
+scripts/rust.ps1 test -p sop-world --lib arrangement --locked --offline
+```
+
 This is still a reference checkpoint only. The test-only path's collection
 allocations do not establish a cumulative native job bound. Its production
 fallible allocation/work/retirement qualification remains required. It must join

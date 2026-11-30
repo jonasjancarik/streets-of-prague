@@ -134,6 +134,56 @@ fn terrain_triangulation_allocations_are_fallible_and_charged() {
         assert_eq!(b.bytes, 0);
     }
 }
+
+#[test]
+fn terrain_arrangement_allocations_are_fallible_and_charged() {
+    use crate::ground_subdivision::{Budget, Error as GroundError, Limits};
+    use crate::terrain_cut::{
+        Vertex,
+        arrangement::{ClipPlane, arrange_in},
+    };
+    struct Plane([f64; 3]);
+    impl ClipPlane for Plane {
+        fn distance(&self, p: [f64; 2]) -> f64 {
+            (p[0] - self.0[0]) * self.0[1] + p[1] * self.0[2]
+        }
+    }
+    let tri = [[-4., -4.], [4., -4.], [0., 5.]].map(|p| Vertex { p, alpha: 0. });
+    let planes = [
+        Plane([0., 1., 0.]),
+        Plane([0., 0., 1.]),
+        Plane([1., 1., 0.]),
+    ];
+    let refs = planes.iter().collect::<Vec<_>>();
+    let make = || Budget {
+        limits: Limits::default(),
+        bytes: 0,
+        peak: 0,
+        work: 0,
+    };
+    let mut b = make();
+    let (result, stats) = measure(|| arrange_in(tri, &refs, &mut b), 0);
+    let result = result.unwrap();
+    assert!(result.parts().count() > 2);
+    assert!(stats.peak <= b.peak);
+    assert!(stats.live <= result.retained_bytes());
+    assert_eq!(b.bytes, result.retained_bytes());
+    eprintln!(
+        "Arrangement allocation peak={} <= charged={}, allocations={}",
+        stats.peak, b.peak, stats.allocs
+    );
+    drop(result);
+    for fail in 1..=stats.allocs {
+        let mut b = make();
+        let (result, stats) = measure(|| arrange_in(tri, &refs, &mut b), fail);
+        assert!(
+            matches!(result, Err(GroundError::Allocation)),
+            "allocation {fail}"
+        );
+        assert_eq!(stats.live, 0);
+        assert_eq!(b.bytes, 0);
+    }
+}
 #[derive(Deserialize)]
 struct Fixture {
     cases: Vec<Case>,
