@@ -19,7 +19,7 @@ pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 fn elapsed(start: Option<Instant>) -> f64 {
     start.map_or(0., |t| t.elapsed().as_secs_f64() * 1000.)
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum SourceProfile {
     BaseLightingNoPost,
     BaseLightingAtmosphereNoPost,
@@ -766,6 +766,28 @@ impl Renderer {
         camera: Camera,
         packet: &SourceFramePacket,
     ) -> Result<DrawStats> {
+        self.draw_source_frame_inner(target, output, camera, packet, None)
+    }
+    /// Optional NativeTimed instrumentation. Does not qualify a benchmark or
+    /// change render resources, pass ordering or the unprofiled entry point.
+    pub fn draw_source_frame_profiled(
+        &self,
+        target: &ReadySourceTarget,
+        output: OutputAttachment<'_>,
+        camera: Camera,
+        packet: &SourceFramePacket,
+        frame: u64,
+    ) -> Result<DrawStats> {
+        self.draw_source_frame_inner(target, output, camera, packet, Some(frame))
+    }
+    fn draw_source_frame_inner(
+        &self,
+        target: &ReadySourceTarget,
+        output: OutputAttachment<'_>,
+        camera: Camera,
+        packet: &SourceFramePacket,
+        frame: Option<u64>,
+    ) -> Result<DrawStats> {
         let source = self
             .source_scene
             .as_ref()
@@ -801,6 +823,12 @@ impl Renderer {
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
         }
+        // All owner/token/profile/output/camera checks precede query reservation
+        // and uniform writes. Keep the shared ring locked through submission/map.
+        let mut timer_guard =
+            (self.profiling && frame.is_some()).then(|| self.timer.lock().unwrap());
+        let mut timer = timer_guard.as_mut().and_then(|guard| guard.as_mut());
+        let slot = timer.as_mut().and_then(|t| t.acquire_source());
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
@@ -852,7 +880,9 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: timer
+                    .as_ref()
+                    .and_then(|t| slot.map(|i| t.writes(i, false))),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -971,7 +1001,7 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: timer.as_ref().and_then(|t| slot.map(|i| t.writes(i, true))),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -987,10 +1017,19 @@ impl Renderer {
             }
         }
         stats.hud_encode_ms = elapsed(display_start);
+        if let Some(i) = slot {
+            timer.as_ref().unwrap().resolve(i, &mut encoder, true);
+        }
         stats.encode_ms = elapsed(start);
         let submit = self.profiling.then(Instant::now);
         self.queue.submit([encoder.finish()]);
         stats.submit_ms = elapsed(submit);
+        if let Some(i) = slot {
+            timer
+                .as_mut()
+                .unwrap()
+                .map_source(i, frame.unwrap(), source.profile);
+        }
         if self.profiling {
             let mut uploads = self.uploads.lock().unwrap();
             stats.upload_bytes = uploads.0

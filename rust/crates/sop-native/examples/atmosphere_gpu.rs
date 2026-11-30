@@ -401,13 +401,118 @@ fn stars(r: &Renderer) -> Result<Vec<Value>> {
         })
         .collect())
 }
-async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8) -> Result<Value> {
+fn timing_checks(
+    r: &Renderer,
+    target: &ReadySourceTarget,
+    c: Camera,
+    p: &SourceFramePacket,
+) -> Result<Value> {
+    let before = r.source_gpu_status();
+    let extent = target.extent();
+    let format = OutputFormat::Rgba8Unorm;
+    let texture = output(r, extent, format);
+    let view = texture.create_view(&Default::default());
+    let attachment = || OutputAttachment {
+        view: &view,
+        extent,
+        format,
+    };
+    let mut bad = c;
+    bad.fov += 1.;
+    ensure!(
+        r.draw_source_frame_profiled(target, attachment(), bad, p, 999)
+            .is_err(),
+        "invalid profiled camera admitted"
+    );
+    ensure!(
+        r.source_gpu_status() == before,
+        "invalid profiled call mutated query state"
+    );
+    if !before.available {
+        r.draw_source_frame_profiled(target, attachment(), c, p, 1000)?;
+        ensure!(
+            r.source_gpu_samples().is_empty() && r.source_gpu_status() == before,
+            "unavailable timing fabricated a sample"
+        );
+        return Ok(json!({"available":false,"gpu_timing_qualified":false}));
+    }
+    for frame in 1000..1017 {
+        r.draw_source_frame_profiled(target, attachment(), c, p, frame)?;
+    }
+    let full = r.source_gpu_status();
+    ensure!(
+        full.pending == 16 && full.skipped == 1 && full.sampled == 0 && full.errors == 0,
+        "source async ring saturation contract"
+    );
+    ensure!(
+        r.gpu_samples().is_empty() && r.source_gpu_status().pending == 16,
+        "legacy collector consumed source timing"
+    );
+    r.device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: Some(std::time::Duration::from_secs(20)),
+    })?;
+    let mut samples = r.source_gpu_samples();
+    samples.sort_by_key(|s| s.frame);
+    ensure!(samples.len() == 16, "source async drain lost samples");
+    for (index, sample) in samples.iter().enumerate() {
+        ensure!(
+            sample.frame == 1000 + index as u64 && sample.profile == PROFILE,
+            "source sample identity/profile changed"
+        );
+        ensure!(
+            [
+                sample.hdr_scene_ms,
+                sample.output_hud_ms,
+                sample.readback_latency_ms
+            ]
+            .into_iter()
+            .all(|v| v.is_finite() && v >= 0.),
+            "invalid source timing duration"
+        );
+    }
+    let drained = r.source_gpu_status();
+    ensure!(
+        drained.pending == 0
+            && drained.sampled == 16
+            && drained.skipped == 1
+            && drained.errors == 0,
+        "source drain counters changed"
+    );
+    ensure!(
+        r.source_gpu_samples().is_empty(),
+        "source samples collected twice"
+    );
+    Ok(
+        json!({"available":true,"saturated":full,"drained":drained,"samples":samples,
+        "mapping_failure_qualified":false,"gpu_timing_qualified":false}),
+    )
+}
+async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8, timing: bool) -> Result<Value> {
     let frame = sky(43200., true, 0.4)?;
     let c = camera();
     let extent = SourceExtent::new(64, 32)?;
     let p = packet(&frame, c, extent)?;
-    let mut r = Renderer::new(instance, None, &Mesh::default(), Profile::Native).await?;
+    let mut r = Renderer::new(
+        instance,
+        None,
+        &Mesh::default(),
+        if timing {
+            Profile::NativeTimed
+        } else {
+            Profile::Native
+        },
+    )
+    .await?;
+    if timing {
+        r.set_profiling(true, 1);
+    }
     let mut foreign = Renderer::new(instance, None, &Mesh::default(), Profile::Native).await?;
+    foreign.set_profiling(true, 1);
+    ensure!(
+        !foreign.source_gpu_status().available && foreign.source_gpu_samples().is_empty(),
+        "ordinary Native advertised timestamps"
+    );
     ensure!(
         r.prepare_atmosphere(&a.sky, &p).await.is_err(),
         "atmosphere admitted without lighting"
@@ -525,6 +630,11 @@ async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8) -> Result<Value> 
         bytes == (r.retained_buffer_bytes(), r.retained_texture_bytes()),
         "failed replacement changed residency"
     );
+    let timing_report = if timing {
+        timing_checks(&r, &target, c, &p)?
+    } else {
+        json!({"requested":false,"gpu_timing_qualified":false})
+    };
     let mut records = Vec::new();
     for (seconds, dome, cloud) in [
         (43200., true, 0.4),
@@ -650,7 +760,7 @@ async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8) -> Result<Value> 
         &p,
     )?;
     Ok(
-        json!({"cycle":cycle,"adapter":format!("{:?}",r.adapter.get_info()),"records":records,"stars":star,
+        json!({"cycle":cycle,"adapter":format!("{:?}",r.adapter.get_info()),"records":records,"stars":star,"timing":timing_report,
         "contracts_passed":true,"atmosphere_gpu_bytes":r.retained_atmosphere_bytes(),"independent_target_bytes":independent.texture_bytes()}),
     )
 }
@@ -663,8 +773,9 @@ async fn main() -> Result<()> {
     let assets = Assets::new()?;
     let instance = wgpu::Instance::default();
     let mut cycles = Vec::new();
+    let timing = std::env::args().any(|arg| arg == "--timing");
     for n in 0..2 {
-        cycles.push(run(&instance, &assets, n).await?);
+        cycles.push(run(&instance, &assets, n, timing).await?);
     }
     let portable = Renderer::new(&instance, None, &Mesh::default(), Profile::Portable).await?;
     ensure!(
@@ -680,7 +791,7 @@ async fn main() -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("Portable2048 atmosphere unexpectedly admitted"))?;
     println!(
         "{}",
-        json!({"profile":"BaseLightingAtmosphereNoPost","cycles":cycles,"portable2048_rejected":error.to_string(),
+        json!({"profile":"BaseLightingAtmosphereNoPost","cycles":cycles,"portable2048_rejected":error.to_string(),"timing_requested":timing,"gpu_timing_qualified":false,
         "performance_qualified":false,"full_scene_qualified":false,"star_precision_qualified":false,
         "gates":["star/sphere interpolation needs separate analysis","no glazing hardware fog readback","no native view/lifecycle/performance acceptance"]})
     );

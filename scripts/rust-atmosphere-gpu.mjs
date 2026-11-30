@@ -42,7 +42,7 @@ if(process.argv.includes('--self-test')){
   let stdout='',stderr='',report;
   try{
     const code=await new Promise((done,reject)=>{
-      const child=spawn(join(root,'rust/target/release/examples/atmosphere_gpu.exe'),['--gpu-authorized'],{cwd:root});
+      const child=spawn(join(root,'rust/target/release/examples/atmosphere_gpu.exe'),['--gpu-authorized',...(process.argv.includes('--timing')?['--timing']:[])],{cwd:root});
       const timeout=setTimeout(()=>child.kill(),180000);
       child.stdout.on('data',b=>stdout+=b);child.stderr.on('data',b=>stderr+=b);
       child.on('error',e=>{clearTimeout(timeout);reject(e);});
@@ -53,9 +53,18 @@ if(process.argv.includes('--self-test')){
     report.oracle={three:REVISION,node:process.versions.node,v8:process.versions.v8,sky:skyOracleHashes,grade:gradeOracleHashes};
     assert.equal(report.performance_qualified,false);assert.equal(report.full_scene_qualified,false);
     assert.equal(report.cycles.length,2);assert.match(report.portable2048_rejected,/dimension|2760|bank/i);
+    assert.equal(report.timing_requested,process.argv.includes('--timing'));assert.equal(report.gpu_timing_qualified,false);
     let maximumEncodedError=0;
     for(const cycle of report.cycles){
       assert(cycle.contracts_passed);assert.equal(cycle.atmosphere_gpu_bytes,17840240);
+      if(report.timing_requested){
+        assert.equal(cycle.timing.gpu_timing_qualified,false);
+        if(cycle.timing.available){
+          assert.equal(cycle.timing.saturated.pending,16);assert.equal(cycle.timing.saturated.skipped,1);
+          assert.equal(cycle.timing.drained.pending,0);assert.equal(cycle.timing.drained.errors,0);
+          assert.equal(cycle.timing.samples.length,16);assert.equal(cycle.timing.mapping_failure_qualified,false);
+        }
+      }
       assert.equal(cycle.independent_target_bytes,32*64*12);assert.equal(cycle.records.length,43);
       for(const row of cycle.records){
         let hdr=row.hdr;

@@ -27,7 +27,7 @@ pub mod grade;
 mod pages;
 pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
-use diagnostics::{DrawStats, GpuSample, GpuTimer};
+use diagnostics::{DrawStats, GpuSample, GpuTimer, SourceGpuSample, SourceGpuTimingStatus};
 use std::sync::Mutex;
 use web_time::Instant;
 
@@ -599,6 +599,25 @@ impl Renderer {
             .as_ref()
             .map(|t| (true, t.sampled, t.skipped, t.errors))
             .unwrap_or((false, 0, 0, 0))
+    }
+    /// Poll without waiting. Legacy and source collectors never consume each
+    /// other's tagged slots; callers using both must drain both bounded streams.
+    pub fn source_gpu_samples(&self) -> Vec<SourceGpuSample> {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.timer
+            .lock()
+            .unwrap()
+            .as_mut()
+            .map(|t| t.collect_source())
+            .unwrap_or_default()
+    }
+    pub fn source_gpu_status(&self) -> SourceGpuTimingStatus {
+        self.timer
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|t| t.source_status())
+            .unwrap_or_default()
     }
     pub fn retained_buffer_bytes(&self) -> u64 {
         self.camera.size()

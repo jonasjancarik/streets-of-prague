@@ -1,5 +1,6 @@
 //! Optional, bounded GPU timing. Readback is asynchronous; a full ring skips a
 //! sample instead of waiting. CPU submission and GPU pass time are distinct.
+use crate::source_scene::SourceProfile;
 use serde::Serialize;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use web_time::Instant;
@@ -30,13 +31,53 @@ pub struct GpuSample {
     pub hud_ms: Option<f64>,
     pub readback_latency_ms: f64,
 }
+/// The second source pass includes grade/output and HUD, never HUD alone.
+#[derive(Clone, Debug, Serialize)]
+pub struct SourceGpuSample {
+    pub frame: u64,
+    pub profile: SourceProfile,
+    pub hdr_scene_ms: f64,
+    pub output_hud_ms: f64,
+    pub readback_latency_ms: f64,
+}
+/// Availability is device instrumentation, not performance qualification.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SourceGpuTimingStatus {
+    pub available: bool,
+    pub pending: u64,
+    pub sampled: u64,
+    pub skipped: u64,
+    pub errors: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SampleKind {
+    Legacy { hud: bool },
+    Source { profile: SourceProfile },
+}
+impl SampleKind {
+    fn source(self) -> bool {
+        matches!(self, Self::Source { .. })
+    }
+    fn second_pass(self) -> bool {
+        match self {
+            Self::Legacy { hud } => hud,
+            Self::Source { .. } => true,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Pending {
+    frame: u64,
+    kind: SampleKind,
+    submitted: Instant,
+}
 struct Slot {
     query: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
     ready: Receiver<Result<(), wgpu::BufferAsyncError>>,
     send: mpsc::Sender<Result<(), wgpu::BufferAsyncError>>,
-    pending: Option<(u64, bool, Instant)>,
+    pending: Option<Pending>,
 }
 pub struct GpuTimer {
     slots: Vec<Slot>,
@@ -44,6 +85,7 @@ pub struct GpuTimer {
     pub skipped: u64,
     pub errors: u64,
     pub sampled: u64,
+    source_status: SourceGpuTimingStatus,
 }
 impl GpuTimer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
@@ -87,6 +129,10 @@ impl GpuTimer {
             skipped: 0,
             errors: 0,
             sampled: 0,
+            source_status: SourceGpuTimingStatus {
+                available: true,
+                ..Default::default()
+            },
         })
     }
     pub fn acquire(&mut self) -> Option<usize> {
@@ -95,6 +141,23 @@ impl GpuTimer {
             self.skipped += 1;
         }
         at
+    }
+    pub fn acquire_source(&mut self) -> Option<usize> {
+        let at = self.acquire();
+        if at.is_none() {
+            self.source_status.skipped += 1;
+        }
+        at
+    }
+    pub fn source_status(&self) -> SourceGpuTimingStatus {
+        SourceGpuTimingStatus {
+            pending: self
+                .slots
+                .iter()
+                .filter(|s| s.pending.is_some_and(|p| p.kind.source()))
+                .count() as u64,
+            ..self.source_status
+        }
     }
     pub fn writes(&self, index: usize, hud: bool) -> wgpu::RenderPassTimestampWrites<'_> {
         wgpu::RenderPassTimestampWrites {
@@ -110,43 +173,91 @@ impl GpuTimer {
         encoder.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, (count * 8) as u64);
     }
     pub fn map(&mut self, index: usize, frame: u64, hud: bool) {
+        self.map_kind(index, frame, SampleKind::Legacy { hud });
+    }
+    pub fn map_source(&mut self, index: usize, frame: u64, profile: SourceProfile) {
+        self.map_kind(index, frame, SampleKind::Source { profile });
+    }
+    fn map_kind(&mut self, index: usize, frame: u64, kind: SampleKind) {
         let s = &mut self.slots[index];
-        s.pending = Some((frame, hud, Instant::now()));
+        s.pending = Some(Pending {
+            frame,
+            kind,
+            submitted: Instant::now(),
+        });
         let send = s.send.clone();
         s.read.map_async(wgpu::MapMode::Read, .., move |result| {
             let _ = send.send(result);
         });
     }
     pub fn collect(&mut self) -> Vec<GpuSample> {
+        self.collect_matching(false, |p, scene_ms, hud_ms, readback_latency_ms| {
+            GpuSample {
+                frame: p.frame,
+                scene_ms,
+                hud_ms,
+                readback_latency_ms,
+            }
+        })
+    }
+    pub fn collect_source(&mut self) -> Vec<SourceGpuSample> {
+        self.collect_matching(true, |p, hdr_scene_ms, output_ms, readback_latency_ms| {
+            let SampleKind::Source { profile } = p.kind else {
+                unreachable!("source-only collector")
+            };
+            SourceGpuSample {
+                frame: p.frame,
+                profile,
+                hdr_scene_ms,
+                output_hud_ms: output_ms.expect("source always timestamps both passes"),
+                readback_latency_ms,
+            }
+        })
+    }
+    fn collect_matching<T>(
+        &mut self,
+        source: bool,
+        sample: impl Fn(Pending, f64, Option<f64>, f64) -> T,
+    ) -> Vec<T> {
         let mut samples = Vec::new();
         for s in &mut self.slots {
-            let Some((frame, hud, submitted)) = s.pending else {
+            let Some(pending) = s.pending else {
                 continue;
             };
+            if pending.kind.source() != source {
+                continue;
+            }
             match s.ready.try_recv() {
                 Ok(Ok(())) => {
                     let Ok(data) = s.read.get_mapped_range(..) else {
                         self.errors += 1;
+                        if source {
+                            self.source_status.errors += 1;
+                        }
                         s.read.unmap();
                         s.pending = None;
                         continue;
                     };
-                    let values: Vec<_> = data
-                        .as_chunks::<8>()
-                        .0
-                        .iter()
-                        .map(|b| u64::from_le_bytes(*b))
-                        .collect();
-                    if let Some((scene_ms, hud_ms)) = durations(&values, self.period, hud) {
-                        samples.push(GpuSample {
-                            frame,
+                    let bytes = data.as_chunks::<8>().0;
+                    let values: [u64; 4] = std::array::from_fn(|i| u64::from_le_bytes(bytes[i]));
+                    if let Some((scene_ms, hud_ms)) =
+                        durations(&values, self.period, pending.kind.second_pass())
+                    {
+                        samples.push(sample(
+                            pending,
                             scene_ms,
                             hud_ms,
-                            readback_latency_ms: submitted.elapsed().as_secs_f64() * 1000.,
-                        });
+                            pending.submitted.elapsed().as_secs_f64() * 1000.,
+                        ));
                         self.sampled += 1;
+                        if source {
+                            self.source_status.sampled += 1;
+                        }
                     } else {
                         self.errors += 1;
+                        if source {
+                            self.source_status.errors += 1;
+                        }
                     }
                     drop(data);
                     s.read.unmap();
@@ -154,6 +265,9 @@ impl GpuTimer {
                 }
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
                     self.errors += 1;
+                    if source {
+                        self.source_status.errors += 1;
+                    }
                     s.read.unmap();
                     s.pending = None;
                 }
@@ -173,7 +287,7 @@ fn durations(v: &[u64], period: f64, hud: bool) -> Option<(f64, Option<f64>)> {
     } else {
         None
     };
-    Some((scene, hud))
+    (scene.is_finite() && hud.is_none_or(f64::is_finite)).then_some((scene, hud))
 }
 #[cfg(test)]
 mod tests {
@@ -188,5 +302,56 @@ mod tests {
         assert_eq!(durations(&[n, n + 25], 2., false), Some((0.00005, None)));
         assert!(durations(&[2, 1], 1., false).is_none());
         assert!(durations(&[1, 2], 0., false).is_none());
+        assert!(durations(&[1, 2, 4, 3], 1., true).is_none());
+        assert!(durations(&[1, 2, 3], 1., true).is_none());
+        assert!(durations(&[0, u64::MAX], f64::MAX, false).is_none());
+        assert!(durations(&[1, 2], f64::NAN, false).is_none());
+    }
+    #[test]
+    fn source_samples_keep_profile_frame_and_output_pass_semantics() {
+        assert!(!SampleKind::Legacy { hud: false }.source());
+        assert!(!SampleKind::Legacy { hud: true }.source());
+        assert!(!SampleKind::Legacy { hud: false }.second_pass());
+        for profile in [
+            SourceProfile::BaseLightingNoPost,
+            SourceProfile::BaseLightingAtmosphereNoPost,
+        ] {
+            let kind = SampleKind::Source { profile };
+            assert!(kind.source() && kind.second_pass());
+            let (hdr, output) =
+                durations(&[100, 120, 150, 157], 1_000_000., kind.second_pass()).unwrap();
+            let sample = SourceGpuSample {
+                frame: u64::MAX,
+                profile,
+                hdr_scene_ms: hdr,
+                output_hud_ms: output.unwrap(),
+                readback_latency_ms: 3.,
+            };
+            let value = serde_json::to_value(sample).unwrap();
+            assert_eq!(value["frame"], u64::MAX);
+            assert_eq!(value["profile"], format!("{profile:?}"));
+            assert_eq!(value["hdr_scene_ms"], 20.);
+            assert_eq!(value["output_hud_ms"], 7.);
+            assert!(value.get("hud_ms").is_none() && value.get("scene_ms").is_none());
+        }
+        let legacy = serde_json::to_value(GpuSample {
+            frame: 9,
+            scene_ms: 20.,
+            hud_ms: Some(7.),
+            readback_latency_ms: 3.,
+        })
+        .unwrap();
+        assert_eq!(legacy["hud_ms"], 7.);
+        assert!(legacy.get("output_hud_ms").is_none());
+        assert_eq!(
+            SourceGpuTimingStatus::default(),
+            SourceGpuTimingStatus {
+                available: false,
+                pending: 0,
+                sampled: 0,
+                skipped: 0,
+                errors: 0
+            }
+        );
     }
 }

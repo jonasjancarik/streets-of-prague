@@ -64,14 +64,13 @@ node scripts/rust-atmosphere-gpu.mjs --self-test
 
 ## Performance route, separate approval
 
-The integration owner approved a subsequent, separate diagnostic slice: optional
-`NativeTimed` whole-HDR and output-plus-HUD pass timestamp writes using the existing
-asynchronous query ring. Source samples need an explicit profile and frame identity
-with `hdr_scene_ms`, `output_hud_ms` and readback latency. Existing `hud_ms` must keep
-its legacy meaning. A separately profiled entry must validate the same packet,
-camera, target and owner contracts before query reservation/frame mutation; absent
-timestamps, ring saturation and mapping failure stay explicit. This checkpoint
-does not implement that API or change benchmark admission.
+The subsequent optional `NativeTimed` API is documented in
+`rust-source-timing.md`. It uses whole-HDR and output-plus-HUD pass timestamp writes
+and the existing asynchronous query ring, with explicit source profile/frame
+labels. The original `hud_ms` keeps its legacy meaning. The wrapper's separate
+`--timing` option exercises saturation and drain behavior when timestamps exist;
+actual mapping-failure qualification remains unresolved. No diagnostic availability
+flag or correctness example changes benchmark admission.
 
 After actual device timing validation, the shortest useful cost comparison is a
 serialized matched physical-resolution native TPV route with the same source
