@@ -1,7 +1,138 @@
 //! Bounded, high-contrast MVP HUD. Full localized product UI is a later milestone.
 use sop_world::Vertex;
-pub fn vertices(lines: &[String], width: u32, height: u32) -> Vec<Vertex> {
-    let mut out = Vec::new();
+use std::mem::size_of;
+pub(crate) const GPU_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_ROWS: usize = 32;
+pub(crate) const MAX_COLUMNS: usize = 128;
+const MAX_VERTICES: usize = GPU_BYTES as usize / size_of::<Vertex>();
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HudRejection {
+    Extent,
+    Rows,
+    Columns,
+    VertexBudget,
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct HudStatus {
+    pub vertices: usize,
+    pub rows: usize,
+    pub columns: usize,
+    pub rebuilds: u64,
+    pub rejections: u64,
+    pub last_rejection: Option<HudRejection>,
+}
+struct Plan {
+    columns: usize,
+    vertices: usize,
+}
+fn plan(lines: &[String], width: u32, height: u32) -> Result<Plan, HudRejection> {
+    if width == 0 || height == 0 {
+        return Err(HudRejection::Extent);
+    }
+    if lines.len() > MAX_ROWS {
+        return Err(HudRejection::Rows);
+    }
+    let mut columns = 0;
+    let mut vertices = 6;
+    for line in lines {
+        let mut cells = 0;
+        for ch in line.chars().take(MAX_COLUMNS + 1) {
+            cells += 1;
+            if cells > MAX_COLUMNS {
+                return Err(HudRejection::Columns);
+            }
+            vertices += glyph(ch)
+                .rows()
+                .iter()
+                .map(|b| b.count_ones() as usize * 6)
+                .sum::<usize>();
+            if vertices > MAX_VERTICES {
+                return Err(HudRejection::VertexBudget);
+            }
+        }
+        columns = columns.max(cells);
+    }
+    Ok(Plan { columns, vertices })
+}
+/// Fixed-capacity geometry/cache prepared with the existing GPU vertex buffer.
+/// Unknown Unicode remains one blank cell; no font shaping/normalization.
+pub(crate) struct State {
+    vertices: Vec<Vertex>,
+    lines: [String; MAX_ROWS],
+    count: usize,
+    extent: (u32, u32),
+    valid: bool,
+    status: HudStatus,
+}
+impl State {
+    pub fn new() -> Self {
+        Self {
+            vertices: Vec::with_capacity(MAX_VERTICES),
+            lines: std::array::from_fn(|_| String::with_capacity(MAX_COLUMNS * 4)),
+            count: 0,
+            extent: (0, 0),
+            valid: false,
+            status: HudStatus::default(),
+        }
+    }
+    pub fn invalidate(&mut self) {
+        self.valid = false;
+        self.vertices.clear();
+        self.status.vertices = 0;
+        self.status.rows = 0;
+        self.status.columns = 0;
+    }
+    pub fn update(
+        &mut self,
+        lines: &[String],
+        width: u32,
+        height: u32,
+    ) -> Result<bool, HudRejection> {
+        if self.valid
+            && self.count == lines.len()
+            && self.extent == (width, height)
+            && self.lines[..self.count] == *lines
+        {
+            return Ok(false);
+        }
+        let plan = match plan(lines, width, height) {
+            Ok(p) => p,
+            Err(e) => {
+                self.status.rejections = self.status.rejections.saturating_add(1);
+                self.status.last_rejection = Some(e);
+                return Err(e);
+            }
+        };
+        build(&mut self.vertices, lines, width, height, &plan);
+        for (cached, line) in self.lines.iter_mut().zip(lines) {
+            cached.clear();
+            cached.push_str(line);
+        }
+        self.count = lines.len();
+        self.extent = (width, height);
+        self.valid = true;
+        self.status.vertices = self.vertices.len();
+        self.status.rows = lines.len();
+        self.status.columns = plan.columns;
+        self.status.rebuilds = self.status.rebuilds.saturating_add(1);
+        Ok(true)
+    }
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices
+    }
+    pub fn status(&self) -> HudStatus {
+        self.status
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.vertices.capacity() * size_of::<Vertex>()
+            + self.lines.iter().map(String::capacity).sum::<usize>()
+    }
+}
+fn build(out: &mut Vec<Vertex>, lines: &[String], width: u32, height: u32, plan: &Plan) {
+    debug_assert!(plan.vertices <= out.capacity());
+    out.clear();
     let scale = 2.;
     let mut quad = |x: f32, y: f32, w: f32, h: f32, color: [f32; 3]| {
         let p = |x: f32, y: f32| [2. * x / width as f32 - 1., 1. - 2. * y / height as f32, 0.];
@@ -21,7 +152,7 @@ pub fn vertices(lines: &[String], width: u32, height: u32) -> Vec<Vertex> {
             });
         }
     };
-    let chars = lines.iter().map(|s| s.len()).max().unwrap_or(0);
+    let chars = plan.columns;
     quad(
         10.,
         10.,
@@ -30,13 +161,13 @@ pub fn vertices(lines: &[String], width: u32, height: u32) -> Vec<Vertex> {
         [0.012, 0.018, 0.024],
     );
     for (row, line) in lines.iter().enumerate() {
-        for (col, ch) in line.to_uppercase().chars().enumerate() {
-            for (y, bits) in glyph(ch).iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            for (y, bits) in glyph(ch).rows().iter().enumerate() {
                 for x in 0..5 {
                     if bits & (1 << (4 - x)) != 0 {
                         quad(
                             16. + col as f32 * 6. * scale + x as f32 * scale,
-                            16. + row as f32 * 10. * scale + y as f32 * scale,
+                            16. + row as f32 * 10. * scale + (y as f32 - 2.) * scale,
                             scale,
                             scale,
                             [0.94, 0.91, 0.78],
@@ -46,9 +177,61 @@ pub fn vertices(lines: &[String], width: u32, height: u32) -> Vec<Vertex> {
             }
         }
     }
-    out
+    debug_assert_eq!(out.len(), plan.vertices);
 }
-fn glyph(c: char) -> [u8; 7] {
+#[derive(Clone, Copy)]
+struct Glyph {
+    above: [u8; 2],
+    body: [u8; 7],
+}
+impl Glyph {
+    fn rows(self) -> [u8; 9] {
+        [
+            self.above[0],
+            self.above[1],
+            self.body[0],
+            self.body[1],
+            self.body[2],
+            self.body[3],
+            self.body[4],
+            self.body[5],
+            self.body[6],
+        ]
+    }
+}
+fn glyph(c: char) -> Glyph {
+    const ACUTE: [u8; 2] = [2, 4];
+    const CARON: [u8; 2] = [10, 4];
+    let (base, above) = match c {
+        'Á' | 'á' => ('A', ACUTE),
+        'É' | 'é' => ('E', ACUTE),
+        'Í' | 'í' => ('I', ACUTE),
+        'Ó' | 'ó' => ('O', ACUTE),
+        'Ú' | 'ú' => ('U', ACUTE),
+        'Ý' | 'ý' => ('Y', ACUTE),
+        'Č' | 'č' => ('C', CARON),
+        'Ď' | 'ď' => ('D', CARON),
+        'Ě' | 'ě' => ('E', CARON),
+        'Ň' | 'ň' => ('N', CARON),
+        'Ř' | 'ř' => ('R', CARON),
+        'Š' | 'š' => ('S', CARON),
+        'Ť' | 'ť' => ('T', CARON),
+        'Ž' | 'ž' => ('Z', CARON),
+        // The ring closes in the unused centre of U's top row, not a dot/acute.
+        'Ů' | 'ů' => {
+            return Glyph {
+                above: [4, 10],
+                body: [21, 17, 17, 17, 17, 17, 14],
+            };
+        }
+        _ => (c.to_ascii_uppercase(), [0; 2]),
+    };
+    Glyph {
+        above,
+        body: ascii_glyph(base),
+    }
+}
+fn ascii_glyph(c: char) -> [u8; 7] {
     match c {
         'A' => [14, 17, 17, 31, 17, 17, 17],
         'B' => [30, 17, 17, 30, 17, 17, 30],
@@ -91,5 +274,135 @@ fn glyph(c: char) -> [u8; 7] {
         '.' => [0, 0, 0, 0, 0, 6, 6],
         ':' => [0, 6, 6, 0, 6, 6, 0],
         _ => [0; 7],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::asset_hash::sha256;
+
+    #[test]
+    fn ascii_vertex_bytes_preserve_both_original_snapshots() {
+        // Captured with the original builder before adding accents or retention.
+        let cases = [
+            (
+                vec![(0u8..=127).map(char::from).collect::<String>()],
+                5772,
+                [
+                    182, 130, 241, 214, 172, 20, 44, 166, 14, 93, 107, 4, 100, 128, 143, 237, 90,
+                    184, 224, 183, 191, 51, 158, 76, 31, 88, 83, 180, 147, 57, 225, 171,
+                ],
+            ),
+            (
+                vec![
+                    "BUSES FROM MALOSTRANSKE NAMESTI".into(),
+                    "194 FLORENC 12:08 SCHEDULED".into(),
+                ],
+                4830,
+                [
+                    208, 64, 48, 244, 58, 75, 133, 60, 255, 134, 108, 188, 150, 178, 208, 238, 155,
+                    134, 153, 229, 212, 38, 218, 136, 89, 135, 95, 206, 54, 127, 175, 189,
+                ],
+            ),
+        ];
+        let mut state = State::new();
+        for (lines, count, hash) in cases {
+            assert_eq!(state.update(&lines, 960, 640), Ok(true));
+            assert_eq!(state.vertices().len(), count);
+            assert_eq!(sha256(bytemuck::cast_slice(state.vertices())), hash);
+        }
+    }
+
+    #[test]
+    fn czech_accents_fit_existing_cells_and_match_lowercase() {
+        for (upper, lower) in "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ".chars().zip("áčďéěíňóřšťúůýž".chars())
+        {
+            let g = glyph(upper);
+            assert_eq!(g.rows(), glyph(lower).rows());
+            assert!(g.above.iter().any(|b| *b != 0));
+            assert!(g.rows().iter().all(|b| *b < 32));
+        }
+        assert_ne!(glyph('Ú').rows(), glyph('Ů').rows());
+        assert_ne!(glyph('É').rows(), glyph('Ě').rows());
+        let mut state = State::new();
+        state
+            .update(&["Malostranské náměstí".into()], 960, 640)
+            .unwrap();
+        assert_eq!(state.status().columns, 20);
+        let min_y = state.vertices()[6..]
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert_eq!(min_y, 1. - 2. * 12. / 640.);
+        // Unsupported scalars consume one blank cell, without uppercase expansion.
+        assert_eq!(glyph('ß').rows(), [0; 9]);
+        state.update(&["🚌ß".into()], 960, 640).unwrap();
+        assert_eq!(state.status().columns, 2);
+        assert_eq!(state.vertices().len(), 6);
+    }
+
+    #[test]
+    fn packet_limits_reject_atomically_and_report_reason() {
+        let mut state = State::new();
+        let valid = vec!["READY ČESKY".into()];
+        state.update(&valid, 960, 640).unwrap();
+        let before = sha256(bytemuck::cast_slice(state.vertices()));
+        let count = state.vertices().len();
+        let cases = [
+            (
+                vec![String::new(); MAX_ROWS + 1],
+                960,
+                640,
+                HudRejection::Rows,
+            ),
+            (
+                vec![" ".repeat(MAX_COLUMNS + 1)],
+                960,
+                640,
+                HudRejection::Columns,
+            ),
+            (
+                vec!["Ě".repeat(MAX_COLUMNS); MAX_ROWS],
+                960,
+                640,
+                HudRejection::VertexBudget,
+            ),
+            (valid.clone(), 0, 640, HudRejection::Extent),
+            (valid.clone(), 960, 0, HudRejection::Extent),
+        ];
+        for (index, (lines, w, h, why)) in cases.into_iter().enumerate() {
+            assert_eq!(state.update(&lines, w, h), Err(why));
+            assert_eq!(state.status().last_rejection, Some(why));
+            assert_eq!(state.status().rejections, index as u64 + 1);
+            assert_eq!(state.vertices().len(), count);
+            assert_eq!(sha256(bytemuck::cast_slice(state.vertices())), before);
+            assert_eq!(state.update(&valid, 960, 640), Ok(false));
+        }
+        state
+            .update(&vec![" ".repeat(MAX_COLUMNS); MAX_ROWS], 960, 640)
+            .unwrap();
+        assert_eq!((state.status().rows, state.status().columns), (32, 128));
+        assert_eq!(state.vertices().len(), 6);
+    }
+
+    #[test]
+    fn dirty_and_unchanged_updates_allocate_nothing_after_preparation() {
+        let mut state = State::new();
+        let ascii = vec!["BUSES FROM MALOSTRANSKE NAMESTI".into()];
+        let czech = vec!["AUTOBUSY MALOSTRANSKÉ NÁMĚSTÍ".into(), "194 FLORENC".into()];
+        let cpu = state.retained_bytes();
+        assert!(cpu <= GPU_BYTES as usize + 16 * 1024 + size_of::<State>());
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for i in 0..64 {
+            let lines = if i % 2 == 0 { &ascii } else { &czech };
+            let width = 960 + i;
+            assert_eq!(state.update(lines, width, 640), Ok(true));
+            assert_eq!(state.update(lines, width, 640), Ok(false));
+        }
+        let allocations = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
+        assert_eq!(allocations, 0);
+        assert_eq!(state.retained_bytes(), cpu);
+        assert_eq!(state.status().rebuilds, 64);
     }
 }

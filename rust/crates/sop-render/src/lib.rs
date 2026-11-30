@@ -14,6 +14,7 @@ pub mod building_stone_material;
 mod canonical_hash;
 pub mod hatch;
 mod hud;
+pub use hud::{HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -123,7 +124,7 @@ struct Hud {
     pipeline: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     count: u32,
-    cache: (Vec<String>, u32, u32),
+    state: hud::State,
 }
 fn world_pipeline(
     device: &wgpu::Device,
@@ -630,15 +631,21 @@ impl Renderer {
         let hud_ready = Instant::now();
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained HUD vertices"),
-            size: 4 * 1024 * 1024,
+            size: hud::GPU_BYTES,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let mut state = self
+            .hud
+            .take()
+            .map(|h| h.state)
+            .unwrap_or_else(hud::State::new);
+        state.invalidate();
         self.hud = Some(Hud {
             pipeline,
             vertices,
             count: 0,
-            cache: (Vec::new(), 0, 0),
+            state,
         });
         if let Some(error) = scope.pop().await {
             anyhow::bail!("foreground pipeline validation: {error}");
@@ -673,22 +680,28 @@ impl Renderer {
         let Some(hud) = &mut self.hud else {
             return;
         };
-        if hud.cache.0 == lines && hud.cache.1 == width && hud.cache.2 == height {
+        if !matches!(hud.state.update(lines, width, height), Ok(true)) {
             return;
         }
-        let vertices = hud::vertices(lines, width, height);
-        if std::mem::size_of_val(vertices.as_slice()) > 4 * 1024 * 1024 {
-            return;
-        }
+        let vertices = hud.state.vertices();
         self.queue
-            .write_buffer(&hud.vertices, 0, bytemuck::cast_slice(&vertices));
+            .write_buffer(&hud.vertices, 0, bytemuck::cast_slice(vertices));
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
-            u.0 += std::mem::size_of_val(vertices.as_slice()) as u64;
+            u.0 += std::mem::size_of_val(vertices) as u64;
             u.1 += 1;
         }
         hud.count = vertices.len() as u32;
-        hud.cache = (lines.to_vec(), width, height);
+    }
+    /// Logical retained CPU staging/cache/handle bytes, not allocator or driver RSS.
+    pub fn retained_hud_cpu_bytes(&self) -> usize {
+        self.hud.as_ref().map_or(0, |h| {
+            std::mem::size_of::<Hud>() - std::mem::size_of::<hud::State>()
+                + h.state.retained_bytes()
+        })
+    }
+    pub fn hud_status(&self) -> Option<HudStatus> {
+        self.hud.as_ref().map(|h| h.state.status())
     }
     pub fn texture(&self, width: u32, height: u32, depth: bool) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
