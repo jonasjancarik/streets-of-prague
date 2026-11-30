@@ -11,7 +11,7 @@ const reportBytes=read(join(directory,'source-stone-reference.json'),32*1024*102
 if(report.session_complete!==true||report.gpu_qualified!==false||report.backend?.is_webgpu!==true||report.backend.exact_device_identity!==true||report.backend.wgsl_checked!==true||report.backend.uniform_uploads_observed!==true||report.errors.length||report.page_errors.length||report.browser_messages.some(x=>['warning','error'].includes(x.type))||report.jobs.length!==130||new Set(report.jobs.map(j=>j.name)).size!==130)throw Error('incomplete/unqualified source backend observation');
 for(const[path,sha]of Object.entries(report.reference_helper_hashes??{}))if(hash(read(new URL(path,root),4*1024*1024))!==sha)throw Error('reference helper changed: '+path);
 if(Object.keys(report.reference_helper_hashes??{}).length!==7)throw Error('full helper provenance required');
-const gatesPath=new URL('rust/tests/fixtures/building-stone-gpu-gates.json',root),gatesBytes=read(gatesPath,64*1024),gates=JSON.parse(gatesBytes);
+const gatesPath=new URL('rust/tests/fixtures/building-stone-gpu-gates.json',root),gatesBytes=Buffer.from(read(gatesPath,64*1024).toString('utf8').replaceAll('\r\n','\n')),gates=JSON.parse(gatesBytes);
 if(gates.source_capture!=='stone-source-1796040500')throw Error('frozen source capture changed');
 const programs={},jobs=[];let rawBytes=0,gradeBytes=0;
 for(const job of report.jobs){
@@ -25,7 +25,7 @@ for(const job of report.jobs){
  jobs.push(entry);
 }
 if(rawBytes!==report.saved_raw_bytes||gradeBytes!==report.cpu_grade_bytes)throw Error('source aggregate accounting');
-const fixture={version:1,source_capture:gates.source_capture,source_report_sha256:hash(reportBytes),gates_sha256:hash(gatesBytes),packer_sha256:hash(readFileSync(new URL(import.meta.url))),qualification:'Completed original source WebGPU reference only. Frozen comparison policy precedes native kit; native/world/device/performance acceptance remains separate.',report,programs,jobs};
+const fixture={version:1,source_capture:gates.source_capture,source_report_sha256:hash(reportBytes),gates_sha256:hash(gatesBytes),gates_hash_encoding:'UTF-8 source JSON with CRLF normalized to LF; numeric comparison rules unchanged',gates,packer_sha256:hash(readFileSync(new URL(import.meta.url))),qualification:'Completed original source WebGPU reference only. Frozen comparison policy precedes native kit; native/world/device/performance acceptance remains separate.',report,programs,jobs};
 const bytes=Buffer.from(JSON.stringify(fixture));if(bytes.length>64*1024*1024)throw Error('reference inflation cap');
 const destination=new URL('rust/tests/fixtures/building-stone-source-gpu.json.gz',root);
 if(args.includes('--check')){if(!bytes.equals(gunzipSync(readFileSync(destination))))throw Error('source reference bundle changed');}else writeFileSync(destination,gzipSync(bytes));
