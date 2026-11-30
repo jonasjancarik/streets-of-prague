@@ -68,7 +68,9 @@ fn genuine_controlled_lease_keeps_self_pose_look_and_held_hatch_separate_without
     game.walker.x = 10000.;
     let hatch = sop_core::presentation::car_transform(&game.car, &game.car_support, &Flat).unwrap();
     let mut owner = NativePlayerVehicle::default();
-    owner.take_control(&mut game, vehicle).unwrap();
+    let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    owner.take_control(&mut game, transfer, &motion).unwrap();
     game.car.advance_cycle_rider(1. / 60., true).unwrap();
     let appearance = ControlledAppearance::from_owner(&game, &owner).unwrap();
     struct Active([f64; 2]);
@@ -160,8 +162,10 @@ fn genuine_controlled_lease_keeps_self_pose_look_and_held_hatch_separate_without
     game.walker.x = game.car.x;
     game.walker.y = game.car.y;
     game.walker_support = game.car_support.clone();
-    let returned = owner.release_control(&mut game).unwrap();
-    assert_eq!(returned.id(), id);
+    let returned = owner.release_control(&mut game, &motion).unwrap();
+    assert_eq!(returned.vehicle().id(), id);
+    motion.return_controlled(returned).unwrap();
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
     let foot = BodyContext::from_owner(&game, &owner, None, Some((Key::Foreground, hatch)))
         .unwrap()
         .extract(&world, false)
