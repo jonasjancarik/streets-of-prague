@@ -70,10 +70,15 @@ impl Blitter<'_> {
                 }
             }
             Output::Opaque(paint) => {
-                // Pinned Color32/blitV/AntiH and Sk4px A8 mask: premultiplied
-                // source is a for white,0 for black; destination scale is256-a.
-                *dst = ((if paint == Paint::White { a as u32 } else { 0 })
-                    + ((*dst as u32 * (256 - a as u32)) >> 8)) as u8;
+                // Pinned Color32/blitV/AntiH and Sk4px A8 mask use separate
+                // truncations: src*(a+1)/256 + dst*(256-a)/256. This is not
+                // interpolation with one division, nor rounded division by255.
+                let source = match paint {
+                    Paint::Black => 0,
+                    Paint::White => a as u32,
+                    Paint::Red(red) => (red as u32 * (a as u32 + 1)) >> 8,
+                };
+                *dst = (source + ((*dst as u32 * (256 - a as u32)) >> 8)) as u8;
             }
         }
     }
@@ -86,11 +91,18 @@ impl Blitter<'_> {
                         self.output[i] = 255;
                     }
                 }
-                Output::Opaque(Paint::Black) => Self::ordinary(self.mode, &mut self.output[i], a),
-                Output::Opaque(Paint::White) => {
+                Output::Opaque(Paint::Black | Paint::Red(0)) => {
+                    Self::ordinary(self.mode, &mut self.output[i], a)
+                }
+                Output::Opaque(paint) => {
+                    let red = match paint {
+                        Paint::White => 255,
+                        Paint::Red(red) => red as u32,
+                        Paint::Black => unreachable!(),
+                    };
                     let scale = a as u32 + (a as u32 >> 7);
                     self.output[i] =
-                        ((255 * scale + self.output[i] as u32 * (256 - scale)) >> 8) as u8;
+                        ((red * scale + self.output[i] as u32 * (256 - scale)) >> 8) as u8;
                 }
             }
         }

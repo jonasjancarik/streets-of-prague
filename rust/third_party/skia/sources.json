@@ -1,7 +1,7 @@
 {
   "revision": "3279352fdf1fbbd01a6dd024a52d3f178a6d5f07",
   "license": "LICENSE",
-  "scope": "bounded Rust line masks, opaque black/white fills and normal-width butt/square miter strokes",
+  "scope": "bounded Rust line masks, opaque black/white/red-channel fills and normal-width butt/square miter strokes",
   "sources": [
     {
       "path": "LICENSE",

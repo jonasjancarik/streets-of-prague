@@ -74,6 +74,8 @@ pub struct Mask {
 pub enum Paint {
     Black,
     White,
+    /// Opaque source rgb(red, 0, 0); output retains only the red channel.
+    Red(u8),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cap {

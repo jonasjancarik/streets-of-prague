@@ -3,7 +3,7 @@
 The pure Rust `sop_world::canvas_lines` implementation derives from Skia revision
 [`3279352fdf1fbbd01a6dd024a52d3f178a6d5f07`](https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/).
 It ports bounded line-only white/even-odd Canvas masks and ordered opaque
-black/white fills plus normal-width butt/square miter strokes, not general Skia.
+black/white/red-channel fills plus normal-width butt/square miter strokes, not general Skia.
 
 [LICENSE](LICENSE) retains the complete upstream BSD terms. Derived Rust modules
 retain original copyright notices. Binary distributions must reproduce the
@@ -27,3 +27,6 @@ stroke gates. The existing level-mask API retains its original semantics.
 line builder, nonzero winding, open-contour caps, width/resource domain and
 1,117 Chrome raw-byte references. The small Chromium zero-bounds admission rule
 has its own retained notice under `../chromium`.
+
+[Red-channel contract](../../../docs/rust-canvas-red.md) records actual source
+Color32/Sk4px scaling and Black/Opaque two-pixel dispatch for tree land labels.
