@@ -452,6 +452,49 @@ impl StepIndex {
 mod tests {
     use super::*;
     #[test]
+    fn complete_source_cell_membership_matches_flat_storage() {
+        use serde::Deserialize;
+        #[derive(Deserialize)]
+        struct Fixture {
+            cases: Vec<Case>,
+        }
+        #[derive(Deserialize)]
+        struct Case {
+            outlines: Vec<Polygon>,
+            index: Cells,
+        }
+        #[derive(Deserialize)]
+        struct Cells {
+            cells: Vec<(String, Vec<usize>)>,
+        }
+        let f: Fixture = serde_json::from_slice(
+            &crate::unpack(include_bytes!(
+                "../../../../tests/fixtures/ground-cut.json.gz"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        for c in f.cases {
+            let index = StepIndex::new(&c.outlines, IndexLimits::default()).unwrap();
+            assert_eq!(
+                index.data.entries.len(),
+                c.index.cells.iter().map(|(_, v)| v.len()).sum::<usize>()
+            );
+            for (key, ids) in c.index.cells {
+                let (x, y) = key.split_once(',').unwrap();
+                let cell: [i64; 2] = [x.parse().unwrap(), y.parse().unwrap()];
+                let actual = index
+                    .data
+                    .entries
+                    .iter()
+                    .filter(|e| e.cell == cell)
+                    .map(|e| e.id)
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, ids);
+            }
+        }
+    }
+    #[test]
     fn actual_source_stamp_wrap_clears_seen_before_reusing_one() {
         let outlines = vec![vec![vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]]]];
         let mut index = StepIndex::new(&outlines, IndexLimits::default()).unwrap();
