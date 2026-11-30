@@ -1,5 +1,5 @@
 //! Foreground buffers/bindings retained for the player and occupied vehicle.
-use sop_world::models::{ActorVertex, BakedSample, Model};
+use sop_world::models::{ActorVertex, BakedSample, Model, ModelIdentity};
 use wgpu::util::DeviceExt;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -21,14 +21,15 @@ impl Pose {
     }
 }
 pub struct Actor {
+    pub(crate) model_owner: ModelIdentity,
     pub(super) source_actions: bool,
     pub vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub count: u32,
     pub pose: wgpu::Buffer,
     pub bind: wgpu::BindGroup,
-    position_frames: wgpu::Texture,
-    normal_frames: wgpu::Texture,
+    pub(crate) position_frames: wgpu::Texture,
+    pub(crate) normal_frames: wgpu::Texture,
 }
 impl Actor {
     pub(crate) fn new(
@@ -117,6 +118,7 @@ impl Actor {
             ],
         });
         Self {
+            model_owner: model.identity(),
             source_actions: atlas.is_some(),
             vertices,
             indices,

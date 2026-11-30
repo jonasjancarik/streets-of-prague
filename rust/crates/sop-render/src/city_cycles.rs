@@ -206,7 +206,7 @@ fn slot(key: Key) -> usize {
     };
     k * 8 + c * 2 + usize::from(key.detail == Detail::Fitted)
 }
-fn affine(matrix: [[f32; 4]; 4]) -> Result<glam::Mat4> {
+pub(crate) fn affine(matrix: [[f32; 4]; 4]) -> Result<glam::Mat4> {
     let m = glam::Mat4::from_cols_array_2d(&matrix);
     ensure!(
         m.is_finite()

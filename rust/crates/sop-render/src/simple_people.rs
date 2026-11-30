@@ -1,0 +1,806 @@
+//! Genuine source FigureKit/VAT + PARTS/Look fallback. This shares foreground
+//! assets but owns its independent city-instance stream, never player state.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::city_identity::CityActorId;
+pub use sop_world::models::avatar::AvatarLook as Look;
+use sop_world::models::{BakedSample, Model, ModelIdentity, figure_parts::PreparedFigureParts};
+use std::{mem::size_of, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_INSTANCES: usize = 1024;
+pub const INSTANCE_BYTES: usize = 160;
+#[derive(Clone, Copy)]
+pub struct Instance {
+    pub id: CityActorId,
+    /// ORIGINAL rigid source root, without SCALE or FIGURE_SIZE.
+    pub frame: [[f32; 4]; 4],
+    pub sample: BakedSample,
+    /// Actual source order: shirt, trousers, skin, hair. Convert once, cold.
+    pub look: Look,
+    pub figure_size: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    model: [[f32; 4]; 4],
+    sample: BakedSample,
+    skin: [f32; 4],
+    shirt: [f32; 4],
+    trousers: [f32; 4],
+    hair: [f32; 4],
+}
+const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Status {
+    pub visible: usize,
+    pub capacity: usize,
+}
+struct Frame {
+    ids: Vec<u64>,
+    packed: Vec<Packed>,
+    rows: u32,
+    status: Status,
+}
+impl Frame {
+    fn new(rows: u32) -> Self {
+        Self {
+            ids: Vec::with_capacity(MAX_INSTANCES),
+            packed: Vec::with_capacity(MAX_INSTANCES),
+            rows,
+            status: Status {
+                capacity: MAX_INSTANCES,
+                ..Default::default()
+            },
+        }
+    }
+    fn prepare(&mut self, instances: &[Instance]) -> Result<Status> {
+        ensure!(
+            instances.len() <= MAX_INSTANCES,
+            "simple person instance capacity"
+        );
+        self.ids.clear();
+        for i in instances {
+            let m = crate::city_cycles::affine(i.frame)?;
+            for a in 0..3 {
+                for b in a..3 {
+                    ensure!(
+                        (m.col(a).truncate().dot(m.col(b).truncate())
+                            - if a == b { 1. } else { 0. })
+                        .abs()
+                            < 0.001,
+                        "simple person requires original rigid frame"
+                    );
+                }
+            }
+            ensure!(
+                i.figure_size.is_finite() && i.figure_size > 0. && i.figure_size <= 1.35,
+                "invalid source figure size"
+            );
+            ensure!(
+                i.sample.rows.iter().all(|r| *r < self.rows)
+                    && i.sample.mix[3] == 1.
+                    && i.sample.mix[..3]
+                        .iter()
+                        .all(|v| v.is_finite() && (0.0..=1.).contains(v)),
+                "invalid source simple VAT sample"
+            );
+            i.look.validate()?;
+            self.ids.push(i.id.encoded());
+        }
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|p| p[0] != p[1]),
+            "duplicate simple person identity"
+        );
+        // All fallible validation is complete before the previous payload changes.
+        self.packed.clear();
+        for i in instances {
+            let colors = &i.look.colors;
+            let rgba = |offset, w| [colors[offset], colors[offset + 1], colors[offset + 2], w];
+            self.packed.push(Packed {
+                model: (glam::DMat4::from_cols_array_2d(&i.frame.map(|c| c.map(f64::from)))
+                    * glam::DMat4::from_scale(glam::DVec3::splat(
+                        sop_world::models::cycles::SOURCE_SCALE,
+                    )))
+                .as_mat4()
+                .to_cols_array_2d(),
+                sample: i.sample,
+                skin: rgba(6, i.figure_size),
+                shirt: rgba(0, f32::from(i.look.sleeves)),
+                trousers: rgba(3, 0.),
+                hair: rgba(9, 0.),
+            });
+        }
+        Ok(Status {
+            capacity: MAX_INSTANCES,
+            visible: instances.len(),
+        })
+    }
+    fn cpu_bytes(&self) -> usize {
+        size_of::<Self>() + self.ids.capacity() * 8 + self.packed.capacity() * INSTANCE_BYTES
+    }
+}
+const VERTEX: &str = r#"
+struct SimplePerson {model:mat4x4<f32>,rows:vec4<u32>,blend:vec4<f32>,skin:vec4<f32>,shirt:vec4<f32>,trousers:vec4<f32>,hair:vec4<f32>};
+@group(1) @binding(0) var<storage,read> people:array<SimplePerson>;
+@group(1) @binding(1) var position_frames:texture_2d<f32>;
+@group(1) @binding(2) var normal_frames:texture_2d<f32>;
+fn simple_vat(table:texture_2d<f32>,v:u32,p:SimplePerson)->vec3<f32>{
+ let a=mix(textureLoad(table,vec2<i32>(i32(v),i32(p.rows.x)),0).xyz,textureLoad(table,vec2<i32>(i32(v),i32(p.rows.y)),0).xyz,p.blend.x);
+ let b=mix(textureLoad(table,vec2<i32>(i32(v),i32(p.rows.z)),0).xyz,textureLoad(table,vec2<i32>(i32(v),i32(p.rows.w)),0).xyz,p.blend.y);
+ return mix(a,b,p.blend.z);
+}
+fn simple_normal(m:mat4x4<f32>,n:vec3<f32>)->vec3<f32>{let a=m[0].xyz;let b=m[1].xyz;let c=m[2].xyz;let bc=cross(b,c);return (bc*n.x+cross(c,a)*n.y+cross(a,b)*n.z)/dot(a,bc);}
+@vertex fn vs_simple(@builtin(vertex_index) vertex:u32,@builtin(instance_index) index:u32,@location(0) part:u32)->Output{
+ let p=people[index];let local=simple_vat(position_frames,vertex,p)*min(1.,p.skin.w/length(p.model[0].xyz));
+ let world=p.model*vec4(local,1.);var out:Output;out.clip=camera.view_projection*world;
+ out.normal=simple_normal(p.model,normalize(simple_vat(normal_frames,vertex,p)));
+ var tint=p.hair.rgb;
+ switch part{case 0u:{tint=p.skin.rgb;}case 1u:{tint=p.shirt.rgb;}case 2u:{tint=select(p.skin.rgb,p.shirt.rgb,p.shirt.w>.5);}case 3u:{tint=p.trousers.rgb;}case 4u:{tint=vec3(.02,.018,.016);}default:{}}
+ out.color=tint;
+ SIMPLE_WORLD
+ SIMPLE_DEPTH
+ return out;
+}
+"#;
+pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+    let mut s = match profile {
+        None => include_str!("../../../shaders/mesh.wgsl").to_owned(),
+        Some(SourceProfile::BaseLightingNoPost) => source_shaders::shader(Family::World)?,
+        Some(SourceProfile::BaseLightingAtmosphereNoPost) => {
+            source_shaders::atmosphere_shader(Family::World)?
+        }
+    };
+    let begin = s
+        .find("@vertex fn vs_main")
+        .context("simple source vertex moved")?;
+    let end = s[begin..]
+        .find("@fragment")
+        .context("simple source fragment moved")?
+        + begin;
+    let vertex = VERTEX
+        .replace(
+            "SIMPLE_WORLD",
+            if profile.is_some() {
+                "out.world=world.xyz;"
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "SIMPLE_DEPTH",
+            if profile == Some(SourceProfile::BaseLightingAtmosphereNoPost) {
+                "out.view_depth=out.clip.w;"
+            } else {
+                ""
+            },
+        );
+    s.replace_range(begin..end, &vertex);
+    Ok(s)
+}
+pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+    ensure!(
+        l.max_bind_groups >= 2
+            && l.max_bindings_per_bind_group >= 3
+            && l.max_storage_buffers_per_shader_stage >= 1
+            && l.max_sampled_textures_per_shader_stage >= 2
+            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
+            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
+            && l.max_vertex_buffers >= 1
+            && l.max_vertex_attributes >= 1
+            && l.max_vertex_buffer_array_stride >= 4,
+        "simple VAT storage/texture/vertex limits"
+    );
+    Ok(())
+}
+struct Scene {
+    token: Arc<()>,
+    profile: SourceProfile,
+    samples: u32,
+}
+pub struct ReadySimplePeople {
+    owner: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Option<Scene>,
+    indices: wgpu::Buffer,
+    positions: wgpu::Texture,
+    normals: wgpu::Texture,
+    count: u32,
+    parts: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    _layout: wgpu::BindGroupLayout,
+    _empty_layout: wgpu::BindGroupLayout,
+    empty: wgpu::BindGroup,
+    legacy: wgpu::RenderPipeline,
+    source: Option<wgpu::RenderPipeline>,
+    frame: Frame,
+}
+impl ReadySimplePeople {
+    pub fn owns(&self, m: &Model) -> bool {
+        m.owns(&self.owner)
+    }
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
+            "simple people renderer/generation mismatch"
+        );
+        let a = r
+            .actors
+            .first()
+            .context("simple source figure resources missing")?;
+        ensure!(
+            a.indices == self.indices
+                && a.position_frames == self.positions
+                && a.normal_frames == self.normals,
+            "simple foreground shared resources replaced"
+        );
+        match (&self.scene, &r.source_scene) {
+            (Some(a), Some(b)) => {
+                r.check_source_owner(b)?;
+                ensure!(
+                    Arc::ptr_eq(&a.token, b.city_token())
+                        && a.profile == b.profile()
+                        && a.samples == b.sample_count(),
+                    "simple people source scene changed"
+                );
+            }
+            (None, None) => {}
+            _ => anyhow::bail!("simple people source profile changed"),
+        };
+        Ok(())
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() - size_of::<Frame>() + self.frame.cpu_bytes()
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        if self.frame.status.visible == 0 {
+            return;
+        }
+        p.set_pipeline(if source {
+            self.source.as_ref().unwrap()
+        } else {
+            &self.legacy
+        });
+        p.set_bind_group(1, &self.bind, &[]);
+        if source {
+            p.set_bind_group(2, &self.empty, &[]);
+        }
+        p.set_vertex_buffer(0, self.parts.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        p.draw_indexed(0..self.count, 0, 0..self.frame.status.visible as u32);
+        stats.actor_draws += 1;
+        stats.simple_person_draws += 1;
+        stats.simple_person_instances += self.frame.status.visible as u64;
+        stats.triangles += u64::from(self.count) * self.frame.status.visible as u64 / 3;
+    }
+}
+fn pipeline(
+    r: &Renderer,
+    code: String,
+    layout: &wgpu::BindGroupLayout,
+    empty: &wgpu::BindGroupLayout,
+    shared: Option<&wgpu::BindGroupLayout>,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    let mut groups = vec![Some(&r.camera_layout), Some(layout)];
+    if let Some(s) = shared {
+        groups.extend([Some(empty), Some(s)]);
+    }
+    let layout = r
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("source simple people layouts"),
+            bind_group_layouts: &groups,
+            immediate_size: 0,
+        });
+    let module = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("source simple people VAT/PARTS/Look"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0=>Uint32];
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("retained source simple people"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_simple"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 4,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTRIBUTES,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: if shared.is_some() {
+                        SCENE_FORMAT
+                    } else {
+                        r.format
+                    },
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub async fn prepare_simple_people(
+        &self,
+        model: &Model,
+        parts: &PreparedFigureParts,
+    ) -> Result<ReadySimplePeople> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        validate_limits(&self.device.limits())?;
+        ensure!(
+            parts.owns(model),
+            "simple figure parts/model owner mismatch"
+        );
+        let a = self
+            .actors
+            .first()
+            .context("prepare foreground FigureKit before simple people")?;
+        ensure!(
+            model.owns(&a.model_owner) && a.source_actions,
+            "simple people need matching complete foreground VAT"
+        );
+        let atlas = model
+            .baked_actions()
+            .context("simple model has no baked actions")?;
+        ensure!(
+            parts.parts().len() == model.vertices.len()
+                && parts.parts().len() as u32 == atlas.width
+                && atlas.rows == a.position_frames.height()
+                && atlas.rows == a.normal_frames.height(),
+            "simple figure atlas/parts dimensions"
+        );
+        let bytes = parts.parts().len() * 4 + MAX_INSTANCES * INSTANCE_BYTES;
+        ensure!(
+            bytes <= 1024 * 1024
+                && (parts.parts().len() * 4) as u64 <= self.device.limits().max_buffer_size,
+            "simple people extra GPU budget/part stream limit"
+        );
+        let scene = self.source_scene.as_ref().map(|s| Scene {
+            token: s.city_token().clone(),
+            profile: s.profile(),
+            samples: s.sample_count(),
+        });
+        if let Some(s) = &self.source_scene {
+            self.check_source_owner(s)?;
+        }
+        let shared = if let Some(s) = &scene {
+            let light = self
+                .shared_lighting
+                .as_ref()
+                .context("simple lighting missing")?;
+            Some(
+                if s.profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                    &self
+                        .shared_atmosphere
+                        .as_ref()
+                        .context("simple atmosphere missing")?
+                        .layout
+                } else {
+                    light.layout()
+                },
+            )
+        } else {
+            None
+        };
+        let legacy_code = shader(None)?;
+        let source_code = scene
+            .as_ref()
+            .map(|s| shader(Some(s.profile)))
+            .transpose()?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let part_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("actual source figure PARTS"),
+                contents: bytemuck::cast_slice(parts.parts()),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained simple person instances"),
+            size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("source simple VAT/instances"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(
+                                (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let views = [
+            a.position_frames.create_view(&Default::default()),
+            a.normal_frames.create_view(&Default::default()),
+        ];
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shared source figure VAT plus city instances"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: instances.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&views[1]),
+                },
+            ],
+        });
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("simple unused material"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("simple unused material"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let legacy = pipeline(self, legacy_code, &layout, &empty_layout, None, 1);
+        let source = source_code.map(|code| {
+            pipeline(
+                self,
+                code,
+                &layout,
+                &empty_layout,
+                shared,
+                scene.as_ref().unwrap().samples,
+            )
+        });
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submission = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        if let Some(e) = validation.or(oom) {
+            anyhow::bail!("simple people preparation: {e}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let ready = ReadySimplePeople {
+            owner: model.identity(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene,
+            indices: a.indices.clone(),
+            positions: a.position_frames.clone(),
+            normals: a.normal_frames.clone(),
+            count: a.count,
+            parts: part_buffer,
+            instances,
+            bind,
+            _layout: layout,
+            _empty_layout: empty_layout,
+            empty,
+            legacy,
+            source,
+            frame: Frame::new(atlas.rows),
+        };
+        ready.check(self)?;
+        Ok(ready)
+    }
+    pub fn install_simple_people(&mut self, ready: ReadySimplePeople, model: &Model) -> Result<()> {
+        ready.check(self)?;
+        ensure!(ready.owns(model), "simple people model owner mismatch");
+        self.simple_people = Some(ready);
+        Ok(())
+    }
+    pub fn update_simple_people(&mut self, model: &Model, instances: &[Instance]) -> Result<()> {
+        let bank = self
+            .simple_people
+            .as_ref()
+            .context("simple people not prepared")?;
+        bank.check(self)?;
+        ensure!(bank.owns(model), "simple update model owner mismatch");
+        let bank = self.simple_people.as_mut().unwrap();
+        let status = bank.frame.prepare(instances)?;
+        if !bank.frame.packed.is_empty() {
+            let bytes = bytemuck::cast_slice(&bank.frame.packed);
+            self.queue.write_buffer(&bank.instances, 0, bytes);
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += bytes.len() as u64;
+                u.1 += 1;
+            }
+        }
+        bank.frame.status = status;
+        Ok(())
+    }
+    pub fn simple_people_ready(&self) -> bool {
+        self.simple_people
+            .as_ref()
+            .is_some_and(|b| b.check(self).is_ok())
+    }
+    pub fn simple_people_status(&self) -> Option<Status> {
+        self.simple_people.as_ref().map(|b| b.frame.status)
+    }
+    /// Extra bank buffers, plus shared indices only if foreground no longer owns them.
+    pub fn retained_simple_people_buffer_bytes(&self) -> u64 {
+        self.simple_people.as_ref().map_or(0, |b| {
+            b.parts.size()
+                + b.instances.size()
+                + if self.actors.first().is_some_and(|a| a.indices == b.indices) {
+                    0
+                } else {
+                    b.indices.size()
+                }
+        })
+    }
+    /// Shared foreground VAT charged once. Even an invalidated bank keeps its
+    /// former textures alive until replacement, and is accounted here then.
+    pub fn retained_simple_people_texture_bytes(&self) -> u64 {
+        self.simple_people.as_ref().map_or(0, |b| {
+            [&b.positions, &b.normals]
+                .into_iter()
+                .map(|t| {
+                    if self
+                        .actors
+                        .first()
+                        .is_some_and(|a| &a.position_frames == t || &a.normal_frames == t)
+                    {
+                        0
+                    } else {
+                        u64::from(t.width()) * u64::from(t.height()) * 16
+                    }
+                })
+                .sum()
+        })
+    }
+    pub fn retained_simple_people_cpu_bytes(&self) -> usize {
+        self.simple_people
+            .as_ref()
+            .map_or(0, ReadySimplePeople::retained_cpu_bytes)
+    }
+    pub(crate) fn check_simple_people_source(&self) -> Result<()> {
+        if let Some(b) = &self.simple_people
+            && b.frame.status.visible > 0
+        {
+            b.check(self)?;
+            ensure!(b.source.is_some(), "simple source profile not prepared");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{
+        city_identity::CityIds,
+        network::{GraphBudget, GraphLimits},
+    };
+    fn sample() -> BakedSample {
+        BakedSample {
+            rows: [0, 1, 2, 3],
+            mix: [0.3, 0.4, 0.2, 1.],
+        }
+    }
+    fn instance(id: CityActorId) -> Instance {
+        Instance {
+            id,
+            frame: (glam::Mat4::from_translation(glam::vec3(3., 4., -7.))
+                * glam::Mat4::from_rotation_y(0.7))
+            .to_cols_array_2d(),
+            sample: sample(),
+            look: Look::from_hex([0x3b4a63, 0x23272e, 0xe3b99a, 0x2a1d15], false).unwrap(),
+            figure_size: 1.,
+        }
+    }
+    #[test]
+    fn actual_bike_moto_vat_uses_same_figure_parts_and_source_look() {
+        let b = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/figures.glb"),
+        )
+        .unwrap();
+        let mut model = Model::decode(&b, true).unwrap();
+        model.prepare_actions().unwrap();
+        let parts = PreparedFigureParts::prepare(&model, &b).unwrap();
+        let atlas = model.baked_actions().unwrap();
+        let mut f = Frame::new(atlas.rows);
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let mut i = instance(lease.id());
+        i.sample = model
+            .action_sample(sop_world::models::ActionSample {
+                clip: "bike",
+                time: 0.37,
+                from: Some("moto"),
+                from_time: 0.13,
+                weight: 0.2,
+            })
+            .unwrap();
+        f.prepare(&[i]).unwrap();
+        let p = f.packed[0];
+        assert_eq!(p.sample.rows, i.sample.rows);
+        assert_eq!(p.sample.mix, i.sample.mix);
+        assert_eq!(&p.shirt[..3], &i.look.colors[0..3]);
+        assert_eq!(&p.trousers[..3], &i.look.colors[3..6]);
+        assert_eq!(&p.skin[..3], &i.look.colors[6..9]);
+        assert_eq!(&p.hair[..3], &i.look.colors[9..12]);
+        assert_eq!((p.skin[3], p.shirt[3]), (1., 0.));
+        let original = glam::Mat4::from_cols_array_2d(&i.frame);
+        let scaled = glam::Mat4::from_cols_array_2d(&p.model);
+        // Literal source vatMaterial factor cancels the 1.35 simple matrix
+        // scale once. Ground translation stays unscaled.
+        let factor = (i.figure_size / scaled.x_axis.truncate().length()).min(1.);
+        let (position, _) = atlas.sample_vertex(i.sample, 0).unwrap();
+        let local = glam::Vec3::from_array(position);
+        let world = scaled.transform_point3(local * factor);
+        let expected = original.transform_point3(local * i.figure_size);
+        assert!(world.abs_diff_eq(expected, 2e-6));
+        assert_eq!(
+            parts.parts().len() * 4 + MAX_INSTANCES * INSTANCE_BYTES,
+            165_864
+        );
+    }
+    #[test]
+    fn repeated_full_frames_do_not_allocate_and_invalid_packets_preserve_last_payload() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), MAX_INSTANCES).unwrap();
+        let leases: Vec<_> = (0..MAX_INSTANCES)
+            .map(|_| ids.allocate().unwrap())
+            .collect();
+        let mut input: Vec<_> = leases.iter().map(|l| instance(l.id())).collect();
+        let mut f = Frame::new(10);
+        let bytes = f.cpu_bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for _ in 0..32 {
+            input.rotate_left(1);
+            f.status = f.prepare(&input).unwrap();
+        }
+        let n = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(f.cpu_bytes(), bytes);
+        let old = bytemuck::cast_slice::<_, u8>(&f.packed).to_vec();
+        for edit in 0..7 {
+            let mut bad = input[0];
+            match edit {
+                0 => bad.frame[0][0] = f32::NAN,
+                1 => bad.frame[0][0] *= 2.,
+                2 => bad.sample.mix[3] = 0.,
+                3 => bad.sample.rows[0] = 10,
+                4 => bad.sample.mix[0] = f32::NAN,
+                5 => bad.look.colors[3] = -1.,
+                _ => bad.figure_size = 0.,
+            };
+            assert!(f.prepare(&[bad]).is_err());
+        }
+        assert!(f.prepare(&[input[0], input[0]]).is_err());
+        assert_eq!(bytemuck::cast_slice::<_, u8>(&f.packed), old);
+        assert_eq!(f.status.visible, MAX_INSTANCES);
+        let empty = f.prepare(&[]).unwrap();
+        assert_eq!(empty.visible, 0);
+        assert!(f.packed.is_empty());
+    }
+    #[test]
+    fn source_part_sleeve_and_opaque_lambert_shader_layouts_validate() {
+        for profile in [
+            None,
+            Some(SourceProfile::BaseLightingNoPost),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost),
+        ] {
+            let code = shader(profile).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&code)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+            let ty = module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some("SimplePerson"))
+                .unwrap()
+                .1;
+            let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("simple layout")
+            };
+            assert_eq!(*span, 160);
+            assert_eq!(
+                members.iter().map(|m| m.offset).collect::<Vec<_>>(),
+                [0, 64, 80, 96, 112, 128, 144]
+            );
+            assert!(code.contains("min(1.,p.skin.w/length(p.model[0].xyz))"));
+            assert!(code.contains("select(p.skin.rgb,p.shirt.rgb,p.shirt.w>.5)"));
+            assert!(code.contains("vec3(.02,.018,.016)"));
+        }
+        validate_limits(&wgpu::Limits::default()).unwrap();
+        assert!(
+            validate_limits(&wgpu::Limits {
+                max_storage_buffer_binding_size: 160,
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert_eq!(std::mem::offset_of!(Packed, skin), 96);
+        assert_eq!(std::mem::offset_of!(Packed, hair), 144);
+        fn compile_send(r: &Renderer, m: &Model, p: &PreparedFigureParts) {
+            fn send(_: impl Send) {}
+            send(r.prepare_simple_people(m, p));
+        }
+        let _ = compile_send;
+    }
+}

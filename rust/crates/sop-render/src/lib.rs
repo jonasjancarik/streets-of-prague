@@ -29,6 +29,7 @@ pub mod canopy;
 pub mod capabilities;
 pub mod city_cars;
 pub mod city_cycles;
+pub mod simple_people;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
 pub mod device_loss;
@@ -92,6 +93,7 @@ pub struct Renderer {
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
     near_city_drivers: Option<near_city_drivers::ReadyNearCityDrivers>,
     city_cycles: Option<city_cycles::ReadyCityCycles>,
+    simple_people: Option<simple_people::ReadySimplePeople>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -271,6 +273,7 @@ impl Renderer {
             near_city_cars: None,
             near_city_drivers: None,
             city_cycles: None,
+            simple_people: None,
             lighting_owner,
             device_loss,
             shared_lighting: None,
@@ -776,6 +779,7 @@ impl Renderer {
             + self.retained_near_city_car_buffer_bytes()
             + self.retained_near_city_driver_buffer_bytes()
             + self.retained_city_cycle_buffer_bytes()
+            + self.retained_simple_people_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -790,6 +794,7 @@ impl Renderer {
         self.actors.iter().map(Actor::texture_bytes).sum::<u64>()
             + self.retained_detailed_avatar_texture_bytes()
             + self.retained_city_avatar_texture_bytes()
+            + self.retained_simple_people_texture_bytes()
     }
     /// All retained scene textures; named family line items are included here.
     pub fn retained_texture_bytes(&self) -> u64 {
@@ -965,6 +970,9 @@ impl Renderer {
             }
             if let Some(cycles) = &self.city_cycles {
                 cycles.draw(&mut pass, &mut stats, false);
+            }
+            if let Some(people) = &self.simple_people {
+                people.draw(&mut pass, &mut stats, false);
             }
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, false);

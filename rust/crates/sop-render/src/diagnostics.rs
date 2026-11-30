@@ -36,6 +36,8 @@ pub struct DrawStats {
     pub city_cycle_instances: u64,
     pub cycle_crank_draws: u64,
     pub cycle_crank_instances: u64,
+    pub simple_person_draws: u64,
+    pub simple_person_instances: u64,
     pub city_avatar_draws: u64,
     pub city_avatar_instances: u64,
     pub background_draws: u64,
