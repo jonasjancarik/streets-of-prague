@@ -20,6 +20,7 @@ pub struct Resume {
     pub placing: bool,
     pub remembered_station: super::radio::Remembered,
     cycle: Option<Box<super::cycle::Restored>>,
+    four_wheel: Option<Box<super::four_wheel::Restored>>,
     dents: Option<Box<sop_core::damage::DentState>>,
     season_day: Option<f64>,
 }
@@ -61,7 +62,8 @@ impl Resume {
             "resume fallback has no available map tile"
         );
         let cycle = super::cycle::read(&data, &plan, target)?.map(Box::new);
-        let dents = if cycle.is_none() {
+        let four_wheel = super::four_wheel::read(&data, &plan, target)?.map(Box::new);
+        let dents = if cycle.is_none() && four_wheel.is_none() {
             plan.car
                 .as_ref()
                 .map(|_| super::damage::read(&data))
@@ -77,6 +79,7 @@ impl Resume {
             placing: false,
             remembered_station,
             cycle,
+            four_wheel,
             dents,
             season_day,
         }))
@@ -84,6 +87,10 @@ impl Resume {
     #[allow(dead_code, reason = "Host selects opt-in owned-cycle load separately")]
     pub fn is_cycle(&self) -> bool {
         self.cycle.is_some()
+    }
+    #[allow(dead_code, reason = "Owned Sedan host integration lands separately")]
+    pub fn is_owned_four_wheel(&self) -> bool {
+        self.four_wheel.is_some()
     }
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
@@ -97,6 +104,7 @@ impl Resume {
             "saved police heat requires the unported responders; original retained"
         );
         if self.cycle.is_none()
+            && self.four_wheel.is_none()
             && let Some(car) = &self.plan.car
         {
             let desc = car
@@ -124,8 +132,8 @@ impl Resume {
         ground: &impl sop_core::play::Ground,
     ) -> Result<Arc<SaveData>> {
         ensure!(
-            self.cycle.is_none(),
-            "cycle restore requires actual city ownership adoption; original retained"
+            self.cycle.is_none() && self.four_wheel.is_none(),
+            "owned vehicle restore requires actual city ownership adoption; original retained"
         );
         let heading = game.walker.h;
         game.walker.end_flight();
@@ -217,6 +225,50 @@ impl Resume {
             "saved cycle walker support is not finite"
         );
         Ok((data, cycle))
+    }
+    #[allow(dead_code, reason = "Owned Sedan host integration lands separately")]
+    pub(super) fn apply_owned_four_wheel(
+        mut self,
+        game: &mut Game,
+        progress: &mut Progress,
+        foot: [f64; 2],
+        ground: &impl sop_core::play::Ground,
+    ) -> Result<(Arc<SaveData>, super::four_wheel::Restored)> {
+        let mut vehicle = *self
+            .four_wheel
+            .take()
+            .context("saved vehicle is not a prepared Sedan")?;
+        ensure!(
+            sop_core::play::native_car::ready(&vehicle.car, ground, 0.),
+            "Sedan destination is not ready"
+        );
+        vehicle.support.track(ground, vehicle.car.x, vehicle.car.y);
+        ensure!(
+            vehicle.support.height.is_some_and(f64::is_finite),
+            "Sedan destination support is not finite"
+        );
+        let side = vehicle.car.dimensions().width / 2. + 0.6;
+        let beside = [
+            vehicle.car.x - vehicle.car.h.sin() * side,
+            vehicle.car.y + vehicle.car.h.cos() * side,
+        ];
+        ensure!(
+            ground.ready(beside[0], beside[1]) && !ground.solid(beside[0], beside[1]),
+            "saved Sedan entry is blocked; original retained"
+        );
+        self.plan.car = None;
+        let data = self.apply(game, progress, foot, ground)?;
+        [game.walker.x, game.walker.y] = beside;
+        game.walker.h = vehicle.car.h;
+        game.walker_support = Default::default();
+        game.walker_support.track(ground, beside[0], beside[1]);
+        ensure!(
+            game.walker_support.height.is_some_and(f64::is_finite),
+            "saved Sedan walker support is not finite"
+        );
+        // Actual source resume invokes enterOrExit() with quick=true. The owner
+        // must source-quick-seat this exact body after real resource preflight.
+        Ok((data, vehicle))
     }
 }
 

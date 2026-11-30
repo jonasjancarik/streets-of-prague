@@ -17,6 +17,8 @@ pub mod catalog;
 pub mod cycle;
 #[path = "saves/damage.rs"]
 mod damage;
+#[path = "saves/four_wheel.rs"]
+pub mod four_wheel;
 #[path = "saves/load.rs"]
 pub mod load;
 #[path = "saves/radio.rs"]
@@ -44,6 +46,7 @@ struct NativeCar {
     key: u64,
     type_key: &'static str,
     paint: String,
+    variant_name: Option<String>,
     damage: f64,
     dents: Option<sop_core::damage::DentState>,
     courier: Option<sop_core::driving::CourierColour>,
@@ -152,6 +155,7 @@ impl Session {
                     key,
                     type_key: "hatch",
                     paint: paint.to_owned(),
+                    variant_name: None,
                     damage: game.car.damage,
                     dents: Some(
                         *game
@@ -256,7 +260,7 @@ impl WriteJob {
         let descriptor = s.car.as_ref().map(|c| live::QualifiedCarDescriptor {
             type_key: c.type_key,
             paint: &c.paint,
-            model: None,
+            model: c.variant_name.as_deref(),
         });
         let car = s
             .car
@@ -264,7 +268,7 @@ impl WriteJob {
             .map(|c| {
                 match &c.dents {
                     Some(dents) => serde_json::value::to_raw_value(&serde_json::json!({
-                        "type":c.type_key, "paint":c.paint, "variant":null,
+                        "type":c.type_key, "paint":c.paint, "variant":c.variant_name,
                         "damage":c.damage, "broken":dents.broken(), "blows":dents.blows(), "ram":dents.ram()
                     })),
                     None => cycle::raw(c),

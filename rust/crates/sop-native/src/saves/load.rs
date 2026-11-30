@@ -154,6 +154,39 @@ pub struct AutoWrite {
     root: PathBuf,
     data: Arc<SaveData>,
 }
+#[allow(dead_code, reason = "Owned Sedan host integration lands separately")]
+pub struct OwnedFourWheelPrepared {
+    pub prepared: Prepared,
+    pub vehicle: super::four_wheel::Restored,
+}
+#[allow(dead_code, reason = "Owned Sedan host integration lands separately")]
+pub fn prepare_owned_four_wheel(
+    resume: Resume,
+    mut game: Game,
+    mut progress: Progress,
+    foot: [f64; 2],
+    ground: &impl Ground,
+) -> Result<OwnedFourWheelPrepared, Error> {
+    if !foot.into_iter().all(f64::is_finite) || !ground.ready(foot[0], foot[1]) {
+        return Err(Error::Unsupported(anyhow::anyhow!(
+            "restore destination is not ready"
+        )));
+    }
+    let remembered_station = resume.remembered_station;
+    let (data, vehicle) = resume
+        .apply_owned_four_wheel(&mut game, &mut progress, foot, ground)
+        .map_err(Error::Unsupported)?;
+    Ok(OwnedFourWheelPrepared {
+        prepared: Prepared {
+            game,
+            progress,
+            data,
+            had_car: true,
+            remembered_station,
+        },
+        vehicle,
+    })
+}
 impl Prepared {
     /// Only a cheap immutable document reference crosses to the write worker.
     /// The host retains this entire candidate until the matching success event.

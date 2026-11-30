@@ -128,6 +128,7 @@ impl Session {
                 key: owner.key,
                 type_key: game.car.logical_key(),
                 paint: owner.paint.to_owned(),
+                variant_name: None,
                 damage: game.car.damage,
                 dents: None,
                 courier: game.car.courier,
