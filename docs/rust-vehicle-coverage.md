@@ -91,8 +91,8 @@ traces preserve existing numeric tolerances and source RNG cadence. The original
 dry-hatch fixture is unchanged byte-for-byte. Common actor support, timed boarding,
 player/flight and collision tests remain required integration checks.
 
-Stage 5 still needs other chassis/controllers, rollover/rim/water/dent producers,
-health/fall aftermath and real class-specific boarding/seat/camera/render checks.
+Stage 5 still needs other chassis/controllers, rollover/rim/water producers, native
+dent/wheel rendering, health/fall aftermath and real class-specific boarding/seat/camera/render checks.
 Stage 6 cannot qualify population until exact source selections have their real
 assets/controllers and native providers; unsupported selections remain explicit
 gates, never rerolls or density reductions. Existing source queues/merges quality

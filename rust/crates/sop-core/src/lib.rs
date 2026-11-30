@@ -3,6 +3,7 @@ pub mod boarding;
 pub mod camera;
 pub mod city_identity;
 pub mod clock;
+pub mod damage;
 pub mod driving;
 pub mod flight;
 pub mod health;

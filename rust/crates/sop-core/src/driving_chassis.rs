@@ -16,6 +16,12 @@ pub struct FourWheelState {
     pub physical_spec: vehicle::PhysicalSpec,
     pub axles: vehicle::Axles,
     pub toughness: f64,
+    pub(super) dents: crate::damage::DentState,
+}
+impl FourWheelState {
+    pub fn damage_state(&self) -> &crate::damage::DentState {
+        &self.dents
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -31,7 +37,7 @@ pub struct TwoWheelState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "Wire", into = "Wire")]
 pub(super) enum Chassis {
-    FourWheel(FourWheelState),
+    FourWheel(Box<FourWheelState>),
     TwoWheel(two_wheel::Kind, TwoWheelState),
 }
 
@@ -42,14 +48,15 @@ impl Default for Chassis {
 }
 impl Chassis {
     pub fn from_profile(p: vehicle::Profile) -> Self {
-        Self::FourWheel(FourWheelState {
+        Self::FourWheel(Box::new(FourWheelState {
             class: p.class,
             body_style: p.body_style,
             variant: p.variant,
             physical_spec: p.spec,
             axles: p.axles,
             toughness: p.toughness,
-        })
+            dents: Default::default(),
+        }))
     }
 }
 
@@ -76,6 +83,8 @@ struct Wire {
     physical_spec: Option<vehicle::PhysicalSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     axles: Option<vehicle::Axles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dents: Option<crate::damage::DentState>,
 }
 fn present_kind<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -91,6 +100,7 @@ impl TryFrom<Wire> for Chassis {
                 || w.variant.is_some()
                 || w.physical_spec.is_some()
                 || w.axles.is_some()
+                || w.dents.is_some()
             {
                 return Err("two-wheel snapshot contains four-wheel chassis fields");
             }
@@ -115,7 +125,11 @@ impl TryFrom<Wire> for Chassis {
             {
                 return Err("four-wheel snapshot does not match its source profile");
             }
-            Ok(Self::from_profile(p))
+            let mut chassis = Self::from_profile(p);
+            if let Chassis::FourWheel(c) = &mut chassis {
+                c.dents = w.dents.unwrap_or_default();
+            }
+            Ok(chassis)
         }
     }
 }
@@ -128,6 +142,11 @@ impl From<Chassis> for Wire {
                 variant: c.variant,
                 physical_spec: Some(c.physical_spec),
                 axles: Some(c.axles),
+                dents: if c.dents == Default::default() {
+                    None
+                } else {
+                    Some(c.dents)
+                },
                 ..Self::default()
             },
             Chassis::TwoWheel(kind, state) => Self {
@@ -169,6 +188,9 @@ impl TryFrom<BodyWire> for super::Car {
     fn try_from(w: BodyWire) -> Result<Self, Self::Error> {
         let geometry = match &w.chassis {
             Chassis::FourWheel(c) => {
+                if c.dents.ram() && c.class != vehicle::FourWheelClass::Police {
+                    return Err("source ram accessory exists only for police bodies");
+                }
                 vehicle::profile_with_style(
                     c.class,
                     c.body_style,

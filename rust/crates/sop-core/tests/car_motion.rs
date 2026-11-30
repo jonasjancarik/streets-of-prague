@@ -34,6 +34,7 @@ struct Definition {
 }
 #[derive(Deserialize)]
 struct Snapshot {
+    dents: Option<Value>,
     body: [f64; 9],
     braking: bool,
     lean: f64,
@@ -122,6 +123,7 @@ impl MotionWorld for World {
     }
     fn crash(&mut self, _: &Car, c: Impact) {
         let kind = match c.kind {
+            ImpactKind::Car => "car",
             ImpactKind::Wall => "wall",
             ImpactKind::Post => "post",
             ImpactKind::Fence => "fence",
@@ -133,6 +135,11 @@ impl MotionWorld for World {
     }
 }
 fn snapshot(car: &Car, expected: &Snapshot, label: &str) {
+    match (car.damage_state(), &expected.dents) {
+        (Some(a), Some(b)) => values(&serde_json::to_value(a).unwrap(), b),
+        (None, None) => {}
+        _ => panic!("source owned damage presence {label}"),
+    }
     for (a, b) in [
         car.x,
         car.y,

@@ -30,6 +30,9 @@ struct Wheel {
     at: V,
     ground: f64,
     slide: f64,
+    toe: f64,
+    grip: f64,
+    scrub: f64,
 }
 #[derive(Clone, Copy, Debug, Default)]
 struct Spring {
@@ -65,11 +68,38 @@ pub struct Physics {
     reverse_wait: f64,
     wrote: [f64; 6],
     lit: bool,
+    bent_by: Option<u64>,
 }
 fn sign(x: f64) -> f64 {
     if x == 0. { 0. } else { x.signum() }
 }
 impl Physics {
+    pub fn bent_by(&self) -> Option<u64> {
+        self.bent_by
+    }
+    pub fn wheel_damage(&self) -> [[f64; 3]; 4] {
+        std::array::from_fn(|i| {
+            let w = &self.wheels[i];
+            [w.toe, w.grip, w.scrub]
+        })
+    }
+    pub fn bend(
+        &mut self,
+        shifts: [[f64; 3]; 4],
+        version: u64,
+    ) -> Result<(), crate::damage::DamageError> {
+        if !shifts.into_iter().flatten().all(f64::is_finite) {
+            return Err(crate::damage::DamageError::Invalid);
+        }
+        for (w, [sx, sy, sz]) in self.wheels.iter_mut().zip(shifts) {
+            let l = crate::damage::length3(sx, sy, sz);
+            w.toe = (1.5 * (-sx * sign(w.ay)).atan2(self.axles.track)).clamp(-0.12, 0.12);
+            w.grip = 0.5_f64.max(1. - 2.5 * l);
+            w.scrub = 0.35_f64.min(1.5 * l);
+        }
+        self.bent_by = Some(version);
+        Ok(())
+    }
     pub fn new(car: &mut Car, g: &impl Ground) -> Result<Self, crate::driving::RequiresFourWheel> {
         let chassis = car.four_wheel().ok_or(crate::driving::RequiresFourWheel)?;
         let spec = chassis.physical_spec;
@@ -118,6 +148,7 @@ impl Physics {
             }
         });
         let wheels = std::array::from_fn(|i| Wheel {
+            grip: 1.,
             ax: if i < 2 { axles.front } else { axles.rear },
             ay: if i % 2 == 0 {
                 axles.track / 2.
@@ -188,6 +219,7 @@ impl Physics {
             reverse_wait: 0.,
             wrote: [0.; 6],
             lit: false,
+            bent_by: None,
         };
         this.place(car, g);
         Ok(this)
@@ -511,8 +543,14 @@ impl Physics {
                 continue;
             }
             let lever = w.at - self.p;
-            let mut heading = if w.front {
-                r.x_axis * ca + r.y_axis * sa
+            let mut heading = if w.front || w.toe != 0. {
+                let turn = if w.front { self.steer } else { 0. } + w.toe;
+                let (c, s) = if w.toe != 0. {
+                    (turn.cos(), turn.sin())
+                } else {
+                    (ca, sa)
+                };
+                r.x_axis * c + r.y_axis * s
             } else {
                 r.x_axis
             };
@@ -523,8 +561,10 @@ impl Physics {
             let along = velocity.dot(heading);
             let across = velocity.dot(left);
             let load = w.load.min(self.statics[i] * 3.5);
-            let mu =
-                self.grip * road * (1. - 0.05 * (load / self.statics[i] - 1.)).clamp(0.88, 1.04);
+            let mu = self.grip
+                * w.grip
+                * road
+                * (1. - 0.05 * (load / self.statics[i] - 1.)).clamp(0.88, 1.04);
             let most = mu * load;
             let driven = if w.front {
                 drive_front
@@ -536,7 +576,7 @@ impl Physics {
                 * (if w.front { 0.67 } else { 0.33 })
                 * 0.5
                 * (1. - if w.front { 0. } else { self.rear_lock })
-                + 0.016 * load
+                + (0.016 + w.scrub) * load
                 + engine * driven * 0.5;
             let stop = resist.min(0.97 * most).min(along.abs() * each);
             let demand = drive - sign(along) * stop;

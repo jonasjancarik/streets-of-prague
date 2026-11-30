@@ -4,6 +4,7 @@ use crate::{interaction::distance, play::Ground, two_wheel, vehicle::RoadConditi
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImpactKind {
+    Car,
     Wall,
     Post,
     Fence,
@@ -15,7 +16,7 @@ pub struct Contact {
     pub x: f64,
     pub y: f64,
     pub speed: f64,
-    pub normal: [f64; 2],
+    pub normal: Option<[f64; 2]>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Impact {
@@ -27,6 +28,7 @@ pub struct Impact {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionError {
+    Damage(crate::damage::DamageError),
     Invalid,
     Unready,
     Limit,
@@ -63,6 +65,8 @@ pub trait MotionWorld: Ground {
     fn fences(&mut self, car: &mut Car) -> (f64, ImpactKind);
     fn tree_begin(&mut self, car: &mut Car, direction: f64);
     fn tree_end(&mut self, car: &mut Car, dt: f64);
+    /// Notification AFTER Car has applied owned source dent/lamp state.
+    /// An observer must not apply the same knock a second time.
     fn knock(&mut self, car: &mut Car, contact: Contact);
     fn crash(&mut self, car: &Car, impact: Impact);
 }
@@ -107,6 +111,7 @@ impl Default for PlayerInput {
 pub struct Step {
     pub impact: f64,
     pub landing_speed: f64,
+    pub landing: Option<crate::physical::Landing>,
     pub fall: Option<two_wheel::Fall>,
 }
 
@@ -193,9 +198,41 @@ impl Car {
         }
         match &self.chassis {
             Chassis::FourWheel(_) => {
-                out.landing_speed = self
-                    .velocity_on(ctl, &PhysicalHeight(world), input.dt, input.conditions)
-                    .map_err(|_| MotionError::Controller)?;
+                out.landing = self
+                    .velocity_contact_on(ctl, &PhysicalHeight(world), input.dt, input.conditions)
+                    .map_err(|e| match e {
+                        super::VelocityError::RequiresFourWheel => MotionError::Controller,
+                        super::VelocityError::Damage(e) => MotionError::Damage(e),
+                    })?;
+                out.landing_speed = out.landing.map_or(0., |l| l.speed);
+                if let Some(l) = out.landing.filter(|l| l.speed > 0.8) {
+                    let hit = l.speed * 2.2;
+                    self.damage += l.speed * 2. * if input.touch_driving { 0.7 } else { 0.85 };
+                    self.knock_dent(l.x, l.y, hit, None)
+                        .map_err(MotionError::Damage)?;
+                    if hit >= 3. {
+                        world.knock(
+                            self,
+                            Contact {
+                                x: l.x,
+                                y: l.y,
+                                speed: hit,
+                                normal: None,
+                            },
+                        );
+                    }
+                    world.crash(
+                        self,
+                        Impact {
+                            speed: hit,
+                            kind: ImpactKind::Car,
+                            x: l.x,
+                            y: l.y,
+                            mass: self.mass(),
+                        },
+                    );
+                    out.impact = hit;
+                }
             }
             Chassis::TwoWheel(kind, old) => {
                 let kind = *kind;
@@ -285,7 +322,12 @@ impl Car {
                 },
             );
         }
-        out.impact = self.move_prepared(world, input.dt, input.limits, input.touch_driving)?;
+        out.impact = out.impact.max(self.move_prepared(
+            world,
+            input.dt,
+            input.limits,
+            input.touch_driving,
+        )?);
         if two {
             world.tree_end(self, input.dt);
         } else if world.has_height() {
@@ -331,7 +373,7 @@ impl Car {
             world.glass(self);
             let post = world.posts(self);
             let (fence, kind) = world.fences(self);
-            let wall = self.collide_grid(world, touch);
+            let wall = self.collide_grid(world, touch)?;
             if post > impact {
                 impact = post;
                 struck = ImpactKind::Post;
@@ -359,7 +401,11 @@ impl Car {
         }
         Ok(impact)
     }
-    fn collide_grid(&mut self, world: &mut impl MotionWorld, touch: bool) -> f64 {
+    fn collide_grid(
+        &mut self,
+        world: &mut impl MotionWorld,
+        touch: bool,
+    ) -> Result<f64, MotionError> {
         let (mut nx, mut ny, mut hits, mut cx, mut cy) = (0., 0., 0., 0., 0.);
         for [x, y] in self.outline() {
             if world.at(self, x, y) == 0 {
@@ -374,7 +420,7 @@ impl Car {
             hits += 1.;
         }
         if hits == 0. {
-            return 0.;
+            return Ok(0.);
         }
         let mut len = distance(nx, ny);
         if len < 1e-6 {
@@ -396,7 +442,7 @@ impl Car {
         }
         let vn = self.vx * nx + self.vy * ny;
         if vn >= 0. {
-            return 0.;
+            return Ok(0.);
         }
         self.vx -= 1.3 * vn * nx;
         self.vy -= 1.3 * vn * ny;
@@ -412,6 +458,8 @@ impl Car {
             } else {
                 0.85
             };
+        self.knock_dent(cx / hits, cy / hits, -vn, Some([nx, ny]))
+            .map_err(MotionError::Damage)?;
         if !two && -vn >= 3. {
             world.knock(
                 self,
@@ -419,10 +467,10 @@ impl Car {
                     x: cx / hits,
                     y: cy / hits,
                     speed: -vn,
-                    normal: [nx, ny],
+                    normal: Some([nx, ny]),
                 },
             );
         }
-        -vn
+        Ok(-vn)
     }
 }

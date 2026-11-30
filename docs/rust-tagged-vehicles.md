@@ -42,7 +42,7 @@ mutations, posts, fences, grid resolution, strict hardest-blow ordering and the
 single source crash notification at speed >=1.2. Source outline sampling, normal
 fallback (including nonzero speed below 1), thirty push-out steps, bounce/spin and
 class/variant-specific toughness are retained. Bike knock returns immediately as
-source does; four-wheel dent/lamp contacts require the real host knock producer.
+source does; four-wheel dent/lamp state is core-owned before the host notification.
 No collision, draw-body or position integrator is invented for bikes.
 
 The world prepares the selected-level view, finite resident query data and real
@@ -57,11 +57,12 @@ failure after four-wheel Physics advances requires holding/reporting the step;
 this legacy Physical helper is not a transactional world rollback facility.
 
 The FourWheel branch uses the existing qualified Physical helper followed by the
-shared move path. Step exposes movement impact and separate landing_speed. Full
-Physical hard-landing contact/dent, wheel bends, rim/overboard and rollover remain
-prior gates; the wrapper does not qualify or replace those producers. Its actual
-source fixture covers a planted Hatch on flat ground and actual optional height absence, while direct move fixtures
-cover class-specific collision response without a subsequent dent-driven step.
+shared move path. Step exposes exact landing contact, landing_speed and combined
+source impact. [The aftermath oracle](rust-physical-aftermath.md) qualifies actual
+hard-landing damage/dents, wheel bends and knock/crash order. Rim/overboard and
+rollover remain prior gates. The original movement fixture covers a planted Hatch
+on flat ground and actual optional height absence, while direct move fixtures
+cover class-specific collision response and owned dent state.
 Source overboard movement's furniture/post/fence bypass still needs its real state.
 No native host should admit an unavailable branch through an empty provider.
 

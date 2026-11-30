@@ -9,6 +9,21 @@ use chassis::Chassis;
 pub use chassis::{FourWheelState, TwoWheelState, VehicleKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequiresFourWheel;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VelocityError {
+    RequiresFourWheel,
+    Damage(crate::damage::DamageError),
+}
+impl From<RequiresFourWheel> for VelocityError {
+    fn from(_: RequiresFourWheel) -> Self {
+        Self::RequiresFourWheel
+    }
+}
+impl From<crate::damage::DamageError> for VelocityError {
+    fn from(e: crate::damage::DamageError) -> Self {
+        Self::Damage(e)
+    }
+}
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Controls {
@@ -62,6 +77,49 @@ pub struct Car {
     pub physical: Option<Box<Physics>>,
 }
 impl Car {
+    pub fn damage_state(&self) -> Option<&crate::damage::DentState> {
+        self.four_wheel().map(|c| &c.dents)
+    }
+    pub fn knock_dent(
+        &mut self,
+        x: f64,
+        y: f64,
+        force: f64,
+        push: Option<[f64; 2]>,
+    ) -> Result<(), crate::damage::DamageError> {
+        let pose = [self.x, self.y, self.h];
+        let d = self.dimensions();
+        if let Chassis::FourWheel(c) = &mut self.chassis {
+            c.dents
+                .knock(pose, [d.length, d.width], [x, y], force, push)?;
+        }
+        Ok(())
+    }
+    pub fn dent_at(
+        &mut self,
+        along: f64,
+        left: f64,
+        levels: f64,
+        push: Option<[f64; 2]>,
+    ) -> Result<(), crate::damage::DamageError> {
+        let d = self.dimensions();
+        if let Chassis::FourWheel(c) = &mut self.chassis {
+            c.dents.dent(d.length, d.width, along, left, levels, push)?;
+        }
+        Ok(())
+    }
+    pub fn landed_dent(
+        &mut self,
+        across: f64,
+        up: f64,
+        angle: f64,
+        speed: f64,
+    ) -> Result<(), crate::damage::DamageError> {
+        if let Chassis::FourWheel(c) = &mut self.chassis {
+            c.dents.landed(across, up, angle, speed)?;
+        }
+        Ok(())
+    }
     pub fn kind(&self) -> VehicleKind {
         match &self.chassis {
             Chassis::FourWheel(c) => VehicleKind::FourWheel(c.class),
@@ -248,7 +306,7 @@ impl Car {
         ctl: Controls,
         ground: &impl Ground,
         dt: f64,
-    ) -> Result<f64, RequiresFourWheel> {
+    ) -> Result<f64, VelocityError> {
         self.velocity_on(ctl, ground, dt, crate::vehicle::RoadConditions::default())
     }
     pub fn velocity_on(
@@ -257,7 +315,7 @@ impl Car {
         ground: &impl Ground,
         dt: f64,
         condition: crate::vehicle::RoadConditions,
-    ) -> Result<f64, RequiresFourWheel> {
+    ) -> Result<f64, VelocityError> {
         self.velocity_contact_on(ctl, ground, dt, condition)
             .map(|l| l.map_or(0., |l| l.speed))
     }
@@ -266,7 +324,7 @@ impl Car {
         ctl: Controls,
         ground: &impl Ground,
         dt: f64,
-    ) -> Result<Option<crate::physical::Landing>, RequiresFourWheel> {
+    ) -> Result<Option<crate::physical::Landing>, VelocityError> {
         self.velocity_contact_on(ctl, ground, dt, crate::vehicle::RoadConditions::default())
     }
     pub fn velocity_contact_on(
@@ -275,12 +333,37 @@ impl Car {
         ground: &impl Ground,
         dt: f64,
         condition: crate::vehicle::RoadConditions,
-    ) -> Result<Option<crate::physical::Landing>, RequiresFourWheel> {
+    ) -> Result<Option<crate::physical::Landing>, VelocityError> {
         let spec = self.four_wheel().ok_or(RequiresFourWheel)?.physical_spec;
+        let c = self.four_wheel().ok_or(RequiresFourWheel)?;
+        let bend = if self.physical.as_ref().and_then(|p| p.bent_by()) != Some(c.dents.version()) {
+            let shifts = std::array::from_fn(|i| {
+                let x = if i < 2 { c.axles.front } else { c.axles.rear };
+                let y = if i % 2 == 0 {
+                    c.axles.track / 2.
+                } else {
+                    -c.axles.track / 2.
+                };
+                let b = c.dents.wheel_bend(x, c.axles.radius, -y);
+                [b[0], -b[2], b[1]]
+            });
+            if !shifts.into_iter().flatten().all(f64::is_finite) {
+                return Err(crate::damage::DamageError::Invalid.into());
+            }
+            Some((shifts, c.dents.version()))
+        } else {
+            None
+        };
         let mut ph = match self.physical.take() {
             Some(ph) => ph,
             None => Box::new(Physics::new(self, ground)?),
         };
+        if let Some((shifts, version)) = bend
+            && let Err(error) = ph.bend(shifts, version)
+        {
+            self.physical = Some(ph);
+            return Err(error.into());
+        }
         let landing = ph.advance_contact_on(self, ctl, dt, ground, condition.multiplier(spec));
         self.physical = Some(ph);
         Ok(landing)

@@ -20,7 +20,7 @@ C.Car.prototype.collideGrid=function(g){calls.push('grid');return originalGrid.c
 C.Car.prototype.knock=function(x,y,speed,nx,ny){if(!this.two&&speed>=C.DENT.from)knocks.push({x,y,speed,normal:[nx,ny]});return originalKnock.call(this,x,y,speed,nx,ny);};
 const unlisten=onCrash(e=>crashes.push({speed:e.speed,kind:e.kind,x:e.x,y:e.y,mass:e.mass}));
 const cases=[];
-const state=c=>({body:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.damage,c.skidFront,c.skidBack],braking:c.braking,lean:c.lean,pedaling:c.pedaling,fall:c.fell??null,tipped:c.tipped??null,wheels:c.wheels?{lean:c.wheels.lean,slip:c.wheels.slip,squeeze:c.wheels.squeeze,bump:c.wheels.bump}:null});
+const state=c=>({dents:c.two?null:{blows:c.blows.map(b=>({...b})),version:c.dentVersion,broken:c.broken,ram:!!c.ram},body:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.damage,c.skidFront,c.skidBack],braking:c.braking,lean:c.lean,pedaling:c.pedaling,fall:c.fell??null,tipped:c.tipped??null,wheels:c.wheels?{lean:c.wheels.lean,slip:c.wheels.slip,squeeze:c.wheels.squeeze,bump:c.wheels.bump}:null});
 function run(def){
  const car=new C.Car(def.kind,()=>.5,def.x??0,def.y??0,def.h??0);car.spec=C.TYPES[def.kind];car.variant=null;car.mode='player';car.vx=(def.speed??0)*Math.cos(car.h);car.vy=(def.speed??0)*Math.sin(car.h);
  Object.assign(tune.DRIVE_TUNE,defaults,def.tuning??{});shade.WET.value=def.wet??0;shade.SNOW.value=def.snow??0;shade.STREET_SNOW.value=def.street_snow??0;
