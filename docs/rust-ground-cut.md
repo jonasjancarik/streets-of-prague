@@ -19,16 +19,26 @@ The complete preparation matches all 216 actual source jobs, 3,386 output
 vertices, 10,971 indices and 3,576 ordered label queries exactly. Every job passes
 its exact byte/work frontier and refuses one unit less. Every provider-call
 failure releases partial state. The reference corpus's largest actual requested
-heap is 19,128 bytes within a 19,920-byte charge. A separate 1,000-repeated-cut
-test peaks at 226,320 requested bytes within 227,040 charged bytes, consuming
+heap is 19,128 bytes within a 19,928-byte charge. A separate 1,000-repeated-cut
+test peaks at 226,320 requested bytes within 227,048 charged bytes, consuming
 674,590 work units; temporary buffers retire between triangles. Plain-grid hash
 growth, spare input capacities, malformed input and optional empty alpha are
 also checked. These fixture numbers do not predict full-city performance.
 
 The native application still uses the older expanded MVP path. Effective
-same-revision source/provider ownership, whole-job cancellation, complete layer
+same-revision source/provider ownership, complete layer
 composition/publication and actual moving-play/device qualification remain gates.
 No coarse surface is hidden by this preparation API.
+
+`prepare_cut_controlled` additionally retains a shared atomic cancellation owner.
+Every variable-buffer growth, each 1,024-metered-work boundary and the final
+result handoff check it; cancellation drops the entire unpublished candidate.
+The shared index, clipping, outline and Earcut kernels inherit this control.
+Tests cancel at all 3,576 source-query boundaries, including the last query, with
+zero retained partial allocation. Pre-cancelled jobs make no provider query.
+The optional control-block reservation is separately charged. Provider-internal
+execution is not interrupted or included in a wall-clock guarantee, and the host
+must still check generation/cancellation at actual tile publication.
 
 ```text
 scripts/rust.ps1 test -p sop-world --test ground_cut --locked --offline

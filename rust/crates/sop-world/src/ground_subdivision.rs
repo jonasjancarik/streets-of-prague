@@ -1,6 +1,10 @@
 //! Exact source ground.ts subdivision, before adaptive height/cut/edge draping.
 //! Consumes unpublished owned geometry; any failure drops all partial output.
 use std::mem::size_of;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 mod bending;
 mod conform;
 mod cutting;
@@ -9,7 +13,7 @@ mod refinement;
 mod step_index;
 pub use bending::{BendSettings, BendSource, prepare_bent};
 pub use conform::{Conformed, conform};
-pub use cutting::{Cut, CutSource, prepare_cut};
+pub use cutting::{Cut, CutSource, prepare_cut, prepare_cut_controlled};
 pub use packing::{Arrays, DrapeSource, pack_draped};
 pub use refinement::{Raster, RefinementSettings, RefinementSource, prepare_refined};
 pub use step_index::{IndexLimits, NearSteps, StepIndex, StepSegment};
@@ -58,23 +62,40 @@ pub enum Error<E> {
     Invalid,
     Limit,
     Allocation,
+    Cancelled,
     Refine(E),
 }
 pub(crate) struct Budget {
+    pub(crate) cancel: Option<Arc<AtomicBool>>,
     pub(crate) limits: Limits,
     pub(crate) bytes: usize,
     pub(crate) peak: usize,
     pub(crate) work: u64,
 }
 impl Budget {
+    pub(crate) fn check_cancel<E>(&self) -> Result<(), Error<E>> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+        {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
+    }
     pub(crate) fn take<E>(&mut self, n: usize) -> Result<(), Error<E>> {
+        let before = self.work;
         self.work = self.work.checked_add(n as u64).ok_or(Error::Limit)?;
+        if before >> 10 != self.work >> 10 {
+            self.check_cancel()?;
+        }
         if self.work > self.limits.work {
             return Err(Error::Limit);
         }
         Ok(())
     }
     pub(crate) fn add<E>(&mut self, n: usize) -> Result<(), Error<E>> {
+        self.check_cancel()?;
         self.bytes = self.bytes.checked_add(n).ok_or(Error::Limit)?;
         if self.bytes > self.limits.bytes {
             return Err(Error::Limit);
@@ -120,6 +141,7 @@ struct Entry {
     key: u64,
     vertex: usize,
 }
+
 const EMPTY: u64 = u64::MAX;
 struct Midpoints {
     entries: Vec<Entry>,
@@ -286,6 +308,7 @@ fn prepare_state<S, E>(
         return Err(Error::Invalid);
     }
     let mut b = Budget {
+        cancel: None,
         limits,
         bytes: 0,
         peak: 0,
@@ -386,4 +409,30 @@ fn prepare_state<S, E>(
         peak_bytes: b.peak,
         passes,
     })
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    #[test]
+    fn cancellation_is_polled_before_growth_at_work_boundaries_and_publication() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut budget = Budget {
+            cancel: Some(flag.clone()),
+            limits: Limits::default(),
+            bytes: 0,
+            peak: 0,
+            work: 0,
+        };
+        budget.take::<()>(1023).unwrap();
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(budget.take::<()>(1), Err(Error::Cancelled));
+        assert_eq!(budget.add::<()>(1), Err(Error::Cancelled));
+        assert_eq!(budget.bytes, 0);
+        assert_eq!(budget.check_cancel::<()>(), Err(Error::Cancelled));
+        flag.store(false, Ordering::Relaxed);
+        budget.take::<()>(2048).unwrap();
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(budget.take::<()>(2048), Err(Error::Cancelled));
+    }
 }

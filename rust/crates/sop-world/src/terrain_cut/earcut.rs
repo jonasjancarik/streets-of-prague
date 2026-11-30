@@ -538,6 +538,7 @@ fn triangulate_job(data: &[[f64; 2]], holes: &[usize], budget: &mut Budget) -> R
 }
 pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> anyhow::Result<Vec<usize>> {
     let mut budget = Budget {
+        cancel: None,
         limits: Limits {
             work: 8_000_000,
             ..Limits::default()
@@ -566,6 +567,7 @@ mod tests {
     }
     fn budget() -> Budget {
         Budget {
+            cancel: None,
             limits: Limits::default(),
             bytes: 321,
             peak: 999,

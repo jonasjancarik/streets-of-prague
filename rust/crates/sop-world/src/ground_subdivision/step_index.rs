@@ -226,6 +226,7 @@ impl StepIndex {
     }
     pub fn new(outlines: &[Polygon], limits: IndexLimits) -> Result<Self> {
         let mut b = Budget {
+            cancel: None,
             limits: limits.shared,
             bytes: 0,
             peak: 0,
@@ -406,6 +407,7 @@ impl StepIndex {
             return Err(Error::Invalid);
         }
         let mut b = Budget {
+            cancel: None,
             limits: self.limits.shared,
             bytes: 0,
             peak: self.peak,
@@ -508,6 +510,7 @@ mod tests {
         fn run(limits: Limits) -> Result<(usize, u64)> {
             let outlines = vec![vec![vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]]]];
             let mut b = Budget {
+                cancel: None,
                 limits,
                 bytes: 321,
                 peak: 999,
@@ -528,6 +531,7 @@ mod tests {
             assert_eq!(first.ids(), second.ids());
             assert_eq!(index.outstanding_result_bytes(), charge + second.charge);
             let mut lost_work = Budget {
+                cancel: None,
                 limits,
                 bytes: b.bytes,
                 peak: b.peak,
@@ -540,6 +544,7 @@ mod tests {
             ));
             assert_eq!(index.stamp, stamp);
             let mut lost_bytes = Budget {
+                cancel: None,
                 limits,
                 bytes: index.retained_bytes() + charge,
                 peak: b.peak,

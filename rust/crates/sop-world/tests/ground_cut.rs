@@ -2,11 +2,17 @@ use serde::Deserialize;
 use serde_json::Value;
 use sop_world::{
     bounded::Polygon,
-    ground_subdivision::{Cut, CutSource, Error, Geometry, Limits, Prepared, prepare_cut},
+    ground_subdivision::{
+        Cut, CutSource, Error, Geometry, Limits, Prepared, prepare_cut, prepare_cut_controlled,
+    },
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 thread_local! {static HEAP:Cell<Option<(isize,usize)>>=const {Cell::new(None)};}
 struct Allocator;
@@ -474,4 +480,85 @@ fn known_input_capacities_and_optional_empty_alpha_are_preserved() {
     .unwrap();
     assert!(cut.prepared.geometry.extra.unwrap().is_empty());
     assert!(cut.sides.is_empty());
+}
+
+#[test]
+fn cancellation_at_every_source_query_retires_the_whole_candidate() {
+    struct Cancelling<'a> {
+        inner: Provider<'a>,
+        at: usize,
+        flag: Arc<AtomicBool>,
+    }
+    impl CutSource for Cancelling<'_> {
+        type Error = usize;
+        fn label(&mut self, x: f64, y: f64) -> Result<u8, usize> {
+            let label = self.inner.label(x, y)?;
+            if self.inner.cursor == self.at + 1 {
+                self.flag.store(true, Ordering::Relaxed);
+            }
+            Ok(label)
+        }
+    }
+    let mut cancellations = 0;
+    for c in load().cases {
+        for j in c.jobs {
+            let g = input(&j);
+            for at in 0..j.calls.len() {
+                let flag = Arc::new(AtomicBool::new(false));
+                let mut source = Cancelling {
+                    inner: Provider {
+                        calls: &j.calls,
+                        cursor: 0,
+                        fail: None,
+                    },
+                    at,
+                    flag: flag.clone(),
+                };
+                HEAP.with(|h| h.set(Some((0, 0))));
+                let result = prepare_cut_controlled(
+                    Prepared {
+                        geometry: copy(&g),
+                        work: 123,
+                        peak_bytes: 999,
+                        passes: 0,
+                    },
+                    c.outlines.clone(),
+                    &mut source,
+                    Limits::default(),
+                    flag.clone(),
+                );
+                let (live, _) = HEAP.with(|h| h.replace(None).unwrap());
+                assert!(
+                    matches!(result, Err(Error::Cancelled)),
+                    "{} cancellation{at}",
+                    c.name
+                );
+                assert_eq!(live, 0);
+                cancellations += 1;
+            }
+            let flag = Arc::new(AtomicBool::new(true));
+            let mut source = Provider {
+                calls: &j.calls,
+                cursor: 0,
+                fail: None,
+            };
+            assert!(matches!(
+                prepare_cut_controlled(
+                    Prepared {
+                        geometry: copy(&g),
+                        work: 0,
+                        peak_bytes: 0,
+                        passes: 0
+                    },
+                    c.outlines.clone(),
+                    &mut source,
+                    Limits::default(),
+                    flag
+                ),
+                Err(Error::Cancelled)
+            ));
+            assert_eq!(source.cursor, 0);
+        }
+    }
+    assert_eq!(cancellations, 3576);
 }

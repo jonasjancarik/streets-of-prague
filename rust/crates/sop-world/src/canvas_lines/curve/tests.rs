@@ -106,6 +106,7 @@ fn terrain_triangulation_allocations_are_fallible_and_charged() {
         [2., 6.],
     ];
     let make = || Budget {
+        cancel: None,
         limits: Limits::default(),
         bytes: 0,
         peak: 0,
@@ -156,6 +157,7 @@ fn terrain_arrangement_allocations_are_fallible_and_charged() {
     ];
     let refs = planes.iter().collect::<Vec<_>>();
     let make = || Budget {
+        cancel: None,
         limits: Limits::default(),
         bytes: 0,
         peak: 0,
@@ -210,6 +212,7 @@ fn terrain_outline_allocations_are_fallible_and_charged() {
         .collect::<Vec<_>>();
     let refs = cells.iter().map(|p| p.as_slice()).collect::<Vec<_>>();
     let make = || Budget {
+        cancel: None,
         limits: Limits::default(),
         bytes: 0,
         peak: 0,

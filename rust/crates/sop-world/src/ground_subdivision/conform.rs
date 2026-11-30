@@ -190,6 +190,7 @@ pub fn conform(
         return Err(Error::Invalid);
     }
     let mut b = Budget {
+        cancel: None,
         limits,
         bytes: 0,
         peak: previous.peak_bytes,

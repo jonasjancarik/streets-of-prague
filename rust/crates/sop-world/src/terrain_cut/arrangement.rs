@@ -148,6 +148,7 @@ pub(crate) fn arrange<V: ClipVertex, S: ClipPlane>(
     planes: &[&S],
 ) -> anyhow::Result<Arrangement<V>> {
     let mut b = Budget {
+        cancel: None,
         limits: Limits::default(),
         bytes: 0,
         peak: 0,
@@ -341,6 +342,7 @@ pub(crate) fn outline<V: ClipVertex>(
     sign: f64,
 ) -> anyhow::Result<Arrangement<V>> {
     let mut b = Budget {
+        cancel: None,
         limits: Limits::default(),
         bytes: 0,
         peak: 0,
@@ -432,6 +434,7 @@ mod tests {
     }
     fn budget() -> Budget {
         Budget {
+            cancel: None,
             limits: Limits::default(),
             bytes: 321,
             peak: 999,

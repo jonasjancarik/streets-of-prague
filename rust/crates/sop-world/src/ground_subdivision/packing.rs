@@ -51,6 +51,7 @@ pub fn pack_draped<P: DrapeSource>(
         return Err(Error::Invalid);
     }
     let mut b = Budget {
+        cancel: None,
         limits,
         bytes: 0,
         peak: previous.prepared.peak_bytes,

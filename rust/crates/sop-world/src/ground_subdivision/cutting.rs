@@ -50,6 +50,7 @@ fn widen<E>(e: Error<Infallible>) -> Error<E> {
         Error::Invalid => Error::Invalid,
         Error::Limit => Error::Limit,
         Error::Allocation => Error::Allocation,
+        Error::Cancelled => Error::Cancelled,
         Error::Refine(v) => match v {},
     }
 }
@@ -537,6 +538,27 @@ pub fn prepare_cut<P: CutSource>(
     source: &mut P,
     limits: Limits,
 ) -> Result<Cut, P::Error> {
+    prepare(previous, outlines, source, limits, None)
+}
+/// Cooperative cancellation through every shared kernel: before allocation,
+/// each 1024 metered-work boundary, and before returning the complete result.
+/// The host must still reject a cancelled/stale generation when publishing.
+pub fn prepare_cut_controlled<P: CutSource>(
+    previous: Prepared,
+    outlines: Vec<Polygon>,
+    source: &mut P,
+    limits: Limits,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<Cut, P::Error> {
+    prepare(previous, outlines, source, limits, Some(cancel))
+}
+fn prepare<P: CutSource>(
+    previous: Prepared,
+    outlines: Vec<Polygon>,
+    source: &mut P,
+    limits: Limits,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<Cut, P::Error> {
     let hard = Limits::default();
     if limits.vertices > hard.vertices
         || limits.indices > hard.indices
@@ -559,12 +581,19 @@ pub fn prepare_cut<P: CutSource>(
         return Err(Error::Invalid);
     }
     let mut b = Budget {
+        cancel,
         limits,
         bytes: 0,
         peak: previous.peak_bytes,
         work: previous.work,
     };
-    b.add(g.retained_bytes() + size_of::<Budget>() + size_of::<Cut>() + size_of::<Vec<u16>>())?;
+    b.add(
+        g.retained_bytes()
+            + size_of::<Budget>()
+            + size_of::<Cut>()
+            + size_of::<Vec<u16>>()
+            + if b.cancel.is_some() { 32 } else { 0 },
+    )?;
     b.take(g.positions.len() * 3 + g.indices.len())?;
     if !g
         .positions
@@ -610,6 +639,7 @@ pub fn prepare_cut<P: CutSource>(
         b.bytes = baseline - retained + out.retained_bytes();
         result?;
     }
+    b.check_cancel()?;
     Ok(Cut {
         prepared: Prepared {
             geometry: out.geometry,
