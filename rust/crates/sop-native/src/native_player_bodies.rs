@@ -189,6 +189,9 @@ impl Bodies<'_> {
     }
 }
 impl HostBodies for Bodies<'_> {
+    fn game_mut(&mut self) -> &mut Game {
+        self.game
+    }
     fn game(&self) -> &Game {
         self.game
     }

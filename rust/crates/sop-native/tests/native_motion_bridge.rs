@@ -8,6 +8,9 @@ mod native_motion;
 #[path = "../src/native_motion_bridge.rs"]
 mod native_motion_bridge;
 #[allow(dead_code)]
+#[path = "../src/native_player_vehicle.rs"]
+mod native_player_vehicle;
+#[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
 use native_motion::NativeMotion;
@@ -27,6 +30,194 @@ impl Ground for Flat {
     }
     fn solid(&self, _: f64, _: f64) -> bool {
         false
+    }
+}
+
+#[test]
+fn owned_city_control_and_original_hatch_share_one_hash_and_contact_without_identity_alias() {
+    use native_motion::Key;
+    use native_player_vehicle::NativePlayerVehicle;
+    use native_traffic::VehicleAdmission;
+    use sop_core::{support::Support, traffic::CityVehicle, two_wheel::Kind};
+    let graph = DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut game = Game::default();
+    game.car = Car::new(0., 0., 0.);
+    game.refresh_support(&Flat);
+    let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    let mut offscreen = |_, _| false;
+    let mut f = input(&game, &[], &mut offscreen, false);
+    f.density.graphics = 0.;
+    traffic
+        .initialize(&graph, &Flat, &mut f, &mut || 0.5, &mut |_| true)
+        .unwrap();
+    let mut support = Support::default();
+    support.track(&Flat, 2., 0.);
+    let vehicle = CityVehicle::from_restored_cycle(
+        graph.budget(),
+        &ids,
+        Car::from_two_wheel(Kind::Bike, 2., 0., std::f64::consts::PI).unwrap(),
+        support,
+        "#123456",
+    )
+    .unwrap();
+    let id = vehicle.id();
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut player = NativePlayerVehicle::default();
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    player.take_control(&mut game, transfer, &motion).unwrap();
+    game.car.vx = -6.;
+    player.advance_parked(&mut game, &Flat, 1. / 60.).unwrap();
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    let mut bridge = NativeMotionBridge::new().unwrap();
+    let mut bodies = player.bodies(&mut game);
+    let mut f = input(bodies.game(), &[], &mut offscreen, false);
+    f.density.graphics = 0.;
+    let receipt = bridge
+        .step_traffic_owned_with_vehicles(
+            &graph,
+            &Flat,
+            &mut traffic,
+            &motion,
+            &bodies,
+            &mut f,
+            &[],
+            &mut || 0.5,
+            VehicleAdmission {
+                wardrobe: Default::default(),
+                spare_ejections: 7,
+            },
+            &mut |_| false,
+        )
+        .unwrap();
+    assert!(receipt.updated);
+    let mut keys = Vec::new();
+    traffic
+        .frozen_cars_near([0., 0.], 8., &mut |key| {
+            keys.push(key);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        keys.iter().filter(|k| **k == BodyKey::Foreground).count(),
+        1
+    );
+    assert_eq!(keys.iter().filter(|k| **k == BodyKey::City(id)).count(), 1);
+    // Same generic source active/standing algorithms. This CPU ownership check
+    // does not claim rider assets, GPU readiness or source full-world providers.
+    struct Effects;
+    impl native_motion::CycleEffects for Effects {
+        fn preflight(&mut self, _: Key, _: &Car) -> Result<(), native_motion::Error> {
+            panic!("SELF is not an NPC shunt");
+        }
+        fn throw_rider(
+            &mut self,
+            _: Key,
+            _: &mut Car,
+            _: [f64; 2],
+            _: u8,
+        ) -> Result<(), native_motion::Error> {
+            panic!("SELF must not create Crowd actors");
+        }
+    }
+    motion
+        .collide_owned(
+            &mut bodies,
+            &mut TestAccess(&mut traffic),
+            &Flat,
+            &mut Effects,
+        )
+        .unwrap();
+    motion
+        .collide_standing_owned(
+            &mut bodies,
+            &mut TestAccess(&mut traffic),
+            &Flat,
+            &mut Effects,
+        )
+        .unwrap();
+    assert_eq!(motion.events().len(), 1);
+    let event = motion.events()[0];
+    assert_eq!((event.a, event.b), (Key::City(id), Key::Foreground));
+    assert!(event.detached.is_none());
+    assert_eq!(bodies.game().collisions, 1);
+    bridge
+        .refresh_poses_owned(&motion, &mut traffic, &mut bodies, &Flat)
+        .unwrap();
+    assert!(bridge.retained_transform(Key::Foreground).is_some());
+    assert!(bridge.retained_transform(Key::City(id)).is_some());
+    assert!(bridge.loose_poses().is_empty() && bridge.loose_cycle_poses().is_empty());
+    assert!(motion.loose().is_empty() && ids.is_live(id));
+}
+struct TestAccess<'a>(&'a mut NativeTraffic);
+impl native_motion::TrafficAccess for TestAccess<'_> {
+    fn candidates(
+        &self,
+        p: [f64; 2],
+        r: f64,
+        out: &mut native_motion::Candidates,
+    ) -> Result<(), native_motion::Error> {
+        self.0
+            .frozen_cars_near(p, r, &mut |k| {
+                out.push(match k {
+                    BodyKey::Foreground => native_motion::Key::Foreground,
+                    BodyKey::City(id) => native_motion::Key::City(id),
+                })
+                .map_err(|_| sop_core::network::NetworkError::Limit("test keys"))
+            })
+            .map_err(|_| native_motion::Error::Provider)
+    }
+    fn vehicle(
+        &self,
+        id: sop_core::city_identity::CityActorId,
+    ) -> Option<&sop_core::traffic::CityVehicle> {
+        self.0.vehicle(id)
+    }
+    fn vehicle_mut(
+        &mut self,
+        id: sop_core::city_identity::CityActorId,
+    ) -> Option<&mut sop_core::traffic::CityVehicle> {
+        self.0.vehicle_mut(id)
+    }
+    fn take_for_shunt(
+        &mut self,
+        id: sop_core::city_identity::CityActorId,
+    ) -> Option<sop_core::traffic::CityVehicle> {
+        self.0.take_for_shunt(id)
+    }
+}
+impl native_motion::StandingTrafficAccess for TestAccess<'_> {
+    fn traffic_actors(
+        &self,
+        out: &mut native_motion::Candidates,
+    ) -> Result<(), native_motion::Error> {
+        for a in self.0.agents() {
+            out.push(native_motion::Key::City(a.vehicle().id()))?;
+        }
+        Ok(())
+    }
+    fn resting_circles(
+        &self,
+        p: [f64; 2],
+        r: f64,
+        out: &mut native_motion::StandingCircles,
+    ) -> Result<(), native_motion::Error> {
+        self.0
+            .frozen_resting_circles(p, r, &mut |body, point, radius| {
+                out.push(native_motion::StandingCircle {
+                    body: match body {
+                        BodyKey::Foreground => native_motion::Key::Foreground,
+                        BodyKey::City(id) => native_motion::Key::City(id),
+                    },
+                    point,
+                    radius,
+                })
+                .map_err(|_| sop_core::network::NetworkError::Limit("test circles"))
+            })
+            .map_err(|_| native_motion::Error::Provider)
     }
 }
 fn input<'a>(

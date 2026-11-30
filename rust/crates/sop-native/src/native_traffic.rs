@@ -206,7 +206,8 @@ pub struct PersonObstacle {
 /// Source motion holds/ownership remain with NativeMotion, never with this copy.
 #[derive(Clone, Copy)]
 pub struct ExternalBody {
-    id: CityActorId,
+    key: BodyKey,
+    player: bool,
     x: f64,
     y: f64,
     h: f64,
@@ -228,7 +229,8 @@ impl ExternalBody {
         let c = &v.car;
         let d = c.dimensions();
         Ok(Self {
-            id: v.id(),
+            key: BodyKey::City(v.id()),
+            player: false,
             x: c.x,
             y: c.y,
             h: c.h,
@@ -240,6 +242,58 @@ impl ExternalBody {
             moving,
             mounted_rider: c.two_wheel().is_some() && c.rider.is_some(),
             standing: held || !sop_core::driving::native_coast::moving(c),
+        })
+    }
+}
+/// Built only from genuine borrowed body ownership, not caller role flags.
+#[derive(Clone, Copy, Default)]
+pub struct HostSnapshot {
+    values: [Option<ExternalBody>; 2],
+}
+impl HostSnapshot {
+    pub(crate) fn from_values(values: [Option<ExternalBody>; 2]) -> Result<Self, NetworkError> {
+        if values
+            .iter()
+            .flatten()
+            .filter(|b| b.key == BodyKey::Foreground)
+            .count()
+            != 1
+            || values.iter().flatten().filter(|b| b.player).count() > 1
+        {
+            return Err(NetworkError::Invalid("owned host snapshot"));
+        }
+        Ok(Self { values })
+    }
+}
+impl ExternalBody {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_car(
+        key: BodyKey,
+        car: &Car,
+        support: &sop_core::support::Support,
+        moving: bool,
+        held: bool,
+        player: bool,
+    ) -> Result<Self, NetworkError> {
+        body_contact::validate(car).map_err(|_| NetworkError::Invalid("owned host body"))?;
+        if support.height.is_none_or(|z| !z.is_finite()) {
+            return Err(NetworkError::Invalid("owned host support"));
+        }
+        let d = car.dimensions();
+        Ok(Self {
+            key,
+            player,
+            x: car.x,
+            y: car.y,
+            h: car.h,
+            vx: car.vx,
+            vy: car.vy,
+            height: support.height,
+            length: d.length,
+            width: d.width,
+            moving,
+            standing: !player && (held || !sop_core::driving::native_coast::moving(car)),
+            mounted_rider: !player && car.two_wheel().is_some() && car.rider.is_some(),
         })
     }
 }
@@ -533,7 +587,7 @@ impl NativeTraffic {
             poses: Vec::with_capacity(limits.agents),
             paint_cache: vec![None; 1024],
             next_poses: Vec::with_capacity(limits.agents),
-            external_bodies: Vec::with_capacity(1024),
+            external_bodies: Vec::with_capacity(1025),
             people: Vec::with_capacity(8),
             external: Vec::with_capacity(1025),
             external_mask: vec![None; 1024],
@@ -846,6 +900,7 @@ impl NativeTraffic {
             random,
             &mut Readiness::Legacy(ready),
             false,
+            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -868,6 +923,7 @@ impl NativeTraffic {
             random,
             &mut Readiness::Legacy(ready),
             true,
+            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -890,6 +946,7 @@ impl NativeTraffic {
             random,
             &mut Readiness::Legacy(ready),
             true,
+            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -917,6 +974,32 @@ impl NativeTraffic {
             random,
             &mut Readiness::Vehicles { admission, ready },
             true,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn step_owned_with_vehicles(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        bodies: impl IntoIterator<Item = ExternalBody>,
+        people: &[PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        hosts: &HostSnapshot,
+    ) -> Result<Receipt, NetworkError> {
+        self.step_impl(
+            graph,
+            world,
+            frame,
+            bodies,
+            people,
+            random,
+            &mut Readiness::Vehicles { admission, ready },
+            true,
+            Some(hosts),
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -930,6 +1013,7 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut Readiness<'_>,
         defer_extract: bool,
+        hosts: Option<&HostSnapshot>,
     ) -> Result<Receipt, NetworkError> {
         ready.validate()?;
         self.honk_origins.clear();
@@ -952,7 +1036,12 @@ impl NativeTraffic {
                 ..Default::default()
             });
         }
-        if !foreground_ready(world, frame.game) {
+        if if hosts.is_some() {
+            let p = actor(frame.game);
+            !world.ready(p[0], p[1])
+        } else {
+            !foreground_ready(world, frame.game)
+        } {
             return Ok(Receipt {
                 held: Some(Held::Ground),
                 ..Default::default()
@@ -973,21 +1062,41 @@ impl NativeTraffic {
             }
             self.people.push(*p);
         }
-        for body in bodies {
-            if self.external_bodies.len() == 1024 {
+        for body in bodies.into_iter().chain(
+            hosts
+                .into_iter()
+                .flat_map(|h| h.values.into_iter().flatten()),
+        ) {
+            if self.external_bodies.len() == 1025 {
                 return Err(NetworkError::Limit("native external loose bodies"));
             }
-            let slot = self
-                .external_mask
-                .get_mut(body.id.slot() as usize)
-                .ok_or(NetworkError::Limit("native external identity slots"))?;
-            if slot.is_some() {
-                return Err(NetworkError::Invalid("duplicate external loose identity"));
+            if let BodyKey::City(id) = body.key {
+                let slot = self
+                    .external_mask
+                    .get_mut(id.slot() as usize)
+                    .ok_or(NetworkError::Limit("native external identity slots"))?;
+                if slot.is_some() {
+                    return Err(NetworkError::Invalid("duplicate external loose identity"));
+                }
+                *slot = Some(id);
+            } else if self
+                .external_bodies
+                .iter()
+                .any(|b| b.key == BodyKey::Foreground)
+            {
+                return Err(NetworkError::Invalid("duplicate original host body"));
             }
-            *slot = Some(body.id);
             self.external_bodies.push(body);
         }
-        if self.external_bodies.len() + self.traffic.agents().len() + self.people.len() > 1024 {
+        if self
+            .external_bodies
+            .iter()
+            .filter(|b| matches!(b.key, BodyKey::City(_)))
+            .count()
+            + self.traffic.agents().len()
+            + self.people.len()
+            > 1024
+        {
             return Err(NetworkError::Limit("shared native city actors"));
         }
         if self
@@ -1008,7 +1117,7 @@ impl NativeTraffic {
         }) {
             return Err(NetworkError::Invalid("duplicate person/car city ownership"));
         }
-        let result = self.advance(graph, world, frame, random, ready, defer_extract);
+        let result = self.advance(graph, world, frame, random, ready, defer_extract, hosts);
         self.latch(result)
     }
     fn check(&self, frame: &Frame<'_>) -> Result<(), NetworkError> {
@@ -1055,6 +1164,7 @@ impl NativeTraffic {
         }
         Ok(n as usize)
     }
+    #[allow(clippy::too_many_arguments)] // Shared source controller with optional genuine owned-body snapshot.
     fn advance(
         &mut self,
         graph: &DriveGraph,
@@ -1063,6 +1173,7 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut Readiness<'_>,
         defer_extract: bool,
+        hosts: Option<&HostSnapshot>,
     ) -> Result<Receipt, NetworkError> {
         self.held_actors.clear();
         self.held_mask.fill(None);
@@ -1093,43 +1204,25 @@ impl NativeTraffic {
         for b in &self.external_bodies {
             if b.moving {
                 self.snapshot.car_values(
-                    b.x,
-                    b.y,
-                    b.h,
-                    b.vx,
-                    b.vy,
-                    b.length,
-                    b.width,
-                    BodyKey::City(b.id),
-                    b.height,
-                    false,
-                    false,
+                    b.x, b.y, b.h, b.vx, b.vy, b.length, b.width, b.key, b.height, b.player, false,
                 )?;
             }
             if b.standing {
                 self.snapshot.car_values(
-                    b.x,
-                    b.y,
-                    b.h,
-                    b.vx,
-                    b.vy,
-                    b.length,
-                    b.width,
-                    BodyKey::City(b.id),
-                    b.height,
-                    false,
-                    true,
+                    b.x, b.y, b.h, b.vx, b.vy, b.length, b.width, b.key, b.height, b.player, true,
                 )?;
             }
         }
         let g = frame.game;
-        self.snapshot.car(
-            &g.car,
-            BodyKey::Foreground,
-            g.car_support.height,
-            g.driving,
-            !g.driving && !sop_core::driving::native_coast::moving(&g.car),
-        )?;
+        if hosts.is_none() {
+            self.snapshot.car(
+                &g.car,
+                BodyKey::Foreground,
+                g.car_support.height,
+                g.driving,
+                !g.driving && !sop_core::driving::native_coast::moving(&g.car),
+            )?;
+        }
         if !g.driving {
             self.snapshot.push(Obstacle {
                 x: g.walker.x,
@@ -1161,17 +1254,22 @@ impl NativeTraffic {
         }
         self.snapshot.finish();
         self.external.clear();
-        self.external.push(ExternalCar {
-            key: CarKey(2),
-            mode: CarMode::Other,
-            h: g.car.h,
-            length: g.car.dimensions().length,
-            working: false,
-            bin_round: false,
-        });
+        if hosts.is_none() {
+            self.external.push(ExternalCar {
+                key: CarKey(2),
+                mode: CarMode::Other,
+                h: g.car.h,
+                length: g.car.dimensions().length,
+                working: false,
+                bin_round: false,
+            });
+        }
         for body in &self.external_bodies {
             self.external.push(ExternalCar {
-                key: CarKey(body.id.encoded()),
+                key: CarKey(match body.key {
+                    BodyKey::Foreground => 2,
+                    BodyKey::City(id) => id.encoded(),
+                }),
                 mode: CarMode::Other,
                 h: body.h,
                 length: body.length,

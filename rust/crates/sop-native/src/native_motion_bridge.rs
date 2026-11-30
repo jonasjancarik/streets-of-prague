@@ -139,6 +139,11 @@ pub struct NativeMotionBridge {
     pending: Option<(u64, Receipt, f64)>,
     fault: Option<Error>,
     skipped: Option<Held>,
+    #[allow(
+        dead_code,
+        reason = "Controlled host installs genuine retained body poses"
+    )]
+    host_transforms: [Option<(Key, presentation::Transform)>; 2],
 }
 impl NativeMotionBridge {
     pub fn new() -> Result<Self, Error> {
@@ -162,6 +167,7 @@ impl NativeMotionBridge {
             pending: None,
             fault: None,
             skipped: None,
+            host_transforms: [None; 2],
         })
     }
     #[allow(
@@ -254,6 +260,7 @@ impl NativeMotionBridge {
             people,
             random,
             &mut BodyReadiness::Legacy(ready),
+            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -282,6 +289,55 @@ impl NativeMotionBridge {
             people,
             random,
             &mut BodyReadiness::Vehicles(admission, ready),
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn step_traffic_owned_with_vehicles(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        traffic: &mut NativeTraffic,
+        motion: &NativeMotion,
+        host: &impl native_motion::HostBodies,
+        frame: &mut Frame<'_>,
+        people: &[native_traffic::PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+    ) -> Result<Receipt, Error> {
+        if !std::ptr::eq(host.game(), frame.game) {
+            return Err(Error::Ownership);
+        }
+        let mut values = [None; 2];
+        for (i, key) in host.keys().into_iter().flatten().enumerate() {
+            let b = host.body(key).ok_or(Error::Ownership)?;
+            values[i] = Some(
+                ExternalBody::from_car(
+                    match key {
+                        Key::Foreground => BodyKey::Foreground,
+                        Key::City(id) => BodyKey::City(id),
+                    },
+                    b.car,
+                    b.support,
+                    host.active_keys().contains(&Some(key)),
+                    b.held,
+                    host.controls(key),
+                )
+                .map_err(Error::Traffic)?,
+            );
+        }
+        let snapshot = native_traffic::HostSnapshot::from_values(values).map_err(Error::Traffic)?;
+        self.step_traffic_impl(
+            graph,
+            world,
+            traffic,
+            motion,
+            frame,
+            people,
+            random,
+            &mut BodyReadiness::Vehicles(admission, ready),
+            Some(&snapshot),
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -295,6 +351,7 @@ impl NativeMotionBridge {
         people: &[native_traffic::PersonObstacle],
         random: &mut dyn FnMut() -> f64,
         ready: &mut BodyReadiness<'_>,
+        hosts: Option<&native_traffic::HostSnapshot>,
     ) -> Result<Receipt, Error> {
         if let Some(e) = self.fault {
             return Err(e);
@@ -323,6 +380,18 @@ impl NativeMotionBridge {
                     random,
                     &mut |k| ready(k),
                 ),
+                BodyReadiness::Vehicles(admission, ready) if hosts.is_some() => traffic
+                    .step_owned_with_vehicles(
+                        graph,
+                        world,
+                        frame,
+                        self.external.iter().copied(),
+                        people,
+                        random,
+                        *admission,
+                        &mut |k| ready(k),
+                        hosts.expect("matched owned snapshot"),
+                    ),
                 BodyReadiness::Vehicles(admission, ready) => traffic.step_with_vehicles(
                     graph,
                     world,
@@ -366,11 +435,23 @@ impl NativeMotionBridge {
     ) -> Result<(), Error> {
         self.collide_impl(motion, traffic, game, world, Some((state, input)))
     }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn collide_owned_with_cycles(
+        &mut self,
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &mut impl native_motion::HostBodies,
+        world: &impl Ground,
+        state: &mut cycles::NativeCycleContacts,
+        input: &mut cycles::Inputs<'_>,
+    ) -> Result<(), Error> {
+        self.collide_impl(motion, traffic, host, world, Some((state, input)))
+    }
     fn collide_impl(
         &mut self,
         motion: &mut NativeMotion,
         traffic: &mut NativeTraffic,
-        game: &mut Game,
+        game: &mut impl native_motion::HostBodies,
         world: &impl Ground,
         cycles: Option<(&mut cycles::NativeCycleContacts, &mut cycles::Inputs<'_>)>,
     ) -> Result<(), Error> {
@@ -387,16 +468,17 @@ impl NativeMotionBridge {
         let result = if receipt.updated {
             self.skipped = None;
             if let Some((state, input)) = cycles {
-                let eye = if game.driving {
-                    [game.car.x, game.car.y]
+                let g = game.game();
+                let eye = if g.driving {
+                    [g.car.x, g.car.y]
                 } else {
-                    [game.walker.x, game.walker.y]
+                    [g.walker.x, g.walker.y]
                 };
                 match state.begin_step(sequence, dt, eye, world, input) {
                     Ok(mut effects) => motion
-                        .collide_with_cycles(game, &mut Access(traffic), world, &mut effects)
+                        .collide_owned(game, &mut Access(traffic), world, &mut effects)
                         .and_then(|()| {
-                            motion.collide_standing_with_cycles(
+                            motion.collide_standing_owned(
                                 game,
                                 &mut Access(traffic),
                                 world,
@@ -408,8 +490,14 @@ impl NativeMotionBridge {
                 }
             } else {
                 motion
-                    .collide(game, &mut Access(traffic), world)
-                    .and_then(|()| motion.collide_standing(game, &mut Access(traffic), world))
+                    .collide_owned_without_cycles(game, &mut Access(traffic), world)
+                    .and_then(|()| {
+                        motion.collide_standing_owned_without_cycles(
+                            game,
+                            &mut Access(traffic),
+                            world,
+                        )
+                    })
                     .map_err(Error::Motion)
             }
         } else {
@@ -615,6 +703,118 @@ impl NativeMotionBridge {
         self.refresh_poses(motion, traffic, world)?;
         let result = state.refresh_poses().map_err(Error::Cycle);
         self.latch(result)
+    }
+
+    #[allow(
+        dead_code,
+        reason = "Controlled native host adopts this additive owner API"
+    )]
+    pub fn retained_transform(&self, key: Key) -> Option<presentation::Transform> {
+        self.host_transforms
+            .iter()
+            .flatten()
+            .find(|p| p.0 == key)
+            .map(|p| p.1)
+            .or_else(|| {
+                if let Key::City(id) = key {
+                    self.poses
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.transform)
+                        .or_else(|| {
+                            self.cycle_poses
+                                .iter()
+                                .find(|p| p.id == id)
+                                .map(|p| p.transform)
+                        })
+                } else {
+                    None
+                }
+            })
+    }
+    /// Original parked support may leave residency: retain only its genuine pose,
+    /// never freeze a different ready controlled actor or synthesize a floor.
+    #[allow(
+        dead_code,
+        reason = "Controlled native host adopts this additive owner API"
+    )]
+    pub fn presentation_readiness_owned(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &impl native_motion::HostBodies,
+        world: &impl Ground,
+    ) -> Result<PresentationReadiness, Error> {
+        let mut ready =
+            self.presentation_readiness(motion, traffic, world)? == PresentationReadiness::Ready;
+        for key in host.keys().into_iter().flatten() {
+            let b = host.body(key).ok_or(Error::Ownership)?;
+            sop_core::driving::body_contact::validate(b.car).map_err(|_| Error::Pose)?;
+            if b.support.height.is_none_or(|h| !h.is_finite()) {
+                return self.latch(Err(Error::Pose));
+            }
+            if let Key::City(id) = key
+                && (motion.loose().iter().any(|v| v.vehicle().id() == id)
+                    || traffic.vehicle(id).is_some())
+            {
+                return self.latch(Err(Error::Ownership));
+            }
+            match presentation::car_transform(b.car, b.support, world) {
+                Ok(_) => (),
+                Err(presentation::ExtractError::Unready)
+                    if !host.controls(key)
+                        && b.transform
+                            .or_else(|| self.retained_transform(key))
+                            .is_some() => {}
+                Err(presentation::ExtractError::Unready) => ready = false,
+                Err(_) => return self.latch(Err(Error::Pose)),
+            }
+        }
+        Ok(if ready {
+            PresentationReadiness::Ready
+        } else {
+            PresentationReadiness::SupportUnavailable
+        })
+    }
+    #[allow(
+        dead_code,
+        reason = "Controlled native host adopts this additive owner API"
+    )]
+    pub fn refresh_poses_owned(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &mut impl native_motion::HostBodies,
+        world: &impl Ground,
+    ) -> Result<(), Error> {
+        if self.presentation_readiness_owned(motion, traffic, host, world)?
+            != PresentationReadiness::Ready
+        {
+            return Err(Error::Motion(native_motion::Error::Unready));
+        }
+        let mut next = [None; 2];
+        for (i, key) in host.keys().into_iter().flatten().enumerate() {
+            let b = host.body(key).ok_or(Error::Ownership)?;
+            let transform = match presentation::car_transform(b.car, b.support, world) {
+                Ok(p) => p,
+                Err(presentation::ExtractError::Unready) if !host.controls(key) => b
+                    .transform
+                    .or_else(|| self.retained_transform(key))
+                    .ok_or(Error::Pose)?,
+                Err(_) => return self.latch(Err(Error::Pose)),
+            };
+            next[i] = Some((key, transform));
+            if !b.held {
+                match presentation::car_transform(b.car, b.support, world) {
+                    Ok(_) => host.refresh_transform(key, world).map_err(Error::Motion)?,
+                    Err(presentation::ExtractError::Unready) => (),
+                    Err(_) => return self.latch(Err(Error::Pose)),
+                }
+            }
+        }
+        self.refresh_poses(motion, traffic, world)?;
+        self.host_transforms = next;
+        Ok(())
     }
     pub fn scratch_bytes(&self) -> usize {
         self.external.capacity() * std::mem::size_of::<ExternalBody>()

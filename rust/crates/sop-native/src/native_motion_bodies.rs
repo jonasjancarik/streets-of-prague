@@ -11,6 +11,7 @@ pub struct Body<'a> {
 }
 pub trait HostBodies {
     fn game(&self) -> &Game;
+    fn game_mut(&mut self) -> &mut Game;
     fn controlled_key(&self) -> Key;
     fn keys(&self) -> [Option<Key>; 2] {
         [Some(Key::Foreground), None]
@@ -26,6 +27,9 @@ pub trait HostBodies {
     }
 }
 impl HostBodies for Game {
+    fn game_mut(&mut self) -> &mut Game {
+        self
+    }
     fn game(&self) -> &Game {
         self
     }

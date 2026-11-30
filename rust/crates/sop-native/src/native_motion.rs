@@ -535,6 +535,10 @@ impl NativeMotion {
     }
     /// Source active pair pass for the admitted player + owned loose bodies.
     /// No trams/crowd/responders/static props are invented by this profile.
+    #[allow(
+        dead_code,
+        reason = "Legacy Game wrapper is retained beside the same owned-body algorithm"
+    )]
     pub fn collide(
         &mut self,
         game: &mut Game,
@@ -543,6 +547,10 @@ impl NativeMotion {
     ) -> Result<(), Error> {
         self.collide_with_cycles(game, traffic, ground, &mut NoCycleEffects)
     }
+    #[allow(
+        dead_code,
+        reason = "Legacy Game wrapper is retained beside the same owned-body algorithm"
+    )]
     pub fn collide_with_cycles(
         &mut self,
         game: &mut Game,
@@ -551,6 +559,22 @@ impl NativeMotion {
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
         self.collide_owned(game, traffic, ground, effects)
+    }
+    pub fn collide_owned_without_cycles(
+        &mut self,
+        host: &mut impl HostBodies,
+        traffic: &mut impl TrafficAccess,
+        world: &impl Ground,
+    ) -> Result<(), Error> {
+        self.collide_owned(host, traffic, world, &mut NoCycleEffects)
+    }
+    pub fn collide_standing_owned_without_cycles(
+        &mut self,
+        host: &mut impl HostBodies,
+        traffic: &mut impl StandingTrafficAccess,
+        world: &impl Ground,
+    ) -> Result<(), Error> {
+        self.collide_standing_owned(host, traffic, world, &mut NoCycleEffects)
     }
     pub fn collide_owned(
         &mut self,
@@ -579,6 +603,10 @@ impl NativeMotion {
     }
     /// Source second body pass. All capsule hits are collected before any
     /// standing resolution; one detached agent cannot resolve later queued hits.
+    #[allow(
+        dead_code,
+        reason = "Legacy Game wrapper is retained beside the same owned-body algorithm"
+    )]
     pub fn collide_standing(
         &mut self,
         game: &mut Game,
@@ -587,6 +615,10 @@ impl NativeMotion {
     ) -> Result<(), Error> {
         self.collide_standing_with_cycles(game, traffic, ground, &mut NoCycleEffects)
     }
+    #[allow(
+        dead_code,
+        reason = "Legacy Game wrapper is retained beside the same owned-body algorithm"
+    )]
     pub fn collide_standing_with_cycles(
         &mut self,
         game: &mut Game,

@@ -290,13 +290,27 @@ impl NativePersonContacts {
         updated: bool,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Receipt, NetworkError> {
+        self.step_owned(crowd, game, traffic, motion, ground, dt, updated, random)
+    }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn step_owned(
+        &mut self,
+        crowd: &mut NativeCrowd,
+        host: &mut impl crate::native_motion::HostBodies,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        ground: &impl Ground,
+        dt: f64,
+        updated: bool,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<Receipt, NetworkError> {
         if let Some(e) = self.fault {
             return Err(e);
         }
         self.events.clear();
         self.mutations.clear();
         self.last = Receipt::default();
-        if !updated || game.paused || dt == 0. {
+        if !updated || host.game().paused || dt == 0. {
             return Ok(self.last);
         }
         if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
@@ -308,18 +322,26 @@ impl NativePersonContacts {
         }
         let result = (|| {
             self.bodies.fill(None);
-            self.insert(
-                Key::Foreground,
-                &game.car,
-                game.car_support.height,
-                if game.driving {
-                    Role::Player
-                } else {
-                    Role::Loose
-                },
-            )?;
-            if traffic.agents().len() + motion.loose().len() + 1 > self.limits.cars {
+            let keys = host.keys();
+            if traffic.agents().len() + motion.loose().len() + keys.iter().flatten().count()
+                > self.limits.cars
+            {
                 return Err(NetworkError::Limit("native person car table"));
+            }
+            for key in keys.into_iter().flatten() {
+                let b = host
+                    .body(key)
+                    .ok_or(NetworkError::Invalid("missing owned person-pass body"))?;
+                self.insert(
+                    key,
+                    b.car,
+                    b.support.height,
+                    if host.controls(key) {
+                        Role::Player
+                    } else {
+                        Role::Loose
+                    },
+                )?;
             }
             for a in traffic.agents() {
                 let v = a.vehicle();
@@ -329,6 +351,7 @@ impl NativePersonContacts {
                 let v = a.vehicle();
                 self.insert(Key::City(v.id()), &v.car, v.support.height, Role::Loose)?;
             }
+            let game = host.game_mut();
             let origin = if game.driving {
                 [game.car.x, game.car.y]
             } else {

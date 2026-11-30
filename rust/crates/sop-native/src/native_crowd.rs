@@ -45,6 +45,12 @@ struct Velocity {
     vx: f64,
     vy: f64,
 }
+#[derive(Clone, Copy)]
+struct HostVelocities {
+    original: [f64; 2],
+    city: Option<(CityActorId, [f64; 2])>,
+    original_threat: Option<Threat>,
+}
 struct NativeEnvironment<'a, G> {
     ground: &'a G,
     traffic: Option<&'a NativeTraffic>,
@@ -453,6 +459,7 @@ impl NativeCrowd {
             random,
             seen,
             false,
+            None,
         )
     }
     /// Complete source caller defers visual extraction until after person bump.
@@ -484,6 +491,63 @@ impl NativeCrowd {
             random,
             seen,
             true,
+            None,
+        )
+    }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn update_owned_before_contacts(
+        &mut self,
+        graph: &WalkGraph,
+        ground: &impl Ground,
+        host: &impl crate::native_motion::HostBodies,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        dt: f64,
+        updated: bool,
+        figure_size: f64,
+        eye_gait_active: bool,
+        random: &mut dyn FnMut() -> f64,
+        seen: &mut dyn FnMut(f64, f64) -> bool,
+    ) -> Result<Receipt, NetworkError> {
+        let original = host
+            .body(crate::native_motion::Key::Foreground)
+            .ok_or(NetworkError::Invalid("crowd original body"))?
+            .car;
+        let city = if let crate::native_motion::Key::City(id) = host.controlled_key() {
+            let c = host
+                .body(crate::native_motion::Key::City(id))
+                .ok_or(NetworkError::Invalid("crowd controlled body"))?
+                .car;
+            Some((id, [c.vx, c.vy]))
+        } else {
+            None
+        };
+        let original_threat = (!host.controls(crate::native_motion::Key::Foreground)
+            && distance(original.vx, original.vy) > 5.)
+            .then_some(Threat {
+                x: original.x,
+                y: original.y,
+                vx: original.vx,
+                vy: original.vy,
+            });
+        self.update_impl(
+            graph,
+            ground,
+            host.game(),
+            traffic,
+            motion,
+            dt,
+            updated,
+            figure_size,
+            eye_gait_active,
+            random,
+            seen,
+            true,
+            Some(HostVelocities {
+                original: [original.vx, original.vy],
+                city,
+                original_threat,
+            }),
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -501,6 +565,7 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
         seen: &mut dyn FnMut(f64, f64) -> bool,
         defer_pose: bool,
+        host: Option<HostVelocities>,
     ) -> Result<Receipt, NetworkError> {
         if let Some(e) = self.fault() {
             return Err(e);
@@ -548,11 +613,22 @@ impl NativeCrowd {
                     })
                 }
             }
+            if let Some(h) = host {
+                if let Some((id, v)) = h.city {
+                    self.velocity(id, v[0], v[1])?;
+                }
+                if let Some(t) = h.original_threat {
+                    if self.threats.len() == 1025 {
+                        return Err(NetworkError::Limit("crowd threats"));
+                    }
+                    self.threats.push(t);
+                }
+            }
             let env = NativeEnvironment {
                 ground,
                 traffic: Some(traffic),
                 velocities: &self.velocities,
-                foreground: [game.car.vx, game.car.vy],
+                foreground: host.map_or([game.car.vx, game.car.vy], |h| h.original),
             };
             let player = (eye_gait_active
                 && game.view == View::Eye
