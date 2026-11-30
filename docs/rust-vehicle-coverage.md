@@ -21,7 +21,7 @@ controller; responder AI/controller choices remain separate source behavior.
 | taxi | PhysicalHandling | Own authored mounts/four doors; fixed yellow after paint/refit RNG; street/app variant frequencies differ | Base + 18 variants; ordinary spawning uses freq, taxi jobs remain gated |
 | pickup | PhysicalHandling | Own four doors/mounts; source heavy flag is false | Base + 1 variant |
 | police | PhysicalHandling while player-driven | Default and city body have different wheels/doors; paint selects actual body | Two exact body profiles; live paint/style admission and responders gated |
-| bike, moto | Dedicated TwoWheel.step | Figures-kit body, lean/rider/foot/pedal animation; no car doors | No four-wheel substitution; separate borrowed-controller/profile preparation next |
+| bike, moto | Dedicated TwoWheel.step | Figures-kit body, lean/rider/foot/pedal animation; no car doors | Borrowed helper/profile source-qualified; tagged Car/native/aftermath admission remains gated |
 | truck, artic | Source non-cabin fallback | Procedural commercial hull/cab, source-generated synthetic door points; lorry route restrictions | Handling policy pending explicit decision; no fallback or invented Physical admission |
 | bus, minibus | Source non-cabin fallback | Bus hull/cab/driver and passenger doors; wheelbase turn placement, stops/boarding/schedules | Handling policy and transit producers gated |
 | fire, garbage | Source non-cabin fallback | Procedural body/cab, fake-front door geometry, crew/working equipment | Handling policy and responder/refuse producers gated |
@@ -45,7 +45,7 @@ represented as an ordinary four-contact Physical car by convenience.
 
 ## Two-wheel contract
 
-The next bounded preparation slice ports actual TwoWheel state (lean, slip,
+The bounded [two-wheel preparation](rust-two-wheel.md) ports actual TwoWheel state (lean, slip,
 squeeze, bump) and its source RIDE/PEDAL/grip/braking/kerb logic. It updates a
 borrowed rider-body interface: reads x/y and writes heading/angular velocity,
 horizontal velocity, braking/skids/lean/pedaling. It owns no actor identity and
@@ -60,8 +60,10 @@ driver, delete a rider or bypass the existing player state machine. The optional
 height callback is the actual selected-level CarGrid.view sampler. Kerb checks
 probe the front wheel, slope behind, gradient around a point .5 m ahead and the
 step's far/near sides; missing/absent producer data must stay a readiness gate.
-Borrowed-controller CPU traces can qualify the math before the broader Car type
-dispatch and presentation/transition contracts are ready.
+The complete 63-trace / 49,381-step actual-source oracle qualifies this borrowed
+helper's math/probe/fall decisions before broader Car type dispatch and
+presentation/transition contracts are ready. It does not qualify position,
+collision or native two-wheel population.
 
 ## Other driven families
 
