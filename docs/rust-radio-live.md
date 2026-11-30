@@ -144,3 +144,11 @@ retirement still completes, mute advances the context, epoch preserves owner sta
 Full precedes RNG/storage/car writes, and failed storage keeps live intent. Strict
 all-target app/native Clippy passes. These are CPU/ownership/route checks; actual
 station, native device, user controls and save/reload acceptance remain integration work.
+
+The remembered-station worker adapter is documented in
+[native saves](rust-native-saves.md#remembered-car-radio-station). Bootstrap an
+occupied actor with `resume.remembered_station.source_value()`; use the live
+owner's actual `remembered(key)` for subsequent captures. Do not copy the bootstrap
+rejected marker into a snapshot or replace an unimplemented backend's raw field.
+The global saved intent and the car's remembered station are separate: source
+entry can restore a car's station even when the constructor read global radio off.

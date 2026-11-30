@@ -54,7 +54,7 @@ app/render Wasm checks pass. This is correctness evidence, not a timing run.
 source slot on a worker. Area/schema validation and separate live-state admission
 happen before activation or any automatic write. Native currently admits clear
 fixed weather, zero police heat, on-foot saves, and the actually prepared hatch
-paint/no variant with supported damage state. Courier boxes/radio/armour and other
+paint/no variant with supported damage state. Courier boxes/armour and other
 vehicle models/paints remain named admission gates. This
 does not classify a decoder-valid unsupported save as corrupt or clear its file.
 Live capture also refuses an active bridge fall, fatal bridge/provider state or
@@ -173,3 +173,26 @@ late candidate entry failure and a real FileStorage quota failure. Original live
 Game/Progress and the previous auto file stay unchanged on either failure. This
 is the data/application boundary. The connected keyboard/menu, scene retirement
 and live foot/hatch load receipt are documented in [native pause/load](rust-native-menu.md).
+
+## Remembered car radio station
+
+The worker now prepares `Resume::remembered_station` (also carried by the owned
+load candidate). Source `car.radio` is an optional finite Number: undefined means
+the car takes the currently tuned station; -1/valid station integers are remembered;
+other finite numbers take the source reselect branch on actual entry. A private
+runtime rejected marker represents only that branch and is never exported as save
+data. The original source document keeps its exact field until an actual radio
+OwnerStation write occurs. No JSON decode or file read is added to candidate apply.
+
+After taking the existing small snapshot, the host may call
+`snapshot.with_radio_station(actual_car_key, actual_written_station)` using
+`LiveRadio::remembered(key)`. It validates the occupied lifetime and actual source
+station range. The worker patches only `car.radio`, preserving opaque car/progression
+siblings. Without an actual write, capture leaves the raw field unchanged. Fresh
+cars without a write omit the field, matching source undefined/JSON stringify;
+on-foot saves remain `car:null`. This never writes the separate `radio` preference.
+
+Two focused CPU cases cover undefined/valid/invalid source numbers, private-marker
+rejection, real file capture/read/qualification, unchanged raw invalid state,
+opaque UTF-16 siblings, wrong-car refusal and independent preference retention.
+Live tune/save/reload acceptance belongs to the connected radio host checkpoint.

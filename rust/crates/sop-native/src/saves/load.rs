@@ -75,6 +75,11 @@ pub struct Prepared {
     pub progress: Progress,
     pub data: Arc<SaveData>,
     pub had_car: bool,
+    #[allow(
+        dead_code,
+        reason = "Typed station seed awaits integration-owner host wiring"
+    )]
+    pub remembered_station: super::radio::Remembered,
 }
 /// Pure typed application on caller-owned fresh state after actual destination
 /// collision readiness. Use the worker-qualified Resume returned by read. This
@@ -92,6 +97,7 @@ pub fn prepare(
         )));
     }
     let had_car = resume.plan.car.is_some();
+    let remembered_station = resume.remembered_station;
     let data = resume
         .apply(&mut game, &mut progress, foot, ground)
         .map_err(Error::Unsupported)?;
@@ -100,6 +106,7 @@ pub fn prepare(
         progress,
         data,
         had_car,
+        remembered_station,
     })
 }
 pub struct AutoWrite {

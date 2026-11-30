@@ -70,6 +70,10 @@ fn v1_migration_and_opaque_document_are_written_exactly_not_recaptured_from_clam
     fresh_progress.season_day = 222.;
     let candidate = prepare(resume, fresh, fresh_progress, target, &floor()).unwrap();
     assert!(!candidate.had_car);
+    assert_eq!(
+        candidate.remembered_station,
+        super::super::radio::Remembered::Missing
+    );
     assert_eq!(candidate.progress.wallet.balance, 0.);
     assert_eq!(candidate.progress.health.value, 1.);
     assert_eq!(candidate.progress.season_day, 222.);

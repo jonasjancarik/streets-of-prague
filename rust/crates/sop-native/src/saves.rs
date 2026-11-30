@@ -14,6 +14,7 @@ use std::{path::PathBuf, sync::Arc};
 pub mod catalog;
 mod damage;
 pub mod load;
+pub mod radio;
 pub mod restore;
 
 pub struct Session {
@@ -37,6 +38,28 @@ struct NativeHatch {
     paint: String,
     damage: f64,
     dents: sop_core::damage::DentState,
+    radio: Option<i32>,
+}
+impl Snapshot {
+    /// Only actual source OwnerStation writes for this occupied lifetime may
+    /// replace car.radio. Absence of a live radio owner leaves the raw field alone.
+    #[allow(
+        dead_code,
+        reason = "Actual radio owner capture awaits integration-owner host wiring"
+    )]
+    pub fn with_radio_station(mut self, key: u64, station: i32) -> Result<Self> {
+        radio::validate_station(station)?;
+        let car = self
+            .car
+            .as_mut()
+            .context("radio capture requires an occupied car")?;
+        ensure!(
+            car.key == key,
+            "radio station belongs to another car lifetime"
+        );
+        car.radio = Some(station);
+        Ok(self)
+    }
 }
 pub struct WriteJob {
     root: PathBuf,
@@ -124,6 +147,7 @@ impl Session {
                         .car
                         .damage_state()
                         .context("vehicle dent state is absent")?,
+                    radio: None,
                 }),
             )
         } else {
@@ -210,6 +234,10 @@ impl WriteJob {
         }
     }
     fn capture(&self) -> Result<SaveData> {
+        let data = self.capture_fields()?;
+        radio::capture(data, self.snapshot.car.as_ref().and_then(|c| c.radio))
+    }
+    fn capture_fields(&self) -> Result<SaveData> {
         let s = &self.snapshot;
         let p = &s.progress;
         let descriptor = s.car.as_ref().map(|c| live::QualifiedCarDescriptor {

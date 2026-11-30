@@ -18,6 +18,7 @@ pub struct Resume {
     pub plan: RestorePlan,
     pub target: [f64; 2],
     pub placing: bool,
+    pub remembered_station: super::radio::Remembered,
     dents: Option<Box<sop_core::damage::DentState>>,
     season_day: Option<f64>,
 }
@@ -40,6 +41,7 @@ impl Resume {
             }
         };
         let plan = persistence::live::prepare_restore(&data, index)?;
+        let remembered_station = super::radio::read(&data)?;
         let season_day = data
             .field_value(&["season"])?
             .and_then(|v| v.as_f64())
@@ -68,6 +70,7 @@ impl Resume {
             plan,
             target,
             placing: false,
+            remembered_station,
             dents,
             season_day,
         }))
@@ -92,12 +95,10 @@ impl Resume {
                 desc.type_key == "hatch" && desc.paint == paint && desc.model.is_none(),
                 "saved vehicle model/paint is not prepared; original retained"
             );
-            for field in ["box", "radio"] {
-                ensure!(
-                    d.field_raw(&["car", field])?.is_none(),
-                    "saved car {field} is not implemented; original retained"
-                );
-            }
+            ensure!(
+                d.field_raw(&["car", "box"])?.is_none(),
+                "saved car box is not implemented; original retained"
+            );
         }
         Ok(())
     }
