@@ -551,6 +551,58 @@ impl AvatarController {
         self.mounted = false;
         Ok(())
     }
+    /// Reuse a prepared nonSELF evaluator for an actual new civilian figure
+    /// identity. Its next source claim starts fresh, without mounted clocks.
+    pub fn reclaim_civilian(
+        &mut self,
+        source: &AvatarSource,
+        clips: &AvatarClips,
+        group: u32,
+        person: u32,
+    ) -> Result<()> {
+        ensure!(
+            !self.self_actor
+                && source.owns(&self.owner)
+                && clips.owns(source)
+                && Arc::ptr_eq(&self.clips_owner.0, &clips.evaluation_identity.0),
+            "civilian rebind source/clip/self owner mismatch"
+        );
+        self.release(source)?;
+        self.group = group;
+        self.person = person;
+        self.order.fill(0);
+        self.registered.fill(false);
+        self.count = 0;
+        self.weights.fill(0.);
+        self.want.fill(0.);
+        self.times.fill(0.);
+        self.sample_times.fill(0.);
+        self.samples.fill(AvatarClipSample {
+            clip: 0,
+            time: 0.,
+            weight: 0.,
+        });
+        self.last = DVec3::ZERO;
+        self.state = AvatarVisualState {
+            root: DMat4::IDENTITY,
+            phone_visible: false,
+            speed: 0.,
+            phase: 0.,
+            sampled_phase: 0.,
+            stride_sign: 1.,
+            stride_yaw: 0.,
+            plant: 0.,
+            gaze: 0.,
+            grounded: 0.,
+            rest: clips.standing[0],
+        };
+        for (i, clip) in clips.clips.iter().enumerate() {
+            if !clip.action {
+                self.register(i);
+            }
+        }
+        Ok(())
+    }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.evaluator.retained_bytes()
             - std::mem::size_of::<AvatarEvaluator>()
