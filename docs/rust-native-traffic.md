@@ -15,7 +15,7 @@ node scripts/rust-traffic-smoke.mjs --facade-cache=.codex-attachments/cache/faca
 
 The native coordinator consumes the real ordered tile graph receipts, existing
 source spawn/controller logic and one shared 1,024-slot city identity allocator.
-Foregound car/player and traffic circles are frozen before the controller step;
+Foreground car/player and traffic circles are frozen before the controller step;
 source movement reads current live car state. Population candidates are queried
 only when a new sampler is actually needed. An unready or unsupported exact
 candidate is retained without rerolling constructor randomness. Active cars keep
@@ -59,3 +59,13 @@ are explicit in status and cannot count as a speed improvement. Source-global
 randomness and full-source population parity are not claimed for interrupted
 native readiness. Source saves preserve player progress rather than this running
 city; restarting creates a new population as intended by that schema.
+
+The longer daylight run in
+`docs/evidence/rust-traffic-smoke/1796056215080-8156/` uses a native manual save
+and isolated noon resume, followed by 30 ordinary simulation seconds. All ten
+admitted IDs moved; two eventually held at missing map support while neighbors
+continued. The nearest natural approach reached 4.14 m. No near-player stop was
+observed, and the camera-facing captures do not establish a close visible impact.
+Pause and actual GPU recreation again preserve the city state. This is a gameplay
+and rendering correctness check, not a performance measurement or full population
+acceptance. Add `--noon` to the smoke command to reproduce its controlled clock.

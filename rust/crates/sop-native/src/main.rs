@@ -270,6 +270,7 @@ struct App {
     camera: Option<Camera>,
     native_follow: native_follow::NativeFollow,
     follow_error: Option<sop_core::follow_camera::Error>,
+    presentation_error: Option<sop_core::presentation::ExtractError>,
     city_ids: Option<sop_core::city_identity::CityIds>,
     city_traffic: Option<native_traffic::NativeTraffic>,
     city_nearby: sop_world::streaming::NearbyTiles,
@@ -1097,17 +1098,36 @@ impl App {
             },
             None => None,
         };
-        let initial_hatch = self.mvp.as_ref().and_then(|mvp| {
-            mvp.formed_hatch.as_ref().map(|_| {
-                (
-                    presentation::HatchInput::from_game(&self.game, self.progress.clock.night()),
-                    sop_core::presentation::extract(
-                        &self.game,
-                        &GroundView::new(&mvp.world, self.streaming.as_ref()),
-                    ),
+        let initial_hatch = self
+            .mvp
+            .as_ref()
+            .filter(|m| m.formed_hatch.is_some())
+            .map(|mvp| {
+                sop_core::presentation::try_extract(
+                    &self.game,
+                    &PreparedGround::new(&mvp.world, self.streaming.as_ref()),
                 )
+                .map(|frame| {
+                    (
+                        presentation::HatchInput::from_game(
+                            &self.game,
+                            self.progress.clock.night(),
+                        ),
+                        frame,
+                    )
+                })
             })
-        });
+            .transpose();
+        let initial_hatch = match initial_hatch {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = proxy.send_event(Event::Failed(
+                    Some(generation),
+                    format!("initial car presentation: {error:?}"),
+                ));
+                return;
+            }
+        };
         let profile = if self.options.profile == "native" {
             if self.profiler.trace.enabled && self.options.diagnostics == "gpu" {
                 Profile::NativeTimed
@@ -1601,8 +1621,10 @@ impl App {
         }
         if let Some(mvp) = &self.mvp {
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-            record["foreground"] =
-                serde_json::to_value(sop_core::presentation::extract(&self.game, &world))?;
+            record["foreground"] = serde_json::to_value(
+                sop_core::presentation::try_extract(&self.game, &world)
+                    .map_err(|error| anyhow::anyhow!("capture presentation: {error:?}"))?,
+            )?;
         }
         if let Some(stream) = &self.streaming {
             record["streaming"] = serde_json::to_value(stream.cache.counts())?;
@@ -1662,6 +1684,7 @@ impl App {
             return;
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        self.presentation_error = None;
         let shut = self.game.advance_presentation(
             if self.game.paused || self.suspended || self.occluded {
                 0.
@@ -1670,25 +1693,6 @@ impl App {
             },
         );
         self.game.refresh_support(&world);
-        if self.game.car.physical.is_none()
-            && self.game.car.four_wheel().is_some()
-            && self
-                .streaming
-                .as_ref()
-                .is_none_or(|s| s.can_tick(&self.game))
-        {
-            self.game
-                .car
-                .velocity(
-                    Controls {
-                        handbrake: true,
-                        ..Default::default()
-                    },
-                    &self.game.car_support.view(&world),
-                    1. / 240.,
-                )
-                .expect("validated native four-wheel foreground");
-        }
         let previous_camera = self.camera;
         let camera_dt = if self.game.paused || self.suspended || self.occluded {
             0.
@@ -1784,6 +1788,13 @@ impl App {
                 }
             }
         }
+        let extracted = match sop_core::presentation::try_extract(&self.game, &world) {
+            Ok(frame) => frame,
+            Err(error) => {
+                self.presentation_error = Some(error);
+                return;
+            }
+        };
         self.audio_events
             .doors(shut, &self.game, self.camera, self.sound.as_mut());
         let sample = (self.game.view == View::Eye
@@ -1853,7 +1864,6 @@ impl App {
             g.view != sop_core::play::View::Overhead,
             level.is_some_and(|l| l < 0),
         );
-        let extracted = sop_core::presentation::extract(g, &world);
         let progress_hud = self.progress.hud();
         let clock = &self.progress.clock;
         if let Some(poses) = &mut self.poses {
@@ -1988,6 +1998,7 @@ impl App {
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["hospital_error"] = serde_json::json!(self.hospital_error);
+            value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
             value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
                 "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
@@ -3531,6 +3542,7 @@ fn main() -> Result<()> {
         camera: None,
         native_follow: native_follow::NativeFollow::new(1).expect("nonzero native camera host"),
         follow_error: None,
+        presentation_error: None,
         city_ids: None,
         city_traffic: None,
         city_nearby: sop_world::streaming::NearbyTiles::new(4096)

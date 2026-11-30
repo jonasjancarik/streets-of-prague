@@ -88,3 +88,14 @@ samples per rendered top/nose triangle against every ordinary ground draw triang
 as well as the unchanged original TypeScript factory comparison. Daylight normal
 overhead, TPV and downward eye-height captures remain the integration owner's
 visual acceptance step; CPU geometry checks alone do not establish readability.
+
+The daylight native smoke now exercises a real manual save, changes only its
+clock in a fresh evidence profile, and resumes it at noon before ordinary walking.
+`docs/evidence/rust-stairs-smoke/1796056184479-41804` records the current binary,
+eleven TPV, eye-height (including downward), and overhead captures, finite support,
+camera readiness and an 8.5 m walk through the flight. No terrain height was
+changed. The downward views expose the authored step strips, but broad diagonal
+surfaces still need a source-geometry review; this is not full visual acceptance.
+The earlier failed noon launch (resume combined with `--at`) and the first upward
+pitch captures remain separate evidence. The harness now omits `--at` on resume
+and uses negative pitch for downward views.

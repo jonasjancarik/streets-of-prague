@@ -47,8 +47,8 @@ function valid(s){
 function mark(label,s=last){assert(trace.length<40);trace.push({label,frame:s.frames,walker:s.game.walker,support:s.game.walker_support,
   terrain:s.terrain,ground:s.ground,level:s.level,camera:s.camera,eye:s.eye_camera,stairs:s.stairs??null});}
 async function step(input={}){return valid(await call({op:'step',dt:1/60,input}));}
-async function shot(name,view){
-  await call({op:'view',view});await call({op:'orbit',yaw:0,pitch:0});
+async function shot(name,view,pitch=0){
+  await call({op:'view',view});await call({op:'orbit',yaw:0,pitch});
   for(let i=0;i<30;i++)await step();
   await call({op:'capture',path:join(out,`${name}.png`)});
   const m=JSON.parse(readFileSync(join(out,`${name}.json`)));
@@ -72,7 +72,7 @@ async function launch(extra=[]){
   confirmed=false;exited=false;log='';clearTimeout(hardTimer);
   const reservation=createServer();await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port=reservation.address().port;await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args=['--stream','--source-atmosphere','--scripted','--mute','--diagnostics','basic','--at=-0.5,34',
+  const args=['--stream','--source-atmosphere','--scripted','--mute','--diagnostics','basic',...(!extra.includes('--resume')?['--at=-0.5,34']:[]),
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,
     '--test-port',String(port),'--width','960','--height','640',...(facadeCache?['--facade-cache',facadeCache]:[]),...extra];
   child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -99,9 +99,11 @@ try{
   assert(Math.hypot(s.game.walker.x+.5,s.game.walker.y-34)<.01,'cold stair start was changed');
   assert.equal(s.game.walker.h,Math.PI/2,'stair walk must face north');mark('cold-start',s);
   for(const view of ['third','eye','overhead'])await shot(`before-${view}`,view);
+  await shot('before-eye-down','eye',-.6);
   await call({op:'view',view:'third'});
   s=await walkTo(39,'during-stairs');
   for(const view of ['eye','third','overhead'])await shot(`during-${view}`,view);
+  await shot('during-eye-down','eye',-.6);
   await call({op:'view',view:'third'});
   s=await walkTo(42.5,'after-stairs');
   assert(s.game.distance_walked>8&&s.game.distance_walked<12,'ordinary stair traversal distance was unexpected');
@@ -112,7 +114,7 @@ try{
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,visual_review_required:true,
     individual_tread_draw_count_qualified:false,scope:'actual source thirteen-tread flight input; ordinary north walking and finite support; inspect pedestrian, TPV and overhead captures for rendered geometry',
     binary,binary_sha256:binaryHash,facade_cache:facadeCache,noon_source_save_seed:noonSeed,source,trace,captures},null,2));
-  console.log(`Passed ordinary stair-corridor walking/support; inspect nine captured views: ${out}`);
+  console.log(`Passed ordinary stair-corridor walking/support; inspect ${captures.length} captured views: ${out}`);
 }finally{
   if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}try{await within(done,3000,'cleanup wait');}catch{}if(!exited){child.kill();try{await within(done,3000,'cleanup kill');}catch{}}}
   clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,source,trace,captures,last},null,2));slot.out();
