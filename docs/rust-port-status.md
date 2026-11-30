@@ -1026,8 +1026,9 @@ charges. Full cut/layer composition and native installation remain open; see
 [ground array packing](rust-ground-packing.md).
 
 The remaining indexed arrangement-cut reference now contains 216 actual source
-jobs with complete identity/topology/alpha and query observations. Its Rust
-implementation and cumulative resource qualification remain open; see
+jobs with complete identity/topology/alpha and query observations. Its test-only
+Rust path matches them exactly and consumes the bounded step index. Cumulative
+arrangement/output qualification and native installation remain open; see
 [terrain-cut reference](rust-ground-cut.md).
 
 Full sign-file decoding preserves all three source maps and unsupported raw
@@ -1073,3 +1074,23 @@ providers and native mounting remain gated; see [sign mounting](rust-sign-mount.
 The bounded private radio media handoff passes nine source/ownership tests, and
 all 120 native audio tests pass after pinned MP3 codec support is enabled. Live
 HTTP/decoding/event admission is still separate; see [radio media](rust-radio-media.md).
+
+The persistent private MP3 worker now passes all 35 radio tests on the integration
+branch. Its 222,336-sample mono fixture independently matches pinned Chrome bit for
+bit. Transport and actual source-event admission remain open; see
+[MP3 qualification](rust-radio-mp3.md).
+
+The private stone GPU probe executes all 130 frozen jobs on native and recreated
+devices. Exact repeats, coverage, all ten plaster mips and actual Destroyed/old-kit
+rejection pass. The first run fails 56 shader comparisons on each device,
+especially derivative footprint, relief and HDR. The material remains uninstalled;
+frozen gates are unchanged. Evidence is local under
+`docs/evidence/rust-stage8/stone-native-1796045000`.
+
+Complete sign-atlas source pixels now verify 807 jobs and 604 unique images across
+fresh Chrome processes. Cell translation changes some pixels, so this does not
+qualify runtime atlas stitching or native fonts; see [sign atlases](rust-sign-atlas.md).
+
+The shared terrain Earcut kernel now meters fallible scratch/output and preserves
+76 direct source cases plus all complete recorded cuts. Arrangement/layer job
+composition remains open; see [triangulation](rust-ground-triangulation.md).
