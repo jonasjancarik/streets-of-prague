@@ -1,4 +1,40 @@
-# Complete indexed terrain-cut reference
+# Bounded indexed terrain cuts
+
+`ground_subdivision::prepare_cut` now composes the complete source indexed cut
+under one 128 MiB / 100M-work budget. It consumes unpublished `Prepared` geometry
+and owned outlines, carries prior work/peak, builds the step index, groups labels,
+joins outlines, assigns holes, triangulates and emits indexed geometry/side/alpha
+arrays. Its `Cut` result can pass `prepared` and `Some(sides)` to conformity and
+then final draping. It is a numeric worker result, not native tile readiness.
+
+All variable buffers grow fallibly. The output identity map uses bounded open
+addressing; original vertices remain distinct by original ID and label, while
+generated vertices use source rounded coordinates, label and Float32 alpha-key
+aliases. Source label zero, signed zero, NaN/Inf alpha and optional empty alpha
+remain distinct where the source preserves them. Fixed index Arc control blocks
+retain the standard allocator's OOM behavior; this is not a general fallible
+allocator or process-RSS guarantee.
+
+The complete preparation matches all 216 actual source jobs, 3,386 output
+vertices, 10,971 indices and 3,576 ordered label queries exactly. Every job passes
+its exact byte/work frontier and refuses one unit less. Every provider-call
+failure releases partial state. The reference corpus's largest actual requested
+heap is 19,128 bytes within a 19,920-byte charge. A separate 1,000-repeated-cut
+test peaks at 226,320 requested bytes within 227,040 charged bytes, consuming
+674,590 work units; temporary buffers retire between triangles. Plain-grid hash
+growth, spare input capacities, malformed input and optional empty alpha are
+also checked. These fixture numbers do not predict full-city performance.
+
+The native application still uses the older expanded MVP path. Effective
+same-revision source/provider ownership, whole-job cancellation, complete layer
+composition/publication and actual moving-play/device qualification remain gates.
+No coarse surface is hidden by this preparation API.
+
+```text
+scripts/rust.ps1 test -p sop-world --test ground_cut --locked --offline
+```
+
+The following references qualify the component arithmetic and source ordering.
 
 The native MVP's `terrain_cut::Index::cut` currently returns expanded triangles.
 Its older step fixtures compare reordered faces with a numeric tolerance. That
@@ -31,8 +67,8 @@ identity contract; shared internal kernels do not promote it to complete ground.
 The recorded cutter now consumes the bounded segment/cell index directly; all
 216 source jobs and stamp/query observations remain exact. Its retained-result
 ownership and cumulative resource checks are described in
-[step index](rust-ground-step-index.md). Arrangement, triangulation and output
-storage still need a shared metered job budget before native admission.
+[step index](rust-ground-step-index.md). The complete `prepare_cut` composition
+now also meters arrangement, triangulation, grouping and output together.
 The Earcut kernel now accepts that same cumulative budget and fallibly meters
 its own scratch/output, with a separate exact source corpus; see
 [triangulation](rust-ground-triangulation.md).
@@ -45,9 +81,8 @@ All 96 direct source cases match every intermediate part, vertex identity and
 alpha, as do the complete recorded indexed jobs. Exact byte/work frontiers and
 ten allocator failure sites pass. The representative allocation peak is 2,176
 requested bytes within a 2,296-byte logical charge. This is not a full-city bound.
-The MVP adapter still starts a separate per-triangle budget, and subsequent
-label grouping and indexed output remain outside this bound.
-They must join one cumulative layer job before native adaptive-ground admission.
+The older MVP adapter still starts separate per-triangle budgets; its label/output
+copies remain outside them. It is separate from the complete `prepare_cut` path.
 
 Outline joining now also has a shared `outline_in` budget boundary. Fallible
 canonical entries, ordered edge slots, traversal scratch and flat rings preserve
@@ -62,9 +97,8 @@ duplicates, rounded keys and opposite windings. Twelve source open-outline
 failures return an atomic error. Exact resource frontiers pass; all six allocation
 failure sites retire partial state. A representative holed join peaks at 4,864
 requested bytes within its 4,936-byte charge. Returned rings remain charged until
-their caller retires them. Native adapters still use per-triangle envelopes and
-copy label/output collections outside these boundaries; complete layer admission
-must compose them rather than add independent budgets.
+their caller retires them. `prepare_cut` composes these internal boundaries with
+grouping/output and overlapping input/output generations under one budget.
 
 ```text
 node scripts/rust-reference-ground-arrangement.mjs --check
@@ -72,12 +106,10 @@ node scripts/rust-reference-ground-outline.mjs --check
 scripts/rust.ps1 test -p sop-world --lib arrangement --locked --offline
 ```
 
-This is still a reference checkpoint only. The test-only path's collection
-allocations do not establish a cumulative native job bound. Its production
-fallible allocation/work/retirement qualification remains required. It must join
-the existing source refinement, conformity and final array handoff before a
-complete native adaptive-ground layer can be admitted. Expanded MVP triangles
-are not silently relabelled as that implementation.
+The test-only recorded path remains a separate reference implementation. The
+bounded numeric preparation must still join actual source refinement, conformity,
+final array handoff and tile-generation ownership before native ground can be
+admitted. Expanded MVP triangles are not relabelled as that implementation.
 
 ```text
 node scripts/rust-reference-ground-cut.mjs --check

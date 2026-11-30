@@ -66,6 +66,11 @@ pub struct NearSteps {
     pub peak_bytes: usize,
 }
 impl NearSteps {
+    pub(crate) fn retire_in(self, b: &mut Budget) {
+        let charge = self.charge;
+        drop(self);
+        b.release(charge);
+    }
     pub fn ids(&self) -> &[usize] {
         &self.ids
     }

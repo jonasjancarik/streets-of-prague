@@ -3,11 +3,13 @@
 use std::mem::size_of;
 mod bending;
 mod conform;
+mod cutting;
 mod packing;
 mod refinement;
 mod step_index;
 pub use bending::{BendSettings, BendSource, prepare_bent};
 pub use conform::{Conformed, conform};
+pub use cutting::{Cut, CutSource, prepare_cut};
 pub use packing::{Arrays, DrapeSource, pack_draped};
 pub use refinement::{Raster, RefinementSettings, RefinementSource, prepare_refined};
 pub use step_index::{IndexLimits, NearSteps, StepIndex, StepSegment};
