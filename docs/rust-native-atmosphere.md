@@ -37,9 +37,15 @@ The separate 256-seed star probe had 64 exact seed mismatches on each device,
 maximum error .00390625 and no threshold classification changes in that sample.
 Stars remain unqualified: neither that sample nor the continuous-color tolerance
 establishes all directions or source sphere interpolation. Transparent glazing
-fog, full scene visuals, lighting effects, lamps, shadows, AO and postFX remain
+fog across all families, full scene visuals, lighting effects, lamps, shadows, AO and postFX remain
 separate gates. Correctness runs allow overlapping CPU builds and establish no
 native performance result; GPU timing qualification remains false.
+
+The selected actual hatch's transparent fog/blend closure now also passes 96
+readbacks over six near/partial/full-fog views in both UNORM formats. The maximum
+encoded error was one byte; actual pane ordering, cabin underlay and source blend
+state are checked independently. See [hatch glazing](rust-hatch-glazing-check.md)
+for its bounded coverage and remaining complete-material gates.
 
 Optional `--metrics-out` with GPU diagnostics now submits source-profile timings
 using the actual application frame ID. Source samples are serialized separately

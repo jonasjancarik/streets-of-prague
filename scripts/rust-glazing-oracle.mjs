@@ -96,7 +96,13 @@ export function composite(row,probe,control='correct'){
 
 function geometry(){
   const fixture=JSON.parse(gunzipSync(readFileSync(new URL('rust/tests/fixtures/formed-hatch.json.gz',root))));
-  for(const [p,h]of Object.entries(fixture.hashes))assert.equal(hash(readFileSync(new URL(p,root))),h,'source geometry fixture drift '+p);
+  for(const [p,h]of Object.entries(fixture.hashes)){
+    const bytes=readFileSync(new URL(p,root)),lf=bytes.toString('utf8').replaceAll('\r\n','\n');
+    // Git checkouts may change only line endings. Retain the original fixture
+    // hash: an actual source edit must still fail, rather than repinning it.
+    assert([hash(bytes),hash(Buffer.from(lf)),hash(Buffer.from(lf.replaceAll('\n','\r\n')))].includes(h),
+      'source geometry fixture drift '+p);
+  }
   assert.equal(hash(readFileSync(new URL('public/cars.glb',root))),fixture.base_hash);
   assert.equal(hash(readFileSync(new URL('public/hatch-street.glb',root))),fixture.formed_hash);
   const data=fixture.cases.find(c=>c.name==='complete'),g=new THREE.BufferGeometry();

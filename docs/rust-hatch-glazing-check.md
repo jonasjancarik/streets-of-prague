@@ -94,6 +94,15 @@ before the source scene is installed; only owned hatch poses change between view
 Both RGBA8Unorm and BGRA8Unorm readbacks are checked. Evidence and failure logs go
 under ignored `docs/evidence/rust-stage8/hatch-glazing-gpu/`.
 
-The authored code and CPU checks do not execute a GPU. Hardware readback results
-remain integration-owner work; `glazing_fog_qualified`, full material and
-performance flags remain false in this checkpoint.
+The integration owner's actual RTX 5060 Ti/Vulkan 621.40 run passed all 96 planned
+readbacks across both formats, with maximum encoded-byte error 1. It includes the
+partial-fog cabin underlay and ordered multi-pane/background probes; negative
+controls remain discriminating. The reports retain unqualified whole-material,
+scene and performance flags; this is a bounded family readback result.
+
+Two transport checks were qualified before that run. Original source hashes
+remain pinned; only exact raw/LF/CRLF equivalence is accepted for source text
+across Git checkouts. Node JSON changes 0.0/-0 spelling to 0, so plan validation
+compares exact numerical values rather than serde_json integer/float variants.
+A unit check rejects a one-ULP nonzero change and changed strings. No numeric
+epsilon or golden repinning was introduced.

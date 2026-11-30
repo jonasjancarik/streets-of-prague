@@ -98,6 +98,37 @@ fn checked_plan(path: &str) -> Result<Value> {
     }
     Ok(plan)
 }
+fn same_json_values(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        // The Node round trip writes 0.0 as 0, and -0 as 0. Compare exact
+        // numeric values rather than serde_json's integer/float variants.
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json_values(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, a)| b.get(k).is_some_and(|b| same_json_values(a, b)))
+        }
+        _ => a == b,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn node_json_number_spelling_does_not_relax_numeric_validation() {
+        let native = json!({"m":[0.0,-0.0,1.05],"name":"view"});
+        let mut node: Value = serde_json::from_str(r#"{"m":[0,0,1.05],"name":"view"}"#).unwrap();
+        assert!(same_json_values(&native, &node));
+        node["m"][2] = json!(f64::from_bits(1.05f64.to_bits() + 1));
+        assert!(!same_json_values(&native, &node));
+        node["m"][2] = json!(1.05);
+        node["name"] = json!("other");
+        assert!(!same_json_values(&native, &node));
+    }
+}
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = std::env::args().collect::<Vec<_>>();
@@ -155,7 +186,7 @@ async fn main() -> Result<()> {
             "inverse_projection",
         ] {
             ensure!(
-                input[key] == row[key],
+                same_json_values(&input[key], &row[key]),
                 "glazing planned {key} differs from current camera/packet"
             );
         }
