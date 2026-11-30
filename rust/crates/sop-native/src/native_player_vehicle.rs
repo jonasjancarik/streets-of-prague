@@ -44,9 +44,22 @@ pub struct ParkedHatch {
     pub support: Support,
     motion: ReturnMotionState,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[allow(
+    dead_code,
+    reason = "Timed city cabin phases are installed in the next host slice"
+)]
+pub enum ControlPhase {
+    Entering,
+    Seated,
+    Exiting,
+}
+
 #[derive(Debug, Default)]
 pub struct NativePlayerVehicle {
     city: Option<CityVehicleOwner>,
+    phase: Option<ControlPhase>,
+    self_look: Option<sop_core::crowd::Look>,
     parked: Option<ParkedHatch>,
     return_slot: Option<ReturnReservation>,
     return_motion: ReturnMotionState,
@@ -55,6 +68,43 @@ pub struct NativePlayerVehicle {
     stranded: Option<ControlTransfer>,
 }
 impl NativePlayerVehicle {
+    #[allow(
+        dead_code,
+        reason = "Read-only owned cabin hook installed by the host separately"
+    )]
+    pub fn phase(&self) -> Option<ControlPhase> {
+        self.phase
+    }
+    #[allow(
+        dead_code,
+        reason = "Read-only owned cabin hook installed by the host separately"
+    )]
+    pub fn controlled_look(&self) -> Option<sop_core::crowd::Look> {
+        self.self_look
+    }
+    fn validate_adoption_state(
+        &self,
+        game: &Game,
+        look: sop_core::crowd::Look,
+    ) -> Result<(), Error> {
+        if self.fault.is_some()
+            || self.parked.is_some()
+            || self.return_slot.is_some()
+            || !game
+                .car
+                .four_wheel()
+                .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none())
+            || self.city.is_some()
+            || game.driving
+            || game.boarding.active()
+            || game.walker.flight.is_some()
+            || look.hex.into_iter().any(|c| c > 0xffffff)
+        {
+            return Err(Error::InvalidGame);
+        }
+        Ok(())
+    }
+
     /// Key is permanent body identity. Foreground always identifies the original
     /// hatch; controlling a city vehicle does not rename it to that key.
     pub fn controlled_key(&self) -> Key {
@@ -130,6 +180,7 @@ impl NativePlayerVehicle {
         };
         self.parked = Some(original);
         self.city = Some(owner);
+        self.phase = Some(ControlPhase::Seated);
         game.driving = true;
         game.car_held = false;
         Ok(())
@@ -194,6 +245,8 @@ impl NativePlayerVehicle {
         }
         let original = self.parked.take().expect("checked parked ownership slot");
         let owner = self.city.take().expect("checked controlled ownership slot");
+        self.phase = None;
+        self.self_look = None;
         let car = std::mem::replace(&mut game.car, original.car);
         let support = std::mem::replace(&mut game.car_support, original.support);
         self.original_motion = original.motion;
@@ -239,3 +292,10 @@ mod seat;
     reason = "Host adopts the source interaction path separately"
 )]
 pub use seat::{ExitCause, MountAction, PlayerOutcome};
+
+#[path = "native_player_cabin.rs"]
+#[allow(
+    dead_code,
+    reason = "Host installs actual ready city-cabin adoption separately"
+)]
+mod cabin;

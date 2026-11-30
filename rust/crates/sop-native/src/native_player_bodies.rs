@@ -156,6 +156,9 @@ impl NativePlayerVehicle {
         if !game.driving || self.city_kind() != Some(game.car.kind()) {
             return Err(Error::InvalidGame);
         }
+        if game.car.four_wheel().is_some() {
+            return Ok(None);
+        }
         game.car.rider_seed = None;
         game.car
             .advance_cycle_lean(dt)

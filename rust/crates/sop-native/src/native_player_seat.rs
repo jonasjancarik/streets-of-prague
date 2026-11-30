@@ -43,7 +43,7 @@ impl PlayerOutcome {
         }
     }
 }
-fn tracked(car: &Car, support: &Support, world: &impl Ground) -> Result<Support, Error> {
+pub(super) fn tracked(car: &Car, support: &Support, world: &impl Ground) -> Result<Support, Error> {
     if !world.ready(car.x, car.y) {
         return Err(Error::Unready);
     }
@@ -253,21 +253,7 @@ impl NativePlayerVehicle {
         world: &impl Ground,
         look: Look,
     ) -> Result<(), Error> {
-        if self.fault.is_some()
-            || self.parked.is_some()
-            || self.return_slot.is_some()
-            || !game
-                .car
-                .four_wheel()
-                .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none())
-            || self.city.is_some()
-            || game.driving
-            || game.boarding.active()
-            || game.walker.flight.is_some()
-            || look.hex.into_iter().any(|c| c > 0xffffff)
-        {
-            return Err(Error::InvalidGame);
-        }
+        self.validate_adoption_state(game, look)?;
         if vehicle.car.two_wheel().is_none() || vehicle.car.rider.is_some() {
             return Err(Error::Occupied);
         }
@@ -299,8 +285,8 @@ impl NativePlayerVehicle {
         game.car
             .seat_cycle(look)
             .expect("source seat fields validated before linear handoff");
-        game.walker.perch = 0.;
-        game.boarding_camera_transition();
+        self.self_look = Some(look);
+        game.take_seat();
         Ok(())
     }
     pub fn controller_fall(&self, game: &Game) -> Option<Fall> {
@@ -309,6 +295,7 @@ impl NativePlayerVehicle {
     }
     pub fn contact_throw_required(&self, game: &Game) -> bool {
         self.city_id().is_some()
+            && game.car.two_wheel().is_some()
             && game.driving
             && game.last_impact
                 > if matches!(

@@ -27,8 +27,15 @@ owner, support and SELF resources. `interaction_plan_for_car` borrows a candidat
 before ownership transfer and runs the same existing reach/door/level algorithm;
 it never clones a Game, selects a different body or certifies resources.
 
-The native owner phases and same-slot return wiring follow in the next small
-slice. Admission is not enabled by these CPU prerequisites alone. The planned
+The cold native adoption helper now uses the SAME real take_control/return-slot
+primitive and Game::take_seat, setting phase Seated and retaining the qualified
+SELF Look separately from NPC rider state. It requires the genuine original
+Hatch cached pose, validates real target support/Physical readiness, and returns
+the entire transfer unchanged on refusal. Four-wheel render refresh does not run
+cycle lean/ride clocks, and four-wheel impacts cannot invoke cycle SELF ejection.
+
+Timed entering/exiting reconciliation and same-slot return order follow in the
+next small slice. Admission is not enabled by these CPU prerequisites alone. The planned
 ordinary scenario starts from a genuine source-compatible named Sedan save,
 quick cold seat, timed E exit, walking around it, timed E remount, a short Physical
 drive, save/menu restore and GPU recovery. Default-launch parked Sedan admission
