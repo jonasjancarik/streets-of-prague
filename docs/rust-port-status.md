@@ -962,6 +962,10 @@ is still required. See [terrain sampler](rust-terrain-sampler.md).
 
 The complete nine-asset tram bank and pinned source resampling are qualified
 against original samples and decoded source PCM. Retained tram DSP/controller
-transport now passes 14 raw/shared source PCM graphs and queue/ownership checks;
-the Sound/Voice facade and actual transit producers remain separate work. See
-[tram bank](rust-tram-bank-audio.md) and [tram DSP](rust-tram-dsp-audio.md).
+transport and the actual Sound/Voice facade now pass source PCM graphs and
+queue/ownership checks. Native asynchronous bank loading/attachment also passes
+three serialized actual-device sessions, including optional asset failure and
+forced mute. Actual transit snapshots/global producer order and whole constructor
+randomness remain gates. See [tram bank](rust-tram-bank-audio.md),
+[tram DSP](rust-tram-dsp-audio.md), [tram facade](rust-tram-facade-audio.md) and
+[native attachment](rust-native-tram-audio.md).
