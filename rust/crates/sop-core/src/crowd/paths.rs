@@ -1,0 +1,602 @@
+use super::*;
+impl Crowd {
+    /// Call only when graph residency changes, never per frame. An owned retired
+    /// edge remains on its actor; only the nearest index/cache retires here.
+    pub fn sync_graph(&mut self, graph: &WalkGraph) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if self
+            .graph_anchor
+            .as_ref()
+            .is_some_and(|e| !graph.owns_edge(e))
+        {
+            return Err(Error::Invalid("foreign crowd walk graph"));
+        }
+        if graph.edges().len() > self.limits.edges {
+            return Err(Error::Limit("crowd indexed edges"));
+        }
+        let count = graph
+            .edges()
+            .iter()
+            .try_fold(0usize, |n, e| n.checked_add(e.path().pts().len() - 1))
+            .ok_or(Error::Limit("crowd segments"))?;
+        if count > self.limits.segments {
+            return Err(Error::Limit("crowd indexed segments"));
+        }
+        let allocation = graph
+            .budget()
+            .reserve_owned(0, count * 320 + graph.edges().len() * 128 + 256)?;
+        let mut segments = BTreeMap::<(i32, i32), Vec<Segment>>::new();
+        let mut indexed = Vec::new();
+        indexed
+            .try_reserve_exact(graph.edges().len())
+            .map_err(|_| Error::Limit("crowd index allocation"))?;
+        for e in graph.edges() {
+            let mut acc = 0.;
+            for p in e.path().pts().windows(2) {
+                let a = p[0];
+                let b = p[1];
+                let length = distance(b[0] - a[0], b[1] - a[1]);
+                let key = (
+                    ((a[0] + b[0]) / 2. / 16.).floor() as i32,
+                    ((a[1] + b[1]) / 2. / 16.).floor() as i32,
+                );
+                let list = segments.entry(key).or_default();
+                list.try_reserve_exact(1)
+                    .map_err(|_| Error::Limit("crowd segment allocation"))?;
+                list.push(Segment {
+                    edge: e.clone(),
+                    a,
+                    b,
+                    start: acc,
+                    length,
+                });
+                acc += length;
+            }
+            indexed.push(e.clone());
+        }
+        self.sides
+            .retain(|serial, _| graph.edges().iter().any(|e| e.serial().0 == *serial));
+        for m in self.sides.values_mut() {
+            m.at = f64::NEG_INFINITY;
+        }
+        self.cache_bytes = self
+            .sides
+            .values()
+            .map(|m| 256 + (m.wall.capacity() + m.kerb.capacity() + m.from.capacity()) * 4)
+            .sum();
+        self.segments = segments;
+        self.indexed = indexed;
+        if self.graph_anchor.is_none() {
+            self.graph_anchor = self.indexed.first().cloned()
+        }
+        self.index_allocation = Some(allocation);
+        Ok(())
+    }
+    pub fn nearest(
+        &mut self,
+        env: &dyn Environment,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<Spot>, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if ![x, y].into_iter().all(|v| v.is_finite() && v.abs() < 1e8) {
+            return Err(Error::Invalid("crowd nearest"));
+        }
+        let q = Queries::new(env, self.limits.work);
+        let out = self.nearest_inner(&q, x, y);
+        self.last_work = self.limits.work - q.left.get();
+        if let Some(e) = q.fault.get() {
+            self.fault = Some(e);
+            Err(e)
+        } else {
+            Ok(out)
+        }
+    }
+    pub(super) fn nearest_inner(&self, q: &Queries<'_>, x: f64, y: f64) -> Option<Spot> {
+        let mut best = None;
+        let mut best_d = f64::INFINITY;
+        let cx = (x / 16.).floor() as i32;
+        let cy = (y / 16.).floor() as i32;
+        for radius in 1..=4 {
+            if best.is_some() {
+                break;
+            }
+            for i in -radius..=radius {
+                for j in -radius..=radius {
+                    if let Some(segments) = self.segments.get(&(cx + i, cy + j)) {
+                        for s in segments {
+                            if !q.charge() {
+                                return best;
+                            }
+                            let dx = s.b[0] - s.a[0];
+                            let dy = s.b[1] - s.a[1];
+                            let den = dx * dx + dy * dy;
+                            let t = clamp(
+                                ((x - s.a[0]) * dx + (y - s.a[1]) * dy)
+                                    / if den == 0. { 1. } else { den },
+                                0.,
+                                1.,
+                            );
+                            let d = distance(x - s.a[0] - dx * t, y - s.a[1] - dy * t);
+                            if d < best_d
+                                && !self
+                                    .sides
+                                    .get(&s.edge.serial().0)
+                                    .is_some_and(|m| s.edge.path().length() >= 2. && m.inside > 0.3)
+                            {
+                                best_d = d;
+                                best = Some(Spot {
+                                    edge: s.edge.clone(),
+                                    station: s.start + t * s.length,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+    fn sides(&mut self, q: &Queries<'_>, e: &Arc<WalkEdge>, now: bool) -> bool {
+        if self
+            .sides
+            .get(&e.serial().0)
+            .is_some_and(|m| self.clock - m.at < 60. || !now && self.budget <= 0)
+        {
+            return true;
+        }
+        if !now && self.budget <= 0 {
+            return false;
+        }
+        self.budget -= 1;
+        let n = 2usize.max((e.path().length() / 3.).round() as usize + 1);
+        if n > self.limits.stations {
+            q.fault.set(Some(Error::Limit("crowd side stations")));
+            return false;
+        }
+        // Building a replacement overlaps its old cache entry until publish.
+        let bytes = 256 + n * 24;
+        if self
+            .cache_bytes
+            .checked_add(bytes)
+            .is_none_or(|v| v > self.limits.cache_bytes)
+        {
+            q.fault.set(Some(Error::Limit("crowd side cache")));
+            return false;
+        }
+        let allocation = match e_budget(self, e).reserve_owned(0, bytes) {
+            Ok(a) => a,
+            Err(err) => {
+                q.fault.set(Some(err));
+                return false;
+            }
+        };
+        let mut m = Sides {
+            at: self.clock,
+            wall: vec![0.; 2 * n],
+            kerb: vec![0.; 2 * n],
+            from: vec![0.; 2 * n],
+            inside: 0.,
+            _allocation: allocation,
+        };
+        let far = 14f64.min(e.raw().width / 2. + 6.);
+        let mut solid = 0;
+        for i in 0..n {
+            let point = e.path().at(e.path().length() * i as f64 / (n - 1) as f64);
+            let nx = point.ang.sin();
+            let ny = -point.ang.cos();
+            if q.cell(point.x, point.y) != 0 {
+                solid += 1
+            }
+            let on_road = e.side() > 0. && q.road(point.x, point.y) == Some(true);
+            let fenced = q.fence(point.x, point.y, 0.1, 0.);
+            for k in 0..2 {
+                let sx = if k == 1 { -nx } else { nx };
+                let sy = if k == 1 { -ny } else { ny };
+                let mut wall = far;
+                let mut kerb = f64::NAN;
+                let mut from = 0.;
+                let mut out = !fenced;
+                let mut d = 0.25;
+                while d <= far {
+                    let x = point.x + sx * d;
+                    let y = point.y + sy * d;
+                    let solid = q.cell(x, y) != 0;
+                    let fence = q.fence(x, y, 0.1, 0.);
+                    if !out && fence && !solid {
+                        from = d;
+                        d += 0.25;
+                        continue;
+                    }
+                    out = true;
+                    if solid && !fence && d + 1. <= far && Self::thin(q, x, y, sx, sy) {
+                        d += 0.25;
+                        continue;
+                    }
+                    if solid || fence {
+                        wall = d;
+                        break;
+                    }
+                    if on_road && kerb.is_nan() && q.road(x, y) == Some(false) {
+                        kerb = d
+                    }
+                    if !kerb.is_nan() && d - kerb > 3.5 {
+                        break;
+                    }
+                    d += 0.25;
+                }
+                m.wall[2 * i + k] = wall as f32;
+                m.from[2 * i + k] = from as f32;
+                m.kerb[2 * i + k] = if !on_road {
+                    f32::NAN
+                } else if !kerb.is_nan() {
+                    kerb as f32
+                } else if wall < far {
+                    -1.
+                } else {
+                    f32::NAN
+                };
+            }
+        }
+        for k in 0..2 {
+            for i in 0..n {
+                if !m.kerb[2 * i + k].is_nan() {
+                    continue;
+                }
+                let mut v = -1.;
+                for j in 1..n {
+                    if !q.charge() {
+                        break;
+                    }
+                    let a = if i >= j {
+                        m.kerb[2 * (i - j) + k]
+                    } else {
+                        f32::NAN
+                    };
+                    let b = if i + j < n {
+                        m.kerb[2 * (i + j) + k]
+                    } else {
+                        f32::NAN
+                    };
+                    if a >= 0. {
+                        v = a;
+                        break;
+                    }
+                    if b >= 0. {
+                        v = b;
+                        break;
+                    }
+                    if j > i && i + j >= n {
+                        break;
+                    }
+                }
+                m.kerb[2 * i + k] = v;
+            }
+        }
+        m.inside = solid as f64 / n as f64;
+        if solid != 0 {
+            m.at = self.clock - 60. + 3.
+        }
+        if q.fault.get().is_some() {
+            return false;
+        }
+        if let Some(old) = self.sides.insert(e.serial().0, m) {
+            self.cache_bytes -=
+                256 + (old.wall.capacity() + old.kerb.capacity() + old.from.capacity()) * 4;
+        }
+        self.cache_bytes += bytes;
+        true
+    }
+    fn thin(q: &Queries<'_>, x: f64, y: f64, sx: f64, sy: f64) -> bool {
+        if q.cell(x - sy * 0.75, y + sx * 0.75) != 0 || q.cell(x + sy * 0.75, y - sx * 0.75) != 0 {
+            return false;
+        }
+        for d in [0.25, 0.5, 0.75, 1.] {
+            if q.cell(x + sx * d, y + sy * d) == 0 {
+                return true;
+            }
+        }
+        false
+    }
+    pub(super) fn indoor(&mut self, q: &Queries<'_>, e: &Arc<WalkEdge>, now: bool) -> bool {
+        if e.path().length() < 2. {
+            return false;
+        }
+        if now {
+            self.sides(q, e, true);
+        }
+        self.sides
+            .get(&e.serial().0)
+            .is_some_and(|m| m.inside > 0.3)
+    }
+    pub(super) fn lane(&mut self, q: &Queries<'_>, p: &mut Person, s: f64) -> f64 {
+        let e = p.edge.clone();
+        self.room.sign = p.side;
+        if !self.sides(q, &e, false)
+            || self
+                .sides
+                .get(&e.serial().0)
+                .is_some_and(|m| e.side() != 0. && m.inside >= 1.)
+        {
+            self.room.pave = false;
+            self.room.hi = if e.side() != 0. {
+                e.side()
+            } else {
+                (e.raw().width / 2. - 0.4).max(0.)
+            };
+            self.room.lo = if e.side() != 0. {
+                (self.room.hi - 0.6).max(0.)
+            } else {
+                0.
+            };
+        } else {
+            let m = &self.sides[&e.serial().0];
+            let n = m.wall.len() / 2;
+            let u = clamp(
+                s / if e.path().length() == 0. {
+                    1.
+                } else {
+                    e.path().length()
+                },
+                0.,
+                1.,
+            ) * (n - 1) as f64;
+            let i = (u.floor() as usize).min(n - 2);
+            let f = u - i as f64;
+            let k = if p.side > 0. { 0 } else { 1 };
+            room(&mut self.room, &e, m, i, f, k);
+            if e.side() != 0. && !self.room.pave {
+                let lo = self.room.lo;
+                let hi = self.room.hi;
+                room(&mut self.room, &e, m, i, f, 1 - k);
+                if self.room.pave {
+                    p.side = -p.side;
+                    self.room.sign = p.side
+                } else {
+                    self.room.lo = lo;
+                    self.room.hi = hi
+                }
+            }
+        }
+        self.room.sign * (self.room.lo + p.lane * (self.room.hi - self.room.lo))
+    }
+    pub(super) fn spot(&mut self, q: &Queries<'_>, p: &mut Person, ahead: f64) -> (f64, f64, f64) {
+        let station = p.station + if p.forward { ahead } else { -ahead };
+        let point = p.edge.path().at(station);
+        let mut lane = self.lane(q, p, station);
+        let mut dodge = p.dodge;
+        let nx = point.ang.sin();
+        let ny = -point.ang.cos();
+        let mut x = point.x + nx * (lane + dodge);
+        let mut y = point.y + ny * (lane + dodge);
+        for _ in 0..6 {
+            if q.cell(x, y) == 0 {
+                break;
+            }
+            if dodge.abs() > 0.05 {
+                dodge *= 0.5
+            } else {
+                lane *= 0.6
+            }
+            x = point.x + nx * (lane + dodge);
+            y = point.y + ny * (lane + dodge)
+        }
+        (
+            x,
+            y,
+            if p.forward {
+                point.ang
+            } else {
+                point.ang + std::f64::consts::PI
+            },
+        )
+    }
+    fn anywhere(&self, q: &Queries<'_>, r: &mut dyn FnMut() -> f64) -> Option<Arc<WalkEdge>> {
+        let mut x = q.random(r) * self.indexed.iter().map(|e| e.path().length()).sum::<f64>();
+        for e in &self.indexed {
+            if !q.charge() {
+                return None;
+            }
+            x -= e.path().length();
+            if x < 0. {
+                return Some(e.clone());
+            }
+        }
+        self.indexed.first().cloned()
+    }
+    pub(super) fn place(
+        &mut self,
+        graph: &WalkGraph,
+        q: &Queries<'_>,
+        p: &mut Person,
+        r: &mut dyn FnMut() -> f64,
+    ) {
+        if self.indoor(q, &p.edge, true) {
+            let node = if p.station > p.edge.path().length() / 2. {
+                &p.edge.raw().v
+            } else {
+                &p.edge.raw().u
+            };
+            for (e, forward) in graph.adjacent(node) {
+                if !q.charge() {
+                    break;
+                }
+                if Arc::ptr_eq(e, &p.edge) || self.indoor(q, e, true) {
+                    continue;
+                }
+                p.edge = e.clone();
+                p.forward = *forward;
+                p.station = if *forward { 0. } else { e.path().length() };
+                break;
+            }
+            for _ in 0..4 {
+                if !self.indoor(q, &p.edge, true) {
+                    break;
+                }
+                if let Some(e) = self.anywhere(q, r) {
+                    p.edge = e;
+                    p.station = q.random(r) * p.edge.path().length()
+                } else {
+                    q.fault.set(Some(Error::Invalid("no walkable edges")));
+                    break;
+                }
+            }
+        }
+        p.stuck = 0.;
+        p.cap = f64::INFINITY;
+        p.dodge = 0.;
+        p.dodge_to = 0.;
+        let mut point = self.spot(q, p, 0.);
+        let station = p.station;
+        for k in 1..=20 {
+            if !q.blocked(point.0, point.1, 0.) {
+                break;
+            }
+            p.station = clamp(
+                station + if k % 2 == 1 { 1. } else { -1. } * ((k as f64) / 2.).ceil(),
+                0.,
+                p.edge.path().length(),
+            );
+            point = self.spot(q, p, 0.)
+        }
+        (p.x, p.y, p.heading) = point;
+    }
+    pub(super) fn follow(&mut self, q: &Queries<'_>, p: &mut Person, dt: f64) {
+        p.dodge += clamp(p.dodge_to - p.dodge, -1.5 * dt, 1.5 * dt);
+        let point = self.spot(q, p, 1.2);
+        let dx = point.0 - p.x;
+        let dy = point.1 - p.y;
+        let d = distance(dx, dy);
+        let step = if p.pause > 0. {
+            0.
+        } else {
+            d.min(p.speed.min(p.cap) * dt * clamp(d / 1.2, 0.7, 1.5))
+        };
+        let mut moved = step;
+        if d > 0.01 && step > 0. {
+            let mut nx = p.x + dx / d * step;
+            let mut ny = p.y + dy / d * step;
+            if q.blocked(nx, ny, 0.) && !q.blocked(p.x, p.y, 0.) {
+                let on = self.spot(q, p, 0.);
+                let bx = on.0 - p.x;
+                let by = on.1 - p.y;
+                let bd = distance(bx, by);
+                let bd = if bd == 0. { 1. } else { bd };
+                let k = (step.max(p.speed * dt * 2.) / bd).min(1.);
+                nx = p.x + bx * k;
+                ny = p.y + by * k;
+                if q.blocked(nx, ny, 0.) {
+                    nx = p.x + dx / d * step;
+                    ny = p.y + dy / d * step;
+                    if !q.blocked(nx, p.y, 0.) {
+                        ny = p.y
+                    } else if !q.blocked(p.x, ny, 0.) {
+                        nx = p.x
+                    } else {
+                        nx = p.x;
+                        ny = p.y
+                    }
+                }
+                moved = distance(nx - p.x, ny - p.y);
+            }
+            p.stuck = if moved < step * 0.3 { p.stuck + dt } else { 0. };
+            p.x = nx;
+            p.y = ny;
+        }
+        p.pace = if dt > 0. { moved / dt } else { 0. };
+        let want = if d > 0.05 { dy.atan2(dx) } else { point.2 };
+        let off = (want - p.heading).sin().atan2((want - p.heading).cos());
+        p.heading += clamp(off * (dt * 8.).min(1.), -5. * dt, 5. * dt);
+    }
+    pub(super) fn turn(
+        &mut self,
+        graph: &WalkGraph,
+        q: &Queries<'_>,
+        p: &mut Person,
+        r: &mut dyn FnMut() -> f64,
+    ) {
+        let node = if p.station > p.edge.path().length() / 2. {
+            &p.edge.raw().v
+        } else {
+            &p.edge.raw().u
+        };
+        // Retained bounded candidates, exact adjacency order, no per-turn allocation.
+        self.turn_opts.clear();
+        for (e, fwd) in graph.adjacent(node) {
+            if !q.charge() {
+                break;
+            }
+            if Arc::ptr_eq(e, &p.edge) || self.indoor(q, e, true) {
+                continue;
+            }
+            if self.turn_opts.len() == self.limits.edges {
+                q.fault.set(Some(Error::Limit("crowd turn candidates")));
+                break;
+            }
+            self.turn_opts.push((e.clone(), *fwd));
+        }
+        let n = self.turn_opts.len();
+        let mut x = q.random(r) * n as f64;
+        let mut k = 0;
+        while k + 1 < n {
+            x -= 1.;
+            if x <= 0. {
+                break;
+            }
+            k += 1;
+        }
+        if n > 0 {
+            let (e, fwd) = &self.turn_opts[k];
+            p.edge = e.clone();
+            p.forward = *fwd
+        } else {
+            p.forward = !p.forward;
+            p.pause = 0.6;
+        }
+        p.station = if p.forward {
+            0.
+        } else {
+            p.edge.path().length()
+        };
+        p.dodge = 0.;
+        p.dodge_to = 0.;
+        p.stuck = 0.;
+        self.turn_opts.clear();
+    }
+}
+fn room(out: &mut Room, e: &WalkEdge, m: &Sides, i: usize, f: f64, k: usize) {
+    let wall = m.wall[2 * i + k] as f64 * (1. - f) + m.wall[2 * i + 2 + k] as f64 * f;
+    let from = m.from[2 * i + k].max(m.from[2 * i + 2 + k]) as f64;
+    let a = m.kerb[2 * i + k] as f64;
+    let b = m.kerb[2 * i + 2 + k] as f64;
+    let kerb = if a >= 0. && b >= 0. {
+        a * (1. - f) + b * f
+    } else if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    };
+    out.pave = false;
+    if e.side() != 0. && kerb >= 0. && wall - kerb >= 1.1 {
+        out.pave = true;
+        out.lo = kerb + 0.4;
+        out.hi = out.lo.max((wall - 0.35).min(kerb + 3.4));
+    } else if e.side() != 0. {
+        out.hi = e.side().min(wall - 0.45).max(0.);
+        out.lo = (out.hi - 0.6).max(0.)
+    } else {
+        out.lo = 0.;
+        out.hi = (e.raw().width / 2. - 0.4).min(wall - 0.35).max(0.)
+    }
+    if from != 0. {
+        out.lo = out.lo.max(from + 0.35);
+        out.hi = out.hi.max(out.lo)
+    }
+}
+fn e_budget<'a>(crowd: &'a Crowd, _edge: &WalkEdge) -> &'a crate::network::GraphBudget {
+    &crowd.graph_budget
+}

@@ -60,3 +60,4 @@ mod tests {
         assert_eq!(super::render_position(12.5, 8.0, 6.0), [12.5, 6.0, -8.0]);
     }
 }
+pub mod crowd;

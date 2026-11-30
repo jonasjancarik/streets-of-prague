@@ -1,0 +1,330 @@
+use serde_json::{Value, json};
+use sop_core::{
+    city_identity::CityIds,
+    crowd::*,
+    network::{GraphBudget, GraphLimits, RawStreetEdge, WalkGraph},
+};
+use std::cell::Cell;
+struct Env<'a> {
+    def: &'a Value,
+    obstacles: &'a Value,
+}
+impl Environment for Env<'_> {
+    fn cell(&self, x: f64, y: f64) -> Result<u8, Error> {
+        Ok(
+            if self.def["wall"] == true && x > 6. && x < 7. && y > -0.8 {
+                255
+            } else {
+                0
+            },
+        )
+    }
+    fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
+        Ok(false)
+    }
+    fn road(&self, _: f64, y: f64) -> Result<Option<bool>, Error> {
+        Ok((self.def["road"] == true).then_some(y.abs() < 3.))
+    }
+    fn obstacles(
+        &self,
+        _: f64,
+        _: f64,
+        _: f64,
+        visit: &mut dyn FnMut(Obstruction),
+    ) -> Result<(), Error> {
+        if let Some(list) = self.obstacles.as_array() {
+            for o in list {
+                visit(Obstruction {
+                    x: o["x"].as_f64().unwrap(),
+                    y: o["y"].as_f64().unwrap(),
+                    height: o["z"].as_f64(),
+                    radius: o["r"].as_f64().unwrap(),
+                    vx: o["vx"].as_f64().unwrap(),
+                    vy: o["vy"].as_f64().unwrap(),
+                    kind: ObstructionKind::Car,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+fn snapshot(p: &Person) -> Value {
+    json!({"edge":p.edge.raw().id,"station":p.station,"forward":p.forward,"side":p.side,"lane":p.lane,"speed":p.speed,"x":p.x,"y":p.y,"heading":p.heading,"vx":p.vx,"vy":p.vy,"state":p.state,"time":p.time,"pause":p.pause,"z":p.z,"dodge":p.dodge,"dodge_to":p.dodge_to,"pace":p.pace,"cap":p.cap,"stuck":p.stuck,"serial":p.serial,"animation":p.animation,"look":{"shirt":format!("#{:06x}",p.appearance.look.hex[0]),"trousers":format!("#{:06x}",p.appearance.look.hex[1]),"skin":format!("#{:06x}",p.appearance.look.hex[2]),"hair":format!("#{:06x}",p.appearance.look.hex[3]),"sleeves":p.appearance.look.sleeves}})
+}
+fn compare(actual: &Value, expected: &Value, path: &str) {
+    match (actual, expected) {
+        (Value::Number(a), Value::Number(b)) => assert!(
+            (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-8,
+            "{path}: {a} != {b}"
+        ),
+        (Value::Object(a), Value::Object(b)) => {
+            assert_eq!(a.len(), b.len(), "{path}");
+            for (k, v) in a {
+                compare(v, &b[k], &format!("{path}.{k}"))
+            }
+        }
+        _ => assert_eq!(actual, expected, "{path}"),
+    }
+}
+#[test]
+fn actual_crowd_source_walk_avoid_sides_turn_flee_and_rejoin() {
+    let fixture: Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/crowd.json")).unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["definition"]["name"].as_str().unwrap();
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 8).unwrap();
+        let mut graph = WalkGraph::with_budget(budget.clone());
+        let raw: Vec<RawStreetEdge> =
+            serde_json::from_value(case["definition"]["edges"].clone()).unwrap();
+        let receipt = graph.add_batch(raw).unwrap();
+        let count = case["spots"].as_array().unwrap().len();
+        let mut crowd = Crowd::new(
+            &graph,
+            Limits {
+                people: count,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let random = case["random"].as_array().unwrap();
+        let draws = Cell::new(0usize);
+        let mut rng = || {
+            let i = draws.get();
+            draws.set(i + 1);
+            random[i].as_f64().unwrap()
+        };
+        let env = Env {
+            def: &case["definition"],
+            obstacles: &Value::Null,
+        };
+        if let Some(v) = case["definition"]["nearest"].as_array() {
+            let found = crowd
+                .nearest(&env, v[0].as_f64().unwrap(), v[1].as_f64().unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(found.edge.raw().id, case["spots"][0]["edge"]);
+            assert!((found.station - case["spots"][0]["station"].as_f64().unwrap()).abs() < 1e-8);
+        }
+        for (i, spot) in case["spots"].as_array().unwrap().iter().enumerate() {
+            crowd
+                .prepare_at(
+                    &graph,
+                    &env,
+                    Spot {
+                        edge: graph.get(spot["edge"].as_str().unwrap()).unwrap().clone(),
+                        station: spot["station"].as_f64().unwrap(),
+                    },
+                    Wardrobe {
+                        cold: 0.2,
+                        warm: 0.4,
+                    },
+                    &mut rng,
+                )
+                .unwrap();
+            compare(
+                &snapshot(crowd.pending().unwrap()),
+                &case["initial"][i],
+                name,
+            );
+            let before = draws.get();
+            assert_eq!(crowd.admit(&ids, &mut |_| false).unwrap(), None);
+            assert_eq!(draws.get(), before);
+            assert_eq!(ids.available(), 8 - i);
+            crowd.admit(&ids, &mut |_| true).unwrap();
+            crowd.people_mut()[i].support_mut().height = Some(0.);
+        }
+        let mut stable: Vec<_> = crowd.people().iter().map(|p| p.id()).collect();
+        for (frame, expected) in case["frames"].as_array().unwrap().iter().enumerate() {
+            let env = Env {
+                def: &case["definition"],
+                obstacles: &expected["obstacles"],
+            };
+            let threats = expected["threats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| Threat {
+                    x: t["x"].as_f64().unwrap(),
+                    y: t["y"].as_f64().unwrap(),
+                    vx: t["vx"].as_f64().unwrap(),
+                    vy: t["vy"].as_f64().unwrap(),
+                })
+                .collect::<Vec<_>>();
+            crowd
+                .update(
+                    &graph,
+                    &env,
+                    1. / 60.,
+                    &threats,
+                    None,
+                    1.,
+                    &mut rng,
+                    &mut |_| true,
+                    &mut |_, _| true,
+                )
+                .unwrap();
+            assert_eq!(
+                draws.get(),
+                expected["draws"].as_u64().unwrap() as usize,
+                "{name} frame {frame} RNG"
+            );
+            for (i, p) in crowd.people().iter().enumerate() {
+                compare(
+                    &snapshot(p.person()),
+                    &expected["people"][i],
+                    &format!("{name} frame {frame} person {i}"),
+                );
+                assert_eq!(p.id(), stable[i]);
+            }
+        }
+        graph.release(receipt).unwrap();
+        crowd.sync_graph(&graph).unwrap();
+        assert!(crowd.people().iter().all(|p| p.person().edge.refs() == 0));
+        // Arc-owned retired edges and IDs remain retained until actual owner drop.
+        assert!(budget.usage().bytes > 0);
+        for id in stable.drain(..) {
+            assert!(ids.is_live(id))
+        }
+        drop(crowd);
+        drop(graph);
+        drop(ids);
+        assert_eq!(budget.usage().bytes, 0);
+    }
+}
+#[test]
+fn readiness_holds_one_lease_while_neighbor_walks_and_callback_failure_is_fatal() {
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 2).unwrap();
+    let mut graph = WalkGraph::with_budget(budget.clone());
+    let receipt = graph
+        .add_batch(
+            serde_json::from_value(
+                json!([{"id":"a","u":"0","v":"1","hw":"footway","width":4,"pts":[[0,0],[20,0]]}]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let env = Env {
+        def: &Value::Null,
+        obstacles: &Value::Null,
+    };
+    let mut crowd = Crowd::new(
+        &graph,
+        Limits {
+            people: 2,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for station in [2., 8.] {
+        crowd
+            .prepare_at(
+                &graph,
+                &env,
+                Spot {
+                    edge: graph.edges()[0].clone(),
+                    station,
+                },
+                Wardrobe::default(),
+                &mut || 0.7,
+            )
+            .unwrap();
+        crowd.admit(&ids, &mut |_| true).unwrap();
+    }
+    let id = crowd.people()[0].id();
+    let held = snapshot(crowd.people()[0].person());
+    let before = crowd.people()[1].person().x;
+    for _ in 0..60 {
+        crowd
+            .update(
+                &graph,
+                &env,
+                1. / 60.,
+                &[],
+                None,
+                1.,
+                &mut || 0.7,
+                &mut |p| p.id() != id,
+                &mut |_, _| true,
+            )
+            .unwrap();
+    }
+    assert_eq!(snapshot(crowd.people()[0].person()), held);
+    assert!(crowd.people()[1].person().x > before);
+    crowd
+        .update(
+            &graph,
+            &env,
+            1. / 60.,
+            &[],
+            None,
+            1.,
+            &mut || 0.7,
+            &mut |_| true,
+            &mut |_, _| true,
+        )
+        .unwrap();
+    assert_ne!(snapshot(crowd.people()[0].person()), held);
+    assert!(ids.is_live(id));
+    struct Missing(Cell<usize>);
+    impl Environment for Missing {
+        fn cell(&self, _: f64, _: f64) -> Result<u8, Error> {
+            self.0.set(self.0.get() + 1);
+            Err(Error::Invalid("missing test data"))
+        }
+        fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
+            panic!("no callback after fault")
+        }
+        fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> {
+            panic!("no callback after fault")
+        }
+        fn obstacles(
+            &self,
+            _: f64,
+            _: f64,
+            _: f64,
+            _: &mut dyn FnMut(Obstruction),
+        ) -> Result<(), Error> {
+            panic!("no callback after fault")
+        }
+    }
+    let missing = Missing(Cell::new(0));
+    assert!(
+        crowd
+            .update(
+                &graph,
+                &missing,
+                1. / 60.,
+                &[],
+                None,
+                1.,
+                &mut || 0.7,
+                &mut |_| true,
+                &mut |_, _| true
+            )
+            .is_err()
+    );
+    assert_eq!(missing.0.get(), 1);
+    assert!(
+        crowd
+            .update(
+                &graph,
+                &env,
+                1. / 60.,
+                &[],
+                None,
+                1.,
+                &mut || panic!("no retry random"),
+                &mut |_| true,
+                &mut |_, _| true
+            )
+            .is_err()
+    );
+    assert!(ids.is_live(id));
+    graph.release(receipt).unwrap();
+    drop(crowd);
+    drop(graph);
+    drop(ids);
+    assert_eq!(budget.usage().bytes, 0);
+}
