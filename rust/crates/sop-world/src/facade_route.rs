@@ -1,0 +1,444 @@
+//! Versioned offline IPR→source facade cache. Every admitted parent's PRIMARY
+//! triangles are retained: stone2–4 plus explicit FlatLit fallback for other kinds.
+//! Unsupported auxiliary fixtures remain retained CPU data, not hidden primaries.
+use super::{MapIndex, Mesh, TileMetadata, Vertex, Visibility, VisibilityRange, building_stone};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap},
+    mem::size_of,
+};
+#[path = "facade_route/hash.rs"]
+mod hash;
+pub const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_RETAINED_BYTES: usize = 192 * 1024 * 1024;
+pub const MAX_PREPARATION_BYTES: usize = 256 * 1024 * 1024;
+pub const MAX_WORK: usize = 200_000_000;
+const HEADER: usize = 64;
+#[derive(Deserialize)]
+pub struct Provenance {
+    pub version: u32,
+    pub area: String,
+    pub built: String,
+    pub size: [f64; 2],
+    pub origin: [f64; 2],
+    pub bbox: Option<[f64; 4]>,
+    pub reference: f64,
+    pub tile: [u32; 2],
+    pub r#box: [f64; 4],
+    pub ipr_sha256: String,
+    pub ipr_triangles: usize,
+    pub groups: usize,
+    pub source_hashes: BTreeMap<String, String>,
+    pub input_hashes: BTreeMap<String, String>,
+    pub profile: serde_json::Value,
+}
+pub struct Group {
+    pub parents: Vec<u32>,
+    pub facade: building_stone::PreparedFacade,
+}
+pub struct PreparedTile {
+    provenance: Provenance,
+    groups: Vec<Group>,
+    retained: usize,
+    primary_triangles: usize,
+    counts: [usize; 17],
+}
+impl PreparedTile {
+    pub fn provenance(&self) -> &Provenance {
+        &self.provenance
+    }
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.retained
+    }
+    pub fn primary_triangles(&self) -> usize {
+        self.primary_triangles
+    }
+    pub fn triangle_counts(&self) -> &[usize; 17] {
+        &self.counts
+    }
+    pub fn replacement_parents(&self) -> impl Iterator<Item = u32> + '_ {
+        self.groups.iter().flat_map(|g| g.parents.iter().copied())
+    }
+    /// Only the ORIGINAL Mesh::ipr is accepted. All derived allocations and
+    /// validation finish before mutation; rejected caches leave coarse intact.
+    pub fn apply(&self, coarse: &mut Mesh) -> Result<Vec<StoneChunk>> {
+        ensure!(
+            coarse.vertices.len() == self.provenance.ipr_triangles * 3
+                && coarse.visibility.is_empty()
+                && coarse.materials.is_empty()
+                && coarse.double_sided.is_empty(),
+            "facade apply needs pristine IPR mesh"
+        );
+        let max_output = self.primary_triangles * 3 * (44 + 36 + 4) + coarse.vertices.len() * 44;
+        ensure!(
+            max_output + self.retained <= MAX_PREPARATION_BYTES,
+            "facade apply peak budget"
+        );
+        let mut replaced = vec![false; self.provenance.ipr_triangles];
+        for p in self.replacement_parents() {
+            replaced[p as usize] = true;
+        }
+        let mut next = Mesh::default();
+        next.vertices.try_reserve_exact(
+            coarse.vertices.len()
+                + self
+                    .counts
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| !(2..=4).contains(k))
+                    .map(|(_, n)| n * 3)
+                    .sum::<usize>(),
+        )?;
+        next.vertices.extend_from_slice(&coarse.vertices);
+        let mut i = 0;
+        while i < replaced.len() {
+            if !replaced[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < replaced.len() && replaced[i] {
+                i += 1;
+            }
+            next.visibility.push(VisibilityRange {
+                vertices: start * 3..i * 3,
+                policy: Visibility {
+                    above_only: true,
+                    ..Visibility::default()
+                },
+            });
+        }
+        let fine_start = next.vertices.len();
+        let mut chunks = Vec::new();
+        for g in &self.groups {
+            let f = g.facade.complete().input();
+            for t in 0..f.position.len() / 9 {
+                if (2..=4).contains(&(f.detail[t * 12 + 2] as usize)) {
+                    continue;
+                }
+                for v in t * 3..t * 3 + 3 {
+                    next.vertices.push(Vertex {
+                        position: f.position[v * 3..v * 3 + 3].try_into()?,
+                        normal: f.normal[v * 3..v * 3 + 3].try_into()?,
+                        color: f.color[v * 3..v * 3 + 3].try_into()?,
+                        uv: [0.; 2],
+                    });
+                }
+            }
+            chunks.extend(partition(g.facade.stone())?);
+        }
+        if fine_start < next.vertices.len() {
+            next.visibility.push(VisibilityRange {
+                vertices: fine_start..next.vertices.len(),
+                policy: street(),
+            });
+        }
+        *coarse = next;
+        Ok(chunks)
+    }
+}
+fn street() -> Visibility {
+    Visibility {
+        street_only: true,
+        ..Visibility::default()
+    }
+}
+fn word(b: &[u8], o: usize) -> Result<usize> {
+    Ok(u32::from_le_bytes(b.get(o..o + 4).context("short facade cache")?.try_into()?) as usize)
+}
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn valid_hash(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+struct Record {
+    parents: std::ops::Range<usize>,
+    fields: [std::ops::Range<usize>; 12],
+}
+pub fn prepare(
+    bytes: &[u8],
+    index: &MapIndex,
+    tile: &TileMetadata,
+    ipr_decoded: &[u8],
+) -> Result<PreparedTile> {
+    ensure!(
+        bytes.len() >= HEADER && bytes.len() <= MAX_CACHE_BYTES && &bytes[..8] == b"SOPFACA1",
+        "facade cache magic/byte budget"
+    );
+    ensure!(
+        word(bytes, 8)? == 1 && word(bytes, 24)? == bytes.len() - HEADER && word(bytes, 28)? == 0,
+        "facade cache version/length/reserved"
+    );
+    ensure!(
+        hash::sha256(&bytes[HEADER..]) == bytes[32..64],
+        "facade cache payload SHA256"
+    );
+    let meta_len = word(bytes, 12)?;
+    ensure!(
+        meta_len <= 65536 && meta_len <= bytes.len() - HEADER,
+        "facade metadata budget"
+    );
+    let p: Provenance = serde_json::from_slice(&bytes[HEADER..HEADER + meta_len])?;
+    ensure!(
+        p.version == 1
+            && p.area == index.area
+            && p.built == index.built
+            && p.size == index.size
+            && p.origin == index.origin
+            && p.bbox == index.bbox_wgs84
+            && p.reference == index.reference()
+            && p.tile == [tile.i, tile.j]
+            && p.r#box == tile.r#box,
+        "facade map/tile identity"
+    );
+    ensure!(
+        p.ipr_triangles == word(bytes, 20)?
+            && p.ipr_triangles <= 1_000_000
+            && p.ipr_triangles == tile.ipr.as_ref().context("no IPR")?.triangles as usize
+            && p.ipr_triangles == word(ipr_decoded, 0)?
+            && hex(&hash::sha256(ipr_decoded)) == p.ipr_sha256,
+        "facade IPR parent identity"
+    );
+    ensure!(
+        p.groups == word(bytes, 16)?
+            && p.groups <= 4096
+            && !p.source_hashes.is_empty()
+            && !p.input_hashes.is_empty()
+            && p.source_hashes
+                .values()
+                .chain(p.input_hashes.values())
+                .all(|s| valid_hash(s)),
+        "facade provenance/groups"
+    );
+    let mut cursor = HEADER + meta_len.div_ceil(4) * 4;
+    ensure!(cursor <= bytes.len(), "short facade metadata padding");
+    ensure!(
+        bytes[HEADER + meta_len..cursor].iter().all(|b| *b == 0),
+        "facade metadata padding"
+    );
+    let mut records = Vec::with_capacity(p.groups);
+    let mut seen = vec![false; p.ipr_triangles];
+    for _ in 0..p.groups {
+        ensure!(
+            bytes.len().saturating_sub(cursor) >= 64,
+            "short facade group"
+        );
+        let parents = word(bytes, cursor)?;
+        let lengths: [usize; 12] =
+            std::array::from_fn(|i| word(bytes, cursor + 4 + i * 4).unwrap());
+        ensure!(
+            bytes[cursor + 52..cursor + 64].iter().all(|b| *b == 0),
+            "facade group reserved"
+        );
+        cursor += 64;
+        ensure!(
+            parents > 0 && parents <= p.ipr_triangles,
+            "facade parent count"
+        );
+        let start = cursor;
+        cursor = cursor
+            .checked_add(parents * 4)
+            .context("facade size overflow")?;
+        ensure!(cursor <= bytes.len(), "short facade parents");
+        let mut last = None;
+        for o in (start..cursor).step_by(4) {
+            let id = word(bytes, o)?;
+            ensure!(
+                id < seen.len() && !seen[id] && last.is_none_or(|n| id > n),
+                "facade duplicate/out-of-range parent"
+            );
+            seen[id] = true;
+            last = Some(id);
+        }
+        let mut fields = std::array::from_fn(|_| 0..0);
+        for (r, n) in fields.iter_mut().zip(lengths) {
+            let start = cursor;
+            cursor = cursor
+                .checked_add(n.checked_mul(4).context("facade field overflow")?)
+                .context("facade total overflow")?;
+            ensure!(cursor <= bytes.len(), "short facade field");
+            *r = start..cursor;
+        }
+        records.push(Record {
+            parents: start..start + parents * 4,
+            fields,
+        });
+    }
+    ensure!(cursor == bytes.len(), "facade trailing payload");
+    let mut groups = Vec::with_capacity(p.groups);
+    let mut retained = bytes.len() + meta_len * 8 + p.groups * size_of::<Group>();
+    let mut counts = [0; 17];
+    let mut work = 0;
+    let mut primary_triangles = 0;
+    for (i, r) in records.into_iter().enumerate() {
+        let n = r.fields[0].len() / 12;
+        ensure!(
+            n > 0
+                && n <= 131070
+                && r.fields[0].len().is_multiple_of(36)
+                && r.fields[5].len() == n * 16,
+            "facade preflight primary counts"
+        );
+        let borrowed = r.fields.iter().map(|f| f.len()).sum::<usize>();
+        // Conservative pre-allocation bound assumes every primary vertex is
+        // stone. The actual producer's tighter accounting follows validation.
+        ensure!(
+            retained + borrowed * 2 + n * 176 + 4096 <= MAX_PREPARATION_BYTES
+                && borrowed * 2 + n * 176 + 4096 <= 64 * 1024 * 1024,
+            "facade pre-allocation peak budget"
+        );
+        let fields: [Vec<f32>; 12] = std::array::from_fn(|j| {
+            bytes[r.fields[j].clone()]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect()
+        });
+        let input = building_stone::FacadeInput {
+            position: &fields[0],
+            normal: &fields[1],
+            color: &fields[2],
+            facade: &fields[3],
+            sky: &fields[4],
+            detail: &fields[5],
+            foot_shade: &fields[6],
+            steps: &fields[7],
+            plate_mounts: &fields[8],
+            plaque_mounts: &fields[9],
+            door_plates: &fields[10],
+            boards: &fields[11],
+        };
+        let facade = building_stone::prepare(
+            input,
+            building_stone::SourceIdentity {
+                key: u64::from_le_bytes(bytes[32..40].try_into()?) ^ (i as u64),
+                generation: 1,
+            },
+            building_stone::Limits {
+                work: (MAX_WORK - work).min(20_000_000),
+                ..building_stone::Limits::default()
+            },
+        )?;
+        ensure!(
+            retained + facade.accounting().peak_bytes <= MAX_PREPARATION_BYTES,
+            "facade cumulative preparation budget"
+        );
+        work += facade.accounting().work;
+        ensure!(work <= MAX_WORK, "facade tile work budget");
+        let parents: Vec<u32> = bytes[r.parents]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect();
+        retained += facade.accounting().retained_bytes + parents.capacity() * 4;
+        ensure!(retained <= MAX_RETAINED_BYTES, "facade retained budget");
+        primary_triangles += fields[0].len() / 9;
+        for (n, add) in counts.iter_mut().zip(facade.triangle_counts()) {
+            *n += add;
+        }
+        groups.push(Group { parents, facade });
+    }
+    // Encoded bytes are borrowed during prepare, not retained; metadata-owned
+    // strings/JSON conservatively charged by their original encoded byte count.
+    retained -= bytes.len();
+    Ok(PreparedTile {
+        provenance: p,
+        groups,
+        retained,
+        primary_triangles,
+        counts,
+    })
+}
+pub struct StoneChunk {
+    pub vertices: Vec<Vertex>,
+    pub attributes: Vec<building_stone::FacadeVertex>,
+    pub indices: Vec<u32>,
+    pub bounds: [[f32; 3]; 2],
+    pub visibility: Visibility,
+}
+impl StoneChunk {
+    pub fn bytes(&self) -> usize {
+        self.vertices.len() * 44 + self.attributes.len() * 36 + self.indices.len() * 4
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.vertices.capacity() * 44
+            + self.attributes.capacity() * 36
+            + self.indices.capacity() * 4
+    }
+    pub fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
+        let m = glam::Mat4::from_cols_array_2d(&matrix);
+        let mut outside = [true; 6];
+        for k in 0..8 {
+            let q = m * glam::Vec4::new(
+                self.bounds[k & 1][0],
+                self.bounds[(k >> 1) & 1][1],
+                self.bounds[(k >> 2) & 1][2],
+                1.,
+            );
+            if !q.is_finite() {
+                return true;
+            }
+            for (a, d) in
+                outside
+                    .iter_mut()
+                    .zip([q.x + q.w, q.w - q.x, q.y + q.w, q.w - q.y, q.z, q.w - q.z])
+            {
+                *a &= d < -0.0001 * (1. + q.w.abs());
+            }
+        }
+        !outside.into_iter().any(|x| x)
+    }
+}
+fn partition(stone: &building_stone::StoneSubset) -> Result<Vec<StoneChunk>> {
+    let mut cells = BTreeMap::<(i32, i32), Vec<&[u32]>>::new();
+    for tri in stone.indices().as_chunks::<3>().0 {
+        let mut c = [0.; 2];
+        for i in tri {
+            let p = stone.vertices()[*i as usize].position;
+            c[0] += p[0] / 3.;
+            c[1] += p[2] / 3.;
+        }
+        cells
+            .entry(((c[0] / 64.).floor() as i32, (c[1] / 64.).floor() as i32))
+            .or_default()
+            .push(tri);
+    }
+    let mut result = Vec::new();
+    for group in cells.values() {
+        for batch in group.chunks(8192) {
+            let mut chunk = StoneChunk {
+                vertices: Vec::new(),
+                attributes: Vec::new(),
+                indices: Vec::with_capacity(batch.len() * 3),
+                bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
+                visibility: street(),
+            };
+            let mut ids = HashMap::new();
+            for tri in batch {
+                for id in *tri {
+                    let out = *ids.entry(*id).or_insert_with(|| {
+                        let n = chunk.vertices.len() as u32;
+                        let v = stone.vertices()[*id as usize];
+                        for a in 0..3 {
+                            chunk.bounds[0][a] = chunk.bounds[0][a].min(v.position[a]);
+                            chunk.bounds[1][a] = chunk.bounds[1][a].max(v.position[a]);
+                        }
+                        chunk.vertices.push(v);
+                        chunk.attributes.push(stone.attributes()[*id as usize]);
+                        n
+                    });
+                    chunk.indices.push(out);
+                }
+            }
+            result.push(chunk);
+        }
+    }
+    Ok(result)
+}
