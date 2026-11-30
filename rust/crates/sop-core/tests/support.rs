@@ -3,6 +3,52 @@ use sop_core::{
     play::Ground,
     support::{self, Support},
 };
+#[test]
+fn exact_historical_surface_restore_does_not_query_or_replace_other_source_fields() {
+    use support::{EdgeHint, Hint, Kind, Overboard};
+    struct Trap;
+    impl Ground for Trap {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            panic!("historical gz must not be resampled")
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    let mut state = Support::default();
+    state.hint = Some(Hint::Kind(Kind::Bridge));
+    state.road_level = Some(2);
+    state.edge = Some(EdgeHint {
+        bridge: true,
+        tunnel: false,
+        level: Some(2),
+    });
+    state.overboard = Some(Overboard {
+        level: 2,
+        z: 8.,
+        down: true,
+    });
+    assert!(state.restore_surface(3., 4., 2, 123.456789));
+    assert_eq!(state.height, Some(123.456789));
+    assert!(state.hint.is_some());
+    assert_eq!(state.road_level, Some(2));
+    assert!(state.edge.unwrap().bridge);
+    assert!(state.overboard.unwrap().down);
+    let before = serde_json::to_value(&state).unwrap();
+    for (x, y, z) in [
+        (f64::NAN, 4., 9.),
+        (3., f64::INFINITY, 9.),
+        (3., 4., f64::NEG_INFINITY),
+    ] {
+        assert!(!state.restore_surface(x, y, 2, z));
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+    }
+    // Source caller separately copies its cleared overboard value, then tracking
+    // at the restored _tx/_ty keeps the exact historical level/gz.
+    state.overboard = None;
+    assert_eq!(state.track(&Trap, 3., 4.), 2);
+    assert_eq!(state.height, Some(123.456789));
+}
 #[derive(Deserialize)]
 struct Level {
     level: i32,

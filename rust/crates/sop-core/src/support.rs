@@ -108,6 +108,17 @@ pub fn surface(world: &impl Ground, x: f64, y: f64, level: i32) -> f64 {
     }
 }
 impl Support {
+    /// Source shore Object.assign(level/gz/_tx/_ty), without a replacement query.
+    /// Hints, route fields, grounded and edge metadata keep their source values.
+    pub fn restore_surface(&mut self, x: f64, y: f64, level: i32, gz: f64) -> bool {
+        if ![x, y, gz].into_iter().all(f64::is_finite) {
+            return false;
+        }
+        self.level = Some(level);
+        self.height = Some(gz);
+        self.previous = Some([x, y]);
+        true
+    }
     /// Source fly writes level/gz/_tx/_ty before sync so tracking does not
     /// choose a different surface during the same landing update.
     pub fn place(&mut self, world: &impl Ground, x: f64, y: f64, level: i32) {
