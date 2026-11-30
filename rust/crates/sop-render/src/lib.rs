@@ -6,6 +6,7 @@ use wgpu::util::DeviceExt;
 pub mod actors;
 pub mod atmosphere;
 pub mod avatar;
+pub use avatar::city as city_avatars;
 pub mod building_plaster_base;
 pub mod building_plaster_mips;
 pub mod building_stone_frame;
@@ -84,6 +85,7 @@ pub struct Renderer {
     native_display: Option<native_display::ReadyNativeDisplay>,
     native_windows: Option<native_windows::ReadyNativeWindow>,
     city_cars: Option<city_cars::CityCars>,
+    city_avatars: Option<city_avatars::ReadyCityAvatars>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -259,6 +261,7 @@ impl Renderer {
             hatch: None,
             detailed_avatar: None,
             detailed_avatar_visible: false,
+            city_avatars: None,
             lighting_owner,
             device_loss,
             shared_lighting: None,
@@ -753,6 +756,7 @@ impl Renderer {
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
+            + self.retained_city_avatar_buffer_bytes()
             + self.retained_lighting_buffer_bytes()
             + self.retained_atmosphere_buffer_bytes()
             + self.retained_source_scene_buffer_bytes()
@@ -773,6 +777,7 @@ impl Renderer {
     pub fn retained_actor_texture_bytes(&self) -> u64 {
         self.actors.iter().map(Actor::texture_bytes).sum::<u64>()
             + self.retained_detailed_avatar_texture_bytes()
+            + self.retained_city_avatar_texture_bytes()
     }
     /// All retained scene textures; named family line items are included here.
     pub fn retained_texture_bytes(&self) -> u64 {
@@ -938,6 +943,9 @@ impl Renderer {
             let actors_start = profile.then(Instant::now);
             if let Some(cars) = &self.city_cars {
                 cars.draw(&mut pass, &cars.legacy, &mut stats);
+            }
+            if let Some(people) = &self.city_avatars {
+                people.draw(&mut pass, &mut stats, false);
             }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);

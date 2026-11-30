@@ -12,6 +12,7 @@ use sop_world::models::{
 };
 use std::{ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
+pub mod city;
 pub const MAX_AVATAR_GPU_BYTES: usize = 64 * 1024 * 1024;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

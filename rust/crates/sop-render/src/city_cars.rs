@@ -444,13 +444,13 @@ impl Renderer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::{
         alloc::{GlobalAlloc, Layout, System},
         cell::Cell,
     };
-    thread_local! {static ALLOCS:Cell<Option<usize>>=const{Cell::new(None)};}
+    thread_local! {pub(crate) static ALLOCS:Cell<Option<usize>>=const{Cell::new(None)};}
     struct Alloc;
     fn allocated() {
         let _ = ALLOCS.try_with(|c| {

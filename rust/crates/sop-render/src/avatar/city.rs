@@ -1,0 +1,858 @@
+//! Additive, retained same-model civilian instancing. Gameplay owns identity,
+//! pose, appearance and visibility. No per-person GPU bindings or resources.
+use super::{MaterialDraw, ReadyAvatar, Streams, vertex_layouts};
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{ReadySourceScene, SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::city_identity::CityActorId;
+use sop_world::models::{
+    ModelIdentity,
+    avatar::{AvatarDrawPacket, AvatarSource, AvatarUniform, PreparedAvatar},
+};
+use std::{mem::size_of, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_INSTANCES: usize = 8;
+pub const PACKED_POSE_BYTES: usize = 5392;
+#[derive(Clone, Copy)]
+pub struct Instance<'a> {
+    pub id: CityActorId,
+    pub packet: &'a AvatarDrawPacket,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    pose: AvatarUniform,
+    control: [u32; 4],
+}
+const _: () = assert!(size_of::<Packed>() == PACKED_POSE_BYTES);
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub capacity: usize,
+    pub visible: usize,
+    pub phones: usize,
+    /// Full generation-qualified IDs in current packed order; zero is unused.
+    pub ids: [u64; MAX_INSTANCES],
+}
+struct Frame {
+    packed: Vec<Packed>,
+    status: Status,
+}
+impl Frame {
+    fn new(capacity: usize) -> Result<Self> {
+        ensure!(
+            (1..=MAX_INSTANCES).contains(&capacity),
+            "city avatar capacity must be 1..=8"
+        );
+        Ok(Self {
+            packed: Vec::with_capacity(capacity),
+            status: Status {
+                capacity,
+                ..Default::default()
+            },
+        })
+    }
+    fn prepare(&mut self, source: &AvatarSource, instances: &[Instance<'_>]) -> Result<()> {
+        ensure!(
+            instances.len() <= self.status.capacity,
+            "city avatar instance capacity exceeded"
+        );
+        // Validate everything before modifying the last drawable frame or writes.
+        for (i, instance) in instances.iter().enumerate() {
+            ensure!(
+                instance.packet.owns(source),
+                "city avatar packet/model owner mismatch"
+            );
+            ensure!(
+                instances[..i].iter().all(|old| old.id != instance.id),
+                "duplicate city avatar identity"
+            );
+        }
+        self.packed.clear();
+        let mut status = Status {
+            capacity: self.status.capacity,
+            visible: instances.len(),
+            ..Default::default()
+        };
+        for (i, instance) in instances.iter().enumerate() {
+            let visible = instance.packet.phone_visible();
+            self.packed.push(Packed {
+                pose: *instance.packet.uniform(),
+                control: [u32::from(visible), 0, 0, 0],
+            });
+            status.phones += usize::from(visible);
+            status.ids[i] = instance.id.encoded();
+        }
+        self.status = status;
+        Ok(())
+    }
+    fn clear(&mut self) {
+        self.packed.clear();
+        self.status = Status {
+            capacity: self.status.capacity,
+            ..Default::default()
+        };
+    }
+    fn cpu_bytes(&self) -> usize {
+        size_of::<Self>() + self.packed.capacity() * size_of::<Packed>()
+    }
+}
+pub fn validate_limits(limits: &wgpu::Limits, capacity: usize) -> Result<()> {
+    ensure!(
+        (1..=MAX_INSTANCES).contains(&capacity),
+        "city avatar capacity must be 1..=8"
+    );
+    ensure!(
+        limits.max_storage_buffers_per_shader_stage >= 1
+            && limits.max_bind_groups >= 3
+            && limits.max_storage_buffer_binding_size >= (capacity * PACKED_POSE_BYTES) as u64
+            && limits.max_buffer_size >= (capacity * PACKED_POSE_BYTES) as u64
+            && limits.max_inter_stage_shader_variables >= 7,
+        "city avatar storage/varying limits unsupported"
+    );
+    Ok(())
+}
+pub fn gpu_bytes(
+    source: &PreparedAvatar,
+    limits: &wgpu::Limits,
+    capacity: usize,
+) -> Result<super::AvatarGpuBytes> {
+    validate_limits(limits, capacity)?;
+    let mut bytes = super::validate_source(source, limits)?;
+    bytes.buffers = bytes.buffers - 5376 + (capacity * PACKED_POSE_BYTES) as u64;
+    ensure!(
+        bytes.total() <= super::MAX_AVATAR_GPU_BYTES as u64,
+        "city avatar GPU budget exceeded"
+    );
+    Ok(bytes)
+}
+fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
+    ensure!(
+        s.matches(old).count() == 1,
+        "city avatar shader contract moved: {old}"
+    );
+    *s = s.replacen(old, new, 1);
+    Ok(())
+}
+/// Cold, checked variant only. Foreground source/legacy shaders stay unchanged.
+pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+    let mut s = match profile {
+        None => include_str!("../../../../shaders/avatar.wgsl").to_owned(),
+        Some(SourceProfile::BaseLightingNoPost) => source_shaders::shader(Family::Avatar)?,
+        Some(SourceProfile::BaseLightingAtmosphereNoPost) => {
+            source_shaders::atmosphere_shader(Family::Avatar)?
+        }
+    };
+    replace(
+        &mut s,
+        "@group(1) @binding(0) var<uniform> pose:Pose;",
+        "struct CityPose {pose:Pose,control:vec4<u32>};\n@group(1) @binding(0) var<storage,read> poses:array<CityPose>;",
+    )?;
+    let start = s
+        .find("struct Output")
+        .context("city avatar output missing")?;
+    let end = start
+        + s[start..]
+            .find("};")
+            .context("city avatar output end missing")?;
+    let comma = if s[..end].trim_end().ends_with(',') {
+        ""
+    } else {
+        ","
+    };
+    s.insert_str(
+        end,
+        &format!("{comma}@location(6) @interpolate(flat) person:u32"),
+    );
+    for entry in ["vs_body", "vs_phone"] {
+        replace(
+            &mut s,
+            &format!("@vertex fn {entry}(in:Input)->Output {{"),
+            &format!(
+                "@vertex fn {entry}(in:Input,@builtin(instance_index) instance:u32)->Output {{\n let pose=poses[instance].pose;"
+            ),
+        )?;
+    }
+    let mut at = 0;
+    for _ in 0..2 {
+        let start = at
+            + s[at..]
+                .find("return Output(")
+                .context("city avatar output constructor missing")?;
+        let end = start
+            + s[start..]
+                .find(");")
+                .context("city avatar constructor end missing")?;
+        s.insert_str(end, ",instance");
+        at = end + 11;
+    }
+    let depth = if profile == Some(SourceProfile::BaseLightingAtmosphereNoPost) {
+        ",1."
+    } else {
+        ""
+    };
+    let early = format!(
+        "let pose=poses[instance].pose;\n if(poses[instance].control.x==0u){{return Output(vec4(2.,2.,2.,1.),vec3(0.),vec3(0.,1.,0.),vec4(1.),vec2(0.),vec3(0.,1.,0.){depth},instance);}}"
+    );
+    replace(
+        &mut s,
+        "@vertex fn vs_phone(in:Input,@builtin(instance_index) instance:u32)->Output {\n let pose=poses[instance].pose;",
+        &format!(
+            "@vertex fn vs_phone(in:Input,@builtin(instance_index) instance:u32)->Output {{\n {early}"
+        ),
+    )?;
+    replace(
+        &mut s,
+        "fn dyed(c:vec3<f32>,uv:vec2<f32>)->vec3<f32>{",
+        "fn dyed(c:vec3<f32>,uv:vec2<f32>,top:vec4<f32>,bottom:vec4<f32>)->vec3<f32>{",
+    )?;
+    replace(
+        &mut s,
+        "let top=pose.body.top;let bottom=pose.body.bottom;",
+        "",
+    )?;
+    replace(
+        &mut s,
+        "@fragment fn fs_body(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{",
+        "@fragment fn fs_body(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{\n let pose=poses[in.person].pose;",
+    )?;
+    replace(
+        &mut s,
+        "dyed(diffuse.rgb,in.uv)",
+        "dyed(diffuse.rgb,in.uv,pose.body.top,pose.body.bottom)",
+    )?;
+    Ok(s)
+}
+struct SceneOwner {
+    token: Arc<()>,
+    generation: u64,
+    profile: SourceProfile,
+    samples: u32,
+}
+impl SceneOwner {
+    fn new(scene: &ReadySourceScene) -> Self {
+        Self {
+            token: scene.city_token().clone(),
+            generation: scene.generation(),
+            profile: scene.profile(),
+            samples: scene.sample_count(),
+        }
+    }
+    fn check(&self, scene: &ReadySourceScene) -> Result<()> {
+        self.check_parts(
+            scene.city_token(),
+            scene.generation(),
+            scene.profile(),
+            scene.sample_count(),
+        )
+    }
+    fn check_parts(
+        &self,
+        token: &Arc<()>,
+        generation: u64,
+        profile: SourceProfile,
+        samples: u32,
+    ) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.token, token)
+                && self.generation == generation
+                && self.profile == profile
+                && self.samples == samples,
+            "city avatar source scene/profile/generation mismatch"
+        );
+        Ok(())
+    }
+}
+pub struct ReadyCityAvatars {
+    owner: ModelIdentity,
+    renderer: Arc<()>,
+    scene: Option<SceneOwner>,
+    body: Streams,
+    phone: Streams,
+    materials: Vec<MaterialDraw>,
+    _textures: Vec<wgpu::Texture>,
+    _sampler: wgpu::Sampler,
+    texture_bytes: u64,
+    pose: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    legacy: [wgpu::RenderPipeline; 2],
+    source: Option<[wgpu::RenderPipeline; 2]>,
+    frame: Frame,
+    /// Existing cold asset preparation's temporary single-pose buffer, dropped
+    /// before Ready. Static assets are moved, never duplicated in the bank.
+    pub preparation_pose_overlap_bytes: u64,
+}
+impl ReadyCityAvatars {
+    pub fn owns(&self, source: &AvatarSource) -> bool {
+        source.owns(&self.owner)
+    }
+    pub fn status(&self) -> Status {
+        self.frame.status
+    }
+    pub fn buffer_bytes(&self) -> u64 {
+        self.body.bytes()
+            + self.phone.bytes()
+            + self.pose.size()
+            + self.materials.iter().map(|m| m.uniform.size()).sum::<u64>()
+    }
+    pub fn texture_bytes(&self) -> u64 {
+        self.texture_bytes
+    }
+    pub fn retained_bytes(&self) -> u64 {
+        self.buffer_bytes() + self.texture_bytes()
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() + self.frame.cpu_bytes() - size_of::<Frame>()
+            + self.materials.capacity() * size_of::<MaterialDraw>()
+            + self._textures.capacity() * size_of::<wgpu::Texture>()
+    }
+    fn check(&self, renderer: &Renderer) -> Result<()> {
+        renderer.device_loss.check_owner(&renderer.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &renderer.hatch_owner),
+            "city avatar renderer owner mismatch"
+        );
+        match (&self.scene, &renderer.source_scene) {
+            (Some(owner), Some(scene)) => {
+                renderer.check_source_owner(scene)?;
+                owner.check(scene)?;
+            }
+            (None, None) => {}
+            _ => anyhow::bail!("city avatar source profile changed; prepare bank again"),
+        }
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        let n = self.frame.status.visible as u32;
+        if n == 0 {
+            return;
+        }
+        let pipelines = if source {
+            self.source.as_ref().unwrap()
+        } else {
+            &self.legacy
+        };
+        pass.set_bind_group(1, &self.bind, &[]);
+        pass.set_pipeline(&pipelines[0]);
+        let draw = |pass: &mut wgpu::RenderPass<'a>, streams: &'a Streams, m: &'a MaterialDraw| {
+            pass.set_bind_group(2, &m.bind, &[]);
+            pass.set_vertex_buffer(0, streams.vertices.slice(..));
+            pass.set_vertex_buffer(1, streams.surface.slice(..));
+            pass.set_index_buffer(streams.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(m.indices.clone(), 0, 0..n);
+        };
+        for m in &self.materials[..self.materials.len() - 1] {
+            draw(pass, &self.body, m);
+            stats.actor_draws += 1;
+            stats.city_avatar_draws += 1;
+            stats.triangles += u64::from(m.indices.end - m.indices.start) * u64::from(n) / 3;
+        }
+        if self.frame.status.phones > 0 {
+            pass.set_pipeline(&pipelines[1]);
+            draw(pass, &self.phone, self.materials.last().unwrap());
+            stats.actor_draws += 1;
+            stats.city_avatar_draws += 1;
+            // Hidden phone instances clip in the vertex stage; count submitted
+            // triangles consistently with the other renderer diagnostics.
+            stats.triangles += 12 * u64::from(n);
+        }
+        stats.city_avatar_instances += u64::from(n);
+    }
+}
+fn pipelines(
+    renderer: &Renderer,
+    code: String,
+    pose: &wgpu::BindGroupLayout,
+    material: &wgpu::BindGroupLayout,
+    shared: Option<&wgpu::BindGroupLayout>,
+    samples: u32,
+) -> [wgpu::RenderPipeline; 2] {
+    let mut layouts = vec![Some(&renderer.camera_layout), Some(pose), Some(material)];
+    if let Some(shared) = shared {
+        layouts.push(Some(shared));
+    }
+    let layout = renderer
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("retained instanced civilian layouts"),
+            bind_group_layouts: &layouts,
+            immediate_size: 0,
+        });
+    let module = renderer
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("retained instanced civilian source variant"),
+            source: wgpu::ShaderSource::Wgsl(code.into()),
+        });
+    [false, true].map(|phone| {
+        renderer
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("shared civilian body/phone instanced"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(if phone { "vs_phone" } else { "vs_body" }),
+                    compilation_options: Default::default(),
+                    buffers: &vertex_layouts().map(Some),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(if phone { "fs_phone" } else { "fs_body" }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: if shared.is_some() {
+                            SCENE_FORMAT
+                        } else {
+                            renderer.format
+                        },
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: phone.then_some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
+            })
+    })
+}
+impl Renderer {
+    /// Cold AFTER SourceScene installation (or legacy-only when no scene).
+    /// The retained CPU source/controller stay host-owned for loss recovery.
+    pub async fn prepare_city_avatars(
+        &self,
+        source: &PreparedAvatar,
+        capacity: u8,
+    ) -> Result<ReadyCityAvatars> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let capacity = usize::from(capacity);
+        let bytes = gpu_bytes(source, &self.device.limits(), capacity)?;
+        let frame = Frame::new(capacity)?;
+        let scene = self.source_scene.as_ref().map(SceneOwner::new);
+        if let Some(scene) = &self.source_scene {
+            self.check_source_owner(scene)?;
+        }
+        let legacy_code = shader(None)?;
+        let source_code = scene
+            .as_ref()
+            .map(|s| shader(Some(s.profile)))
+            .transpose()?;
+        let shared_layout = if let Some(scene) = &scene {
+            let light = self
+                .shared_lighting
+                .as_ref()
+                .context("city avatar shared lighting missing")?;
+            Some(
+                if scene.profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                    &self
+                        .shared_atmosphere
+                        .as_ref()
+                        .context("city avatar atmosphere missing")?
+                        .layout
+                } else {
+                    light.layout()
+                },
+            )
+        } else {
+            None
+        };
+        // Reuse qualified authored assets/material preparation. Move them out;
+        // its single-pose buffer/layout/pipelines are cold transient resources.
+        let ReadyAvatar {
+            owner,
+            renderer,
+            body,
+            phone,
+            materials,
+            _textures,
+            _sampler,
+            texture_bytes,
+            material_layout,
+            pose: old_pose,
+            ..
+        } = self.prepare_avatar(source).await?;
+        let overlap = old_pose.size();
+        drop(old_pose);
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pose_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("shared civilian pose storage"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            (capacity * PACKED_POSE_BYTES) as u64,
+                        ),
+                    },
+                    count: None,
+                }],
+            });
+        let pose = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("retained civilian pose bank"),
+                contents: &vec![0u8; capacity * PACKED_POSE_BYTES],
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("one retained civilian pose bind"),
+            layout: &pose_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: pose.as_entire_binding(),
+            }],
+        });
+        let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
+        let source_pipelines = if let (Some(code), Some(scene)) = (source_code, scene.as_ref()) {
+            Some(pipelines(
+                self,
+                code,
+                &pose_layout,
+                &material_layout,
+                shared_layout,
+                scene.samples,
+            ))
+        } else {
+            None
+        };
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submission = self.queue.submit([]);
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .context("bounded city avatar preparation wait")?;
+        let validation = validation.await;
+        let oom = oom.await;
+        if let Some(error) = validation.or(oom) {
+            anyhow::bail!("city avatar GPU preparation: {error}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let ready = ReadyCityAvatars {
+            owner,
+            renderer,
+            scene,
+            body,
+            phone,
+            materials,
+            _textures,
+            _sampler,
+            texture_bytes,
+            pose,
+            bind,
+            legacy,
+            source: source_pipelines,
+            frame,
+            preparation_pose_overlap_bytes: overlap,
+        };
+        ensure!(
+            ready.retained_bytes() <= super::MAX_AVATAR_GPU_BYTES as u64,
+            "city avatar GPU budget exceeded"
+        );
+        debug_assert_eq!(ready.buffer_bytes(), bytes.buffers);
+        debug_assert_eq!(ready.texture_bytes(), bytes.textures);
+        ready.check(self)?;
+        Ok(ready)
+    }
+    pub fn install_city_avatars(
+        &mut self,
+        ready: ReadyCityAvatars,
+        source: &AvatarSource,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(
+            ready.owns(source),
+            "city avatar install model owner mismatch"
+        );
+        self.city_avatars = Some(ready);
+        Ok(())
+    }
+    pub fn update_city_avatars(
+        &mut self,
+        source: &AvatarSource,
+        instances: &[Instance<'_>],
+    ) -> Result<()> {
+        let ready = self
+            .city_avatars
+            .as_ref()
+            .context("city avatars not prepared")?;
+        ready.check(self)?;
+        ensure!(
+            ready.owns(source),
+            "city avatar update model owner mismatch"
+        );
+        let ready = self.city_avatars.as_mut().unwrap();
+        ready.frame.prepare(source, instances)?;
+        if !ready.frame.packed.is_empty() {
+            let bytes = bytemuck::cast_slice(&ready.frame.packed);
+            self.queue.write_buffer(&ready.pose, 0, bytes);
+            if self.profiling {
+                let mut uploads = self.uploads.lock().unwrap();
+                uploads.0 += bytes.len() as u64;
+                uploads.1 += 1;
+            }
+        }
+        Ok(())
+    }
+    pub fn clear_city_avatars(&mut self) {
+        if let Some(ready) = &mut self.city_avatars {
+            ready.frame.clear();
+        }
+    }
+    pub(crate) fn check_city_avatars_source(&self) -> Result<()> {
+        if let Some(ready) = &self.city_avatars {
+            ready.check(self)?;
+            ensure!(
+                ready.source.is_some(),
+                "city avatar bank requires source-profile preparation"
+            );
+        }
+        Ok(())
+    }
+    pub fn city_avatars_ready(&self) -> bool {
+        self.city_avatars
+            .as_ref()
+            .is_some_and(|r| r.check(self).is_ok())
+    }
+    pub fn city_avatar_status(&self) -> Status {
+        self.city_avatars
+            .as_ref()
+            .map_or_else(Status::default, ReadyCityAvatars::status)
+    }
+    pub fn retained_city_avatar_buffer_bytes(&self) -> u64 {
+        self.city_avatars
+            .as_ref()
+            .map_or(0, ReadyCityAvatars::buffer_bytes)
+    }
+    pub fn retained_city_avatar_texture_bytes(&self) -> u64 {
+        self.city_avatars
+            .as_ref()
+            .map_or(0, ReadyCityAvatars::texture_bytes)
+    }
+    pub fn retained_city_avatar_bytes(&self) -> u64 {
+        self.retained_city_avatar_buffer_bytes() + self.retained_city_avatar_texture_bytes()
+    }
+    pub fn retained_city_avatar_cpu_bytes(&self) -> usize {
+        self.city_avatars
+            .as_ref()
+            .map_or(0, ReadyCityAvatars::retained_cpu_bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{
+        city_identity::CityIds,
+        network::{GraphBudget, GraphLimits},
+    };
+    use sop_world::models::avatar::{AvatarAppearance, AvatarChoice};
+    fn prepared() -> PreparedAvatar {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+        let read = |n| std::fs::read(root.join(n)).unwrap();
+        PreparedAvatar::prepare(
+            AvatarChoice::new(9).unwrap(),
+            &read("male-adult-07.glb"),
+            &read("clips.bin"),
+            &read("actions.bin"),
+            AvatarAppearance {
+                look: None,
+                outfit: -1,
+            },
+        )
+        .unwrap()
+    }
+    #[test]
+    fn actual_m013_bank_shares_assets_and_has_bounded_explicit_capacity() {
+        let p = prepared();
+        let one = gpu_bytes(&p, &wgpu::Limits::default(), 1).unwrap();
+        let eight = gpu_bytes(&p, &wgpu::Limits::default(), 8).unwrap();
+        assert_eq!(one.textures, 38_098_248);
+        assert_eq!(eight.textures, one.textures);
+        assert_eq!(eight.buffers - one.buffers, 7 * PACKED_POSE_BYTES as u64);
+        assert!(eight.total() < super::super::MAX_AVATAR_GPU_BYTES as u64);
+        for cap in [0, 9, usize::MAX] {
+            assert!(validate_limits(&wgpu::Limits::default(), cap).is_err());
+            assert!(Frame::new(cap).is_err());
+        }
+        let limits = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 0,
+            ..Default::default()
+        };
+        assert!(validate_limits(&limits, 1).is_err());
+        println!(
+            "M013 city bank cap1 buffers={} textures={} total={}, cap8 buffers={} CPU posecapacity={}",
+            one.buffers,
+            one.textures,
+            one.total(),
+            eight.buffers,
+            8 * PACKED_POSE_BYTES
+        );
+    }
+    #[test]
+    fn real_id_reordering_phone_flags_and_wrong_packet_rejection_are_atomic_without_allocations() {
+        let p = prepared();
+        let controller = p.controller(1, 1).unwrap();
+        let packet = p.pose(&controller).unwrap();
+        let phone = AvatarDrawPacket::new(
+            &p.source,
+            controller.evaluator(),
+            glam::DMat4::IDENTITY,
+            p.dye,
+            &p.phone,
+            true,
+        )
+        .unwrap();
+        let foreign = prepared();
+        let fc = foreign.controller(1, 1).unwrap();
+        let foreign_packet = foreign.pose(&fc).unwrap();
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, MAX_INSTANCES).unwrap();
+        let leases: Vec<_> = (0..MAX_INSTANCES)
+            .map(|_| ids.allocate().unwrap())
+            .collect();
+        let mut instances: [Instance<'_>; MAX_INSTANCES] = std::array::from_fn(|i| Instance {
+            id: leases[i].id(),
+            packet: if i == 0 { &phone } else { &packet },
+        });
+        let mut frame = Frame::new(MAX_INSTANCES).unwrap();
+        let cap = frame.cpu_bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for _ in 0..64 {
+            instances.rotate_left(1);
+            frame.prepare(&p.source, &instances).unwrap();
+        }
+        let n = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(frame.cpu_bytes(), cap);
+        assert_eq!(frame.status.visible, 8);
+        assert_eq!(frame.status.phones, 1);
+        for (i, v) in instances.iter().enumerate() {
+            assert_eq!(frame.status.ids[i], v.id.encoded());
+            assert_eq!(
+                frame.packed[i].control[0],
+                u32::from(v.packet.phone_visible())
+            );
+            assert_eq!(
+                &bytemuck::bytes_of(&frame.packed[i].pose)[..v.packet.upload_bytes()],
+                v.packet.bytes()
+            );
+        }
+        let before = bytemuck::cast_slice::<Packed, u8>(&frame.packed).to_vec();
+        let mut bad = instances;
+        bad[0].packet = &foreign_packet;
+        assert!(frame.prepare(&p.source, &bad).is_err());
+        let mut bad = instances;
+        bad[0].id = bad[1].id;
+        assert!(frame.prepare(&p.source, &bad).is_err());
+        let oversized: Vec<_> = instances
+            .iter()
+            .copied()
+            .chain(instances[..1].iter().copied())
+            .collect();
+        assert!(frame.prepare(&p.source, &oversized).is_err());
+        assert_eq!(bytemuck::cast_slice::<Packed, u8>(&frame.packed), before);
+        frame.clear();
+        assert_eq!(frame.status.visible, 0);
+        assert_eq!(frame.cpu_bytes(), cap);
+        // A recycled slot's actual CityId generation never aliases the prior ID.
+        let single = CityIds::new(&budget, 1).unwrap();
+        let lease = single.allocate().unwrap();
+        let old = lease.id();
+        drop(lease);
+        let lease = single.allocate().unwrap();
+        assert_ne!(old, lease.id());
+    }
+    #[test]
+    fn all_three_shader_variants_preserve_full_skin_and_instance_owned_fragment_inputs() {
+        for profile in [
+            None,
+            Some(SourceProfile::BaseLightingNoPost),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost),
+        ] {
+            let code = shader(profile).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+            let (_, ty) = module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some("CityPose"))
+                .unwrap();
+            let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!()
+            };
+            assert_eq!(*span, PACKED_POSE_BYTES as u32);
+            assert_eq!(members[1].offset, 5376);
+            assert!(code.contains("@builtin(instance_index)"));
+            assert!(code.contains("@interpolate(flat) person:u32"));
+            assert!(code.contains("let pose=poses[in.person].pose;"));
+            assert!(code.contains("poses[instance].control.x==0u"));
+            assert!(!code.contains("var<uniform> pose:Pose"));
+        }
+    }
+    #[test]
+    fn scene_identity_generation_profile_samples_and_async_send_contract_are_explicit() {
+        let token = Arc::new(());
+        let owner = SceneOwner {
+            token: token.clone(),
+            generation: 7,
+            profile: SourceProfile::BaseLightingAtmosphereNoPost,
+            samples: 4,
+        };
+        owner.check_parts(&token, 7, owner.profile, 4).unwrap();
+        assert!(
+            owner
+                .check_parts(&Arc::new(()), 7, owner.profile, 4)
+                .is_err()
+        );
+        assert!(owner.check_parts(&token, 8, owner.profile, 4).is_err());
+        assert!(
+            owner
+                .check_parts(&token, 7, SourceProfile::BaseLightingNoPost, 4)
+                .is_err()
+        );
+        assert!(owner.check_parts(&token, 7, owner.profile, 1).is_err());
+        fn compile_send(renderer: &Renderer, source: &PreparedAvatar) {
+            fn send(_: impl Send) {}
+            send(renderer.prepare_city_avatars(source, 1));
+        }
+        let _ = compile_send;
+    }
+}

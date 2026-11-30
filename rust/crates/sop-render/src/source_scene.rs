@@ -311,6 +311,9 @@ pub struct ReadySourceScene {
     dome: Option<wgpu::RenderPipeline>,
 }
 impl ReadySourceScene {
+    pub(super) fn city_token(&self) -> &Arc<()> {
+        &self.token
+    }
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -450,7 +453,7 @@ impl Renderer {
             .as_ref()
             .map_or(0, ReadySourceScene::buffer_bytes)
     }
-    fn check_source_owner(&self, scene: &ReadySourceScene) -> Result<()> {
+    pub(super) fn check_source_owner(&self, scene: &ReadySourceScene) -> Result<()> {
         ensure!(
             Arc::ptr_eq(&self.lighting_owner, &scene.renderer)
                 && self.source_generation == scene.generation,
@@ -982,6 +985,7 @@ impl Renderer {
             .as_ref()
             .context("source scene not installed")?;
         self.check_source_owner(source)?;
+        self.check_city_avatars_source()?;
         ensure!(
             Arc::ptr_eq(&self.lighting_owner, &target.renderer)
                 && Arc::ptr_eq(&source.token, &target.scene)
@@ -1279,6 +1283,12 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
                 cars.draw(&mut pass, source.traffic.as_ref().unwrap(), &mut stats);
+            }
+            if let Some(people) = &self.city_avatars {
+                people.draw(&mut pass, &mut stats, true);
+                // The next canopy/simple actor family keeps an explicitly
+                // empty material slot, unlike the civilian texture material.
+                pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);
