@@ -75,10 +75,7 @@ struct Stats {
     peak: usize,
     live: usize,
 }
-fn measure(
-    f: impl FnOnce() -> Result<Image, Error>,
-    fail_at: usize,
-) -> (Result<Image, Error>, Stats) {
+fn measure<T, E>(f: impl FnOnce() -> Result<T, E>, fail_at: usize) -> (Result<T, E>, Stats) {
     ALLOCS.with(|n| n.set(0));
     LIVE.with(|n| n.set(0));
     PEAK.with(|n| n.set(0));
@@ -92,6 +89,50 @@ fn measure(
     };
     TRACK.with(|n| n.set(false));
     (result, stats)
+}
+
+#[test]
+fn terrain_triangulation_allocations_are_fallible_and_charged() {
+    use crate::ground_subdivision::{Budget, Error as GroundError, Limits};
+    use crate::terrain_cut::earcut::triangulate_in;
+    let points = [
+        [0., 0.],
+        [8., 0.],
+        [8., 8.],
+        [0., 8.],
+        [2., 2.],
+        [6., 2.],
+        [6., 6.],
+        [2., 6.],
+    ];
+    let make = || Budget {
+        limits: Limits::default(),
+        bytes: 0,
+        peak: 0,
+        work: 0,
+    };
+    let mut b = make();
+    let (out, stats) = measure(|| triangulate_in(&points, &[4], &mut b), 0);
+    let out = out.unwrap();
+    assert_eq!(out.len(), 24);
+    assert!(stats.peak <= b.peak);
+    assert_eq!(stats.live, out.capacity() * std::mem::size_of::<usize>());
+    assert_eq!(b.bytes, stats.live);
+    eprintln!(
+        "Earcut allocation peak={} <= charged={}, allocations={}",
+        stats.peak, b.peak, stats.allocs
+    );
+    drop(out);
+    for fail in 1..=stats.allocs {
+        let mut b = make();
+        let (result, stats) = measure(|| triangulate_in(&points, &[4], &mut b), fail);
+        assert!(
+            matches!(result, Err(GroundError::Allocation)),
+            "allocation {fail}"
+        );
+        assert_eq!(stats.live, 0);
+        assert_eq!(b.bytes, 0);
+    }
 }
 #[derive(Deserialize)]
 struct Fixture {

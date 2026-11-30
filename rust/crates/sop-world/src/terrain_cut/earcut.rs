@@ -19,7 +19,9 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 */
-use anyhow::{Result, ensure};
+use crate::ground_subdivision::{Budget, Error, Limits};
+use std::{convert::Infallible, mem::size_of};
+type Result<T> = std::result::Result<T, Error<Infallible>>;
 #[derive(Clone, Copy)]
 struct Node {
     i: usize,
@@ -28,10 +30,10 @@ struct Node {
     next: usize,
     steiner: bool,
 }
-struct Cutter {
+struct Cutter<'a> {
     n: Vec<Node>,
     triangles: Vec<usize>,
-    budget: usize,
+    budget: &'a mut Budget,
 }
 fn area(p: [f64; 2], q: [f64; 2], r: [f64; 2]) -> f64 {
     (q[1] - p[1]) * (r[0] - q[0]) - (q[0] - p[0]) * (r[1] - q[1])
@@ -69,14 +71,14 @@ fn intersects(p: [f64; 2], q: [f64; 2], r: [f64; 2], s: [f64; 2]) -> bool {
         || (o3 == 0 && on(r, p, s))
         || (o4 == 0 && on(r, q, s))
 }
-impl Cutter {
+impl Cutter<'_> {
     fn tick(&mut self) -> Result<()> {
-        ensure!(self.budget > 0, "terrain triangulation exceeds work budget");
-        self.budget -= 1;
-        Ok(())
+        self.budget.take(1)
     }
-    fn node(&mut self, i: usize, p: [f64; 2]) -> usize {
+    fn node(&mut self, i: usize, p: [f64; 2]) -> Result<usize> {
         let id = self.n.len();
+        self.budget.reserve(&mut self.n, id + 1, 262_144)?;
+        self.tick()?;
         self.n.push(Node {
             i,
             p,
@@ -84,10 +86,10 @@ impl Cutter {
             next: id,
             steiner: false,
         });
-        id
+        Ok(id)
     }
-    fn insert(&mut self, i: usize, p: [f64; 2], last: Option<usize>) -> usize {
-        let id = self.node(i, p);
+    fn insert(&mut self, i: usize, p: [f64; 2], last: Option<usize>) -> Result<usize> {
+        let id = self.node(i, p)?;
         if let Some(last) = last {
             let next = self.n[last].next;
             self.n[id].prev = last;
@@ -95,7 +97,7 @@ impl Cutter {
             self.n[next].prev = id;
             self.n[last].next = id;
         }
-        id
+        Ok(id)
     }
     fn remove(&mut self, p: usize) {
         let n = self.n[p];
@@ -108,24 +110,25 @@ impl Cutter {
         start: usize,
         end: usize,
         clockwise: bool,
-    ) -> Option<usize> {
+    ) -> Result<Option<usize>> {
         if start >= end {
-            return None;
+            return Ok(None);
         }
         let mut sum = 0.;
         let mut j = end - 1;
         for i in start..end {
+            self.tick()?;
             sum += (data[j][0] - data[i][0]) * (data[i][1] + data[j][1]);
             j = i;
         }
         let mut last = None;
         if clockwise == (sum > 0.) {
             for (i, &p) in data.iter().enumerate().take(end).skip(start) {
-                last = Some(self.insert(i, p, last));
+                last = Some(self.insert(i, p, last)?);
             }
         } else {
             for i in (start..end).rev() {
-                last = Some(self.insert(i, data[i], last));
+                last = Some(self.insert(i, data[i], last)?);
             }
         }
         let mut last = last.unwrap();
@@ -133,7 +136,7 @@ impl Cutter {
             self.remove(last);
             last = self.n[last].next;
         }
-        Some(last)
+        Ok(Some(last))
     }
     fn a(&self, p: usize, q: usize, r: usize) -> f64 {
         area(self.n[p].p, self.n[q].p, self.n[r].p)
@@ -197,10 +200,10 @@ impl Cutter {
             self.a(a, b, n.prev) < 0. || self.a(a, n.next, b) < 0.
         }
     }
-    fn split(&mut self, a: usize, b: usize) -> usize {
+    fn split(&mut self, a: usize, b: usize) -> Result<usize> {
         let (an, bp) = (self.n[a].next, self.n[b].prev);
-        let a2 = self.node(self.n[a].i, self.n[a].p);
-        let b2 = self.node(self.n[b].i, self.n[b].p);
+        let a2 = self.node(self.n[a].i, self.n[a].p)?;
+        let b2 = self.node(self.n[b].i, self.n[b].p)?;
         self.n[a].next = b;
         self.n[b].prev = a;
         self.n[a2].next = an;
@@ -209,7 +212,7 @@ impl Cutter {
         self.n[a2].prev = b2;
         self.n[bp].next = b2;
         self.n[b2].prev = bp;
-        b2
+        Ok(b2)
     }
     fn bridge(&mut self, hole: usize, outer: usize) -> Result<Option<usize>> {
         let [hx, hy] = self.n[hole].p;
@@ -332,8 +335,7 @@ impl Cutter {
                 && self.local(a, b)
                 && self.local(b, a)
             {
-                self.triangles
-                    .extend([self.n[a].i, self.n[p].i, self.n[b].i]);
+                self.emit([self.n[a].i, self.n[p].i, self.n[b].i])?;
                 self.remove(p);
                 self.remove(pn);
                 p = b;
@@ -347,18 +349,16 @@ impl Cutter {
         self.filter(p, None)
     }
     fn cut(&mut self, mut ear: usize, pass: u8, depth: usize) -> Result<()> {
-        ensure!(
-            depth <= 128,
-            "terrain triangulation recursion exceeds budget"
-        );
+        if depth > 128 {
+            return Err(Error::Limit);
+        }
         let mut stop = ear;
         while self.n[ear].prev != self.n[ear].next {
             self.tick()?;
             let prev = self.n[ear].prev;
             let next = self.n[ear].next;
             if self.ear(ear)? {
-                self.triangles
-                    .extend([self.n[prev].i, self.n[ear].i, self.n[next].i]);
+                self.emit([self.n[prev].i, self.n[ear].i, self.n[next].i])?;
                 self.remove(ear);
                 ear = self.n[next].next;
                 stop = ear;
@@ -378,11 +378,12 @@ impl Cutter {
             } else {
                 let mut a = ear;
                 'split: loop {
+                    self.tick()?;
                     let mut b = self.n[self.n[a].next].next;
                     while b != self.n[a].prev {
                         self.tick()?;
                         if self.n[a].i != self.n[b].i && self.diagonal(a, b)? {
-                            let c = self.split(a, b);
+                            let c = self.split(a, b)?;
                             let a = self.filter(a, Some(self.n[a].next))?;
                             let c = self.filter(c, Some(self.n[c].next))?;
                             self.cut(a, 0, depth + 1)?;
@@ -401,22 +402,54 @@ impl Cutter {
         }
         Ok(())
     }
+    fn emit(&mut self, triangle: [usize; 3]) -> Result<()> {
+        let needed = self.triangles.len().checked_add(3).ok_or(Error::Limit)?;
+        self.budget
+            .reserve(&mut self.triangles, needed, self.budget.limits.indices)?;
+        self.budget.take(3)?;
+        self.triangles.extend(triangle);
+        Ok(())
+    }
 }
-pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> Result<Vec<usize>> {
-    ensure!(
-        data.len() <= 65_536 && data.iter().flatten().all(|v| v.is_finite()),
-        "invalid terrain triangulation vertices"
-    );
-    ensure!(
-        holes.windows(2).all(|h| h[0] < h[1]) && holes.iter().all(|&h| h > 0 && h < data.len()),
-        "invalid terrain triangulation holes"
-    );
+/// Internal adaptive-ground entry point. The caller charges its owned input
+/// buffers; this function retains cumulative work/peak and leaves returned index
+/// capacity charged. Scratch is retired on both success and failure.
+pub(crate) fn triangulate_in(
+    data: &[[f64; 2]],
+    holes: &[usize],
+    budget: &mut Budget,
+) -> Result<Vec<usize>> {
+    let baseline = budget.bytes;
+    let result = triangulate_job(data, holes, budget);
+    budget.bytes = baseline
+        + result
+            .as_ref()
+            .map_or(0, |v| v.capacity() * size_of::<usize>());
+    result
+}
+fn triangulate_job(data: &[[f64; 2]], holes: &[usize], budget: &mut Budget) -> Result<Vec<usize>> {
+    if data.len() > 65_536 || holes.len() > 65_535 {
+        return Err(Error::Limit);
+    }
+    budget.take(
+        data.len()
+            .checked_mul(2)
+            .and_then(|n| holes.len().checked_mul(2).and_then(|h| n.checked_add(h)))
+            .ok_or(Error::Limit)?,
+    )?;
+    if !data.iter().flatten().all(|v| v.is_finite())
+        || !holes.windows(2).all(|h| h[0] < h[1])
+        || !holes.iter().all(|&h| h > 0 && h < data.len())
+    {
+        return Err(Error::Invalid);
+    }
+    budget.add(size_of::<Cutter>() + size_of::<Vec<usize>>() * 2)?;
     let mut c = Cutter {
-        n: Vec::with_capacity(data.len() + holes.len() * 2),
+        n: Vec::new(),
         triangles: Vec::new(),
-        budget: 8_000_000,
+        budget,
     };
-    let Some(mut outer) = c.ring(data, 0, holes.first().copied().unwrap_or(data.len()), true)
+    let Some(mut outer) = c.ring(data, 0, holes.first().copied().unwrap_or(data.len()), true)?
     else {
         return Ok(Vec::new());
     };
@@ -431,7 +464,7 @@ pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> Result<Vec<usiz
                 start,
                 holes.get(i + 1).copied().unwrap_or(data.len()),
                 false,
-            )
+            )?
             .unwrap();
         if c.n[list].next == list {
             c.n[list].steiner = true;
@@ -439,6 +472,7 @@ pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> Result<Vec<usiz
         let mut left = list;
         let mut p = list;
         loop {
+            c.tick()?;
             let a = c.n[p].p;
             let b = c.n[left].p;
             if a[0] < b[0] || (a[0] == b[0] && a[1] < b[1]) {
@@ -449,9 +483,10 @@ pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> Result<Vec<usiz
                 break;
             }
         }
+        c.budget.reserve(&mut queue, i + 1, 65_535)?;
         queue.push(left);
     }
-    queue.sort_by(|&a, &b| {
+    let compare = |a: usize, b: usize| {
         let x = c.n[a].p;
         let y = c.n[b].p;
         let xn = c.n[c.n[a].next].p;
@@ -463,14 +498,172 @@ pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> Result<Vec<usiz
                     .partial_cmp(&((yn[1] - y[1]) / (yn[0] - y[0])))
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
-    });
-    for h in queue {
+    };
+    // Stable bottom-up merge preserves the original stable hole comparator,
+    // including ties, without the standard sort's hidden scratch allocation.
+    let mut scratch = Vec::new();
+    c.budget.reserve(&mut scratch, queue.len(), 65_535)?;
+    c.budget.take(queue.len())?;
+    scratch.resize(queue.len(), 0usize);
+    let mut width = 1usize;
+    while width < queue.len() {
+        for start in (0..queue.len()).step_by(width * 2) {
+            let mid = (start + width).min(queue.len());
+            let end = (mid + width).min(queue.len());
+            let (mut a, mut b) = (start, mid);
+            for output in &mut scratch[start..end] {
+                c.budget.take(1)?;
+                if b == end || (a < mid && compare(queue[a], queue[b]).is_le()) {
+                    *output = queue[a];
+                    a += 1;
+                } else {
+                    *output = queue[b];
+                    b += 1;
+                }
+            }
+        }
+        std::mem::swap(&mut queue, &mut scratch);
+        width *= 2;
+    }
+    for &h in &queue {
+        c.tick()?;
         if let Some(bridge) = c.bridge(h, outer)? {
-            let reverse = c.split(bridge, h);
+            let reverse = c.split(bridge, h)?;
             c.filter(reverse, Some(c.n[reverse].next))?;
             outer = c.filter(bridge, Some(c.n[bridge].next))?;
         }
     }
     c.cut(outer, 0, 0)?;
     Ok(c.triangles)
+}
+pub(crate) fn triangulate(data: &[[f64; 2]], holes: &[usize]) -> anyhow::Result<Vec<usize>> {
+    let mut budget = Budget {
+        limits: Limits {
+            work: 8_000_000,
+            ..Limits::default()
+        },
+        bytes: 0,
+        peak: 0,
+        work: 0,
+    };
+    triangulate_in(data, holes, &mut budget)
+        .map_err(|e| anyhow::anyhow!("terrain triangulation: {e:?}"))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    struct Fixture {
+        cases: Vec<Case>,
+    }
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        data: Vec<[f64; 2]>,
+        holes: Vec<usize>,
+        indices: Vec<usize>,
+    }
+    fn budget() -> Budget {
+        Budget {
+            limits: Limits::default(),
+            bytes: 321,
+            peak: 999,
+            work: 123,
+        }
+    }
+    #[test]
+    fn actual_source_earcut_indices_and_cumulative_frontiers() {
+        let f: Fixture = serde_json::from_slice(
+            &crate::unpack(include_bytes!(
+                "../../../../tests/fixtures/ground-triangulation.json.gz"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let (mut maximum_peak, mut maximum_work) = (0, 0);
+        for c in f.cases {
+            let mut b = budget();
+            let out = triangulate_in(&c.data, &c.holes, &mut b).unwrap();
+            assert_eq!(out, c.indices, "{}", c.name);
+            assert_eq!(b.bytes, 321 + out.capacity() * size_of::<usize>());
+            assert!(b.peak >= 999 && b.work >= 123);
+            maximum_peak = maximum_peak.max(b.peak);
+            maximum_work = maximum_work.max(b.work);
+            let (peak, work) = (b.peak, b.work);
+            drop(out);
+            let mut exact = budget();
+            exact.limits.bytes = peak;
+            exact.limits.work = work;
+            assert_eq!(
+                triangulate_in(&c.data, &c.holes, &mut exact).unwrap(),
+                c.indices
+            );
+            if peak > 999 {
+                let mut low = budget();
+                low.limits.bytes = peak - 1;
+                assert!(
+                    matches!(
+                        triangulate_in(&c.data, &c.holes, &mut low),
+                        Err(Error::Limit)
+                    ),
+                    "{} byte frontier",
+                    c.name
+                );
+                assert_eq!(low.bytes, 321);
+            }
+            if work > 123 {
+                let mut low = budget();
+                low.limits.work = work - 1;
+                assert!(
+                    matches!(
+                        triangulate_in(&c.data, &c.holes, &mut low),
+                        Err(Error::Limit)
+                    ),
+                    "{} work frontier",
+                    c.name
+                );
+                assert_eq!(low.bytes, 321);
+            }
+        }
+        eprintln!(
+            "76 source Earcut cases max charged heap={maximum_peak}, max cumulative work={maximum_work}"
+        );
+    }
+    #[test]
+    fn invalid_inputs_and_retained_outputs_cannot_reset_cumulative_budget() {
+        let square = [[0., 0.], [4., 0.], [4., 4.], [0., 4.]];
+        let mut b = budget();
+        assert!(matches!(
+            triangulate_in(&square, &[2, 1], &mut b),
+            Err(Error::Invalid)
+        ));
+        assert!(matches!(
+            triangulate_in(&[[f64::NAN, 0.]], &[], &mut b),
+            Err(Error::Invalid)
+        ));
+        assert_eq!(b.bytes, 321);
+        let first = triangulate_in(&square, &[], &mut b).unwrap();
+        let bytes = b.bytes;
+        let work = b.work;
+        let second = triangulate_in(&square, &[], &mut b).unwrap();
+        assert_eq!(b.bytes, bytes + second.capacity() * size_of::<usize>());
+        assert!(b.work > work);
+        let peak = b.peak;
+        b.limits.bytes = peak - 1;
+        assert!(matches!(
+            triangulate_in(&square, &[], &mut b),
+            Err(Error::Limit)
+        ));
+        assert_eq!(
+            b.bytes,
+            321 + (first.capacity() + second.capacity()) * size_of::<usize>()
+        );
+        b.limits.bytes = Limits::default().bytes;
+        b.limits.indices = 5;
+        assert!(matches!(
+            triangulate_in(&square, &[], &mut b),
+            Err(Error::Limit)
+        ));
+    }
 }

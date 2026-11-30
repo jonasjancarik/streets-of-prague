@@ -58,21 +58,21 @@ pub enum Error<E> {
     Allocation,
     Refine(E),
 }
-struct Budget {
-    limits: Limits,
-    bytes: usize,
-    peak: usize,
-    work: u64,
+pub(crate) struct Budget {
+    pub(crate) limits: Limits,
+    pub(crate) bytes: usize,
+    pub(crate) peak: usize,
+    pub(crate) work: u64,
 }
 impl Budget {
-    fn take<E>(&mut self, n: usize) -> Result<(), Error<E>> {
+    pub(crate) fn take<E>(&mut self, n: usize) -> Result<(), Error<E>> {
         self.work = self.work.checked_add(n as u64).ok_or(Error::Limit)?;
         if self.work > self.limits.work {
             return Err(Error::Limit);
         }
         Ok(())
     }
-    fn add<E>(&mut self, n: usize) -> Result<(), Error<E>> {
+    pub(crate) fn add<E>(&mut self, n: usize) -> Result<(), Error<E>> {
         self.bytes = self.bytes.checked_add(n).ok_or(Error::Limit)?;
         if self.bytes > self.limits.bytes {
             return Err(Error::Limit);
@@ -80,10 +80,10 @@ impl Budget {
         self.peak = self.peak.max(self.bytes);
         Ok(())
     }
-    fn release(&mut self, n: usize) {
+    pub(crate) fn release(&mut self, n: usize) {
         self.bytes -= n;
     }
-    fn reserve<T: Copy, E>(
+    pub(crate) fn reserve<T: Copy, E>(
         &mut self,
         v: &mut Vec<T>,
         needed: usize,

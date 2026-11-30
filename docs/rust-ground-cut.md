@@ -32,6 +32,9 @@ The recorded cutter now consumes the bounded segment/cell index directly; all
 ownership and cumulative resource checks are described in
 [step index](rust-ground-step-index.md). Arrangement, triangulation and output
 storage still need a shared metered job budget before native admission.
+The Earcut kernel now accepts that same cumulative budget and fallibly meters
+its own scratch/output, with a separate exact source corpus; see
+[triangulation](rust-ground-triangulation.md).
 
 This is still a reference checkpoint only. The test-only path's collection
 allocations do not establish a cumulative native job bound. Its production
