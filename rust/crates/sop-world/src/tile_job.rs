@@ -22,6 +22,9 @@ pub struct TileBytes {
 pub struct PreparedTile {
     pub world: Arc<World>,
     pub chunks: Vec<crate::chunks::Chunk>,
+    /// Missing legacy graph fields do not masquerade as an empty graph, and
+    /// does not prevent a separately ready collision/render tile from loading.
+    pub navigation: Result<crate::navigation::Input, String>,
     /// Conservative accounting includes a 16x metadata allowance for serde's
     /// pointer-rich arrays/maps. GPU copies and shared index are separate costs.
     pub cpu_budget_bytes: usize,
@@ -104,6 +107,10 @@ impl TileBytes {
             .context("metadata budget overflow")?;
         checked_bytes([metadata_budget])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let navigation = crate::navigation::Input::prepare(&tile).map_err(|e| format!("{e:#}"));
+        let navigation_bytes = navigation
+            .as_ref()
+            .map_or_else(|e| e.capacity(), crate::navigation::Input::retained_bytes);
         let grid = HeightGrid::decode(&unpack(&self.heights)?, &index.terrain, index.reference())?;
         let tin = self
             .tin
@@ -168,10 +175,12 @@ impl TileBytes {
             std::mem::size_of::<PreparedTile>(),
             metadata_budget,
             std::mem::size_of::<World>(),
+            navigation_bytes,
         ])?;
         Ok(PreparedTile {
             world: Arc::new(world),
             chunks,
+            navigation,
             cpu_budget_bytes,
             encoded_bytes: self.encoded_bytes,
         })

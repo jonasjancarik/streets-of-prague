@@ -23,6 +23,7 @@ use winit::event_loop::EventLoopProxy;
 pub struct Streaming {
     pub cache: Cache<PreparedTile>,
     pub coverage: Coverage,
+    pub navigation: crate::navigation::Navigation,
     index: Arc<MapIndex>,
     source: Arc<TrackedAssets>,
     uploads: BTreeMap<Ticket, usize>,
@@ -48,9 +49,12 @@ impl Streaming {
         let ticket = cache.requests()[0];
         let bytes = seed.cpu_budget_bytes;
         cache.finish(ticket, Ok((seed, bytes)));
+        let mut navigation = crate::navigation::Navigation::default();
+        navigation.queue(ticket);
         Ok(Self {
             cache,
             coverage,
+            navigation,
             index,
             source: Arc::new(TrackedAssets {
                 inner: Assets::new(location)?,
@@ -97,10 +101,20 @@ impl Streaming {
                 )?);
             }
             for ticket in self.cache.reconcile(demand)? {
+                self.navigation.retire(ticket);
                 self.uploads.remove(&ticket);
                 renderer.retire_tile(ticket);
             }
             self.last_demand = Some(Instant::now());
+        }
+        if let Some(ticket) = self.navigation.next_ticket() {
+            let began = Instant::now();
+            self.navigation.install_next(&self.cache);
+            self.source.trace.span(
+                format!("navigation_install_{}_{}", ticket.tile.0, ticket.tile.1),
+                began,
+                Some(self.navigation.retained_graph_bytes()),
+            );
         }
         for ticket in self.cache.requests() {
             let source = self.source.clone();
@@ -210,6 +224,7 @@ impl Streaming {
         })
     }
     pub fn retry(&mut self) {
+        self.navigation.retry();
         let ids: Vec<_> = self
             .cache
             .residents()

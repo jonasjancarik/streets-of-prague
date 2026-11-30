@@ -609,3 +609,25 @@ The live fallback remains until complete prepared renderer resources, appearance
 wheel inputs and native view checks qualify replacement. Source recovery/hospital
 selection is also merged and fixture-qualified, with explicit effect/readiness
 contracts; native injury/death/recovery remains an integration gate.
+
+### Streamed navigation receipts and source routing foundation
+
+Complete typed street inputs now reach worker-prepared navigation results.
+Native installs drive/walk receipts by accepted CPU generation, once per frame,
+and releases them on CPU retirement while retained route edges remain charged.
+Surface reset preserves graph identity. A shared 128 MiB graph allocation cap is
+additional to the 768 MiB tile-cache allowance, with separate used-byte reporting.
+Dedicated trace spans preserve installation attribution for later qualification.
+
+Four CPU integration/DTO checks and a live native HTTP fault/reload scene pass.
+One missing start node leaves human collision/rendering ready and navigation
+explicitly failed. After retirement and corrected reload, all 20 navigation tiles
+converge; 311 drive/1,696 walk edges match actual source construction. Graph charge
+is 3,054,335 bytes in that scene. Native strict Clippy and shared Wasm pass.
+See [native navigation](rust-native-navigation.md).
+
+The merged source routing slice passes 15 driving ways, 26 walking searches,
+eight route traces, 204 turn pairs and exact Heap/yield boundary fixtures. Native
+candidate-order/access adapters, route UI, actor scheduling/obstacle/signal inputs,
+full population/assets and responders still gate Stage 6. These preparations do
+not qualify a reduced-density city or native performance.

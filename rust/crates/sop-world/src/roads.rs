@@ -19,6 +19,50 @@ pub struct Street {
     pub tunnel: bool,
     pub level: Option<i32>,
     pub levels: Option<Vec<(f64, i32)>>,
+    /// Optional here so old render-only metadata can still load. Graph admission
+    /// separately requires real source topology; it never invents OSM nodes.
+    pub u: Option<String>,
+    pub v: Option<String>,
+    pub lanes: Option<f64>,
+    #[serde(default)]
+    pub oneway: bool,
+    pub maxspeed: Option<f64>,
+    pub surface: Option<String>,
+    pub park: Option<[Option<sop_core::network::ParkingOrientation>; 2]>,
+    pub kerb: Option<[Option<f64>; 2]>,
+    pub deck: Option<Vec<[f64; 4]>>,
+}
+impl Street {
+    pub fn graph_edge(&self) -> anyhow::Result<sop_core::network::RawStreetEdge> {
+        use anyhow::Context;
+        anyhow::ensure!(
+            !self.id.is_empty() && !self.hw.is_empty(),
+            "street graph identity is absent"
+        );
+        Ok(sop_core::network::RawStreetEdge {
+            id: self.id.clone(),
+            u: self
+                .u
+                .clone()
+                .context("street graph start node is absent")?,
+            v: self.v.clone().context("street graph end node is absent")?,
+            hw: self.hw.clone(),
+            name: self.name.clone(),
+            pts: self.pts.clone(),
+            width: self.width.context("street graph width is absent")?,
+            lanes: self.lanes,
+            oneway: self.oneway,
+            maxspeed: self.maxspeed,
+            bridge: self.bridge,
+            tunnel: self.tunnel,
+            level: self.level,
+            levels: self.levels.clone(),
+            surface: self.surface.clone(),
+            park: self.park,
+            kerb: self.kerb,
+            deck: self.deck.clone(),
+        })
+    }
 }
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Span {

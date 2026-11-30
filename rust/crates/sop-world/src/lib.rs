@@ -11,6 +11,7 @@ pub mod drape;
 pub mod geo;
 pub mod levels;
 pub mod models;
+pub mod navigation;
 pub mod placement;
 pub mod roads;
 pub mod roof_surface;
