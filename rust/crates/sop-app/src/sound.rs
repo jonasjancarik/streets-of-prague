@@ -1,6 +1,7 @@
 //! Source audio event/recipe math. No movement, audio device or guessed events.
 use serde::{Deserialize, Serialize};
 mod context_clock;
+pub mod motion_impact;
 pub use context_clock::{ContextInstallError, ContextRequest, ContextState, SourceContextClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
