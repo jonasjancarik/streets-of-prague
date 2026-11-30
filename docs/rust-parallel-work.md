@@ -36,6 +36,13 @@ CPU-only integrity checks. Main, runtime contracts and device acceptance remain
 integration-owned. No installer, publishing or Windows release qualification is
 implied by preparing this tool. Other feature lanes remain active.
 
+The first Claude run authored the asset manifest, packager and focused tests,
+and built a local171-file preview folder before reaching its account's five-hour
+usage limit (reported reset01:10 Prague time). Its files and failed/partial
+records are preserved. The save/UI lane takes over review and completion in that
+same feature worktree while the quota is unavailable; this does not change the
+Codex model or count as a finished package/device qualification.
+
 Traffic, transit and responders must consume the established movement/interaction
 contracts; they may not create competing boarding or player transition logic.
 

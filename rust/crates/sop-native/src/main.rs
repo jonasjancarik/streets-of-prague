@@ -1380,6 +1380,7 @@ impl App {
                 },
                 cycle_tuning: Default::default(),
                 actor_local_parked_car: false,
+                external_parked_car_motion: false,
             },
         );
         self.recovery
