@@ -74,19 +74,34 @@ fn query(b: &mut Budget) -> Result<(), Error> {
     }
     Ok(())
 }
-fn road(e: &mut impl Environment, x: f64, y: f64, b: &mut Budget) -> Result<bool, Error> {
+pub(super) fn road(
+    e: &mut impl Environment,
+    x: f64,
+    y: f64,
+    b: &mut Budget,
+) -> Result<bool, Error> {
     query(b)?;
     e.on_road(x, y).map_err(Error::Provider)
 }
-fn inside(e: &mut impl Environment, x: f64, y: f64, b: &mut Budget) -> Result<bool, Error> {
+pub(super) fn inside(
+    e: &mut impl Environment,
+    x: f64,
+    y: f64,
+    b: &mut Budget,
+) -> Result<bool, Error> {
     query(b)?;
     e.inside(x, y).map_err(Error::Provider)
 }
-fn height(e: &mut impl Environment, x: f64, y: f64, b: &mut Budget) -> Result<f64, Error> {
+pub(super) fn height(
+    e: &mut impl Environment,
+    x: f64,
+    y: f64,
+    b: &mut Budget,
+) -> Result<f64, Error> {
     query(b)?;
     e.height(x, y).map_err(Error::Provider)
 }
-fn standing(
+pub(super) fn standing(
     mut x: f64,
     mut y: f64,
     angle: f64,
@@ -207,6 +222,7 @@ pub fn prepare_posts(
     limits: Limits,
 ) -> Result<PreparedPosts, Error> {
     let mut b = Budget::new(limits)?;
+    b.take(catalogue.names.len())?;
     b.bytes(catalogue.retained_bytes() + std::mem::size_of_val(points))?;
     prepare_in(catalogue, points, e, &mut b)
 }
@@ -256,25 +272,33 @@ pub fn prepare_tile_posts(
     limits: Limits,
 ) -> Result<PreparedPosts, Error> {
     let mut b = Budget::new(limits)?;
+    b.take(catalogue.names.len())?;
     b.bytes(catalogue.retained_bytes() + std::mem::size_of_val(points))?;
     let selected = select_in(points, box_, &mut b)?;
     prepare_in(catalogue, &selected, e, &mut b)
 }
-fn prepare_in(
+pub(super) fn prepare_in(
     catalogue: &Catalogue,
     points: &[Point],
     e: &mut impl Environment,
     b: &mut Budget,
 ) -> Result<PreparedPosts, Error> {
+    inspect(catalogue, points, b)?;
+    prepare_ready(catalogue, points, e, b)
+}
+pub(super) fn inspect(
+    catalogue: &Catalogue,
+    points: &[Point],
+    b: &mut Budget,
+) -> Result<(), Error> {
     let limits = b.limits;
     if catalogue.names.len() > limits.names || points.len() > limits.points {
         return Err(Error::Limit);
     }
-    let mut text = 0usize;
     for name in &catalogue.names {
-        b.take(name.len())?;
-        text = text.checked_add(name.len()).ok_or(Error::Limit)?;
-        if text > limits.text {
+        b.take(1 + name.len())?;
+        b.text = b.text.checked_add(name.len()).ok_or(Error::Limit)?;
+        if b.text > limits.text {
             return Err(Error::Limit);
         }
     }
@@ -282,6 +306,15 @@ fn prepare_in(
     if points.iter().flatten().any(|v| !valid(*v as f64)) {
         return Err(Error::Invalid);
     }
+    Ok(())
+}
+pub(super) fn prepare_ready(
+    catalogue: &Catalogue,
+    points: &[Point],
+    e: &mut impl Environment,
+    b: &mut Budget,
+) -> Result<PreparedPosts, Error> {
+    let limits = b.limits;
     let mut order = b.reserve::<(u8, usize)>(points.len())?;
     for (i, p) in points.iter().enumerate() {
         b.take(1)?;

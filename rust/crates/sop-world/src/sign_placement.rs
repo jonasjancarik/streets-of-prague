@@ -3,7 +3,19 @@
 //! raw asset decoding, atlas creation and paid parking producers are separate.
 use serde::{Deserialize, Serialize};
 use std::mem::size_of;
+mod direction_posts;
+mod directions;
+mod worker;
+pub use direction_posts::{BodyPlacement, GantryPlacement, PreparedDirections, prepare_directions};
+pub use worker::{
+    POST_OWNER, PostGroup, PreparedWorker, WorkerInput, WorkerPost, prepare_worker,
+    source_ground_absent,
+};
 mod posts;
+pub use directions::{
+    Branch, DirectionKind, DirectionSign, Face, FaceKind, Gantry, Layout, Panel, PlateColour, Rect,
+    prepare_layout,
+};
 pub use posts::{
     Environment, Post, PreparedPosts, ProviderError, Standing, prepare_posts, prepare_tile_posts,
     select_points, stand,
@@ -102,18 +114,26 @@ pub struct Limits {
     pub bytes: usize,
     pub work: u64,
     pub queries: usize,
+    pub directions: usize,
+    pub faces: usize,
+    pub branches: usize,
+    pub labels: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
         Self {
             names: 4096,
             points: 65536,
-            posts: 65536,
+            posts: 131072,
             slots: 65536,
             text: 16 * 1024 * 1024,
             bytes: 128 * 1024 * 1024,
             work: 100_000_000,
             queries: 4_000_000,
+            directions: 16384,
+            faces: 131072,
+            branches: 131072,
+            labels: 262144,
         }
     }
 }
@@ -146,7 +166,7 @@ impl Catalogue {
         b.bytes(size_of::<Self>() + names.capacity() * size_of::<String>())?;
         let mut text = 0usize;
         for s in &names {
-            b.take(s.len())?;
+            b.take(1 + s.len())?;
             b.bytes(s.capacity())?;
             text = text.checked_add(s.len()).ok_or(Error::Limit)?;
             if text > limits.text || !text_valid(s) {
@@ -174,6 +194,7 @@ impl Catalogue {
     /// Append is atomic; all temporary old/new allocation overlap is precharged.
     pub fn index(&mut self, name: &str) -> Result<Option<u32>, Error> {
         let mut b = Budget::new(self.limits)?;
+        b.take(self.names.len())?;
         b.bytes(self.retained_bytes())?;
         if !text_valid(name) {
             return Err(Error::Limit);
@@ -227,6 +248,9 @@ pub(super) struct Budget {
     work: u64,
     queries: usize,
     slots: usize,
+    text: usize,
+    branches: usize,
+    labels: usize,
 }
 impl Budget {
     fn new(limits: Limits) -> Result<Self, Error> {
@@ -239,6 +263,10 @@ impl Budget {
             || limits.bytes > m.bytes
             || limits.work > m.work
             || limits.queries > m.queries
+            || limits.directions > m.directions
+            || limits.faces > m.faces
+            || limits.branches > m.branches
+            || limits.labels > m.labels
         {
             return Err(Error::Limit);
         }
@@ -248,6 +276,9 @@ impl Budget {
             work: 0,
             queries: 0,
             slots: 0,
+            text: 0,
+            branches: 0,
+            labels: 0,
         };
         b.bytes(size_of::<PreparedPosts>() + 8 * size_of::<Vec<u8>>())?;
         Ok(b)
