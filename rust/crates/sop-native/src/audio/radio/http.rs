@@ -447,14 +447,22 @@ impl Job {
     }
 }
 pub(super) fn network_error(error: &reqwest::Error, phase: Phase) -> Outcome {
-    #[cfg(windows)] {
+    #[cfg(windows)]
+    {
         let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
         for _ in 0..16 {
-            let Some(current) = cause else { break; };
-            if current.is::<super::windows_dns::Capacity>() || current.downcast_ref::<std::io::Error>().is_some_and(|e| e.get_ref().is_some_and(|v| v.is::<super::windows_dns::Capacity>())) {
+            let Some(current) = cause else {
+                break;
+            };
+            if current.is::<super::windows_dns::Capacity>()
+                || current.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                    e.get_ref()
+                        .is_some_and(|v| v.is::<super::windows_dns::Capacity>())
+                })
+            {
                 return Outcome::Limit(Reason::Dns);
             }
-            cause=current.source();
+            cause = current.source();
         }
     }
     Outcome::Network(phase)

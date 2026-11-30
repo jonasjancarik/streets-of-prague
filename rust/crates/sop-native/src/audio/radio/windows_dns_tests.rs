@@ -1,22 +1,46 @@
 use super::*;
 #[test]
 fn repeated_contexts_share_host_budget_and_cancelled_tickets_do_not_disappear_on_context_drop() {
-    let first=Resolver::new();let second=Resolver::new();
-    assert!(Arc::ptr_eq(&first.pool,&second.pool),"production contexts reset the host budget");
-    let api=Mock::delayed();let host=Resolver::with_api(api.clone());
-    for _ in 0..2 {let context=host.clone();let queries=context.begin("reload.example").unwrap();drop(queries);drop(context);}
-    assert_eq!(host.stats().pending,MAX_PENDING);
+    let first = Resolver::new();
+    let second = Resolver::new();
+    assert!(
+        Arc::ptr_eq(&first.pool, &second.pool),
+        "production contexts reset the host budget"
+    );
+    let api = Mock::delayed();
+    let host = Resolver::with_api(api.clone());
+    for _ in 0..2 {
+        let context = host.clone();
+        let queries = context.begin("reload.example").unwrap();
+        drop(queries);
+        drop(context);
+    }
+    assert_eq!(host.stats().pending, MAX_PENDING);
     assert!(host.clone().begin("third.example").is_err());
     // The real reqwest error chain must retain the native budget distinction.
     // Full mock DNS refuses locally, before any DNS packet or TCP request.
-    let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let client=reqwest::Client::builder().no_proxy().dns_resolver(Arc::new(host.clone())).build().unwrap();
-    let error=runtime.block_on(client.get("https://reload.example/").send()).unwrap_err();
-    assert_eq!(super::super::http::network_error(&error,super::super::http::Phase::Header),
-        super::super::http::Outcome::Limit(super::super::http::Reason::Dns));
-    drop(client);drop(runtime);
-    for _ in 0..MAX_PENDING {api.complete_next();}
-    assert_eq!(host.stats().pending,0);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .dns_resolver(Arc::new(host.clone()))
+        .build()
+        .unwrap();
+    let error = runtime
+        .block_on(client.get("https://reload.example/").send())
+        .unwrap_err();
+    assert_eq!(
+        super::super::http::network_error(&error, super::super::http::Phase::Header),
+        super::super::http::Outcome::Limit(super::super::http::Reason::Dns)
+    );
+    drop(client);
+    drop(runtime);
+    for _ in 0..MAX_PENDING {
+        api.complete_next();
+    }
+    assert_eq!(host.stats().pending, 0);
 }
 #[derive(Clone, Copy)]
 struct Call {

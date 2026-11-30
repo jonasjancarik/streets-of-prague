@@ -104,7 +104,10 @@ pub struct VehicleAdmission {
 }
 enum Readiness<'a> {
     Legacy(&'a mut dyn FnMut(FourWheelClass) -> bool),
-    #[allow(dead_code, reason = "Additive path stays gated until real cycle consumers are installed")]
+    #[allow(
+        dead_code,
+        reason = "Additive path stays gated until real cycle consumers are installed"
+    )]
     Vehicles {
         admission: VehicleAdmission,
         ready: &'a mut dyn FnMut(VehicleNeed) -> bool,
@@ -117,9 +120,9 @@ impl Readiness<'_> {
                 || ![admission.wardrobe.cold, admission.wardrobe.warm]
                     .into_iter()
                     .all(|v| v.is_finite() && (0. ..=1.).contains(&v)))
-            {
-                return Err(NetworkError::Invalid("native vehicle admission metadata"));
-            }
+        {
+            return Err(NetworkError::Invalid("native vehicle admission metadata"));
+        }
         Ok(())
     }
 }
@@ -572,7 +575,10 @@ impl NativeTraffic {
     }
     /// Called once per render refresh, never fixed-step. The bounded preview
     /// reserves at most7 mounted riders, below source simple figure capacity64.
-    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
+    )]
     pub fn advance_cycle_presentation(&mut self, dt: f64) -> Result<(), NetworkError> {
         if self.mounted_riders() > 7 || !dt.is_finite() || dt < 0. {
             return Err(NetworkError::Invalid("native cycle render clock"));
@@ -590,11 +596,17 @@ impl NativeTraffic {
             });
         self.latch(result)
     }
-    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
+    )]
     pub fn cycle_poses(&self) -> &[CyclePose] {
         &self.cycle_poses
     }
-    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
+    )]
     pub fn cycle_honk_origins(&self) -> &[CycleHonkOrigin] {
         &self.cycle_honk_origins
     }
@@ -719,7 +731,10 @@ impl NativeTraffic {
     ) -> Result<Receipt, NetworkError> {
         self.initialize_impl(graph, world, frame, random, &mut Readiness::Legacy(ready))
     }
-    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
+    )]
     pub fn initialize_vehicles(
         &mut self,
         graph: &DriveGraph,
@@ -860,7 +875,10 @@ impl NativeTraffic {
         )
     }
     #[allow(clippy::too_many_arguments)]
-    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
+    )]
     pub fn step_with_vehicles(
         &mut self,
         graph: &DriveGraph,

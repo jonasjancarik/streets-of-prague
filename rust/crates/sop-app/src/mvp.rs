@@ -205,6 +205,11 @@ pub enum Command {
     AudioRadio {
         on: bool,
     },
+    /// Same next/previous station action as the native in-car R key.
+    AudioStation {
+        #[serde(default)]
+        previous: bool,
+    },
     /// Opt-in harness equivalent of the constructor's actual start gesture.
     AudioStart,
     /// Same installed keyboard settings actions, for integrated native checks.

@@ -24,7 +24,11 @@ const MAX_RECORDS: usize = 256;
 static HOST_POOL: OnceLock<Arc<Pool>> = OnceLock::new();
 #[derive(Debug)]
 pub(super) struct Capacity;
-impl std::fmt::Display for Capacity { fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {f.write_str("host radio DNS pending limit")} }
+impl std::fmt::Display for Capacity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("host radio DNS pending limit")
+    }
+}
 impl std::error::Error for Capacity {}
 thread_local! {
     // Windows can complete inline during query/cancel. That exact callback must
@@ -57,7 +61,11 @@ impl Default for Resolver {
 }
 impl Resolver {
     pub fn new() -> Self {
-        Self { pool: HOST_POOL.get_or_init(|| Self::with_api(Arc::new(Windows)).pool).clone() }
+        Self {
+            pool: HOST_POOL
+                .get_or_init(|| Self::with_api(Arc::new(Windows)).pool)
+                .clone(),
+        }
     }
     fn with_api(api: Arc<dyn Api>) -> Self {
         Self {
@@ -100,10 +108,7 @@ impl Resolver {
             .is_err()
         {
             self.pool.refused.fetch_add(1, Ordering::Relaxed);
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                Capacity,
-            ));
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, Capacity));
         }
         let a = Query::pending(self.pool.clone(), name, DNS_TYPE_A);
         let aaaa = Query::pending(self.pool.clone(), name, DNS_TYPE_AAAA);

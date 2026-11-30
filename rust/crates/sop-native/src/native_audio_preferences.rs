@@ -252,29 +252,50 @@ where
     /// Canonical observed store, reused by source Radio construction/actions.
     /// No second profile/schema or unobserved write path is introduced.
     #[allow(dead_code, reason = "Live radio host wiring is integration-owned")]
-    pub fn radio_store(&mut self) -> &mut impl Storage<Error = S::Error> { &mut self.store }
+    pub fn radio_store(&mut self) -> &mut impl Storage<Error = S::Error> {
+        &mut self.store
+    }
     /// Source Sound.radioOn reads actual station presence while attached. This
     /// updates that view only, without writing or rereading the stored intent.
     #[allow(dead_code, reason = "Live radio host wiring is integration-owned")]
     pub fn observe_radio(&mut self, radio: &audio::LiveRadio) -> Receipt {
         self.prefs.audio.radio_on = radio.on();
-        Receipt { persistence: match self.mode {
-            ProfileMode::Disabled => Persistence::Disabled,
-            _ => match radio.persistence() { PersistenceOutcome::NotNeeded=>Persistence::Unchanged,
-                PersistenceOutcome::Stored=>Persistence::Stored, PersistenceOutcome::Failed=>Persistence::Failed },
-        }, runtime: RuntimeOutcome::RadioApplied, context: ContextRequest::None, host_sync_required: false }
+        Receipt {
+            persistence: match self.mode {
+                ProfileMode::Disabled => Persistence::Disabled,
+                _ => match radio.persistence() {
+                    PersistenceOutcome::NotNeeded => Persistence::Unchanged,
+                    PersistenceOutcome::Stored => Persistence::Stored,
+                    PersistenceOutcome::Failed => Persistence::Failed,
+                },
+            },
+            runtime: RuntimeOutcome::RadioApplied,
+            context: ContextRequest::None,
+            host_sync_required: false,
+        }
     }
     /// Attached Radio owns exact source memory/store/effect ordering (including
     /// source set()'s writes). The backend-absent apply(Radio) path is unchanged.
     #[allow(dead_code, reason = "Live radio host wiring is integration-owned")]
-    pub fn set_radio(&mut self, on: bool, radio: &mut audio::LiveRadio, sound: &mut audio::Sound) -> Result<Receipt, Error> {
-        if !self.attached { return Err(Error::RadioNotAttached); }
+    pub fn set_radio(
+        &mut self,
+        on: bool,
+        radio: &mut audio::LiveRadio,
+        sound: &mut audio::Sound,
+    ) -> Result<Receipt, Error> {
+        if !self.attached {
+            return Err(Error::RadioNotAttached);
+        }
         match radio.apply(audio::RadioCommand::Set(on), sound, &mut self.store) {
-            Ok(_) => {},
-            Err(error @ audio::RadioError::Source(sop_app::sound::radio::Error::Resource(_))) => return Ok(Receipt {
-                persistence: Persistence::Unchanged, runtime: RuntimeOutcome::RadioRejected(error),
-                context: ContextRequest::None, host_sync_required: false,
-            }),
+            Ok(_) => {}
+            Err(error @ audio::RadioError::Source(sop_app::sound::radio::Error::Resource(_))) => {
+                return Ok(Receipt {
+                    persistence: Persistence::Unchanged,
+                    runtime: RuntimeOutcome::RadioRejected(error),
+                    context: ContextRequest::None,
+                    host_sync_required: false,
+                });
+            }
             Err(error) => return Err(Error::Radio(error)),
         }
         Ok(self.observe_radio(radio))

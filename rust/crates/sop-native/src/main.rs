@@ -287,6 +287,9 @@ struct App {
     keys: std::collections::HashSet<KeyCode>,
     last_frame: Instant,
     sound: Option<audio::Sound>,
+    radio: Option<audio::LiveRadio>,
+    radio_error: Option<String>,
+    radio_remembered: Option<i32>,
     audio_events: native_audio::Events,
     traffic_audio: native_traffic_audio::State,
     contact_audio: native_contact_audio::State,
@@ -307,6 +310,7 @@ struct App {
     audio_hidden: bool,
     audio_start_listener: bool,
     audio_pending: Option<Vec<audio::Clip>>,
+    audio_source: Option<Vec<audio::Clip>>,
     audio_error: Option<String>,
     recovery: recovery::Recovery,
     random: sop_core::random::SessionRandom,
@@ -716,6 +720,7 @@ impl App {
             prepared.had_car.then_some((u64::from(epoch) << 32) | 2),
         )?;
         self.game = prepared.game;
+        self.radio_remembered = prepared.remembered_station.source_value();
         self.progress = prepared.progress;
         self.poses = Some(poses);
         self.scene_epoch = epoch;
@@ -758,10 +763,12 @@ impl App {
         if let Some(stream) = &mut self.streaming {
             stream.invalidate();
         }
+        self.recreate_audio_context();
         self.sync_audio_state();
         Ok(())
     }
     fn reset_car_presentation(&mut self) -> Result<()> {
+        self.radio_remembered = None;
         self.audio_settings.dismiss();
         self.native_follow
             .reset()
@@ -805,16 +812,45 @@ impl App {
                     return;
                 };
                 let initial = self.audio_preferences.initial_mix();
-                match audio::Sound::open_with_mix(
-                    clips.clone(),
-                    initial.volumes,
-                    initial.anc,
-                    initial.effective_on,
-                ) {
-                    Ok(mut sound) => {
+                let result = (|| -> Result<(audio::Sound, Option<audio::LiveRadio>)> {
+                    let store = self.audio_preferences.radio_store();
+                    match audio::PreparedLiveRadio::new(store) {
+                        Ok(mut prepared) => {
+                            let (sound, owner) = audio::Sound::open_with_radio(
+                                clips.clone(),
+                                initial.volumes,
+                                initial.anc,
+                                initial.effective_on,
+                                |construction| {
+                                    prepared.attach(construction, store, self.audio_hidden)
+                                },
+                            )?;
+                            let live = prepared.finish(owner)?;
+                            Ok((sound, Some(live)))
+                        }
+                        Err(error) => {
+                            self.radio_error = Some(format!("radio unavailable: {error:#}"));
+                            Ok((
+                                audio::Sound::open_with_mix(
+                                    clips.clone(),
+                                    initial.volumes,
+                                    initial.anc,
+                                    initial.effective_on,
+                                )?,
+                                None,
+                            ))
+                        }
+                    }
+                })();
+                match result {
+                    Ok((mut sound, radio)) => {
                         if let Err(error) = self.audio_preferences.attach(&sound, initial) {
                             self.audio_error =
                                 Some(format!("audio preferences attachment: {error:?}"));
+                            if let Some(live) = radio {
+                                let shutdown = live.retire(sound);
+                                self.runtime.spawn_blocking(move || shutdown.run());
+                            }
                             return;
                         }
                         sound.begin_epoch(self.audio_events.epoch());
@@ -823,6 +859,13 @@ impl App {
                             .created(f64::from(audio::CONTEXT_SAMPLE_RATE), ContextState::Running)
                             .expect("actual positive-rate new software context");
                         self.sound = Some(sound);
+                        self.radio = radio;
+                        self.audio_settings
+                            .set_radio_available(self.radio.is_some());
+                        if let Some(live) = &self.radio {
+                            self.audio_preferences.observe_radio(live);
+                            self.radio_error = None;
+                        }
                         self.ambience.attach(self.sound.as_mut());
                         self.tram_audio.attach(self.sound.as_mut());
                         self.audio_pending = None;
@@ -857,6 +900,52 @@ impl App {
                 self.audio_start_listener = false;
             }
         }
+    }
+    fn retire_audio_context(&mut self) {
+        match (self.radio.take(), self.sound.take()) {
+            (Some(live), Some(sound)) => {
+                let shutdown = live.retire(sound);
+                self.runtime.spawn_blocking(move || shutdown.run());
+            }
+            (None, sound) => drop(sound),
+            (Some(_), None) => unreachable!("live radio requires its matching Sound"),
+        }
+        self.audio_preferences.detach();
+        self.audio_settings.set_radio_available(false);
+    }
+    fn recreate_audio_context(&mut self) {
+        let had_context = self.sound.is_some();
+        self.retire_audio_context();
+        self.audio_clock =
+            sop_app::sound::SourceContextClock::new(self.audio_preferences.audio().on);
+        self.audio_start_listener = true;
+        self.audio_pending = self.audio_source.clone();
+        if had_context {
+            self.audio_gesture();
+        }
+    }
+    fn radio_command(&mut self, command: audio::RadioCommand) -> Result<()> {
+        let Some((live, sound)) = self.radio.as_mut().zip(self.sound.as_mut()) else {
+            anyhow::bail!("live radio is unavailable");
+        };
+        live.apply(command, sound, self.audio_preferences.radio_store())
+            .map_err(|e| anyhow::anyhow!("radio command: {e:?}"))?;
+        self.audio_preferences.observe_radio(live);
+        Ok(())
+    }
+    fn radio_frame_command(&mut self, command: audio::RadioCommand) {
+        if self.radio.is_some()
+            && let Err(error) = self.radio_command(command)
+        {
+            self.radio_error = Some(format!("{error:#}"));
+        }
+    }
+    fn radio_tune(&mut self, previous: bool) -> Result<()> {
+        self.radio_command(if previous {
+            audio::RadioCommand::Prev
+        } else {
+            audio::RadioCommand::Next
+        })
     }
     fn finish_audio_preference(
         &mut self,
@@ -898,12 +987,24 @@ impl App {
         ) {
             anyhow::bail!("audio parameter command rejected: {:?}", receipt.runtime);
         }
+        if let native_audio_preferences::RuntimeOutcome::RadioRejected(error) = receipt.runtime {
+            anyhow::bail!("radio command rejected: {error:?}");
+        }
         Ok(())
     }
     fn audio_preference(
         &mut self,
         edit: sop_app::persistence::preferences::PreferenceEdit,
     ) -> Result<()> {
+        if let sop_app::persistence::preferences::PreferenceEdit::Radio(on) = edit
+            && let Some((live, sound)) = self.radio.as_mut().zip(self.sound.as_mut())
+        {
+            let receipt = self
+                .audio_preferences
+                .set_radio(on, live, sound)
+                .map_err(|e| anyhow::anyhow!("radio preference: {e:?}"))?;
+            return self.finish_audio_preference(receipt);
+        }
         let receipt = self
             .audio_preferences
             .apply(edit, &mut self.audio_clock, self.sound.as_ref())
@@ -920,7 +1021,7 @@ impl App {
     fn audio_preferences_status(&self) -> serde_json::Value {
         let p = self.audio_preferences.audio();
         let d = self.audio_preferences.diagnostics();
-        serde_json::json!({"on":p.on,"effective_on":self.audio_preferences.effective_on(),"volumes":p.volumes,"anc":p.anc,"radio_on":p.radio_on,"radio_available":false,
+        serde_json::json!({"on":p.on,"effective_on":self.audio_preferences.effective_on(),"volumes":p.volumes,"anc":p.anc,"radio_on":p.radio_on,"radio_available":self.radio.is_some(),"radio":self.radio.as_ref().map(audio::LiveRadio::status),"radio_error":self.radio_error,
             "attached":self.audio_preferences.attached(),"profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),"open_error":self.audio_preferences.open_error(),
             "read_failures":d.read_failures,"last_read_error":d.last_read_error,"last_write_error":d.last_write_error,
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
@@ -988,9 +1089,20 @@ impl App {
             sound.update(&self.game, self.input);
             sound.set_state(self.audio_gate(self.audio_clock.running()), false);
         }
+        let streaming = self.audio_clock.running()
+            && self.audio_clock.on()
+            && !self.options.mute
+            && !self.audio_hidden
+            && self
+                .audio_preferences
+                .audio()
+                .volume(sop_app::persistence::preferences::Bus::Radio)
+                > 0.;
+        self.radio_frame_command(audio::RadioCommand::SetStreaming(streaming));
     }
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
+        let running = self.audio_clock.running() && self.audio_clock.on() && !self.options.mute;
         let key = self.car_key();
         let listener = traffic_listener(&self.game, self.camera, key);
         self.traffic_audio.update(
@@ -1021,6 +1133,41 @@ impl App {
             frame.surface = self.audio_events.surface();
             frame.wet = Some(self.progress.weather.conditions().wet);
             self.audio_events.foreground = Some(sound.foreground(frame));
+        }
+        self.radio_frame_command(audio::RadioCommand::Update {
+            want: running && self.game.driving && self.game.car.two_wheel().is_none(),
+            owner: self.game.driving.then_some(audio::RadioCar {
+                key,
+                remembered: self.radio_remembered,
+            }),
+        });
+        if let Some((live, sound)) = self.radio.as_mut().zip(self.sound.as_mut()) {
+            if let Err(error) = live.poll(sound, self.audio_preferences.radio_store()) {
+                self.radio_error = Some(format!("radio media observation: {error:?}"));
+            }
+            self.audio_preferences.observe_radio(live);
+        }
+        // The single-car MVP has a complete actual near/linger query. The
+        // traffic profile keeps Warm unavailable until its spatial query is wired.
+        if !self.options.traffic && self.radio.is_some() {
+            let car = &self.game.car;
+            let walker = &self.game.walker;
+            let gap = car.interaction_vehicle().gap([walker.x, walker.y]);
+            let near = !self.game.driving
+                && walker.flight.is_none()
+                && car.two_wheel().is_none()
+                && (car.x - walker.x).hypot(car.y - walker.y) <= 25.
+                && gap < 20.;
+            let near_linger = self
+                .radio
+                .as_ref()
+                .and_then(|r| r.lingering())
+                .is_some_and(|l| l.key == key && gap < 30.);
+            self.radio_frame_command(audio::RadioCommand::Warm {
+                near,
+                dt,
+                near_linger,
+            });
         }
         if self.streaming.is_some() {
             self.audio_events
@@ -1445,13 +1592,21 @@ impl App {
             self.started.is_some() && self.pending_restore.is_none(),
             "game is preparing or restoring"
         );
-        let snapshot = saves::Session::snapshot(
+        let mut snapshot = saves::Session::snapshot(
             self.civil_clock.now()?.at_millis as f64,
             &self.game,
             &self.progress,
             &mvp.car_paint,
             self.car_key(),
         )?;
+        if self.game.driving
+            && let Some(station) = self
+                .radio
+                .as_ref()
+                .and_then(|r| r.remembered(self.car_key()))
+        {
+            snapshot = snapshot.with_radio_station(self.car_key(), station)?;
+        }
         let job = self.saves.begin(mvp.world.index.clone(), snapshot, slot)?;
         let proxy = self.proxy.clone();
         self.runtime.spawn_blocking(move || {
@@ -2848,8 +3003,13 @@ impl App {
                         "P PAUSE   R RESET".into()
                     } else {
                         format!(
-                            "E {}   P PAUSE   R RESET",
-                            if g.driving { "EXIT CAR" } else { "ENTER CAR" }
+                            "E {}   P PAUSE   R {}",
+                            if g.driving { "EXIT CAR" } else { "ENTER CAR" },
+                            if g.driving && self.radio.is_some() {
+                                "RADIO"
+                            } else {
+                                "RESET"
+                            }
                         )
                     },
                     if self.streaming.is_some() {
@@ -2870,6 +3030,28 @@ impl App {
                         }
                     ),
                     self.saves.message.clone(),
+                    if g.driving {
+                        if let Some(live) = &self.radio {
+                            let radio = live.status();
+                            if let Some(gate) = radio.native_gate {
+                                format!("RADIO UNAVAILABLE {gate:?}").to_uppercase()
+                            } else if radio.failed_station.is_some() {
+                                "RADIO FAILED   R NEXT".into()
+                            } else if let Some(station) = radio.station_id {
+                                format!(
+                                    "RADIO {}{}   SHIFT R PREV",
+                                    station.to_uppercase(),
+                                    if radio.loading_static { " LOADING" } else { "" }
+                                )
+                            } else {
+                                "RADIO OFF   R NEXT".into()
+                            }
+                        } else {
+                            "RADIO UNAVAILABLE".into()
+                        }
+                    } else {
+                        String::new()
+                    },
                 ],
                 gpu.config.width,
                 gpu.config.height,
@@ -3071,6 +3253,11 @@ impl App {
                 if let Err(e) = self
                     .audio_preference(sop_app::persistence::preferences::PreferenceEdit::Radio(on))
                 {
+                    error = Some(e.to_string());
+                }
+            }
+            Command::AudioStation { previous } => {
+                if let Err(e) = self.radio_tune(previous) {
                     error = Some(e.to_string());
                 }
             }
@@ -3301,7 +3488,7 @@ impl App {
 }
 impl Drop for App {
     fn drop(&mut self) {
-        self.audio_preferences.detach();
+        self.retire_audio_context();
     }
 }
 impl ApplicationHandler<Event> for App {
@@ -3404,10 +3591,12 @@ impl ApplicationHandler<Event> for App {
                 let result = (|| -> Result<()> {
                     let foot = result.map_err(anyhow::Error::msg)?;
                     let had_car = resume.plan.car.is_some();
+                    let remembered = resume.remembered_station.source_value();
                     let mvp = self.mvp.as_ref().context("resume model not ready")?;
                     let world = GroundView::new(&mvp.world, self.streaming.as_ref());
                     let data = resume.apply(&mut self.game, &mut self.progress, foot, &world)?;
                     self.reset_car_presentation()?;
+                    self.radio_remembered = remembered;
                     self.saves
                         .install_restored(data, had_car.then(|| self.car_key()))?;
                     self.game.paused = false;
@@ -3570,6 +3759,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.mvp = Some(mvp);
                 if !self.options.mute {
+                    self.audio_source = Some(clips.clone());
                     self.audio_pending = Some(clips);
                     self.audio_request(self.audio_clock.start());
                 }
@@ -3899,6 +4089,13 @@ impl ApplicationHandler<Event> for App {
                                 }
                             }
                             KeyCode::KeyP => self.game.paused = !self.game.paused,
+                            KeyCode::KeyR if self.game.driving && self.radio.is_some() => {
+                                let previous = self.keys.contains(&KeyCode::ShiftLeft)
+                                    || self.keys.contains(&KeyCode::ShiftRight);
+                                if let Err(error) = self.radio_tune(previous) {
+                                    tracing::warn!(%error,"radio station change refused");
+                                }
+                            }
                             KeyCode::KeyR
                                 if self.recovery.state.wasted_t <= 0.
                                     && self.recovery.pending.is_none() =>
@@ -4740,6 +4937,9 @@ fn main() -> Result<()> {
         keys: std::collections::HashSet::new(),
         last_frame: Instant::now(),
         sound: None,
+        radio: None,
+        radio_error: None,
+        radio_remembered: None,
         audio_events: native_audio::Events::default(),
         traffic_audio: native_traffic_audio::State::new(),
         contact_audio: native_contact_audio::State::default(),
@@ -4760,6 +4960,7 @@ fn main() -> Result<()> {
         audio_hidden: false,
         audio_start_listener: true,
         audio_pending: None,
+        audio_source: None,
         audio_error: None,
         recovery: recovery::Recovery::default(),
         random: sop_core::random::SessionRandom::default(),

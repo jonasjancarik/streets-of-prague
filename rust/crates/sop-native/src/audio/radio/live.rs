@@ -161,7 +161,9 @@ impl Prepared {
 use anyhow::Context as _;
 impl Session {
     #[cfg(test)]
-    pub(crate) fn test_queue_full(&self) { self.source.fill_test_queue(); }
+    pub(crate) fn test_queue_full(&self) {
+        self.source.fill_test_queue();
+    }
     pub fn status(&self) -> Status {
         let c = self.source.controller();
         #[cfg(windows)]

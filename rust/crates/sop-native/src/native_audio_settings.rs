@@ -103,11 +103,13 @@ impl Panel {
     pub fn set_radio_available(&mut self, available: bool) {
         if self.radio_available != available {
             self.radio_available = available;
-            self.selected = self.selected.min(self.control_count()-1);
+            self.selected = self.selected.min(self.control_count() - 1);
             self.cache = None;
         }
     }
-    fn control_count(&self) -> u8 { CONTROLS + if self.radio_available {2} else {0} }
+    fn control_count(&self) -> u8 {
+        CONTROLS + if self.radio_available { 2 } else { 0 }
+    }
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -181,13 +183,24 @@ impl Panel {
                     }
                     8 => {
                         let on = target(prefs.radio_on);
-                        if on == prefs.radio_on { Action::Consumed } else { Action::Edit(PreferenceEdit::Radio(on)) }
+                        if on == prefs.radio_on {
+                            Action::Consumed
+                        } else {
+                            Action::Edit(PreferenceEdit::Radio(on))
+                        }
                     }
                     9 => {
-                        if key == Key::Activate { return Action::Consumed; }
+                        if key == Key::Activate {
+                            return Action::Consumed;
+                        }
                         let old = prefs.volume(Bus::Radio);
-                        let next = (old + if key == Key::Right {0.05} else {-0.05}).clamp(0.,1.);
-                        if old == next { Action::Consumed } else { Action::Edit(PreferenceEdit::Volume(Bus::Radio,next)) }
+                        let next =
+                            (old + if key == Key::Right { 0.05 } else { -0.05 }).clamp(0., 1.);
+                        if old == next {
+                            Action::Consumed
+                        } else {
+                            Action::Edit(PreferenceEdit::Volume(Bus::Radio, next))
+                        }
                     }
                     i => {
                         if key == Key::Activate {
@@ -235,12 +248,13 @@ impl Panel {
             apply_failed: s.last.is_some_and(|r| {
                 matches!(
                     r.runtime,
-                    RuntimeOutcome::Parameter(audio::MixSubmit::Full | audio::MixSubmit::Invalid) | RuntimeOutcome::RadioRejected(_)
+                    RuntimeOutcome::Parameter(audio::MixSubmit::Full | audio::MixSubmit::Invalid)
+                        | RuntimeOutcome::RadioRejected(_)
                 )
             }),
             radio_available: self.radio_available,
             radio_on: s.prefs.radio_on,
-            radio_volume: (s.prefs.volume(Bus::Radio)*100.).round() as u8,
+            radio_volume: (s.prefs.volume(Bus::Radio) * 100.).round() as u8,
         };
         if self.cache == Some(key) {
             return &self.lines;
@@ -272,7 +286,14 @@ impl Panel {
         }
         let first = usize::from(key.selected).saturating_sub(7);
         if key.radio_available && self.lines[2].is_empty() {
-            write!(self.lines[2], "{}-{} OF {} SETTINGS", first+1, (first+8).min(10), 10).unwrap();
+            write!(
+                self.lines[2],
+                "{}-{} OF {} SETTINGS",
+                first + 1,
+                (first + 8).min(10),
+                10
+            )
+            .unwrap();
         }
         for (row, (index, label)) in [
             "SOUND",
@@ -325,21 +346,41 @@ mod tests {
     use super::*;
     #[test]
     fn actual_radio_capability_adds_working_scroll_rows_and_keeps_engine_first() {
-        let prefs=prefs();let mut panel=Panel::default();panel.toggle(false);
-        panel.input(Key::Down,&prefs);assert_eq!(panel.selection(),1);
+        let prefs = prefs();
+        let mut panel = Panel::default();
+        panel.toggle(false);
+        panel.input(Key::Down, &prefs);
+        assert_eq!(panel.selection(), 1);
         panel.set_radio_available(true);
-        for _ in 0..7 {panel.input(Key::Down,&prefs);}
-        assert_eq!(panel.selection(),8);
-        assert!(matches!(panel.input(Key::Left,&prefs),Action::Edit(PreferenceEdit::Radio(false))));
-        panel.input(Key::Down,&prefs);assert_eq!(panel.selection(),9);
-        assert!(matches!(panel.input(Key::Left,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Radio,v))if v==0.95));
-        let rows=panel.rows(snapshot(&prefs));
-        assert_eq!(rows.len(),14);assert!(rows.iter().any(|r|r.contains("CAR RADIO")));
-        assert!(rows.iter().any(|r|r.contains("RADIO VOLUME")));
-        assert!(rows.iter().all(|r|r.is_ascii()&&r.len()<=WIDTH));
-        let revision=panel.revision();panel.rows(snapshot(&prefs));assert_eq!(panel.revision(),revision);
-        panel.set_radio_available(false);assert_eq!(panel.selection(),7);
-        assert!(!panel.rows(snapshot(&prefs)).iter().any(|r|r.contains("RADIO")));
+        for _ in 0..7 {
+            panel.input(Key::Down, &prefs);
+        }
+        assert_eq!(panel.selection(), 8);
+        assert!(matches!(
+            panel.input(Key::Left, &prefs),
+            Action::Edit(PreferenceEdit::Radio(false))
+        ));
+        panel.input(Key::Down, &prefs);
+        assert_eq!(panel.selection(), 9);
+        assert!(
+            matches!(panel.input(Key::Left,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Radio,v))if v==0.95)
+        );
+        let rows = panel.rows(snapshot(&prefs));
+        assert_eq!(rows.len(), 14);
+        assert!(rows.iter().any(|r| r.contains("CAR RADIO")));
+        assert!(rows.iter().any(|r| r.contains("RADIO VOLUME")));
+        assert!(rows.iter().all(|r| r.is_ascii() && r.len() <= WIDTH));
+        let revision = panel.revision();
+        panel.rows(snapshot(&prefs));
+        assert_eq!(panel.revision(), revision);
+        panel.set_radio_available(false);
+        assert_eq!(panel.selection(), 7);
+        assert!(
+            !panel
+                .rows(snapshot(&prefs))
+                .iter()
+                .any(|r| r.contains("RADIO"))
+        );
     }
     fn prefs() -> AudioPrefs {
         AudioPrefs {
