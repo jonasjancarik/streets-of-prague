@@ -25,6 +25,7 @@ const fast=process.argv.includes('--fast');
 assert(!(fast&&audio),'fast correctness is silent; run audio timing separately');
 const impact=process.argv.includes('--impact');
 const honk=process.argv.includes('--honk');
+const lane=honk||process.argv.includes('--lane-check');
 const displays=process.argv.includes('--display-check');
 const atlas=process.argv.includes('--atlas-check');
 const menu=process.argv.includes('--menu-check');
@@ -37,7 +38,7 @@ assert(!person||crowd,'--person-check requires --crowd and the actual person pas
 assert(!(person&&(impact||honk||menu)),'parked-person route is a separate scenario');
 assert(!(menu&&impact),'menu foot/car loop and impact/process resume are separate scenarios');
 assert(!honk||audio,'--honk requires --audio for the actual producer/output');
-assert(!(honk&&impact),'honk walking and driving impact are separate scenarios');
+assert(!(lane&&(impact||menu)),'lane waiting and impact/menu routes are separate scenarios');
 const seconds=Number(option('seconds')??30);
 assert(Number.isInteger(seconds)&&seconds>=10&&seconds<=60,'--seconds must be an integer from10 to60');
 assert(option('facade-cache'), 'pass --facade-cache=PATH for the existing directed local cache');
@@ -56,6 +57,7 @@ let approaches = 0, stoppedNearPlayer = 0, nearest = Infinity;
 let impactReceipt=null;
 let personReceipt=null;
 let honkCaptured=false;
+let nearCaptured=false;
 const slot = await checkIn('bench', 'Exclusive native moving/drawn traffic correctness (no timing)'); await slot.take();
 async function within(promise, ms, label) {
   let timer;
@@ -119,6 +121,8 @@ function valid(s, population = false) {
     assert(n?.ready,`near traffic not ready: ${JSON.stringify(n)}`);
     assert.equal(n.cache_error,null);assert.equal(n.gpu_error,null);
     assert(n.prepared_cpu_bytes>0&&n.gpu_buffer_bytes>0,'unaccounted near traffic owner');
+    assert(n.drivers?.ready,`actual traffic driver bank not ready: ${JSON.stringify(n.drivers)}`);
+    assert.equal(n.drivers.cache_error,null);assert.equal(n.drivers.gpu_error,null);
     if(n.render){
       assert.equal(n.render.near+n.render.far,n.render.candidates);
       assert.equal(n.render.far,s.traffic.render.candidates);
@@ -178,6 +182,12 @@ async function shot(name, view, yaw = 0) {
     const n=metadata.near_traffic.render;
     assert.equal(n.candidates,poses.length);assert.equal(n.far,r.candidates);
     assert.equal(metadata.capture_draw.near_city_car_instances,n.near);
+    const drivers=metadata.near_traffic.drivers.render;
+    assert.equal(drivers.candidates,n.near?metadata.traffic.poses.length:0,'driver roles differ from the current near publication');
+    assert.equal(drivers.donor_counts.reduce((a,b)=>a+b,0),drivers.visible);
+    assert.equal(drivers.donor_counts[2],0,'ordinary traffic acquired an invented officer');
+    assert.equal(metadata.capture_draw.near_city_driver_instances,drivers.visible);
+    assert(drivers.visible<=n.near);
     if(view==='overhead')assert.equal(n.near,0,'near pages leaked into overhead');
   }
   assert(metadata.traffic_bodies_cpu_bytes > 0, 'ordinary body CPU owner absent');
@@ -256,7 +266,7 @@ try {
   // Small real player approach; never place, reset or teleport a traffic actor.
   s=await step({throttle:1},45);
   assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
-  if(honk){
+  if(lane){
     for(let i=0;i<150&&s.game.walker.x> -1.05;i++)s=await step({steer:1,strafe:true});
     for(let i=0;i<30;i++)s=await step();
     assert(s.game.walker.x> -2&&s.game.walker.x< -.7,'ordinary strafe missed the actual traffic lane');
@@ -270,6 +280,16 @@ try {
   for(let i=0;i<seconds*60;){
     const n=fast?Math.min(120,seconds*60-i):1;
     s=await step({},n);i+=n;if(i%120===0)mark(`traffic-${i/60}s`,s);
+    if(near&&!nearCaptured&&s.traffic.poses.some(p=>Math.hypot(p.x-s.camera.eye[0],p.y+s.camera.eye[2])<20)){
+      nearCaptured=true;
+      for(const view of ['third','eye']){
+        s=await call({op:'status'});const w=s.game.walker;
+        const p=[...s.traffic.poses].sort((a,b)=>Math.hypot(a.x-w.x,a.y-w.y)-Math.hypot(b.x-w.x,b.y-w.y))[0];
+        await shot(`near-encounter-${view}`,view,Math.atan2(p.y-w.y,p.x-w.x)-w.h);
+      }
+      await call({op:'view',view:'third'});s=await call({op:'status'});
+      await call({op:'orbit',yaw:Math.PI/2-s.game.walker.h,pitch:0});s=await step();
+    }
     if(honk&&!honkCaptured&&s.traffic_audio.honks.total.observed>0){
       honkCaptured=true;mark('actual-controller-honk',s);
       await shot('honking-third','third');await shot('honking-eye','eye');
@@ -321,6 +341,7 @@ try {
   }
   assert(captures.some(c=>c.draw.city_car_instances>0||c.draw.near_city_car_instances>0),'no actual city instance was drawn from any inspected view');
   if(near)assert(captures.some(c=>c.draw.near_city_car_instances>0),'no actual near traffic was submitted in any inspected view');
+  if(near)assert(captures.some(c=>c.draw.near_city_driver_instances>0),'no actual occupied near traffic driver was submitted');
   if(displays)assert(captures.some(c=>c.draw.world_display_draws>0),'no actual display pane draw was submitted');
   if(atlas)assert(captures.some(c=>c.draw.world_atlas_draws>0),'no actual atlas window/joinery draw was submitted');
 
@@ -370,7 +391,7 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
-    visual_review_required:true,fast_correctness:fast,fixed_steps:fixed.stats,test_throughput:testThroughput,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,fast_correctness:fast,fixed_steps:fixed.stats,test_throughput:testThroughput,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,lane_wait_checked:lane,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{

@@ -161,7 +161,7 @@ enum Event {
         Option<saves::restore::Resume>,
         Option<Arc<[u8]>>,
         Option<Arc<sop_world::models::avatar::PreparedAvatar>>,
-        Option<Result<Arc<sop_world::models::near_traffic::PreparedNearTraffic>, String>>,
+        Option<Result<Box<native_near_traffic::Prepared>, String>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -206,6 +206,7 @@ struct Gpu {
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     near_traffic_error: Option<String>,
+    traffic_driver_error: Option<String>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -327,7 +328,10 @@ struct App {
     city_ids: Option<sop_core::city_identity::CityIds>,
     near_traffic_source: Option<Arc<sop_world::models::near_traffic::PreparedNearTraffic>>,
     near_traffic_error: Option<String>,
+    traffic_driver_source: Option<Arc<sop_world::models::traffic_drivers::PreparedTrafficDrivers>>,
+    traffic_driver_error: Option<String>,
     near_instances: Vec<sop_render::near_city_cars::Instance>,
+    traffic_driver_roles: Vec<sop_render::near_city_drivers::DriverInstance>,
     city_crowd: Option<native_crowd::NativeCrowd>,
     person_contacts: Option<native_person_contacts::NativePersonContacts>,
     person_crashes: u64,
@@ -1748,6 +1752,7 @@ impl App {
         let prepare_city = self.options.traffic;
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
         let near_traffic_source = self.near_traffic_source.clone();
+        let traffic_driver_source = self.traffic_driver_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
@@ -2007,6 +2012,7 @@ impl App {
                     renderer.install_city_avatars(ready, &source.source)?;
                 }
                 let mut near_traffic_error=None;
+                let mut traffic_driver_error=None;
                 if let Some(source)=near_traffic_source {
                     match renderer.prepare_near_city_cars(&source).await
                         .and_then(|ready|renderer.install_near_city_cars(ready,&source)) {
@@ -2014,6 +2020,16 @@ impl App {
                         Err(error)=>{
                             near_traffic_error=Some(format!("{error:#}"));
                             tracing::warn!(%error,"near traffic GPU bank unavailable; retaining far bodies");
+                        },
+                    }
+                }
+                if renderer.near_city_cars_ready() && let Some(source)=traffic_driver_source {
+                    match renderer.prepare_near_city_drivers(&source).await
+                        .and_then(|ready|renderer.install_near_city_drivers(ready,&source)) {
+                        Ok(())=>{},
+                        Err(error)=>{
+                            traffic_driver_error=Some(format!("{error:#}"));
+                            tracing::warn!(%error,"near traffic drivers unavailable");
                         },
                     }
                 }
@@ -2052,6 +2068,7 @@ impl App {
                     display_source,
                     facade_atlas_source,
                     near_traffic_error,
+                    traffic_driver_error,
                 })
             }
             .await;
@@ -2113,6 +2130,7 @@ impl App {
         traffic: Option<&native_traffic::NativeTraffic>,
         bridge: Option<&native_motion_bridge::NativeMotionBridge>,
         scratch: &mut Vec<sop_render::near_city_cars::Instance>,
+        driver_roles: &mut Vec<sop_render::near_city_drivers::DriverInstance>,
         view: CityView,
     ) -> Result<()> {
         let Some(gpu) = gpu else {
@@ -2157,7 +2175,7 @@ impl App {
                     angular_velocity: p.angular_velocity,
                 });
             }
-            return gpu.renderer.update_city_cars_with_near(
+            gpu.renderer.update_city_cars_with_near(
                 camera,
                 aspect,
                 sop_render::near_city_cars::NearView {
@@ -2165,7 +2183,19 @@ impl App {
                     reach: 30.,
                 },
                 scratch,
-            );
+            )?;
+            if gpu.renderer.near_city_drivers_ready() {
+                driver_roles.clear();
+                for p in traffic.into_iter().flat_map(|t| t.poses()) {
+                    anyhow::ensure!(driver_roles.len() < 1024, "traffic driver host role budget");
+                    driver_roles.push(sop_render::near_city_drivers::DriverInstance {
+                        id: p.id,
+                        role: sop_render::near_city_drivers::DriverRole::Civilian,
+                    });
+                }
+                gpu.renderer.update_near_city_drivers(driver_roles)?;
+            }
+            return Ok(());
         }
         gpu.renderer.update_city_cars(
             camera,
@@ -2192,6 +2222,7 @@ impl App {
             self.city_traffic.as_ref(),
             self.city_motion.as_ref().map(|(_, b)| b),
             &mut self.near_instances,
+            &mut self.traffic_driver_roles,
             CityView {
                 camera: self.camera,
                 width: dimensions.0,
@@ -2497,7 +2528,15 @@ impl App {
             "render":self.gpu.as_ref().and_then(|g|g.renderer.near_city_car_status()),
             "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_car_buffer_bytes()),
             "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_car_texture_bytes()),
-            "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_car_cpu_bytes())})
+            "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_car_cpu_bytes()),
+            "drivers":{"cache_error":self.traffic_driver_error,
+                "prepared_cpu_bytes":self.traffic_driver_source.as_ref().map(|p|p.retained_bytes()),
+                "host_staging_bytes":self.traffic_driver_roles.capacity()*std::mem::size_of::<sop_render::near_city_drivers::DriverInstance>(),
+                "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.near_city_drivers_ready()),
+                "gpu_error":self.gpu.as_ref().and_then(|g|g.traffic_driver_error.as_deref()),
+                "render":self.gpu.as_ref().and_then(|g|g.renderer.near_city_driver_status()),
+                "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_driver_buffer_bytes()),
+                "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_driver_cpu_bytes())}})
     }
     fn refresh(&mut self, dt: f64) {
         let pause_snapshot = self.pause_snapshot();
@@ -3466,7 +3505,16 @@ impl ApplicationHandler<Event> for App {
                 self.crowd_visuals = civilian_source.map(native_crowd_view::CivilianView::new);
                 if let Some(source) = near_source {
                     match source {
-                        Ok(source) => self.near_traffic_source = Some(source),
+                        Ok(source) => {
+                            self.near_traffic_source = Some(source.bodies);
+                            match source.drivers {
+                                Ok(drivers) => self.traffic_driver_source = Some(drivers),
+                                Err(error) => {
+                                    tracing::warn!(%error,"traffic driver source unavailable");
+                                    self.traffic_driver_error = Some(error);
+                                }
+                            }
+                        }
                         Err(error) => {
                             tracing::warn!(%error,"near traffic cache unavailable");
                             self.near_traffic_error = Some(error);
@@ -4102,6 +4150,7 @@ impl ApplicationHandler<Event> for App {
                     self.city_traffic.as_ref(),
                     self.city_motion.as_ref().map(|(_, b)| b),
                     &mut self.near_instances,
+                    &mut self.traffic_driver_roles,
                     CityView {
                         camera: self.camera,
                         width: dimensions.0,
@@ -4732,7 +4781,10 @@ fn main() -> Result<()> {
         city_ids: None,
         near_traffic_source: None,
         near_traffic_error: None,
+        traffic_driver_source: None,
+        traffic_driver_error: None,
         near_instances: Vec::with_capacity(1024),
+        traffic_driver_roles: Vec::with_capacity(1024),
         city_crowd: None,
         person_contacts: None,
         person_crashes: 0,

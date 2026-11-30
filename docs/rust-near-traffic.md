@@ -189,3 +189,51 @@ selection, omitted roles, pending/unknown/duplicate IDs, all shader variants and
 checks; root still owns real source-profile 4x/day/night views and device
 recreation. Dents, local/geometric shadows, cutaway/reflections and full vehicle
 material parity remain separate profile gates.
+
+## Observed native integration, 30 November
+
+The host now reads `--near-traffic-cache PATH` on its loader worker, authenticates
+the actual cars.glb, and retains the prepared body and actual driver Arcs across
+GPU recreation. It supplies current rigid transforms, Car.w, velocity projection,
+broken lamp bits and actual traffic/loose ownership. The lamp threshold uses
+the source sky dark value. Driver roles come from the same published occupied
+Traffic poses; transferred Loose cars are excluded. Both ordinary rendering and
+independent capture publish bodies and matching drivers for the actual camera.
+
+The initial body/wheel/cabin/glazing run is retained at
+`docs/evidence/rust-traffic-smoke/1796064492702-32968`, binary SHA-256
+`3893b91cad4b5d62f0423d123bfa6a4dd21a90200d3f8ef8595b269796b69d39`.
+It passed the ordinary walking/lane wait with actual honking audio, TPV/eye/
+overhead and real GPU recovery at 4x samples. The inspected close SUV used one
+near body and nine far candidates, with two close opaque/glazing draws; top view
+used the far bank. Its empty cabin was the then-open driver integration gap.
+
+Actual occupied drivers now pass the fast silent checks:
+
+- Noon `docs/evidence/rust-traffic-smoke/1796066051477-45860`: a naturally
+  passing SUV was inspected with ordinary camera orbit in TPV and at eye height.
+  The publication had ten occupied role candidates, one near SUV, nine far
+  candidates and one visible donor-1 driver, drawn before glazing.
+- Night `docs/evidence/rust-traffic-smoke/1796066144788-33972`: ordinary walking
+  into the lane produced a close waiting SUV. The inspected
+  `near-encounter-eye.png` shows its seated source driver through the windscreen
+  with source headlamp bits. Overhead had zero near bodies/drivers, and actual
+  device recreation retained CPU sources, IDs and the coherent publications.
+
+Both driver runs used binary SHA-256
+`8fe448038149809f3863ce11a9475d1dbdf2db8bbf8ee7b88354b10ce2960246`.
+The host reports body GPU buffers 8,851,508 bytes and driver buffers 819,844 bytes,
+with zero additional textures. Actual CPU driver preparation is 754,540 bytes;
+renderer accounting additionally includes its retained staging/handles.
+
+The first driver smoke (`1796065905696-46648`) remains failed: its assertion
+required ten driver candidates even when the close-body cohort was empty. The
+renderer intentionally clears driver publication in that case. The corrected
+check verifies that rule and captures the real car while it is near; the source
+implementation was not altered to turn the old result into a pass.
+
+Use the traffic smoke with `--near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin`.
+`--fast --lane-check` checks the ordinary close encounter silently; `--audio
+--honk` keeps live output/timing separate. These receipts do not establish
+frame-time gains, all eight live classes, full traffic density, formed coachwork
+replacement, local lighting/shadows, dents or the full native release gate.
