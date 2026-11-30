@@ -1,8 +1,10 @@
 //! Foreground camera state and chase calculation; gameplay retains the Game::camera API.
+mod eye;
 use crate::{
     Camera,
     play::{Game, Ground, View},
 };
+pub use eye::*;
 impl Game {
     pub fn camera(&mut self, ground: &impl Ground, dt: f64) -> Camera {
         let view = if self.driving {
@@ -37,9 +39,10 @@ impl Game {
                 target: [x, z, -y],
                 up: [0., 0., -1.],
                 fov: 55.,
+                near: 1.,
             };
         }
-        if self.view == View::Eye {
+        if self.view == View::Eye && !self.driving {
             let aim = h + self.orbit_yaw;
             return Camera {
                 eye: [x, z + 1.6, -y],
@@ -50,6 +53,7 @@ impl Game {
                 ],
                 up: [0., 1., 0.],
                 fov: 55.,
+                near: 0.2,
             };
         }
         if self.driving && self.orbit_age > 0.4 && self.car.speed() > 0.3 {
@@ -159,6 +163,7 @@ impl Game {
             ],
             up: [0., 1., 0.],
             fov: 55. + 7. * wide,
+            near: 0.2,
         };
         if let Some(from) = c.blend {
             c.blend_time += dt;

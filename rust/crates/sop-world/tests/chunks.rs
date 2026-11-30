@@ -123,6 +123,7 @@ fn frustum_is_conservative_for_near_crossings_and_camera_inside_bounds() {
         target: [0., 2., -10.],
         up: [0., 1., 0.],
         fov: 60.,
+        near: 0.1,
     };
     let m = camera.matrix(16. / 9.);
     let c = |bounds| Chunk {

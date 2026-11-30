@@ -188,6 +188,8 @@ struct App {
     suspended: bool,
     occluded: bool,
     camera: Option<Camera>,
+    eye_camera: sop_core::camera::EyeCamera,
+    eye_error: Option<&'static str>,
     frames: u64,
     counter: Instant,
     counter_frames: u64,
@@ -586,6 +588,19 @@ impl App {
         let immediate = self.options.present == "immediate";
         let repeat = self.options.diagnostic_repeat;
         let streamed = self.streaming.is_some();
+        let initial_avatar = match self.poses.as_ref().zip(self.mvp.as_ref()) {
+            Some((poses, mvp)) => match poses.avatar_packet(mvp) {
+                Ok(packet) => packet,
+                Err(error) => {
+                    let _ = proxy.send_event(Event::Failed(
+                        Some(generation),
+                        format!("initial avatar: {error:#}"),
+                    ));
+                    return;
+                }
+            },
+            None => None,
+        };
         let initial_hatch = self.mvp.as_ref().and_then(|mvp| {
             mvp.formed_hatch.as_ref().map(|_| {
                 (
@@ -639,6 +654,16 @@ impl App {
                     }
                     renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
                     renderer.prepare_canopy().await?;
+                    if let Some(source) = &mvp.detailed_avatar {
+                        let ready = renderer.prepare_avatar(source).await?;
+                        renderer.install_avatar(
+                            ready,
+                            &source.source,
+                            initial_avatar
+                                .as_ref()
+                                .context("initial avatar packet absent")?,
+                        )?;
+                    }
                     if let Some(source) = &mvp.formed_hatch {
                         let (input, frame) = initial_hatch.context("formed initial pose absent")?;
                         let pose = presentation::initial_hatch_pose(mvp, input, frame)?;
@@ -702,6 +727,7 @@ impl App {
                         target: [x + 40.0, h + 1.6, -y - 25.0],
                         up: [0.0, 1.0, 0.0],
                         fov: 55.,
+                        near: 0.1,
                     };
                 } else {
                     for (k, d) in delta.iter().enumerate() {
@@ -818,7 +844,7 @@ impl App {
             let scene = self.scene.as_ref().context("no scene")?;
             serde_json::json!({"area":scene.index.area,"built":scene.index.built,"tile":[scene.tile.i,scene.tile.j],"box":scene.tile.r#box,"terrain_triangles":scene.terrain_triangles,"building_triangles":scene.building_triangles})
         };
-        record["camera"] = serde_json::json!({"eye":camera.eye,"target":camera.target,"up":camera.up,"fov":camera.fov});
+        record["camera"] = serde_json::json!({"eye":camera.eye,"target":camera.target,"up":camera.up,"fov":camera.fov,"near":camera.near});
         record["size"] = serde_json::json!([width, height]);
         record["frames"] = self.frames.into();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
@@ -829,6 +855,7 @@ impl App {
         }
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
         record["hatch_active"] = r.hatch_active().into();
+        record["detailed_avatar"] = self.detailed_avatar_status();
         record["hatch_buffer_gpu_bytes"] = r.retained_hatch_buffer_bytes().into();
         record["hatch_texture_gpu_bytes"] = r.retained_hatch_texture_bytes().into();
         record["formed_hatch_cpu_bytes"] = self
@@ -863,6 +890,20 @@ impl App {
         tracing::info!(path=%path.display(),width,height,"capture saved");
         Ok(())
     }
+    fn detailed_avatar_status(&self) -> serde_json::Value {
+        serde_json::json!({
+            "prepared": self.mvp.as_ref().is_some_and(|m|m.detailed_avatar.is_some()),
+            "gpu_ready": self.gpu.as_ref().is_some_and(|g|g.renderer.detailed_avatar_active()),
+            "street_view": self.game.view != View::Overhead,
+            "cpu_bytes": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.retained_bytes()),
+            "cpu_texture_bytes": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.texture_bytes()),
+            "driver_seat_bytes": self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).map(|p|p.retained_bytes()),
+            "buffer_gpu_bytes": self.gpu.as_ref().map(|g|g.renderer.retained_detailed_avatar_buffer_bytes()),
+            "texture_gpu_bytes": self.gpu.as_ref().map(|g|g.renderer.retained_detailed_avatar_texture_bytes()),
+            "pose": self.poses.as_ref().and_then(|p|p.detailed_status()),
+            "choice": 0, "outfit": 0,
+        })
+    }
     fn refresh(&mut self, dt: f64) {
         self.sync_audio_state();
         let Some(mvp) = &self.mvp else {
@@ -896,7 +937,75 @@ impl App {
                 )
                 .expect("validated native four-wheel foreground");
         }
+        let previous_camera = self.camera;
         self.camera = Some(self.game.camera(&world, dt));
+        self.eye_error = None;
+        if self.game.view != View::Overhead {
+            let g = &self.game;
+            let w = &g.walker;
+            let base = if g.driving {
+                g.car_support.view(&world).height(g.car.x, g.car.y)
+            } else {
+                g.walker_support.view(&world).height(w.x, w.y) + w.z + w.perch + 1.75
+            };
+            let camera_dt = if g.paused || self.suspended || self.occluded {
+                0.
+            } else {
+                dt
+            };
+            assert!(
+                self.eye_camera.follow_height(base, camera_dt),
+                "finite authoritative eye base"
+            );
+            if g.view == View::Eye && !g.driving {
+                let aspect = self
+                    .window
+                    .as_ref()
+                    .map(|w| w.inner_size())
+                    .filter(|s| s.height > 0)
+                    .map_or(1., |s| f64::from(s.width) / f64::from(s.height));
+                let motion = self.audio_events.gait_motion();
+                let result = self.eye_camera.frame(
+                    sop_core::camera::EyeInput {
+                        x: w.x,
+                        y: w.y,
+                        heading: w.h,
+                        yaw: g.orbit_yaw,
+                        pitch: g.orbit_pitch,
+                        dt: camera_dt,
+                        aspect,
+                        wall_probe: w.flight.is_none()
+                            && g.walker_support.level != Some(sop_core::support::ROOFTOP)
+                            && w.perch < 0.4,
+                        gait_active: self.audio_events.gait_active(),
+                        motion: true,
+                        rise: motion[0],
+                        sway: motion[1],
+                    },
+                    |x, y| {
+                        if world.ready(x, y) {
+                            Ok(world.cell_at(
+                                x,
+                                y,
+                                g.walker_support.level.unwrap_or(0),
+                                g.walker_support.height.unwrap_or(0.),
+                            ) != 0)
+                        } else {
+                            Err("first-person camera probe tile is not ready")
+                        }
+                    },
+                );
+                match result {
+                    Ok(Some(frame)) => self.camera = Some(frame.camera),
+                    Ok(None) => self.eye_error = Some("invalid first-person camera inputs"),
+                    Err(error) => self.eye_error = Some(error),
+                }
+                if self.eye_error.is_some() {
+                    self.camera = previous_camera;
+                    return;
+                }
+            }
+        }
         self.audio_events
             .doors(shut, &self.game, self.camera, self.sound.as_mut());
         let sample = (self.game.view == View::Eye
@@ -952,6 +1061,20 @@ impl App {
                     presentation::HatchInput::from_game(g, self.progress.clock.night()),
                 )
                 .expect("foreground evaluator/input ownership checked at readiness");
+            poses
+                .update_detailed(
+                    &mut gpu.renderer,
+                    mvp,
+                    g,
+                    &world,
+                    self.camera.expect("camera prepared above"),
+                    if g.paused || self.suspended || self.occluded {
+                        0.
+                    } else {
+                        dt
+                    },
+                )
+                .expect("prepared detailed foreground ownership and finite source inputs");
         }
         let c = &g.car;
         gpu.renderer.hud(
@@ -1270,7 +1393,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"audio_on":self.audio_on,"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"audio_on":self.audio_on,"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -2174,6 +2297,8 @@ fn main() -> Result<()> {
         suspended: false,
         occluded: false,
         camera: None,
+        eye_camera: Default::default(),
+        eye_error: None,
         frames: 0,
         counter: Instant::now(),
         counter_frames: 0,
@@ -2196,12 +2321,14 @@ fn main() -> Result<()> {
             app.profiler.memory("final", &gpu.renderer);
         }
         let gpu = app.gpu.as_ref();
+        let detailed_avatar = app.detailed_avatar_status();
         let mut metadata = serde_json::json!({"handling":"physical","area":app.mvp.as_ref().map(|m|&m.world.index.area),"data_built":app.mvp.as_ref().map(|m|&m.world.index.built),"tiles":app.mvp.as_ref().map(|m|m.world.tiles.len()),"benchmark":app.options.benchmark,"seconds":app.options.seconds,"diagnostics":app.options.diagnostics,"present":app.options.present,"repeat":app.options.diagnostic_repeat,"ready_ms":app.ready_ms,"adapter":gpu.map(|g|format!("{:?}",g.renderer.adapter.get_info())),"profile":gpu.map(|g|format!("{:?}",g.renderer.capabilities.profile)),"enabled_features":gpu.map(|g|format!("{:?}",g.renderer.capabilities.enabled_features())),"gpu_timing":gpu.map(|g|g.renderer.gpu_status()),"preparation_ms":gpu.map(|g|&g.renderer.preparation_ms),"world_triangles":gpu.map(|g|g.renderer.world_triangles()),"distance":app.benchmark.as_ref().map(|b|b.distance),"game":app.game,"failure":app.failure});
         if let Some(stream) = &app.streaming {
             metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
             metadata["tile_sound"] = stream.sound_status();
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
+        metadata["detailed_avatar"] = detailed_avatar;
         metadata["tunnel_texture_gpu_bytes"] = gpu
             .map(|g| g.renderer.retained_tunnel_texture_bytes())
             .into();

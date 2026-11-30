@@ -49,6 +49,7 @@ impl Scene {
                 target: [x + 40.0, height + 1.6, -y - 25.0],
                 up: [0.0, 1.0, 0.0],
                 fov: 55.,
+                near: 0.1,
             }
         } else {
             Camera {
@@ -56,6 +57,7 @@ impl Scene {
                 target: [x, height, -y],
                 up: [0.0, 1.0, 0.0],
                 fov: 55.,
+                near: 0.1,
             }
         }
     }

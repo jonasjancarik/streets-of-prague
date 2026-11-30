@@ -18,7 +18,8 @@ refreshes update shelter even when muted/held; they do not advance gait or repla
 contacts. Known false passage produces actual zero shelter without a roof query.
 Positive passage still requires all generated/landmark roof representations, so
 the current incomplete roof provider returns Missing(RoofCoverage). Reflection
-DSP remains separately gated. Unknown preparation, support, footing or shelter
+DSP now has qualified mono returns; per-instance readiness is forwarded from the
+actual Sound owner. Stereo channel-collapse behavior remains gated. Unknown preparation, support, footing or shelter
 does not become dry hard ground or an unsheltered sound.
 
 Footfalls and door closures share monotonic epoch/sequence delivery. Each domain
@@ -37,5 +38,7 @@ progression/save checks, strict Clippy and shared Wasm pass.
 
 These runs prove producers and inputs; they do not prove device playback. Actual
 context hold/mute tail semantics, covered passage roof/reflection readiness,
-weather exposure beyond fixed clear, FPV body/camera bob and complete Stage 8
-acceptance remain open.
+weather exposure beyond fixed clear and complete Stage 8 acceptance remain open.
+The detailed body and source FPV camera/gait rise/sway are now integrated and
+the 572-step native regression passes again; settings/reduced-motion and complete
+camera cases remain open. See [avatar admission](rust-avatar-presentation.md).

@@ -17,6 +17,9 @@ pub struct Mvp {
     pub car_paint: String,
     pub formed_hatch: Option<PreparedHatch>,
     pub tunnel_finishes: Option<[Vec<u8>; 2]>,
+    /// Street-level foreground; the simple kit remains resident for overhead.
+    pub detailed_avatar: Option<sop_world::models::avatar::PreparedAvatar>,
+    pub driver_seats: Option<sop_world::models::avatar::AvatarDriverSeats>,
 }
 pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<Mvp> {
     let index = MapIndex::decode(&data.read("index.json").await?)?;
@@ -79,6 +82,8 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
         car_paint,
         formed_hatch: None,
         tunnel_finishes: None,
+        detailed_avatar: None,
+        driver_seats: None,
     })
 }
 /// Start from one tile; independently completed jobs expand residency later.
@@ -116,12 +121,38 @@ pub async fn load_streamed(
     )?);
     #[cfg(target_arch = "wasm32")]
     let formed_hatch = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let (detailed_avatar, driver_seats) = {
+        use sop_world::models::avatar::{
+            AvatarAppearance, AvatarChoice, AvatarDriverSeats, PreparedAvatar,
+        };
+        let choice = AvatarChoice::new(0)?;
+        let avatar = PreparedAvatar::prepare(
+            choice,
+            &assets
+                .read(&format!("rocketbox/{}.glb", choice.id()))
+                .await?,
+            &assets.read("rocketbox/clips.bin").await?,
+            &assets.read("rocketbox/actions.bin").await?,
+            AvatarAppearance {
+                look: None,
+                outfit: 0,
+            },
+        )
+        .context("native detailed foreground avatar")?;
+        let seats = AvatarDriverSeats::prepare(&assets.read("car-drivers.glb").await?)?;
+        (Some(avatar), Some(seats))
+    };
+    #[cfg(target_arch = "wasm32")]
+    let (detailed_avatar, driver_seats) = (None, None);
     let mvp = Mvp {
         world: tile.world.clone(),
         avatar,
         car,
         car_paint,
         formed_hatch,
+        detailed_avatar,
+        driver_seats,
         tunnel_finishes: Some([
             assets.read("tunnel-wall.webp").await?,
             assets.read("tunnel-soffit.webp").await?,

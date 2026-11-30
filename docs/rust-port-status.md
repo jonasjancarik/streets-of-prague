@@ -744,15 +744,17 @@ See [tagged vehicles](rust-tagged-vehicles.md) and
 The retained source 80-bone sampler, gaze/footing corrections, seated DriverExit,
 real phone geometry and foreground LifeSize visual controller are merged. They
 retain source action ownership and allocation-free prepared updates. Native
-detailed-avatar GPU/resource/appearance admission remains open; the live scene
-still uses its earlier figure presentation. See
+detailed-avatar GPU/resource admission now runs in streamed street views, with
+the earlier kit retained for overhead. One chosen appearance is qualified; full
+character/appearance coverage remains open. See
 [avatar presentation](rust-avatar-presentation.md).
 
 All actual procedural engine voices and electric AVAS are now CPU-qualified and
 merged, retaining the voice chosen for a real car lifetime. The independently
 qualified Chromium/Blink compressor kernel is also merged with its BSD notice
-and public credit, but is not yet routed into production audio. Shared buses,
-ANC/duck/global mixer and device acceptance remain open. See
+and public credit. Production raw voices now route through one shared source bus
+mixer, ANC, duck graph and global compressor. Actual duck/crash producers, full
+settings and device acceptance remain open. See
 [engine voices](rust-engine-voices.md) and [compressor](rust-compressor.md).
 
 ### Source weather state and actual native FPV contacts

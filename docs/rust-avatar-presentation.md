@@ -1,9 +1,9 @@
 # Source life-size avatar preparation
 
-The existing Rust foreground uses the simple `figures.glb` kit and its baked
-action textures. That is a basic walking avatar, not the source Rocketbox
-life-size render path. Stage 5 movement and Stage 8 presentation remain separate
-completion gates. This work does not activate a native replacement yet.
+The native streamed foreground uses the source Rocketbox life-size avatar in
+street views and retains `figures.glb` for overhead. The bounded Stage 2/3 viewer
+keeps its earlier figure path. Stage 5 movement and Stage 8 presentation remain
+separate completion gates; one qualified identity is not full character coverage.
 
 ## Qualified identity and CPU foundation
 
@@ -419,8 +419,9 @@ where the actual Node/V8 source chose outfit 3 for the white/gray fixture. That
 divergent resolver is not exposed. The current API requires a source-qualified,
 explicit resolved outfit, suitable for appearance persistence; it does not claim
 dynamic source wardrobe selection. Canonical source Math.sin parity requires
-separate evidence before production admission. The shader's actual region/key/
-brightness and color-space behavior still need implementation and GPU checks.
+separate evidence before production admission. The shader retains the actual
+region/key/brightness and color-space inputs; full matched lighting and wardrobe
+appearance acceptance remain open.
 The separately versioned [math parity audit](rust-avatar-math-parity.md) records
 the executed Chrome158/Node boundary; Chrome confirms the selected default
 outfit remains 0. The old-Node matching kernel is not admitted as a canonical
@@ -431,5 +432,48 @@ Rocketbox at street level. Both paths remain prepared for instant allocation-fre
 view changes. The old kit/atlas is retained while overhead uses it; the extra
 resident CPU/GPU payload must be reported explicitly. TPV/eye placement,
 actions, gait, slope/step footing, seating, first-person body behavior and actual
-material/skin readiness still require integrated native captures. Current CPU
-source preparation does not complete Stage 5/8 or browser acceptance.
+material/skin parity remain broader acceptance work. This does not complete
+Stage 5/8 or browser acceptance.
+
+## Native streamed foreground admission
+
+The native CPU loader now prepares the chosen avatar, clip banks, all authored
+texture mips and real driver donor bounds before GPU readiness. Prepared pixels
+remain resident for device recreation: 21,790,484 CPU bytes, including 19,573,412
+texture bytes, plus 24 bytes of seat bounds and the retained controller. The GPU
+owns 306,624 buffer bytes and 19,573,416 texture bytes. Existing renderer totals
+already include these payloads; detailed line items must not be added again.
+
+Native extraction keeps full map precision until the final upload and copies
+the real action clocks, gait, body/flight target, support and camera direction.
+The controller samples the source 80-bone rig, gaze and real layer-aware footing;
+unknown probe tiles return NaN rather than invented flat support. The detailed
+body replaces only foreground slot 0 in street views. Overhead uses the existing
+kit, and view changes require no resource allocation. Driving uses actual cabin
+fittings, wheel-travel registration and physical car root, holding source getin
+at its end with the fitted seat. Normal player exit keeps the authoritative
+boarding/rising action; NPC DriverExit clocks are not invented for the player.
+
+Idle RNG is a distinct visual stream, drawing only in the eligible source
+successor branch. Asset identity persists through GPU recreation and scene/car
+reset releases retained contact state. Character selection, all saved looks,
+dynamic wardrobe resolution, full lighting/shadows and crowd batching remain open.
+
+`node scripts/rust-avatar-smoke.mjs` passes 884 ordinary control steps on the
+RTX 5060 Ti/Vulkan driver 621.40: walking, jump, timed doors/entry, fitted seated
+driver, driving, exit, pause, idle-event RNG and 11 TPV/overhead/eye captures.
+The side view shows the player inside the cabin, TPV body reads clearly and the
+normal overhead kit remains available. `--lifecycle` passes resize, minimize/
+restore, suspend/resume and complete GPU recreation using retained authored mips.
+These are correctness runs with other builds permitted, not timing evidence.
+
+The first eye capture exposed a centered-camera defect in the old MVP. The
+source first-person producer is now integrated: smoothed 1.75 m height, normal
+0.30 m forward offset, 0.16 m wall retraction with three ordered actual cell
+probes, gait rise/sway and 0.20/0.055 m near plane. The native profile selects
+source gentle motion; system reduced-motion and settings integration remain open.
+The 512-frame actual-main.ts oracle checks every position/target, probe and lens
+state. Missing camera coverage holds the previous prepared view with an explicit
+diagnostic. First-person driving uses the source chase camera. The corrected eye
+capture is clear without an invented head mask. The 572-step source FPV gait
+regression also passes with this camera/body path.

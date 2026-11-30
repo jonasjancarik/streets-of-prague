@@ -20,6 +20,16 @@ pub struct Transform {
     pub axes: [[f64; 3]; 3],
 }
 impl Transform {
+    /// Retain map precision for source skin placement and fitted cabin matrices.
+    pub fn render_matrix_f64(self) -> glam::DMat4 {
+        let axis = |a: [f64; 3]| glam::DVec4::new(a[0], a[2], -a[1], 0.);
+        glam::DMat4::from_cols(
+            axis(self.axes[0]),
+            axis(self.axes[2]),
+            -axis(self.axes[1]),
+            glam::DVec4::new(self.origin[0], self.origin[2], -self.origin[1], 1.),
+        )
+    }
     fn from_render_matrix(m: glam::DMat4) -> Self {
         let map = |v: glam::DVec4| [v.x, -v.z, v.y];
         Self {

@@ -2,8 +2,15 @@
 use anyhow::{Context, Result};
 use sop_app::mvp::Mvp;
 use sop_core::presentation::{ForegroundFrame, ModelId};
+use sop_core::{
+    Camera,
+    play::{Game, Ground, View},
+};
 use sop_render::hatch::{HatchAppearance, HatchMotion, HatchPose};
 use sop_render::{Renderer, actors::Pose};
+use sop_world::models::avatar::{
+    AvatarAction, AvatarController, AvatarDrawPacket, AvatarSeat, AvatarVisualInput,
+};
 use sop_world::models::{ActionSample, BakedSample, BonePalette, PoseEvaluator};
 const IDENTITY: BonePalette = [[
     [1., 0., 0., 0.],
@@ -15,6 +22,9 @@ pub struct ForegroundPoses {
     avatar: PoseEvaluator,
     car: PoseEvaluator,
     hatch: Option<HatchState>,
+    detailed: Option<AvatarController>,
+    /// Independent visual choices never consume the shared simulation stream.
+    idle_random: sop_core::random::SessionRandom,
 }
 struct HatchState {
     motion: HatchMotion,
@@ -82,11 +92,21 @@ impl ForegroundPoses {
             avatar: mvp.avatar.evaluator(),
             car: mvp.car.evaluator(),
             hatch: None,
+            detailed: mvp
+                .detailed_avatar
+                .as_ref()
+                .map(|p| p.controller(0, 0))
+                .transpose()?,
+            idle_random: Default::default(),
         };
         poses.reset_car(mvp, input)?;
         Ok(poses)
     }
     pub fn reset_car(&mut self, mvp: &Mvp, input: HatchInput) -> Result<()> {
+        if let Some((source, controller)) = mvp.detailed_avatar.as_ref().zip(self.detailed.as_mut())
+        {
+            controller.release(&source.source)?;
+        }
         self.hatch = mvp
             .formed_hatch
             .as_ref()
@@ -104,9 +124,141 @@ impl ForegroundPoses {
     pub fn retained_bytes(&self) -> usize {
         self.avatar.retained_bytes()
             + self.car.retained_bytes()
+            + self
+                .detailed
+                .as_ref()
+                .map_or(0, AvatarController::retained_bytes)
             + self.hatch.as_ref().map_or(0, |h| {
                 std::mem::size_of::<HatchState>() + h.evaluator.retained_bytes()
             })
+    }
+    pub fn avatar_packet(&self, mvp: &Mvp) -> Result<Option<AvatarDrawPacket>> {
+        mvp.detailed_avatar
+            .as_ref()
+            .zip(self.detailed.as_ref())
+            .map(|(p, c)| p.pose(c))
+            .transpose()
+    }
+    pub fn detailed_status(&self) -> Option<serde_json::Value> {
+        self.detailed.as_ref().map(|c| {
+            let s = c.state();
+            serde_json::json!({"root":s.root.to_cols_array(),"phase":s.phase,"speed":s.speed,"rest":s.rest,"phone":s.phone_visible,"idle_draws":self.idle_random.draws()})
+        })
+    }
+    pub fn update_detailed(
+        &mut self,
+        renderer: &mut Renderer,
+        mvp: &Mvp,
+        game: &Game,
+        ground: &impl Ground,
+        camera: Camera,
+        dt: f64,
+    ) -> Result<()> {
+        let Some(prepared) = &mvp.detailed_avatar else {
+            return Ok(());
+        };
+        let controller = self
+            .detailed
+            .as_mut()
+            .context("detailed controller absent")?;
+        if game.view == View::Overhead {
+            renderer.detailed_avatar_visible(false)?;
+            controller.release(&prepared.source)?;
+            return Ok(());
+        }
+        let frame = sop_core::presentation::extract(game, ground);
+        let a = game.walker.animation;
+        let seat = if game.driving {
+            let formed = mvp
+                .formed_hatch
+                .as_ref()
+                .context("detailed driver requires actual cabin")?;
+            let seats = mvp
+                .driver_seats
+                .as_ref()
+                .context("source donor bounds absent")?;
+            let registration = self
+                .hatch
+                .as_ref()
+                .context("actual hatch motion absent")?
+                .motion
+                .registration();
+            Some(AvatarSeat {
+                seat: seats.seat(
+                    &formed.fittings,
+                    registration,
+                    false,
+                    frame.actors[1].transform.render_matrix_f64(),
+                    None,
+                )?,
+                door: [0.; 2],
+                elapsed: 0.,
+                duration: 0.62,
+            })
+        } else {
+            None
+        };
+        let action = if game.driving {
+            // Actual CarPool.seatPlayer holds the simple getin clock at its end.
+            AvatarAction {
+                name: "getin",
+                time: sop_core::player::Clip::Getin.duration(),
+                from: None,
+                from_time: 0.,
+                from_weight: 0.,
+                looped: false,
+                from_looped: false,
+                blend: false,
+                gait: 0.,
+                phase: 0.,
+                foot_down: 0.,
+            }
+        } else {
+            AvatarAction {
+                name: a.name.as_str(),
+                time: a.t,
+                from: a.from.map(|c| c.as_str()),
+                from_time: a.ft,
+                from_weight: a.w,
+                looped: a.name.looping(),
+                from_looped: a.from.is_some_and(|c| c.looping()),
+                blend: a.blend,
+                gait: a.gait,
+                phase: a.phase,
+                foot_down: 0.,
+            }
+        };
+        let forward = (glam::DVec3::from_array(camera.target)
+            - glam::DVec3::from_array(camera.eye))
+        .normalize();
+        let view = game.walker_support.view(ground);
+        let mut floor = |x: f64, z: f64| {
+            if ground.ready(x, -z) {
+                view.height(x, -z)
+            } else {
+                f64::NAN
+            }
+        };
+        controller.update_with_idle_choice(
+            &prepared.source,
+            &prepared.clips,
+            AvatarVisualInput {
+                target: frame.actors[0].transform.render_matrix_f64(),
+                action,
+                seat,
+                dt,
+                camera_forward: forward.to_array(),
+                idle_choice: 0.,
+            },
+            Some(&mut floor),
+            &mut || {
+                sop_world::models::avatar::AvatarIdleDraw::new(self.idle_random.draw())
+                    .expect("unit independent visual RNG")
+            },
+        )?;
+        renderer.avatar_pose(&prepared.source, &prepared.pose(controller)?)?;
+        renderer.detailed_avatar_visible(true)?;
+        Ok(())
     }
     pub fn update(
         &mut self,
@@ -116,6 +268,12 @@ impl ForegroundPoses {
         input: HatchInput,
     ) -> Result<()> {
         for actor in frame.actors {
+            if actor.model == ModelId::Avatar
+                && frame.view != View::Overhead
+                && mvp.detailed_avatar.is_some()
+            {
+                continue;
+            }
             let a = actor.animation;
             if actor.model == ModelId::Hatchback && renderer.hatch_active() {
                 let source = mvp

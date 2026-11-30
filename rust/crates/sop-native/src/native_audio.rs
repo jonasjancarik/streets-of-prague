@@ -94,6 +94,9 @@ impl Events {
     pub fn gait_active(&self) -> bool {
         self.gait_active
     }
+    pub fn gait_motion(&self) -> [f64; 2] {
+        [self.gait.rise(), self.gait.sway()]
+    }
     pub fn walk_contact(&mut self, dt: f64, metres: f64, airborne: bool) -> Option<Contact> {
         if !self.gait_active {
             return None;
@@ -147,7 +150,9 @@ impl Events {
                 WorldFooting::Snow => Footing::Snow,
             }),
             shelter: self.shelter,
-            reflections_ready: false,
+            reflections_ready: sound
+                .as_ref()
+                .is_some_and(|s| s.footfall_reflections_ready()),
         };
         self.sequence = self
             .sequence
@@ -420,6 +425,7 @@ mod tests {
             target: [10., 3., -20.],
             up: [0., 1., 0.],
             fov: 55.,
+            near: 0.1,
         };
         let mut events = Events::default();
         events.doors(3, &game, Some(camera), None);

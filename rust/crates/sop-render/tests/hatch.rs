@@ -257,6 +257,7 @@ fn source_materials_and_shader_layout_validate_without_device() {
         target: [0., 0., 0.],
         up: [0., 1., 0.],
         fov: 60.,
+        near: 0.1,
     };
     let packet = CameraUniform::new(camera, 1.5);
     assert_eq!(packet.eye, [1., 2., 3., 1.]);
