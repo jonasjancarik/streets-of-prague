@@ -1,0 +1,11 @@
+# Real rider-to-Crowd recovery foundation
+
+Crowd::prepare_spawn_at ports actual spawnAt: nearest WalkGraph edge, source weighted-anywhere fallback when absent, full ordinary constructor/place RNG and queries, then exact x/y and inherited Look/seed override. It shares the preparation work envelope, retains one complete candidate through missing asset readiness and rejects a different pending request. It does not reroll or replace a civilian when the bounded cohort is full. Native admission must reserve the source ejection slots separately from ambient target1 (capacity8 preview).
+
+Car::claim_cycle_rider_seed is only a host hook for the actual first close-render claim order: (ordinal+1)*104729. It does not derive appearance from CityActorId, consume gameplay RNG or create renderer readiness. Existing seed wins on repeat; absent seed remains absent before a genuine claim. Car.rider_seed and Person.rider_seed are transient. Source spawnAt transfers a present seed into the resulting appearance choice; a pre-claim ejection keeps ordinary source person selection.
+
+Crowd now owns source Down, then, hurt and grave state, actual knock and revive. The down body damps velocity, retains its facing, respects the same collision callbacks, plays fall/getup only while seen, waits240s for an untreated injury, then follows the actual then vector or rejoins the same walk graph. Down pedestrians are stationary avoidance references, and the same native car-person pass pushes them without triggering a leap as source requires. This does not invent police, ambulance, crime or injury consumers.
+
+Three focused original-source cases cover nearest/fallback spawnAt, absent/present inherited seed, ordinary/hurt/grave knock, animation invisibility, getup/run/rejoin and timeout/revive. Only50 selected state snapshots are retained; original seven walking traces remain unchanged. Candidate retry, foreign request, lease retirement and close-seed transient lifetime are checked. Actual source constructor RNG still occurs even though its newly generated Look is subsequently replaced by the rider Look.
+
+The ordered throwRider coordinator and source courier bag owner remain the next small connection. Native population admission is still closed; this foundation alone does not detach, eject or render a live cyclist. No GPU or performance runs occur in this lane.

@@ -100,6 +100,10 @@ pub struct Car {
     chassis: Chassis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rider: Option<crate::crowd::Look>,
+    /// Assigned only by the actual close-rider claim order. Transient like the
+    /// source WeakMap/Look attachment, never derived from CityActorId or saved.
+    #[serde(skip)]
+    pub rider_seed: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub courier: Option<CourierColour>,
     /// Source Float32Array: four current angles, then four target angles.
@@ -296,6 +300,7 @@ impl Car {
         Self {
             chassis,
             rider: None,
+            rider_seed: None,
             courier: None,
             interaction_geometry: geometry,
             door: None,

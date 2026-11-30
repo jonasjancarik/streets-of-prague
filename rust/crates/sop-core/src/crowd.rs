@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 mod avoidance;
+mod ejection;
 mod paths;
 pub type Error = NetworkError;
 const MAX_PEOPLE: usize = 8;
@@ -115,6 +116,7 @@ pub struct Spot {
 pub enum State {
     Walk,
     Flee,
+    Down,
     Rejoin,
 }
 #[derive(Clone, Debug)]
@@ -143,6 +145,11 @@ pub struct Person {
     pub stuck: f64,
     pub serial: u64,
     pub support: Support,
+    /// Actual source knocked-down recovery and post-getup escape intent.
+    pub then: Option<[f64; 2]>,
+    pub hurt: Option<f64>,
+    pub grave: bool,
+    pub rider_seed: Option<u64>,
     target: Option<Spot>,
 }
 pub struct Civilian {
@@ -256,6 +263,7 @@ impl<'a> Queries<'a> {
 pub struct Crowd {
     people: Vec<Civilian>,
     pending: Option<Person>,
+    pending_spawn: Option<ejection::SpawnAt>,
     serial: u64,
     limits: Limits,
     sides: BTreeMap<u64, Sides>,
@@ -306,6 +314,7 @@ impl Crowd {
         let mut out = Self {
             people,
             pending: None,
+            pending_spawn: None,
             serial: 0,
             limits,
             sides: BTreeMap::new(),
@@ -367,6 +376,7 @@ impl Crowd {
         p.time = 1. + r * 0.8;
         p.vx = normal[0] * 6.;
         p.vy = normal[1] * 6.;
+        p.then = None;
         if p.animation.name != Clip::Jump || p.animation.done() {
             p.animation.play(Clip::Jump, true, 0.08)
         }
@@ -426,6 +436,20 @@ impl Crowd {
         wardrobe: Wardrobe,
         r: &mut dyn FnMut() -> f64,
     ) -> Result<&Person, Error> {
+        if self.pending_spawn.is_some() {
+            return Err(Error::Invalid("pending source spawnAt"));
+        }
+        self.prepare_at_budget(graph, env, spot, wardrobe, r, self.limits.work)
+    }
+    fn prepare_at_budget(
+        &mut self,
+        graph: &WalkGraph,
+        env: &dyn Environment,
+        spot: Spot,
+        wardrobe: Wardrobe,
+        r: &mut dyn FnMut() -> f64,
+        work: usize,
+    ) -> Result<&Person, Error> {
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -450,7 +474,7 @@ impl Crowd {
         }
         let serial = self.serial;
         let next = serial.checked_add(1).ok_or(Error::Limit("crowd serial"))?;
-        let q = Queries::new(env, self.limits.work);
+        let q = Queries::new(env, work);
         let forward = q.random(r) > 0.5;
         let side = if q.random(r) > 0.5 { 1. } else { -1. };
         let lane = q.random(r);
@@ -505,10 +529,14 @@ impl Crowd {
             stuck: 0.,
             serial,
             support: Support::default(),
+            then: None,
+            hurt: None,
+            grave: false,
+            rider_seed: None,
             target: None,
         };
         self.place(graph, &q, &mut p, r);
-        self.last_work = self.limits.work - q.left.get();
+        self.last_work = work - q.left.get();
         if let Some(e) = q.fault.get() {
             self.fault = Some(e);
             return Err(e);
@@ -535,6 +563,7 @@ impl Crowd {
         }
         let lease = ids.allocate()?;
         let id = lease.id();
+        self.pending_spawn = None;
         self.people.push(Civilian {
             lease,
             data: self.pending.take().unwrap(),
@@ -600,6 +629,19 @@ impl Crowd {
             }
             let mut p = self.people[i].data.clone();
             p.time -= dt;
+            if p.hurt.is_some() {
+                if p.state != State::Down {
+                    ejection::revive(&mut p);
+                } else {
+                    let hurt = p.hurt.as_mut().unwrap();
+                    *hurt += dt;
+                    if *hurt > 240. {
+                        ejection::revive(&mut p);
+                    } else {
+                        p.time = 5.;
+                    }
+                }
+            }
             if p.state == State::Walk {
                 for c in threats {
                     if !q.charge() {
@@ -671,6 +713,11 @@ impl Crowd {
                     }
                 }
             } else {
+                if p.state == State::Down {
+                    let k = (-4. * dt).exp();
+                    p.vx *= k;
+                    p.vy *= k;
+                }
                 if p.state == State::Rejoin
                     && let Some(t) = &p.target
                 {
@@ -702,10 +749,16 @@ impl Crowd {
                 } else {
                     p.vy *= -0.3
                 }
-                if distance(p.vx, p.vy) > 0.3 {
+                if p.state != State::Down && distance(p.vx, p.vy) > 0.3 {
                     p.heading = p.vy.atan2(p.vx)
                 }
-                if p.time < 0. && p.state == State::Flee {
+                if p.time < 0. && p.state == State::Down && p.then.is_some() {
+                    let [vx, vy] = p.then.take().unwrap();
+                    p.state = State::Flee;
+                    p.time = 2.5;
+                    p.vx = vx;
+                    p.vy = vy;
+                } else if p.time < 0. && matches!(p.state, State::Flee | State::Down) {
                     if let Some(target) = self.nearest_inner(&q, p.x, p.y) {
                         p.target = Some(target);
                         p.state = State::Rejoin;
@@ -716,7 +769,12 @@ impl Crowd {
                 }
             }
             if seen(p.x, p.y) {
-                if p.animation.name == Clip::Jump && !p.animation.done() {
+                if p.state == State::Down {
+                    if p.time < 1.25 {
+                        p.animation.play(Clip::Getup, false, 0.1);
+                    }
+                    p.animation.step(dt, 1.);
+                } else if p.animation.name == Clip::Jump && !p.animation.done() {
                     p.animation.step(dt, 1.)
                 } else {
                     let pace = if p.state == State::Walk {

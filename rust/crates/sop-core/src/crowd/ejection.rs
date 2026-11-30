@@ -1,0 +1,172 @@
+//! Actual source spawnAt/knock/revive. Native ambient target and reserved
+//! ejection capacity are separate host decisions; no full-capacity actor reuse.
+use super::*;
+use crate::driving::cycle::RiderLook;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SpawnAt {
+    point: [f64; 2],
+    rider: Option<RiderLook>,
+}
+pub(super) fn revive(p: &mut Person) {
+    p.hurt = None;
+    p.grave = false;
+    if p.state == State::Down {
+        p.time = 1.25;
+    }
+}
+impl Crowd {
+    /// A complete retained source spawnAt candidate. Nearest/fallback selection,
+    /// constructor RNG and place run once; Look override follows place exactly.
+    /// False asset readiness in admit keeps this same candidate and draw count.
+    pub fn prepare_spawn_at(
+        &mut self,
+        graph: &WalkGraph,
+        env: &dyn Environment,
+        point: [f64; 2],
+        rider: Option<RiderLook>,
+        wardrobe: Wardrobe,
+        r: &mut dyn FnMut() -> f64,
+    ) -> Result<&Person, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        let request = SpawnAt { point, rider };
+        if self.pending.is_some() {
+            if self.pending_spawn != Some(request) {
+                return Err(Error::Invalid("foreign pending spawnAt"));
+            }
+            return self.pending.as_ref().ok_or(Error::Invalid("pending source spawnAt"));
+        }
+        if self.people.len() >= self.limits.people {
+            return Err(Error::Limit("crowd ejection capacity"));
+        }
+        if self.indexed.is_empty() {
+            return Err(Error::Invalid("no walkable edges for source spawnAt"));
+        }
+        if !point.into_iter().all(|v| v.is_finite() && v.abs() < 1e8)
+            || ![wardrobe.cold, wardrobe.warm]
+                .into_iter()
+                .all(|v| v.is_finite() && (0. ..=1.).contains(&v))
+            || rider.is_some_and(|r| {
+                r.look.hex.into_iter().any(|c| c > 0xffffff)
+                    || r.seed.is_some_and(|s| s > 9007199254740991)
+            })
+            || self
+                .graph_anchor
+                .as_ref()
+                .is_some_and(|e| !graph.owns_edge(e))
+        {
+            return Err(Error::Invalid("crowd spawnAt request"));
+        }
+        let q = Queries::new(env, self.limits.work);
+        let mut at = self.nearest_inner(&q, point[0], point[1]);
+        if at.is_none() {
+            let mut edge = None;
+            let mut station = 0.;
+            for _ in 0..4 {
+                if edge.as_ref().is_some_and(|e| !self.indoor(&q, e, true)) {
+                    break;
+                }
+                edge = self.anywhere(&q, r);
+                let Some(e) = &edge else {
+                    break;
+                };
+                station = q.random(r) * e.path().length();
+            }
+            at = edge.map(|edge| Spot { edge, station });
+        }
+        let prefix = self.limits.work - q.left.get();
+        if let Some(e) = q.fault.get() {
+            self.fault = Some(e);
+            return Err(e);
+        }
+        let at = at.ok_or(Error::Invalid("no walkable edges for source spawnAt"))?;
+        let remaining = q.left.get();
+        let prepared = self
+            .prepare_at_budget(graph, env, at, wardrobe, r, remaining)
+            .map(|_| ());
+        self.last_work += prefix;
+        prepared?;
+        let p = self.pending.as_mut().unwrap();
+        [p.x, p.y] = point;
+        p.then = None;
+        if let Some(rider) = rider {
+            p.appearance.look = rider.look;
+            p.rider_seed = rider.seed;
+            if let Some(seed) = rider.seed {
+                p.appearance.choice = (seed % 14) as usize;
+            }
+        }
+        self.pending_spawn = Some(request);
+        Ok(self.pending.as_ref().unwrap())
+    }
+    pub fn available(&self) -> usize {
+        self.limits.people - self.people.len() - usize::from(self.pending.is_some())
+    }
+    pub fn knock(
+        &mut self,
+        id: CityActorId,
+        velocity: [f64; 2],
+        hurt: u8,
+        r: &mut dyn FnMut() -> f64,
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if !velocity.into_iter().all(f64::is_finite) || hurt > 2 {
+            return Err(Error::Invalid("crowd knock"));
+        }
+        let p = &mut self
+            .people
+            .iter_mut()
+            .find(|p| p.id() == id)
+            .ok_or(Error::Invalid("crowd knock actor"))?
+            .data;
+        let v = r();
+        if !v.is_finite() || !(0. ..1.).contains(&v) {
+            self.fault = Some(Error::Invalid("crowd knock random"));
+            return Err(self.fault.unwrap());
+        }
+        p.state = State::Down;
+        p.time = 3. + v * 2.;
+        if hurt != 0 && p.hurt.is_none() {
+            p.hurt = Some(0.);
+        }
+        if hurt > 1 {
+            p.grave = true;
+        }
+        [p.vx, p.vy] = velocity;
+        p.heading = velocity[1].atan2(velocity[0]) + std::f64::consts::PI;
+        p.animation.play(Clip::Fall, true, 0.08);
+        Ok(())
+    }
+    pub fn revive(&mut self, id: CityActorId) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        let p = &mut self
+            .people
+            .iter_mut()
+            .find(|p| p.id() == id)
+            .ok_or(Error::Invalid("crowd revive actor"))?
+            .data;
+        revive(p);
+        Ok(())
+    }
+    pub fn run_after_getup(&mut self, id: CityActorId, velocity: [f64; 2]) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if !velocity.into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid("crowd then"));
+        }
+        let p = &mut self
+            .people
+            .iter_mut()
+            .find(|p| p.id() == id)
+            .ok_or(Error::Invalid("crowd then actor"))?
+            .data;
+        p.then = Some(velocity);
+        Ok(())
+    }
+}

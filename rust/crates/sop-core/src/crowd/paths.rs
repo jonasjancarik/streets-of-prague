@@ -395,7 +395,11 @@ impl Crowd {
             },
         )
     }
-    fn anywhere(&self, q: &Queries<'_>, r: &mut dyn FnMut() -> f64) -> Option<Arc<WalkEdge>> {
+    pub(super) fn anywhere(
+        &self,
+        q: &Queries<'_>,
+        r: &mut dyn FnMut() -> f64,
+    ) -> Option<Arc<WalkEdge>> {
         let mut x = q.random(r) * self.indexed.iter().map(|e| e.path().length()).sum::<f64>();
         for e in &self.indexed {
             if !q.charge() {

@@ -63,6 +63,12 @@ fn compare(actual: &Value, expected: &Value, path: &str) {
                 compare(v, &b[k], &format!("{path}.{k}"))
             }
         }
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{path}");
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                compare(a, b, &format!("{path}[{i}]"));
+            }
+        }
         _ => assert_eq!(actual, expected, "{path}"),
     }
 }
@@ -327,4 +333,139 @@ fn readiness_holds_one_lease_while_neighbor_walks_and_callback_failure_is_fatal(
     drop(graph);
     drop(ids);
     assert_eq!(budget.usage().bytes, 0);
+}
+
+fn ejection_snapshot(p: &Person) -> Value {
+    let mut v = snapshot(p);
+    v["then"] = json!(p.then);
+    v["hurt"] = json!(p.hurt);
+    v["grave"] = json!(p.grave);
+    v["seed"] = json!(p.rider_seed);
+    v
+}
+#[test]
+fn actual_spawn_at_inherits_rider_and_down_hurt_then_recovery() {
+    use sop_core::driving::cycle::RiderLook;
+    let f: Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/crowd-ejection.json"
+    ))
+    .unwrap();
+    for case in f["cases"].as_array().unwrap() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 8).unwrap();
+        let mut graph = WalkGraph::with_budget(budget);
+        let _batch = graph
+            .add_batch(serde_json::from_value(f["edges"].clone()).unwrap())
+            .unwrap();
+        let mut c = Crowd::new(
+            &graph,
+            Limits {
+                people: 8,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let env = Env {
+            def: &Value::Null,
+            obstacles: &Value::Null,
+        };
+        let draws = Cell::new(0);
+        let mut r = || {
+            let i = draws.get();
+            draws.set(i + 1);
+            case["random"][i].as_f64().unwrap()
+        };
+        let d = &case["definition"];
+        let point = [
+            d["point"][0].as_f64().unwrap(),
+            d["point"][1].as_f64().unwrap(),
+        ];
+        let rider = RiderLook {
+            look: Look {
+                hex: [0xd70f64, 0x23272e, 0xe3b99a, 0x2a1d15],
+                sleeves: true,
+            },
+            seed: d["seed"].as_u64(),
+        };
+        let w = Wardrobe {
+            cold: 0.2,
+            warm: 0.4,
+        };
+        c.prepare_spawn_at(&graph, &env, point, Some(rider), w, &mut r)
+            .unwrap();
+        compare(
+            &ejection_snapshot(c.pending().unwrap()),
+            &case["initial"],
+            "source spawnAt",
+        );
+        assert_eq!(draws.get(), case["spawnDraws"].as_u64().unwrap() as usize);
+        assert_eq!(
+            c.pending().unwrap().appearance.choice,
+            rider.seed.map_or(9, |s| (s % 14) as usize)
+        );
+        assert!(c.admit(&ids, &mut |_| false).unwrap().is_none());
+        let before = draws.get();
+        c.prepare_spawn_at(&graph, &env, point, Some(rider), w, &mut r)
+            .unwrap();
+        assert_eq!(draws.get(), before);
+        assert_eq!(ids.available(), 8);
+        assert!(
+            c.prepare_spawn_at(
+                &graph,
+                &env,
+                [point[0] + 1., point[1]],
+                Some(rider),
+                w,
+                &mut r
+            )
+            .is_err()
+        );
+        assert_eq!(draws.get(), before);
+        let id = c.admit(&ids, &mut |_| true).unwrap().unwrap();
+        c.knock(id, [4., 2.], d["hurt"].as_u64().unwrap() as u8, &mut r)
+            .unwrap();
+        c.run_after_getup(id, [0., 5.]).unwrap();
+        compare(
+            &ejection_snapshot(c.people()[0].person()),
+            &case["knocked"],
+            "source knock",
+        );
+        assert_eq!(draws.get(), case["knockDraws"].as_u64().unwrap() as usize);
+        let mut next = 0;
+        let samples = case["frames"].as_array().unwrap();
+        for step in 0..case["steps"].as_u64().unwrap() {
+            let seen = step % 7 != 0;
+            c.update(
+                &graph,
+                &env,
+                0.1,
+                &[],
+                None,
+                1.,
+                &mut r,
+                &mut |_| true,
+                &mut |_, _| seen,
+            )
+            .unwrap();
+            if next < samples.len() && samples[next]["step"].as_u64().unwrap() == step + 1 {
+                let expected = &samples[next];
+                compare(
+                    &ejection_snapshot(c.people()[0].person()),
+                    &expected["state"],
+                    &format!("down source step{}", step + 1),
+                );
+                assert_eq!(draws.get(), expected["draws"].as_u64().unwrap() as usize);
+                next += 1;
+            }
+        }
+        assert_eq!(next, samples.len());
+        c.revive(id).unwrap();
+        compare(
+            &ejection_snapshot(c.people()[0].person()),
+            &case["revived"],
+            "source revive",
+        );
+        assert!(c.retire(id));
+        assert_eq!(ids.available(), 8);
+    }
 }

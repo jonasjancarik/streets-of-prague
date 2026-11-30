@@ -361,7 +361,10 @@ impl NativePersonContacts {
                         continue;
                     };
                     self.last.hits += 1;
-                    if body.capsule.speed > 3. && body.role != Role::Traffic {
+                    if body.capsule.speed > 3.
+                        && p.state != sop_core::crowd::State::Down
+                        && body.role != Role::Traffic
+                    {
                         self.record()?;
                         crowd.leap_contact(id, hit.normal, random)?;
                         self.mutation(Mutation::CivilianLeap {

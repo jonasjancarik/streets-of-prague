@@ -183,11 +183,15 @@ impl Crowd {
                     let walking = o.state == State::Walk;
                     let ovx = if walking {
                         o.heading.cos() * o.pace
+                    } else if o.state == State::Down {
+                        0.
                     } else {
                         o.vx
                     };
                     let ovy = if walking {
                         o.heading.sin() * o.pace
+                    } else if o.state == State::Down {
+                        0.
                     } else {
                         o.vy
                     };

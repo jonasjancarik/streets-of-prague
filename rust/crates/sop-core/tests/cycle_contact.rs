@@ -184,7 +184,8 @@ fn shared_native_loose_cycle_keeps_chassis_and_refuses_unavailable_ground() {
             &Slope,
             Some(Controls::default()),
             1. / 60.
-        ).unwrap_err(),
+        )
+        .unwrap_err(),
         native_car::Error::Unsupported
     );
     assert_eq!(serde_json::to_value(&c).unwrap(), before);
@@ -197,4 +198,25 @@ fn shared_native_loose_cycle_keeps_chassis_and_refuses_unavailable_ground() {
         native_car::Error::Unready
     );
     assert_eq!(serde_json::to_value(&c).unwrap(), before);
+}
+
+#[test]
+fn actual_close_rider_claim_is_transient_and_not_a_city_identity() {
+    let mut c = Car::from_two_wheel(Kind::Bike, 0., 0., 0.).unwrap();
+    assert_eq!(c.claim_cycle_rider_seed(0).unwrap(), None);
+    c.rider = Some(sop_core::crowd::Look {
+        hex: [0, 0, 0, 0],
+        sleeves: true,
+    });
+    assert_eq!(c.claim_cycle_rider_seed(0).unwrap(), Some(104729));
+    assert_eq!(c.claim_cycle_rider_seed(999).unwrap(), Some(104729));
+    assert_eq!(c.cycle_rider().unwrap().seed, Some(104729));
+    let wire = serde_json::to_value(&c).unwrap();
+    assert!(wire.get("rider_seed").is_none());
+    let restored: Car = serde_json::from_value(wire).unwrap();
+    assert_eq!(restored.rider_seed, None);
+    assert_eq!(restored.rider, c.rider);
+    let mut c = restored;
+    assert!(c.claim_cycle_rider_seed(u64::MAX).is_err());
+    assert!(c.rider_seed.is_none());
 }

@@ -1,6 +1,34 @@
 //! Source main.tipBike and CarPool.lean, with no actor/rider allocation.
 use super::{Car, Chassis, body_contact::Error};
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RiderLook {
+    pub look: crate::crowd::Look,
+    pub seed: Option<u64>,
+}
 impl Car {
+    pub fn cycle_rider(&self) -> Option<RiderLook> {
+        self.rider.map(|look| RiderLook {
+            look,
+            seed: self.rider_seed,
+        })
+    }
+    /// Host calls only after actual source close-rider asset/slot claim. The
+    /// ordinal belongs to that retained source render owner, never the CityId.
+    pub fn claim_cycle_rider_seed(&mut self, ordinal: u64) -> Result<Option<u64>, Error> {
+        if self.two_wheel().is_none() || self.rider.is_none() {
+            return Ok(None);
+        }
+        if self.rider_seed.is_none() {
+            self.rider_seed = Some(
+                ordinal
+                    .checked_add(1)
+                    .and_then(|v| v.checked_mul(104729))
+                    .filter(|v| *v <= 9007199254740991)
+                    .ok_or(Error::Invalid)?,
+            );
+        }
+        Ok(self.rider_seed)
+    }
     /// A knocked-down bike stays tipped until the actual pickup interaction.
     /// Returns true only for the first tip, not repeated collision replays.
     pub fn tip_cycle(&mut self, dx: f64, dy: f64) -> Result<bool, Error> {
