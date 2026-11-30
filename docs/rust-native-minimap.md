@@ -1,0 +1,97 @@
+# Native retained minimap
+
+This slice supplies real loaded streets and the active actor's heading to the
+native display. Main integration and live visual/device qualification are separate
+from these CPU checks. It adds no asset, network request, map loading demand or
+save schema. Directions, goals, police dots, map clicking and the stored minimap
+toggle await their actual producers/UI; none is synthesized here.
+
+The reference is `src/minimap.ts` at `a0deae5a`, SHA-256
+`8992bf2d0a2405f1f6b346ae79853695f95e2fc170843b4c41a0a9503b84b806`,
+and the minimap placement rule in `index.html`. The panel is north-up, 150 CSS
+pixels across at top 58/right 12, with 560 metres from centre to edge. It uses
+the source paper/ink colours, alpha, arrow polygon, border and shadow. The three
+road widths are 1.5/2.4/3.2 CSS pixels, in thin-to-wide order with round ends/joins.
+Streets use **raw edge points**, never the offset driving lane.
+
+## Ownership and Main connection
+
+`native_minimap::State::new()` allocates the retained numeric picture, staging
+buffer and dedup table once. Main passes actual occupied Car position/heading or
+Walker position/heading. `Navigation::minimap_edges` visits only known graph
+receipts in the existing nearest-tile/source receipt order; it borrows edges and
+counts missing receipts without cloning an Arc or claiming empty streets.
+
+```rust,ignore
+map.update(dt, show, Actor { x, y, h }, navigation.drive.count(), dpr,
+    |centre, radius, builder| navigation.minimap_edges(
+        coverage, centre, radius, nearby, |edge| builder.add(edge)))?;
+renderer.update_minimap(map.layer(), map.frame(width, height))?;
+```
+
+The host handles a map error as a map diagnostic, not a Game readiness gate.
+`status()`, `retained_bytes()`, `Renderer::minimap_status()` and
+`DrawStats::minimap_draws` expose the state and retained resources. No call above
+does file I/O. Use actual window scale factor (capped at two). Capture may override
+the returned public `Frame.dpr` to one for its independent output size; this only
+rerenders the retained picture at that ratio and does not change gameplay time.
+
+Looks run at the source 1/12-second cadence. Hidden updates return before changing
+clock/wait. The 3x picture recentres at an axis displacement of at least 252 metres,
+on DPR change, or on a changed monotonic `DriveGraph.count()` after strictly more
+than two seconds. Canvas dimensions round `150*dpr`, then use three times that
+dimension for the road picture. Retiring a receipt alone does not increment the
+source learned-edge count: stale cached streets can remain until a source rebuild
+condition. The native implementation preserves that behaviour deliberately.
+
+Missing receipts are diagnostic, and a known partial subset can build the map.
+If no receipt is available or a bounded preparation refuses, the last good picture
+remains; initial absence stays unavailable. These counts do not certify complete
+geographic coverage. Missing/failed tiles do not trigger a new game demand or
+freeze a player. The layer is copied numeric geometry, so retirement cannot leave
+a graph lease pinned. `reset_scene()` invalidates the picture on page-equivalent
+load/scene replacement. GPU recovery republishes the same CPU layer into a fresh
+Renderer without resetting Game or the minimap's source clock.
+
+## Retained rendering and bounds
+
+The worker-free bounded builder admits at most 16,384 unique roads, 65,536
+segments, 131,072 input references and two million charged builder operations.
+It uses a fixed 65,536-entry serial table; every collision probe is charged.
+Scratch clearing, point conversion and stable width-group scans are included.
+Numeric positions are finite and bounded to 16,777,216 metres relative to the
+picture centre before f32 conversion. Preparation refuses the entire replacement
+on a limit, preserving the previous numeric picture. It never silently truncates
+roads or changes graph order to fit. Retained CPU buffers/table are below 4 MiB;
+actual vector capacities and inline owner size are reported by `retained_bytes`.
+
+Pipelines, bindings, three 900x900 R8 masks, a 1,048,576-byte instance buffer and
+192 bytes of uniform buffers are prepared cold. Road segments are rasterized
+into a separate MAX-coverage union for each width; the three source alpha strokes
+are then composited over the round background. This avoids darkening every
+polyline segment joint. Masks redraw only for a new accepted road layer or output
+DPR; actor/extent uniforms update only on a changed sampled frame. There is one
+panel draw before the existing HUD, in both ordinary and source-display paths.
+Analytical edge antialiasing and mask quantization are renderer choices, not a
+claim of identical Canvas pixels.
+
+The masks retain 2,430,000 texel bytes; buffer bytes are reported separately.
+These are application resource sizes, not driver VRAM/RSS measurements. Driver,
+pipeline and command-encoding internals are not included. Missing R8 filter/blend
+capability exposes an unavailable map instead of blocking Renderer construction.
+No texture/buffer/pipeline is recreated for an ordinary look, pause or map rebuild.
+
+## Focused checks
+
+CPU checks cover source twin/dedup/width order, raw versus offset points, hidden
+clock and rebuild boundaries, DPR recentering, actual local Ujezd tile `2_1`,
+missing receipts and retirement without Arc retention, whole-picture refusal on
+the segment cap, and zero allocations during 200 ordinary looks/scheduled picture
+refreshes after construction. WGSL is parsed/validated with Naga without opening
+a GPU. Native strict affected Clippy and shared renderer Wasm compilation are
+required checks. No game, GPU, playback, browser or performance run is claimed.
+
+The integration scenario is the existing cold TPV walk/drive route across a
+streamed boundary: verify actual streets and arrow at TPV/eye/overhead, sampled
+heading and loaded-street updates, readable placement, pause, save/restore and
+GPU recovery. Root owns that serialized device run and the resulting receipts.

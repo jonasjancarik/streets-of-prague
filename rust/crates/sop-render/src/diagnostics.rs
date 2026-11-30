@@ -48,6 +48,7 @@ pub struct DrawStats {
     pub city_avatar_instances: u64,
     pub background_draws: u64,
     pub hud_draws: u64,
+    pub minimap_draws: u64,
     pub triangles: u64,
 }
 #[derive(Clone, Debug, Serialize)]

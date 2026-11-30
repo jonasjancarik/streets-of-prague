@@ -1,0 +1,295 @@
+//! Source minimap cadence and bounded copied raw-road picture. No graph leases,
+//! gameplay gate, file reads, actor inventions or per-frame allocation.
+use crate::navigation::KnownRoads;
+use anyhow::{Result, ensure};
+use sop_core::network::DriveEdge;
+use sop_render::minimap::{Frame, Layer, MAX_SEGMENTS, RADIUS, Segment};
+use std::mem::size_of;
+const MAX_ROADS: usize = 16_384;
+const MAX_INPUTS: usize = 131_072;
+const MAX_WORK: usize = 2_000_000;
+const TABLE: usize = 65_536;
+const TICK: f64 = 1. / 12.;
+#[derive(Clone, Copy, Debug)]
+pub struct Actor {
+    pub x: f64,
+    pub y: f64,
+    pub h: f64,
+}
+#[derive(Clone, Copy)]
+struct Tagged {
+    segment: Segment,
+    group: usize,
+}
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Status {
+    pub ready: bool,
+    pub visible: bool,
+    pub revision: u64,
+    pub looks: u64,
+    pub rebuilds: u64,
+    pub refusals: u64,
+    pub known_tiles: usize,
+    pub missing_tiles: usize,
+    pub roads: usize,
+    pub segments: usize,
+    pub learnt: u64,
+}
+pub struct Builder<'a> {
+    centre: [f64; 2],
+    staging: &'a mut Vec<Tagged>,
+    seen: &'a mut [u64],
+    inputs: usize,
+    work: usize,
+    roads: usize,
+}
+impl Builder<'_> {
+    fn charge(&mut self, n: usize) -> Result<()> {
+        self.work = self
+            .work
+            .checked_add(n)
+            .filter(|n| *n <= MAX_WORK)
+            .ok_or_else(|| anyhow::anyhow!("minimap work budget"))?;
+        Ok(())
+    }
+    fn slot(&mut self, serial: u64) -> Result<usize> {
+        // Graph serials are nonzero. Fixed table cannot grow or retain a lease.
+        ensure!(serial != 0, "invalid minimap graph serial");
+        let mut i = (serial.wrapping_mul(11400714819323198485) >> 48) as usize;
+        loop {
+            self.charge(1)?;
+            if self.seen[i] == 0 || self.seen[i] == serial {
+                return Ok(i);
+            }
+            i = (i + 1) & (TABLE - 1);
+        }
+    }
+    pub fn add(&mut self, edge: &DriveEdge) -> Result<()> {
+        self.inputs += 1;
+        ensure!(self.inputs <= MAX_INPUTS, "minimap receipt input budget");
+        let serial = edge.serial().0;
+        let slot = self.slot(serial)?;
+        if self.seen[slot] == serial {
+            return Ok(());
+        }
+        if let Some(twin) = edge.twin() {
+            let i = self.slot(twin.0)?;
+            if self.seen[i] == twin.0 {
+                return Ok(());
+            }
+        }
+        ensure!(self.roads < MAX_ROADS, "minimap unique road budget");
+        let raw = edge.raw();
+        let group = match raw.hw.as_str() {
+            "motorway" | "trunk" | "primary" | "motorway_link" | "trunk_link" | "primary_link" => 2,
+            "secondary" | "tertiary" | "secondary_link" | "tertiary_link" => 1,
+            _ => 0,
+        };
+        let segments = raw.pts.len().saturating_sub(1);
+        self.charge(raw.pts.len() + segments)?;
+        ensure!(
+            segments <= MAX_SEGMENTS - self.staging.len(),
+            "minimap segment budget"
+        );
+        // Exact source raw().pts, never the offset driving lane path.
+        for pair in raw.pts.windows(2) {
+            let local = |p: [f64; 2]| -> Result<[f32; 2]> {
+                let v = [
+                    (p[0] - self.centre[0]) as f32,
+                    (p[1] - self.centre[1]) as f32,
+                ];
+                ensure!(
+                    v.iter().all(|x| x.is_finite() && x.abs() <= 16_777_216.),
+                    "minimap street coordinate budget"
+                );
+                Ok(v)
+            };
+            self.staging.push(Tagged {
+                segment: Segment {
+                    a: local(pair[0])?,
+                    b: local(pair[1])?,
+                },
+                group,
+            });
+        }
+        self.seen[slot] = serial;
+        self.roads += 1;
+        Ok(())
+    }
+}
+pub struct State {
+    segments: Vec<Segment>,
+    staging: Vec<Tagged>,
+    seen: Vec<u64>,
+    ends: [u32; 3],
+    centre: Option<[f64; 2]>,
+    actor: Option<Actor>,
+    clock: f64,
+    wait: f64,
+    built_at: f64,
+    dpr: f32,
+    status: Status,
+}
+impl State {
+    pub fn new() -> Result<Self> {
+        fn reserved<T>(n: usize) -> Result<Vec<T>> {
+            let mut v = Vec::new();
+            v.try_reserve_exact(n)?;
+            Ok(v)
+        }
+        let mut seen = reserved(TABLE)?;
+        seen.resize(TABLE, 0);
+        Ok(Self {
+            segments: reserved(MAX_SEGMENTS)?,
+            staging: reserved(MAX_SEGMENTS)?,
+            seen,
+            ends: [0; 3],
+            centre: None,
+            actor: None,
+            clock: 0.,
+            wait: 0.,
+            built_at: f64::NEG_INFINITY,
+            dpr: 1.,
+            status: Status::default(),
+        })
+    }
+    pub fn reset_scene(&mut self) {
+        self.centre = None;
+        self.actor = None;
+        self.segments.clear();
+        self.ends = [0; 3];
+        self.wait = 0.;
+        self.clock = 0.;
+        self.built_at = f64::NEG_INFINITY;
+        self.status.ready = false;
+        self.status.visible = false;
+        self.status.revision = self
+            .status
+            .revision
+            .checked_add(1)
+            .expect("minimap revision exhausted");
+    }
+    /// Query runs only on a source road-picture rebuild. Failed preparation
+    /// retains the old picture and never certifies missing receipts as empty.
+    pub fn update(
+        &mut self,
+        dt: f64,
+        show: bool,
+        actor: Actor,
+        count: u64,
+        dpr: f32,
+        query: impl FnOnce([f64; 2], f64, &mut Builder<'_>) -> Result<KnownRoads>,
+    ) -> Result<bool> {
+        self.status.visible = show;
+        if !show {
+            return Ok(false);
+        }
+        ensure!(
+            dt.is_finite()
+                && dt >= 0.
+                && dpr.is_finite()
+                && dpr >= 0.5
+                && [actor.x, actor.y, actor.h].iter().all(|x| x.is_finite()),
+            "invalid minimap frame"
+        );
+        self.clock += dt;
+        self.wait -= dt;
+        if self.wait > 0. {
+            return Ok(false);
+        }
+        self.wait = TICK;
+        let dpr = dpr.min(2.);
+        let resized = self.dpr != dpr;
+        self.dpr = dpr;
+        self.actor = Some(actor);
+        self.status.looks += 1;
+        let far = self.centre.is_none_or(|c| {
+            !((actor.x - c[0]).abs() < RADIUS * 0.45 && (actor.y - c[1]).abs() < RADIUS * 0.45)
+        });
+        if far || resized || (count != self.status.learnt && self.clock - self.built_at > 2.) {
+            self.staging.clear();
+            self.seen.fill(0);
+            let mut builder = Builder {
+                centre: [actor.x, actor.y],
+                staging: &mut self.staging,
+                seen: &mut self.seen,
+                inputs: 0,
+                work: TABLE,
+                roads: 0,
+            };
+            let result =
+                query([actor.x, actor.y], RADIUS * 3. * 0.75, &mut builder).and_then(|coverage| {
+                    builder.charge(builder.staging.len() * 3)?;
+                    Ok(coverage)
+                });
+            let roads = builder.roads;
+            match result {
+                Ok(coverage) if coverage.known_tiles > 0 => {
+                    // Same stable three width groups; no sorting scratch.
+                    self.segments.clear();
+                    for group in 0..3 {
+                        for item in &self.staging {
+                            if item.group == group {
+                                self.segments.push(item.segment);
+                            }
+                        }
+                        self.ends[group] = self.segments.len() as u32;
+                    }
+                    self.centre = Some([actor.x, actor.y]);
+                    self.built_at = self.clock;
+                    self.status.learnt = count;
+                    self.status.ready = true;
+                    self.status.known_tiles = coverage.known_tiles;
+                    self.status.missing_tiles = coverage.missing_tiles;
+                    self.status.roads = roads;
+                    self.status.segments = self.segments.len();
+                    self.status.rebuilds += 1;
+                    self.status.revision = self
+                        .status
+                        .revision
+                        .checked_add(1)
+                        .expect("minimap revision exhausted");
+                }
+                Ok(coverage) => {
+                    self.status.known_tiles = coverage.known_tiles;
+                    self.status.missing_tiles = coverage.missing_tiles;
+                }
+                Err(error) => {
+                    self.status.refusals += 1;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(true)
+    }
+    pub fn layer(&self) -> Option<Layer<'_>> {
+        self.status.ready.then_some(Layer {
+            revision: self.status.revision,
+            segments: &self.segments,
+            ends: self.ends,
+        })
+    }
+    pub fn frame(&self, width: u32, height: u32) -> Option<Frame> {
+        if !self.status.visible || !self.status.ready {
+            return None;
+        }
+        let c = self.centre?;
+        let a = self.actor?;
+        Some(Frame {
+            width,
+            height,
+            dpr: self.dpr,
+            offset: [(a.x - c[0]) as f32, (a.y - c[1]) as f32],
+            heading: a.h as f32,
+        })
+    }
+    pub fn status(&self) -> Status {
+        self.status
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.segments.capacity() * size_of::<Segment>()
+            + self.staging.capacity() * size_of::<Tagged>()
+            + self.seen.capacity() * size_of::<u64>()
+    }
+}

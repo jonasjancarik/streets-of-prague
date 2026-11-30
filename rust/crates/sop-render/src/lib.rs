@@ -14,6 +14,7 @@ pub mod building_stone_material;
 mod canonical_hash;
 pub mod hatch;
 mod hud;
+pub mod minimap;
 pub use hud::{HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
@@ -69,6 +70,7 @@ pub struct Renderer {
     actors: Vec<Actor>,
     avatar_visible: bool,
     hud: Option<Hud>,
+    minimap: Option<minimap::Gpu>,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -233,6 +235,14 @@ impl Renderer {
             }],
         });
         let pipeline = world_pipeline(&device, &layout, format, false);
+        let map_features = adapter.get_texture_format_features(wgpu::TextureFormat::R8Unorm);
+        let minimap = (map_features.allowed_usages.contains(
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        ) && map_features.flags.contains(
+            wgpu::TextureFormatFeatureFlags::BLENDABLE
+                | wgpu::TextureFormatFeatureFlags::FILTERABLE,
+        ))
+        .then(|| minimap::Gpu::new(&device, format));
         if let Some(error) = scope.pop().await {
             anyhow::bail!("mesh pipeline validation: {error}");
         }
@@ -303,6 +313,7 @@ impl Renderer {
             actors: Vec::new(),
             avatar_visible: true,
             hud: None,
+            minimap,
             profiling: false,
             timer: Mutex::new(None),
             uploads: Mutex::new((0, 0)),
@@ -703,6 +714,26 @@ impl Renderer {
     pub fn hud_status(&self) -> Option<HudStatus> {
         self.hud.as_ref().map(|h| h.state.status())
     }
+    /// Application-owned CPU picture survives scene/device transitions. Missing
+    /// map capability is reported to the host, never converted into empty roads.
+    pub fn update_minimap(
+        &mut self,
+        layer: Option<minimap::Layer<'_>>,
+        frame: Option<minimap::Frame>,
+    ) -> Result<()> {
+        let map = self
+            .minimap
+            .as_mut()
+            .context("minimap R8 union capability unavailable")?;
+        let (bytes, calls) = map.update(&self.device, &self.queue, layer, frame)?;
+        let mut uploads = self.uploads.lock().unwrap();
+        uploads.0 += bytes;
+        uploads.1 += calls;
+        Ok(())
+    }
+    pub fn minimap_status(&self) -> Option<minimap::GpuStatus> {
+        self.minimap.as_ref().map(minimap::Gpu::status)
+    }
     pub fn texture(&self, width: u32, height: u32, depth: bool) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(if depth { "depth" } else { "capture" }),
@@ -784,6 +815,7 @@ impl Renderer {
     }
     pub fn retained_buffer_bytes(&self) -> u64 {
         self.camera.size()
+            + self.minimap_status().map_or(0, |m| m.buffer_bytes)
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
@@ -820,6 +852,7 @@ impl Renderer {
     /// All retained scene textures; named family line items are included here.
     pub fn retained_texture_bytes(&self) -> u64 {
         self.retained_actor_texture_bytes()
+            + self.minimap_status().map_or(0, |m| m.texture_bytes)
             + self.retained_hatch_texture_bytes()
             + self.retained_tunnel_texture_bytes()
             + self.retained_lighting_texture_bytes()
@@ -1055,7 +1088,7 @@ impl Renderer {
                 .unwrap_or(0.);
         }
         let hud_start = profile.then(Instant::now);
-        if let Some(hud) = &self.hud {
+        if self.hud.is_some() || self.minimap_status().is_some_and(|m| m.visible) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HUD"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1072,10 +1105,15 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&hud.pipeline);
-            pass.set_vertex_buffer(0, hud.vertices.slice(..));
-            pass.draw(0..hud.count, 0..1);
-            stats.hud_draws += 1;
+            if let Some(map) = &self.minimap {
+                stats.minimap_draws += u64::from(map.draw(&mut pass, self.format));
+            }
+            if let Some(hud) = &self.hud {
+                pass.set_pipeline(&hud.pipeline);
+                pass.set_vertex_buffer(0, hud.vertices.slice(..));
+                pass.draw(0..hud.count, 0..1);
+                stats.hud_draws += 1;
+            }
         }
         stats.hud_encode_ms = hud_start
             .map(|t| t.elapsed().as_secs_f64() * 1000.)

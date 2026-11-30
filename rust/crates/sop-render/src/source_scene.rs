@@ -1387,6 +1387,9 @@ impl Renderer {
             pass.set_pipeline(&source.output[index]);
             pass.set_bind_group(0, &target.output, &[]);
             pass.draw(0..3, 0..1);
+            if let Some(map) = &self.minimap {
+                stats.minimap_draws += u64::from(map.draw(&mut pass, output.format.format()));
+            }
             if let Some(hud) = &self.hud {
                 pass.set_pipeline(&source.hud[index]);
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
