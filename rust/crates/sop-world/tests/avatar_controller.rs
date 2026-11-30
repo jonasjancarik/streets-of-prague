@@ -1,4 +1,53 @@
 use glam::DMat4;
+#[test]
+fn civilian_mode_keeps_source_smoothing_without_player_gaze_footing_or_stride_yaw() {
+    let source =
+        AvatarSource::decode(AvatarChoice::new(0).unwrap(), &data("female-adult-01.glb")).unwrap();
+    let clips = AvatarClips::prepare(&source, &data("clips.bin"), &data("actions.bin")).unwrap();
+    let mut controller = AvatarController::new_civilian(&source, &clips, 1, 0).unwrap();
+    let retained = controller.retained_bytes();
+    let mut input = AvatarVisualInput {
+        target: DMat4::IDENTITY,
+        dt: 1. / 60.,
+        camera_forward: [1., 0., 0.],
+        idle_choice: 0.,
+        seat: None,
+        action: AvatarAction {
+            name: "walk",
+            time: 0.,
+            from: None,
+            from_time: 0.,
+            from_weight: 0.,
+            looped: true,
+            from_looped: false,
+            blend: false,
+            gait: 0.,
+            phase: 0.,
+            foot_down: 0.,
+        },
+    };
+    controller.update(&source, &clips, input, None).unwrap();
+    let mut expected = 0.;
+    for i in 1..=12 {
+        // Sideways travel would trigger SELF strideYaw; a civilian retains the
+        // logical controller heading and source non-self speed smoothing.
+        input.target = DMat4::from_translation(glam::DVec3::new(0., 0., i as f64 / 60.));
+        expected += (1. - expected) * (input.dt * 8.);
+        let state = controller
+            .update(
+                &source,
+                &clips,
+                input,
+                Some(&mut |_, _| panic!("civilian has no PlayerFooting")),
+            )
+            .unwrap();
+        assert!((state.speed - expected).abs() < 1e-12);
+        assert_eq!(state.stride_yaw, 0.);
+        assert_eq!(state.stride_sign, 1.);
+    }
+    assert_eq!(retained, controller.retained_bytes());
+    controller.release(&source).unwrap();
+}
 use serde_json::Value;
 use sop_world::models::avatar::{
     AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarIdleDraw, AvatarSeat,

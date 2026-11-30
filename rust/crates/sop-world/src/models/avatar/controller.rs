@@ -79,6 +79,8 @@ pub struct AvatarController {
     group: u32,
     person: u32,
     claimed: bool,
+    /// Source p.self. Civilians share posing, without player-only corrections.
+    self_actor: bool,
     mounted: bool,
     order: [usize; 64],
     registered: [bool; 64],
@@ -125,6 +127,7 @@ impl AvatarController {
             group,
             person,
             claimed: false,
+            self_actor: true,
             mounted: false,
             order: [0; 64],
             registered: [false; 64],
@@ -163,6 +166,16 @@ impl AvatarController {
             }
         }
         Ok(result)
+    }
+    pub fn new_civilian(
+        source: &AvatarSource,
+        clips: &AvatarClips,
+        group: u32,
+        person: u32,
+    ) -> Result<Self> {
+        let mut controller = Self::new(source, clips, group, person)?;
+        controller.self_actor = false;
+        Ok(controller)
     }
     fn register(&mut self, clip: usize) {
         if !self.registered[clip] {
@@ -353,7 +366,7 @@ impl AvatarController {
             let dz = position.z - self.last.z;
             let v = dx.hypot(dz) / dt;
             let measured = v.min(12.);
-            if !self.mounted {
+            if self.self_actor && !self.mounted {
                 self.state.speed = measured.min(
                     self.state.speed + (measured - self.state.speed) * (1. - (-12. * dt).exp()),
                 );
@@ -480,7 +493,7 @@ impl AvatarController {
             DMat4::from_rotation_translation(turn, position)
         };
         let (p, mut q, s) = math::decompose(placed);
-        if self.state.stride_yaw != 0. {
+        if self.self_actor && self.state.stride_yaw != 0. {
             q *= DQuat::from_rotation_y(self.state.stride_yaw);
         }
         q *= avatar_front();
@@ -495,7 +508,7 @@ impl AvatarController {
             + self.gaits.iter().map(|&i| self.weights[i]).sum::<f64>()
             + self.weights[self.umbrella])
             .min(1.);
-        if !self.mounted && input.seat.is_none() {
+        if self.self_actor && !self.mounted && input.seat.is_none() {
             self.corrections.apply(
                 source,
                 &mut self.evaluator,

@@ -87,6 +87,16 @@ impl PreparedAvatar {
         );
         Ok(controller)
     }
+    pub fn civilian_controller(&self, group: u32, person: u32) -> Result<AvatarController> {
+        let controller = AvatarController::new_civilian(&self.source, &self.clips, group, person)?;
+        ensure!(
+            controller.retained_bytes() <= CONTROLLER_RESERVE
+                && self.retained_bytes() + controller.retained_bytes()
+                    <= MAX_FOREGROUND_AVATAR_CPU_BYTES,
+            "civilian avatar controller budget"
+        );
+        Ok(controller)
+    }
     pub fn pose(&self, controller: &AvatarController) -> Result<AvatarDrawPacket> {
         let state = controller.state();
         AvatarDrawPacket::new(
