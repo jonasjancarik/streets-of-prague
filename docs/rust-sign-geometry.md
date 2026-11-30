@@ -95,3 +95,7 @@ post ownership. No atlas is downscaled or replaced by a placeholder. Actual
 `mountOnWalls`/`wallAlong` remains the next separately reviewed checkpoint against
 the source's rendered `[iprArrays, roofArrays]`; landmarks are not that input.
 No native/main/lib wiring or device/GPU run is included here.
+
+Recorded-only exact source wall redraws and triangle queries are documented in
+[rust-sign-mount.md](rust-sign-mount.md). They retain immutable packet/wall revisions
+and do not add a native wall-mount entry point or certify effective wall arrays.

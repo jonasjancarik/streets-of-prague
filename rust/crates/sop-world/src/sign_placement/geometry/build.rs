@@ -452,9 +452,9 @@ fn min(a: f64, b: f64) -> f64 {
         a.min(b)
     }
 }
-fn sphere(m: &MeshArrays, b: &mut Budget) -> Result<Sphere, Error> {
+pub(super) fn sphere(position: &[[f32; 3]], b: &mut Budget) -> Result<Sphere, Error> {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in &m.position {
+    for p in position {
         b.take(1)?;
         for k in 0..3 {
             lo[k] = min(lo[k], p[k] as f64);
@@ -467,7 +467,7 @@ fn sphere(m: &MeshArrays, b: &mut Budget) -> Result<Sphere, Error> {
         std::array::from_fn(|i| (lo[i] + hi[i]) * 0.5)
     };
     let mut radius = 0.;
-    for p in &m.position {
+    for p in position {
         b.take(1)?;
         let d = std::array::from_fn::<_, 3, _>(|i| center[i] - p[i] as f64);
         radius = max(radius, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -517,7 +517,7 @@ pub(super) fn prepare(
             ]);
             m.post_parts.push(i as f32);
         }
-        m.sphere = sphere(m, b)?;
+        m.sphere = sphere(&m.position, b)?;
     }
     if let Some(m) = d.as_mut() {
         m.posts = b.reserve(worker.directions.posts.len())?;
@@ -532,7 +532,7 @@ pub(super) fn prepare(
             m.posts.push(*p);
             m.post_parts.push(*part as f32);
         }
-        m.sphere = sphere(m, b)?;
+        m.sphere = sphere(&m.position, b)?;
     }
     Ok((t, d))
 }

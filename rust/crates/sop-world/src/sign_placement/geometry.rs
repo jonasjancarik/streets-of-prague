@@ -13,6 +13,7 @@ use std::{
 };
 mod build;
 mod math;
+pub mod mount;
 mod parts;
 /// Cooperative job flag. Once true it remains true for this preparation; a new
 /// attempt uses a fresh flag/budget. Polling must not mutate source providers.
