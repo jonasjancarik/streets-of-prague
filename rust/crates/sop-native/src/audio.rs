@@ -50,6 +50,16 @@ pub use foreground::{
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[cfg(test)]
 mod lifecycle;
+#[cfg(test)]
+#[path = "native_contact_audio.rs"]
+mod native_contact_audio_test;
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "Actual Motion child test carrier before root main wiring"
+)]
+#[path = "native_motion.rs"]
+mod native_motion;
 // CPU-only bridge for the sibling native traffic producer's tests. No device
 // constructor or production Sound/Voice ownership boundary changes.
 #[cfg(test)]

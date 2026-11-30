@@ -62,3 +62,26 @@ survive epoch changes. Rendering a post-step pose is not an event origin.
 Actual native scene/device observation
 is integration-owned; no complete city population, globally identical RNG,
 collision-transfer, or full audio parity is claimed here.
+
+## Native body contacts
+
+`native_contact_audio::State::consume_contacts` receives the actual ordered
+`NativeMotion::events()` after a successful body-contact pass, after traffic
+toots and before pose extraction. It consumes only the actual `crash` flag,
+maps Foreground to the supplied real foreground lifetime and City to the full
+encoded city ID, and sends the recorded contact point, closing hit speed and
+heavier-body mass to existing `Sound::crash`. These admitted pairs are cars;
+there is no wall/tram/person inference or aggregate `Game.last_impact` producer.
+The actual per-step PassingListener supplies occupied identity and cached right.
+Per-pair moving-listener capture remains a separate precision boundary.
+
+The shared source crash controller retains its own cooldown, source voice cap,
+recording readiness/procedural fallback, duck, buses and clock. Receipts distinguish
+queued/recorded/procedural, source suppression, rejection, missing context and
+invalid input. Each native step is consumed once, including missing/muted/full
+outcomes, without replay or motion retry. The4096-event limit is an explicit
+native resource refusal, separate from source suppression. There is no added
+queue, asset load, clock, RNG or event allocation in this child. CPU tests use
+the actual native mover, real Traffic-owned CityVehicle/lease and source contact
+solver, then the actual shared Sound/Voice callback. They verify mapping,
+audibility, low-closing source silence, hold/no-device/cooldown and zero heap work.
