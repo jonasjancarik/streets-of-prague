@@ -126,6 +126,10 @@ For this raw fixture, both Chrome and persistent Symphonia emit 193 packets /
 222,336 mono frames at 44,100 Hz. All 222,336 samples are bit-identical at offset
 zero: max error 0, normalized error 0, correlation 1, delta 0 dB, peak
 0.6949378848075867. No offset search, trimming, gain fit or tolerance adjustment.
+The integration worktree independently repeated all 35 radio tests and the full
+222,336-sample bit-exact comparison. Its local receipt is
+`.codex-attachments/mp3-root-reference/comparison.json`. The oracle now rejects a
+Chrome version that differs from the pinned reference.
 A constructed four-frame standard MPEG1 LayerIII stereo silence stream also
 matches Chrome: 4,608 frames, two channels, peak zero. That is a narrow stereo
 profile check, not a nonzero stereo quality corpus.

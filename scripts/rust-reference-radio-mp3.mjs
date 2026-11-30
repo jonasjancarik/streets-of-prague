@@ -11,6 +11,8 @@ if(createHash('sha256').update(data).digest('hex')!==provenance.sha256)throw Err
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-gpu','--disable-software-rasterizer','--mute-audio','--disable-background-networking']});
 let reference, stereo_silence;
 try {
+  const pinned=JSON.parse(readFileSync(resolve('rust/tests/fixtures/radio-mp3/chrome.json')));
+  if(browser.version()!==pinned.browser)throw Error('pinned MP3 reference Chrome changed');
   const page=await browser.newPage(); await page.route('**/*',r=>r.abort());
   reference=await page.evaluate(async base64=>{
     const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
