@@ -157,6 +157,8 @@ impl Eval<'_> {
                     B::Multiply => a.zip(&b, |a, b| a * b),
                     B::Divide => a.zip(&b, |a, b| a / b),
                     B::Greater => Value::Bool(a.scalar() > b.scalar()),
+                    B::Less => Value::Bool(a.scalar() < b.scalar()),
+                    B::LessEqual => Value::Bool(a.scalar() <= b.scalar()),
                     B::Equal => Value::Bool(a.scalar() == b.scalar()),
                     _ => panic!("binary {op:?}"),
                 }
@@ -193,6 +195,12 @@ impl Eval<'_> {
                     M::InverseSqrt => a.map(|v| 1. / v.sqrt()),
                     M::Exp2 => a.map(f32::exp2),
                     M::Pow => a.zip(b.as_ref().unwrap(), f32::powf),
+                    M::SmoothStep => a
+                        .zip(c.as_ref().unwrap(), |a, x| x - a)
+                        .zip(&b.as_ref().unwrap().zip(&a, |b, a| b - a), |x, range| {
+                            (x / range).clamp(0., 1.)
+                        })
+                        .map(|t| t * t * (3. - 2. * t)),
                     M::Mix => a.zip(c.as_ref().unwrap(), |a, c| a * (1. - c)).zip(
                         &b.as_ref().unwrap().zip(c.as_ref().unwrap(), |b, c| b * c),
                         |a, b| a + b,

@@ -69,8 +69,11 @@ Fog, dome and grading need their own explicit state/layout and readiness decisio
 Exposure is already in the light snapshot, but applying the curve to every native
 material does not qualify the source post path. On High/Ultra with post enabled,
 `src/webgpu/post.ts` draws to the Three PassNode HalfFloat target, adds bloom, then
-`renderOutput` applies the grade and output color transfer; vignette follows. Source
-direct/no-post tiers have a different submission path and need an explicit policy.
+`renderOutput` applies the grade and output color transfer; vignette follows. The
+Three187 WebGPU direct/no-post path also creates an internal HalfFloat linear
+framebuffer and applies a separate output transform (Renderer.needsFrameBufferTarget,
+_getFrameBufferTarget/_renderOutput). Both WebGPU paths blend HDR before grade;
+the legacy WebGL per-material path is a separate policy. See rust-grade-output.md.
 HDR scene target, transparent glazing composition, resize/device recreation,
 fullscreen output resources, output encoding and HUD placement must agree before
 admission. The current default grade has gain 0.52, filmic rolloff, highlight

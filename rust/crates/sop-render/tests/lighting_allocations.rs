@@ -1,4 +1,5 @@
 //! Allocation accounting only; not a timing or device performance claim.
+use sop_render::grade::GradeUniform;
 use sop_render::lighting::{
     GradeTune, LightTune, LightingWeather, SourceLightingInput, source_lighting,
 };
@@ -60,6 +61,8 @@ fn first_repeated_reordered_source_lighting_uses_no_heap() {
         .unwrap();
         let packet = LightingUniform::from_snapshot(&snapshot).unwrap();
         std::hint::black_box(packet.bytes());
+        let grade = GradeUniform::current_from_snapshot(&snapshot, k % 2 == 0).unwrap();
+        std::hint::black_box(grade.bytes());
     }
     let allocations = COUNT.with(|n| n.replace(None)).unwrap();
     assert_eq!(allocations, 0);

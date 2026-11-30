@@ -14,6 +14,7 @@ use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
 pub mod diagnostics;
+pub mod grade;
 mod pages;
 pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
