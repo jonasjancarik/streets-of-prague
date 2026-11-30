@@ -14,6 +14,7 @@ pub enum VelocityError {
     RequiresFourWheel,
     RolloverActive,
     Damage(crate::damage::DamageError),
+    Rim(crate::physical::RimError),
 }
 impl From<RequiresFourWheel> for VelocityError {
     fn from(_: RequiresFourWheel) -> Self {
@@ -376,6 +377,9 @@ impl Car {
     ) -> Result<Option<crate::physical::Landing>, VelocityError> {
         if self.rollover().is_some() {
             return Err(VelocityError::RolloverActive);
+        }
+        if let Some(cause) = self.physical.as_ref().and_then(|p| p.fatal_rim()) {
+            return Err(VelocityError::Rim(crate::physical::RimError::Fatal(cause)));
         }
         let spec = self.four_wheel().ok_or(RequiresFourWheel)?.physical_spec;
         let c = self.four_wheel().ok_or(RequiresFourWheel)?;

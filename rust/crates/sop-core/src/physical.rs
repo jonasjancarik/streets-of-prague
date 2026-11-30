@@ -1,11 +1,15 @@
 //! Source PhysicalHandling: four sprung wheels, six degrees of freedom, 240 Hz.
-//! Ordinary profiles, source contact and crash wheel bends; bridge rims pending.
+//! Ordinary profiles, source contact, wheel bends and prepared rim queries.
 use crate::{
     driving::{Car, Controls},
     play::Ground,
     vehicle::{Axles, Drive, PhysicalSpec},
 };
 use glam::{DMat3, DQuat, DVec3 as V};
+#[path = "physical_rims.rs"]
+mod rims;
+use rims::Queries;
+pub use rims::{Rim, RimError, RimFault, RimInput, RimLimits, Rims};
 const G: f64 = 9.81;
 /// Actual hardest source body/ground contact, before lift and integration.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -61,6 +65,7 @@ pub struct Physics {
     springs: [Spring; 2],
     statics: [f64; 4],
     hull: Vec<V>,
+    around: Vec<V>,
     steer: f64,
     pedal: f64,
     rear_lock: f64,
@@ -70,11 +75,120 @@ pub struct Physics {
     lit: bool,
     bent_by: Option<u64>,
     still: f64,
+    fatal_rim: Option<RimFault>,
 }
 fn sign(x: f64) -> f64 {
     if x == 0. { 0. } else { x.signum() }
 }
+fn matrix(q: DQuat) -> DMat3 {
+    let (w, x, y, z) = (q.w, q.x, q.y, q.z);
+    DMat3::from_cols(
+        V::new(
+            1. - 2. * (y * y + z * z),
+            2. * (x * y + w * z),
+            2. * (x * z - w * y),
+        ),
+        V::new(
+            2. * (x * y - w * z),
+            1. - 2. * (x * x + z * z),
+            2. * (y * z + w * x),
+        ),
+        V::new(
+            2. * (x * z + w * y),
+            2. * (y * z - w * x),
+            1. - 2. * (x * x + y * y),
+        ),
+    )
+}
+fn rotation(axis: V, angle: f64) -> DQuat {
+    let s = (angle / 2.).sin();
+    DQuat::from_xyzw(axis.x * s, axis.y * s, axis.z * s, (angle / 2.).cos())
+}
+fn mul(a: DQuat, b: DQuat) -> DQuat {
+    DQuat::from_xyzw(
+        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    )
+}
+fn normalise(q: DQuat) -> DQuat {
+    let values = [q.w.abs(), q.x.abs(), q.y.abs(), q.z.abs()];
+    let max = values.into_iter().fold(0., f64::max);
+    let n = if max == 0. {
+        1.
+    } else {
+        let (mut sum, mut correction) = (0., 0.);
+        for v in values {
+            let v = v / max;
+            let term = v * v - correction;
+            let next = sum + term;
+            correction = (next - sum) - term;
+            sum = next;
+        }
+        sum.sqrt() * max
+    };
+    DQuat::from_xyzw(q.x / n, q.y / n, q.z / n, q.w / n)
+}
+fn length(v: V) -> f64 {
+    crate::damage::length3(v.x, v.y, v.z)
+}
+fn velocity_at(v: V, o: V, r: V) -> V {
+    V::new(
+        v.x + o.y * r.z - o.z * r.y,
+        v.y + o.z * r.x - o.x * r.z,
+        v.z + o.x * r.y - o.y * r.x,
+    )
+}
 impl Physics {
+    pub fn fatal_rim(&self) -> Option<RimFault> {
+        self.fatal_rim
+    }
+    pub fn low_at(&self, x: f64, y: f64) -> f64 {
+        let mut low = f64::INFINITY;
+        for p in &self.around {
+            let at = self.point(*p);
+            if (at.x - x).abs() < 0.45 && (at.y - y).abs() < 0.45 {
+                low = low.min(at.z);
+            }
+        }
+        low
+    }
+    pub fn clearance(&self, g: &impl Ground) -> f64 {
+        let mut low = f64::INFINITY;
+        for p in &self.hull {
+            let at = self.point(*p);
+            let d = at.z - g.height(at.x, at.y);
+            if d.is_nan() {
+                return f64::NAN;
+            }
+            low = low.min(d);
+        }
+        low.max(0.)
+    }
+    /// Conservative callback-count preflight, not a world-residency footprint.
+    pub fn rim_query_bound(d: crate::vehicle::Dimensions, dt: f64) -> Result<usize, RimError> {
+        if ![d.length, d.width, dt].into_iter().all(f64::is_finite)
+            || d.length <= 0.
+            || d.width <= 0.
+            || dt < 0.
+        {
+            return Err(RimError::Invalid);
+        }
+        let around =
+            4. * (2. * ((d.length / 0.35).ceil() + 1.) + 2. * ((d.width / 0.35).ceil() - 1.));
+        if around > 256. {
+            return Err(RimError::Limit);
+        }
+        let near = ((d.length + 3.) / 0.5).ceil() + 1.;
+        let across = ((d.width + 3.) / 0.5).ceil() + 1.;
+        let n = (dt * 240. - 1e-9).ceil().max(1.);
+        let total = near * across + n * (4. + around + 20.);
+        if !total.is_finite() || total >= usize::MAX as f64 {
+            return Err(RimError::Limit);
+        }
+        Ok(total.ceil() as usize)
+    }
     pub fn up(&self) -> f64 {
         self.r.z_axis.z
     }
@@ -223,6 +337,31 @@ impl Physics {
                 hull.push(V::new(x, y, shape.height));
             }
         }
+        let along = (shape.length / 0.35).ceil();
+        let across = (shape.width / 0.35).ceil();
+        let points = 4. * (2. * (along + 1.) + 2. * (across - 1.));
+        if !points.is_finite() || points > 256. || along < 1. || across < 1. {
+            return Err(crate::driving::RequiresFourWheel);
+        }
+        let (along, across) = (along as usize, across as usize);
+        let mut around = Vec::with_capacity(points as usize);
+        for z in [floor, floor + 0.3, shape.height * 0.6, shape.height] {
+            let (wide, long) = if z == shape.height {
+                (w * 0.86, l * 0.55)
+            } else {
+                (w, l)
+            };
+            for i in 0..=along {
+                let x = -long + 2. * long * i as f64 / along as f64;
+                around.push(V::new(x, wide, z));
+                around.push(V::new(x, -wide, z));
+            }
+            for i in 1..across {
+                let y = -wide + 2. * wide * i as f64 / across as f64;
+                around.push(V::new(long, y, z));
+                around.push(V::new(-long, y, z));
+            }
+        }
         let mut this = Self {
             mass: m,
             spec,
@@ -243,6 +382,7 @@ impl Physics {
             springs,
             statics,
             hull,
+            around,
             steer: 0.,
             pedal: 0.,
             rear_lock: 0.,
@@ -252,12 +392,16 @@ impl Physics {
             lit: false,
             bent_by: None,
             still: 0.,
+            fatal_rim: None,
         };
         this.place(car, g);
         Ok(this)
     }
     fn point(&self, p: V) -> V {
-        self.p + self.r * (p - self.cg)
+        let p = p - self.cg;
+        // Source adds the origin before each transformed component. Grouping
+        // the matrix-vector sum first can change a rim cell at an exact edge.
+        self.p + self.r.x_axis * p.x + self.r.y_axis * p.y + self.r.z_axis * p.z
     }
     fn place(&mut self, car: &mut Car, g: &impl Ground) {
         let Axles {
@@ -274,10 +418,11 @@ impl Physics {
         let pitch = ((fl + fr - rl - rr) / 2.).atan2(front - rear);
         let roll = ((fl + rl - fr - rr) / 2.).atan2(track);
         let zmid = (fl + fr + rl + rr) / 4. - (front + rear) / 2. * pitch.tan();
-        self.q = DQuat::from_rotation_z(car.h)
-            * DQuat::from_rotation_y(-pitch)
-            * DQuat::from_rotation_x(roll);
-        self.r = DMat3::from_quat(self.q);
+        self.q = mul(
+            rotation(V::Z, car.h),
+            mul(rotation(V::Y, -pitch), rotation(V::X, roll)),
+        );
+        self.r = matrix(self.q);
         self.p = V::new(
             car.x + self.r.x_axis.x * self.cg.x,
             car.y + self.r.x_axis.y * self.cg.x,
@@ -303,10 +448,14 @@ impl Physics {
         self.omega += self.angular(r.cross(j));
     }
     fn give(&self, n: V, r: V) -> f64 {
-        1. / self.mass + n.dot(self.angular(r.cross(n)).cross(r))
+        let d = self.angular(r.cross(n));
+        1. / self.mass
+            + n.x * (d.y * r.z - d.z * r.y)
+            + n.y * (d.z * r.x - d.x * r.z)
+            + n.z * (d.x * r.y - d.y * r.x)
     }
     fn touch(&mut self, r: V, n: V, bounce: f64, mu: f64) -> f64 {
-        let velocity = self.v + self.omega.cross(r);
+        let velocity = velocity_at(self.v, self.omega, r);
         let vn = velocity.dot(n);
         if vn >= 0. {
             return 0.;
@@ -314,7 +463,7 @@ impl Physics {
         let jn = -(1. + bounce) * vn / self.give(n, r);
         self.impulse(n * jn, r);
         let tangent = velocity - n * vn;
-        let t = tangent.length();
+        let t = length(tangent);
         if mu > 0. && t > 1e-6 {
             let u = tangent / t;
             let jt = (t / self.give(u, r)).min(mu * jn);
@@ -324,7 +473,9 @@ impl Physics {
     }
     fn absorb(&mut self, car: &mut Car, g: &impl Ground) {
         let (dx, dy) = (car.x - self.wrote[0], car.y - self.wrote[1]);
-        if dx.hypot(dy) > 4. || !(self.p.x + self.v.x + self.q.w).is_finite() {
+        if crate::interaction::distance(dx, dy) > 4.
+            || !(self.p.x + self.v.x + self.q.w).is_finite()
+        {
             self.place(car, g);
             return;
         }
@@ -335,13 +486,13 @@ impl Physics {
             .atan2((car.h - self.wrote[2]).cos());
         if dh.abs() > 1e-7 {
             let centre = self.centre();
-            let turn = DQuat::from_rotation_z(dh);
-            self.q = (turn * self.q).normalize();
+            let turn = rotation(V::Z, dh);
+            self.q = normalise(mul(turn, self.q));
             let d = self.p - centre;
             let (c, s) = (dh.cos(), dh.sin());
             self.p.x = centre.x + c * d.x - s * d.y;
             self.p.y = centre.y + s * d.x + c * d.y;
-            self.r = DMat3::from_quat(self.q);
+            self.r = matrix(self.q);
         }
         let (dvx, dvy) = (car.vx - self.wrote[3], car.vy - self.wrote[4]);
         if dvx * dvx + dvy * dvy > 1e-8 {
@@ -351,10 +502,10 @@ impl Physics {
         self.omega.z += car.w - self.wrote[5];
     }
     fn publish(&mut self, car: &mut Car, dt: f64, x0: f64, y0: f64) {
-        self.r = DMat3::from_quat(self.q);
+        self.r = matrix(self.q);
         let centre = self.centre();
         let f = self.r.x_axis;
-        if f.x.hypot(f.y) > 0.15 {
+        if crate::interaction::distance(f.x, f.y) > 0.15 {
             car.h = f.y.atan2(f.x);
         }
         if dt > 0. {
@@ -365,7 +516,7 @@ impl Physics {
         } else {
             car.x = centre.x;
             car.y = centre.y;
-            let v = self.v + self.omega.cross(-f * self.cg.x);
+            let v = velocity_at(self.v, self.omega, -f * self.cg.x);
             car.vx = v.x;
             car.vy = v.y;
         }
@@ -379,7 +530,7 @@ impl Physics {
         ];
         car.steer = self.steer;
         car.roll = self.r.z_axis.y.atan2(self.r.z_axis.z);
-        car.pitch = f.z.atan2(f.x.hypot(f.y));
+        car.pitch = f.z.atan2(crate::interaction::distance(f.x, f.y));
         car.travel = std::array::from_fn(|i| {
             self.wheels[i]
                 .x
@@ -409,6 +560,7 @@ impl Physics {
     ) -> Option<Landing> {
         self.advance_contact_on(car, ctl, dt, g, 1.)
     }
+    /// Legacy no-rim wrapper. Requires a valid, non-poisoned instance and inputs.
     pub fn advance_contact_on(
         &mut self,
         car: &mut Car,
@@ -417,13 +569,87 @@ impl Physics {
         g: &impl Ground,
         road: f64,
     ) -> Option<Landing> {
+        self.advance_contact_rims_on(
+            car,
+            ctl,
+            dt,
+            g,
+            road,
+            RimInput {
+                callback: None,
+                limits: RimLimits::default(),
+            },
+        )
+        .expect("valid no-rim Physics cannot fail; poisoned instances require explicit replacement")
+    }
+    /// A prepared callback must stay ready for the complete moving probe footprint.
+    /// Budget rejection precedes mutation. A callback failure is fatal: state may
+    /// be partially advanced and must not be retried or silently reconstructed.
+    pub fn advance_contact_rims_on(
+        &mut self,
+        car: &mut Car,
+        ctl: Controls,
+        dt: f64,
+        g: &impl Ground,
+        road: f64,
+        rims: RimInput<'_, '_>,
+    ) -> Result<Option<Landing>, RimError> {
+        if let Some(cause) = self.fatal_rim {
+            return Err(RimError::Fatal(cause));
+        }
+        if rims.callback.is_some()
+            && Self::rim_query_bound(car.dimensions(), dt)? > rims.limits.queries
+        {
+            return Err(RimError::Limit);
+        }
+        let mut queries = rims.callback.map(|callback| Queries {
+            callback,
+            remaining: rims.limits.queries,
+        });
+        let result = self.advance_rims(car, ctl, dt, g, road, queries.as_mut());
+        if let Err(error) = result {
+            let cause = error.fault();
+            self.fatal_rim = Some(cause);
+            return Err(RimError::Fatal(cause));
+        }
+        result
+    }
+    fn advance_rims(
+        &mut self,
+        car: &mut Car,
+        ctl: Controls,
+        dt: f64,
+        g: &impl Ground,
+        road: f64,
+        mut queries: Option<&mut Queries<'_, '_>>,
+    ) -> Result<Option<Landing>, RimError> {
         self.absorb(car, g);
         let (x0, y0) = (car.x, car.y);
+        let mut near = false;
+        if let Some(q) = queries.as_mut() {
+            let (c, s) = (car.h.cos(), car.h.sin());
+            let d = car.dimensions();
+            let (l, w) = (d.length / 2. + 1.5, d.width / 2. + 1.5);
+            let mut a = -l;
+            while a <= l && !near {
+                let mut b = -w;
+                while b <= w && !near {
+                    near = q.at(car.x + c * a - s * b, car.y + s * a + c * b)? != Rim::Clear;
+                    b += 0.5;
+                }
+                a += 0.5;
+            }
+        }
         let steps = (dt * 240. - 1e-9).ceil().max(1.) as u32;
         let mut landing: Option<Landing> = None;
         for _ in 0..steps {
-            if let Some(contact) = self.step(ctl, dt / steps as f64, g, road)
-                && landing.is_none_or(|old| contact.speed > old.speed)
+            if let Some(contact) = self.step(
+                ctl,
+                dt / steps as f64,
+                g,
+                road,
+                if near { queries.as_deref_mut() } else { None },
+            )? && landing.is_none_or(|old| contact.speed > old.speed)
             {
                 landing = Some(contact);
             }
@@ -437,14 +663,24 @@ impl Physics {
         } else {
             0.
         };
-        landing
+        Ok(landing)
     }
-    fn step(&mut self, ctl: Controls, dt: f64, g: &impl Ground, road: f64) -> Option<Landing> {
+    fn step(
+        &mut self,
+        ctl: Controls,
+        dt: f64,
+        g: &impl Ground,
+        road: f64,
+        mut queries: Option<&mut Queries<'_, '_>>,
+    ) -> Result<Option<Landing>, RimError> {
         let spec = self.spec;
-        self.r = DMat3::from_quat(self.q);
+        self.r = matrix(self.q);
         let r = self.r;
         let upz = r.z_axis.z;
-        let fl = r.x_axis.x.hypot(r.x_axis.y).max(1e-100);
+        let fl = {
+            let l = crate::interaction::distance(r.x_axis.x, r.x_axis.y);
+            if l == 0. { 1. } else { l }
+        };
         let (fx, fy) = (r.x_axis.x / fl, r.x_axis.y / fl);
         let forward = self.v.x * fx + self.v.y * fy;
         let speed = forward.abs();
@@ -569,7 +805,8 @@ impl Physics {
             let sf = (w[0].ground + w[1].ground - w[2].ground - w[3].ground) / 2. / wb;
             let sl =
                 (w[0].ground + w[2].ground - w[1].ground - w[3].ground) / 2. / self.axles.track;
-            n = V::new(-sf * fx + sl * fy, -sf * fy - sl * fx, 1.).normalize();
+            n = V::new(-sf * fx + sl * fy, -sf * fy - sl * fx, 1.);
+            n /= length(n);
         }
         let (ca, sa) = (self.steer.cos(), self.steer.sin());
         let each = self.mass / 4. / dt;
@@ -592,9 +829,10 @@ impl Physics {
                 r.x_axis
             };
             heading -= n * heading.dot(n);
-            heading = heading.normalize_or_zero();
+            let norm = length(heading);
+            heading /= if norm == 0. { 1. } else { norm };
             let left = n.cross(heading);
-            let velocity = self.v + self.omega.cross(lever);
+            let velocity = velocity_at(self.v, self.omega, lever);
             let along = velocity.dot(heading);
             let across = velocity.dot(left);
             let load = w.load.min(self.statics[i] * 3.5);
@@ -628,7 +866,7 @@ impl Physics {
             let peak = self.slip_peak[if w.front { 0 } else { 1 }]
                 * (load / self.statics[i]).clamp(0.3, 3.).sqrt();
             let sy = across / (along.abs().max(2.) * peak);
-            let slip = sx.hypot(sy);
+            let slip = crate::interaction::distance(sx, sy);
             let (mut fa, mut fs) = (0., 0.);
             if slip > 1e-9 {
                 let f = most * (shape * (stiff * slip).atan()).sin();
@@ -637,12 +875,13 @@ impl Physics {
             }
             fs = fs.clamp(-across.abs() * each, across.abs() * each);
             if !w.front && self.rear_lock > 0.01 {
-                let sliding = along.hypot(across);
+                let sliding = crate::interaction::distance(along, across);
                 let f = (most * 0.8).min(sliding * each) / sliding.max(1e-6);
                 fa += (-along * f - fa) * self.rear_lock;
                 fs += (-across * f - fs) * self.rear_lock;
             }
-            w.slide = ((slip - 1.1) * 1.4).clamp(0., 1.) * (along.hypot(across) / 3.).clamp(0., 1.);
+            w.slide = ((slip - 1.1) * 1.4).clamp(0., 1.)
+                * (crate::interaction::distance(along, across) / 3.).clamp(0., 1.);
             if !w.front {
                 w.slide = w.slide.max(self.rear_lock * (speed / 4.).clamp(0., 0.92));
             }
@@ -653,11 +892,17 @@ impl Physics {
             force += added;
             torque += lever.cross(added);
         }
-        force -= self.v * (0.00032 * self.mass * self.v.length());
+        force -= self.v * (0.00032 * self.mass * length(self.v));
         self.v += force / self.mass * dt;
         let body_o = r.transpose() * self.omega;
         let body_t = r.transpose() * torque;
-        let next = body_o + (body_t - body_o.cross(self.inertia * body_o)) / self.inertia * dt;
+        let (bx, by, bz) = (body_o.x, body_o.y, body_o.z);
+        let (ix, iy, iz) = (self.inertia.x, self.inertia.y, self.inertia.z);
+        let next = V::new(
+            bx + (body_t.x - (by * iz * bz - bz * iy * by)) / ix * dt,
+            by + (body_t.y - (bz * ix * bx - bx * iz * bz)) / iy * dt,
+            bz + (body_t.z - (bx * iy * by - by * ix * bx)) / iz * dt,
+        );
         self.omega = r * next * (-0.05 * dt).exp();
         for i in 0..4 {
             let w = &self.wheels[i];
@@ -665,7 +910,7 @@ impl Physics {
                 continue;
             }
             let lever = w.at - self.p;
-            let velocity = self.v + self.omega.cross(lever);
+            let velocity = velocity_at(self.v, self.omega, lever);
             let left = V::new(-fy, fx, 0.);
             let across = velocity.dot(left);
             if across.abs() < 1.2 {
@@ -689,16 +934,53 @@ impl Physics {
                 0.3,
             );
         }
+        if let Some(q) = queries.as_deref_mut() {
+            let (mut wall, mut wx, mut wy) = (0usize, 0., 0.);
+            for i in 0..4 {
+                let lever = self.wheels[i].at - self.p;
+                if let Some([nx, ny]) = self.parapet(lever, q)? {
+                    wall += 1;
+                    wx += nx;
+                    wy += ny;
+                }
+            }
+            for i in 0..self.around.len() {
+                let at = self.point(self.around[i]);
+                if let Some([nx, ny]) = self.parapet(at - self.p, q)? {
+                    wall += 1;
+                    wx += nx;
+                    wy += ny;
+                }
+            }
+            if wall > 0 {
+                let len = crate::interaction::distance(wx, wy);
+                let len = if len == 0. { 1. } else { len };
+                self.p.x += wx / len * 0.004;
+                self.p.y += wy / len * 0.004;
+            }
+        }
         let middle = self.point(V::new(0., 0., self.cg.z));
         let middle = g.height(middle.x, middle.y);
         let mut contacts = [(V::ZERO, 0.); 20];
         let mut count = 0;
         for p in &self.hull {
             let at = self.point(*p);
-            if at.z > middle + 0.9 {
+            let rim = if let Some(q) = queries.as_deref_mut() {
+                q.at(at.x, at.y)?
+            } else {
+                Rim::Clear
+            };
+            let top = if let Rim::Wall { top, .. } = rim {
+                if at.z > top - 0.15 { Some(top) } else { None }
+            } else {
+                None
+            };
+            if at.z > middle + 0.9 && top.is_none() {
                 continue;
             }
-            let d = g.height(at.x, at.y) - at.z;
+            let ground = g.height(at.x, at.y);
+            let ground = top.map_or(ground, |top| ground.max(top));
+            let d = ground - at.z;
             if d > 0. {
                 contacts[count] = (at - self.p, d);
                 count += 1;
@@ -726,7 +1008,7 @@ impl Physics {
         }
         if upz > 0.9
             && self.wheels.iter().all(|w| w.contact)
-            && self.v.x.hypot(self.v.y) < 0.25
+            && crate::interaction::distance(self.v.x, self.v.y) < 0.25
             && self.omega.z.abs() < 0.2
             && (foot_brake > 0.
                 || ctl.handbrake
@@ -740,13 +1022,27 @@ impl Physics {
         let o = self.omega;
         let q = self.q;
         let h = dt / 2.;
-        self.q = DQuat::from_xyzw(
+        self.q = normalise(DQuat::from_xyzw(
             q.x + (o.x * q.w + o.y * q.z - o.z * q.y) * h,
             q.y + (o.y * q.w + o.z * q.x - o.x * q.z) * h,
             q.z + (o.z * q.w + o.x * q.y - o.y * q.x) * h,
             q.w + (-o.x * q.x - o.y * q.y - o.z * q.z) * h,
-        )
-        .normalize();
-        landing
+        ));
+        Ok(landing)
+    }
+    fn parapet(
+        &mut self,
+        lever: V,
+        query: &mut Queries<'_, '_>,
+    ) -> Result<Option<[f64; 2]>, RimError> {
+        let at = self.p + lever;
+        let Rim::Wall { top, foot, nx, ny } = query.at(at.x, at.y)? else {
+            return Ok(None);
+        };
+        if at.z > top - 0.15 || at.z < foot {
+            return Ok(None);
+        }
+        self.touch(lever, V::new(nx, ny, 0.), 0.1, 0.4);
+        Ok(Some([nx, ny]))
     }
 }

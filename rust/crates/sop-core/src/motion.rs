@@ -28,6 +28,7 @@ pub struct Impact {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionError {
+    Rim(crate::physical::RimError),
     Rollover(crate::rollover::Error),
     Damage(crate::damage::DamageError),
     Invalid,
@@ -212,6 +213,7 @@ impl Car {
                         super::VelocityError::RequiresFourWheel => MotionError::Controller,
                         super::VelocityError::RolloverActive => MotionError::Controller,
                         super::VelocityError::Damage(e) => MotionError::Damage(e),
+                        super::VelocityError::Rim(e) => MotionError::Rim(e),
                     })?;
                 out.landing_speed = out.landing.map_or(0., |l| l.speed);
                 if let Chassis::FourWheel(c) = &mut self.chassis {
