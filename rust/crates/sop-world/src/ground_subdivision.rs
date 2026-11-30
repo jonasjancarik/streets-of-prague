@@ -2,7 +2,9 @@
 //! Consumes unpublished owned geometry; any failure drops all partial output.
 use std::mem::size_of;
 mod bending;
+mod conform;
 pub use bending::{BendSettings, BendSource, prepare_bent};
+pub use conform::{Conformed, conform};
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub vertices: usize,

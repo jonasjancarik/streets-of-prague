@@ -984,8 +984,10 @@ native adaptive ground builder remain required;
 see [ground subdivision](rust-ground-subdivision.md).
 The shared edge-height profile now matches 43,848 source outputs and 16,128
 ordered raw calls, including Float32-collapsed/fractional boundaries and a bounded
-worker cache. Mesh station conformity and full native ground activation remain
-required; see [edge heights](rust-edge-height.md).
+worker cache; see [edge heights](rust-edge-height.md). Station conformity now also
+matches 83 complete source array/topology cases, carrying earlier refinement work
+and peaks forward. Full source-layer/cut/draping integration remains required;
+see [edge conformity](rust-edge-conform.md).
 
 Traffic-sign catalogue/ownership/post placement now preserves 424 posts and
 9,968 ordered source provider calls, while retaining the complete 69,812-row
