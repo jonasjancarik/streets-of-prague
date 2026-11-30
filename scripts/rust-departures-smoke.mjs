@@ -116,6 +116,7 @@ async function main(){
   async function ready(label){
     const until=Date.now()+90000;
     while(Date.now()<until){assert(!active.exited,log);const s=await call({op:'status'});
+      assert(s.departures?.availability!=='Failed'&&!s.departures?.error,`departures preparation failed: ${JSON.stringify(s.departures)}`);
       if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy){valid(s);mark(label,s);return s;}
       await sleep(30);
     }throw Error(`native readiness timeout: ${label}`);
