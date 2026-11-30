@@ -36,6 +36,18 @@ reported separately. Context/control/allocator overhead, encoded input, decoder
 transients and process RSS are distinct. These costs are separate from tile-cache
 CPU and renderer GPU budgets, not hidden within their existing totals.
 
+Page-equivalent native save loading can recreate Sound while retaining the
+prepared ambience bank. The host now retains a cloneable prepared owner; both
+the PCM bank and 772,040-byte coefficient table are shared immutable allocations.
+Attaching to a new context starts its own seven source-ordered offsets and fresh
+filter state. An already attached context is left alone. There is no PCM/table
+copy, second decode, or per-frame Arc clone after attachment. Two retiring/live
+contexts temporarily retain their separate small control/DSP states; the shared
+bank/table payload is still counted once. Arc/Vec headers and allocator overhead
+remain separate from the reported payload. The four CPU loop tests include a
+retiring-old/new-context ownership check and the existing shared City graph and
+allocation checks; this does not add a device-lifecycle acceptance claim.
+
 Validation:
 
 - All 51 selected integrated native audio tests and strict all-target native

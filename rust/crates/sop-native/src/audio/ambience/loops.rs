@@ -54,13 +54,14 @@ impl Coeff {
         }
     }
 }
+#[derive(Clone)]
 pub struct Prepared {
     bank: Arc<Bank>,
-    filters: Vec<Coeff>,
+    filters: Arc<Vec<Coeff>>,
 }
 impl Prepared {
     /// Shared PCM plus this prepared table; excludes Arc/allocator/control state.
-    /// The bank is never copied when this owner transfers to its sound context.
+    /// Clones share both immutable allocations across recreated sound contexts.
     pub fn retained_bytes(&self) -> usize {
         self.bank.pcm_bytes() + self.filters.capacity() * std::mem::size_of::<Coeff>()
     }
@@ -76,7 +77,7 @@ pub fn prepare(bank: Arc<Bank>) -> Result<Prepared, AttachError> {
     }
     Ok(Prepared {
         bank,
-        filters: (700..=20000).map(|hz| Coeff::low(hz as f64)).collect(),
+        filters: Arc::new((700..=20000).map(|hz| Coeff::low(hz as f64)).collect()),
     })
 }
 #[derive(Clone, Copy, Debug)]
@@ -274,6 +275,51 @@ mod tests {
             on: true,
             playing: true,
         }
+    }
+    #[test]
+    fn prepared_bank_and_filters_survive_context_recreation_without_copy() {
+        let prepared = prepare(bank()).unwrap();
+        let next = prepared.clone();
+        assert!(Arc::ptr_eq(&prepared.bank, &next.bank));
+        assert!(Arc::ptr_eq(&prepared.filters, &next.filters));
+        assert_eq!(prepared.retained_bytes(), next.retained_bytes());
+        let (mut first, old_dsp) = Control::new();
+        let (mut second, _new_dsp) = Control::new();
+        assert_eq!(
+            first.attach(prepared.clone(), || 0, || 0.25),
+            Attach::Attached
+        );
+        drop(first);
+        // The retiring callback can still own the old context while the new
+        // context starts fresh phases against exactly the same PCM/table.
+        let mut clock_reads = 0;
+        let mut random_reads = 0;
+        assert_eq!(
+            second.attach(
+                next,
+                || {
+                    clock_reads += 1;
+                    44100
+                },
+                || {
+                    random_reads += 1;
+                    0.75
+                }
+            ),
+            Attach::Attached
+        );
+        assert_eq!((clock_reads, random_reads), (7, 7));
+        let starts = &second.shared.attached.get().unwrap().starts;
+        assert!(starts.iter().all(|s| s.requested_frame == 44100));
+        assert_eq!(
+            second.attach(
+                prepared,
+                || panic!("already attached clock"),
+                || panic!("already attached RNG")
+            ),
+            Attach::Rejected(AttachError::AlreadyAttached)
+        );
+        drop(old_dsp);
     }
     #[test]
     fn actual_source_ambience_loops_through_shared_city_callback() {
@@ -560,7 +606,7 @@ mod tests {
         let bank = bank();
         let (mut control, mut dsp) = Control::new();
         let mut incompatible = prepare(bank.clone()).unwrap();
-        incompatible.filters.clear();
+        Arc::get_mut(&mut incompatible.filters).unwrap().clear();
         assert_eq!(
             control.attach(incompatible, || panic!(), || panic!()),
             Attach::Rejected(AttachError::Incompatible)

@@ -61,7 +61,7 @@ struct LastFrame {
 pub struct State {
     enabled: bool,
     density: Option<FootfallMap>,
-    pending: Option<audio::PreparedAmbience>,
+    prepared: Option<audio::PreparedAmbience>,
     bank_bytes: usize,
     load_error: Option<String>,
     input_error: Option<InputError>,
@@ -80,7 +80,7 @@ impl State {
         Self {
             enabled,
             density: None,
-            pending: None,
+            prepared: None,
             bank_bytes: 0,
             load_error: None,
             input_error: enabled.then_some(InputError::Pending),
@@ -100,7 +100,7 @@ impl State {
             Ok(p) => {
                 self.bank_bytes = p.bank_bytes;
                 self.density = Some(p.density);
-                self.pending = Some(p.loops);
+                self.prepared = Some(p.loops);
                 self.load_error = None;
             }
             Err(e) => self.load_error = Some(e),
@@ -108,9 +108,10 @@ impl State {
     }
     pub fn attach(&mut self, sound: Option<&mut audio::Sound>) {
         if let Some(sound) = sound
-            && let Some(p) = self.pending.take()
+            && !sound.ambience_ready()
+            && let Some(p) = &self.prepared
         {
-            self.attachment = Some(sound.attach_ambience(p));
+            self.attachment = Some(sound.attach_ambience(p.clone()));
         }
     }
     fn spatial(
@@ -227,9 +228,9 @@ impl State {
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let ready = sound.is_some_and(audio::Sound::ambience_ready);
         let stats = sound.map(audio::Sound::ambience_stats);
-        serde_json::json!({"enabled":self.enabled,"density_ready":self.density.is_some(),"pending_attachment":self.pending.is_some(),"attached":ready,
+        serde_json::json!({"enabled":self.enabled,"density_ready":self.density.is_some(),"pending_attachment":self.prepared.is_some()&&!ready,"attached":ready,
             "attachment":self.attachment.map(|v|format!("{v:?}")),"load_error":self.load_error,"input_error":self.input_error.map(|v|format!("{v:?}")),
-            "density_bytes":self.density.as_ref().map_or(0,FootfallMap::retained_bytes),"nearby_query_bytes":self.nearby.as_ref().map_or(0,NearbyTiles::retained_bytes),"bank_and_filter_bytes":if self.pending.is_some()||ready{self.bank_bytes}else{0},
+            "density_bytes":self.density.as_ref().map_or(0,FootfallMap::retained_bytes),"nearby_query_bytes":self.nearby.as_ref().map_or(0,NearbyTiles::retained_bytes),"bank_and_filter_bytes":if self.prepared.is_some()||ready{self.bank_bytes}else{0},
             "spatial_queries":self.queries,"cadence_remaining":self.cadence.remaining(),"cached":self.cached,"calls":self.calls,"last_frame":self.last_frame,
             "last_submission":self.last_submit.map(|v|format!("{v:?}")),"queue_full":stats.map(|s|s.full),"invalid":stats.map(|s|s.invalid),"incomplete":stats.map(|s|s.incomplete),"attach_rejected":stats.map(|s|s.attach_rejected)})
     }
