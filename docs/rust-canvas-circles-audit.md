@@ -3,8 +3,10 @@
 This is an isolated scalar and dispatch audit, not a native circle rasterizer.
 `canvas_circle_audit.rs` is compiled only by its integration test and is not
 registered in `sop-world::lib`. The existing Draw API, line/stroke rasterizer and
-six line-only buffers are unchanged. Furniture zone production remains gated on
-exact curve AA and complete ordered source composition.
+six line-only buffers are unchanged. The separately qualified full-circle API,
+exact curve AA and resource proofs are described in
+[rust-canvas-curves.md](rust-canvas-curves.md). Full furniture zone production
+and native admission remain separate.
 
 The scoped source command is an empty identity path with opaque fill, no path
 or mask effects, `beginPath(); arc(x,y,radius,0,Math.PI*2); fill()`. It covers the

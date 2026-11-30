@@ -1,19 +1,19 @@
-//! Bounded line-only Canvas masks and ordered opaque black/white fills.
+//! Bounded Canvas line masks and ordered opaque line/stroke/full-circle fills.
 //!
 //! Derived from Skia 3279352fdf1fbbd01a6dd024a52d3f178a6d5f07.
 //! Copyright 2006, 2016 The Android Open Source Project; Copyright 2011 Google Inc.
 //! Copyright 2025 Google LLC.
 //! Copyright 2015 Google Inc.
 //! BSD terms: rust/third_party/skia/LICENSE. See docs/rust-canvas-lines.md.
-//! This is data preparation, not a general Canvas/color/curve renderer.
+//! This is data preparation, not a general Canvas renderer.
 mod blit;
-#[cfg(test)]
 mod curve;
 mod edge;
 mod path;
 mod scan;
 mod stroke;
 use blit::Blitter;
+pub use curve::{CurveDraw, CurveLimits, render_opaque_curves};
 use edge::{Edge, ONE};
 pub type Point = [f32; 2];
 pub type Ring = Vec<Point>;
@@ -28,12 +28,10 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Invalid => "invalid line-mask input or scan state",
-            Self::Limit => "line-mask resource limit exceeded",
-            Self::Allocation => "line-mask allocation failed",
-            Self::Unsupported => {
-                "unsupported Canvas stroke (hairline or outside admitted width domain)"
-            }
+            Self::Invalid => "invalid Canvas-mask input or scan state",
+            Self::Limit => "Canvas-mask resource limit exceeded",
+            Self::Allocation => "Canvas-mask allocation failed",
+            Self::Unsupported => "Canvas operation outside admitted stroke or full-circle domains",
         })
     }
 }

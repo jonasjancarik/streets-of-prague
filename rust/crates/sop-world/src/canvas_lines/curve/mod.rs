@@ -1,5 +1,5 @@
-// Source curve renderer remains cfg(test)-private until raw pixels and resource
-// qualification admit a public API. Shared line Draw/entry points are unchanged.
+// Bounded source full-circle composition. Shared line Draw/entry points and
+// their allocation/work contracts remain unchanged.
 mod arena;
 mod clip;
 mod conic;
@@ -13,20 +13,32 @@ use super::{
 use arena::{Arena, Build, Circle, Count, Oval};
 use quadratic::QuadState;
 
-#[derive(Clone, Copy)]
-pub(super) enum CurveDraw<'a> {
+/// Ordered opaque commands. Each FullCircle is a separate source fill; adjacent
+/// circles are never combined into one winding path. Only the verified source
+/// empty-path, identity-transform, clockwise 0..2pi ArcPaint branch is admitted.
+#[derive(Clone, Copy, Debug)]
+pub enum CurveDraw<'a> {
+    /// The established polygon/stroke operation, with unchanged Draw ABI.
     Existing(Draw<'a>),
     FullCircle {
+        /// Source JS doubles, retained until the actual Blink float cast.
         center: [f64; 2],
+        /// Must round to a finite source float >=1; smaller radii are Unsupported.
         radius: f64,
         paint: Paint,
     },
 }
-#[derive(Clone, Copy)]
-pub(super) struct CurveLimits {
+/// Additional curve subcaps within the SAME Limits scratch/work allowance.
+/// These do not grant another scratch buffer or work budget.
+#[derive(Clone, Copy, Debug)]
+pub struct CurveLimits {
+    /// FullCircle commands, including geometrically clipped-out commands.
     pub circles: usize,
+    /// Cumulative source generated quads before geometric clipping.
     pub conic_quads: usize,
+    /// Cumulative retained analytic edges from circles, including boundary lines.
     pub curve_edges: usize,
+    /// Peak optional sidecar plus bounded typed curve temporary overlap.
     pub curve_bytes: usize,
 }
 impl Default for CurveLimits {
@@ -73,7 +85,21 @@ const TEMP_BYTES: usize = std::mem::size_of::<Oval>()
     + std::mem::size_of::<quadratic::Segment>()
     + std::mem::size_of::<Edge>();
 
-pub(super) fn render_opaque_curves(
+/// Compose opaque fills/strokes and source full circles over black, retaining
+/// raw red-channel bytes. All commands share one unpublished output, raster kit,
+/// scratch cap and work budget. Errors discard output and prepared geometry.
+///
+/// Circle doubles must be finite and within Limits.coordinate (at most 8192);
+/// their source float radius must be >=1. Negative source float radius is Invalid; zero and
+/// tiny-radius/two-half-arc branches are Unsupported. No transform, arbitrary
+/// sweep, ellipse, transparency or antialias threshold is inferred.
+///
+/// Scratch accounts for input wrapper metadata overlap, owned source strokes,
+/// prepared metadata, all six raster buffers, the optional 44B edge sidecar and
+/// typed temporary buffers. Compiler call-frame and allocator overhead are not
+/// part of these logical/requested-byte metrics. Existing render_opaque retains
+/// its original Draw ABI, six-buffer allocation and charged-work contract.
+pub fn render_opaque_curves(
     width: usize,
     height: usize,
     draws: &[CurveDraw<'_>],

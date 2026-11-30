@@ -1,10 +1,20 @@
-# Private source curve conversion checkpoint
+# Bounded source full-circle Canvas rasterization
 
-The first helper is an allocation-free translation of the configured source
-conic conversion. It is compiled only by `canvas_conics_private` and is not
-registered with the Canvas renderer. No public Draw, Edge, walker, preparation
-or allocation contract changes in this checkpoint. Actual circle coverage and
-furniture zone production remain unadmitted.
+`sop_world::canvas_lines::render_opaque_curves` composes existing fills/strokes
+and source full circles in order, retaining raw opaque red-channel bytes.
+`CurveDraw::Existing(Draw)` preserves the established Draw ABI;
+`CurveDraw::FullCircle { center: [f64;2], radius: f64, paint }` retains source
+doubles until Blink's actual float cast. Each circle is a separate source fill.
+The source producer and native furniture wiring remain separate from this
+qualified primitive.
+
+The admitted circle path is an empty identity path, clockwise 0..2pi, opaque
+Paint, no path/mask effects and the verified ArcPaint branch. The rounded
+source float radius must be at least 1. Negative source float radii are Invalid;
+zero/tiny/two-half-arc cases are Unsupported. Inputs must be finite and their
+doubles fit Limits.coordinate (at most 8192). Arbitrary sweeps, transforms,
+ellipse APIs and transparency are not represented. The old rasterize and
+render_opaque entry points retain their line APIs and cost contracts.
 
 Pinned Chromium 158.0.8127.89 `skia/config/SkUserConfig.h` explicitly defines
 `SK_SUPPORT_LEGACY_CONIC_CHOP`. This selects the legacy branch of pinned Skia
@@ -18,7 +28,7 @@ quads), recursively subdivided rational controls, source Y-monotonic repairs,
 the maximum-power pair-of-lines branch and final finite-point repair. The
 two-argument `SkPointPriv::EqualsWithinTolerance` is `!CanNormalize`, not the
 separate three-argument nearly-zero overload. The helper admits only positive
-finite weights and finite control inputs. Full-circle admission will validate
+finite weights and finite control inputs. Full-circle admission validates
 the narrower source input domain before calling it.
 
 Caller-owned `[Point;65]` storage is 520 bytes. Recursion is bounded by source
@@ -53,21 +63,21 @@ node scripts/rust-reference-canvas-conics.mjs --source-dir CACHE --compiler CXX 
 scripts/rust.ps1 test -p sop-world --test canvas_conics_private --locked --offline
 ```
 
-## Agreed future integration boundary
+## Integration and shared budget
 
 The approved renderer contract keeps old `Draw`, 48-byte native Edge layout, existing
 line entry signatures, six line-only buffers and exact line-only work unchanged.
-A new `CurveDraw` wrapper and `render_opaque_curves` entry will interleave
+A separate `CurveDraw` wrapper and `render_opaque_curves` entry interleave
 existing fills/strokes with full opaque circles whose center/radius stay double
 until the actual Blink cast boundary. The first circle domain is the verified
 ArcPaint full-circle branch (rounded radius at least 1), with separate source
 fills retained even when circles overlap.
 
-One optional dense 44-byte QuadState vector will parallel physical edge indexes;
+One optional dense 44-byte QuadState vector parallels physical edge indexes;
 the existing sorter changes index links rather than moving edge storage. State
 is reused for the maximum one-circle peak, with zero states for line/sentinel
 edges. No edge map, per-edge allocation or custom polygon approximation is
-introduced. Monomorphized LineOnly/CurveOps walkers must preserve the original
+introduced. Monomorphized LineOnly/CurveOps walkers preserve the original
 line path while adding source quadratic updates, `keepContinuous` and QD/QDD
 smooth predicates only to the curve path.
 
@@ -76,20 +86,22 @@ quad root/chop and source clamp branches before analytic quadratic edge setup.
 Contained paths take the distinct un-clipped source path. Fixed stack scratch
 is bounded by 65 conic points and the source clipper's 54 points/18 verbs.
 Preflight uses the actual bounded source conversion/count path before allocating
-output, raster kit and optional state storage; gross per-quad clip bounds must
-not silently reject actual tree tiles.
+output, raster kit and optional state storage. It uses actual source counts
+rather than a gross per-quad clipping bound that rejects actual tree tiles.
 
 CurveLimits controls are subordinate to the SAME total scratch/work budget
 (normally 128 MiB / 100 million), including metadata, owned source stroke
 geometry, quads, state sidecar, raster output and temporary overlap. Ordered
 mixed draws reuse one prepared raster kit; calling the allocating old renderer
-once per draw is outside this contract. Allocator/peak/failure cleanup, Edge/Draw
-stride and exact old work regressions are prerequisites to integration.
+once per draw is outside this contract. CurveLimits exposes cumulative circle,
+generated-quad and retained-circle-edge caps plus a peak curve-byte subcap.
+These do not grant another scratch or work allowance.
 
 The shared private walkers now accept monomorphized CurveOps hooks at the
 actual source update and smooth-predicate points. Their established entry
 functions instantiate zero-sized LineOnly hooks, preserving signatures and
-work charges. No public curve entry or active curve arena is installed yet.
+work charges. The new explicit mixed entry installs the optional arena only
+within its own prepared render operation.
 QuadState uses one padded byte to preserve original quad type after count
 reaches zero; its stride remains 44 bytes. Source combineVertical must retain
 that distinction when a final quadratic segment happens to be vertical.
@@ -162,9 +174,9 @@ node scripts/rust-reference-canvas-quad-clipping.mjs --source-dir CACHE --compil
 scripts/rust.ps1 test -p sop-world --test canvas_quad_clipping_private --locked --offline
 ```
 
-## Private mixed renderer qualification
+## Mixed renderer qualification
 
-A cfg(test)-private mixed path now connects the agreed arena and shared walkers.
+The mixed path connects the bounded arena and shared walkers.
 Preflight executes bounded source geometry/counts without heap allocation, then
 allocates one prepared metadata sequence, the shared six raster buffers and one
 dense state sidecar. Circles are separate source fills. Existing fills, owned
@@ -201,8 +213,10 @@ temporary buffers, including bounded source recursion. Compiler call-frame and
 allocator overhead are outside these logical/requested-byte metrics. The old
 line entry retains exactly six allocation requests. No timing/FPS claim follows.
 
-The public curve entry is still unadmitted while final checks are completed.
-Full furniture zone production and its native wiring remain separate. All
+The public entry is exercised independently by `tests/canvas_curves.rs`, including
+the actual source ordered stroke/circle case, radius cast boundary, shared
+budget failures and empty-image equivalence with the old entry. Full furniture
+zone production and its native wiring remain separate. All
 admitted cases must continue matching raw Chrome bytes, including
 new curve/clip boundaries and composed red fringes. Unsupported small-radius
 fallbacks must fail explicitly rather than being relabelled as the oval branch.
