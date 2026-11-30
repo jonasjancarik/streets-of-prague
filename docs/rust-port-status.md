@@ -1094,3 +1094,14 @@ qualify runtime atlas stitching or native fonts; see [sign atlases](rust-sign-at
 The shared terrain Earcut kernel now meters fallible scratch/output and preserves
 76 direct source cases plus all complete recorded cuts. Arrangement/layer job
 composition remains open; see [triangulation](rust-ground-triangulation.md).
+
+The shared flat supporting-line arrangement kernel now matches 96 direct source
+cases, every intermediate part, identity and alpha. Its buffers and work are
+fallible/metered, including all ten allocation failures. Outline joining, output
+and complete layer composition remain open; see [terrain cuts](rust-ground-cut.md).
+
+The second stone run, after pinning the exact source compiler's coarse footprint
+derivatives, passes all seven footprint jobs. Twenty-five shader comparisons per
+device still fail, primarily relief and implicit texture sampling. All frozen
+gates remain unchanged; the candidate stays uninstalled. Local evidence:
+`docs/evidence/rust-stage8/stone-native-1796045500`.
