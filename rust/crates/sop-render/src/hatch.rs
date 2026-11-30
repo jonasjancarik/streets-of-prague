@@ -564,8 +564,12 @@ impl Renderer {
                     cache: None,
                 })
         });
-        let validation = scope.pop().await;
-        let allocation = oom_scope.pop().await;
+        // Guards are thread-local and !Send. Pop both in LIFO order before
+        // awaiting either result, so native preparation can run in a Send task.
+        let validation = scope.pop();
+        let allocation = oom_scope.pop();
+        let validation = validation.await;
+        let allocation = allocation.await;
         if let Some(error) = validation.or(allocation) {
             anyhow::bail!("formed hatch GPU preparation: {error}");
         }

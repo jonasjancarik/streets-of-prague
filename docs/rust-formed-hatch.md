@@ -32,17 +32,18 @@ view/JSON/aggregate limits, invalid accessor/document references and expanded
 instancing limits. Existing plain avatar/car, source palette/door and allocation
 checks remain required. These are CPU checks without a GPU/performance run.
 
-Native continues using the existing fallback hatch. A formed replacement must
-prepare the full actual `bodyGeometry('hatch', undefined, true, {shell, trim})`
+Native streamed play now uses the complete formed hatch. The bounded historical
+Stage 3 baseline and current browser path retain the fallback. Replacement prepares
+the full actual `bodyGeometry('hatch', undefined, true, {shell, trim})`
 result, not simply swap GLB files. The source uses canonical door pivots, 16 wheel
 mount values and cabin layout from `cars.glb`; it adds steel street wheels/wells,
 passenger cabin, registration faces and an underside, and separates glazing.
 Source street shaders exclude markers above 4.5 from door swing, so plate/cabin
 markers must stay distinct from door numbers. Actual full-source CPU inspection
 produced 29,999 vertices and 126,840 indices: 121,872 solid and 4,968 glazing indices.
-Complete CPU fitting/procedural preparation is described below. Fresh retained GPU
-resources, materials, lighting and native visual verification remain open. Native
-model replacement and other-car renderer support remain gated.
+Complete CPU fitting/procedural preparation and retained GPU activation are
+described below. Other-car renderer support, full lighting and remaining scene/
+camera/damage presentation still have separate gates.
 
 ## Procedural geometry foundation
 
@@ -198,7 +199,49 @@ source materials/tint, atlas/mips, owner separation, exact stream/uniform layout
 and Naga WGSL validation. First-use plus 2,048 reordered motion/pose updates allocate
 zero CPU heap blocks. They do not execute the shader on a GPU.
 
-Native atomic activation, actual pipeline/device execution and eye-height/TPV/
-overhead inspection remain the integration owner's gates. Browser compressed
-decoding and independent release qualification remain open. No scene or
-performance measurement was run in this feature worktree.
+The feature worktree performed no GPU or performance run. Integrated native
+execution is qualified below. Browser compressed decoding and independent release
+qualification remain open.
+
+## Integrated native activation
+
+Native streamed loading prepares the full CPU hatch and its own retained
+evaluator/motion owner alongside the generic foreground. GPU preparation builds
+all material/plate resources, seeds the pose, checks renderer/model ownership and
+atomically drops generic car slot 1 before application readiness. The avatar slot
+stays intact. A failed preparation never admits a partially replaced car. Wgpu 30
+error-scope guards are thread-local: both LIFO pop futures are obtained before
+awaiting either, allowing this preparation in the native Send task.
+
+The native host copies logical car position/heading, steering and four Physical
+travel values into extraction. The retained motion owner resets on actual MVP
+car replacement/reset/placement/travel/restore, not camera/view changes or surface
+recreation. Per refresh, the formed path writes one 144-byte pose and bypasses the
+old 4 KiB generic car palette. Source head/tail/brake flags use current night,
+driving/loose state and braking. They provide emissive surfaces, not unported
+world-space headlight beams or a fully qualified night environment.
+
+`node scripts/rust-hatch-smoke.mjs` executes the real Vulkan pipelines and checks
+264 uploaded wheel/door/tint/lamp packets against actual source CarPool statements
+during ordinary timed boarding, driving, steering, braking and pause. Registration
+and wheel phase retain source identity through repeated queries/captures.
+Nine captures cover parked/steering/braking TPV, normal overhead and eye views;
+inspected views show formed body, registration, wheels, cabin and glazing.
+`rust-boarding-smoke.mjs` also passes all 161 entry/exit/cancel/pause steps and nine
+door/action views with the formed model. Native save-resume/final-write protection
+checks pass after the new model and restored motion-owner reset.
+
+Captured logical payloads are 3,027,420 GPU buffer bytes, 174,780 GPU texture bytes,
+3,028,124 retained CPU prepared-hatch bytes, plus the existing generic foreground
+CPU assets/evaluators. Buffer accounting includes the active hatch; its texture
+bytes are reported separately in captures and memory diagnostics. The active
+car's generic GPU buffers/texture are retired by slot replacement. Generic base
+CPU assets remain available for the historical baseline and device preparation.
+
+Shared app/render Wasm checks and native strict Clippy pass. These scenes are
+correctness/visual evidence under ignored `docs/evidence/rust-stage8/hatch-smoke/`
+and `rust-stage5/boarding-smoke/`, with concurrent CPU work allowed. No FPS or
+performance qualification follows. GPU vertex-by-vertex readback, full lighting/
+weather/coat/mirrors/shadows/dents/broken effects, all other car models and true
+first-person interior behavior remain open. The eye camera still lacks the full
+source interior/near-plane policy; a visible hood/cabin is not that acceptance.

@@ -204,6 +204,15 @@ fn valid_controls(input: &Controls) -> bool {
             .is_none_or(|a| a.h.is_finite() && a.mag.is_finite() && (0. ..=1.).contains(&a.mag))
 }
 impl App {
+    fn reset_car_presentation(&mut self) -> Result<()> {
+        if let (Some(poses), Some(mvp)) = (&mut self.poses, &self.mvp) {
+            poses.reset_car(
+                mvp,
+                presentation::HatchInput::from_game(&self.game, self.progress.clock.night()),
+            )?;
+        }
+        Ok(())
+    }
     fn advance_progress(&mut self, dt: f64) {
         self.progress.advance(dt);
         if self.saves.enabled() {
@@ -337,6 +346,17 @@ impl App {
         let immediate = self.options.present == "immediate";
         let repeat = self.options.diagnostic_repeat;
         let streamed = self.streaming.is_some();
+        let initial_hatch = self.mvp.as_ref().and_then(|mvp| {
+            mvp.formed_hatch.as_ref().map(|_| {
+                (
+                    presentation::HatchInput::from_game(&self.game, self.progress.clock.night()),
+                    sop_core::presentation::extract(
+                        &self.game,
+                        &GroundView::new(&mvp.world, self.streaming.as_ref()),
+                    ),
+                )
+            })
+        });
         let profile = if self.options.profile == "native" {
             if self.profiler.trace.enabled && self.options.diagnostics == "gpu" {
                 Profile::NativeTimed
@@ -379,6 +399,12 @@ impl App {
                     }
                     renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
                     renderer.prepare_canopy().await?;
+                    if let Some(source) = &mvp.formed_hatch {
+                        let (input, frame) = initial_hatch.context("formed initial pose absent")?;
+                        let pose = presentation::initial_hatch_pose(mvp, input, frame)?;
+                        let ready = renderer.prepare_hatch(source).await?;
+                        renderer.install_hatch(ready, &source.model, &pose)?;
+                    }
                 }
                 let mut config = surface
                     .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
@@ -562,6 +588,15 @@ impl App {
             record["pose_cpu_bytes"] = poses.retained_bytes().into();
         }
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
+        record["hatch_active"] = r.hatch_active().into();
+        record["hatch_buffer_gpu_bytes"] = r.retained_hatch_buffer_bytes().into();
+        record["hatch_texture_gpu_bytes"] = r.retained_hatch_texture_bytes().into();
+        record["formed_hatch_cpu_bytes"] = self
+            .mvp
+            .as_ref()
+            .and_then(|m| m.formed_hatch.as_ref())
+            .map_or(0, |h| h.retained_bytes())
+            .into();
         record["canopy_buffer_bytes"] = r.retained_canopy_buffer_bytes().into();
         record["tunnel_texture_gpu_bytes"] = r.retained_tunnel_texture_bytes().into();
         record["tunnel_preparation_chain_bytes"] = r.tunnel_preparation_chain_bytes().into();
@@ -629,7 +664,12 @@ impl App {
         let clock = &self.progress.clock;
         if let Some(poses) = &mut self.poses {
             poses
-                .update(&mut gpu.renderer, mvp, extracted)
+                .update(
+                    &mut gpu.renderer,
+                    mvp,
+                    extracted,
+                    presentation::HatchInput::from_game(g, self.progress.clock.night()),
+                )
                 .expect("foreground evaluator/input ownership checked at readiness");
         }
         let c = &g.car;
@@ -744,6 +784,7 @@ impl App {
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let mut error = None;
         let mut camera_dt = 0.;
+        let mut car_replaced = false;
         match command {
             Command::Surface { x, y, level } => {
                 if !x.is_finite() || !y.is_finite() {
@@ -810,6 +851,7 @@ impl App {
             Command::Pause { value } => self.game.paused = value.unwrap_or(!self.game.paused),
             Command::Reset => {
                 self.game.reset();
+                car_replaced = true;
                 self.input = Controls::default();
             }
             Command::View { view } => {
@@ -842,6 +884,7 @@ impl App {
                 }
                 if h.is_finite() && world.ready(x, y) && !support.view(&world).solid(x, y) {
                     self.game.reset();
+                    car_replaced = true;
                     self.game.driving = driving;
                     if driving {
                         self.game.car = sop_core::driving::Car::new(x, y, h);
@@ -866,6 +909,7 @@ impl App {
                 if let Some(stream) = &mut self.streaming {
                     if h.is_finite() && stream.coverage.at([x, y]).is_some() {
                         self.game.reset();
+                        car_replaced = true;
                         self.game.walker.x = x;
                         self.game.walker.y = y;
                         self.game.walker.h = h;
@@ -891,6 +935,9 @@ impl App {
         if let Some(error) = error {
             return serde_json::json!({"error":error});
         }
+        if car_replaced && let Err(e) = self.reset_car_presentation() {
+            return serde_json::json!({"error":format!("{e:#}")});
+        }
         self.maybe_autosave();
         self.refresh(camera_dt);
         let mvp = self.mvp.as_ref().unwrap();
@@ -901,7 +948,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -964,6 +1011,7 @@ impl ApplicationHandler<Event> for App {
                     let mvp = self.mvp.as_ref().context("resume model not ready")?;
                     let world = GroundView::new(&mvp.world, self.streaming.as_ref());
                     let data = resume.apply(&mut self.game, &mut self.progress, foot, &world)?;
+                    self.reset_car_presentation()?;
                     self.saves.install_restored(data)?;
                     self.game.paused = false;
                     self.input = Controls::default();
@@ -974,12 +1022,6 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             Event::LoadedMvp(mvp, clips, seed, resume) => {
-                let poses = presentation::ForegroundPoses::new(&mvp);
-                tracing::info!(
-                    pose_cpu_bytes = poses.retained_bytes(),
-                    "foreground evaluators ready"
-                );
-                self.poses = Some(poses);
                 if let Some(seed) = seed {
                     match Streaming::new(*seed, &self.options.data, self.profiler.trace.clone()) {
                         Ok(stream) => self.streaming = Some(stream),
@@ -1005,6 +1047,22 @@ impl ApplicationHandler<Event> for App {
                     self.game.tick(&mvp.world, Controls::default(), 1. / 60.);
                 }
                 self.pending_restore = resume;
+                match presentation::ForegroundPoses::new(
+                    &mvp,
+                    presentation::HatchInput::from_game(&self.game, self.progress.clock.night()),
+                ) {
+                    Ok(poses) => {
+                        tracing::info!(
+                            pose_cpu_bytes = poses.retained_bytes(),
+                            "foreground evaluators ready"
+                        );
+                        self.poses = Some(poses);
+                    }
+                    Err(error) => {
+                        self.fail(event_loop, format!("foreground input: {error:#}"));
+                        return;
+                    }
+                }
                 self.mvp = Some(mvp);
                 if !self.options.mute {
                     match audio::Sound::open(clips) {
@@ -1173,7 +1231,11 @@ impl ApplicationHandler<Event> for App {
                                 }
                             }
                             KeyCode::KeyP => self.game.paused = !self.game.paused,
-                            KeyCode::KeyR => self.game.reset(),
+                            KeyCode::KeyR => {
+                                self.game.reset();
+                                self.reset_car_presentation()
+                                    .expect("validated fixed hatch reset inputs");
+                            }
                             KeyCode::Digit1 => self.game.view = View::Third,
                             KeyCode::Digit2 => self.game.view = View::Overhead,
                             KeyCode::Digit3 => self.game.view = View::Eye,

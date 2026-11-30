@@ -631,3 +631,23 @@ eight route traces, 204 turn pairs and exact Heap/yield boundary fixtures. Nativ
 candidate-order/access adapters, route UI, actor scheduling/obstacle/signal inputs,
 full population/assets and responders still gate Stage 6. These preparations do
 not qualify a reduced-density city or native performance.
+
+### Native complete formed-hatch activation
+
+Streamed native play now prepares the complete 29,999-vertex hatch CPU model and
+retained GPU resources before readiness, then replaces the generic car slot
+atomically. Logical wheel motion, Physical travel, source paint/door/lamp flags
+use one 144-byte upload per refresh. Motion resets on car-lifetime changes and
+survives view/surface changes. The old generic car GPU resources retire; static
+base CPU assets and the historical bounded/browser fallback remain separate.
+
+Actual Vulkan execution passes 264 source motion/appearance packet comparisons
+across timed boarding, driving, steering, braking and pause, plus the existing
+161-step door-transition scene. TPV/overhead/eye views show formed body, wheels,
+registration, glazing and cabin. Save resume with fresh car motion state and
+failed-final-write protection passes. Source-derived GPU payload is 3,202,200
+bytes; prepared hatch CPU payload is 3,028,124 bytes, with other foreground assets
+reported separately. Native strict Clippy and shared Wasm checks pass.
+See [formed hatch](rust-formed-hatch.md). These are correctness/view checks;
+GPU readback, wider devices, native performance, complete lighting/damage/shadows,
+other bodies and first-person interior behavior remain gates.

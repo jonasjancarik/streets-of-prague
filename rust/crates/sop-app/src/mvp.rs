@@ -4,7 +4,7 @@ use sop_core::{driving::Controls, play::View};
 use sop_world::{
     AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata,
     bounded::{Tile, World},
-    models::Model,
+    models::{Model, PreparedHatch},
     unpack,
 };
 use std::sync::Arc;
@@ -12,9 +12,10 @@ pub struct Mvp {
     pub world: Arc<World>,
     pub avatar: Model,
     pub car: Model,
-    /// Paint of the actual fallback hatch asset. Formed rendering must replace
-    /// this qualification together with its genuinely applied appearance.
+    /// Native hatch paint qualified from the canonical base asset and genuinely
+    /// applied to the white formed geometry when that prepared path is active.
     pub car_paint: String,
+    pub formed_hatch: Option<PreparedHatch>,
     pub tunnel_finishes: Option<[Vec<u8>; 2]>,
 }
 pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<Mvp> {
@@ -76,6 +77,7 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
         avatar,
         car,
         car_paint,
+        formed_hatch: None,
         tunnel_finishes: None,
     })
 }
@@ -100,11 +102,19 @@ pub async fn load_streamed(
     let car_bytes = assets.read("cars.glb").await?;
     let car = Model::decode(&car_bytes, false)?;
     let car_paint = sop_world::models::fallback_hatch_paint(&car_bytes)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let formed_hatch = Some(Model::prepare_formed_hatch(
+        &car_bytes,
+        &assets.read("hatch-street.glb").await?,
+    )?);
+    #[cfg(target_arch = "wasm32")]
+    let formed_hatch = None;
     let mvp = Mvp {
         world: tile.world.clone(),
         avatar,
         car,
         car_paint,
+        formed_hatch,
         tunnel_finishes: Some([
             assets.read("tunnel-wall.webp").await?,
             assets.read("tunnel-soffit.webp").await?,
