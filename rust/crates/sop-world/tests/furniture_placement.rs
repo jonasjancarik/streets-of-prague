@@ -378,6 +378,45 @@ fn with_case<T>(case: &Case, f: impl FnOnce(Input<'_>) -> T) -> T {
         box_: case.box_,
     })
 }
+#[test]
+fn complete_zone_producer_matches_source_bytes_and_drives_actual_placement() {
+    let fixture = load();
+    let mut cells = 0;
+    let mut maximum = 0;
+    for case in fixture.cases.iter().filter(|c| c.ground && c.input.enabled) {
+        with_case(case, |input| {
+            let p = furniture_placement::prepare_zones(input.source, Limits::default())
+                .unwrap_or_else(|e| panic!("{}: {e:?}", case.name));
+            assert_eq!(p.image.width, case.grids[0].width);
+            assert_eq!(p.image.height, case.grids[0].height);
+            assert_eq!(p.image.red, case.grids[0].cells, "{} raw zones", case.name);
+            cells += p.image.red.len();
+            maximum = maximum.max(p.work);
+            let mut height = Recorded {
+                queries: &case.queries,
+                at: 0,
+                error: String::new(),
+            };
+            let output = furniture_placement::prepare_complete_enabled(
+                furniture_placement::CompleteInput {
+                    source: input.source,
+                    buildings: input.buildings,
+                    mapped: input.mapped,
+                    surveyed_trees: input.surveyed_trees,
+                    box_: input.box_,
+                },
+                &mut height,
+                Limits::default(),
+            )
+            .unwrap();
+            let mut failures = Vec::new();
+            check(&output, case, &mut failures);
+            assert!(failures.is_empty(), "{failures:?}");
+            assert_eq!(height.at, case.queries.len(), "{}", case.name);
+        });
+    }
+    eprintln!("Complete furniture zone cells {cells}, max charged work {maximum}");
+}
 struct Provider {
     calls: usize,
     fail_at: Option<usize>,
@@ -603,4 +642,127 @@ fn temporary_geometry_and_buffers_release_on_source_or_resource_failure() {
         });
     }
     eprintln!("Furniture maximum tracked new owned peak {maximum} bytes");
+}
+#[test]
+fn complete_zone_and_placement_share_limits_and_release_failed_stages() {
+    let fixture = load();
+    let mut maximum = 0;
+    let mut maximum_work = 0;
+    for name in [
+        "synthetic:park:flat",
+        "furniture:real:praha:80_59",
+        "furniture:real:centrum:0_0",
+    ] {
+        let case = fixture.cases.iter().find(|c| c.name == name).unwrap();
+        with_case(case, |input| {
+            let complete = furniture_placement::CompleteInput {
+                source: input.source,
+                buildings: input.buildings,
+                mapped: input.mapped,
+                surveyed_trees: input.surveyed_trees,
+                box_: input.box_,
+            };
+            LIVE.with(|v| v.set(0));
+            PEAK.with(|v| v.set(0));
+            TRACK.with(|v| v.set(true));
+            let result = furniture_placement::prepare_complete_enabled(
+                complete,
+                &mut Provider {
+                    calls: 0,
+                    fail_at: None,
+                },
+                Limits::default(),
+            );
+            TRACK.with(|v| v.set(false));
+            let good = result.unwrap();
+            let peak = PEAK.with(Cell::get);
+            maximum = maximum.max(peak);
+            maximum_work = maximum_work.max(good.work);
+            assert!(peak <= Limits::default().bytes);
+            assert_eq!(
+                LIVE.with(Cell::get) + std::mem::size_of::<Output>(),
+                good.retained_bytes()
+            );
+            let work = good.work;
+            TRACK.with(|v| v.set(true));
+            drop(good);
+            TRACK.with(|v| v.set(false));
+            assert_eq!(LIVE.with(Cell::get), 0);
+            for limits in [
+                Limits {
+                    bytes: 1,
+                    ..Default::default()
+                },
+                Limits {
+                    cells: 0,
+                    ..Default::default()
+                },
+                Limits {
+                    work: 0,
+                    ..Default::default()
+                },
+                Limits {
+                    work: work - 1,
+                    ..Default::default()
+                },
+            ] {
+                LIVE.with(|v| v.set(0));
+                PEAK.with(|v| v.set(0));
+                TRACK.with(|v| v.set(true));
+                let result = furniture_placement::prepare_complete_enabled(
+                    complete,
+                    &mut Provider {
+                        calls: 0,
+                        fail_at: None,
+                    },
+                    limits,
+                );
+                TRACK.with(|v| v.set(false));
+                assert!(matches!(
+                    result,
+                    Err(furniture_placement::ZoneError::Input(Error::Limit)
+                        | furniture_placement::ZoneError::Raster(
+                            sop_world::canvas_lines::Error::Limit
+                        ))
+                ));
+                assert_eq!(LIVE.with(Cell::get), 0);
+                assert!(PEAK.with(Cell::get) <= Limits::default().bytes);
+            }
+            let exact = furniture_placement::prepare_complete_enabled(
+                complete,
+                &mut Provider {
+                    calls: 0,
+                    fail_at: None,
+                },
+                Limits {
+                    work,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(exact.work, work);
+            let mut provider = Provider {
+                calls: 0,
+                fail_at: Some(1),
+            };
+            LIVE.with(|v| v.set(0));
+            PEAK.with(|v| v.set(0));
+            TRACK.with(|v| v.set(true));
+            let result = furniture_placement::prepare_complete_enabled(
+                complete,
+                &mut provider,
+                Limits::default(),
+            );
+            TRACK.with(|v| v.set(false));
+            assert!(matches!(
+                result,
+                Err(furniture_placement::ZoneError::Input(Error::Unready))
+            ));
+            assert_eq!(provider.calls, 1);
+            assert_eq!(LIVE.with(Cell::get), 0);
+        });
+    }
+    eprintln!(
+        "Complete zone/placement allocator peak {maximum} bytes, max charged work {maximum_work}"
+    );
 }

@@ -5,8 +5,9 @@ This is an isolated scalar and dispatch audit, not a native circle rasterizer.
 registered in `sop-world::lib`. The existing Draw API, line/stroke rasterizer and
 six line-only buffers are unchanged. The separately qualified full-circle API,
 exact curve AA and resource proofs are described in
-[rust-canvas-curves.md](rust-canvas-curves.md). Full furniture zone production
-and native admission remain separate.
+[rust-canvas-curves.md](rust-canvas-curves.md). The separately qualified complete
+furniture zone producer now covers actual surveyed-lamp inputs; see
+[furniture placement](rust-furniture-placement.md). Native admission remains open.
 
 The scoped source command is an empty identity path with opaque fill, no path
 or mask effects, `beginPath(); arc(x,y,radius,0,Math.PI*2); fill()`. It covers the

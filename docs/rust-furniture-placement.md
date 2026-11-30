@@ -79,17 +79,30 @@ representative scoped allocator cases peak at 7,928 new owned bytes. Maximum
 charged worker preparation is 732,186 operations across the recorded cases.
 These are CPU correctness/resource checks, not a native performance result.
 
-Full placement currently consumes complete recorded zone bytes. Native zone
-production remains gated: actual source circles/conics are not represented by
-the line kernel, and installed data requires passage strokes up to 35 pixels and
-walk clearances up to 42.2 pixels. No analytic-circle/segment-box replacement or
-empty collider query is an admitted substitute. Original roads order, reserved
-lamps, structures and distinct furnitureBuildings/collision-building inputs remain
-explicit source producer contracts; unavailable evidence never silently cuts
-density. Source-disabled/ground-absent worker behavior is a separate explicit case.
+The complete `prepare_zones` producer now reproduces all 3,758,828 recorded zone
+cells. It retains the actual ordered land-use/road fills, combined building
+clearance, walls/fences, individual passage/walk strokes, Float32 tree transforms
+and surveyed lamp circles. It uses the qualified source conic/analytic coverage,
+including 35-pixel passage and 42.2-pixel walk clearances. Existing fixture pixels,
+spots and callback observations are unchanged.
+
+`prepare_complete_enabled` joins zone production and placement under the same
+128 MiB / 100 million work cap. Visible collision/mapped/survey input overlap is
+charged while the zones are built; the live zone bytes and metadata stay charged
+during placement. The final output retains only spots and matrices. All enabled
+source fixture cases run through this complete path with unchanged 480 spots,
+matrix bits and 6,238 ordered height queries. Maximum standalone zone work is
+10,902,975 units. Three representative complete-path allocator checks peak at
+3,172,978 new owned bytes; exact-work replay, late work refusal and provider
+failure release all temporary buffers. Strict Clippy and shared Wasm pass.
+
+Original roads order, reserved lamps, structures and distinct furnitureBuildings/
+collision-building inputs remain explicit source contracts; unavailable evidence
+never silently cuts density. Source-disabled/ground-absent worker behavior is a
+separate explicit case.
 Live admission additionally requires same-revision effective input selection,
 original road ordering (the shared road_order decoder supplies order, not a
 geometry-revision proof), actual lamp/mapped asset availability, source ground,
-circle/conic paint, stream lifetime, model/material readiness and subsequent
+stream lifetime, model/material readiness and subsequent
 loose-object behavior. Sign/direction placement and solid/post stamping remain
 owned by their integration helpers; they are not invented by this module.

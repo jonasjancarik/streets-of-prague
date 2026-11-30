@@ -932,10 +932,13 @@ Menus/localization, radio and platform release acceptance remain open; see
 
 Complete furniture placement now matches source inference, mapped replacements,
 grates, 480 spots and 6,238 ordered height queries, including every Float32 matrix
-bit across all 20 kinds. The actual zone producer and native admission remain
-required; see [furniture placement](rust-furniture-placement.md). Private quadratic
-state helpers are also qualified against source-compiled traces; circle pixel
-coverage remains unadmitted pending the complete walker and raw Chrome comparison.
+bit across all 20 kinds. The complete zone producer now matches all 3,758,828 source
+cells and drives the same placement under one shared resource budget; native
+effective-input admission remains required. See
+[furniture placement](rust-furniture-placement.md). The bounded full-circle API
+also passes 1,639 admitted actual Chrome pixel cases while preserving the old
+line renderer's ABI, six buffers and exact charged work; see
+[Canvas curves](rust-canvas-curves.md).
 
 Longitudinal road profiles now preserve omitted side arguments separately from
 false and numeric zero in 23,256 exact source queries; see
@@ -945,8 +948,10 @@ in 147,240 source queries. Complete packed-file decoding, tile enumeration and
 source acceptance now match 36 source reader cases; native ground composition
 remains gated. See [road surfaces](rust-road-surfaces.md). Bridge-walk compilation,
 prepared kerb heights and their nested wrappers also preserve 47,646 exact source
-queries with no prepared query allocations; the complete kerb raster producer
-and effective native inputs remain open. See [ground walk](rust-ground-walk.md).
+queries with no prepared query allocations. The complete kerb producer now matches
+370 source rasters, 4,827,164 output cells and 364,856 Float32 distance words;
+effective native inputs remain open. See [ground walk](rust-ground-walk.md) and
+[kerb raster](rust-kerb-raster.md).
 Ramp and road-grade wrappers now preserve exact side forwarding, fallback/error
 order and source numeric bin-key aliases across 68,364 source queries, including
 their nested composition. See [height wrappers](rust-height-wrappers.md).
@@ -956,5 +961,7 @@ input/index resource and allocation checks pass; full effective ground compositi
 is still required. See [terrain sampler](rust-terrain-sampler.md).
 
 The complete nine-asset tram bank and pinned source resampling are qualified
-against original samples and decoded source PCM. Retained tram graphs and actual
-transit producers are still in progress; see [tram bank](rust-tram-bank-audio.md).
+against original samples and decoded source PCM. Retained tram DSP/controller
+transport now passes 14 raw/shared source PCM graphs and queue/ownership checks;
+the Sound/Voice facade and actual transit producers remain separate work. See
+[tram bank](rust-tram-bank-audio.md) and [tram DSP](rust-tram-dsp-audio.md).

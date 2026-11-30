@@ -216,9 +216,11 @@ line entry retains exactly six allocation requests. No timing/FPS claim follows.
 The public entry is exercised independently by `tests/canvas_curves.rs`, including
 the actual source ordered stroke/circle case, radius cast boundary, shared
 budget failures and empty-image equivalence with the old entry. Full furniture
-zone production and its native wiring remain separate. All
+zone production now separately matches complete source raw bytes, including
+recorded real surveyed lamps; see [furniture placement](rust-furniture-placement.md).
+Effective native input/asset selection and host wiring remain separate. All
 admitted cases must continue matching raw Chrome bytes, including
 new curve/clip boundaries and composed red fringes. Unsupported small-radius
 fallbacks must fail explicitly rather than being relabelled as the oval branch.
-The actual worker reserved-lamp producer remains a source-input qualification
-gap; labelled synthetic Float32 pairs can test the primitive.
+The primitive corpus labels synthetic Float32 reserved pairs explicitly; the
+complete furniture producer adds actual source asset-decoder/ownership-loop inputs.

@@ -1,8 +1,10 @@
-//! Source furniture placement/arrays. Complete recorded zone cells are a data
-//! boundary, not qualification of a native Canvas-circle/world producer.
+//! Source furniture zone painting, placement and arrays. Complete source inputs
+//! and native world/readiness admission remain explicit caller responsibilities.
 pub use crate::{bounded::Polygon, raster::Geo};
 mod placement;
+mod zones;
 pub use placement::{Height, Input, Line, Passage, Source, Walk, Zones, prepare_enabled};
+pub use zones::{CompleteInput, PreparedZones, ZoneError, prepare_complete_enabled, prepare_zones};
 pub const KINDS: usize = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
