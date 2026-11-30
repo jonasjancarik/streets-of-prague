@@ -278,6 +278,21 @@ impl World {
         } else {
             Some(std::mem::take(&mut world.mesh))
         };
+        // Source onceAPixel gives the opaque stair layers priority over ordinary
+        // ground, whose depth prepass sits below its visible surface. Native
+        // depth-writing earth/road meshes instead remove their covered surface.
+        // Use the final rendered tread AND nose triangles; no flight bounds or
+        // collision/support heights are changed. Structural faces enter later.
+        let stairs = if perimeter {
+            crate::surveyed_stairs::Prepared::default()
+        } else {
+            crate::surveyed_stairs::prepare(
+                &world.tiles[0].metadata.flights,
+                world.index.reference(),
+                |x, y| Ok(world.ground(x, y)),
+            )?
+        };
+        let mut stair_ground = crate::stair_ground::Mask::prepare(&stairs)?;
         let mut cut_index = if !perimeter && world.tin.is_none() {
             let t = &world.tiles[0].metadata;
             crate::steps::Sides::new(
@@ -301,6 +316,7 @@ impl World {
             for vertex in &mut terrain.vertices {
                 vertex.normal = [0., 1., 0.];
             }
+            terrain = stair_ground.replace(terrain)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             world.mesh.append(terrain);
         }
@@ -462,12 +478,14 @@ impl World {
                 }
             }
         }
-        world.surface_triangles = mesh.vertices.len() / 3;
         if !perimeter {
             for vertex in &mut mesh.vertices {
                 vertex.normal = [0., 1., 0.];
             }
+            mesh = stair_ground.replace(mesh)?;
         }
+        drop(stair_ground);
+        world.surface_triangles = mesh.vertices.len() / 3;
         world.mesh.vertices.extend(mesh.vertices);
         if !perimeter {
             world.add_steps()?;
@@ -479,11 +497,6 @@ impl World {
             // The source draws the surveyed treads over the underlying ground
             // sampler. Keep the same real native sampler used by gameplay; the
             // appearance of stairs does not flatten or replace collision height.
-            let stairs = crate::surveyed_stairs::prepare(
-                &world.tiles[0].metadata.flights,
-                world.index.reference(),
-                |x, y| Ok(world.ground(x, y)),
-            )?;
             for (arrays, color) in [
                 (&stairs.body, [0xac, 0xa5, 0x96]),
                 (&stairs.edges, [0xbd, 0xb6, 0xa8]),

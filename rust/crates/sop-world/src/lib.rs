@@ -38,6 +38,7 @@ pub mod solid_stamp;
 pub mod sound_surface;
 mod source_data;
 mod source_math;
+pub mod stair_ground;
 pub mod steps;
 pub mod streaming;
 pub mod surveyed_stairs;

@@ -56,6 +56,68 @@ fn actual_prague_stairs_draw_in_world_and_match_source_factory() -> Result<()> {
         .collect::<Vec<_>>();
     assert!(!road_vertices.is_empty());
     assert!(road_vertices.iter().all(|v| v.normal == [0., 1., 0.]));
+    // Native normal depth-writing ground must not obscure the source's higher
+    // ranked opaque stair layers. Check BOTH body tops and the rendered noses,
+    // using actual partitioned tile triangles rather than a flight bounding box.
+    let linear = |c: u8| ((c as f32 / 255. + 0.055) / 1.055).powf(2.4);
+    let ground_colors = [
+        [linear(145), linear(158), linear(122)],
+        [0.13, 0.145, 0.16],
+        [0.23, 0.24, 0.25],
+        [0.43, 0.42, 0.39],
+        [0.30, 0.29, 0.26],
+    ];
+    let ground_triangles = tile
+        .chunks
+        .iter()
+        .flat_map(|c| {
+            c.indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|ids| ids.map(|i| c.vertices[i as usize]))
+        })
+        .filter(|t| t.iter().all(|v| ground_colors.contains(&v.color)))
+        .collect::<Vec<_>>();
+    assert!(!ground_triangles.is_empty());
+    let cross = |a: [f64; 2], b: [f64; 2], p: [f64; 2]| {
+        (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    };
+    let contains = |t: &[sop_world::Vertex; 3], p: [f64; 2]| {
+        let t = t.map(|v| [v.position[0] as f64, -v.position[2] as f64]);
+        let sign = cross(t[0], t[1], t[2]).signum();
+        cross(t[0], t[1], t[2]).abs() > 1e-14
+            && (0..3).all(|i| cross(t[i], t[(i + 1) % 3], p) * sign >= 0.)
+    };
+    let mut checked_tops = 0;
+    for arrays in [&actual.body, &actual.edges] {
+        for ids in arrays.index.as_chunks::<3>().0 {
+            if !ids
+                .iter()
+                .all(|i| arrays.normal[*i as usize] == [0., 1., 0.])
+            {
+                continue;
+            }
+            let t = ids.map(|i| arrays.position[i as usize]);
+            for weights in [
+                [1. / 3.; 3],
+                [0.6, 0.2, 0.2],
+                [0.2, 0.6, 0.2],
+                [0.2, 0.2, 0.6],
+            ] {
+                let p = [
+                    (0..3).map(|i| f64::from(t[i][0]) * weights[i]).sum(),
+                    (0..3).map(|i| -f64::from(t[i][2]) * weights[i]).sum(),
+                ];
+                assert!(
+                    !ground_triangles.iter().any(|tri| contains(tri, p)),
+                    "ordinary ground covers actual rendered stair at {p:?}"
+                );
+            }
+            checked_tops += 1;
+        }
+    }
+    assert!(checked_tops > 300);
     for arrays in [&actual.body, &actual.edges] {
         for &i in &arrays.index {
             let p = arrays.position[i as usize];

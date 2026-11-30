@@ -50,3 +50,41 @@ ordinary streamed earth (lattice or TIN) and draped street/pavement layers use
 upward normals. This removes artificial triangle-by-triangle lighting facets
 without moving a vertex or changing a height query. Step walls, buildings,
 authored stair risers and nose strips keep their own normals.
+
+The subsequent eye/TPV captures still showed coarse green/road planes crossing
+the treads. Source `surface.ts` gives higher solid ground layers priority through
+`onceAPixel`, depthWrite=false and a ground depth prepass below the visible ground.
+The native ordinary meshes instead write their actual depth; their road/pavement
+lifts can exceed the stair factory's 2 cm clearance. Correct authored stair faces
+and up normals alone therefore did not qualify the visible result.
+
+`stair_ground::Mask` removes the union of the final rendered up-facing tread and
+nose triangles from ordinary earth and road/pavement meshes. The tiny nose strips
+are included; a flight bounding rectangle is never used as a cut. Existing bounded
+supporting-line arrangements split intersecting triangles; union classification
+retains all outside pieces and any hole between footprint parts. Convex overlap
+tests leave untouched triangles' vertex bits unchanged. New edges interpolate all
+44-byte Vertex fields, and source material, sidedness and visibility ranges retain
+their ownership. Structures, retaining walls, bridges, tunnels and buildings are
+appended afterwards, so this operation never removes their faces. Stair positions,
+normals and gameplay ground/support queries are unchanged.
+
+Preparation admits at most 4,096 projected top triangles, 1,048,576 input/output
+vertices per replacement, and one shared 128 MiB logical buffer / 100M work budget
+across the earth and road calls. The budget charges borrowed stair arrays, the
+footprint owner, input/output mesh capacities and range metadata, temporary
+arrangements, candidate/plane lists and allocation overlap. Returned output owners
+remain charged for subsequent calls. This is a preparation-buffer contract,
+excluding allocator overhead, the surrounding World assembly and process RSS.
+There are no new frame-time buffers or resources. An optional retained cancellation
+token checks before allocation, every 1,024 metered work units and final handoff;
+the current World builder has no such token and keeps TileJob's existing stale
+publication check. Any failed replacement aborts the unpublished tile job.
+
+CPU regressions cover overlap/nose union, a retained central hole, outside coverage,
+all interpolated attributes, untouched signed-zero bits, range ownership, shared
+budgets and cancellation. The actual `ujezd_now/2_2` tile checks four interior
+samples per rendered top/nose triangle against every ordinary ground draw triangle,
+as well as the unchanged original TypeScript factory comparison. Daylight normal
+overhead, TPV and downward eye-height captures remain the integration owner's
+visual acceptance step; CPU geometry checks alone do not establish readability.
