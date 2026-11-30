@@ -2,14 +2,13 @@
 //! triangles are retained: stone2–4 plus explicit FlatLit fallback for other kinds.
 //! Unsupported auxiliary fixtures remain retained CPU data, not hidden primaries.
 use super::{MapIndex, Mesh, TileMetadata, Vertex, Visibility, VisibilityRange, building_stone};
+use crate::asset_hash as hash;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashMap},
     mem::size_of,
 };
-#[path = "facade_route/hash.rs"]
-mod hash;
 pub const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_RETAINED_BYTES: usize = 192 * 1024 * 1024;
 pub const MAX_PREPARATION_BYTES: usize = 256 * 1024 * 1024;

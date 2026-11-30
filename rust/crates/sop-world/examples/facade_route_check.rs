@@ -1,11 +1,4 @@
-//! CPU-only real route cache validation, partition and byte accounting.
-use sop_world::{MapIndex, Mesh, TileMetadata, Vertex, Visibility, VisibilityRange};
-#[allow(dead_code)]
-#[path = "../src/building_stone.rs"]
-mod building_stone;
-#[allow(dead_code)]
-#[path = "../src/facade_route.rs"]
-mod facade_route;
+use sop_world::{MapIndex, Mesh, TileMetadata, facade_route};
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().collect();
     anyhow::ensure!(args.len() == 4, "usage: facade_route_check DATA CACHE TILE");

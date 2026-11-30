@@ -7,12 +7,14 @@ pub mod asset_hash;
 pub mod bounded;
 pub mod bridge_walk;
 pub mod bridges;
+pub mod building_stone;
 pub mod canvas_lines;
 pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
 pub mod drape;
 pub mod edge_height;
+pub mod facade_route;
 pub mod furniture_placement;
 pub mod geo;
 pub mod ground_height;

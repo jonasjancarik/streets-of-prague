@@ -1,12 +1,4 @@
-use sop_world::{MapIndex, Mesh, TileMetadata, Vertex, Visibility, VisibilityRange};
-#[allow(dead_code)]
-#[path = "../src/building_stone.rs"]
-mod building_stone;
-#[path = "../../sop-render/src/canonical_hash.rs"]
-mod canonical_hash;
-#[allow(dead_code)]
-#[path = "../src/facade_route.rs"]
-mod facade_route;
+use sop_world::{MapIndex, Mesh, TileMetadata, Vertex, asset_hash as canonical_hash, facade_route};
 fn inputs() -> (MapIndex, TileMetadata, Vec<u8>) {
     let index=serde_json::from_value(serde_json::json!({"format":2,"area":"test","built":"today","size":[250.,250.],"origin":[0.,0.],"tile":250.,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"step":125.,"n":3},"iprRef":180.})).unwrap();
     let tile=serde_json::from_value(serde_json::json!({"i":0,"j":0,"box":[0.,0.,250.,250.],"ipr":{"triangles":2,"buildings":1}})).unwrap();
