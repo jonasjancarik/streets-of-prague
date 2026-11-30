@@ -90,7 +90,7 @@ pub enum Draw<'a> {
     },
     Stroke {
         /// Open source subpaths, combined into one stroke operation. Repeated
-        /// endpoints stay lineTo; normal width is strictly 1 < width <= 32 pixels.
+        /// endpoints stay lineTo; normal width is strictly 1 < width <= 64 pixels.
         lines: &'a [Ring],
         width: f32,
         cap: Cap,
@@ -98,6 +98,7 @@ pub enum Draw<'a> {
     },
     ClosedStroke {
         /// Each source ring is explicitly closePath'ed, sharing one stroke.
+        /// Its separately qualified width domain remains 1 < width <= 32.
         rings: &'a [Ring],
         width: f32,
         paint: Paint,
@@ -359,7 +360,10 @@ fn render<'a>(
             &mut edges,
             &mut work,
         )?;
-        if edges.len() < 2 {
+        let edge_count = edges.len();
+        // Pinned aaa_fill_path discards only count == 0: horizontal clipping of a
+        // nonconvex outline can leave one edge, closed by the right-clip sentinel.
+        if edge_count == 0 {
             continue;
         }
         edge::sort_link(&mut edges, &mut order, &mut work)?;
@@ -383,7 +387,7 @@ fn render<'a>(
             mode,
             work: &mut work,
         };
-        if convex {
+        if convex && edge_count >= 2 {
             scan::convex(&mut edges, &mut blitter, start, stop, left, right)?;
         } else {
             scan::general(

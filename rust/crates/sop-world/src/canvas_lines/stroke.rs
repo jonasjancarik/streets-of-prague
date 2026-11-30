@@ -146,7 +146,7 @@ pub(super) fn prepare(
     if !width.is_finite() || width <= 0. {
         return Err(Error::Invalid);
     }
-    if width <= 1. || width > 32. {
+    if width <= 1. || width > if closed { 32. } else { 64. } {
         return Err(Error::Unsupported);
     }
     // Tagged Chromium Canvas2DRecorderContext::DrawPathInternal prunes the
@@ -447,7 +447,7 @@ pub(super) fn render(
                 if !stroke_width.is_finite() || stroke_width <= 0. {
                     return Err(Error::Invalid);
                 }
-                if stroke_width <= 1. || stroke_width > 32. {
+                if stroke_width <= 1. || stroke_width > if closed { 32. } else { 64. } {
                     return Err(Error::Unsupported);
                 }
                 plus(&mut polygons, 1)?;

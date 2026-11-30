@@ -364,8 +364,12 @@ pub(super) fn sort_link(
 ) -> Result<(), Error> {
     let count = edges.len();
     order.extend(0..count);
-    let depth = 2 * (usize::BITS - (count - 2).leading_zeros());
-    intro(order, depth, edges, work)?;
+    // The source sorter accepts a single retained clipped edge without sorting.
+    // Avoid unsigned count-2 underflow; the generic walker still needs its links.
+    if count >= 2 {
+        let depth = 2 * (usize::BITS - (count - 2).leading_zeros());
+        intro(order, depth, edges, work)?;
+    }
     let head = edges.len();
     let tail = head + 1;
     edges.push(Edge {

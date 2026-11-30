@@ -9,6 +9,7 @@ const root=new URL('../',import.meta.url),hash=b=>createHash('sha256').update(b)
 const source=readFileSync(new URL('src/map/geo.ts',root),'utf8'),ast=ts.createSourceFile('geo.ts',source,ts.ScriptTarget.Latest,true),methods=['Geo','ringPath','fillPolys','strokeLines'].map(name=>ast.statements.find(n=>n.name?.getText(ast)===name).getText(ast));
 const js=ts.transpileModule(methods.join('\n').replaceAll('export ',''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 const cases=[];
+const wide=process.argv.includes('--wide');
 function add(name,width,height,geo,draws,metadata={}){
  const transform=p=>[Math.fround((p[0]+geo.origin[0])*2),Math.fround((geo.size[1]-(p[1]+geo.origin[1]))*2)];
  const device=draws.map(d=>d.kind==='fill'?{...d,polys:d.polys.map(p=>p.map(r=>r.map(transform)))}:{...d,lines:d.lines.map(r=>r.map(transform)),width:Math.fround(d.width)});
@@ -38,19 +39,19 @@ const shapes={
  'clipped-end':[[[-16,32],[80,32]]], 'clipped-diagonal':[[[-20,-10],[80,70]]],
  'retrace-join':[[[8,8],[56,8],[32,32],[56,8],[56,56]]],
 };
-for(const width of [1.0001,1.8,2,3,10,20,27,32])for(const cap of ['butt','square'])for(const paint of ['black','white'])for(const[name,lines]of Object.entries(shapes)){
+for(const width of (wide?[32.000004,35,42.2,48,64]:[1.0001,1.8,2,3,10,20,27,32]))for(const cap of ['butt','square'])for(const paint of ['black','white'])for(const[name,lines]of Object.entries(shapes)){
  const background={kind:'fill',paint:'white',polys:[[rect(0,0,64,64).map(world)]]};
  const stroke={kind:'stroke',paint,width,cap,lines:lines.map(r=>r.map(world))};
  add(`synthetic:${name}:${width}:${cap}:${paint}`,64,64,geo,paint==='black'?[background,stroke]:[stroke]);
 }
 for(const basis of [Math.acos(-.98),Math.acos(-1+1/4096),Math.acos(1-1/4096),Math.PI,0])for(const delta of [-1e-5,-1e-7,0,1e-7,1e-5])for(const sign of [-1,1])for(const cap of ['butt','square']){
  const angle=(basis+delta)*sign,lines=[[[8,32],[32,32],[32+24*Math.cos(angle),32+24*Math.sin(angle)]]];
- add(`join:${basis}:${delta}:${sign}:${cap}`,64,64,geo,[{kind:'stroke',paint:'white',width:1.8,cap,lines:lines.map(r=>r.map(world))}]);
+ add(`join:${basis}:${delta}:${sign}:${cap}`,64,64,geo,[{kind:'stroke',paint:'white',width:wide?42.2:1.8,cap,lines:lines.map(r=>r.map(world))}]);
 }
 for(let i=0;i<16;i++)for(const cap of ['butt','square']){
  const a=i*Math.PI/13,rotate=([x,y])=>[32+(x-32)*Math.cos(a)-(y-32)*Math.sin(a),32+(x-32)*Math.sin(a)+(y-32)*Math.cos(a)];
  const lines=[[[8,32],[56,32]],[[32,8],[32,56]],[[8,8],[56,56]]].map(r=>r.map(p=>world(rotate(p))));
- const stroke={kind:'stroke',paint:'white',width:[1.8,2,27,32][i%4],cap,lines};
+ const stroke={kind:'stroke',paint:'white',width:(wide?[35,42.2,48,64]:[1.8,2,27,32])[i%4],cap,lines};
  add(`combined:${i}:${cap}`,64,64,geo,[stroke]);add(`separate:${i}:${cap}`,64,64,geo,lines.map(line=>({...stroke,lines:[line]})));
 }
 for(const area of ['ujezd','centrum','praha']){
@@ -67,6 +68,25 @@ for(const area of ['ujezd','centrum','praha']){
   if(area==='ujezd'&&!zero)for(const wall of tile.walls??[])if(wall.pts.some((p,i)=>i&&p[0]===wall.pts[i-1][0]&&p[1]===wall.pts[i-1][1])){add('real-zero-wall',width,height,g,[{kind:'stroke',paint:'white',width:1.8,cap:'butt',lines:[wall.pts]}],metadata);zero=true;break;}
  }
 }
+if(wide){
+ const furniture=readFileSync(new URL('src/map/furniture.ts',root),'utf8'),a=ts.createSourceFile('furniture.ts',furniture,ts.ScriptTarget.Latest,true);
+ const body=a.statements.find(n=>n.name?.text==='furnitureInstances');let walkExpression,passageExpression;
+ function visit(n){if(ts.isBinaryExpression(n)&&n.left.getText(a)==='ctx.lineWidth'){
+  const text=n.right.getText(a);if(text.includes('e.width'))walkExpression=text;if(text.includes('p.w'))passageExpression=text;
+ }ts.forEachChild(n,visit);}visit(body);
+ if(!walkExpression||!passageExpression)throw Error('source furniture widths moved');
+ const widthFor=(expression,name)=>new Function(name,'s',ts.transpileModule('return '+expression+';',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText);
+ const walkWidth=widthFor(walkExpression,'e'),passageWidth=widthFor(passageExpression,'p');
+ for(const area of ['ujezd','centrum','praha']){
+  const dir=new URL(`public/data/${area}_now/`,root),index=JSON.parse(readFileSync(new URL('index.json',dir)));let bestWalk,bestPassage;
+  for(const key of index.tiles){const file=new URL(`tiles/${key[0]}_${key[1]}.json`,dir),bytes=readFileSync(file),tile=JSON.parse(bytes),[x0,y0,x1,y1]=tile.box,g={size:[x1-x0,y1-y0],origin:[-x0,-y0]};
+   for(const [kind,entries,widthFn]of [['walk',tile.walk??[],walkWidth],['passage',tile.passages??[],passageWidth]])for(const e of entries){const width=widthFn(e,2),old=kind==='walk'?bestWalk:bestPassage;
+    if(!old||width>old.width){const record={g,width,lines:[e.pts],metadata:{area,tile:key.join('_'),built:index.built,metadata_sha256:hash(bytes),furniture_source_sha256:hash(Buffer.from(furniture)),width_expression:kind==='walk'?walkExpression:passageExpression}};if(kind==='walk')bestWalk=record;else bestPassage=record;}
+   }
+  }
+  for(const [kind,b]of [['walk',bestWalk],['passage',bestPassage]])if(b){const width=Math.ceil(b.g.size[0]*2),height=Math.ceil(b.g.size[1]*2);add(`furniture-${kind}:${area}:${b.width}`,width,height,b.g,[{kind:'stroke',paint:'white',width:b.width,cap:'butt',lines:b.lines}],b.metadata);}
+ }
+}
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-gpu','--disable-software-rasterizer']});
 try{
  const page=await browser.newPage();await page.route('**/*',r=>r.abort());
@@ -76,5 +96,5 @@ try{
  },{js,batch});batch.forEach((c,i)=>c.red=images[i]);}
  const value={source:'actual unmodified source Geo/fillPolys/strokeLines in pinned Chrome; source normal-width miter10 butt/square open strokes, opaque raw red bytes',source_sha256:hash(Buffer.from(source)),methods_sha256:hash(Buffer.from(methods.join('\n'))),browser:browser.version(),platform:process.platform,cases};
  const bytes=Buffer.from(JSON.stringify(value));if(bytes.length>64*1024*1024)throw Error('fixture byte cap '+bytes.length);
- writeFileSync(new URL('rust/tests/fixtures/canvas-strokes.json.gz',root),gzipSync(bytes));console.log(JSON.stringify({cases:cases.length,pixels:cases.reduce((n,c)=>n+c.red.length,0),decoded_bytes:bytes.length}));
+ writeFileSync(new URL(wide?'rust/tests/fixtures/canvas-wide-strokes.json.gz':'rust/tests/fixtures/canvas-strokes.json.gz',root),gzipSync(bytes));console.log(JSON.stringify({cases:cases.length,pixels:cases.reduce((n,c)=>n+c.red.length,0),decoded_bytes:bytes.length}));
 }finally{await browser.close();}

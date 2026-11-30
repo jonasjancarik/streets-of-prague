@@ -110,17 +110,56 @@ fn draws(commands: &[Command]) -> Vec<Draw<'_>> {
         })
         .collect()
 }
-fn load() -> Golden {
+fn decoded(gzip: &[u8]) -> Golden {
     const CAP: usize = 64 * 1024 * 1024;
     let mut bytes = Vec::new();
-    flate2::read::GzDecoder::new(
-        &include_bytes!("../../../tests/fixtures/canvas-strokes.json.gz")[..],
-    )
-    .take(CAP as u64 + 1)
-    .read_to_end(&mut bytes)
-    .unwrap();
+    flate2::read::GzDecoder::new(gzip)
+        .take(CAP as u64 + 1)
+        .read_to_end(&mut bytes)
+        .unwrap();
     assert!(bytes.len() <= CAP);
     serde_json::from_slice(&bytes).unwrap()
+}
+fn load() -> Golden {
+    decoded(include_bytes!(
+        "../../../tests/fixtures/canvas-strokes.json.gz"
+    ))
+}
+#[test]
+fn wider_source_furniture_strokes_match_every_opaque_byte() {
+    let f = decoded(include_bytes!(
+        "../../../tests/fixtures/canvas-wide-strokes.json.gz"
+    ));
+    assert_eq!(f.browser, "158.0.8127.89");
+    assert_eq!(f.cases.len(), 775);
+    assert_eq!(
+        f.cases.iter().map(|c| c.red.len()).sum::<usize>(),
+        10_312_376
+    );
+    let mut failures = Vec::new();
+    for c in f.cases {
+        let r = render_opaque(c.width, c.height, &draws(&c.device), Limits::default())
+            .unwrap_or_else(|e| panic!("{}: {e}", c.name));
+        let errors = r
+            .red
+            .iter()
+            .zip(&c.red)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .take(8)
+            .map(|(i, (a, b))| (i % c.width, i / c.width, a, b))
+            .collect::<Vec<_>>();
+        assert_eq!(r.red.len(), c.red.len());
+        if !errors.is_empty() {
+            failures.push(format!("{}: {errors:?}", c.name));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} wide failures: {:#?}",
+        failures.len(),
+        &failures[..failures.len().min(20)]
+    );
 }
 #[test]
 fn actual_source_butt_square_miter_strokes_match_every_opaque_byte() {
@@ -202,11 +241,51 @@ fn stroke_owned_geometry_is_budgeted_and_failure_releases_every_prepared_buffer(
         assert!(matches!(failure, Err(Error::Limit)));
         assert_eq!(after_failure, 0);
     }
+    // The source one-edge clipped branch and the maximum admitted open width
+    // share the same owned-geometry/scan budget, including failure cleanup.
+    let wide = decoded(include_bytes!(
+        "../../../tests/fixtures/canvas-wide-strokes.json.gz"
+    ));
+    for name in [
+        "join:0:-1e-7:1:square",
+        "synthetic:clipped-diagonal:64:square:white",
+    ] {
+        let c = wide.cases.iter().find(|c| c.name == name).unwrap();
+        let commands = draws(&c.device);
+        let good = render_opaque(c.width, c.height, &commands, Limits::default()).unwrap();
+        LIVE.with(|v| v.set(0));
+        PEAK.with(|v| v.set(0));
+        TRACK.with(|v| v.set(true));
+        let image = render_opaque(c.width, c.height, &commands, Limits::default()).unwrap();
+        let retained = LIVE.with(Cell::get);
+        let peak = PEAK.with(Cell::get);
+        drop(image);
+        let released = LIVE.with(Cell::get);
+        TRACK.with(|v| v.set(false));
+        assert_eq!(retained, c.width * c.height);
+        assert!(peak <= Limits::default().scratch_bytes);
+        assert_eq!(released, 0);
+        LIVE.with(|v| v.set(0));
+        TRACK.with(|v| v.set(true));
+        let failure = render_opaque(
+            c.width,
+            c.height,
+            &commands,
+            Limits {
+                work: good.work - 1,
+                ..Default::default()
+            },
+        );
+        let released = LIVE.with(Cell::get);
+        TRACK.with(|v| v.set(false));
+        assert!(matches!(failure, Err(Error::Limit)));
+        assert_eq!(released, 0);
+    }
 }
 #[test]
 fn stroke_admission_refuses_hairlines_invalid_data_and_generated_geometry_limits() {
     let line = vec![vec![[2., 3.], [8., 10.], [14., 3.]]];
-    for width in [0.25, 1., 32.000004] {
+    for width in [0.25, 1., 64.00001] {
         let d = [Draw::Stroke {
             lines: &line,
             width,

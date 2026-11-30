@@ -8,9 +8,11 @@ outline once with nonzero winding. Separate commands compose in order. The
 existing even-odd fill and white-on-transparent mask APIs remain unchanged.
 Repeated endpoints are lineTo segments; they never imply closePath.
 
-The admitted normal-width range is strictly 1 < width <= 32 pixels. Source
+The admitted **open** normal-width range is strictly 1 < width <= 64 pixels. Source
 SkDrawProcs switches widths <= 1 to the separate hairline path, so these and widths
-above 32 return Error::Unsupported. Nonfinite/nonpositive widths are Invalid.
+above 64 return Error::Unsupported. The separately qualified `ClosedStroke` range
+remains strictly 1 < width <= 32; widening open strokes does not admit wider
+closed outlines. Nonfinite/nonpositive widths are Invalid.
 Round caps/joins, dashes, transforms and curves are not represented by the API.
 No segment-box surrogate, new threshold, width clamp or omitted geometry is used.
 
@@ -26,6 +28,33 @@ These are per-map entries, including overlapping areas, not unique objects.
 None were invalid or empty. Actual passages therefore use 2..27 device pixels;
 source walls use 0.9 m * 2 = 1.8 pixels. Each map had one exact zero wall segment.
 This audit describes current installed inputs; the API validates each admission.
+
+Furniture preparation has different source clearance widths: walk strokes use
+`(Math.max(1.5, e.width) + 0.4) * s` and passages use `(p.w + 4) * s`. At `s=2`,
+the recorded actual maxima are:
+
+| Map | Furniture walk | Furniture passage |
+| --- | ---: | ---: |
+| ujezd | 21.3 | 28 |
+| centrum | 30.8 | 28 |
+| praha | 42.2 | 35 |
+
+The wider corpus runs the actual source width expressions and records the maximum
+path/tile/source provenance for each map. Its 775 cases / 10,312,376 raw pixels
+also cover 32.000004, 35, 42.2, 48 and 64 pixels, both caps/paints, clipping,
+combined/separate/retraced/degenerate paths and near-flat/miter-limit joins.
+Every byte matches the already recorded GPU-disabled Chrome 158.0.8127.89 fixture;
+the fixture was not regenerated or edited for the port fix.
+
+Eight 42.2-pixel nearly flat square-cap cases exposed a shared scan admission bug.
+The resulting tiny outline turn selects the nonconvex route; horizontal clipping
+can cull the right-hand edges and leave exactly one analytic edge. Pinned
+`SkScan_AAAPath::aaa_fill_path` rejects only zero edges and uses the generic walker
+unless convex **and** count>=2. The generic walker closes a one-edge span at the
+right-clip sentinel. The port now preserves that branch and sorts/links a single
+edge without unsigned count-2 underflow. Outline vertices, joins, caps, clipping
+and quarter-pixel arithmetic are unchanged; no epsilon, geometry cut or special
+golden-dependent case was added.
 
 The port derives from pinned Skia 3279352fdf1fbbd01a6dd024a52d3f178a6d5f07:
 line-only SkPathStroker, MiterJoiner, Butt/Square cappers, source reverse ordering,
@@ -73,7 +102,10 @@ Defensive checks cover width/data/coordinate and generated geometry limits,
 bounded pathological tangent lookahead, exact work exhaustion and release of all
 owned buffers on failure. Scoped allocator checks verify peak bytes remain within
 scratch limits, return retains only red pixels, and drop returns all tracked
-bytes. All 598 original masks and 1,542 ordered fill images remain exact. No
+bytes, including the clipped single-edge case and an open 64-pixel stroke. All
+1,117 previous stroke cases, 598 original masks, 1,542 ordered fill images, closed
+strokes, red-channel labels and complete tileGrid/work-budget references remain
+exact. No
 per-path clear/finish optimization was made in that checkpoint. The later
 [bounded-region change](rust-canvas-dirty-bounds.md) qualifies it against actual
 full tileGrid inputs. The integration owner retains source
