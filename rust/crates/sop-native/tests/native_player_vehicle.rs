@@ -13,9 +13,12 @@ use native_player_vehicle::{Error, NativePlayerVehicle};
 use native_traffic::{Candidates, Density, Frame, NativeTraffic, Profile, VehicleAdmission};
 use sop_core::{
     city_identity::CityIds,
-    network::DriveGraph,
+    driving::Car,
+    network::{DriveGraph, GraphBudget, GraphLimits},
     play::{Game, Ground},
+    support::Support,
     traffic::{CityVehicle, traffic_wanted},
+    two_wheel::Kind,
 };
 struct Flat;
 impl Ground for Flat {
@@ -175,4 +178,108 @@ fn controlled_role_follows_city_body_and_real_parked_hatch_survives_roundtrip() 
     assert!(ids.is_live(id));
     drop(returned);
     assert_eq!(ids.available(), 1024);
+}
+#[test]
+fn restored_true_cycles_validate_before_budget_or_identity_then_adopt_once() {
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 1).unwrap();
+    let baseline = budget.usage().bytes;
+    for kind in [Kind::Bike, Kind::Moto] {
+        for paint in ["red", "#12345678", "#12q456", ""] {
+            let car = Car::from_two_wheel(kind, 1., 2., 0.3).unwrap();
+            assert!(
+                CityVehicle::from_restored_cycle(&budget, &ids, car, Support::default(), paint)
+                    .is_err()
+            );
+            assert_eq!(ids.available(), 1);
+            assert_eq!(budget.usage().bytes, baseline);
+        }
+        let mut bad = Car::from_two_wheel(kind, 1., 2., 0.3).unwrap();
+        bad.vx = 1.;
+        assert!(
+            CityVehicle::from_restored_cycle(&budget, &ids, bad, Support::default(), "#aBc123")
+                .is_err()
+        );
+        let mut support = Support::default();
+        support.height = Some(f64::NAN);
+        assert!(
+            CityVehicle::from_restored_cycle(
+                &budget,
+                &ids,
+                Car::from_two_wheel(kind, 1., 2., 0.3).unwrap(),
+                support,
+                "#aBc123"
+            )
+            .is_err()
+        );
+        assert_eq!(ids.available(), 1);
+        assert_eq!(budget.usage().bytes, baseline);
+        let mut car = Car::from_two_wheel(kind, 1., 2., 0.3).unwrap();
+        car.damage = 2.25;
+        car.courier = Some(sop_core::driving::CourierColour::Green);
+        CityVehicle::validate_restored_cycle(&car, &Support::default(), "#aBc123").unwrap();
+        let vehicle =
+            CityVehicle::from_restored_cycle(&budget, &ids, car, Support::default(), "#aBc123")
+                .unwrap();
+        let id = vehicle.id();
+        assert!(ids.is_live(id));
+        assert_eq!(ids.available(), 0);
+        assert_eq!(vehicle.paint(), "#aBc123");
+        assert_eq!(
+            vehicle.car.kind(),
+            sop_core::driving::VehicleKind::TwoWheel(kind)
+        );
+        assert_eq!(vehicle.car.damage, 2.25);
+        assert_eq!(
+            vehicle.car.courier,
+            Some(sop_core::driving::CourierColour::Green)
+        );
+        let charged = budget.usage().bytes;
+        assert_eq!(charged, baseline + 8192 + 64);
+        assert!(
+            CityVehicle::from_restored_cycle(
+                &budget,
+                &ids,
+                Car::from_two_wheel(kind, 0., 0., 0.).unwrap(),
+                Support::default(),
+                "#123456"
+            )
+            .is_err()
+        );
+        assert_eq!(budget.usage().bytes, charged);
+        let (car, support, owner) = vehicle.into_parts();
+        assert_eq!(owner.paint(), "#aBc123");
+        let joined = owner.join(car, support);
+        assert_eq!(joined.id(), id);
+        drop(joined);
+        assert_eq!(ids.available(), 1);
+        assert_eq!(budget.usage().bytes, baseline);
+    }
+    let tight = GraphBudget::new(GraphLimits {
+        bytes: 512,
+        ..Default::default()
+    });
+    assert!(
+        CityVehicle::from_restored_cycle(
+            &tight,
+            &ids,
+            Car::from_two_wheel(Kind::Bike, 0., 0., 0.).unwrap(),
+            Support::default(),
+            "#123456"
+        )
+        .is_err()
+    );
+    assert_eq!(tight.usage().bytes, 0);
+    assert_eq!(ids.available(), 1);
+    assert!(
+        CityVehicle::from_restored_cycle(
+            &budget,
+            &ids,
+            Car::new(0., 0., 0.),
+            Support::default(),
+            "#123456"
+        )
+        .is_err()
+    );
+    assert_eq!(budget.usage().bytes, baseline);
 }

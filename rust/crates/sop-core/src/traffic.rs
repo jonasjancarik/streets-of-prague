@@ -7,7 +7,7 @@ use crate::{
     support::Support,
     vehicle::FourWheelClass,
 };
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 mod controller;
 pub use controller::{
     CarKey, CarMode, ControllerInputs, ControllerLimits, Emergency, ExternalCar, Obstacle,
@@ -248,7 +248,7 @@ pub struct CityVehicle {
     identity: ActorLease,
     pub car: Car,
     pub support: Support,
-    paint: &'static str,
+    paint: Cow<'static, str>,
     _allocation: OwnedAllocation,
 }
 /// Linear ownership envelope while the SAME body is controlled elsewhere.
@@ -257,7 +257,7 @@ pub struct CityVehicle {
 #[derive(Debug)]
 pub struct CityVehicleOwner {
     identity: ActorLease,
-    paint: &'static str,
+    paint: Cow<'static, str>,
     kind: VehicleKind,
     allocation: OwnedAllocation,
 }
@@ -266,7 +266,7 @@ impl CityVehicleOwner {
         self.identity.id()
     }
     pub fn paint(&self) -> &str {
-        self.paint
+        &self.paint
     }
     pub fn kind(&self) -> VehicleKind {
         self.kind
@@ -283,6 +283,82 @@ impl CityVehicleOwner {
     }
 }
 impl CityVehicle {
+    /// Cold restore adoption, not traffic spawning or a readiness receipt.
+    /// Decode/qualify the complete source descriptor and real resources first;
+    /// only actual adoption creates a city lease. Source saves omit dynamics.
+    pub fn from_restored_cycle(
+        budget: &GraphBudget,
+        ids: &CityIds,
+        car: Car,
+        support: Support,
+        paint: &str,
+    ) -> Result<Self, NetworkError> {
+        Self::validate_restored_cycle(&car, &support, paint)?;
+        // Same conservative source body charge as traffic, plus a bounded cold
+        // paint allocation. All validation above precedes budget/ID mutation.
+        let allocation = budget.reserve_owned(0, 8192 + 64)?;
+        let mut owned_paint = String::new();
+        owned_paint
+            .try_reserve_exact(paint.len())
+            .map_err(|_| NetworkError::Limit("restored cycle paint allocation"))?;
+        if owned_paint.capacity() > 64 {
+            return Err(NetworkError::Limit("restored cycle paint capacity"));
+        }
+        owned_paint.push_str(paint);
+        let identity = ids.allocate()?;
+        Ok(Self {
+            identity,
+            car,
+            support,
+            paint: Cow::Owned(owned_paint),
+            _allocation: allocation,
+        })
+    }
+    /// Pure worker-side admission validation; no budget/lease/resource mutation.
+    /// This does not certify native model, ground or save-runtime readiness.
+    pub fn validate_restored_cycle(
+        car: &Car,
+        support: &Support,
+        paint: &str,
+    ) -> Result<(), NetworkError> {
+        let fresh = car.two_wheel().is_some_and(|s| {
+            s.wheels.is_none()
+                && s.fell.is_none()
+                && s.tipped.is_none()
+                && s.last_h.is_none()
+                && s.lean == 0.
+                && !s.pedaling
+        });
+        if !fresh
+            || crate::driving::body_contact::validate(car).is_err()
+            || car.physical.is_some()
+            || car.rider.is_some()
+            || car.rider_seed.is_some()
+            || car.cycle_animation().is_some()
+            || car.tree_escape.is_some()
+            || [
+                car.vx,
+                car.vy,
+                car.w,
+                car.spin,
+                car.skid_front,
+                car.skid_back,
+            ]
+            .into_iter()
+            .any(|v| v != 0.)
+            || support.height.is_some_and(|h| !h.is_finite())
+            || support.overboard.is_some()
+        {
+            return Err(NetworkError::Invalid("restored cycle body/support"));
+        }
+        if paint.len() != 7
+            || paint.as_bytes()[0] != b'#'
+            || !paint.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+        {
+            return Err(NetworkError::Invalid("unsupported restored cycle paint"));
+        }
+        Ok(())
+    }
     pub fn into_parts(self) -> (Car, Support, CityVehicleOwner) {
         let kind = self.car.kind();
         (
@@ -300,7 +376,7 @@ impl CityVehicle {
         self.identity.id()
     }
     pub fn paint(&self) -> &str {
-        self.paint
+        &self.paint
     }
     pub fn collision_radius(&self) -> f64 {
         self.car.collision_radius()
@@ -637,7 +713,7 @@ impl Traffic {
             identity,
             car,
             support,
-            paint,
+            paint: Cow::Borrowed(paint),
             _allocation: allocation,
         };
         let id = vehicle.id();
