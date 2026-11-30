@@ -12,6 +12,7 @@ use sop_core::{play::Game, vehicle::FourWheelClass};
 use sop_world::MapIndex;
 use std::{path::PathBuf, sync::Arc};
 pub mod catalog;
+pub mod cycle;
 mod damage;
 pub mod load;
 pub mod radio;
@@ -31,13 +32,15 @@ pub struct Snapshot {
     at: f64,
     pose: LocalPose,
     progress: Progress,
-    car: Option<NativeHatch>,
+    car: Option<NativeCar>,
 }
-struct NativeHatch {
+struct NativeCar {
     key: u64,
+    type_key: &'static str,
     paint: String,
     damage: f64,
-    dents: sop_core::damage::DentState,
+    dents: Option<sop_core::damage::DentState>,
+    courier: Option<sop_core::driving::CourierColour>,
     radio: Option<i32>,
 }
 impl Snapshot {
@@ -139,14 +142,18 @@ impl Session {
                     north: game.car.y,
                     heading: game.car.h,
                 },
-                Some(NativeHatch {
+                Some(NativeCar {
                     key,
+                    type_key: "hatch",
                     paint: paint.to_owned(),
                     damage: game.car.damage,
-                    dents: *game
-                        .car
-                        .damage_state()
-                        .context("vehicle dent state is absent")?,
+                    dents: Some(
+                        *game
+                            .car
+                            .damage_state()
+                            .context("vehicle dent state is absent")?,
+                    ),
+                    courier: None,
                     radio: None,
                 }),
             )
@@ -241,7 +248,7 @@ impl WriteJob {
         let s = &self.snapshot;
         let p = &s.progress;
         let descriptor = s.car.as_ref().map(|c| live::QualifiedCarDescriptor {
-            type_key: "hatch",
+            type_key: c.type_key,
             paint: &c.paint,
             model: None,
         });
@@ -249,10 +256,13 @@ impl WriteJob {
             .car
             .as_ref()
             .map(|c| {
-                serde_json::value::to_raw_value(&serde_json::json!({
-                    "type":"hatch", "paint":c.paint, "variant":null,
-                    "damage":c.damage, "broken":c.dents.broken(), "blows":c.dents.blows(), "ram":c.dents.ram()
-                }))
+                match &c.dents {
+                    Some(dents) => serde_json::value::to_raw_value(&serde_json::json!({
+                        "type":c.type_key, "paint":c.paint, "variant":null,
+                        "damage":c.damage, "broken":dents.broken(), "blows":dents.blows(), "ram":dents.ram()
+                    })),
+                    None => cycle::raw(c),
+                }
             })
             .transpose()?;
         let car_input = descriptor
@@ -285,7 +295,10 @@ impl WriteJob {
                 live::capture_existing(base, &self.index, input)?
             };
             return match &s.car {
-                Some(c) => damage::patch(data, &c.dents),
+                Some(c) => match &c.dents {
+                    Some(dents) => damage::patch(data, dents),
+                    None => cycle::patch(data, c.courier),
+                },
                 None => Ok(data),
             };
         }

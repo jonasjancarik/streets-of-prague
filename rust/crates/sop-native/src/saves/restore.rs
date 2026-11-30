@@ -19,6 +19,7 @@ pub struct Resume {
     pub target: [f64; 2],
     pub placing: bool,
     pub remembered_station: super::radio::Remembered,
+    cycle: Option<Box<super::cycle::Restored>>,
     dents: Option<Box<sop_core::damage::DentState>>,
     season_day: Option<f64>,
 }
@@ -47,12 +48,6 @@ impl Resume {
             .and_then(|v| v.as_f64())
             .filter(|v| *v != 0.)
             .map(|v| js_round(v).clamp(1., 365.));
-        let dents = plan
-            .car
-            .as_ref()
-            .map(|_| super::damage::read(&data))
-            .transpose()?
-            .map(Box::new);
         let coverage = Coverage::new(index);
         // This host has no country provider. Available map-tile coverage is its
         // actual world.hasAt boundary, not current transient cache residency.
@@ -65,15 +60,30 @@ impl Resume {
             coverage.at(target).is_some(),
             "resume fallback has no available map tile"
         );
+        let cycle = super::cycle::read(&data, &plan, target)?.map(Box::new);
+        let dents = if cycle.is_none() {
+            plan.car
+                .as_ref()
+                .map(|_| super::damage::read(&data))
+                .transpose()?
+                .map(Box::new)
+        } else {
+            None
+        };
         Ok(Some(Self {
             data,
             plan,
             target,
             placing: false,
             remembered_station,
+            cycle,
             dents,
             season_day,
         }))
+    }
+    #[allow(dead_code, reason = "Host selects opt-in owned-cycle load separately")]
+    pub fn is_cycle(&self) -> bool {
+        self.cycle.is_some()
     }
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
@@ -86,7 +96,9 @@ impl Resume {
             self.plan.vitals.heat == 0.,
             "saved police heat requires the unported responders; original retained"
         );
-        if let Some(car) = &self.plan.car {
+        if self.cycle.is_none()
+            && let Some(car) = &self.plan.car
+        {
             let desc = car
                 .descriptor
                 .as_ref()
@@ -111,6 +123,10 @@ impl Resume {
         foot: [f64; 2],
         ground: &impl sop_core::play::Ground,
     ) -> Result<Arc<SaveData>> {
+        ensure!(
+            self.cycle.is_none(),
+            "cycle restore requires actual city ownership adoption; original retained"
+        );
         let heading = game.walker.h;
         game.walker.end_flight();
         game.walker_support = Default::default();
@@ -152,6 +168,55 @@ impl Resume {
         }
         game.camera.fresh = true;
         Ok(self.data)
+    }
+    /// Opt-in candidate-only cycle path. The original hatch remains in Game;
+    /// no fake hatch or city lease is installed. Caller must adopt the returned
+    /// body through NativePlayerVehicle before committing the new scene.
+    #[allow(
+        dead_code,
+        reason = "Opt-in mounted-cycle load awaits host ownership adoption"
+    )]
+    pub(super) fn apply_cycle(
+        mut self,
+        game: &mut Game,
+        progress: &mut Progress,
+        foot: [f64; 2],
+        ground: &impl sop_core::play::Ground,
+    ) -> Result<(Arc<SaveData>, super::cycle::Restored)> {
+        let mut cycle = *self
+            .cycle
+            .take()
+            .context("saved vehicle is not a prepared cycle")?;
+        ensure!(
+            sop_core::play::native_car::ready(&cycle.car, ground, 0.),
+            "cycle destination is not ready"
+        );
+        cycle.support.track(ground, cycle.car.x, cycle.car.y);
+        ensure!(
+            cycle.support.height.is_some_and(f64::is_finite),
+            "cycle destination support is not finite"
+        );
+        let side = cycle.car.dimensions().width / 2. + 0.6;
+        let beside = [
+            cycle.car.x - cycle.car.h.sin() * side,
+            cycle.car.y + cycle.car.h.cos() * side,
+        ];
+        ensure!(
+            ground.ready(beside[0], beside[1]) && !ground.solid(beside[0], beside[1]),
+            "saved cycle entry is blocked; original retained"
+        );
+        self.plan.car = None;
+        let data = self.apply(game, progress, foot, ground)?;
+        [game.walker.x, game.walker.y] = beside;
+        game.walker.h = cycle.car.h;
+        game.walker_support = Default::default();
+        game.walker_support
+            .track(ground, game.walker.x, game.walker.y);
+        ensure!(
+            game.walker_support.height.is_some_and(f64::is_finite),
+            "saved cycle walker support is not finite"
+        );
+        Ok((data, cycle))
     }
 }
 

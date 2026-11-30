@@ -109,6 +109,47 @@ pub fn prepare(
         remembered_station,
     })
 }
+/// Explicit opt-in output: the host must attach/adopt the cycle before using
+/// `prepared` as a committed scene. Existing prepare/apply APIs refuse cycles.
+#[allow(
+    dead_code,
+    reason = "Opt-in mounted-cycle load awaits host ownership adoption"
+)]
+pub struct CyclePrepared {
+    pub prepared: Prepared,
+    pub cycle: super::cycle::Restored,
+}
+#[allow(
+    dead_code,
+    reason = "Opt-in mounted-cycle load awaits host ownership adoption"
+)]
+pub fn prepare_cycle(
+    resume: Resume,
+    mut game: Game,
+    mut progress: Progress,
+    foot: [f64; 2],
+    ground: &impl Ground,
+) -> Result<CyclePrepared, Error> {
+    if !foot.into_iter().all(f64::is_finite) || !ground.ready(foot[0], foot[1]) {
+        return Err(Error::Unsupported(anyhow::anyhow!(
+            "restore destination is not ready"
+        )));
+    }
+    let remembered_station = resume.remembered_station;
+    let (data, cycle) = resume
+        .apply_cycle(&mut game, &mut progress, foot, ground)
+        .map_err(Error::Unsupported)?;
+    Ok(CyclePrepared {
+        prepared: Prepared {
+            game,
+            progress,
+            data,
+            had_car: true,
+            remembered_station,
+        },
+        cycle,
+    })
+}
 pub struct AutoWrite {
     root: PathBuf,
     data: Arc<SaveData>,
