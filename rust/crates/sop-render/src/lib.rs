@@ -7,6 +7,7 @@ pub mod actors;
 pub mod avatar;
 pub mod hatch;
 mod hud;
+pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
 pub mod shared_lighting;
