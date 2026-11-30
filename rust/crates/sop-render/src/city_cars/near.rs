@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = super::MAX_INSTANCES;
 pub const INSTANCE_BYTES: usize = size_of::<HatchPose>();
 pub const MAX_GPU_BYTES: u64 = 32 * 1024 * 1024;
+pub mod drivers;
 #[derive(Clone, Copy, Debug)]
 pub struct NearView {
     pub street: bool,
@@ -60,10 +61,13 @@ struct History {
 }
 #[derive(Clone, Copy)]
 struct Tagged {
+    id: CityActorId,
     class: usize,
     pose: HatchPose,
 }
 struct Frame {
+    sequence: u64,
+    pending: bool,
     history: Vec<History>,
     next_history: Vec<History>,
     ids: Vec<u64>,
@@ -77,6 +81,8 @@ struct Frame {
 impl Frame {
     fn new() -> Self {
         Self {
+            sequence: 0,
+            pending: false,
             history: Vec::with_capacity(MAX_INSTANCES),
             next_history: Vec::with_capacity(MAX_INSTANCES),
             ids: Vec::with_capacity(MAX_INSTANCES),
@@ -95,6 +101,11 @@ impl Frame {
         mounts: &[[f64; 16]; 8],
         instances: &[Instance],
     ) -> Result<(Status, [Range<u32>; 8])> {
+        self.pending = true;
+        ensure!(
+            self.sequence < u64::MAX,
+            "near traffic frame sequence exhausted"
+        );
         view.validate()?;
         ensure!(
             instances.len() <= MAX_INSTANCES,
@@ -191,6 +202,7 @@ impl Frame {
                 // Positive registration disables that shader branch, as source.
                 wheels.roll[3] = wheels.roll[3].abs();
                 self.tagged.push(Tagged {
+                    id: i.id,
                     class,
                     pose: HatchPose {
                         model: i.model,
@@ -254,6 +266,8 @@ impl Frame {
         Ok((status, ranges))
     }
     fn commit(&mut self, status: Status, ranges: [Range<u32>; 8], camera: CameraUniform) {
+        self.sequence += 1;
+        self.pending = false;
         std::mem::swap(&mut self.history, &mut self.next_history);
         self.status = status;
         self.ranges = ranges;
@@ -377,6 +391,8 @@ struct Scene {
     samples: u32,
 }
 pub struct ReadyNearCityCars {
+    token: Arc<()>,
+    cabins: [Vec<f64>; 8],
     owner: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
@@ -394,6 +410,7 @@ pub struct ReadyNearCityCars {
 }
 impl ReadyNearCityCars {
     pub(crate) fn clear_draws(&mut self) {
+        self.frame.pending = false;
         self.frame.status = Status::default();
         self.frame.ranges = std::array::from_fn(|_| 0..0);
         self.frame.camera = None;
@@ -416,6 +433,7 @@ impl ReadyNearCityCars {
         size_of::<Self>() - size_of::<Frame>()
             + self.frame.cpu_bytes()
             + self.bodies.capacity() * size_of::<Body>()
+            + self.cabins.iter().map(|c| c.capacity() * 8).sum::<usize>()
     }
     fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
@@ -746,6 +764,8 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadyNearCityCars {
+            token: Arc::new(()),
+            cabins: std::array::from_fn(|i| s.get(CLASSES[i]).unwrap().cabin_layout.clone()),
             owner: s.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
@@ -842,6 +862,9 @@ impl Renderer {
                 u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
         }
         near.frame.commit(status, ranges, cam);
+        if let Some(drivers) = &mut self.near_city_drivers {
+            drivers.clear_draws();
+        }
         far.frame.camera = Some(cam);
         far.frame.status = far_status;
         far.frame.ranges = far_ranges;

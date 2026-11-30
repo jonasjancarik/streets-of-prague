@@ -445,6 +445,9 @@ impl Renderer {
         if let Some(near) = &mut self.near_city_cars {
             near.clear_draws();
         }
+        if let Some(drivers) = &mut self.near_city_drivers {
+            drivers.clear_draws();
+        }
         Ok(())
     }
 }

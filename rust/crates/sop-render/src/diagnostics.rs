@@ -30,6 +30,8 @@ pub struct DrawStats {
     pub city_car_instances: u64,
     pub near_city_car_draws: u64,
     pub near_city_car_instances: u64,
+    pub near_city_driver_draws: u64,
+    pub near_city_driver_instances: u64,
     pub city_avatar_draws: u64,
     pub city_avatar_instances: u64,
     pub background_draws: u64,

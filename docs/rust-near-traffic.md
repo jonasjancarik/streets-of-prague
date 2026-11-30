@@ -127,3 +127,65 @@ full-capacity allocation-free reordering, source LOD, positive NPC registration
 (no suspension shader branch), absent/recycled IDs and failed publication.
 Root still owns live Vulkan/4x TPV/eye/overhead checks and device recreation;
 neither CPU checks nor pre-formed detail complete the full near-car presentation.
+
+## Actual seated drivers
+
+`models::traffic_drivers::PreparedTrafficDrivers::decode(car_drivers_glb)` retains
+the three actual baked source donors from `public/car-drivers.glb`. Their 14,757
+vertices preserve F32 positions/normals and normalized RGBA16 source colors in a
+32-byte stream; all authored alpha values must be 65535. The 70,521 indices stay
+source triangles (expanded to u32). No wardrobe/texture/avatar is substituted.
+Source asset input is capped at 1 MiB, JSON at 128 KiB and retained CPU resources
+at 2 MiB, with accessor ranges/counts checked before vertex allocation.
+
+After the near body bank has been installed, prepare and install the optional
+driver bank from the host-owned immutable CPU Arc:
+
+```rust,ignore
+let ready = renderer.prepare_near_city_drivers(&drivers).await?;
+renderer.install_near_city_drivers(ready, &drivers)?;
+// Every frame/independent capture, after SUCCESSFUL near-body publication:
+renderer.update_near_city_drivers(&[
+    sop_render::near_city_drivers::DriverInstance {
+        id: occupied_traffic_id,
+        role: sop_render::near_city_drivers::DriverRole::Civilian,
+    },
+])?;
+```
+
+The role list comes from actual occupied traffic in the same current body-pose
+ID cohort. A detached Loose car has no role and no invented driver. Far roles
+are accepted but draw no near driver; unrelated/missing/duplicate IDs fail.
+Civilian donor selection is the source visual registration modulo two; the
+explicit Officer role selects donor 2. Source `SeatedDrivers.putAt` supplies the
+fit using each model's actual `[layout[9]-.14, layout[3]+.205, -layout[10],
+layout[5]]` and the real donor height, with the original 1.01 maximum scale.
+The published current car root supplies the world transform. Dent-seat
+displacement remains absent until a genuine deformation producer is connected.
+
+One retained 64-byte instanced transform stream serves all donors, with no
+per-driver GPU binding/resource. Source Lambert vertex color is multiplied by
+linear 0.78 with FrontSide culling, shared source lighting/cloud/fog, and the same
+actual scene 1x/4x samples. Drivers draw before glazing. The foreground seated
+player stays on its existing detailed avatar path. No first-use resources exist.
+The GPU bank is 754,308 static buffer bytes plus 65,536 pose-capacity bytes =
+819,844 bytes, with no new textures. CPU role/transform staging is 155,792 bytes.
+These named bytes are included once in renderer aggregate buffer totals.
+
+Near-body publication gains retained full-ID tags and a sequence/pending marker;
+its CPU staging is now 586,120 bytes, plus 1,128 bytes of actual cabin coordinates
+and small bank handles/headers. Every successful near-body or all-far update
+clears previous driver draws until fresh matching roles are published. Scene,
+device, model and exact near-bank owners are checked before writes; source draws
+also reject mismatched body/driver sequences. A new near bank or GPU device needs
+new driver readiness from the retained CPU source, with no render-frame IO.
+
+`near_city_drivers_ready()`, `near_city_driver_status()` and
+`retained_near_city_driver_{buffer,cpu}_bytes()` report readiness, donor counts
+and ownership. DrawStats separately records driver draws/instances. Focused CPU
+checks cover actual asset colors/bounds/indices, all eight seat fits, source role
+selection, omitted roles, pending/unknown/duplicate IDs, all shader variants and
+32 full-capacity reorderings with zero allocations. These are preparation
+checks; root still owns real source-profile 4x/day/night views and device
+recreation. Dents, local/geometric shadows, cutaway/reflections and full vehicle
+material parity remain separate profile gates.
