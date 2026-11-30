@@ -14,6 +14,7 @@ pub mod drape;
 pub mod furniture_placement;
 pub mod geo;
 pub mod kerb_height;
+pub mod kerb_raster;
 pub mod landmark_roofs;
 pub mod levels;
 pub mod models;

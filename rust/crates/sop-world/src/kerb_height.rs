@@ -117,17 +117,21 @@ impl Raster {
         if !finite(x) || !finite(y) {
             return Err(QueryError::Invalid);
         }
-        let k = &self.input;
-        Ok(k.fade.as_ref().map_or(1., |f| {
-            bilinear(
-                &f.cells,
-                f.w,
-                f.h,
-                (x - k.box_[0] + 9.) * 1. - 0.5,
-                (y - k.box_[1] + 9.) * 1. - 0.5,
-            ) / 255.
-        }))
+        Ok(depth_from(self.input.box_, self.input.fade.as_ref(), x, y))
     }
+}
+// Caller has validated the complete source shape and finite coordinates. Shared
+// with kerbDrop preparation so the producer and scalar never invent two fades.
+pub(crate) fn depth_from(box_: [f64; 4], fade: Option<&Fade>, x: f64, y: f64) -> f64 {
+    fade.map_or(1., |f| {
+        bilinear(
+            &f.cells,
+            f.w,
+            f.h,
+            (x - box_[0] + 9.) * 1. - 0.5,
+            (y - box_[1] + 9.) * 1. - 0.5,
+        ) / 255.
+    })
 }
 fn bilinear(c: &[u8], w: usize, h: usize, u: f64, v: f64) -> f64 {
     let u = u.max(0.).min((w - 1) as f64);
