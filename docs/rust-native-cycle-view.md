@@ -1,5 +1,10 @@
 # Native cycle visual coordinator
 
+The [connected native Moto/ejection receipt](rust-native-cycles.md#connected-native-motoejection-receipt-30-november)
+now checks this coordinator in actual TPV, pedestrian Eye, overhead and GPU recovery.
+It records remaining close Bike/crank and wider catalogue coverage explicitly.
+The current host also requires `--source-atmosphere` for this opt-in preview.
+
 This child supplies the connected CPU presentation for real Bike/Moto traffic, genuine Look/VAT fallback riders, one prepared first M013 rider and actual dropped courier boxes. Core and the existing motion/contact adapters own movement, lean, cadence, claims, ejection, person leases and bag lifetime. Main owns admission, asset I/O, GPU setup, frame order and actual views. There is no new camera or handling mode. The planned integration option is `--cycles --traffic --crowd`; the ordinary traffic profile remains available.
 
 Cold preparation uses `CycleAssets::prepare(&mvp.avatar, figures_glb)` and `CycleView::new(assets, &mvp.avatar, civilian_m013_arc, native_crowd_view::outfit)`. Assets own the immutable embedded real cycle/parts banks and authenticated FigureKit part sidecar. The M013 Arc is shared with the walking civilian; one independent nonSELF group2/person0 controller and all staging storage are prepared before GPU readiness. The first genuine rider ordinal0 produces source seed104729/catalogue9. Other catalogue choices keep honest source simple figures; this does not implement a general detailed controller pool.

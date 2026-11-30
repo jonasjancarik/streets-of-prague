@@ -58,6 +58,13 @@ recreation with shared ambience, and fresh-process playback. The initial F10
 owner-order failure is preserved beside the repair. This qualifies the connected
 Windows slice, not all stations, formats, networks or other platforms.
 
+The [opt-in native cycle slice](rust-native-cycles.md#connected-native-motoejection-receipt-30-november)
+now connects genuine frames/riders, first M013 detail, same-ID loose ownership,
+actual rider-to-person handoff and a courier box. A natural Moto/Physical-car
+encounter, ordinary exit/reentry, true pedestrian Eye and paused GPU recovery pass.
+Close Bike/crank device coverage and player cycle mounting remain open; the
+failed observation/recovery receipts remain alongside the repair.
+
 [Accelerated practical checks](rust-fast-tests.md) keep every fixed physics step
 and feedback decision while batching constant input and reducing silent previews.
 The complete Prague driving/reload route advanced208 simulated seconds in about17
@@ -72,7 +79,7 @@ audio and performance qualifications keep normal timing.
 | 3 | Complete qualification baseline | [Timing and unresolved pacing finding](rust-stage3.md); full-city performance remains unqualified |
 | 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, exact Canvas structure masks, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Finish complete base-grid parity, deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
-| 6 | In progress: ordinary source traffic, one live walking civilian, shared identity, retained instancing, individual terrain holds, passing/horns, active/standing car contacts and person capsules/perching | Complete population/world inputs, moving-car injury scenarios, props, parking/signals, full crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
+| 6 | In progress: ordinary source traffic, one live walking civilian, optional cycle riders with real Moto ejection/Down person/courier box, shared identity, retained instancing, individual terrain holds, passing/horns, active/standing car contacts and person capsules/perching | Complete population/world inputs, close Bike/crank and wider rider coverage, moving-car injury scenarios, props, parking/signals, full crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
 | 8 | In progress: retained source foreground, installed stone/display/windows/joinery with real day/night native draws and recovery, base lighting, fog/dome, near traffic bodies/seated drivers, shared mixer, foreground/passing/horns and real in-car radio with saved stations | Remaining materials, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
 | 9 native | Source v1/v2 readers, atomic opt-in foot/hatch saves including dent/lamp/radio state and opaque metadata, timestamped catalog/load/delete UI, and connected pause/manual-save/in-session-load menu | Complete localized slot summaries, remaining save fields/transitions, services, full input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |

@@ -8,7 +8,7 @@ CyclePose is a separate genuine tagged packet, with real Kind/courier/paint, sam
 
 advance_cycle_presentation(dt) is an actual render-refresh hook, never a physics-step hook. It advances source lean and eligible rider clocks on the same owned cars, without creating Physics or a temporary actor list. The readiness reserve bounds this preview below source fallback capacity. Genuine close-rider claim order remains an explicit host hook, never GPU state mutation or CityId-derived appearance.
 
-The first native traffic test resumes the actual retained source Bike/Moto candidate through missing resource/person readiness and checks genuine data, pre-controller family/origin, same-lease detach/retirement and original four-wheel behavior. All11 native traffic tests pass. No main wiring, GPU scene or live cycle admission occurs in this checkpoint: true frame/rider/crank/bag and audio consumers must be installed first. NativeCrowd and Motion/Bridge ejection adapters follow as the next coherent slice.
+The first native traffic test resumes the actual retained source Bike/Moto candidate through missing resource/person readiness and checks genuine data, pre-controller family/origin, same-lease detach/retirement and original four-wheel behavior. All11 native traffic tests pass. These initial CPU prerequisites are now connected by the opt-in native host and the live receipt below; they do not establish full cycle/player coverage.
 
 ## Connected native ownership/effects ABI
 
@@ -37,7 +37,56 @@ Validation: old Motion11, Bridge2, Crowd1 and PersonContacts2 tests pass; the ne
 
 The bounded helper enters the actual hatch early using ordinary walking and timed boarding, then uses modest Physical steering on the established Zborovska corridor toward a naturally opposing cycle. At the first close mounted rider (within25m of the actual camera), it pauses ordinary play for TPV, eye and overhead inspection, restores TPV and resumes genuine contact. Constant idle/handbrake waits use30-step batches only while every actual cycle is farther than40m; close/just-passed cycles and steering feedback stay per step so source transient contact events are observed. It records observed and captured kinds plus missing Bike/Moto visual coverage explicitly; one natural Moto/ejection slice does not qualify every kind or close Bike/crank presentation. Success requires the actual foreground contact to transfer the same car lease from Traffic to loose motion, create a real Down person with the inherited source rider seed, and retain a genuine dropped bag when the source event includes one. It then stops with ordinary brakes, uses timed exit, and looks at the actual ejected person/bag from pedestrian Eye height before timed reentry. The capture checks actual support under the eye (source standing eyeH1.75m, human-scale guard1.45..1.95m), the real person identity and the genuine M013 handoff/bag submission when applicable. The harness subsequently checks pause and GPU recreation against the retained car/person/bag owners. No actor, class, seed, pose, velocity, damage or effect is injected. A missing natural encounter fails with `failure.json`, last state, trace and available captures; it is not repaired by spawning a cycle or skipping a selected candidate.
 
-This script is ready for the integration owner's first real run; it has only been syntax checked in the feature lane. Passing script assertions still requires visual review of TPV/eye/overhead captures. It does not qualify full density, source-complete world collision, runtime population coverage, audio timing or performance.
+The feature-lane script was syntax checked before the real parent runs below. It does not qualify full density, source-complete world collision, runtime population coverage, audio timing or performance.
+
+## Connected native Moto/ejection receipt, 30 November
+
+The native application installs `--cycles --crowd --traffic --source-atmosphere`:
+actual frame/crank/simple-person/bag banks, shared M013 capacity2, source view/claim
+coordination, real Crowd capacity8 and actual cycle/contact ownership. Ordinary
+traffic retains its previous constructor path. Physical remains the only handling
+selection; player mounting/driving a cycle is still a separate incomplete feature.
+
+`node scripts/rust-traffic-smoke.mjs --cycles --noon
+--facade-cache=.codex-attachments/cache/facade-directed-route` now passes at
+`docs/evidence/rust-traffic-smoke/1796071307065-18068`, binary SHA-256
+`d8661044c3c4ab8b3c28321851193e109f997c2bcb0cb0bbab6f1e2a5d6a27fa`.
+The real noon cohort contains39 vehicles and both Bike/Moto data. Ordinary walk,
+timed hatch entry and Physical steering meet an actual opposing Moto. Its camera
+distance selects a genuine fitted frame and first M013 rider, seed104729. The
+actual foreground contact records hit4.8554m/s, moves that same cycle18/gen1 into
+loose ownership and creates Down person40/gen1 with that seed and actual Look,
+plus green courier bag1. The M013 controller hands off to that actual new person.
+
+Normal brakes, timed exit and reentry pass. The pedestrian Eye capture is1.74949m
+over actual support and visibly shows the real detailed person, tipped motorcycle
+and bag; TPV and normal overhead were also reviewed. Pause freezes those owners.
+Real GPU destruction/recreation preserves car/person/bag IDs and immutable source
+owners. The added GPU buffers total3,342,104B; prepared source resources2,762,128B
+and view staging/controller802,996B are reported separately, with the existing
+M013 asset and FigureKit textures shared rather than copied.
+
+The silent fixed-step check completed2,941 steps with no readiness retry. Its
+constant-input30s observation loop took0.520s (57.7× simulation/wall throughput);
+steering and every step near a cycle remain individually observed. Cold starts,
+captures and GPU rebuilding are additional wall time. This is correctness-test
+throughput, not FPS or performance acceptance, and does not qualify live cycle audio.
+
+Close Bike/crank visual coverage is explicitly missing from this natural encounter;
+the result records `missing_visual_kinds:["bike"]` and does not claim all-kind
+qualification. Other detailed rider catalogue choices, full population/world
+inputs, player cycle boarding/saves, all courier colours and night device views
+remain open. The source lamp-bit correction has focused CPU coverage.
+
+Failed receipts remain unchanged: `1796069964980-45308` required both kinds near
+the stationary spawn and left the view overhead; `1796070462576-42132` did produce
+the real ejection/bag but its idle batch missed the transient event; and
+`1796070709129-36816` passed that event then exposed the genuine GPU recovery
+support fault. The script now observes every step near any cycle and uses actual
+camera distance. The typed recovery guard below fixes unavailable support without
+changing gameplay holds or accepting invalid transforms. An earlier complete
+ownership/recovery pass is retained at `1796071209767-33852`; the final receipt adds
+the required pedestrian Eye inspection.
 
 ## Presentation recovery guard
 
