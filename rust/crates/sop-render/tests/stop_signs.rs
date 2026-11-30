@@ -28,13 +28,14 @@ fn actual_194_complete_preparation_accounts_for_all_retained_mips_and_fixed_pose
     assert_eq!(p.uploaded_base_bytes, 2_686_976);
     assert_eq!(p.mip_passes, 34);
     assert_eq!(p.temporary_uniform_bytes, 4);
-    for kind in 0..4 {
+    for kind in 0..5 {
         let mut bad = limits.clone();
         match kind {
             0 => bad.max_texture_array_layers = 1,
             1 => bad.max_texture_dimension_2d = 512,
             2 => bad.max_storage_buffer_binding_size = 639,
-            _ => bad.max_vertex_buffer_array_stride = 44,
+            3 => bad.max_vertex_buffer_array_stride = 44,
+            _ => bad.max_uniform_buffers_per_shader_stage = 3,
         }
         assert!(plan(&source, &bad).is_err());
     }
