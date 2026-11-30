@@ -257,7 +257,7 @@ impl Panel {
         }
         for (index, entry) in self.entries.iter().enumerate().skip(first).take(PAGE) {
             let row = 2 + (index - first) * 2;
-            let mark = if index == self.selected { ">" } else { " " };
+            let mark = if index == self.selected { "-" } else { " " };
             if entry.readable {
                 let clock = (entry.clock % 86400.) as u32;
                 write!(
@@ -287,8 +287,8 @@ impl Panel {
             Operation::Loading => "LOADING GAME",
             Operation::Idle if !snapshot.enabled => "SAVING IS OFF FOR THIS RUN",
             Operation::Idle => match self.confirm.as_ref().map(|c| c.intent) {
-                Some(Intent::Load) => "SURE? ENTER AGAIN TO LOAD",
-                Some(Intent::Delete) => "SURE? D AGAIN TO DELETE",
+                Some(Intent::Load) => "SURE - ENTER AGAIN TO LOAD",
+                Some(Intent::Delete) => "SURE - D AGAIN TO DELETE",
                 None => match self.notice {
                     Notice::Deleted => "SAVE DELETED",
                     Notice::ReadFailed => "COULD NOT READ THE SAVES",
