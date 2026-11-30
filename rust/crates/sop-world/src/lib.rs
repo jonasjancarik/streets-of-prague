@@ -27,6 +27,7 @@ pub mod road_order;
 pub mod road_surfaces;
 pub mod roads;
 pub mod roof_surface;
+pub mod sign_placement;
 pub mod solid_stamp;
 pub mod sound_surface;
 mod source_math;
