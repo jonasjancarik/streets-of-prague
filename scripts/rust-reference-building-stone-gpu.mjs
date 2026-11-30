@@ -5,7 +5,8 @@ import { resolve, sep } from 'node:path';
 import { fixture, sourceBundle, instantiate, readGeometry, bounded, hash, plan, webpDimensions } from './lib/building-stone-reference.mjs';
 import { runSource } from './lib/building-stone-gpu-page.mjs';
 import { checkIn } from './game-lock.mjs';
-import { sourceOutput, gradeOracleHashes } from './rust-reference-grade.mjs';
+import { gradeOracleHashes } from './rust-reference-grade.mjs';
+import { boundedSourceSession, gradeSourceHdr } from './lib/source-reference-session.mjs';
 const root = new URL('../', import.meta.url), args = process.argv.slice(2), value = n => {
     const i = args.indexOf(n);
     if (i < 0)
@@ -45,103 +46,120 @@ else {
         throw Error('--out <NEW evidence directory> required');
     mkdirSync(out, { recursive: true });
     const slot = await checkIn('bench', 'source stone material correctness (no timing)');
-    await slot.take();
-    let record, browser;
-    try {
-        const { chromium } = await import('playwright');
-        browser = await chromium.launch({ channel: 'chrome', headless: true });
-        const cdp = await browser.newBrowserCDPSession(), version = await cdp.send('Browser.getVersion');
-        if (browser.version() !== '158.0.8127.89' || version.revision !== '@1de57fa19722fa6d6841d4f596c394d015580656')
-            throw Error('pinned reference Chrome158 changed');
-        const page = await browser.newPage({ viewport: { width: 128, height: 128 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
-        page.setDefaultTimeout(180000);
-        let files = 0, outputBytes = 0, metadataBytes = 0;
-        const records = new Map;
-        await page.exposeFunction('saveStoneArtifact', (name, data) => {
-            if (!/^wall-\d\d-[0-2]-[a-z_-]+\.raw$/.test(name) || ++files > limits.max_jobs)
-                throw Error('artifact path/count');
-            const b = Buffer.from(data, 'base64');
-            outputBytes += b.length;
-            if (b.length > 128 * 128 * 16 || outputBytes > limits.max_saved_raw_bytes)
-                throw Error('artifact output cap');
-            writeFileSync(resolve(out, name), b);
-        });
-        await page.exposeFunction('saveStoneRecord', (name, data) => {
-            if (!/^wall-\d\d-[0-2]-[a-z_-]+\.json$/.test(name))
-                throw Error('record path');
-            const raw = Buffer.from(JSON.stringify(data));
-            metadataBytes += raw.length;
-            if (raw.length > 4 * 1024 * 1024 || metadataBytes > limits.max_metadata_bytes)
-                throw Error('shader/uniform metadata cap');
-            writeFileSync(resolve(out, name), raw);
-            records.set(name, data);
-        });
-        const proj = readFileSync(new URL(import.meta.resolve('proj4').replace(/lib\/index\.js$/, 'dist/proj4-src.js')), 'utf8');
-        bundle.hashes['proj4/dist/proj4-src.js'] = hash(Buffer.from(proj));
-        await page.route('**/*', async (route) => {
-            const u = new URL(route.request().url());
-            if (u.origin !== 'http://localhost')
-                throw Error('unexpected oracle network');
-            const p = u.pathname;
-            if (assets[p.slice(1)])
-                return route.fulfill({ contentType: 'image/webp', body: assets[p.slice(1)] });
-            if (p === '/proj4.js')
-                return route.fulfill({ contentType: 'application/javascript', body: 'const module={exports:{}};const exports=module.exports;\n' + proj + '\nexport default module.exports;' });
-            if (p.startsWith('/three/')) {
-                const base = fileURLToPath(three), path = resolve(base, decodeURIComponent(p.slice(7)));
-                if (!path.startsWith(base.endsWith(sep) ? base : base + sep) || !path.endsWith('.js'))
-                    throw Error('unsafe Three route');
-                const b = bounded(path, 4 * 1024 * 1024);
-                bundle.hashes['three/' + p.slice(7)] = hash(b);
-                return route.fulfill({ contentType: 'application/javascript', body: b });
-            }
-            if (p.startsWith('/geometry/')) {
-                const n = p.slice(10);
-                if (!/^wall-\d\d-[0-2]\.(v44|a36|indices)$/.test(n))
-                    throw Error('unsafe geometry route');
-                return route.fulfill({ body: bounded(resolve(directory, n), 16 * 1024 * 1024) });
-            }
-            if (p !== '/' && p !== '/favicon.ico')
-                throw Error('unexpected source route ' + p);
-            return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Source stone family correctness</title><script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/webgpu":"/three/build/three.webgpu.js","three/tsl":"/three/build/three.tsl.js"}}</script>' });
-        });
-        await page.goto('http://localhost/');
-        let timer;
-        try {
-            record = await Promise.race([page.evaluate(runSource, { bundle, instantiateText: instantiate.toString(), walls: geometry.walls, limits }), new Promise((_, reject) => { timer = setTimeout(() => reject(Error('bounded source correctness session exceeded 180s')), 180000); })]);
-        }
-        finally {
-            clearTimeout(timer);
-        }
-        // Independent, executed source grade/Three RenderOutput callback oracle. This
-        // is deliberately NOT labelled a GPU output-pass qualification.
-        const cpuGrade = [];
-        for (const [name, r] of records)
-            if (r.kind === 'hdr') {
-                const bytes = readFileSync(resolve(out, name.replace('.json', '.raw'))), half = x => { const sign = x >> 15 ? -1 : 1, e = x >> 10 & 31, m = x & 1023; return e === 0 ? sign * m * 2 ** -24 : e === 31 ? m ? NaN : sign * Infinity : sign * (1 + m / 1024) * 2 ** (e - 15); };
-                const rgba = Buffer.alloc(128 * 128 * 4);
-                for (let i = 0; i < 128 * 128; i++) {
-                    const c = Array.from({ length: 4 }, (_, k) => half(bytes.readUInt16LE(i * 8 + k * 2)));
-                    if (!c.every(Number.isFinite))
-                        throw Error('nonfinite actual HDR pixel');
-                    const o = sourceOutput(r.frame.grade, c);
-                    for (let k = 0; k < 4; k++)
-                        rgba[i * 4 + k] = Math.round(Math.min(1, Math.max(0, o[k])) * 255);
+    let record, browser, launching, files = 0, outputBytes = 0, metadataBytes = 0, cpuGradeReservedBytes = 0, cpuGradeWrittenBytes = 0;
+    const browserMessages = [], pageErrors = [];
+    let browserEvidenceOverflow = false;
+    const assertBrowser = () => { if (browserEvidenceOverflow || pageErrors.length || browserMessages.some(m => m.type === 'warning' || m.type === 'error'))
+        throw Error('source browser warning/error evidence; reference is unqualified'); };
+    record = await boundedSourceSession({ milliseconds: 180000, cleanupMilliseconds: 10000,
+        work: async (deadline) => {
+            deadline.check('exclusive device lock');
+            await slot.take();
+            const { chromium } = await import('playwright');
+            deadline.check('browser launch');
+            launching = chromium.launch({ channel: 'chrome', headless: true, timeout: deadline.remaining() });
+            browser = await launching;
+            deadline.check('browser launch complete');
+            const cdp = await browser.newBrowserCDPSession(), version = await cdp.send('Browser.getVersion');
+            if (browser.version() !== '158.0.8127.89' || version.revision !== '@1de57fa19722fa6d6841d4f596c394d015580656')
+                throw Error('pinned reference Chrome158 changed');
+            const page = await browser.newPage({ viewport: { width: 128, height: 128 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+            page.setDefaultTimeout(deadline.remaining('browser setup'));
+            page.on('console', m => { if (browserMessages.length >= 128) {
+                browserEvidenceOverflow = true;
+                return;
+            } browserMessages.push({ type: m.type(), text: m.text().slice(0, 4096) }); });
+            page.on('pageerror', e => { if (pageErrors.length >= 32) {
+                browserEvidenceOverflow = true;
+                return;
+            } pageErrors.push(String(e).slice(0, 4096)); });
+            const records = new Map;
+            await page.exposeFunction('saveStoneArtifact', (name, data) => {
+                deadline.check('source raw artifact write');
+                assertBrowser();
+                if (!/^wall-\d\d-[0-2]-[a-z_-]+\.raw$/.test(name) || ++files > limits.max_jobs)
+                    throw Error('artifact path/count');
+                const b = Buffer.from(data, 'base64');
+                outputBytes += b.length;
+                if (b.length > 128 * 128 * 16 || outputBytes > limits.max_saved_raw_bytes)
+                    throw Error('artifact output cap');
+                writeFileSync(resolve(out, name), b);
+            });
+            await page.exposeFunction('saveStoneRecord', (name, data) => {
+                deadline.check('source shader/frame record write');
+                assertBrowser();
+                if (!/^wall-\d\d-[0-2]-[a-z_-]+\.json$/.test(name))
+                    throw Error('record path');
+                const raw = Buffer.from(JSON.stringify(data));
+                metadataBytes += raw.length;
+                if (raw.length > 4 * 1024 * 1024 || metadataBytes > limits.max_metadata_bytes)
+                    throw Error('shader/uniform metadata cap');
+                writeFileSync(resolve(out, name), raw);
+                records.set(name, data);
+            });
+            const proj = readFileSync(new URL(import.meta.resolve('proj4').replace(/lib\/index\.js$/, 'dist/proj4-src.js')), 'utf8');
+            bundle.hashes['proj4/dist/proj4-src.js'] = hash(Buffer.from(proj));
+            await page.route('**/*', async (route) => {
+                const u = new URL(route.request().url());
+                if (u.origin !== 'http://localhost')
+                    throw Error('unexpected oracle network');
+                const p = u.pathname;
+                if (assets[p.slice(1)])
+                    return route.fulfill({ contentType: 'image/webp', body: assets[p.slice(1)] });
+                if (p === '/stone-device.js') {
+                    const b = bounded(new URL('scripts/lib/source-reference-device.mjs', root), 64 * 1024);
+                    bundle.hashes['scripts/lib/source-reference-device.mjs'] = hash(b);
+                    return route.fulfill({ contentType: 'application/javascript', body: b });
                 }
-                const filename = name.replace('.json', '-cpu-grade.rgba');
-                writeFileSync(resolve(out, filename), rgba);
-                cpuGrade.push({ file: filename, sha256: hash(rgba), bytes: rgba.length });
-            }
-        record = { ...record, version, node: { node: process.versions.node, v8: process.versions.v8 }, three: pkg.version, geometry, source_hashes: bundle.hashes, grade_oracle_hashes: gradeOracleHashes, metadata_bytes: metadataBytes, saved_raw_bytes: outputBytes, encoded_input_bytes: encodedBytes, assets: assetMetadata, limits, cpu_grade: cpuGrade };
-        writeFileSync(resolve(out, 'source-stone-reference.json'), JSON.stringify(record, null, 2));
-        console.log(JSON.stringify({ out, jobs: record.jobs.length, readback_bytes: record.readback_bytes, gpu_qualified: false, errors: record.errors }));
-    }
-    catch (e) {
-        writeFileSync(resolve(out, 'source-stone-failure.json'), JSON.stringify({ error: String(e), stack: e.stack, gpu_qualified: false, source_hashes: bundle.hashes }, null, 2));
-        throw e;
-    }
-    finally {
-        try { await browser?.close(); }
-        finally { slot.out(); }
-    }
+                if (p === '/proj4.js')
+                    return route.fulfill({ contentType: 'application/javascript', body: 'const module={exports:{}};const exports=module.exports;\n' + proj + '\nexport default module.exports;' });
+                if (p.startsWith('/three/')) {
+                    const base = fileURLToPath(three), path = resolve(base, decodeURIComponent(p.slice(7)));
+                    if (!path.startsWith(base.endsWith(sep) ? base : base + sep) || !path.endsWith('.js'))
+                        throw Error('unsafe Three route');
+                    const b = bounded(path, 4 * 1024 * 1024);
+                    bundle.hashes['three/' + p.slice(7)] = hash(b);
+                    return route.fulfill({ contentType: 'application/javascript', body: b });
+                }
+                if (p.startsWith('/geometry/')) {
+                    const n = p.slice(10);
+                    if (!/^wall-\d\d-[0-2]\.(v44|a36|indices)$/.test(n))
+                        throw Error('unsafe geometry route');
+                    return route.fulfill({ body: bounded(resolve(directory, n), 16 * 1024 * 1024) });
+                }
+                if (p !== '/' && p !== '/favicon.ico')
+                    throw Error('unexpected source route ' + p);
+                return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Source stone family correctness</title><script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/webgpu":"/three/build/three.webgpu.js","three/tsl":"/three/build/three.tsl.js"}}</script>' });
+            });
+            await page.goto('http://localhost/');
+            deadline.check('device source draw capture');
+            record = await page.evaluate(runSource, { bundle, instantiateText: instantiate.toString(), walls: geometry.walls, limits });
+            await deadline.checkpoint('source draw capture complete');
+            assertBrowser();
+            // Independent, executed source grade/Three RenderOutput callback oracle. This
+            // is deliberately NOT labelled a GPU output-pass qualification.
+            const cpuGrade = [];
+            for (const [name, r] of records)
+                if (r.kind === 'hdr') {
+                    await deadline.checkpoint('host grade record ' + name);
+                    cpuGradeReservedBytes += 128 * 128 * 4;
+                    if (cpuGradeReservedBytes > limits.max_cpu_grade_bytes)
+                        throw Error('aggregate CPU-grade output cap');
+                    const bytes = bounded(resolve(out, name.replace('.json', '.raw')), 128 * 128 * 8);
+                    const rgba = await gradeSourceHdr(bytes, r.frame.grade, { checkpoint: stage => deadline.checkpoint(name + ': ' + stage) });
+                    deadline.check('host grade output write ' + name);
+                    const filename = name.replace('.json', '-cpu-grade.rgba');
+                    writeFileSync(resolve(out, filename), rgba);
+                    cpuGradeWrittenBytes += rgba.length;
+                    cpuGrade.push({ file: filename, sha256: hash(rgba), bytes: rgba.length });
+                }
+            await deadline.checkpoint('complete reference report');
+            assertBrowser();
+            return { ...record, browser_messages: browserMessages, page_errors: pageErrors, session_complete: true, gpu_qualified: false, cpu_grade_bytes: cpuGradeWrittenBytes, version, node: { node: process.versions.node, v8: process.versions.v8 }, three: pkg.version, geometry, source_hashes: bundle.hashes, grade_oracle_hashes: gradeOracleHashes, metadata_bytes: metadataBytes, saved_raw_bytes: outputBytes, encoded_input_bytes: encodedBytes, assets: assetMetadata, limits, cpu_grade: cpuGrade };
+        },
+        cleanup: async () => { const owned = browser ?? await launching?.catch(() => null); await owned?.close(); }, release: () => slot.out(),
+        onFailure: (error, details) => { writeFileSync(resolve(out, 'source-stone-failure.json'), JSON.stringify({ ...details, error: String(error), stack: error.stack, browser_messages: browserMessages, page_errors: pageErrors, browser_evidence_overflow: browserEvidenceOverflow, browser_created: !!browser, raw_artifact_count: files, saved_raw_bytes: outputBytes, metadata_bytes: metadataBytes, cpu_grade_reserved_bytes: cpuGradeReservedBytes, cpu_grade_written_bytes: cpuGradeWrittenBytes, source_hashes: bundle.hashes }, null, 2)); }
+    });
+    writeFileSync(resolve(out, 'source-stone-reference.json'), JSON.stringify(record, null, 2));
+    console.log(JSON.stringify({ out, jobs: record.jobs.length, readback_bytes: record.readback_bytes, cpu_grade_bytes: record.cpu_grade_bytes, session_complete: true, gpu_qualified: false, errors: record.errors }));
 }

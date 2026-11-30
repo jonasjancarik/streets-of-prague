@@ -35,56 +35,28 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
             ids.set(x, ++nextId);
         return ids.get(x);
     };
-    const queue = new Proxy(device.queue, { get(t, k) {
-            if (k === 'writeBuffer')
-                return (b, off, data, dataOff = 0, size) => {
-                    if (b.usage & GPUBufferUsage.UNIFORM) {
-                        const elem = data.BYTES_PER_ELEMENT ?? 1, start = (data.byteOffset ?? 0) + dataOff * elem, len = size === undefined ? data.byteLength - dataOff * elem : size * elem;
-                        uniformWrites.set(id(b), { offset: off, bytes: Array.from(new Uint8Array(data.buffer ?? data, start, len)) });
-                    }
-                    return t.writeBuffer(b, off, data, dataOff, size);
-                };
-            const v = Reflect.get(t, k, t);
-            return typeof v === 'function' ? v.bind(t) : v;
+    const { wrapOwnMethods, requireWebGpuBackend, requireWgslCapture } = await import('/stone-device.js');
+    const restoreQueue = wrapOwnMethods(device.queue, { writeBuffer(original, b, off, data, dataOff = 0, size) {
+            if (b.usage & GPUBufferUsage.UNIFORM) {
+                const elem = data.BYTES_PER_ELEMENT ?? 1, start = (data.byteOffset ?? 0) + dataOff * elem, len = size === undefined ? data.byteLength - dataOff * elem : size * elem;
+                uniformWrites.set(id(b), { offset: off, bytes: Array.from(new Uint8Array(data.buffer ?? data, start, len)) });
+            }
+            return original(b, off, data, dataOff, size);
         } });
-    const observed = new Proxy(device, { get(t, k) {
-            if (k === 'queue')
-                return queue;
-            if (k === 'createTexture')
-                return d => {
-                    const size = Array.isArray(d.size) ? d.size : [d.size.width, d.size.height ?? 1, d.size.depthOrArrayLayers ?? 1], bpp = d.format.startsWith('rgba32') ? 16 : d.format.startsWith('rgba16') ? 8 : d.format.startsWith('rg16') ? 4 : d.format.startsWith('r8') ? 1 : 4;
-                    let bytes = 0;
-                    for (let l = 0; l < (d.mipLevelCount ?? 1); l++)
-                        bytes += Math.max(1, size[0] >> l) * Math.max(1, size[1] >> l) * (size[2] ?? 1) * bpp * (d.sampleCount ?? 1);
-                    if (!Number.isSafeInteger(bytes) || bytes <= 0 || !size.every(x => Number.isInteger(x) && x > 0))
-                        throw Error('unaccountable texture descriptor');
-                    textureBytes += bytes;
-                    if (textureBytes > 256 * 1024 * 1024)
-                        throw Error('reference aggregate texture creation cap');
-                    const x = t.createTexture(d);
-                    resources.push({ id: id(x), kind: 'texture', descriptor: JSON.parse(JSON.stringify(d)), logical_bytes: bytes });
-                    return x;
-                };
-            if (k === 'createSampler')
-                return d => { const x = t.createSampler(d); resources.push({ id: id(x), kind: 'sampler', descriptor: JSON.parse(JSON.stringify(d)) }); return x; };
-            if (k === 'createBuffer')
-                return d => {
-                    bufferBytes += Number(d.size);
-                    if (bufferBytes > 128 * 1024 * 1024)
-                        throw Error('reference aggregate buffer creation cap');
-                    const x = t.createBuffer(d);
-                    resources.push({ id: id(x), kind: 'buffer', descriptor: JSON.parse(JSON.stringify(d)) });
-                    return x;
-                };
-            if (k === 'createBindGroupLayout')
-                return d => { const x = t.createBindGroupLayout(d); bindLayouts.push({ id: id(x), descriptor: JSON.parse(JSON.stringify(d)) }); return x; };
-            if (k === 'createBindGroup')
-                return d => { const x = t.createBindGroup(d); binds.push({ id: id(x), layout: id(d.layout), entries: d.entries.map(e => ({ binding: e.binding, resource: e.resource.buffer ? { buffer: id(e.resource.buffer), offset: e.resource.offset ?? 0, size: e.resource.size ?? e.resource.buffer.size } : { id: id(e.resource) } })) }); return x; };
-            const v = Reflect.get(t, k, t);
-            return typeof v === 'function' ? v.bind(t) : v;
-        } });
-    const renderer = new THREE.WebGPURenderer({ device: observed, antialias: false, alpha: true });
+    const restoreDevice = wrapOwnMethods(device, {
+        createTexture(original, d) { const size = Array.isArray(d.size) ? d.size : [d.size.width, d.size.height ?? 1, d.size.depthOrArrayLayers ?? 1], bpp = d.format.startsWith('rgba32') ? 16 : d.format.startsWith('rgba16') ? 8 : d.format.startsWith('rg16') ? 4 : d.format.startsWith('r8') ? 1 : 4; let bytes = 0; for (let l = 0; l < (d.mipLevelCount ?? 1); l++)
+            bytes += Math.max(1, size[0] >> l) * Math.max(1, size[1] >> l) * (size[2] ?? 1) * bpp * (d.sampleCount ?? 1); if (!Number.isSafeInteger(bytes) || bytes <= 0 || !size.every(x => Number.isInteger(x) && x > 0))
+            throw Error('unaccountable texture descriptor'); textureBytes += bytes; if (textureBytes > 256 * 1024 * 1024)
+            throw Error('reference aggregate texture creation cap'); const x = original(d); resources.push({ id: id(x), kind: 'texture', descriptor: JSON.parse(JSON.stringify(d)), logical_bytes: bytes }); return x; },
+        createSampler(original, d) { const x = original(d); resources.push({ id: id(x), kind: 'sampler', descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
+        createBuffer(original, d) { bufferBytes += Number(d.size); if (bufferBytes > 128 * 1024 * 1024)
+            throw Error('reference aggregate buffer creation cap'); const x = original(d); resources.push({ id: id(x), kind: 'buffer', descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
+        createBindGroupLayout(original, d) { const x = original(d); bindLayouts.push({ id: id(x), descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
+        createBindGroup(original, d) { const x = original(d); binds.push({ id: id(x), layout: id(d.layout), entries: d.entries.map(e => ({ binding: e.binding, resource: e.resource.buffer ? { buffer: id(e.resource.buffer), offset: e.resource.offset ?? 0, size: e.resource.size ?? e.resource.buffer.size } : { id: id(e.resource) } })) }); return x; }
+    });
+    const renderer = new THREE.WebGPURenderer({ device, antialias: false, alpha: true });
     await renderer.init();
+    requireWebGpuBackend(renderer, device, requiredFeatures);
     renderer.setPixelRatio(1);
     renderer.setSize(128, 128, false);
     renderer.toneMapping = THREE.NoToneMapping;
@@ -125,7 +97,7 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
         renderer.setRenderTarget(target);
         renderer.setClearColor(0, 0);
         renderer.clear();
-        await renderer.renderAsync(scene, camera);
+        renderer.render(scene, camera);
         const raw = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 128, 128), bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
         readbackTotal += bytes.length;
         if (readbackTotal > limits.max_readback_bytes)
@@ -148,7 +120,7 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
             }
         }
         renderer.clear();
-        await renderer.renderAsync(scene, camera);
+        renderer.render(scene, camera);
         const second = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 128, 128), again = new Uint8Array(second.buffer, second.byteOffset, second.byteLength);
         readbackTotal += again.length;
         if (readbackTotal > limits.max_readback_bytes)
@@ -162,6 +134,8 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
                     for (const u of x.builder.uniforms[stage] ?? [])
                         uniforms.push({ stage, name: u.name, type: u.type, value: serialize(u.value) });
             }
+        requireWebGpuBackend(renderer, device, requiredFeatures);
+        requireWgslCapture(shaders, uniformWrites, resources);
         const name = `${stem}-${kind}`;
         await globalThis.saveStoneArtifact(name + '.raw', bytesToBase64(copy));
         await globalThis.saveStoneRecord(name + '.json', { kind, frame, extent: [128, 128], storage: kind === 'hdr' ? 'rgba16float' : 'rgba32float', row_order: 'WebGPU top-left readback, no flip', camera: { projection: camera.projectionMatrix.toArray(), world: camera.matrixWorld.toArray(), view: camera.matrixWorldInverse.toArray(), model_view: mesh.modelViewMatrix.toArray(), normal_view: mesh.normalMatrix.toArray(), model: mesh.matrixWorld.toArray() }, uniforms, uniform_buffer_writes: Array.from(uniformWrites, ([id, v]) => ({ id, ...v })), shaders });
@@ -238,7 +212,7 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
             scene.remove(mesh);
             geometry.dispose();
         }
-        return { adapter: { ...adapter.info, vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description, isFallbackAdapter: adapter.info.isFallbackAdapter }, device_limits: Object.fromEntries(Object.getOwnPropertyNames(Object.getPrototypeOf(device.limits)).filter(k => k !== 'constructor').map(k => [k, device.limits[k]])), browser_context: { user_agent: navigator.userAgent, platform: navigator.platform, source_sign_font_checks: { georgia: document.fonts.check('bold 46px Georgia'), sans_serif: document.fonts.check('bold 44px sans-serif') } }, required_features: requiredFeatures, source_policy: sourcePolicy, textures, resources, bind_layouts: bindLayouts, binds, logical_created_texture_bytes: textureBytes, logical_created_buffer_bytes: bufferBytes, jobs: summary, readback_bytes: readbackTotal, errors, qualified: false, qualification: 'Actual source-only GPU observation. No native stone material comparison, facade replacement, numeric tolerance, performance or release acceptance.' };
+        return { backend: { is_webgpu: true, exact_device_identity: true, wgsl_checked: true, uniform_uploads_observed: true }, adapter: { ...adapter.info, vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description, isFallbackAdapter: adapter.info.isFallbackAdapter }, device_limits: Object.fromEntries(Object.getOwnPropertyNames(Object.getPrototypeOf(device.limits)).filter(k => k !== 'constructor').map(k => [k, device.limits[k]])), browser_context: { user_agent: navigator.userAgent, platform: navigator.platform, source_sign_font_checks: { georgia: document.fonts.check('bold 46px Georgia'), sans_serif: document.fonts.check('bold 44px sans-serif') } }, required_features: requiredFeatures, source_policy: sourcePolicy, textures, resources, bind_layouts: bindLayouts, binds, logical_created_texture_bytes: textureBytes, logical_created_buffer_bytes: bufferBytes, jobs: summary, readback_bytes: readbackTotal, errors, qualified: false, qualification: 'Actual source-only GPU observation. No native stone material comparison, facade replacement, numeric tolerance, performance or release acceptance.' };
     }
     finally {
         target16.dispose();
@@ -246,7 +220,13 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
         for (const m of Object.values(diagnosticMaterials))
             m.dispose();
         material.dispose();
-        renderer.dispose();
-        device.destroy();
+        try {
+            renderer.dispose();
+        }
+        finally {
+            restoreDevice();
+            restoreQueue();
+            device.destroy();
+        }
     }
 }

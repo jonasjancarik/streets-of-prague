@@ -48,7 +48,12 @@ The script also takes the repository's exclusive `game-lock` slot (labelled
 correctness, no timing). It requires installed Chrome **158.0.8127.89**, revision
 `@1de57fa19722fa6d6841d4f596c394d015580656`, real nonfallback WebGPU and Three
 **0.187.0**. It never starts the game. No child lane has executed this command.
-The session has a 180-second bound; errors preserve a failure report and never
+The whole lock/launch/device/capture/host-grade work has one 180-second deadline,
+with elapsed-time checks and awaited event-loop turns every 128 CPU pixels.
+Cleanup has a separate bounded 10-second grace and releases the lock even after
+launch/close rejection. Unobserved or failed cleanup is an error. A complete
+report is written only after successful cleanup. Errors preserve partial raw
+artifacts and an explicit `session_complete:false` failure report; they never
 turn qualification true. Prior evidence/output directories are never overwritten.
 
 The genuine source factories, selected source constant declarations, complete
@@ -98,7 +103,9 @@ included; no post-hoc edge exclusion is permitted.** Source depth is LessEqual,
 FrontSide, opaque, depth-write/fog true and black emissive. No Standard substitute.
 
 The bound is 192 saved jobs, 48 MiB saved raw bytes, 96 MiB actual raw readback
-including repeats, 32 MiB aggregate shader/uniform metadata. Native numeric/HDR
+including repeats, 32 MiB aggregate shader/uniform metadata, plus a separate
+12 MiB aggregate CPU-grade output cap reserved before allocating each image.
+Native numeric/HDR
 comparison tolerances are deliberately not inferred from a candidate: actual
 source output, repeated stability, full WGSL and live matrix/binding capture
 must be reviewed first and the exact arithmetic/HDR/coverage gates frozen
@@ -119,3 +126,32 @@ explicitly not a source GPU output-pass or whole postFX qualification. AO beyond
 the current source sky attribute, local/geometric shadows, missing materials,
 environment/reflections/car coat, dome, full postFX, producer limits, visual
 acceptance and performance remain separate gates. No FPS claim is made.
+
+## Failed initial source attempt and corrected admission guards
+
+The integration owner's first 130-draw attempt did **not** produce a source
+WebGPU reference. Device/queue Proxies crossed the Canvas WebIDL brand boundary;
+Three fell back to WebGL. The artifacts contain `#version 300 es` and no observed
+GPU uniform writes. They remain preserved failure evidence, never a golden,
+normal-transform ABI source, numerical-tolerance basis or native qualification.
+The same attempt exposed per-pixel AST transpilation in the legacy CPU grade
+adapter; host processing was interrupted and remains explicitly incomplete.
+
+The corrected harness keeps exact real branded GPUDevice/GPUQueue objects and
+observes own methods using originals bound to those objects. It passes the real
+device into Three, immediately requires `backend.isWebGPUBackend===true` and
+exact backend/device identity, and checks actual requested features. Every draw
+must produce WGSL `@vertex`/`@fragment` entry points, observed GPU uniform uploads
+and texture/uniform-buffer resources. GLSL, missing uploads, warnings/page errors
+or fallback fail closed. Browser messages/errors are bounded and retained in
+failure reports. The harness uses the initialized renderer's current `render()`
+method so it need not suppress deprecated-API warnings.
+
+`prepareSourceOutput(input)` compiles the exact existing grade callback once per
+owned immutable frame snapshot. The legacy `sourceOutput` stays unchanged; the
+prepared closure retains the same RenderOutput setup and arithmetic. No global
+frame cache or per-pixel transpilation is introduced. Offline tests compare
+exact numerical results against the legacy API over actual source states,
+half-float HDR/alpha, mutated inputs and reordered/interleaved closures. These
+tests and mocked brand/backend guards are CPU contracts, not the still-required
+corrected real GPU source capture. The native material kit remains unapproved.

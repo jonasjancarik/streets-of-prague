@@ -25,6 +25,18 @@ const oetf=build(callback('nodes/display/ColorSpaceFunctions.js','sRGBTransferOE
 const toneSetup=method('nodes/display/ToneMappingNode.js','setup',{vec4,NoToneMapping:THREE.NoToneMapping,error:()=>{throw Error('unsupported source tone selection');}}),resolveColor=method('nodes/display/ColorSpaceNode.js','resolveColorSpace',{ColorManagement:THREE.ColorManagement,WORKING_COLOR_SPACE:'WorkingColorSpace',OUTPUT_COLOR_SPACE:'OutputColorSpace'}),colorSetup=method('nodes/display/ColorSpaceNode.js','setup',{ColorManagement:THREE.ColorManagement,SRGBTransfer:THREE.SRGBTransfer,vec4,sRGBTransferOETF:color=>oetf([color]),sRGBTransferEOTF:color=>eotf([color]),mat3:()=>{throw Error('unexpected non-sRGB primaries');}}),outputSetup=method('nodes/display/RenderOutputNode.js','setup',{vec4,premultiplyAlpha:color=>premultiply([color]),unpremultiplyAlpha:color=>unpremultiply([color]),NoColorSpace:THREE.NoColorSpace,NoToneMapping:THREE.NoToneMapping,ColorManagement:THREE.ColorManagement});
 function output(input,color){const fn=grade(input);active={exposure:input.exposure,builder:{context:{toneMapping:THREE.CustomToneMapping,outputColorSpace:THREE.SRGBColorSpace},renderer:{outputColorSpace:THREE.SRGBColorSpace,library:{getToneMappingFunction:mode=>{if(mode!==THREE.CustomToneMapping)throw Error('unexpected grade selection');return(c,ex)=>fn([c,ex]);}}}}};return outputSetup.call({colorNode:as(color),_toneMapping:null,outputColorSpace:null,premultipliedAlpha:true},{context:active.builder.context}).v;}
 export {output as sourceOutput};
+// Prepare once for an immutable frame. No global frame cache: only this small
+// owned snapshot and the actual compiled source callback live in the closure.
+// The legacy sourceOutput above deliberately remains unchanged as the oracle.
+export function prepareSourceOutput(input) {
+ const snapshot={exposure:input.exposure,look_enabled:input.look_enabled,look:{shadow:[...input.look.shadow],light:[...input.look.light],sat:input.look.sat,contrast:input.look.contrast}};
+ const fn=grade(snapshot),state={exposure:snapshot.exposure,builder:{context:{toneMapping:THREE.CustomToneMapping,outputColorSpace:THREE.SRGBColorSpace},renderer:{outputColorSpace:THREE.SRGBColorSpace,library:{getToneMappingFunction:mode=>{if(mode!==THREE.CustomToneMapping)throw Error('unexpected grade selection');return(c,ex)=>fn([c,ex]);}}}}};
+ return color=>{
+  const previous=active;active=state;
+  try{return outputSetup.call({colorNode:as(color),_toneMapping:null,outputColorSpace:null,premultipliedAlpha:true},{context:active.builder.context}).v;}
+  finally{active=previous;}
+ };
+}
 export const gradeOracleHashes=sourceHashes;
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
 const lighting=JSON.parse(gunzipSync(readFileSync(new URL('rust/tests/fixtures/lighting.json.gz',root)))),looks=[],cases=[];
