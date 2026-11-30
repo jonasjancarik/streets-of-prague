@@ -203,7 +203,10 @@ fn copy_texts(v: &[String], b: &mut Budget) -> Result<Vec<String>, Error> {
     }
     Ok(out)
 }
-fn copy_signs(signs: &[DirectionSign], b: &mut Budget) -> Result<Vec<DirectionSign>, Error> {
+pub(super) fn copy_signs(
+    signs: &[DirectionSign],
+    b: &mut Budget,
+) -> Result<Vec<DirectionSign>, Error> {
     let mut out = b.reserve(signs.len())?;
     for s in signs {
         b.take(1)?;

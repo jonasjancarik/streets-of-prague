@@ -35,6 +35,7 @@ pub struct Asset {
     turns: Vec<NativeTurns>,
     directions: Vec<DirectionSign>,
     work: u64,
+    retained_bytes_bound: usize,
 }
 impl Asset {
     pub fn catalogue(&self) -> &Catalogue {
@@ -51,6 +52,9 @@ impl Asset {
     }
     pub fn work(&self) -> u64 {
         self.work
+    }
+    pub(crate) fn retained_bytes_bound(&self) -> usize {
+        self.retained_bytes_bound
     }
 }
 fn text(s: &[u16], b: &mut target::Budget) -> Result<String, AdmissionError> {
@@ -218,5 +222,6 @@ pub fn admit_native(
         turns,
         directions,
         work: b.work,
+        retained_bytes_bound: b.bytes - raw.peak_bytes,
     })
 }

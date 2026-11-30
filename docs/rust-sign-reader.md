@@ -79,8 +79,7 @@ resource refusal and source refusal. Complete Praha preparation uses a
 new-allocation peak; its native projection adds 2,293,671 bytes. These are CPU
 correctness/allocation checks, not device performance measurements.
 
-Paid-parking generation and effective tile-input preparation remain the next
-separate checkpoint. They require the actual ordered graph-batch objects,
-complete effective parking sections/crossings and an identity/revision-bound
-catalogue candidate. No native/main/ground ownership or renderer wiring changes
-are included in this reader checkpoint.
+The separate [effective parking-input helper](rust-parking-signs.md) now prepares
+identity-bound catalogue candidates from actual ordered graph batches and complete
+sections/crossings. Host effective-input/registry/atlas readiness remains separate.
+No native/main/ground ownership or renderer wiring changes are included here.

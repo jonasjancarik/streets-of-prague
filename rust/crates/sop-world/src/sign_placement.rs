@@ -12,6 +12,7 @@ pub use worker::{
     POST_OWNER, PostGroup, PreparedWorker, WorkerInput, WorkerPost, prepare_worker,
     source_ground_absent,
 };
+pub mod parking;
 mod posts;
 pub use directions::{
     Branch, DirectionKind, DirectionSign, Face, FaceKind, Gantry, Layout, Panel, PlateColour, Rect,
@@ -195,8 +196,13 @@ impl Catalogue {
     /// Append is atomic; all temporary old/new allocation overlap is precharged.
     pub fn index(&mut self, name: &str) -> Result<Option<u32>, Error> {
         let mut b = Budget::new(self.limits)?;
-        b.take(self.names.len())?;
         b.bytes(self.retained_bytes())?;
+        self.index_in(name, &mut b)
+    }
+    /// Caller has charged the retained catalogue; all requests in a preparation
+    /// job share this budget. Public index remains the same standalone wrapper.
+    fn index_in(&mut self, name: &str, b: &mut Budget) -> Result<Option<u32>, Error> {
+        b.take(self.names.len())?;
         if !text_valid(name) {
             return Err(Error::Limit);
         }
@@ -222,6 +228,10 @@ impl Catalogue {
         if text > self.limits.text {
             return Err(Error::Limit);
         }
+        b.text = b.text.checked_add(name.len()).ok_or(Error::Limit)?;
+        if b.text > b.limits.text {
+            return Err(Error::Limit);
+        }
         b.bytes(name.len())?;
         b.take(name.len())?;
         let mut new = String::new();
@@ -229,6 +239,7 @@ impl Catalogue {
             .map_err(|_| Error::Allocation)?;
         new.push_str(name);
         if self.names.len() == self.names.capacity() {
+            let old = self.names.capacity() * size_of::<String>();
             b.bytes(
                 (self.names.len() + 1)
                     .checked_mul(size_of::<String>())
@@ -237,6 +248,7 @@ impl Catalogue {
             self.names
                 .try_reserve_exact(1)
                 .map_err(|_| Error::Allocation)?;
+            b.bytes -= old;
         }
         let index = self.names.len();
         self.names.push(new);

@@ -11,8 +11,9 @@ whitespace set, and the exact `signIndex` reuse/free-cell cutoff. Index append
 precharges temporary old/new allocation overlap; failures leave names unchanged.
 Prepared post indices refer to the caller's immutable catalogue/map snapshot.
 The [source raw reader](rust-sign-reader.md) now prepares complete immutable
-asset receipts. Transport/timeouts and paid-parking sign generation remain named
-producer gates; constructor acceptance is not their qualification.
+asset receipts. The [parking-input helper](rust-parking-signs.md) qualifies source
+generation and transactional catalogue candidates. Transport/timeouts and actual
+effective host/provider admission remain separate gates.
 
 `select_points` preserves the actual half-open tile test after global Float32
 conversion. The global receipt cap is 262,144 rows, enough for Praha's complete
