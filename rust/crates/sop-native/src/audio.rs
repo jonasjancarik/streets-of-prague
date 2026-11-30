@@ -514,7 +514,7 @@ impl Sound {
         )?;
         debug_assert!(owner.is_none());
         sound._sink = Some(sink);
-        sound._sink.as_ref().unwrap().mixer().add(voice);
+        device_voice::publish(sound._sink.as_ref().unwrap().mixer(), voice);
         Ok(sound)
     }
     /// Opt-in controlled or live radio attachment. The supplied typed factory
@@ -549,7 +549,7 @@ impl Sound {
             Some(factory),
         )?;
         sound._sink = Some(sink);
-        sound._sink.as_ref().unwrap().mixer().add(voice);
+        device_voice::publish(sound._sink.as_ref().unwrap().mixer(), voice);
         Ok((
             sound,
             owner.expect("opt-in factory constructed actual owner"),
@@ -946,6 +946,9 @@ impl Parameters {
         // alone owns allowed/audible; source resume may occur during Game.pause.
     }
 }
+
+#[path = "audio/device_voice.rs"]
+mod device_voice;
 
 pub struct Voice {
     clips: Arc<Vec<Clip>>,
