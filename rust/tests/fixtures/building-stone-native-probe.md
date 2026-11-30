@@ -1,5 +1,30 @@
 # Private native stone comparison
 
+The root's full DX12 run at
+`docs/evidence/rust-stage8/stone-native-dx12-1796047500/native-stone-gpu.json`
+passes every unchanged frozen gate on the RTX5060Ti/621.40. Native and recreated
+devices each complete all130 jobs with exact repeats;102 raw jobs per device are
+byte-identical to source. The largest raw difference is0.000244140625, at most one
+half step; all43 independent CPU-grade comparisons differ by at most one RGB byte
+and exact alpha. Both all10-mip checks, foreign/stale owner rejection, explicit
+Portable2048 refusal and actual Destroyed/Result/old-Ready rejection pass.
+
+This qualifies only the private stone scope on actual DX12. The report retains
+`native_qualified:false` because installation, complete facades, production input
+producers, host Depth32Float and release/performance qualification remain open.
+Vulkan's25 frozen comparison failures remain failures. No source pixels, shaders,
+comparison gates or production backend were changed to obtain this result.
+
+The separate63-job sampler diagnosis records source/native exact repeats and
+all10 mip hashes. Chrome's implicit sample equals its default/coarse-gradient
+samples. Vulkan differs even on identical captured UV/gradient operands. Native
+DX12 implicit and coarse samples reproduce all source pixels in all7 views exactly.
+These controls are local under `stone-sampler-source-1796046500`,
+`stone-sampler-native-1796046500` and `stone-sampler-dx12-1796047100` in the same
+evidence directory. Together these controls locate the observed discrepancy at
+the backend sampling boundary; the precise driver implementation remains opaque.
+Production selection still requires its own performance and platform evidence.
+
 This is an isolated, uninstalled candidate for source stone kinds 2–4. It is
 not complete-wall readiness: all 17 source kinds and sidecars remain retained,
 and the two zero-stone packets have no draw capability. No coarse wall can be

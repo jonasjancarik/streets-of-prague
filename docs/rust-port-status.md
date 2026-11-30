@@ -1111,7 +1111,7 @@ gates remain unchanged; the candidate stays uninstalled. Local evidence:
 Outline joining now preserves 168 direct source cases, including canonical
 erase/reinsert identity and twelve explicit open-outline errors. Fallible storage,
 metered probes/simplification and all six allocation failures pass. The complete
-numeric cut's provider/cancellation/native-publication qualification remains open; see
+numeric cut's effective-provider/native-publication qualification remains open; see
 [terrain cuts](rust-ground-cut.md).
 
 The integration branch additionally passes all eleven private localhost HTTP
@@ -1124,7 +1124,7 @@ are admitted; see [radio HTTP](rust-radio-http.md).
 Earcut and indexed output under one carried preparation budget. All 216 source
 jobs and 3,576 ordered calls match exactly. Exact byte/work frontiers, every
 provider failure and sustained scratch retirement pass. Effective provider
-ownership, cancellation and complete native layer publication remain open;
+ownership and complete native layer publication remain open;
 see [bounded indexed cuts](rust-ground-cut.md).
 
 The integration branch passes all nine stereo-related native tests, including the
@@ -1140,3 +1140,16 @@ frozen gate or production backend changed. Full DX12 material qualification and
 backend/performance selection remain separate. Local evidence is under
 `docs/evidence/rust-stage8/stone-sampler-{source,native}-1796046500` and
 `docs/evidence/rust-stage8/stone-sampler-dx12-1796047100`.
+
+The complete isolated DX12 stone run additionally passes all frozen130 jobs on
+native and recreated devices, both all10-mip checks and actual loss/owner lifecycle
+gates. This is backend-specific private material qualification, not installation,
+whole-facade or performance readiness. Vulkan failures remain open; see
+[native stone probe](../rust/tests/fixtures/building-stone-native-probe.md).
+
+Controlled indexed cuts now check a retained cancellation token before buffer
+growth, every1024 work units and final handoff. All3576 source-query cancellation
+boundaries release partial state; native generation checks at publication remain
+required. The root also passes all5 local whole-atlas artifact tests; unknown
+runtime recipes, font release and native/GPU admission remain gated. See
+[terrain cuts](rust-ground-cut.md) and [local atlas binding](rust-sign-atlas-artifacts.md).
