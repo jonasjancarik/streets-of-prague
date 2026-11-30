@@ -46,9 +46,10 @@ else {
     mkdirSync(out, { recursive: true });
     const slot = await checkIn('bench', 'source stone material correctness (no timing)');
     await slot.take();
-    const { chromium } = await import('playwright'), browser = await chromium.launch({ channel: 'chrome', headless: true });
-    let record;
+    let record, browser;
     try {
+        const { chromium } = await import('playwright');
+        browser = await chromium.launch({ channel: 'chrome', headless: true });
         const cdp = await browser.newBrowserCDPSession(), version = await cdp.send('Browser.getVersion');
         if (browser.version() !== '158.0.8127.89' || version.revision !== '@1de57fa19722fa6d6841d4f596c394d015580656')
             throw Error('pinned reference Chrome158 changed');
@@ -140,7 +141,7 @@ else {
         throw e;
     }
     finally {
-        await browser.close();
-        slot.out();
+        try { await browser?.close(); }
+        finally { slot.out(); }
     }
 }
