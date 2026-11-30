@@ -42,17 +42,8 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
         super::cycle::supported_paint(paint),
         "saved Sedan paint is not prepared"
     );
-    let c = car.four_wheel().context("actual four-wheel body absent")?;
-    let p = profile(c.class, c.variant.as_ref().map(|v| v.name.as_str()))?;
     ensure!(
-        c.body_style == p.body_style
-            && c.variant == p.variant
-            && c.physical_spec == p.spec
-            && c.axles == p.axles
-            && c.toughness == p.toughness
-            && car.interaction_geometry.length == p.geometry.length
-            && car.interaction_geometry.width == p.geometry.width
-            && car.interaction_geometry.doors == p.geometry.doors,
+        sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
         "actual Sedan profile differs from source catalogue"
     );
     ensure!(car.courier.is_none(), "owned Sedan box is not prepared");
