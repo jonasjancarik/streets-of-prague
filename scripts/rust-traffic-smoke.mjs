@@ -1,6 +1,7 @@
 // Real native traffic integration; no full density, collision transfer, source
 // global RNG, audio, visual-quality or performance qualification is implied.
 // Build current release first; --facade-cache=PATH must name the directed cache.
+// --noon seeds only clock through an isolated native manual save/resume.
 import {spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync, existsSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -9,9 +10,11 @@ import {resolve, join} from 'node:path';
 import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
+import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
+const noon=process.argv.includes('--noon');
 assert(option('facade-cache'), 'pass --facade-cache=PATH for the existing directed local cache');
 const facadeCache = resolve(root, option('facade-cache'));
 assert(statSync(facadeCache).isDirectory(), 'facade cache must be an existing directory');
@@ -23,6 +26,7 @@ const profile = join(out, 'profile'), sleep = ms => new Promise(r => setTimeout(
 const trace = [], captures = [], positions = new Map(), moved = new Set();
 const classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'];
 let child, done, port, hardTimer, confirmed = false, exited = false, log = '', last;
+let logName=noon?'native-initial.log':'native.log',noonSeed=null,runNumber=-1;
 let approaches = 0, stoppedNearPlayer = 0, nearest = Infinity;
 const slot = await checkIn('bench', 'Exclusive native moving/drawn traffic correctness (no timing)'); await slot.take();
 async function within(promise, ms, label) {
@@ -74,7 +78,7 @@ function valid(s, population = false) {
 }
 function mark(label, s = last) {
   assert(trace.length < 48, 'bounded traffic trace exhausted');
-  trace.push({label, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused},
+  trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused},
     progress:s.progress, traffic:s.traffic, graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
@@ -82,7 +86,7 @@ async function ready(label, afterGeneration = -1) {
   while (Date.now()<until) {
     assert(!exited, log); const s = await call({op:'status'});
     if (s.ready && s.graphics.ready && !s.graphics.initializing && s.graphics.generation > afterGeneration
-      && s.ground_ready && !s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted
+      && !s.restoring && s.ground_ready && !s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted
       && s.navigation?.pending_tiles === 0 && s.navigation.ready_tiles > 0 && !s.save.busy) {
       valid(s); mark(label,s); return s;
     }
@@ -108,20 +112,40 @@ async function shot(name, view, yaw = 0) {
   captures.push({name, view, yaw, render:r, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
   return metadata;
 }
-try {
+async function launch(extra=[]) {
+  assert(!child||exited,'old owned child must retire before noon resume');
+  assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed before launch');
+  confirmed=false;exited=false;log='';clearTimeout(hardTimer);
+  runNumber++;
   const reservation = createServer();
   await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port = reservation.address().port; await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
   const args = ['--stream','--source-atmosphere','--traffic','--scripted','--mute','--diagnostics','basic',
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--facade-cache',facadeCache,
-    '--save-dir',profile,'--test-port',String(port),'--width','960','--height','640'];
+    '--save-dir',profile,'--test-port',String(port),'--width','960','--height','640',...extra];
   child = spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
-  done = new Promise(r=>{child.on('error',error=>{exited=true;r({error:String(error)});});child.on('exit',(code,signal)=>{exited=true;r({code,signal});});});
+  // Close follows exit AND pipe drainage: no old child can append to the next log.
+  let launchError;
+  done = new Promise(r=>{child.on('error',error=>{exited=true;launchError=String(error);});child.on('exit',()=>{exited=true;});child.on('close',(code,signal)=>r(launchError?{error:launchError}:{code,signal}));});
   child.stdout.on('data',b=>log+=b); child.stderr.on('data',b=>log+=b); hardTimer=setTimeout(()=>child.kill(),300000);
   const listenUntil=Date.now()+20000;
   while(Date.now()<listenUntil){assert(!exited,log);const plain=log.replace(/\x1b\[[0-9;]*m/g,'');if(plain.split('\n').some(l=>l.includes('native test API listening')&&l.includes(String(port)))){confirmed=true;break;}await sleep(30);}
   assert(confirmed,'owned child did not confirm its dynamic API port');
-  let s=await ready('cold-ready');
+  return ready(extra.length?'noon-resume-ready':'cold-ready');
+}
+async function stopOwned() {
+  await call({op:'shutdown'});const result=await within(done,20000,'native traffic final save/exit timed out');assert.equal(result.code,0,log);
+  assert(!/panicked|uncaptured GPU error/i.test(log),log);clearTimeout(hardTimer);writeFileSync(join(out,logName),log);
+}
+try {
+  let s=await launch();
+  if(noon){
+    noonSeed=await seedNoonSave({out,profile,call,stop:stopOwned});
+    // City lifetimes are process-local and are not part of SaveData. Never
+    // compare a fresh process's reused ID bits with the retired seed cohort.
+    positions.clear();moved.clear();approaches=0;stoppedNearPlayer=0;nearest=Infinity;
+    logName='native.log';s=await launch(['--resume','hand:1']);assertNoonResume(s,noonSeed);
+  }
   for(let i=0;i<600;i++){s=await step();if(s.traffic.state?.active>0&&!s.traffic.waiting_graph)break;if(i%30===0)await sleep(25);}
   valid(s,true); mark('admitted',s);
   // Small real player approach; never place, reset or teleport a traffic actor.
@@ -148,14 +172,13 @@ try {
   assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids},stable,'device recreation changed actual city lifetimes/core state');
   const meta=await shot('traffic-recovered','third');assert.equal(meta.traffic_bodies_cpu_bytes,bodyBefore,'device loss replaced/dropped retained body CPU owner');
   s=await call({op:'pause',value:false});for(let i=0;i<30;i++)s=await step();valid(s,true);mark('resumed',s);
-  await call({op:'shutdown'});const result=await within(done,20000,'native traffic final save/exit timed out');assert.equal(result.code,0,log);
-  assert(!/panicked|uncaptured GPU error/i.test(log),log);
+  await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:false,global_source_parity:false,
-    visual_review_required:true,binary,binary_sha256:binaryHash,facade_cache:facadeCache,moving_ids:[...moved],
+    visual_review_required:true,binary,binary_sha256:binaryHash,facade_cache:facadeCache,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{
   if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}try{await within(done,3000,'cleanup wait');}catch{}if(!exited){child.kill();try{await within(done,3000,'cleanup kill');}catch{}}}
-  clearTimeout(hardTimer);writeFileSync(join(out,'native.log'),log);writeFileSync(join(out,'last.json'),JSON.stringify({trace,captures,last},null,2));slot.out();
+  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,trace,captures,last},null,2));slot.out();
 }

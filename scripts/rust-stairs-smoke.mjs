@@ -1,6 +1,6 @@
 // Native surveyed-stair visual checkpoint. Screenshots require eye/TPV/top review;
 // finite support and a drawn world alone do not prove individual treads rendered.
-// Build current release first. Optional --binary=PATH --facade-cache=PATH.
+// Build current release first. Optional --binary=PATH --facade-cache=PATH --noon.
 import {spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync, existsSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -9,15 +9,18 @@ import {resolve, join} from 'node:path';
 import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
+import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const option=name=>process.argv.slice(2).find(v=>v.startsWith(`--${name}=`))?.slice(name.length+3);
+const noon=process.argv.includes('--noon');
 const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`);
 const binaryHash=createHash('sha256').update(readFileSync(binary)).digest('hex');
 const facadeCache=option('facade-cache')?resolve(root,option('facade-cache')):null;
 if(facadeCache)assert(statSync(facadeCache).isDirectory(),'facade cache must be an existing directory');
 const out=join(root,'docs/evidence/rust-stairs-smoke',`${Date.now()}-${process.pid}`);
 assert(!existsSync(out));mkdirSync(out,{recursive:true});
+const profile=join(out,'profile');
 const rawTile=readFileSync(join(root,'public/data/ujezd_now/tiles/2_2.json'));
 const tile=JSON.parse(rawTile),flight=tile.flights[0];
 assert.equal(flight.t.length,13,'expected the actual thirteen-tread source flight');
@@ -29,6 +32,7 @@ const source={tile:[2,2],flight_index:0,treads:flight.t.length,noses:flight.n.le
   tile_sha256:createHash('sha256').update(rawTile).digest('hex'),flight};
 const trace=[],captures=[],sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let child,done,port,hardTimer,confirmed=false,exited=false,log='',last;
+let logName=noon?'native-initial.log':'native.log',noonSeed=null;
 const slot=await checkIn('bench','Exclusive native surveyed stair walking/visual correctness (no timing)');await slot.take();
 async function within(promise,ms,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label)),ms);})]);}finally{clearTimeout(timer);}}
 async function call(command){assert(confirmed&&!exited,'only the confirmed owned child may receive commands');last=await send(command,port);return last;}
@@ -62,21 +66,36 @@ async function walkTo(y,label){
   assert(Math.abs(s.game.walker.x+.5)<.35,'stair walk drifted away from its real corridor');
   await step();mark(label,s);return s;
 }
-try{
+async function launch(extra=[]){
+  assert(!child||exited,'old owned child must retire before noon resume');
+  assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed before launch');
+  confirmed=false;exited=false;log='';clearTimeout(hardTimer);
   const reservation=createServer();await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port=reservation.address().port;await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
   const args=['--stream','--source-atmosphere','--scripted','--mute','--diagnostics','basic','--at=-0.5,34',
-    '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',join(out,'profile'),
-    '--test-port',String(port),'--width','960','--height','640',...(facadeCache?['--facade-cache',facadeCache]:[])];
+    '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,
+    '--test-port',String(port),'--width','960','--height','640',...(facadeCache?['--facade-cache',facadeCache]:[]),...extra];
   child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
-  done=new Promise(r=>{child.on('error',error=>{exited=true;r({error:String(error)});});child.on('exit',(code,signal)=>{exited=true;r({code,signal});});});
+  let launchError;
+  done=new Promise(r=>{child.on('error',error=>{exited=true;launchError=String(error);});child.on('exit',()=>{exited=true;});child.on('close',(code,signal)=>r(launchError?{error:launchError}:{code,signal}));});
   child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);hardTimer=setTimeout(()=>child.kill(),240000);
   const listenUntil=Date.now()+20000;
   while(Date.now()<listenUntil){assert(!exited,log);const plain=log.replace(/\x1b\[[0-9;]*m/g,'');if(plain.split('\n').some(l=>l.includes('native test API listening')&&l.includes(String(port)))){confirmed=true;break;}await sleep(30);}
   assert(confirmed,'owned child did not confirm its dynamic API port');
   const until=Date.now()+90000;let s;
-  while(Date.now()<until){assert(!exited,log);s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy)break;await sleep(50);}
-  assert(s?.ready&&s.ground_ready,'cold stair scene did not load');valid(s);
+  while(Date.now()<until){assert(!exited,log);s=await call({op:'status'});if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy)return valid(s);await sleep(50);}
+  throw Error('native stair scene did not become GPU/coarse/resume ready');
+}
+async function stopOwned(){
+  await call({op:'shutdown'});const result=await within(done,20000,'native stair final save/exit timed out');assert.equal(result.code,0,log);
+  assert(!/panicked|uncaptured GPU error/i.test(log),log);clearTimeout(hardTimer);writeFileSync(join(out,logName),log);
+}
+try{
+  let s=await launch();
+  if(noon){
+    noonSeed=await seedNoonSave({out,profile,call,stop:stopOwned});
+    logName='native.log';s=await launch(['--resume','hand:1']);assertNoonResume(s,noonSeed);
+  }
   assert(Math.hypot(s.game.walker.x+.5,s.game.walker.y-34)<.01,'cold stair start was changed');
   assert.equal(s.game.walker.h,Math.PI/2,'stair walk must face north');mark('cold-start',s);
   for(const view of ['third','eye','overhead'])await shot(`before-${view}`,view);
@@ -88,14 +107,13 @@ try{
   assert(s.game.distance_walked>8&&s.game.distance_walked<12,'ordinary stair traversal distance was unexpected');
   for(const view of ['eye','third','overhead'])await shot(`after-${view}`,view);
   s=valid(await call({op:'status'}));mark('finished',s);
-  await call({op:'shutdown'});const result=await within(done,20000,'native stair final save/exit timed out');assert.equal(result.code,0,log);
-  assert(!/panicked|uncaptured GPU error/i.test(log),log);
+  await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,visual_review_required:true,
     individual_tread_draw_count_qualified:false,scope:'actual source thirteen-tread flight input; ordinary north walking and finite support; inspect pedestrian, TPV and overhead captures for rendered geometry',
-    binary,binary_sha256:binaryHash,facade_cache:facadeCache,source,trace,captures},null,2));
+    binary,binary_sha256:binaryHash,facade_cache:facadeCache,noon_source_save_seed:noonSeed,source,trace,captures},null,2));
   console.log(`Passed ordinary stair-corridor walking/support; inspect nine captured views: ${out}`);
 }finally{
   if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}try{await within(done,3000,'cleanup wait');}catch{}if(!exited){child.kill();try{await within(done,3000,'cleanup kill');}catch{}}}
-  clearTimeout(hardTimer);writeFileSync(join(out,'native.log'),log);writeFileSync(join(out,'last.json'),JSON.stringify({source,trace,captures,last},null,2));slot.out();
+  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,source,trace,captures,last},null,2));slot.out();
 }
