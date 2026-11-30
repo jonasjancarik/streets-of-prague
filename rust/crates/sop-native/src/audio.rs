@@ -61,10 +61,25 @@ pub use siren::{
 };
 #[allow(
     dead_code,
+    reason = "Ambience readiness and pure targets precede any admitted live ambience producer"
+)]
+mod ambience;
+#[allow(
+    dead_code,
     reason = "Passing snapshots await an actual integration-owned traffic producer"
 )]
 mod passing;
 mod wave;
+#[allow(
+    unused_imports,
+    reason = "Integration owner will qualify and supply actual ambience world inputs"
+)]
+pub use ambience::{
+    Bank as AmbienceBank, BirdSeason, Error as AmbienceError, Failure as AmbienceFailure,
+    Frame as SourceAmbienceFrame, Metadata as AmbienceMetadata, Name as AmbienceName,
+    ReadinessError as AmbienceReadinessError, Recording as AmbienceRecording,
+    Targets as AmbienceTargets, bank as ambience_bank, targets as ambience_targets,
+};
 #[allow(
     unused_imports,
     reason = "Explicit source traffic snapshots are integration-owned"
