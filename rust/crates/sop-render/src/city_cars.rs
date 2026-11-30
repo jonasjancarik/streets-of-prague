@@ -1,0 +1,625 @@
+//! Retained shared ordinary source traffic bodies. Gameplay/identity/pose/paint
+//! selection belongs to the host. No per-car GPU bindings or geometry rewrites.
+use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
+use anyhow::{Context, Result, ensure};
+use sop_core::{Camera, vehicle::FourWheelClass};
+use sop_world::models::traffic::{CLASSES, PreparedTrafficBodies};
+use std::{mem::size_of, ops::Range};
+use wgpu::util::DeviceExt;
+pub const MAX_INSTANCES: usize = 1024;
+pub const MAX_CANDIDATES: usize = 16384;
+pub const INSTANCE_BYTES: usize = 80;
+pub const VERTEX_WGSL: &str = include_str!("../../../shaders/traffic_vertex.wgsl");
+#[derive(Clone, Copy, Debug)]
+pub struct Instance {
+    pub class: FourWheelClass,
+    pub model: [[f32; 4]; 4],
+    /// LINEAR RGB, alpha1.
+    pub paint: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    model: [[f32; 4]; 4],
+    paint: [f32; 4],
+}
+const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
+#[derive(Clone, Copy)]
+struct Tagged {
+    class: usize,
+    packed: Packed,
+}
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Status {
+    pub candidates: usize,
+    pub visible: usize,
+    pub culled: usize,
+    pub class_counts: [usize; 8],
+}
+struct Frame {
+    scratch: Vec<Tagged>,
+    packed: Vec<Packed>,
+    ranges: [Range<u32>; 8],
+    camera: Option<CameraUniform>,
+    status: Status,
+}
+fn class_index(class: FourWheelClass) -> Result<usize> {
+    CLASSES
+        .iter()
+        .position(|c| *c == class)
+        .context("unsupported city car class")
+}
+fn validate_instance(i: Instance) -> Result<glam::Mat4> {
+    ensure!(
+        i.model
+            .iter()
+            .flatten()
+            .chain(i.paint.iter())
+            .all(|v| v.is_finite()),
+        "nonfinite city car instance"
+    );
+    ensure!(
+        i.model[0][3] == 0. && i.model[1][3] == 0. && i.model[2][3] == 0. && i.model[3][3] == 1.,
+        "city car model must be affine"
+    );
+    ensure!(
+        i.paint[..3].iter().all(|v| (0. ..=1.).contains(v)) && i.paint[3] == 1.,
+        "city car paint requires linear RGB/alpha1"
+    );
+    let m = glam::Mat4::from_cols_array_2d(&i.model);
+    let determinant = m.determinant();
+    ensure!(
+        determinant.is_finite() && determinant > 1e-12,
+        "singular/mirrored city car model"
+    );
+    Ok(m)
+}
+fn visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
+    let mut outside = [true; 6];
+    for k in 0..8 {
+        let p = matrix
+            * glam::Vec4::new(
+                bounds[k & 1][0],
+                bounds[(k >> 1) & 1][1],
+                bounds[(k >> 2) & 1][2],
+                1.,
+            );
+        if !p.is_finite() {
+            return true;
+        }
+        for (a, d) in
+            outside
+                .iter_mut()
+                .zip([p.x + p.w, p.w - p.x, p.y + p.w, p.w - p.y, p.z, p.w - p.z])
+        {
+            *a &= d < -0.0001 * (1. + p.w.abs());
+        }
+    }
+    !outside.into_iter().any(|x| x)
+}
+impl Frame {
+    fn new() -> Self {
+        Self {
+            scratch: Vec::with_capacity(MAX_INSTANCES),
+            packed: Vec::with_capacity(MAX_INSTANCES),
+            ranges: std::array::from_fn(|_| 0..0),
+            camera: None,
+            status: Status::default(),
+        }
+    }
+    fn prepare(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        bounds: &[[[f32; 3]; 2]; 8],
+        instances: impl IntoIterator<Item = Instance>,
+    ) -> Result<(CameraUniform, Status, [Range<u32>; 8])> {
+        ensure!(aspect.is_finite() && aspect > 0., "city car aspect");
+        let camera = CameraUniform::new(camera, aspect);
+        let vp = glam::Mat4::from_cols_array_2d(&camera.view_projection);
+        ensure!(
+            vp.is_finite() && vp.determinant().is_finite() && vp.determinant() != 0.,
+            "city car camera"
+        );
+        self.scratch.clear();
+        let mut status = Status::default();
+        for i in instances {
+            ensure!(
+                status.candidates < MAX_CANDIDATES,
+                "city car candidate work budget"
+            );
+            status.candidates += 1;
+            let class = class_index(i.class)?;
+            let model = validate_instance(i)?;
+            let clip = vp * model;
+            ensure!(clip.is_finite(), "city car clip transform overflow");
+            if !visible(bounds[class], clip) {
+                status.culled += 1;
+                continue;
+            }
+            ensure!(
+                self.scratch.len() < MAX_INSTANCES,
+                "city car visible instance budget"
+            );
+            self.scratch.push(Tagged {
+                class,
+                packed: Packed {
+                    model: i.model,
+                    paint: i.paint,
+                },
+            });
+            status.class_counts[class] += 1;
+        }
+        status.visible = self.scratch.len();
+        self.packed.clear();
+        let ranges = std::array::from_fn(|class| {
+            let start = self.packed.len() as u32;
+            for i in &self.scratch {
+                if i.class == class {
+                    self.packed.push(i.packed);
+                }
+            }
+            start..self.packed.len() as u32
+        });
+        Ok((camera, status, ranges))
+    }
+    fn cpu_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.scratch.capacity() * size_of::<Tagged>()
+            + self.packed.capacity() * INSTANCE_BYTES
+    }
+}
+pub fn vertex_layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
+    const BODY: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32];
+    const INSTANCE: [wgpu::VertexAttribute; 5] =
+        wgpu::vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4];
+    [
+        wgpu::VertexBufferLayout {
+            array_stride: 40,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &BODY,
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: 80,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE,
+        },
+    ]
+}
+pub fn legacy_shader() -> String {
+    format!(
+        "struct Camera{{view_projection:mat4x4<f32>,eye:vec4<f32>}};@group(0) @binding(0) var<uniform> camera:Camera;struct Output{{@builtin(position) clip:vec4<f32>,@location(0) normal:vec3<f32>,@location(1) color:vec3<f32>,@location(2) world:vec3<f32>}};\n{VERTEX_WGSL}\n@fragment fn fs_traffic(in:Output)->@location(0) vec4<f32>{{let sun=normalize(vec3(-.4,.8,.3));return vec4(in.color*(.48+.52*max(dot(normalize(in.normal),sun),0.)),1.);}}"
+    )
+}
+pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+    ensure!(
+        l.max_vertex_buffers >= 2
+            && l.max_vertex_attributes >= 9
+            && l.max_vertex_buffer_array_stride >= 80
+            && l.max_bind_groups_plus_vertex_buffers >= 6
+            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+        "city car instanced stream limits"
+    );
+    Ok(())
+}
+struct Body {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+pub(crate) struct CityCars {
+    bodies: Vec<Body>,
+    bounds: [[[f32; 3]; 2]; 8],
+    instances: wgpu::Buffer,
+    pub(super) legacy: wgpu::RenderPipeline,
+    frame: Frame,
+}
+impl CityCars {
+    fn bytes(&self) -> u64 {
+        self.instances.size()
+            + self
+                .bodies
+                .iter()
+                .map(|b| b.vertices.size() + b.indices.size())
+                .sum::<u64>()
+    }
+    pub(crate) fn check_camera(&self, camera: &CameraUniform) -> Result<()> {
+        if let Some(expected) = self.frame.camera {
+            ensure!(
+                bytemuck::bytes_of(&expected) == bytemuck::bytes_of(camera),
+                "city car culling/draw camera mismatch"
+            );
+        }
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        pipeline: &'a wgpu::RenderPipeline,
+        stats: &mut DrawStats,
+    ) {
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for (i, b) in self.bodies.iter().enumerate() {
+            let range = self.frame.ranges[i].clone();
+            if range.is_empty() {
+                continue;
+            }
+            pass.set_vertex_buffer(0, b.vertices.slice(..));
+            pass.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
+            stats.city_car_draws += 1;
+            stats.city_car_instances += u64::from(range.end - range.start);
+            stats.triangles += u64::from(b.count / 3) * u64::from(range.end - range.start);
+            pass.draw_indexed(0..b.count, 0, range);
+        }
+    }
+}
+impl Renderer {
+    pub async fn prepare_city_cars(&mut self, source: &PreparedTrafficBodies) -> Result<()> {
+        let generation = self.next_source_generation()?;
+        ensure!(self.city_cars.is_none(), "city cars already prepared");
+        validate_limits(&self.device.limits())?;
+        self.poll_device_loss()?;
+        let mut bytes = 0;
+        for class in CLASSES {
+            let b = source.get(class).context("missing traffic body")?;
+            ensure!(
+                !b.vertices.is_empty()
+                    && !b.indices.is_empty()
+                    && b.indices.len().is_multiple_of(3)
+                    && b.indices.len() <= u32::MAX as usize
+                    && b.indices.iter().all(|i| (*i as usize) < b.vertices.len()),
+                "invalid traffic body indices"
+            );
+            ensure!(
+                b.bounds.iter().flatten().all(|x| x.is_finite())
+                    && (0..3).all(|a| b.bounds[0][a] <= b.bounds[1][a]),
+                "traffic body bounds"
+            );
+            ensure!(
+                bytemuck::cast_slice::<_, f32>(&b.vertices)
+                    .iter()
+                    .all(|v| v.is_finite())
+                    && b.vertices.iter().all(|v| matches!(v.painted, 0. | 1.)),
+                "traffic body attributes"
+            );
+            for n in [b.vertices.len() * 40, b.indices.len() * 4] {
+                ensure!(
+                    n as u64 <= self.device.limits().max_buffer_size,
+                    "traffic body buffer limit"
+                );
+                bytes += n;
+            }
+        }
+        ensure!(
+            bytes <= sop_world::MAX_ASSET_BYTES,
+            "traffic GPU geometry byte cap"
+        );
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let bodies = CLASSES
+            .into_iter()
+            .map(|class| {
+                let b = source.get(class).unwrap();
+                Body {
+                    vertices: self
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("shared source traffic body40"),
+                            contents: bytemuck::cast_slice(&b.vertices),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        }),
+                    indices: self
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("shared source traffic indices"),
+                            contents: bytemuck::cast_slice(&b.indices),
+                            usage: wgpu::BufferUsages::INDEX,
+                        }),
+                    count: b.indices.len() as u32,
+                }
+            })
+            .collect();
+        let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained city model+paint80 x1024"),
+            size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("legacy instanced city Lambert"),
+                source: wgpu::ShaderSource::Wgsl(legacy_shader().into()),
+            });
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("shared city camera80"),
+                bind_group_layouts: &[Some(&self.camera_layout)],
+                immediate_size: 0,
+            });
+        let legacy = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("legacy shared city cars"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_traffic"),
+                    compilation_options: Default::default(),
+                    buffers: &vertex_layouts().map(Some),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_traffic"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        let submission = self.queue.submit([]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        self.poll_device_loss()?;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "city car preparation failed: {validation:?} {oom:?}"
+        );
+        self.city_cars = Some(CityCars {
+            bodies,
+            bounds: std::array::from_fn(|i| source.get(CLASSES[i]).unwrap().bounds),
+            instances,
+            legacy,
+            frame: Frame::new(),
+        });
+        self.source_generation = generation;
+        Ok(())
+    }
+    pub fn city_cars_ready(&self) -> bool {
+        self.city_cars.is_some()
+    }
+    pub fn retained_city_car_buffer_bytes(&self) -> u64 {
+        self.city_cars.as_ref().map_or(0, CityCars::bytes)
+    }
+    pub fn retained_city_car_cpu_bytes(&self) -> usize {
+        self.city_cars.as_ref().map_or(0, |c| {
+            size_of::<CityCars>() - size_of::<Frame>()
+                + c.frame.cpu_bytes()
+                + c.bodies.capacity() * size_of::<Body>()
+        })
+    }
+    pub fn city_car_status(&self) -> Option<Status> {
+        self.city_cars.as_ref().map(|c| c.frame.status)
+    }
+    pub fn update_city_cars(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        instances: impl IntoIterator<Item = Instance>,
+    ) -> Result<()> {
+        self.device_loss.check_owner(&self.lighting_owner)?;
+        let cars = self.city_cars.as_mut().context("city cars not prepared")?;
+        let (camera, status, ranges) =
+            cars.frame
+                .prepare(camera, aspect, &cars.bounds, instances)?;
+        if !cars.frame.packed.is_empty() {
+            self.queue
+                .write_buffer(&cars.instances, 0, bytemuck::cast_slice(&cars.frame.packed));
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += (cars.frame.packed.len() * INSTANCE_BYTES) as u64;
+                u.1 += 1;
+            }
+        }
+        cars.frame.camera = Some(camera);
+        cars.frame.status = status;
+        cars.frame.ranges = ranges;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        alloc::{GlobalAlloc, Layout, System},
+        cell::Cell,
+    };
+    thread_local! {static ALLOCS:Cell<Option<usize>>=const{Cell::new(None)};}
+    struct Alloc;
+    fn allocated() {
+        let _ = ALLOCS.try_with(|c| {
+            if let Some(n) = c.get() {
+                c.set(Some(n + 1));
+            }
+        });
+    }
+    unsafe impl GlobalAlloc for Alloc {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            allocated();
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            allocated();
+            unsafe { System.alloc_zeroed(l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            allocated();
+            unsafe { System.realloc(p, l, n) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            unsafe { System.dealloc(p, l) }
+        }
+    }
+    #[global_allocator]
+    static ALLOC: Alloc = Alloc;
+    fn camera() -> Camera {
+        Camera {
+            eye: [0., 2., 8.],
+            target: [0., 1., 0.],
+            up: [0., 1., 0.],
+            fov: 60.,
+            near: 0.1,
+        }
+    }
+    fn bounds() -> [[[f32; 3]; 2]; 8] {
+        [[[-1., 0., -2.], [1., 1.5, 2.]]; 8]
+    }
+    fn instance(class: FourWheelClass, x: f32) -> Instance {
+        Instance {
+            class,
+            model: glam::Mat4::from_translation(glam::vec3(x, 0., 0.)).to_cols_array_2d(),
+            paint: [0.2, 0.4, 0.6, 1.],
+        }
+    }
+    #[test]
+    fn mixed_classes_pack_contiguously_and_cull_actual_models_before_upload() {
+        let mut f = Frame::new();
+        let (c, s, r) = f
+            .prepare(
+                camera(),
+                1.5,
+                &bounds(),
+                [
+                    instance(CLASSES[7], 0.),
+                    instance(CLASSES[0], 0.),
+                    instance(CLASSES[7], 1.),
+                    instance(CLASSES[1], 100000.),
+                ],
+            )
+            .unwrap();
+        assert_eq!((s.candidates, s.visible, s.culled), (4, 3, 1));
+        assert_eq!(r[0], 0..1);
+        assert_eq!(r[7], 1..3);
+        assert_eq!(f.packed.len(), 3);
+        assert_eq!(f.packed[2].model[3][0], 1.);
+        assert_eq!(c.view_projection, camera().matrix(1.5));
+    }
+    #[test]
+    fn repeated_full_capacity_packing_retains_storage_without_allocations() {
+        let mut f = Frame::new();
+        let cap = f.cpu_bytes();
+        let geometry = bounds();
+        ALLOCS.set(Some(0));
+        for step in 0..64 {
+            let (_, s, _) = f
+                .prepare(
+                    camera(),
+                    1.5,
+                    &geometry,
+                    (0..MAX_INSTANCES).map(|i| instance(CLASSES[(i + step) % 8], 0.)),
+                )
+                .unwrap();
+            assert_eq!(s.visible, MAX_INSTANCES);
+        }
+        let n = ALLOCS.replace(None).unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(f.cpu_bytes(), cap);
+    }
+    #[test]
+    fn rejection_preserves_previous_drawable_ranges_and_payload() {
+        let mut f = Frame::new();
+        let (c, s, r) = f
+            .prepare(camera(), 1.5, &bounds(), [instance(CLASSES[0], 0.)])
+            .unwrap();
+        f.camera = Some(c);
+        f.status = s;
+        f.ranges = r;
+        let bytes = bytemuck::cast_slice::<Packed, u8>(&f.packed).to_vec();
+        let cap = f.cpu_bytes();
+        assert!(
+            f.prepare(
+                camera(),
+                1.5,
+                &bounds(),
+                std::iter::repeat_n(instance(CLASSES[0], 0.), MAX_INSTANCES + 1)
+            )
+            .is_err()
+        );
+        let mut bad = instance(CLASSES[0], 0.);
+        bad.paint[3] = 0.5;
+        assert!(f.prepare(camera(), 1.5, &bounds(), [bad]).is_err());
+        assert!(
+            f.prepare(
+                camera(),
+                1.5,
+                &bounds(),
+                [instance(FourWheelClass::Police, 0.)]
+            )
+            .is_err()
+        );
+        assert!(
+            f.prepare(
+                camera(),
+                1.5,
+                &bounds(),
+                std::iter::repeat_n(instance(CLASSES[0], 100000.), MAX_CANDIDATES + 1)
+            )
+            .is_err()
+        );
+        assert_eq!(f.status.visible, 1);
+        assert_eq!(f.ranges[0], 0..1);
+        assert_eq!(bytemuck::cast_slice::<Packed, u8>(&f.packed), bytes);
+        assert_eq!(f.cpu_bytes(), cap);
+        let (_, empty, r) = f.prepare(camera(), 1.5, &bounds(), []).unwrap();
+        assert_eq!(empty.visible, 0);
+        assert!(r.iter().all(Range::is_empty));
+        assert!(f.packed.is_empty());
+    }
+    #[test]
+    fn transform_paint_and_shader_contracts_are_explicit() {
+        for edit in 0..4 {
+            let mut i = instance(CLASSES[0], 0.);
+            match edit {
+                0 => i.model[0][0] = f32::NAN,
+                1 => i.model[0][0] = 0.,
+                2 => i.model[0][0] = -1.,
+                _ => i.paint[0] = -1.,
+            };
+            assert!(validate_instance(i).is_err());
+        }
+        let code = legacy_shader();
+        let m = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&m)
+        .unwrap();
+        let l = vertex_layouts();
+        assert_eq!((l[0].array_stride, l[1].array_stride), (40, 80));
+        assert_eq!(l[1].attributes[4].offset, 64);
+        assert_eq!(l[1].attributes[4].shader_location, 8);
+        validate_limits(&wgpu::Limits::default()).unwrap();
+        let bad = wgpu::Limits {
+            max_vertex_attributes: 8,
+            ..Default::default()
+        };
+        assert!(validate_limits(&bad).is_err());
+    }
+}

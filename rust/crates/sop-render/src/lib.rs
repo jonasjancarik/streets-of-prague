@@ -26,6 +26,7 @@ mod source_shaders;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
+pub mod city_cars;
 pub mod device_loss;
 pub mod diagnostics;
 pub mod grade;
@@ -75,6 +76,7 @@ pub struct Renderer {
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
     native_stone: Option<native_stone::ReadyNativeStone>,
+    city_cars: Option<city_cars::CityCars>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -257,6 +259,7 @@ impl Renderer {
             source_generation: 0,
             source_scene: None,
             native_stone: None,
+            city_cars: None,
             hatch_owner: std::sync::Arc::new(()),
             camera,
             bind,
@@ -745,6 +748,7 @@ impl Renderer {
             + self.retained_atmosphere_buffer_bytes()
             + self.retained_source_scene_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
+            + self.retained_city_car_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -911,6 +915,9 @@ impl Renderer {
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)
                 .unwrap_or(0.);
             let actors_start = profile.then(Instant::now);
+            if let Some(cars) = &self.city_cars {
+                cars.draw(&mut pass, &cars.legacy, &mut stats);
+            }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);
                 for (i, vertices) in [&canopy.wing, &canopy.cords].into_iter().enumerate() {

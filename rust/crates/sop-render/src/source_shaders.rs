@@ -67,6 +67,8 @@ pub fn shader(f: Family) -> Result<String> {
 @fragment fn fs_main(in:Output)->@location(0) vec4<f32>{return vec4(source_lambert(in.color,normalize(in.normal),in.world),1.);}
 @fragment fn fs_double_sided(in:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return vec4(source_lambert(in.color,normalize(select(-in.normal,in.normal,front)),in.world),1.);}
 "#);
+            let fragment = s.find("@fragment").context("world fragment moved")?;
+            s.insert_str(fragment, crate::city_cars::VERTEX_WGSL);
         }
         Family::Actor => {
             replace(
@@ -234,6 +236,13 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
             "return out;",
             "out.view_depth=out.clip.w;return out;",
         )?;
+        if matches!(f, Family::World) {
+            replace(
+                &mut s,
+                "return traffic_out;",
+                "traffic_out.view_depth=traffic_out.clip.w;return traffic_out;",
+            )?;
+        }
     }
     let mut index = s.find("@fragment").context("source fragment entry moved")?;
     let mut count = 0;

@@ -89,6 +89,10 @@ fn both_preparation_futures_are_send_without_running_a_device() {
     let _: fn(&Renderer, &SourceFramePacket) = scene;
     let _: fn(&Renderer, &ReadySourceScene) = target;
     let _: fn(&Renderer, &SourceFramePacket) = scene4;
+    fn cars(r: &mut Renderer, b: &sop_world::models::traffic::PreparedTrafficBodies) {
+        send::<()>(r.prepare_city_cars(b));
+    }
+    let _: fn(&mut Renderer, &sop_world::models::traffic::PreparedTrafficBodies) = cars;
 }
 #[test]
 fn multisampled_hdr_counts_resolved_color_and_every_depth_sample_before_allocation() {

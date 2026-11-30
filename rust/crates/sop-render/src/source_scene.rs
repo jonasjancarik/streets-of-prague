@@ -268,6 +268,7 @@ pub struct ReadySourceScene {
     empty: wgpu::BindGroup,
     world: [wgpu::RenderPipeline; 2],
     actor: wgpu::RenderPipeline,
+    traffic: Option<wgpu::RenderPipeline>,
     canopy: [wgpu::RenderPipeline; 2],
     tunnel: [wgpu::RenderPipeline; 2],
     hatch: [wgpu::RenderPipeline; 2],
@@ -626,6 +627,20 @@ impl Renderer {
             None,
             triangles,
         );
+        let traffic = self.city_cars.as_ref().map(|_| {
+            build(
+                0,
+                &empty_layout,
+                &empty_layout,
+                "vs_traffic",
+                "fs_main",
+                &crate::city_cars::vertex_layouts().map(Some),
+                Some(wgpu::Face::Back),
+                (true, le),
+                None,
+                triangles,
+            )
+        });
         let canopy_p = [false, true].map(|cord| {
             build(
                 2,
@@ -790,6 +805,7 @@ impl Renderer {
             empty,
             world,
             actor,
+            traffic,
             canopy: canopy_p,
             tunnel: tunnel_p,
             hatch: hatch_p,
@@ -973,6 +989,13 @@ impl Renderer {
         if let Some(frame) = &packet.native_stone {
             frame.check(&camera, &packet.lighting)?;
         }
+        if let Some(cars) = &self.city_cars {
+            ensure!(
+                source.traffic.is_some(),
+                "source city car pipeline not prepared"
+            );
+            cars.check_camera(&camera)?;
+        }
         let stone = if let (Some(kit), Some(frame)) = (&self.native_stone, &packet.native_stone) {
             let atmosphere = self
                 .shared_atmosphere
@@ -1152,6 +1175,11 @@ impl Renderer {
             }
             stats.world_encode_ms = elapsed(world_start);
             let actor_start = self.profiling.then(Instant::now);
+            if let Some(cars) = &self.city_cars {
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+                cars.draw(&mut pass, source.traffic.as_ref().unwrap(), &mut stats);
+            }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);
                 for (i, b) in [&canopy.wing, &canopy.cords].into_iter().enumerate() {
