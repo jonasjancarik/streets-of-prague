@@ -4,6 +4,7 @@ use crate::models::ModelIdentity;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 pub const MAX_CLIP_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Clone)]
 pub enum AvatarKeys {
@@ -64,6 +65,7 @@ pub struct AvatarClips {
     pub standing: Vec<usize>,
     pub seated_hips: [f64; 3],
     owner: ModelIdentity,
+    pub(super) evaluation_identity: ModelIdentity,
 }
 #[derive(Deserialize)]
 struct Header {
@@ -403,6 +405,7 @@ impl AvatarClips {
             seated_hips,
             contact_phase: if source.choice.female() { 0.425 } else { 0.97 },
             owner: source.identity(),
+            evaluation_identity: ModelIdentity(Arc::new(())),
         };
         ensure!(
             result.retained_bytes() <= MAX_CLIP_BYTES,

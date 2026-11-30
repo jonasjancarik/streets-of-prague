@@ -36,6 +36,46 @@ unsafe impl GlobalAlloc for Counted {
 #[global_allocator]
 static ALLOCATOR: Counted = Counted;
 #[test]
+fn full_source_avatar_first_named_action_and_reordered_mixing_allocate_zero() {
+    use sop_world::models::avatar::{AvatarChoice, AvatarClipSample, AvatarClips, AvatarSource};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+    let source = AvatarSource::decode(
+        AvatarChoice::new(0).unwrap(),
+        &std::fs::read(root.join("female-adult-01.glb")).unwrap(),
+    )
+    .unwrap();
+    let clips = AvatarClips::prepare(
+        &source,
+        &std::fs::read(root.join("clips.bin")).unwrap(),
+        &std::fs::read(root.join("actions.bin")).unwrap(),
+    )
+    .unwrap();
+    let mut evaluator = clips.evaluator(&source).unwrap();
+    let retained = evaluator.retained_bytes();
+    let walk = clips.index("walk").unwrap();
+    let jump = clips.index("jump").unwrap();
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        let k = if i % 2 == 0 { i } else { 2048 - i };
+        let samples = [
+            AvatarClipSample {
+                clip: walk,
+                time: k as f64 * 0.007,
+                weight: 0.6,
+            },
+            AvatarClipSample {
+                clip: jump,
+                time: k as f64 * 0.003,
+                weight: 0.4,
+            },
+        ];
+        std::hint::black_box(evaluator.sample(&source, &clips, &samples).unwrap());
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(evaluator.retained_bytes(), retained);
+}
+#[test]
 fn ready_evaluators_do_not_allocate_during_reordered_pose_sampling() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
     for (name, avatar) in [("figures.glb", true), ("cars.glb", false)] {

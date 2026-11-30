@@ -1,0 +1,189 @@
+{
+  "cases": [
+    [],
+    [
+      {
+        "clip": "walk",
+        "time": 0,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "walk",
+        "time": 0.28440001130104064,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "run",
+        "time": 0.7666666507720947,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "jog",
+        "time": 0.3666666579246521,
+        "weight": 0.3
+      },
+      {
+        "clip": "run",
+        "time": 0.3373333263397217,
+        "weight": 0.7
+      }
+    ],
+    [
+      {
+        "clip": "idle_neutral_01",
+        "time": 1.5533333778381349,
+        "weight": 0.3
+      },
+      {
+        "clip": "walk",
+        "time": 0.7320000290870666,
+        "weight": 0.7
+      }
+    ],
+    [
+      {
+        "clip": "jump",
+        "time": 0.3666666666666667,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "jump",
+        "time": 0.9166666666666666,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "fall",
+        "time": 0.3,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "getup",
+        "time": 1.25,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "getin",
+        "time": 0.5416666666666666,
+        "weight": 1
+      }
+    ],
+    [
+      {
+        "clip": "jump",
+        "time": 0.27499999999999997,
+        "weight": 0.45
+      },
+      {
+        "clip": "fall",
+        "time": 0.7,
+        "weight": 0.55
+      }
+    ],
+    [
+      {
+        "clip": "walk",
+        "time": 0.2520000100135803,
+        "weight": 0.55
+      },
+      {
+        "clip": "jump",
+        "time": 0.5683333333333334,
+        "weight": 0.45
+      }
+    ],
+    [
+      {
+        "clip": "walk",
+        "time": 0.2040000081062317,
+        "weight": 1
+      },
+      {
+        "clip": "arm",
+        "time": 5.237333374023438,
+        "weight": 50
+      }
+    ],
+    [
+      {
+        "clip": "walk",
+        "time": 0.48000001907348633,
+        "weight": 0.2
+      },
+      {
+        "clip": "jump",
+        "time": 0.6416666666666666,
+        "weight": 0.3
+      },
+      {
+        "clip": "fall",
+        "time": 0.2,
+        "weight": 0.4
+      }
+    ],
+    [
+      {
+        "clip": "bike",
+        "time": 0.5,
+        "weight": 1
+      }
+    ],
+    []
+  ],
+  "sequence": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    16,
+    15,
+    14,
+    13,
+    12,
+    11,
+    10,
+    9,
+    8,
+    7,
+    6,
+    5,
+    4,
+    3,
+    2,
+    1,
+    0
+  ],
+  "source_hashes": {
+    "src/animation/AnimationMixer.js": "7b05af5507aa4edfe3d6b5debcda23c8f0d9b910928debff7fc50748954d533c",
+    "src/animation/PropertyMixer.js": "c76a791999a707e39d231ead8cca86492e63f230971fa7d7970b5342b06e771b",
+    "src/math/Quaternion.js": "6c18e09a14f2d2fa7813e23bb257b3a9df542c5f7ad605f79ab8a99fa3bd8497",
+    "src/math/interpolants/QuaternionLinearInterpolant.js": "0ba036b170bf0260b0a863ba21fd3f101302bab9102583b11e6ad9d2c119d659"
+  },
+  "qualification": "Actual Three AnimationMixer and Float32 bone palettes on source rig; offline weighted source attached-bind matrix equations and unit world-normal directions in asset space. No source visual controller, gaze, footing, shader or GPU execution."
+}

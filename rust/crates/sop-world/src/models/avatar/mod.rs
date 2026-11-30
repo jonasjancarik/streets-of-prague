@@ -3,6 +3,8 @@
 mod clips;
 mod source;
 pub use clips::*;
+mod sampler;
+pub use sampler::*;
 pub mod texture;
 pub(super) use source::preflight;
 pub use source::*;

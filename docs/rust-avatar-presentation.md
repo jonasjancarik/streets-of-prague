@@ -111,7 +111,7 @@ budgets and nondegenerate quantized quaternions. Prepared data stays below the
 
 The selected female set has 38 clips; the male reference has 39. Gaits, standing
 variants, umbrella/left-arm overlay, all fitted named actions and sex-specific
-riding variants preserve their actual source order. `inPlace` keeps Float32
+riding variants preserve their actual source order. `inPlace` keeps Float 32
 track writes, source hip scaling, root travel removal, capture stride, duration
 and contact phase. Named actions keep their source duration and hip-scaled root
 travel; the final getin root position supplies seated hips. Frame times and
@@ -121,13 +121,42 @@ recorded per draw; no replacement outfit is introduced.
 
 `scripts/rust-reference-avatar-clips.mjs` executes the actual TypeScript packed
 reader, `inPlace`, and the `LifeSize.load` fitting block on the real female and
-male skeletons. Compact whole-Float32-track hashes and head/tail samples check
+male skeletons. Compact whole-Float 32-track hashes and head/tail samples check
 all 77 fitted clips, including every rotation, root position and key time.
 Malformed names, rates, dimensions, missing/duplicate joints, truncated/trailing
 data, corrupt quaternions and foreign owner checks are regressions.
 
 This prepares animation data, not the retained live mixer or character state.
 No native detailed avatar is admitted by successful track parsing alone.
+
+## Retained low-level mixing and palettes
+
+`AvatarClips::evaluator(&source)` prepares reusable local/global transforms,
+two property accumulation buffers, rest state, binding flags and all registration
+slots. `sample(&source, &clips, &[AvatarClipSample { clip, time, weight }])`
+evaluates explicit source clocks/weights into one shared `AvatarPalette` of all
+80 matrices. It advances no gameplay clock and creates no action transition.
+Both asset and clip-set identity are checked before changing state.
+
+The sampler follows Three's Float 64 property mixing, quaternion interpolation,
+sparse-track rest contribution, changed-value caching and two alternating
+accumulators. Non-action tracks are bound at preparation. A first named request
+establishes logical registration order in existing storage, even at weight 0;
+this preserves nonlinear quaternion accumulation without first-use allocation.
+
+The actual Three AnimationMixer oracle contains 34 forward/reverse/repeated
+frames: gait/standing blends, sparse jump/fall/getup/getin/bike, rest restoration,
+multi-action blends and the weight 50 left-arm overlay. Every 80-joint Float 32
+palette and all 3,051 attached-skin positions/unit normal directions match within
+2 e-5. Normal reference math includes the actual current mesh inverse and normal
+matrix, rather than assuming quantized root turns are perfectly orthonormal.
+These are source mixer and offline matrix-equation checks, not shader execution.
+
+First named use and 2,048 reordered samples allocate zero CPU heap blocks after
+construction; retained storage stays fixed. Foreign model/clip reuse and invalid
+sample requests preserve the last valid palette. The native visual controller,
+gaze, footing, source root/seat placement and GPU pose resources remain separate
+requirements before detailed-avatar admission.
 
 ## Remaining life-size contract
 
@@ -144,10 +173,11 @@ seat placement has its own source matrix/clock/weights. Nonuniform placement
 also requires a retained inverse-transpose root normal matrix. Native extraction
 and fixed actor lifetime/reset policy remain the integration owner's contracts.
 
-Source dye is part of the existing wardrobe. With the default Walker look,
-catalogue index 0 uses source outfit 6, top `#c49a45`, and unchanged jeans. Loading
-the original pink texture alone would not reproduce that source outfit. Future
-preparation must port the actual region/key/brightness math and source selection.
+Source dye is part of the existing wardrobe. The real Float 32 wardrobe storage
+must feed its color hash. With the default Walker Float 32 look, catalogue index 0
+uses source outfit 0: both dye vectors stay zero and the original pink top/jeans
+remain. Passing unrounded Double colors changes that choice. Future preparation
+must port the actual region/key/brightness math and source selection.
 
 First native admission preserves the source view split: simple figures overhead,
 Rocketbox at street level. Both paths remain prepared for instant allocation-free
