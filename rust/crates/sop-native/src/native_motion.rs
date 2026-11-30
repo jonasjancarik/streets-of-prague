@@ -10,6 +10,21 @@ use sop_core::{
     presentation::{self, Transform},
     traffic::CityVehicle,
 };
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+#[path = "native_motion_reservations.rs"]
+#[allow(
+    dead_code,
+    reason = "Player mounting host waits for movement, render and save integration"
+)]
+mod reservations;
+#[allow(
+    unused_imports,
+    reason = "Shared handoff types also serve path-imported legacy harnesses"
+)]
+pub use reservations::{ControlTransfer, RejectedTransfer, RejectedVehicle, ReturnReservation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Key {
@@ -219,6 +234,7 @@ pub struct NativeMotion {
     standing: StandingCircles,
     standing_hits: Vec<StandingHit>,
     standing_pending: bool,
+    return_slot: Arc<AtomicU64>,
 }
 impl NativeMotion {
     pub fn new(limits: Limits) -> Result<Self, Error> {
@@ -265,6 +281,7 @@ impl NativeMotion {
             },
             standing_hits: reserve(limits.pairs.min(16384))?,
             standing_pending: false,
+            return_slot: Arc::new(AtomicU64::new(0)),
         })
     }
     #[allow(
@@ -355,7 +372,7 @@ impl NativeMotion {
         self.counters
     }
     pub fn scratch_bytes(&self) -> usize {
-        self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
+        64 + self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
             + self.indices.capacity() * std::mem::size_of::<Option<usize>>()
             + (self.done.capacity() + self.seen.capacity())
                 * std::mem::size_of::<Option<CityActorId>>()
@@ -707,7 +724,7 @@ impl NativeMotion {
         if self.events.len() == self.limits.events {
             return Err(Error::Limit);
         }
-        if shunt && self.loose.len() == self.limits.loose {
+        if shunt && self.loose.len() + self.reserved_returns() >= self.limits.loose {
             return Err(Error::Limit);
         }
         if shunt {
@@ -968,7 +985,7 @@ impl NativeMotion {
         if self.events.len() == self.limits.events {
             return Err(Error::Limit);
         }
-        if shunt && self.loose.len() == self.limits.loose {
+        if shunt && self.loose.len() + self.reserved_returns() >= self.limits.loose {
             return Err(Error::Limit);
         }
         let mut bi = bi;

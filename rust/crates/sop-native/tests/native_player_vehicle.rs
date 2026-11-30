@@ -128,7 +128,7 @@ fn controlled_role_follows_city_body_and_real_parked_hatch_survives_roundtrip() 
     let id = vehicle.id();
     let paint = vehicle.paint().to_owned();
     let cycle_x = vehicle.car.x;
-    player.take_control(&mut game, vehicle).unwrap();
+    player.take_unreserved_control(&mut game, vehicle).unwrap();
     assert_eq!(player.controlled_key(), Key::City(id));
     assert_eq!(player.city_id(), Some(id));
     assert_eq!(player.city_paint(), Some(paint.as_str()));
@@ -150,7 +150,9 @@ fn controlled_role_follows_city_body_and_real_parked_hatch_survives_roundtrip() 
     );
     let other = source_vehicle(&graph, &ids);
     let other_id = other.id();
-    let rejected = player.take_control(&mut game, other).unwrap_err();
+    let rejected = player
+        .take_unreserved_control(&mut game, other)
+        .unwrap_err();
     assert_eq!(rejected.error, Error::AlreadyControlled);
     assert_eq!(rejected.vehicle.id(), other_id);
     assert!(ids.is_live(id) && ids.is_live(other_id));
@@ -161,13 +163,13 @@ fn controlled_role_follows_city_body_and_real_parked_hatch_survives_roundtrip() 
     let parked_x = player.parked().unwrap().car.x;
     game.driving = false;
     assert!(matches!(
-        player.release_control(&mut game),
+        player.release_unreserved_control(&mut game),
         Err(Error::NotControlled)
     ));
     assert_eq!(player.city_id(), Some(id));
     assert!(ids.is_live(id));
     game.driving = true;
-    let returned = player.release_control(&mut game).unwrap();
+    let returned = player.release_unreserved_control(&mut game).unwrap();
     assert_eq!(returned.id(), id);
     assert_eq!(returned.paint(), paint);
     assert_eq!(returned.car.x, cycle_x + 7.);
@@ -282,4 +284,84 @@ fn restored_true_cycles_validate_before_budget_or_identity_then_adopt_once() {
         .is_err()
     );
     assert_eq!(budget.usage().bytes, baseline);
+}
+#[test]
+fn production_control_requires_same_motion_return_capacity_before_either_body_moves() {
+    let mut graph = DriveGraph::default();
+    let _batch = graph
+        .add_batch(serde_json::from_value(fixture()["raws"].clone()).unwrap())
+        .unwrap();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut motion = native_motion::NativeMotion::new(native_motion::Limits {
+        loose: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut foreign = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let vehicle = source_vehicle(&graph, &ids);
+    let id = vehicle.id();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    assert_eq!(motion.reserved_returns(), 1);
+    let spare = source_vehicle(&graph, &ids);
+    let spare_id = spare.id();
+    let rejected = motion.reserve_control_return(spare).unwrap_err();
+    assert!(matches!(rejected.error, native_motion::Error::Limit));
+    assert_eq!(rejected.vehicle.id(), spare_id);
+    assert!(ids.is_live(spare_id));
+    drop(rejected);
+    let mut game = Game::default();
+    let before = serde_json::to_value(&game).unwrap();
+    let mut player = NativePlayerVehicle::default();
+    let rejected = player
+        .take_control(&mut game, transfer, &foreign)
+        .unwrap_err();
+    assert_eq!(rejected.error, Error::Reservation);
+    assert_eq!(serde_json::to_value(&game).unwrap(), before);
+    assert!(ids.is_live(id));
+    player
+        .take_control(&mut game, rejected.transfer, &motion)
+        .unwrap();
+    assert_eq!(player.controlled_key(), Key::City(id));
+    assert_eq!(player.return_reservation().unwrap().id(), id);
+    game.car.x += 4.;
+    let current_x = game.car.x;
+    assert!(matches!(
+        player.release_control(&mut game, &foreign),
+        Err(Error::Reservation)
+    ));
+    assert_eq!(game.car.x, current_x);
+    assert!(player.controls(&game, Key::City(id)));
+    let returned = player.release_control(&mut game, &motion).unwrap();
+    assert!(!game.driving);
+    let rejected = foreign.return_controlled(returned).unwrap_err();
+    assert!(matches!(rejected.error, native_motion::Error::Provider));
+    assert!(motion.loose().is_empty() && foreign.loose().is_empty());
+    assert_eq!(motion.reserved_returns(), 1);
+    motion.return_controlled(rejected.transfer).unwrap();
+    assert_eq!(motion.reserved_returns(), 0);
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    assert_eq!(motion.loose()[0].vehicle().car.x, current_x);
+    let transfer = motion.take_for_control(id).unwrap();
+    assert!(motion.loose().is_empty());
+    assert_eq!(motion.reserved_returns(), 1);
+    // Refused live mount retains the same body/token; return it, never reroll or
+    // drop the registered actor as a failed pending mount.
+    game.driving = true;
+    let rejected = player
+        .take_control(&mut game, transfer, &motion)
+        .unwrap_err();
+    assert_eq!(rejected.error, Error::InvalidGame);
+    motion.return_controlled(rejected.transfer).unwrap();
+    assert!(ids.is_live(id));
+    drop(motion);
+    assert!(!ids.is_live(id));
+    // A cold candidate cancelled BEFORE registration retires only that new
+    // candidate and releases its actual reserved capacity.
+    let candidate = source_vehicle(&graph, &ids);
+    let id = candidate.id();
+    let transfer = foreign.reserve_control_return(candidate).unwrap();
+    drop(transfer);
+    assert_eq!(foreign.reserved_returns(), 0);
+    assert!(!ids.is_live(id));
+    assert_eq!(ids.available(), 1024);
 }

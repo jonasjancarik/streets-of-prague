@@ -1,0 +1,193 @@
+//! Linear capacity reservation for the one genuinely controlled city body.
+//! This is not an actor allocator. The city lease stays in the actual body
+//! envelope; dropping this private slot permit only cancels reserved capacity.
+use super::*;
+
+#[derive(Debug)]
+pub struct ReturnReservation {
+    owner: Arc<AtomicU64>,
+    id: CityActorId,
+}
+impl ReturnReservation {
+    pub fn id(&self) -> CityActorId {
+        self.id
+    }
+    pub(crate) fn attach(self, vehicle: CityVehicle) -> ControlTransfer {
+        debug_assert_eq!(self.id, vehicle.id());
+        ControlTransfer {
+            vehicle,
+            reservation: self,
+        }
+    }
+}
+impl Drop for ReturnReservation {
+    fn drop(&mut self) {
+        let _ =
+            self.owner
+                .compare_exchange(self.id.encoded(), 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+#[derive(Debug)]
+pub struct ControlTransfer {
+    vehicle: CityVehicle,
+    reservation: ReturnReservation,
+}
+impl ControlTransfer {
+    pub fn vehicle(&self) -> &CityVehicle {
+        &self.vehicle
+    }
+    pub fn vehicle_mut(&mut self) -> &mut CityVehicle {
+        &mut self.vehicle
+    }
+    pub fn reservation(&self) -> &ReturnReservation {
+        &self.reservation
+    }
+    pub(crate) fn into_parts(self) -> (CityVehicle, ReturnReservation) {
+        (self.vehicle, self.reservation)
+    }
+}
+#[derive(Debug)]
+pub struct RejectedVehicle {
+    pub error: Error,
+    pub vehicle: CityVehicle,
+}
+#[derive(Debug)]
+pub struct RejectedTransfer {
+    pub error: Error,
+    pub transfer: ControlTransfer,
+}
+
+impl NativeMotion {
+    pub fn reserved_returns(&self) -> usize {
+        usize::from(self.return_slot.load(Ordering::Acquire) != 0)
+    }
+    fn return_phase(&self) -> Result<(), Error> {
+        if let Some(error) = self.fatal {
+            return Err(error);
+        }
+        if self.advanced || self.standing_pending {
+            return Err(Error::Sequence);
+        }
+        Ok(())
+    }
+    fn reserve_slot(&self, id: CityActorId, replacing: bool) -> Result<ReturnReservation, Error> {
+        self.return_phase()?;
+        if id.slot() as usize >= self.indices.len() {
+            return Err(Error::Limit);
+        }
+        let occupied = self
+            .loose
+            .len()
+            .checked_sub(usize::from(replacing))
+            .ok_or(Error::MissingBody)?;
+        if occupied >= self.limits.loose {
+            return Err(Error::Limit);
+        }
+        self.return_slot
+            .compare_exchange(0, id.encoded(), Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| Error::Limit)?;
+        Ok(ReturnReservation {
+            owner: self.return_slot.clone(),
+            id,
+        })
+    }
+    /// Fresh restore candidate already owns its real city lease. Reserve its
+    /// eventual loose destination before moving either it or the original hatch.
+    #[allow(
+        clippy::result_large_err,
+        reason = "Refusal retains the actual linear body without another allocation"
+    )]
+    pub fn reserve_control_return(
+        &self,
+        vehicle: CityVehicle,
+    ) -> Result<ControlTransfer, RejectedVehicle> {
+        let id = vehicle.id();
+        let result = (|| {
+            if self
+                .indices
+                .get(id.slot() as usize)
+                .is_some_and(Option::is_some)
+            {
+                return Err(Error::Provider);
+            }
+            body_contact::validate(&vehicle.car).map_err(Error::Contact)?;
+            self.reserve_slot(id, false)
+        })();
+        match result {
+            Ok(reservation) => Ok(reservation.attach(vehicle)),
+            Err(error) => Err(RejectedVehicle { error, vehicle }),
+        }
+    }
+    /// Same existing loose body/lease, removed in source splice order. No new
+    /// ID/model/Physics or vacant placeholder body is created.
+    pub fn take_for_control(&mut self, id: CityActorId) -> Result<ControlTransfer, Error> {
+        self.return_phase()?;
+        let i = self
+            .indices
+            .get(id.slot() as usize)
+            .copied()
+            .flatten()
+            .ok_or(Error::MissingBody)?;
+        let v = self.loose.get(i).ok_or(Error::MissingBody)?;
+        if v.vehicle.id() != id {
+            return Err(Error::MissingBody);
+        }
+        let reservation = self.reserve_slot(id, true)?;
+        let v = self.loose.remove(i);
+        self.indices[id.slot() as usize] = None;
+        for (index, v) in self.loose.iter().enumerate().skip(i) {
+            self.indices[v.vehicle.id().slot() as usize] = Some(index);
+        }
+        Ok(reservation.attach(v.vehicle))
+    }
+    /// Validate the REAL destination before Game/ownership fields change.
+    /// Foreign/cancelled reservations never authorize another Motion owner.
+    pub fn return_ready(&self, reservation: &ReturnReservation) -> Result<(), Error> {
+        self.return_phase()?;
+        if !Arc::ptr_eq(&self.return_slot, &reservation.owner) {
+            return Err(Error::Provider);
+        }
+        if self.return_slot.load(Ordering::Acquire) != reservation.id.encoded() {
+            return Err(Error::Sequence);
+        }
+        if self.loose.len() >= self.limits.loose {
+            return Err(Error::Limit);
+        }
+        let slot = self
+            .indices
+            .get(reservation.id.slot() as usize)
+            .ok_or(Error::Limit)?;
+        if slot.is_some() {
+            return Err(Error::Provider);
+        }
+        Ok(())
+    }
+    #[allow(
+        clippy::result_large_err,
+        reason = "Refusal retains body and reservation; no retry or silent retirement"
+    )]
+    pub fn return_controlled(&mut self, transfer: ControlTransfer) -> Result<(), RejectedTransfer> {
+        let result = self.return_ready(transfer.reservation()).and_then(|()| {
+            if transfer.vehicle().id() != transfer.reservation().id() {
+                return Err(Error::Provider);
+            }
+            body_contact::validate(&transfer.vehicle().car).map_err(Error::Contact)
+        });
+        if let Err(error) = result {
+            return Err(RejectedTransfer { error, transfer });
+        }
+        let (vehicle, reservation) = transfer.into_parts();
+        let id = vehicle.id();
+        let i = self.loose.len();
+        self.loose.push(LooseVehicle {
+            vehicle,
+            settled: false,
+            held: false,
+            transform: None,
+            active: false,
+        });
+        self.indices[id.slot() as usize] = Some(i);
+        drop(reservation);
+        Ok(())
+    }
+}

@@ -2,7 +2,7 @@
 //! The Game stores the one controlled mutable body; this owner retains its
 //! genuine city lease and parks the original reserved hatch intact. Host
 //! admission remains closed until interaction, movement, render and saves agree.
-use crate::native_motion::Key;
+use crate::native_motion::{ControlTransfer, Key, NativeMotion, ReturnReservation};
 use sop_core::{
     city_identity::CityActorId,
     driving::Car,
@@ -17,12 +17,18 @@ pub enum Error {
     AlreadyControlled,
     InvalidGame,
     NotControlled,
+    Reservation,
 }
 /// A clean refusal returns the actual caller's body AND lease unchanged.
 #[derive(Debug)]
 pub struct Rejected {
     pub error: Error,
     pub vehicle: CityVehicle,
+}
+#[derive(Debug)]
+pub struct RejectedControl {
+    pub error: Error,
+    pub transfer: ControlTransfer,
 }
 #[derive(Debug)]
 pub struct ParkedHatch {
@@ -33,6 +39,7 @@ pub struct ParkedHatch {
 pub struct NativePlayerVehicle {
     city: Option<CityVehicleOwner>,
     parked: Option<ParkedHatch>,
+    return_slot: Option<ReturnReservation>,
 }
 impl NativePlayerVehicle {
     /// Key is permanent body identity. Foreground always identifies the original
@@ -47,6 +54,12 @@ impl NativePlayerVehicle {
     }
     pub fn city_paint(&self) -> Option<&str> {
         self.city.as_ref().map(CityVehicleOwner::paint)
+    }
+    pub fn city_kind(&self) -> Option<sop_core::driving::VehicleKind> {
+        self.city.as_ref().map(CityVehicleOwner::kind)
+    }
+    pub fn return_reservation(&self) -> Option<&ReturnReservation> {
+        self.return_slot.as_ref()
     }
     /// Actual player role is separate from identity; parked key2 is not driven.
     pub fn controls(&self, game: &Game, key: Key) -> bool {
@@ -75,7 +88,7 @@ impl NativePlayerVehicle {
         clippy::result_large_err,
         reason = "Cold transition refusal returns the actual linear body/lease without allocating"
     )]
-    pub fn take_control(&mut self, game: &mut Game, vehicle: CityVehicle) -> Result<(), Rejected> {
+    fn take_control_body(&mut self, game: &mut Game, vehicle: CityVehicle) -> Result<(), Rejected> {
         let error = if self.city.is_some() || self.parked.is_some() {
             Some(Error::AlreadyControlled)
         } else if game.driving
@@ -103,11 +116,53 @@ impl NativePlayerVehicle {
         game.driving = true;
         Ok(())
     }
+    /// The production handoff requires the real Motion return destination;
+    /// a numeric city key or caller-provided capacity boolean cannot authorize it.
+    #[allow(
+        clippy::result_large_err,
+        reason = "Refusal retains the actual body and linear slot permit"
+    )]
+    pub fn take_control(
+        &mut self,
+        game: &mut Game,
+        transfer: ControlTransfer,
+        motion: &NativeMotion,
+    ) -> Result<(), RejectedControl> {
+        if motion.return_ready(transfer.reservation()).is_err()
+            || transfer.vehicle().id() != transfer.reservation().id()
+            || self.return_slot.is_some()
+        {
+            return Err(RejectedControl {
+                error: Error::Reservation,
+                transfer,
+            });
+        }
+        let (vehicle, reservation) = transfer.into_parts();
+        match self.take_control_body(game, vehicle) {
+            Ok(()) => {
+                self.return_slot = Some(reservation);
+                Ok(())
+            }
+            Err(rejected) => Err(RejectedControl {
+                error: rejected.error,
+                transfer: reservation.attach(rejected.vehicle),
+            }),
+        }
+    }
+    #[cfg(test)]
+    #[allow(clippy::result_large_err)]
+    pub fn take_unreserved_control(
+        &mut self,
+        game: &mut Game,
+        vehicle: CityVehicle,
+    ) -> Result<(), Rejected> {
+        self.take_control_body(game, vehicle)
+    }
     /// Caller must reserve the real loose destination BEFORE invoking this
     /// primitive. Returned CityVehicle owns the same lease and current body;
     /// publish it once to that reservation. No source dismount placement occurs
     /// here, and a refusal leaves both owners untouched.
-    pub fn release_control(&mut self, game: &mut Game) -> Result<CityVehicle, Error> {
+    fn release_control_body(&mut self, game: &mut Game) -> Result<CityVehicle, Error> {
         if self.city.is_none() || self.parked.is_none() || !game.driving || game.boarding.active() {
             return Err(Error::NotControlled);
         }
@@ -124,5 +179,28 @@ impl NativePlayerVehicle {
         let support = std::mem::replace(&mut game.car_support, original.support);
         game.driving = false;
         Ok(owner.join(car, support))
+    }
+    /// The same Motion owner must still possess the exact reserved destination
+    /// BEFORE either real body is replaced. Caller then publishes the returned
+    /// transfer with return_controlled, in the same synchronous transition.
+    pub fn release_control(
+        &mut self,
+        game: &mut Game,
+        motion: &NativeMotion,
+    ) -> Result<ControlTransfer, Error> {
+        let reservation = self.return_slot.as_ref().ok_or(Error::Reservation)?;
+        if self.city_id() != Some(reservation.id()) || motion.return_ready(reservation).is_err() {
+            return Err(Error::Reservation);
+        }
+        let vehicle = self.release_control_body(game)?;
+        let reservation = self
+            .return_slot
+            .take()
+            .expect("validated return destination");
+        Ok(reservation.attach(vehicle))
+    }
+    #[cfg(test)]
+    pub fn release_unreserved_control(&mut self, game: &mut Game) -> Result<CityVehicle, Error> {
+        self.release_control_body(game)
     }
 }
