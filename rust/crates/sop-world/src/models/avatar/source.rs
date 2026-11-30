@@ -75,6 +75,7 @@ pub struct AvatarDraw {
     pub vertices: Range<usize>,
     pub indices: Range<u32>,
     pub material: usize,
+    pub vertex_colors: bool,
 }
 #[derive(Clone, Copy)]
 pub struct AvatarLocal {
@@ -133,6 +134,7 @@ pub struct AvatarSource {
     pub rig: AvatarRig,
     pub images: Vec<AvatarImage>,
     pub decoded_view_bytes: usize,
+    pub encoded_bytes: usize,
     identity: ModelIdentity,
 }
 fn number(v: &Value, key: &str) -> Result<usize> {
@@ -364,7 +366,9 @@ pub(in crate::models) fn preflight(root: &Value, bin: &[u8]) -> Result<()> {
                 .as_object()
                 .context("avatar attributes missing")?;
             ensure!(
-                attributes.len() == 6
+                ["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"]
+                    .iter()
+                    .all(|k| attributes.contains_key(*k))
                     && attributes.keys().all(|k| matches!(
                         k.as_str(),
                         "POSITION" | "NORMAL" | "COLOR_0" | "TEXCOORD_0" | "JOINTS_0" | "WEIGHTS_0"
@@ -683,7 +687,11 @@ impl AvatarSource {
             );
             let pos = reader.read::<3>(idx(&a["POSITION"])?, "VEC3", 5122, true)?;
             let normal = reader.read::<3>(idx(&a["NORMAL"])?, "VEC3", 5120, true)?;
-            let color = reader.read::<4>(idx(&a["COLOR_0"])?, "VEC4", 5121, true)?;
+            let color = if a.get("COLOR_0").is_some() {
+                reader.read::<4>(idx(&a["COLOR_0"])?, "VEC4", 5121, true)?
+            } else {
+                vec![[1.; 4]; pos.len()]
+            };
             let joint = reader.read::<4>(idx(&a["JOINTS_0"])?, "VEC4", 5121, false)?;
             let weight = reader.read::<4>(idx(&a["WEIGHTS_0"])?, "VEC4", 5121, true)?;
             let uv_a = idx(&a["TEXCOORD_0"])?;
@@ -746,6 +754,7 @@ impl AvatarSource {
                 vertices: start..vertices.len(),
                 indices: at..indices.len() as u32,
                 material,
+                vertex_colors: a.get("COLOR_0").is_some(),
             });
         }
         let rig = AvatarRig {
@@ -780,6 +789,7 @@ impl AvatarSource {
             rig,
             images,
             decoded_view_bytes: doc.bin().len(),
+            encoded_bytes: bytes.len(),
             identity: ModelIdentity(Arc::new(())),
         })
     }

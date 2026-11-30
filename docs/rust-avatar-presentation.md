@@ -100,11 +100,38 @@ hashes. Malformed dimensions, layers, ranges, overlaps, color/codec families and
 inflation/window headers are regression cases. These scripts open no browser
 or GPU. No performance or visual parity follows from CPU fixture agreement.
 
+## Source packed clips and fitting
+
+`AvatarClips::prepare(&source, clips_bin, actions_bin)` now prepares the actual
+per-avatar clip set. It preflights both packed files before float-track
+allocation: bounded JSON/alignment, unique names, known rig nodes, frame/rate
+profiles, track counts, exact byte consumption, aggregate encoded/decoded
+budgets and nondegenerate quantized quaternions. Prepared data stays below the
+8 MiB clip budget and retains the source owner's opaque identity.
+
+The selected female set has 38 clips; the male reference has 39. Gaits, standing
+variants, umbrella/left-arm overlay, all fitted named actions and sex-specific
+riding variants preserve their actual source order. `inPlace` keeps Float32
+track writes, source hip scaling, root travel removal, capture stride, duration
+and contact phase. Named actions keep their source duration and hip-scaled root
+travel; the final getin root position supplies seated hips. Frame times and
+constant joint tracks remain distinct. Source models without vertex colors
+(the male reference) use the actual uncolored/white multiplication convention,
+recorded per draw; no replacement outfit is introduced.
+
+`scripts/rust-reference-avatar-clips.mjs` executes the actual TypeScript packed
+reader, `inPlace`, and the `LifeSize.load` fitting block on the real female and
+male skeletons. Compact whole-Float32-track hashes and head/tail samples check
+all 77 fitted clips, including every rotation, root position and key time.
+Malformed names, rates, dimensions, missing/duplicate joints, truncated/trailing
+data, corrupt quaternions and foreign owner checks are regressions.
+
+This prepares animation data, not the retained live mixer or character state.
+No native detailed avatar is admitted by successful track parsing alone.
+
 ## Remaining life-size contract
 
-The source loads `rocketbox/clips.bin` and `actions.bin`, fits motion captures in
-place to each avatar's hip height and preserves gait stride/contact metadata.
-Its retained visual mixer owns speed/cadence/stride yaw and weight smoothing;
+The source's retained visual mixer owns speed/cadence/stride yaw and weight smoothing;
 it does not use the simple kit's baked vertex crossfade as a replacement.
 Named action clocks remain gameplay inputs. Source gaze and skeletal footing
 must restore, apply and release their corrections in the same order before one
