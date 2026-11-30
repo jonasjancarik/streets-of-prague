@@ -37,6 +37,7 @@ pub struct HatchWheels {
 }
 /// Source CarPool wheelTravel state. Updated once by the host render extraction;
 /// never advances gameplay or reads a retired world/tile object.
+#[derive(Clone, Copy)]
 pub struct HatchMotion {
     position: [f64; 2],
     angle: f64,
@@ -55,6 +56,10 @@ fn uint32(v: f64) -> u32 {
 }
 impl HatchMotion {
     pub fn new(fittings: &HatchFittings, position: [f64; 2]) -> Result<Self> {
+        Self::from_mounts(&fittings.wheel_mounts, position)
+    }
+    /// Same source wheelTravel state for another actual model's authored mounts.
+    pub fn from_mounts(mounts: &[f64; 16], position: [f64; 2]) -> Result<Self> {
         ensure!(
             position
                 .iter()
@@ -62,7 +67,7 @@ impl HatchMotion {
                 && (position[0] + position[1]).is_finite(),
             "invalid hatch motion origin"
         );
-        let m = fittings.wheel_mounts;
+        let m = *mounts;
         let (front, rear, track, radius) = (m[0], m[8], 2. * m[2].abs(), m[1]);
         ensure!(
             [front, rear, track, radius].iter().all(|v| v.is_finite())
@@ -282,6 +287,9 @@ pub struct ReadyHatch {
     pub preparation_chain_bytes: u64,
 }
 impl ReadyHatch {
+    pub(crate) fn registration_resources(&self) -> (&wgpu::Texture, &wgpu::Sampler, u64) {
+        (&self._texture, &self._sampler, self.texture_bytes)
+    }
     pub fn buffer_bytes(&self) -> u64 {
         self.vertices.size() + self.markers.size() + self.indices.size() + self.pose.size()
     }

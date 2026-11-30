@@ -28,6 +28,7 @@ use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
 pub mod city_cars;
+pub use city_cars::near as near_city_cars;
 pub mod device_loss;
 pub mod diagnostics;
 pub mod display_textures;
@@ -86,6 +87,7 @@ pub struct Renderer {
     native_windows: Option<native_windows::ReadyNativeWindow>,
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
+    near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -262,6 +264,7 @@ impl Renderer {
             detailed_avatar: None,
             detailed_avatar_visible: false,
             city_avatars: None,
+            near_city_cars: None,
             lighting_owner,
             device_loss,
             shared_lighting: None,
@@ -764,6 +767,7 @@ impl Renderer {
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
             + self.retained_city_car_buffer_bytes()
+            + self.retained_near_city_car_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -789,6 +793,7 @@ impl Renderer {
             + self.retained_native_stone_texture_bytes()
             + self.retained_native_display_texture_bytes()
             + self.retained_native_window_texture_bytes()
+            + self.retained_near_city_car_texture_bytes()
     }
     pub fn draw_frame(
         &self,
@@ -944,6 +949,9 @@ impl Renderer {
             if let Some(cars) = &self.city_cars {
                 cars.draw(&mut pass, &cars.legacy, &mut stats);
             }
+            if let Some(cars) = &self.near_city_cars {
+                cars.draw(&mut pass, &mut stats, false, false);
+            }
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, false);
             }
@@ -981,9 +989,13 @@ impl Renderer {
             if let Some(hatch) = &self.hatch {
                 // Glazing follows every opaque actor. One double-sided pass,
                 // source depth testing retained, no transparent depth writes.
-                for glazing in [false, true] {
-                    hatch.draw(&mut pass, glazing, &mut stats);
-                }
+                hatch.draw(&mut pass, false, &mut stats);
+            }
+            if let Some(cars) = &self.near_city_cars {
+                cars.draw(&mut pass, &mut stats, false, true);
+            }
+            if let Some(hatch) = &self.hatch {
+                hatch.draw(&mut pass, true, &mut stats);
             }
             stats.actors_encode_ms = actors_start
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)

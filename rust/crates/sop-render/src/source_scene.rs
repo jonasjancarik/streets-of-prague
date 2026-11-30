@@ -1016,6 +1016,7 @@ impl Renderer {
             camera,
             target.extent.width as f32 / target.extent.height as f32,
         );
+        self.check_near_city_cars_source(&camera)?;
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
@@ -1284,6 +1285,10 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
                 cars.draw(&mut pass, source.traffic.as_ref().unwrap(), &mut stats);
             }
+            if let Some(cars) = &self.near_city_cars {
+                cars.draw(&mut pass, &mut stats, true, false);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, true);
                 // The next canopy/simple actor family keeps an explicitly
@@ -1320,6 +1325,10 @@ impl Renderer {
             pass.set_bind_group(2, &source.empty, &[]);
             let hatch = self.hatch.as_ref().unwrap();
             hatch.draw_with(&mut pass, false, &mut stats, &source.hatch[0]);
+            if let Some(cars) = &self.near_city_cars {
+                cars.draw(&mut pass, &mut stats, true, true);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
             stats.actors_encode_ms = elapsed(actor_start);
         }

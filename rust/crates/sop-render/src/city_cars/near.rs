@@ -1,0 +1,1075 @@
+//! Retained real eight-class source close pages, additive to the original far bank.
+use crate::{
+    CameraUniform, Renderer,
+    diagnostics::DrawStats,
+    hatch::{HatchMotion, HatchPose},
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{Camera, city_identity::CityActorId, vehicle::FourWheelClass};
+use sop_world::models::{
+    ModelIdentity,
+    near_traffic::{NearTrafficVertex, PreparedNearTraffic, Surface},
+    traffic::CLASSES,
+};
+use std::{mem::size_of, ops::Range, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_INSTANCES: usize = super::MAX_INSTANCES;
+pub const INSTANCE_BYTES: usize = size_of::<HatchPose>();
+pub const MAX_GPU_BYTES: u64 = 32 * 1024 * 1024;
+#[derive(Clone, Copy, Debug)]
+pub struct NearView {
+    pub street: bool,
+    pub reach: f32,
+}
+impl NearView {
+    fn validate(self) -> Result<()> {
+        ensure!(
+            [12., 16., 20., 30., 40., 60.].contains(&self.reach),
+            "near traffic requires explicit source quality reach"
+        );
+        Ok(())
+    }
+}
+#[derive(Clone, Copy)]
+pub struct Instance {
+    pub id: CityActorId,
+    pub class: FourWheelClass,
+    pub model: [[f32; 4]; 4],
+    pub paint: [f32; 4],
+    pub lamps: u32,
+    pub position: [f64; 2],
+    pub heading: f64,
+    pub forward_speed: f64,
+    pub angular_velocity: f64,
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub candidates: usize,
+    pub near: usize,
+    pub far: usize,
+    pub class_counts: [usize; 8],
+}
+#[derive(Clone, Copy)]
+struct History {
+    id: CityActorId,
+    class: FourWheelClass,
+    near: bool,
+    motion: Option<HatchMotion>,
+}
+#[derive(Clone, Copy)]
+struct Tagged {
+    class: usize,
+    pose: HatchPose,
+}
+struct Frame {
+    history: Vec<History>,
+    next_history: Vec<History>,
+    ids: Vec<u64>,
+    far: Vec<super::Instance>,
+    tagged: Vec<Tagged>,
+    packed: Vec<HatchPose>,
+    ranges: [Range<u32>; 8],
+    status: Status,
+    camera: Option<CameraUniform>,
+}
+impl Frame {
+    fn new() -> Self {
+        Self {
+            history: Vec::with_capacity(MAX_INSTANCES),
+            next_history: Vec::with_capacity(MAX_INSTANCES),
+            ids: Vec::with_capacity(MAX_INSTANCES),
+            far: Vec::with_capacity(MAX_INSTANCES),
+            tagged: Vec::with_capacity(MAX_INSTANCES),
+            packed: Vec::with_capacity(MAX_INSTANCES),
+            ranges: std::array::from_fn(|_| 0..0),
+            status: Status::default(),
+            camera: None,
+        }
+    }
+    fn prepare(
+        &mut self,
+        camera: Camera,
+        view: NearView,
+        mounts: &[[f64; 16]; 8],
+        instances: &[Instance],
+    ) -> Result<(Status, [Range<u32>; 8])> {
+        view.validate()?;
+        ensure!(
+            instances.len() <= MAX_INSTANCES,
+            "near traffic actor capacity"
+        );
+        ensure!(
+            camera.eye.iter().all(|v| v.is_finite()),
+            "near traffic camera"
+        );
+        self.ids.clear();
+        for i in instances {
+            super::validate_instance(super::Instance {
+                class: i.class,
+                model: i.model,
+                paint: i.paint,
+            })?;
+            ensure!(
+                i.lamps < 128
+                    && i.position.iter().all(|v| v.is_finite() && v.abs() < 1e7)
+                    && [i.heading, i.forward_speed, i.angular_velocity]
+                        .iter()
+                        .all(|v| v.is_finite() && v.abs() < 1e7),
+                "near traffic motion/lamps input"
+            );
+            let model = glam::Mat4::from_cols_array_2d(&i.model);
+            for a in 0..3 {
+                for b in a..3 {
+                    let dot = model.col(a).truncate().dot(model.col(b).truncate());
+                    ensure!(
+                        (dot - if a == b { 1. } else { 0. }).abs() < 0.001,
+                        "near traffic model must be current rigid pose"
+                    );
+                }
+            }
+            self.ids.push(i.id.encoded());
+        }
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|w| w[0] != w[1]),
+            "duplicate near traffic identity"
+        );
+        // Previous drawable counts/history are unchanged until BOTH banks pack.
+        self.next_history.clear();
+        self.next_history.extend_from_slice(&self.history);
+        for history in &mut self.next_history {
+            history.near = false;
+        }
+        self.far.clear();
+        self.tagged.clear();
+        let mut status = Status {
+            candidates: instances.len(),
+            ..Default::default()
+        };
+        for i in instances {
+            let class = super::class_index(i.class)?;
+            let old = self
+                .history
+                .binary_search_by_key(&i.id.encoded(), |h| h.id.encoded())
+                .ok()
+                .map(|n| self.history[n]);
+            if let Some(old) = old {
+                ensure!(
+                    old.class == i.class,
+                    "city identity changed near traffic class"
+                );
+            }
+            let mut h = old.unwrap_or(History {
+                id: i.id,
+                class: i.class,
+                near: false,
+                motion: None,
+            });
+            let reach = f64::from(view.reach) * if h.near { 1.15 } else { 1. };
+            let distance2 =
+                (i.position[0] - camera.eye[0]).powi(2) + (i.position[1] + camera.eye[2]).powi(2);
+            h.near = view.street && distance2 < reach * reach;
+            if h.near {
+                let motion = if let Some(m) = &mut h.motion {
+                    m
+                } else {
+                    h.motion = Some(HatchMotion::from_mounts(&mounts[class], i.position)?);
+                    h.motion.as_mut().unwrap()
+                };
+                let wheelbase = (mounts[class][0] - mounts[class][8]).abs();
+                let steering = if i.forward_speed.abs() > 0.25 {
+                    (i.angular_velocity * wheelbase / i.forward_speed)
+                        .atan()
+                        .clamp(-0.55, 0.55)
+                } else {
+                    0.
+                };
+                let mut wheels = motion.update(i.position, i.heading, steering, [0.; 4])?;
+                // Ordinary route traffic has no active Physical/suspension fit.
+                // Positive registration disables that shader branch, as source.
+                wheels.roll[3] = wheels.roll[3].abs();
+                self.tagged.push(Tagged {
+                    class,
+                    pose: HatchPose {
+                        model: i.model,
+                        paint: [i.paint[0], i.paint[1], i.paint[2], i.lamps as f32],
+                        doors: [0.; 4],
+                        roll: wheels.roll,
+                        level: [0., 0., 0., 1.],
+                        shift: [0.; 4],
+                    },
+                });
+                status.near += 1;
+                status.class_counts[class] += 1;
+            } else {
+                self.far.push(super::Instance {
+                    class: i.class,
+                    model: i.model,
+                    paint: i.paint,
+                });
+                status.far += 1;
+            }
+            match self
+                .next_history
+                .binary_search_by_key(&h.id.encoded(), |v| v.id.encoded())
+            {
+                Ok(n) => self.next_history[n] = h,
+                Err(_) => {
+                    // A temporarily missing pose retains its visual wheel/plate
+                    // identity. A recycled actual CityId slot retires the old
+                    // generation; current native CityIds has 1024 total slots.
+                    if let Some(n) = self
+                        .next_history
+                        .iter()
+                        .position(|v| v.id.slot() == h.id.slot())
+                    {
+                        self.next_history.remove(n);
+                    }
+                    ensure!(
+                        self.next_history.len() < MAX_INSTANCES,
+                        "near traffic retained identity budget"
+                    );
+                    let at = self
+                        .next_history
+                        .binary_search_by_key(&h.id.encoded(), |v| v.id.encoded())
+                        .unwrap_err();
+                    self.next_history.insert(at, h);
+                }
+            }
+        }
+        self.next_history.sort_unstable_by_key(|h| h.id.encoded());
+        self.tagged.sort_unstable_by_key(|i| i.class);
+        self.packed.clear();
+        let ranges = std::array::from_fn(|class| {
+            let start = self.packed.len() as u32;
+            for t in &self.tagged {
+                if t.class == class {
+                    self.packed.push(t.pose);
+                }
+            }
+            start..self.packed.len() as u32
+        });
+        Ok((status, ranges))
+    }
+    fn commit(&mut self, status: Status, ranges: [Range<u32>; 8], camera: CameraUniform) {
+        std::mem::swap(&mut self.history, &mut self.next_history);
+        self.status = status;
+        self.ranges = ranges;
+        self.camera = Some(camera);
+    }
+    fn cpu_bytes(&self) -> usize {
+        size_of::<Self>()
+            + (self.history.capacity() + self.next_history.capacity()) * size_of::<History>()
+            + self.ids.capacity() * 8
+            + self.far.capacity() * size_of::<super::Instance>()
+            + self.tagged.capacity() * size_of::<Tagged>()
+            + self.packed.capacity() * INSTANCE_BYTES
+    }
+}
+fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
+    ensure!(
+        s.matches(old).count() == 1,
+        "near car shader contract moved: {old}"
+    );
+    *s = s.replacen(old, new, 1);
+    Ok(())
+}
+pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+    let mut s = match profile {
+        None => include_str!("../../../../shaders/hatch.wgsl").to_owned(),
+        Some(SourceProfile::BaseLightingNoPost) => source_shaders::shader(Family::Hatch)?,
+        Some(SourceProfile::BaseLightingAtmosphereNoPost) => {
+            source_shaders::atmosphere_shader(Family::Hatch)?
+        }
+    };
+    replace(
+        &mut s,
+        "@group(1) @binding(0) var<uniform> car:Hatch;",
+        "@group(1) @binding(0) var<storage,read> cars:array<Hatch>;",
+    )?;
+    replace(
+        &mut s,
+        "@group(1) @binding(1) var registration",
+        "@group(2) @binding(0) var registration",
+    )?;
+    replace(
+        &mut s,
+        "@group(1) @binding(2) var registration_sampler",
+        "@group(2) @binding(1) var registration_sampler",
+    )?;
+    replace(
+        &mut s,
+        "fn swing(p:vec2<f32>, tag:f32)",
+        "fn swing(p:vec2<f32>, tag:f32, doors:vec4<f32>)",
+    )?;
+    s = s.replace("car.doors.", "doors.");
+    replace(
+        &mut s,
+        "fn roll_wheel(p:vec3<f32>,hinge:vec3<f32>)",
+        "fn roll_wheel(p:vec3<f32>,hinge:vec3<f32>,roll:vec4<f32>)",
+    )?;
+    let start = s.find("fn roll_wheel").unwrap();
+    let end = s.find("fn wheel_level").unwrap();
+    let chunk = s[start..end].replace("car.roll.", "roll.");
+    s.replace_range(start..end, &chunk);
+    replace(
+        &mut s,
+        "fn wheel_level(p:vec3<f32>)->vec3<f32> {return p+2.*cross(car.level.xyz,cross(car.level.xyz,p)+car.level.w*p);}",
+        "fn wheel_level(p:vec3<f32>,level:vec4<f32>)->vec3<f32> {return p+2.*cross(level.xyz,cross(level.xyz,p)+level.w*p);}",
+    )?;
+    replace(
+        &mut s,
+        "@location(6) painted:f32)->Output {",
+        "@location(6) painted:f32,@builtin(instance_index) instance:u32)->Output {\n let car=cars[instance];",
+    )?;
+    s = s
+        .replace(
+            "roll_wheel(p-axle,hinge)",
+            "roll_wheel(p-axle,hinge,car.roll)",
+        )
+        .replace("roll_wheel(n,hinge)", "roll_wheel(n,hinge,car.roll)")
+        .replace("wheel_level(p-pivot)", "wheel_level(p-pivot,car.level)")
+        .replace("wheel_level(n)", "wheel_level(n,car.level)");
+    s = s
+        .replace(
+            "swing(p.xz-hinge.xy,hinge.z)",
+            "swing(p.xz-hinge.xy,hinge.z,car.doors)",
+        )
+        .replace("swing(n.xz,hinge.z)", "swing(n.xz,hinge.z,car.doors)");
+    Ok(s)
+}
+pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTR: [wgpu::VertexAttribute; 5] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,5=>Float32x3,6=>Float32];
+    wgpu::VertexBufferLayout {
+        array_stride: 52,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTR,
+    }
+}
+pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+    ensure!(
+        l.max_storage_buffers_per_shader_stage >= 1
+            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
+            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
+            && l.max_vertex_attributes >= 7
+            && l.max_vertex_buffers >= 1
+            && l.max_vertex_buffer_array_stride >= 52
+            && l.max_bind_groups >= 3
+            && l.max_sampled_textures_per_shader_stage >= 1
+            && l.max_samplers_per_shader_stage >= 1
+            && l.max_inter_stage_shader_variables >= 7,
+        "near car storage/vertex limits"
+    );
+    Ok(())
+}
+struct Body {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    opaque: Range<u32>,
+    glazing: Range<u32>,
+}
+struct Scene {
+    token: Arc<()>,
+    profile: SourceProfile,
+    samples: u32,
+}
+pub struct ReadyNearCityCars {
+    owner: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Option<Scene>,
+    bodies: Vec<Body>,
+    mounts: [[f64; 16]; 8],
+    instances: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    material: wgpu::BindGroup,
+    registration: wgpu::Texture,
+    registration_bytes: u64,
+    legacy: [wgpu::RenderPipeline; 2],
+    source: Option<[wgpu::RenderPipeline; 2]>,
+    frame: Frame,
+}
+impl ReadyNearCityCars {
+    pub(crate) fn clear_draws(&mut self) {
+        self.frame.status = Status::default();
+        self.frame.ranges = std::array::from_fn(|_| 0..0);
+        self.frame.camera = None;
+        for h in &mut self.frame.history {
+            h.near = false;
+        }
+    }
+    pub fn owns(&self, s: &PreparedNearTraffic) -> bool {
+        s.owns(&self.owner)
+    }
+    pub fn buffer_bytes(&self) -> u64 {
+        self.instances.size()
+            + self
+                .bodies
+                .iter()
+                .map(|b| b.vertices.size() + b.indices.size())
+                .sum::<u64>()
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() - size_of::<Frame>()
+            + self.frame.cpu_bytes()
+            + self.bodies.capacity() * size_of::<Body>()
+    }
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
+            "near car renderer/generation mismatch"
+        );
+        match (&self.scene, &r.source_scene) {
+            (Some(ours), Some(scene)) => {
+                r.check_source_owner(scene)?;
+                ensure!(
+                    Arc::ptr_eq(&ours.token, scene.city_token())
+                        && ours.profile == scene.profile()
+                        && ours.samples == scene.sample_count(),
+                    "near car source profile/scene mismatch"
+                );
+            }
+            (None, None) => {}
+            _ => anyhow::bail!("near car profile changed; prepare bank again"),
+        }
+        let hatch = r
+            .hatch
+            .as_ref()
+            .context("near car registration atlas owner removed")?;
+        ensure!(
+            hatch.registration_resources().0 == &self.registration,
+            "near car registration atlas replaced"
+        );
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        s: &mut DrawStats,
+        source: bool,
+        glazing: bool,
+    ) {
+        if self.frame.status.near == 0 {
+            return;
+        }
+        let pipeline = if source {
+            &self.source.as_ref().unwrap()[usize::from(glazing)]
+        } else {
+            &self.legacy[usize::from(glazing)]
+        };
+        p.set_pipeline(pipeline);
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.material, &[]);
+        for (b, instances) in self.bodies.iter().zip(&self.frame.ranges) {
+            if instances.is_empty() {
+                continue;
+            }
+            let range = if glazing {
+                b.glazing.clone()
+            } else {
+                b.opaque.clone()
+            };
+            p.set_vertex_buffer(0, b.vertices.slice(..));
+            p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(range.clone(), 0, instances.clone());
+            s.actor_draws += 1;
+            s.near_city_car_draws += 1;
+            s.triangles +=
+                u64::from(range.end - range.start) * u64::from(instances.end - instances.start) / 3;
+        }
+        if !glazing {
+            s.near_city_car_instances += self.frame.status.near as u64;
+        }
+    }
+}
+fn pipelines(
+    r: &Renderer,
+    code: String,
+    pose: &wgpu::BindGroupLayout,
+    material: &wgpu::BindGroupLayout,
+    shared: Option<&wgpu::BindGroupLayout>,
+    samples: u32,
+) -> [wgpu::RenderPipeline; 2] {
+    let mut groups = vec![Some(&r.camera_layout), Some(pose), Some(material)];
+    if let Some(s) = shared {
+        groups.push(Some(s));
+    }
+    let layout = r
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("source near car shared instance/atlas"),
+            bind_group_layouts: &groups,
+            immediate_size: 0,
+        });
+    let shader = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("source near traffic instanced hatch material"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    [false, true].map(|glass| {
+        r.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("retained actual near ordinary car"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(vertex_layout())],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(if glass { "fs_glazing" } else { "fs_opaque" }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: if shared.is_some() {
+                            SCENE_FORMAT
+                        } else {
+                            r.format
+                        },
+                        blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(!glass),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
+            })
+    })
+}
+impl Renderer {
+    pub async fn prepare_near_city_cars(
+        &self,
+        s: &PreparedNearTraffic,
+    ) -> Result<ReadyNearCityCars> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        validate_limits(&self.device.limits())?;
+        ensure!(
+            self.city_cars.is_some() && s.bodies().len() == 8,
+            "near car original far bank/all classes required"
+        );
+        ensure!(
+            (s.bytes() + MAX_INSTANCES * INSTANCE_BYTES) as u64 <= MAX_GPU_BYTES,
+            "near car GPU byte budget"
+        );
+        for b in s.bodies() {
+            ensure!(
+                b.vertices.len() * size_of::<NearTrafficVertex>()
+                    <= self.device.limits().max_buffer_size as usize
+                    && b.indices.len() * 4 <= self.device.limits().max_buffer_size as usize,
+                "near car individual GPU buffer limit"
+            );
+        }
+        let scene = self.source_scene.as_ref().map(|s| Scene {
+            token: s.city_token().clone(),
+            profile: s.profile(),
+            samples: s.sample_count(),
+        });
+        if let Some(s) = &self.source_scene {
+            self.check_source_owner(s)?;
+        }
+        let shared = if let Some(s) = &scene {
+            let light = self
+                .shared_lighting
+                .as_ref()
+                .context("near car shared light missing")?;
+            Some(
+                if s.profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                    &self
+                        .shared_atmosphere
+                        .as_ref()
+                        .context("near car atmosphere missing")?
+                        .layout
+                } else {
+                    light.layout()
+                },
+            )
+        } else {
+            None
+        };
+        let hatch = self
+            .hatch
+            .as_ref()
+            .context("near car actual registration atlas not prepared")?;
+        let (texture, sampler, registration_bytes) = hatch.registration_resources();
+        let legacy_code = shader(None)?;
+        let source_code = scene
+            .as_ref()
+            .map(|s| shader(Some(s.profile)))
+            .transpose()?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pose_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("near traffic shared source pose storage"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+                        ),
+                    },
+                    count: None,
+                }],
+            });
+        let material_layout =
+            self.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("near traffic shared existing registration atlas"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                    ],
+                });
+        let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("near traffic retained 1024 poses"),
+            size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("one near traffic pose binding"),
+            layout: &pose_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: instances.as_entire_binding(),
+            }],
+        });
+        let view = texture.create_view(&Default::default());
+        let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("one near traffic plate binding"),
+            layout: &material_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        let bodies = s
+            .bodies()
+            .iter()
+            .map(|b| Body {
+                vertices: self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("actual source near class vertices"),
+                        contents: bytemuck::cast_slice(&b.vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                indices: self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("actual source near class indices"),
+                        contents: bytemuck::cast_slice(&b.indices),
+                        usage: wgpu::BufferUsages::INDEX,
+                    }),
+                opaque: b
+                    .draws
+                    .iter()
+                    .find(|d| d.surface == Surface::Opaque)
+                    .unwrap()
+                    .indices
+                    .clone(),
+                glazing: b
+                    .draws
+                    .iter()
+                    .find(|d| d.surface == Surface::Glazing)
+                    .unwrap()
+                    .indices
+                    .clone(),
+            })
+            .collect();
+        let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
+        let source = source_code.map(|code| {
+            pipelines(
+                self,
+                code,
+                &pose_layout,
+                &material_layout,
+                shared,
+                scene.as_ref().unwrap().samples,
+            )
+        });
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submission = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        if let Some(e) = validation.or(oom) {
+            anyhow::bail!("near traffic complete GPU preparation: {e}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let ready = ReadyNearCityCars {
+            owner: s.identity(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene,
+            bodies,
+            mounts: std::array::from_fn(|i| s.get(CLASSES[i]).unwrap().wheel_mounts),
+            instances,
+            bind,
+            material,
+            registration: texture.clone(),
+            registration_bytes,
+            legacy,
+            source,
+            frame: Frame::new(),
+        };
+        ready.check(self)?;
+        Ok(ready)
+    }
+    pub fn install_near_city_cars(
+        &mut self,
+        ready: ReadyNearCityCars,
+        s: &PreparedNearTraffic,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(ready.owns(s), "near traffic model owner mismatch");
+        self.near_city_cars = Some(ready);
+        Ok(())
+    }
+    pub fn near_city_cars_ready(&self) -> bool {
+        self.near_city_cars
+            .as_ref()
+            .is_some_and(|c| c.check(self).is_ok())
+    }
+    pub fn near_city_car_status(&self) -> Option<Status> {
+        self.near_city_cars.as_ref().map(|c| c.frame.status)
+    }
+    pub fn retained_near_city_car_buffer_bytes(&self) -> u64 {
+        self.near_city_cars
+            .as_ref()
+            .map_or(0, ReadyNearCityCars::buffer_bytes)
+    }
+    /// Shared source atlas is already charged to foreground while it owns it.
+    pub fn retained_near_city_car_texture_bytes(&self) -> u64 {
+        self.near_city_cars.as_ref().map_or(0, |c| {
+            if self
+                .hatch
+                .as_ref()
+                .is_some_and(|h| h.registration_resources().0 == &c.registration)
+            {
+                0
+            } else {
+                c.registration_bytes
+            }
+        })
+    }
+    pub fn retained_near_city_car_cpu_bytes(&self) -> usize {
+        self.near_city_cars
+            .as_ref()
+            .map_or(0, ReadyNearCityCars::retained_cpu_bytes)
+    }
+    pub fn update_city_cars_with_near(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        view: NearView,
+        instances: &[Instance],
+    ) -> Result<()> {
+        self.near_city_cars
+            .as_ref()
+            .context("near traffic not prepared")?
+            .check(self)?;
+        let near = self.near_city_cars.as_mut().unwrap();
+        let far = self
+            .city_cars
+            .as_mut()
+            .context("far traffic not prepared")?;
+        let (status, ranges) = near.frame.prepare(camera, view, &near.mounts, instances)?;
+        let (cam, far_status, far_ranges) =
+            far.frame
+                .prepare(camera, aspect, &far.bounds, near.frame.far.iter().copied())?;
+        if !near.frame.packed.is_empty() {
+            self.queue
+                .write_buffer(&near.instances, 0, bytemuck::cast_slice(&near.frame.packed));
+        }
+        if !far.frame.packed.is_empty() {
+            self.queue
+                .write_buffer(&far.instances, 0, bytemuck::cast_slice(&far.frame.packed));
+        }
+        if self.profiling {
+            let mut u = self.uploads.lock().unwrap();
+            u.0 += (near.frame.packed.len() * INSTANCE_BYTES
+                + far.frame.packed.len() * super::INSTANCE_BYTES) as u64;
+            u.1 +=
+                u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
+        }
+        near.frame.commit(status, ranges, cam);
+        far.frame.camera = Some(cam);
+        far.frame.status = far_status;
+        far.frame.ranges = far_ranges;
+        Ok(())
+    }
+    pub(crate) fn check_near_city_cars_source(&self, camera: &CameraUniform) -> Result<()> {
+        if let Some(c) = &self.near_city_cars {
+            if c.frame.status.near == 0 {
+                return Ok(());
+            }
+            c.check(self)?;
+            ensure!(c.source.is_some(), "near traffic source bank not prepared");
+            if c.frame.status.near > 0 {
+                ensure!(
+                    c.frame.camera.is_some_and(
+                        |a| a.view_projection == camera.view_projection && a.eye == camera.eye
+                    ),
+                    "near traffic camera differs from packed frame"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{
+        city_identity::CityIds,
+        network::{GraphBudget, GraphLimits},
+    };
+    fn camera() -> Camera {
+        Camera {
+            eye: [0., 2., 8.],
+            target: [0., 1., 0.],
+            up: [0., 1., 0.],
+            fov: 60.,
+            near: 0.1,
+        }
+    }
+    fn mounts() -> [[f64; 16]; 8] {
+        [[
+            1.15, 0.31, -0.73, 0.21, 1.15, 0.31, 0.73, 0.21, -1.27, 0.31, -0.73, 0.21, -1.27, 0.31,
+            0.73, 0.21,
+        ]; 8]
+    }
+    fn instance(id: CityActorId, class: FourWheelClass, x: f64) -> Instance {
+        Instance {
+            id,
+            class,
+            model: glam::Mat4::from_translation(glam::vec3(x as f32, 0., 0.)).to_cols_array_2d(),
+            paint: [0.3, 0.4, 0.5, 1.],
+            lamps: 64,
+            position: [x, 0.],
+            heading: 0.,
+            forward_speed: 4.,
+            angular_velocity: 0.1,
+        }
+    }
+    fn commit(frame: &mut Frame, instances: &[Instance], view: NearView) {
+        let (s, r) = frame.prepare(camera(), view, &mounts(), instances).unwrap();
+        frame.commit(s, r, CameraUniform::new(camera(), 1.5));
+    }
+    #[test]
+    fn source_lod_hysteresis_overhead_and_uninitialized_physical_are_explicit() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 2).unwrap();
+        let a = ids.allocate().unwrap();
+        let b = ids.allocate().unwrap();
+        let mut f = Frame::new();
+        let view = NearView {
+            street: true,
+            reach: 30.,
+        };
+        let mut car = instance(a.id(), CLASSES[0], 29.);
+        car.position[1] = -8.;
+        commit(&mut f, &[car], view);
+        assert_eq!(f.status.near, 1);
+        car.position[0] = 33.;
+        commit(&mut f, &[car], view);
+        assert_eq!(f.status.near, 1);
+        let p = f.packed[0];
+        assert!(p.roll[3] >= 100000. && p.roll[3] <= 999999.);
+        assert_eq!(p.level, [0., 0., 0., 1.]);
+        assert_eq!(p.shift, [0.; 4]);
+        assert_eq!(p.doors, [0.; 4]);
+        assert!(p.roll[2] > 0.);
+        car.position[0] = 35.;
+        let mut other = instance(b.id(), CLASSES[1], 31.);
+        other.position[1] = -8.;
+        commit(&mut f, &[car, other], view);
+        assert_eq!((f.status.near, f.far.len()), (0, 2));
+        car.position[0] = 1.;
+        commit(
+            &mut f,
+            &[car],
+            NearView {
+                street: false,
+                reach: 30.,
+            },
+        );
+        assert_eq!((f.status.near, f.far.len()), (0, 1));
+    }
+    #[test]
+    fn full_capacity_reordering_and_repeated_updates_allocate_nothing() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), MAX_INSTANCES).unwrap();
+        let leases: Vec<_> = (0..MAX_INSTANCES)
+            .map(|_| ids.allocate().unwrap())
+            .collect();
+        let mut input: Vec<_> = leases
+            .iter()
+            .enumerate()
+            .map(|(i, l)| instance(l.id(), CLASSES[i % 8], (i % 20) as f64 * 0.5))
+            .collect();
+        let mut f = Frame::new();
+        let bytes = f.cpu_bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for _ in 0..32 {
+            input.rotate_left(1);
+            commit(
+                &mut f,
+                &input,
+                NearView {
+                    street: true,
+                    reach: 30.,
+                },
+            );
+        }
+        let allocations = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
+        assert_eq!(allocations, 0);
+        assert_eq!(f.status.near, MAX_INSTANCES);
+        assert_eq!(f.packed.len(), MAX_INSTANCES);
+        assert_eq!(f.cpu_bytes(), bytes);
+        assert!(f.ranges.iter().all(|r| r.end - r.start == 128));
+        println!(
+            "near pose stride={} bank={} CPUstage={} (staticgeometrychargedonce)",
+            INSTANCE_BYTES,
+            MAX_INSTANCES * INSTANCE_BYTES,
+            f.cpu_bytes()
+        );
+    }
+    #[test]
+    fn source_visual_registration_survives_missing_pose_and_bad_updates_preserve_publication() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+        let a = ids.allocate().unwrap();
+        let mut f = Frame::new();
+        let view = NearView {
+            street: true,
+            reach: 30.,
+        };
+        let mut car = instance(a.id(), CLASSES[0], 1.);
+        commit(&mut f, &[car], view);
+        let plate = f.packed[0].roll[3];
+        commit(&mut f, &[], view);
+        car.position[0] = 2.;
+        commit(&mut f, &[car], view);
+        assert_eq!(f.packed[0].roll[3], plate);
+        let status = f.status;
+        let old_history = f.history[0].motion.unwrap().registration();
+        let old_ranges = f.ranges.clone();
+        let mut invalid = car;
+        invalid.lamps = 128;
+        assert!(f.prepare(camera(), view, &mounts(), &[invalid]).is_err());
+        assert!(f.prepare(camera(), view, &mounts(), &[car, car]).is_err());
+        let mut wrong = car;
+        wrong.class = FourWheelClass::Suv;
+        assert!(f.prepare(camera(), view, &mounts(), &[wrong]).is_err());
+        // A later far-bank camera error cannot publish near counts/history.
+        let mut bad = camera();
+        bad.target = bad.eye;
+        let _ = f.prepare(bad, view, &mounts(), &[car]).unwrap();
+        assert!(
+            super::super::Frame::new()
+                .prepare(bad, 1.5, &[[[-1.; 3], [1.; 3]]; 8], f.far.iter().copied())
+                .is_err()
+        );
+        assert_eq!(f.status.near, status.near);
+        assert_eq!(f.ranges, old_ranges);
+        assert_eq!(f.history[0].motion.unwrap().registration(), old_history);
+        drop(a);
+        let b = ids.allocate().unwrap();
+        car.id = b.id();
+        car.position[0] = 7.;
+        commit(&mut f, &[car], view);
+        assert_eq!(f.history.len(), 1);
+        assert_ne!(f.packed[0].roll[3], plate);
+    }
+    #[test]
+    fn all_source_variants_layout_and_cold_future_validate_without_device() {
+        for profile in [
+            None,
+            Some(SourceProfile::BaseLightingNoPost),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost),
+        ] {
+            let code = shader(profile).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+            let (_, t) = module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some("Hatch"))
+                .unwrap();
+            let wgpu::naga::TypeInner::Struct { span, .. } = t.inner else {
+                panic!()
+            };
+            assert_eq!(span as usize, INSTANCE_BYTES);
+            assert!(code.contains("var<storage,read> cars:array<Hatch>"));
+            assert!(code.contains("let car=cars[instance]"));
+            assert!(!code.contains("var<uniform> car:Hatch"));
+        }
+        validate_limits(&wgpu::Limits::default()).unwrap();
+        assert!(
+            validate_limits(&wgpu::Limits {
+                max_storage_buffers_per_shader_stage: 0,
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert_eq!(vertex_layout().array_stride, 52);
+        assert_eq!(INSTANCE_BYTES, 144);
+        fn compile_send(r: &Renderer, s: &PreparedNearTraffic) {
+            fn send(_: impl Send) {}
+            send(r.prepare_near_city_cars(s));
+        }
+        let _ = compile_send;
+    }
+}

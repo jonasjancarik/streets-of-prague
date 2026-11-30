@@ -7,6 +7,7 @@ use sop_world::models::traffic::{CLASSES, PreparedTrafficBodies};
 use std::{mem::size_of, ops::Range};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
+pub mod near;
 pub const MAX_CANDIDATES: usize = 16384;
 pub const INSTANCE_BYTES: usize = 80;
 pub const VERTEX_WGSL: &str = include_str!("../../../shaders/traffic_vertex.wgsl");
@@ -439,6 +440,11 @@ impl Renderer {
         cars.frame.camera = Some(camera);
         cars.frame.status = status;
         cars.frame.ranges = ranges;
+        // The original API is the complete all-far fallback. Retire any prior
+        // near publication only AFTER this full replacement packs successfully.
+        if let Some(near) = &mut self.near_city_cars {
+            near.clear_draws();
+        }
         Ok(())
     }
 }

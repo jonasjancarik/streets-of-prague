@@ -55,3 +55,75 @@ overhead traffic checks, source camera-distance LOD, real wheel motion, fallback
 removal without double draws, and actual device recreation. Drivers, formed
 replacement, full reflection/weather/dent/local-lamp behavior and performance
 remain explicit until their real consumers are integrated.
+
+## Native renderer hookup
+
+Prepare the optional bank after the far traffic bank, foreground formed hatch
+(registration atlas owner) and any SourceScene have been installed:
+
+```rust,ignore
+let ready = renderer.prepare_near_city_cars(&prepared).await?;
+renderer.install_near_city_cars(ready, &prepared)?;
+renderer.update_city_cars_with_near(camera, aspect,
+    sop_render::near_city_cars::NearView { street, reach: 30. }, &instances)?;
+```
+
+`reach` is explicit source graphics input: 12/16/20/30/40/60 for lowest through
+max. The host supplies actual street-vs-overhead view policy. Each borrowed input
+slice contains `Instance { id, class, model, paint, lamps, position, heading,
+forward_speed, angular_velocity }`. Model is the real current rigid traffic
+transform, position/heading are current map-space Car x/y/h, forward speed is the
+actual velocity projection, angular velocity is Car.w, and paint is retained
+linear RGBA with alpha 1. Lamps are the host's actual source night/braking bits.
+The renderer never reads the uninitialized NPC Physical origin or invents
+suspension travel. Existing far-only update remains available when the cache or
+near bank is missing/rejected. The host must use that path for every car until
+the complete near bank is ready.
+Successful use of the original far-only API also clears the previous near draw
+publication, so falling back after an optional resource failure cannot draw both
+bodies. Retained visual wheel/plate identity is preserved for a later retry.
+
+All eight immutable GPU bodies use the exact 52-byte geometry stream. One
+144-byte source pose per instance drives wheels, paint, lamps and closed ordinary
+doors; no per-car GPU resources or bindings exist. The full 1,024-instance bank
+uses 8,851,508 buffer bytes; its registration texture is the existing foreground
+atlas, charged once. If that foreground owner is removed/replaced while an old
+bank still retains the atlas, the renderer's texture accounting charges that
+remaining old resource and readiness fails. CPU staging/history is 577,920 bytes,
+separate from the retained 8,712,774-byte immutable CPU source. Renderer aggregate
+buffer/texture totals include these named line items once. Logical GPU preparation
+payload is capped at 32 MiB; format/storage/device limits and source profile's actual
+1x/4x samples are checked before readiness. All static resources are prepared
+cold; a bounded 30-second submission wait completes them before install.
+
+LOD uses the actual camera's horizontal distance and source KEEP=1.15 hysteresis.
+Near actors are removed from the far instance stream in the same checked update;
+all overhead actors use far geometry. Both CPU partitions must succeed before
+either GPU write or published count changes. The source opaque page draws with
+depth writes, and 0.7-alpha source glazing draws after opaque actors without
+depth writes. Both current SourceScene profiles reuse the foreground's coherent
+Phong/lighting/fog behavior and current camera. The original foreground shader
+and occupied car detail remain separate.
+
+Source visual registrations are not a new save/simulation registration claim:
+CarPool's real `wheelTravel` hashes rounded x/y on the first near render, consumes
+no RNG, and retains the result alongside roll phase for that Car. This renderer
+does the same per generation-qualified CityActorId. Temporarily absent poses
+retain that visual state; a recycled native CityIds slot replaces its older
+generation. History is bounded to the current native registry's 1,024 slots.
+
+`near_city_cars_ready()`, `near_city_car_status()` and
+`retained_near_city_car_{buffer,texture,cpu}_bytes()` expose readiness/accounting.
+Near status `far` counts far candidates; `city_car_status().visible` remains the
+actually culled far count. DrawStats separately reports near draws/instances.
+Source window/capture calls must first update both banks for the same actual
+camera/aspect; a mismatch rejects the draw before query reservation or writes.
+Recreated renderer/source resources need a fresh ready bank from the retained
+CPU Arc; target resize alone keeps the scene owner. No cache IO or GPU preparation
+runs during ordinary frame updates.
+
+Focused CPU tests validate legacy/base-light/atmosphere shaders and pose layout,
+full-capacity allocation-free reordering, source LOD, positive NPC registration
+(no suspension shader branch), absent/recycled IDs and failed publication.
+Root still owns live Vulkan/4x TPV/eye/overhead checks and device recreation;
+neither CPU checks nor pre-formed detail complete the full near-car presentation.
