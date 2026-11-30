@@ -307,7 +307,7 @@ impl Filter {
     }
 }
 pub(super) struct Prepared {
-    noise: Vec<f32>,
+    noise: Arc<[f32]>,
     wave: [Vec<f32>; 8],
     curve: [[f32; 1024]; 8],
     sine: Vec<f32>,
@@ -325,7 +325,7 @@ impl Prepared {
                 seed = seed * 16807 % 2147483647;
                 (seed as f64 / 2147483647.0 * 2.0 - 1.0) as f32
             })
-            .collect();
+            .collect::<Arc<[f32]>>();
         // Source createPeriodicWave defaults to fixed peak normalization.
         let wave = std::array::from_fn(|kind| {
             let mut wave: Vec<f64> = (0..TABLE)
@@ -708,6 +708,9 @@ pub struct Foreground {
     epoch: u64,
 }
 impl Foreground {
+    pub(super) fn noise(&self) -> Arc<[f32]> {
+        self._prepared.noise.clone()
+    }
     pub(super) fn new(seed: u64) -> (Self, Mixer) {
         let shared = Arc::new(Shared::new());
         let prepared = Arc::new(Prepared::new(seed));

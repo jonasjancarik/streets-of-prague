@@ -60,6 +60,19 @@ pub use siren::{
     Listener as SirenListener, Stats as SirenStats, Submit as SirenSubmission,
 };
 mod wave;
+#[allow(
+    dead_code,
+    reason = "Explicit weather snapshots await an actual integration-owned Weather producer"
+)]
+mod weather;
+#[allow(
+    unused_imports,
+    reason = "Integration owner admits complete weather audio inputs"
+)]
+pub use weather::{
+    Error as WeatherError, Frame as WeatherFrame, Stats as WeatherStats,
+    Submit as WeatherSubmission,
+};
 /// Rate of the retained software context, before the OS sink resamples output.
 pub const CONTEXT_SAMPLE_RATE: u32 = 44_100;
 use anyhow::{Context, Result, ensure};
@@ -190,6 +203,7 @@ pub struct Sound {
     foreground: foreground::Foreground,
     horn: horn::Control,
     sirens: siren::Control,
+    weather: weather::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
@@ -223,11 +237,14 @@ impl Sound {
             .map_or(1, |d| d.as_nanos() as u64)
             | 1;
         let (foreground, mixer) = foreground::Foreground::new(random % 2_147_483_646 + 1);
+        let (weather, weather_dsp) =
+            weather::Control::new(foreground.noise(), || uniform(&mut random))
+                .map_err(|e| anyhow::anyhow!("source weather initialization: {e:?}"))?;
         let (horn, horn_dsp) = horn::Control::new();
         let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
         events.attach_mix(mix.shared.clone());
-        sink.mixer().add(Voice::with_sirens(
+        sink.mixer().add(Voice::with_weather(
             clips.clone(),
             parameters.clone(),
             events.shared.clone(),
@@ -235,6 +252,7 @@ impl Sound {
             processor,
             horn_dsp,
             siren_dsp,
+            weather_dsp,
         ));
         Ok(Self {
             _sink: sink,
@@ -243,6 +261,7 @@ impl Sound {
             foreground,
             horn,
             sirens,
+            weather,
             mix,
             _clips: clips,
             random,
@@ -266,6 +285,7 @@ impl Sound {
         self.foreground.set_state(gate, quiet);
         self.horn.set_state(gate);
         self.sirens.set_state(gate);
+        self.weather.set_state(gate);
         if gate.running {
             self.mix.set_state(gate, quiet);
         }
@@ -295,6 +315,7 @@ impl Sound {
         self.foreground.begin_epoch(epoch);
         self.horn.begin_epoch(epoch);
         self.sirens.begin_epoch(epoch);
+        self.weather.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
     pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
@@ -357,6 +378,14 @@ impl Sound {
     pub fn siren_stats(&self) -> SirenStats {
         self.sirens.stats()
     }
+    pub fn weather(&mut self, frame: WeatherFrame) -> WeatherSubmission {
+        let time = self.mix.clock_frames();
+        self.weather
+            .submit(frame, time, || uniform(&mut self.random))
+    }
+    pub fn weather_stats(&self) -> WeatherStats {
+        self.weather.stats()
+    }
 }
 #[allow(
     dead_code,
@@ -383,6 +412,7 @@ pub struct Voice {
     foreground: foreground::Mixer,
     horn: horn::Dsp,
     sirens: siren::Dsp,
+    weather: Option<weather::Dsp>,
     mix: mixer::Processor,
     right: Option<f32>,
 }
@@ -432,9 +462,28 @@ impl Voice {
             foreground,
             horn,
             sirens,
+            weather: None,
             mix,
             right: None,
         }
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Private prepared voice assembly keeps existing qualified test constructors unchanged"
+    )]
+    fn with_weather(
+        clips: Arc<Vec<Clip>>,
+        parameters: Arc<Parameters>,
+        shared: Arc<oneshot::Shared>,
+        foreground: foreground::Mixer,
+        mix: mixer::Processor,
+        horn: horn::Dsp,
+        sirens: siren::Dsp,
+        weather: weather::Dsp,
+    ) -> Self {
+        let mut voice = Self::with_sirens(clips, parameters, shared, foreground, mix, horn, sirens);
+        voice.weather = Some(weather);
+        voice
     }
 }
 impl Iterator for Voice {
@@ -460,6 +509,7 @@ impl Iterator for Voice {
         for (channel, siren) in sirens.into_iter().enumerate() {
             buses[Bus::Horns as usize][channel] += siren;
         }
+        buses[Bus::Weather as usize] = [self.weather.as_mut().map_or(0.0, weather::Dsp::sample); 2];
         let output = self.mix.frame(buses);
         self.right = Some(output[1]);
         Some(output[0])

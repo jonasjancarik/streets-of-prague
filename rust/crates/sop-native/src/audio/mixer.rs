@@ -108,6 +108,11 @@ impl Queue {
         }
     }
     pub(super) fn push(&self, words: [u64; WORDS]) -> bool {
+        self.push_with(|| words)
+    }
+    /// Reserve before preparing event randomness. The infallible producer must
+    /// publish an inert packet if validation of injected randomness fails.
+    pub(super) fn push_with(&self, prepare: impl FnOnce() -> [u64; WORDS]) -> bool {
         // Bounded CAS attempts. A stalled producer cannot make the callback wait.
         for _ in 0..CAP {
             let at = self.tail.load(Ordering::Relaxed);
@@ -127,7 +132,7 @@ impl Queue {
             {
                 continue;
             }
-            for (p, w) in slot.words.iter().zip(words) {
+            for (p, w) in slot.words.iter().zip(prepare()) {
                 p.store(w, Ordering::Relaxed);
             }
             slot.sequence.store(at.wrapping_add(1), Ordering::Release);
