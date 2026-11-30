@@ -24,13 +24,24 @@ struct Cached {
     side: Option<Side>,
     values: Option<[f64; 3]>,
 }
-struct Bender<'a, P> {
-    source: &'a mut P,
-    settings: BendSettings<'a>,
+pub(super) struct Bender<'a, P> {
+    pub(super) source: &'a mut P,
+    pub(super) settings: BendSettings<'a>,
     cache: Vec<Cached>,
     said: Midpoints,
 }
-impl<P: BendSource> Bender<'_, P> {
+impl<'a, P: BendSource> Bender<'a, P> {
+    pub(super) fn new(source: &'a mut P, settings: BendSettings<'a>) -> Self {
+        Bender {
+            source,
+            settings,
+            cache: Vec::new(),
+            said: Midpoints {
+                entries: Vec::new(),
+                len: 0,
+            },
+        }
+    }
     fn of(
         &mut self,
         p: &[[f64; 3]],
@@ -65,7 +76,7 @@ impl<P: BendSource> Bender<'_, P> {
         self.cache[i].values = Some(values);
         Ok(values)
     }
-    fn bent(
+    pub(super) fn bent(
         &mut self,
         p: &[[f64; 3]],
         i: usize,
@@ -111,7 +122,7 @@ impl<P: BendSource> Bender<'_, P> {
         self.said.len += 1;
         Ok(bent)
     }
-    fn road(
+    pub(super) fn road(
         &self,
         p: &[[f64; 3]],
         i: usize,

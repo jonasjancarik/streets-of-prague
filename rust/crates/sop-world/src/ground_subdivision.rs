@@ -3,8 +3,10 @@
 use std::mem::size_of;
 mod bending;
 mod conform;
+mod refinement;
 pub use bending::{BendSettings, BendSource, prepare_bent};
 pub use conform::{Conformed, conform};
+pub use refinement::{Raster, RefinementSettings, RefinementSource, prepare_refined};
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub vertices: usize,
@@ -224,10 +226,34 @@ pub fn prepare<E>(
     prepare_with(g, max, also, limits, 0, 0)
 }
 fn prepare_with<E>(
+    g: Geometry,
+    max: f64,
+    also: Option<impl FnMut(&[[f64; 3]], usize, usize, f64, &mut Budget) -> Result<bool, Error<E>>>,
+    limits: Limits,
+    extra_bytes: usize,
+    extra_work: usize,
+) -> Result<Prepared, Error<E>> {
+    prepare_state(
+        g,
+        max,
+        &mut (),
+        |_, _| Ok(()),
+        also.map(|mut f| {
+            move |_: &mut (), p: &[[f64; 3]], i, j, d2, b: &mut Budget| f(p, i, j, d2, b)
+        }),
+        limits,
+        extra_bytes,
+        extra_work,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn prepare_state<S, E>(
     mut g: Geometry,
     max: f64,
+    state: &mut S,
+    initialize: impl FnOnce(&mut S, &mut Budget) -> Result<(), Error<E>>,
     mut also: Option<
-        impl FnMut(&[[f64; 3]], usize, usize, f64, &mut Budget) -> Result<bool, Error<E>>,
+        impl FnMut(&mut S, &[[f64; 3]], usize, usize, f64, &mut Budget) -> Result<bool, Error<E>>,
     >,
     limits: Limits,
     extra_bytes: usize,
@@ -277,6 +303,7 @@ fn prepare_with<E>(
     {
         return Err(Error::Invalid);
     }
+    initialize(state, &mut b)?;
     let max2 = max * max;
     let mut passes = 0;
     for _ in 0..12 {
@@ -300,7 +327,7 @@ fn prepare_with<E>(
                     true
                 } else if let Some(refine) = &mut also {
                     b.take(1)?;
-                    refine(&g.positions, i, j, d2, &mut b)?
+                    refine(state, &g.positions, i, j, d2, &mut b)?
                 } else {
                     false
                 };

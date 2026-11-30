@@ -61,6 +61,11 @@ must precede the bend callback in its original short-circuit order where enabled
 cuts, raster-road refinement, conformity and final draping remain separate gates.
 This component composition does not certify a complete native ground layer.
 
+The complete step/raster/road/bend subdivision predicates are now additionally
+qualified together under the same kernel budget; see
+[combined refinement](rust-ground-refinement.md). Arrangement cuts, final
+draping and complete native layer publication remain gates.
+
 ```text
 node scripts/rust-reference-ground-subdivision.mjs --check
 scripts/rust.ps1 test -p sop-world --test ground_subdivision --locked --offline

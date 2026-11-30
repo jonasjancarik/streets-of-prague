@@ -1014,3 +1014,22 @@ actual scripted device destructions while retaining CPU game/world/save state,
 including two pending-work surface-fault drains. General hardware/platform loss
 and complete-scene performance remain gates; see
 [native device recovery](rust-native-device-loss.md).
+
+Combined step-crossing, road-box, raster-road and bend refinement now matches
+360 source cases and 36,467 ordered provider calls under the existing subdivision
+budget. Arrangement cuts and complete native layer publication remain open; see
+[combined refinement](rust-ground-refinement.md).
+
+Full sign-file decoding preserves all three source maps and unsupported raw
+values; native projection refuses unsupported values explicitly. Parking signs
+add 53 source cases, 163 tile jobs and 468 ordered catalogue requests, including
+private owner/version checks, replacement and graph retirement. Native geometry,
+atlas, colliders and registration remain gates; see [sign reader](rust-sign-reader.md)
+and [parking signs](rust-parking-signs.md).
+
+Radio preferences/control and the private retained speaker/static DSP now match
+source effects and 29 raw/shared graph cases. Root focused control, allocation
+and DSP tests pass. This is not live radio transport/decoding or native settings
+admission; see [radio DSP](rust-radio-dsp-audio.md). A source-observed mixer fix
+now publishes time at completed quantum boundaries instead of one quantum late;
+see [audio clock](rust-audio-context-clock.md).
