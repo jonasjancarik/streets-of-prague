@@ -10,6 +10,7 @@ pub mod chunks;
 #[cfg(feature = "compat")]
 pub mod codecs;
 pub mod drape;
+pub mod furniture_placement;
 pub mod geo;
 pub mod landmark_roofs;
 pub mod levels;
