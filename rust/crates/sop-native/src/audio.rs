@@ -40,14 +40,6 @@ pub use foreground::{
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[cfg(test)]
 mod lifecycle;
-// Root adds the production module in main.rs when wiring its actual controls.
-#[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "Root owns production preference module declaration and host wiring"
-)]
-#[path = "native_audio_preferences.rs"]
-mod native_audio_preferences;
 #[allow(
     dead_code,
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"

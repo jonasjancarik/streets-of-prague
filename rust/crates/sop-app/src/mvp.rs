@@ -173,6 +173,18 @@ pub enum Command {
     Audio {
         on: bool,
     },
+    /// Source sound settings; storage is opt-in through the native profile.
+    AudioVolume {
+        bus: crate::persistence::preferences::Bus,
+        value: f64,
+    },
+    AudioAnc {
+        on: bool,
+    },
+    /// Retains source intent; a live radio producer is a separate admission.
+    AudioRadio {
+        on: bool,
+    },
     /// Opt-in harness equivalent of the constructor's actual start gesture.
     AudioStart,
     /// Same held/release input as the source foreground horn key.

@@ -105,8 +105,29 @@ submission after storage failure. Diagnostics are bounded strings and exposed
 separately; no automatic migration/default write is performed. Storage and
 settings commands run on the host control path, never the audio callback.
 
-Until the integration owner adds `mod native_audio_preferences;` to main.rs,
-audio.rs includes this new module only under cfg(test) to compile its CPU tests.
-Remove that test-only declaration when adding the production declaration, to
-avoid running its tests twice. This slice does not claim live native settings
-controls, a radio backend, device acceptance, or complete Stage 9 release gates.
+## Native host integration
+
+The normal native host now loads this session once, using the existing opt-in
+`--save-dir` profile. No default profile is opened or written. The actual Sound
+constructor receives the loaded mix, ANC and effective on value; attachment
+checks that same configuration without automation replay. Source clock intent
+is loaded independently from the permanent `--mute` output override.
+
+The normal M key and existing `audio` command use the same stored sound toggle.
+Typed `audio_volume {bus,value}`, `audio_anc {on}` and `audio_radio {on}` commands
+bind the supported source preferences. All nine source bus names are accepted.
+Radio retains intent and reports RadioUnavailable; no radio backend is invented.
+Context observations and toggle completion synchronize flags without master/quiet
+replay; later ordinary source updates remain distinct automation operations.
+Status reports stored intent, effective output, attachment, independent storage
+diagnostics and the last persistence/runtime/context receipt. Reads create no
+preference writes, and unrelated camera/handling keys are retained unchanged.
+
+`node scripts/rust-audio-preferences-smoke.mjs` passed four sequential actual
+native sessions with isolated profiles: stored-off configuration, edits/reload,
+forced mute without context creation, and a non-directory profile failure whose
+runtime parameter still queued. The failed-profile probe deliberately terminates
+its own process after observations, because it cannot complete a final save;
+the other sessions use ordinary shutdown. All 86 native tests pass, with the HTTP
+adapter's loopback test requiring the usual socket permission. Full menus,
+localized settings UI, radio, OS interruption and product release gates remain.

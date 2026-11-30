@@ -904,7 +904,8 @@ canonical encoded/output hashes and a 64 MiB allocation regression gate bound
 native admission. No new raw atlas is needed. The separate native atmosphere
 profile now passes actual GPU/readback and host/lifecycle checks; see
 [native atmosphere](rust-native-atmosphere.md). Complete scene, stars,
-transparent fog and performance gates remain explicit. See
+other transparent families and performance gates remain explicit. Actual hatch
+glazing now passes bounded source readbacks; see [glazing](rust-hatch-glazing-check.md). See
 [sky composition](rust-sky-composition.md) and [sky admission](rust-sky-admission.md).
 
 The retained seven-loop ambience backend is integrated. All 64 selected native
@@ -922,3 +923,9 @@ native source impact producer still requires the complete movement world; the
 MVP's aggregate impact value is not an event substitute. See
 [crash DSP](rust-crash-dsp-audio.md). Source and packaged audio notices cover the
 adapted Chromium compressor and resampling kernels.
+
+Native sound preferences now load into the actual constructor and persist normal
+mute/control edits through the existing opt-in profile. Four isolated actual
+native sessions check reload, forced mute and independent storage/runtime errors.
+Menus/localization, radio and platform release acceptance remain open; see
+[native audio preferences](rust-native-audio-preferences.md).

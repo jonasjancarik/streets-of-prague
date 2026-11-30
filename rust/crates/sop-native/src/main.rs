@@ -5,6 +5,7 @@ mod civil_time;
 mod lighting;
 mod native_ambience;
 mod native_audio;
+mod native_audio_preferences;
 mod navigation;
 mod presentation;
 mod profiling;
@@ -234,6 +235,8 @@ struct App {
     ambience: native_ambience::State,
     scene_epoch: u32,
     audio_clock: sop_app::sound::SourceContextClock,
+    audio_preferences: native_audio_preferences::Session,
+    audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_hidden: bool,
     audio_start_listener: bool,
     audio_pending: Option<Vec<audio::Clip>>,
@@ -315,18 +318,27 @@ impl App {
         match request {
             ContextRequest::None => {}
             ContextRequest::Create => {
+                if !self.audio_preferences.can_create_context() {
+                    return;
+                }
                 let Some(clips) = &self.audio_pending else {
                     return;
                 };
+                let initial = self.audio_preferences.initial_mix();
                 match audio::Sound::open_with_mix(
                     clips.clone(),
-                    audio::MixVolumes::default(),
-                    false,
-                    self.audio_clock.on(),
+                    initial.volumes,
+                    initial.anc,
+                    initial.effective_on,
                 ) {
                     Ok(mut sound) => {
+                        if let Err(error) = self.audio_preferences.attach(&sound, initial) {
+                            self.audio_error =
+                                Some(format!("audio preferences attachment: {error:?}"));
+                            return;
+                        }
                         sound.begin_epoch(self.audio_events.epoch());
-                        sound.set_state(self.audio_gate(true), false);
+                        sound.sync_source_state(self.audio_gate(true), false);
                         self.audio_clock
                             .created(f64::from(audio::CONTEXT_SAMPLE_RATE), ContextState::Running)
                             .expect("actual positive-rate new software context");
@@ -346,7 +358,7 @@ impl App {
                     let running = request == ContextRequest::Resume;
                     // The native software callback clock is applied synchronously;
                     // this does not claim an OS device-interruption notification.
-                    sound.set_state(self.audio_gate(running), false);
+                    sound.sync_source_state(self.audio_gate(running), false);
                     assert!(self.audio_clock.observe(if running {
                         ContextState::Running
                     } else {
@@ -364,6 +376,73 @@ impl App {
                 self.audio_start_listener = false;
             }
         }
+    }
+    fn finish_audio_preference(
+        &mut self,
+        receipt: native_audio_preferences::Receipt,
+    ) -> Result<()> {
+        use sop_app::sound::{ContextRequest, ContextState};
+        self.audio_preference_receipt = Some(receipt);
+        if receipt.host_sync_required {
+            let running = match receipt.context {
+                ContextRequest::None => self.audio_clock.running(),
+                ContextRequest::Resume => true,
+                ContextRequest::Suspend => false,
+                ContextRequest::Create => {
+                    anyhow::bail!("source toggle cannot invent context creation")
+                }
+            };
+            if let Some(sound) = &self.sound {
+                // The module has already attempted the ordered master command.
+                // Apply actual software-context and producer flags without an
+                // extra master/quiet target, including after a reported Full.
+                sound.sync_source_state(self.audio_gate(running), false);
+                if receipt.context != ContextRequest::None {
+                    anyhow::ensure!(
+                        self.audio_clock.observe(if running {
+                            ContextState::Running
+                        } else {
+                            ContextState::NotRunning
+                        }),
+                        "source audio context absent"
+                    );
+                }
+            }
+        }
+        if matches!(
+            receipt.runtime,
+            native_audio_preferences::RuntimeOutcome::Parameter(
+                audio::MixSubmit::Full | audio::MixSubmit::Invalid
+            )
+        ) {
+            anyhow::bail!("audio parameter command rejected: {:?}", receipt.runtime);
+        }
+        Ok(())
+    }
+    fn audio_preference(
+        &mut self,
+        edit: sop_app::persistence::preferences::PreferenceEdit,
+    ) -> Result<()> {
+        let receipt = self
+            .audio_preferences
+            .apply(edit, &mut self.audio_clock, self.sound.as_ref())
+            .map_err(|e| anyhow::anyhow!("audio preference: {e:?}"))?;
+        self.finish_audio_preference(receipt)
+    }
+    fn set_audio_on(&mut self, on: bool) -> Result<()> {
+        let receipt = self
+            .audio_preferences
+            .set_sound(on, &mut self.audio_clock, self.sound.as_ref())
+            .map_err(|e| anyhow::anyhow!("audio preference: {e:?}"))?;
+        self.finish_audio_preference(receipt)
+    }
+    fn audio_preferences_status(&self) -> serde_json::Value {
+        let p = self.audio_preferences.audio();
+        let d = self.audio_preferences.diagnostics();
+        serde_json::json!({"on":p.on,"effective_on":self.audio_preferences.effective_on(),"volumes":p.volumes,"anc":p.anc,"radio_on":p.radio_on,"radio_available":false,
+            "attached":self.audio_preferences.attached(),"profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),"open_error":self.audio_preferences.open_error(),
+            "read_failures":d.read_failures,"last_read_error":d.last_read_error,"last_write_error":d.last_write_error,
+            "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
     }
     fn sync_audio_state(&mut self) {
         let hidden = self.suspended || self.occluded;
@@ -1648,9 +1727,29 @@ impl App {
                 }
             }
             Command::Audio { on } => {
-                if on != self.audio_clock.on() {
-                    let request = self.audio_clock.toggle();
-                    self.audio_request(request);
+                if let Err(e) = self.set_audio_on(on) {
+                    error = Some(e.to_string());
+                }
+            }
+            Command::AudioVolume { bus, value } => {
+                if let Err(e) = self.audio_preference(
+                    sop_app::persistence::preferences::PreferenceEdit::Volume(bus, value),
+                ) {
+                    error = Some(e.to_string());
+                }
+            }
+            Command::AudioAnc { on } => {
+                if let Err(e) = self
+                    .audio_preference(sop_app::persistence::preferences::PreferenceEdit::Anc(on))
+                {
+                    error = Some(e.to_string());
+                }
+            }
+            Command::AudioRadio { on } => {
+                if let Err(e) = self
+                    .audio_preference(sop_app::persistence::preferences::PreferenceEdit::Radio(on))
+                {
+                    error = Some(e.to_string());
                 }
             }
             Command::AudioStart => self.audio_gesture(),
@@ -1788,12 +1887,17 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
         self.failure = Some(message);
         event_loop.exit();
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        self.audio_preferences.detach();
     }
 }
 impl ApplicationHandler<Event> for App {
@@ -2154,8 +2258,9 @@ impl ApplicationHandler<Event> for App {
                                 }
                             }
                             KeyCode::KeyM if self.streaming.is_some() => {
-                                let request = self.audio_clock.toggle();
-                                self.audio_request(request);
+                                if let Err(error) = self.set_audio_on(!self.audio_clock.on()) {
+                                    tracing::warn!(%error,"audio setting rejected");
+                                }
                             }
                             KeyCode::Space if !self.game.driving && !self.game.paused => {
                                 self.input.jump = true
@@ -2825,6 +2930,16 @@ fn main() -> Result<()> {
     let progress =
         sop_app::progress::Progress::new(civil_now.time, f64::from(civil_now.season_day))?;
     let saves = saves::Session::new(options.save_dir.clone());
+    let audio_preferences = native_audio_preferences::Session::load(
+        options.save_dir.as_deref(),
+        options.mute,
+        sop_app::persistence::preferences::LoadContext {
+            lang_query: None,
+            host_language: "en",
+            view_flags: Default::default(),
+        },
+    );
+    let audio_clock = sop_app::sound::SourceContextClock::new(audio_preferences.audio().on);
     tracing::info!(
         at_millis = civil_now.at_millis,
         prague_day = civil_now.time.day,
@@ -2860,7 +2975,9 @@ fn main() -> Result<()> {
         audio_events: native_audio::Events::default(),
         ambience: native_ambience::State::new(streamed && !mute),
         scene_epoch: 1,
-        audio_clock: sop_app::sound::SourceContextClock::new(true),
+        audio_clock,
+        audio_preferences,
+        audio_preference_receipt: None,
         audio_hidden: false,
         audio_start_listener: true,
         audio_pending: None,
@@ -2923,6 +3040,7 @@ fn main() -> Result<()> {
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
         metadata["detailed_avatar"] = detailed_avatar;
         metadata["shared_lighting"] = shared_lighting;
+        metadata["audio_preferences"] = app.audio_preferences_status();
         metadata["retained_texture_bytes"] =
             gpu.map(|g| g.renderer.retained_texture_bytes()).into();
         metadata["tunnel_texture_gpu_bytes"] = gpu
@@ -2943,7 +3061,7 @@ fn main() -> Result<()> {
         }
         app.profiler.write(path, metadata)?;
     }
-    if let Some(error) = app.failure {
+    if let Some(error) = app.failure.take() {
         anyhow::bail!(error);
     }
     Ok(())
