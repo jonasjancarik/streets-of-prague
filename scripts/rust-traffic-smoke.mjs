@@ -2,6 +2,7 @@
 // global RNG, audio, visual-quality or performance qualification is implied.
 // Build current release first; --facade-cache=PATH must name the directed cache.
 // --noon seeds only clock through an isolated native manual save/resume.
+// --seconds=10..60 controls ordinary idle simulation (default30), not wall time.
 import {spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync, existsSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -15,6 +16,8 @@ import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
 const noon=process.argv.includes('--noon');
+const seconds=Number(option('seconds')??30);
+assert(Number.isInteger(seconds)&&seconds>=10&&seconds<=60,'--seconds must be an integer from10 to60');
 assert(option('facade-cache'), 'pass --facade-cache=PATH for the existing directed local cache');
 const facadeCache = resolve(root, option('facade-cache'));
 assert(statSync(facadeCache).isDirectory(), 'facade cache must be an existing directory');
@@ -151,8 +154,11 @@ try {
   // Small real player approach; never place, reset or teleport a traffic actor.
   for(let i=0;i<45;i++)s=await step({throttle:1});
   assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
-  for(let i=0;i<600;i++){s=await step();if(i%120===119)mark(`traffic-${(i+1)/60}s`,s);}
-  assert(moved.size>0,'no city ID changed its current map transform over ten simulation seconds');
+  for(let i=0;i<seconds*60;i++){
+    s=await step();if(i%120===119)mark(`traffic-${(i+1)/60}s`,s);
+    if(i%600===599)console.log(`traffic ${(i+1)/60}/${seconds} simulation seconds: ${s.traffic.state.active} admitted, ${s.traffic.state.held_count??0} ground held, nearest ${nearest.toFixed(1)}m`);
+  }
+  assert(moved.size>0,`no city ID changed its current map transform over ${seconds} simulation seconds`);
   valid(s,true);
   for(const view of ['third','eye','overhead'])await shot(`traffic-${view}`,view);
   for(const [i,yaw]of [Math.PI/2,Math.PI,-Math.PI/2].entries()){
@@ -175,7 +181,7 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:false,global_source_parity:false,
-    visual_review_required:true,binary,binary_sha256:binaryHash,facade_cache:facadeCache,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }finally{
