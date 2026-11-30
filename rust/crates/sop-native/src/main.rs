@@ -3262,6 +3262,13 @@ impl App {
             return Ok(());
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        match bridge
+            .presentation_readiness(motion, traffic, &world)
+            .map_err(|e| anyhow::anyhow!("cycle presentation readiness: {e:?}"))?
+        {
+            native_motion_bridge::PresentationReadiness::Ready => {}
+            native_motion_bridge::PresentationReadiness::SupportUnavailable => return Ok(()),
+        }
         bridge
             .advance_cycle_presentation(traffic, motion, dt)
             .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
