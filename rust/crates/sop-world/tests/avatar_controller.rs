@@ -1,0 +1,262 @@
+use glam::DMat4;
+use serde_json::Value;
+use sop_world::models::avatar::{
+    AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarSeat, AvatarSource,
+    AvatarVisualInput,
+};
+fn data(name: &str) -> Vec<u8> {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../public/rocketbox")
+            .join(name),
+    )
+    .unwrap()
+}
+fn values<const N: usize>(v: &Value) -> [f64; N] {
+    std::array::from_fn(|i| v[i].as_f64().unwrap())
+}
+fn input(v: &Value) -> AvatarVisualInput<'_> {
+    AvatarVisualInput {
+        target: DMat4::from_cols_array(&values(&v["target"])),
+        dt: v["dt"].as_f64().unwrap(),
+        camera_forward: values(&v["camera_forward"]),
+        idle_choice: v["idle_choice"].as_f64().unwrap(),
+        seat: if v["seat"].is_object() {
+            let s = &v["seat"];
+            Some(AvatarSeat {
+                seat: DMat4::from_cols_array(&values(&s["seat"])),
+                door: values(&s["door"]),
+                elapsed: s["elapsed"].as_f64().unwrap(),
+                duration: s["duration"].as_f64().unwrap(),
+            })
+        } else {
+            None
+        },
+        action: AvatarAction {
+            name: v["name"].as_str().unwrap(),
+            time: v["time"].as_f64().unwrap(),
+            from: v["from"].as_str(),
+            from_time: v["from_time"].as_f64().unwrap(),
+            from_weight: v["from_weight"].as_f64().unwrap(),
+            looped: v["looped"].as_bool().unwrap(),
+            from_looped: v["from_looped"].as_bool().unwrap(),
+            blend: v["blend"].as_bool().unwrap(),
+            gait: v["gait"].as_f64().unwrap(),
+            phase: v["phase"].as_f64().unwrap(),
+            foot_down: v["foot_down"].as_f64().unwrap(),
+        },
+    }
+}
+#[test]
+fn actual_life_size_claim_pose_frame_matches_moving_actions_recovery_seat_phone_and_reuse() {
+    let source =
+        AvatarSource::decode(AvatarChoice::new(0).unwrap(), &data("female-adult-01.glb")).unwrap();
+    let clips = AvatarClips::prepare(&source, &data("clips.bin"), &data("actions.bin")).unwrap();
+    let mut controller = AvatarController::new(&source, &clips, 0, 0).unwrap();
+    let fixture: Value = serde_json::from_slice(
+        &sop_world::unpack(include_bytes!(
+            "../../../tests/fixtures/avatar-controller.json.gz"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let retained = controller.retained_bytes();
+    let mut phone_frames = 0;
+    let mut queries = 0;
+    for (frame, f) in fixture["frames"].as_array().unwrap().iter().enumerate() {
+        let v = &f["input"];
+        if v["release"] == true {
+            controller.release(&source).unwrap();
+            continue;
+        }
+        let mut calls = Vec::new();
+        let mut ground = |x: f64, z: f64| {
+            calls.push([x, z]);
+            if v["ground"] == "slope" {
+                0.12 * x + 0.08 * z
+            } else {
+                0.
+            }
+        };
+        let state = controller
+            .update(&source, &clips, input(v), Some(&mut ground))
+            .unwrap();
+        let eq = |key: &str, a: f64| {
+            assert!(
+                (a - f[key].as_f64().unwrap()).abs() < 1e-10,
+                "frame {frame} {key}: {a} != {}",
+                f[key]
+            )
+        };
+        eq("speed", state.speed);
+        eq("phase", state.phase);
+        eq("stride_sign", state.stride_sign);
+        eq("stride_yaw", state.stride_yaw);
+        assert_eq!(
+            state.phone_visible,
+            f["phone"].as_bool().unwrap(),
+            "phone frame {frame}"
+        );
+        phone_frames += usize::from(state.phone_visible);
+        assert_eq!(
+            clips.clips[state.rest].key,
+            f["rest"].as_str().unwrap(),
+            "rest frame {frame}"
+        );
+        for (i, a) in state.root.to_cols_array().iter().enumerate() {
+            assert!(
+                (a - f["root"][i].as_f64().unwrap()).abs() < 1e-10,
+                "root frame {frame} value {i}"
+            );
+        }
+        assert_eq!(
+            controller.samples().len(),
+            f["samples"].as_array().unwrap().len()
+        );
+        for (a, b) in controller
+            .samples()
+            .iter()
+            .zip(f["samples"].as_array().unwrap())
+        {
+            assert_eq!(
+                clips.clips[a.clip].key,
+                b["clip"].as_str().unwrap(),
+                "registration frame {frame}"
+            );
+            assert!(
+                (a.weight - b["weight"].as_f64().unwrap()).abs() < 1e-10,
+                "weight frame {frame} {}",
+                b["clip"]
+            );
+            assert!(
+                (a.time - b["time"].as_f64().unwrap()).abs() < 1e-10,
+                "time frame {frame} {}: {} != {}",
+                b["clip"],
+                a.time,
+                b["time"]
+            );
+        }
+        assert_eq!(
+            calls.len(),
+            f["calls"].as_array().unwrap().len(),
+            "query count frame {frame}"
+        );
+        queries += calls.len();
+        for (a, b) in calls.iter().flatten().zip(
+            f["calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|v| v.as_array().unwrap()),
+        ) {
+            assert!(
+                (a - b.as_f64().unwrap()).abs() < 2e-6,
+                "query frame {frame}"
+            );
+        }
+        for (i, a) in controller
+            .evaluator()
+            .palette()
+            .iter()
+            .flatten()
+            .flatten()
+            .enumerate()
+        {
+            assert!(
+                (f64::from(*a) - f["palette"][i].as_f64().unwrap()).abs() < 2e-5,
+                "palette frame {frame} value {i}: {a} != {}",
+                f["palette"][i]
+            );
+        }
+        assert_eq!(controller.retained_bytes(), retained);
+    }
+    assert_eq!(phone_frames, 99);
+    assert!(queries > 0);
+}
+#[test]
+fn invalid_controller_inputs_preserve_previous_pose_and_visual_state() {
+    let source =
+        AvatarSource::decode(AvatarChoice::new(0).unwrap(), &data("female-adult-01.glb")).unwrap();
+    let other =
+        AvatarSource::decode(AvatarChoice::new(0).unwrap(), &data("female-adult-01.glb")).unwrap();
+    let clips = AvatarClips::prepare(&source, &data("clips.bin"), &data("actions.bin")).unwrap();
+    let other_clips =
+        AvatarClips::prepare(&source, &data("clips.bin"), &data("actions.bin")).unwrap();
+    let fixture: Value = serde_json::from_slice(
+        &sop_world::unpack(include_bytes!(
+            "../../../tests/fixtures/avatar-controller.json.gz"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let valid = input(&fixture["frames"][0]["input"]);
+    let mut controller = AvatarController::new(&source, &clips, 0, 0).unwrap();
+    controller.update(&source, &clips, valid, None).unwrap();
+    let palette = *controller.evaluator().palette();
+    let before = controller.state();
+    assert!(controller.update(&other, &clips, valid, None).is_err());
+    assert!(
+        controller
+            .update(&source, &other_clips, valid, None)
+            .is_err()
+    );
+    assert!(controller.release(&other).is_err());
+    for bad in [
+        AvatarVisualInput {
+            dt: f64::NAN,
+            ..valid
+        },
+        AvatarVisualInput {
+            target: DMat4::ZERO,
+            ..valid
+        },
+        AvatarVisualInput {
+            target: DMat4::from_translation(glam::DVec3::splat(1e300)),
+            ..valid
+        },
+        AvatarVisualInput {
+            camera_forward: [0.; 3],
+            ..valid
+        },
+        AvatarVisualInput {
+            idle_choice: 1.,
+            ..valid
+        },
+        AvatarVisualInput {
+            action: AvatarAction {
+                name: "unknown",
+                ..valid.action
+            },
+            ..valid
+        },
+        AvatarVisualInput {
+            action: AvatarAction {
+                time: f64::INFINITY,
+                ..valid.action
+            },
+            ..valid
+        },
+        AvatarVisualInput {
+            action: AvatarAction {
+                gait: -1.,
+                ..valid.action
+            },
+            ..valid
+        },
+        AvatarVisualInput {
+            seat: Some(AvatarSeat {
+                seat: DMat4::ZERO,
+                door: [0.; 2],
+                elapsed: 0.,
+                duration: 0.62,
+            }),
+            ..valid
+        },
+    ] {
+        assert!(controller.update(&source, &clips, bad, None).is_err());
+        assert_eq!(palette, *controller.evaluator().palette());
+        assert_eq!(before.root, controller.state().root);
+        assert_eq!(before.phase, controller.state().phase);
+        assert_eq!(before.speed, controller.state().speed);
+    }
+}

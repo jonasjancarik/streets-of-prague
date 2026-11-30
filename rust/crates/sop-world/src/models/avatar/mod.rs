@@ -1,6 +1,8 @@
 //! Life-size source Rocketbox preparation, separate from the simple 64-bone kit.
 //! CPU preparation is not renderer readiness or native visual qualification.
 mod clips;
+mod controller;
+pub use controller::*;
 mod source;
 pub use clips::*;
 mod sampler;

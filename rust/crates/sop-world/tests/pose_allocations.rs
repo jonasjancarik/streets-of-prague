@@ -260,6 +260,75 @@ fn source_seat_and_phone_first_visibility_and_repeated_updates_allocate_zero() {
     assert_eq!(retained, phone.retained_bytes());
 }
 #[test]
+fn source_visual_controller_first_actions_mounting_seating_and_reclaim_allocate_zero() {
+    use sop_world::models::avatar::{
+        AvatarAction, AvatarChoice, AvatarClips, AvatarController, AvatarSeat, AvatarSource,
+        AvatarVisualInput,
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+    let source = AvatarSource::decode(
+        AvatarChoice::new(0).unwrap(),
+        &std::fs::read(root.join("female-adult-01.glb")).unwrap(),
+    )
+    .unwrap();
+    let clips = AvatarClips::prepare(
+        &source,
+        &std::fs::read(root.join("clips.bin")).unwrap(),
+        &std::fs::read(root.join("actions.bin")).unwrap(),
+    )
+    .unwrap();
+    let mut controller = AvatarController::new(&source, &clips, 0, 0).unwrap();
+    let retained = controller.retained_bytes();
+    let names = [
+        "run", "jump", "fall", "idle", "getin", "bike", "moto", "getup",
+    ];
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        if i % 59 == 0 {
+            controller.release(&source).unwrap();
+        }
+        let name = names[(i / 7) % names.len()];
+        let mut ground = |x: f64, z: f64| 0.01 * x + 0.02 * z;
+        let input = AvatarVisualInput {
+            target: glam::DMat4::from_translation(glam::DVec3::new(i as f64 * 0.01, 0., 0.)),
+            action: AvatarAction {
+                name,
+                time: if name == "fall" { 99. } else { i as f64 * 0.01 },
+                from: Some("jump"),
+                from_time: 0.3,
+                from_weight: 0.4,
+                looped: matches!(name, "run" | "idle" | "bike" | "moto"),
+                from_looped: false,
+                blend: false,
+                gait: 2.,
+                phase: 0.2,
+                foot_down: 0.5,
+            },
+            seat: if i % 13 == 0 {
+                Some(AvatarSeat {
+                    seat: glam::DMat4::IDENTITY,
+                    door: [1., 2.],
+                    elapsed: 0.2,
+                    duration: 0.62,
+                })
+            } else {
+                None
+            },
+            dt: 0.016,
+            camera_forward: [1., 0., 0.],
+            idle_choice: 0.75,
+        };
+        std::hint::black_box(
+            controller
+                .update(&source, &clips, input, Some(&mut ground))
+                .unwrap(),
+        );
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(retained, controller.retained_bytes());
+}
+#[test]
 fn complete_formed_hatch_palette_first_and_reordered_updates_allocate_zero() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
     let prepared = Model::prepare_formed_hatch(

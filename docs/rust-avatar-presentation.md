@@ -222,14 +222,44 @@ model/normal suffix. One prefix write when hidden, one full write when visible
 will retain bindings and resources. This CPU slice does not implement that GPU
 path or claim its runtime behavior.
 
-## Remaining life-size contract
+## Retained foreground visual controller
 
-The remaining source visual controller owns speed/cadence/stride yaw and weight smoothing;
-it does not use the simple kit's baked vertex crossfade as a replacement.
-Named action clocks remain gameplay inputs. The prepared sampler and source
-corrections must be wired in that controller before one shared 80-joint palette
-is consumed by all material/pass draws. Idle choice is presentation input, not
-extra city simulation randomness.
+`AvatarController::new(source, clips, group, person)` prepares the source mixer,
+gaze/footing and fixed-capacity visual state. Group/person are explicit source
+presentation identifiers; they do not choose a replacement catalogue identity.
+`update` reads `AvatarVisualInput`: target body matrix before TURN and without
+simple-kit scale, authoritative `AvatarAction`, optional `AvatarSeat`, render
+delta, unit camera direction and an explicit presentation idle-choice random
+value. The optional ground callback is borrowed for that update only. All named
+action clocks, loop flags, gait and phase are copied inputs; there are no jump,
+injury, boarding, recovery or driving transitions in this layer.
+
+The controller ports actual `LifeSize.claim`/`pose`/`frame` visual behavior:
+immediate first-claim and mounted contact weights, lazy named binding order,
+source time clamp/wrap, speed braking, backward-step hysteresis, eased stride
+yaw, measured travel cadence/contact stretching, idle succession and phone
+visibility. It restores source joint corrections before mixing, then applies
+gaze and ground contact to the final source-turned root. Seated/exit poses use
+the real DriverExit placement and release gaze/footing. One retained 80-joint
+evaluator serves all subsequent body/attachment/pass consumers. `release` resets
+contact state and allows source spare-person reclaim without rebuilding buffers.
+
+`samples()` exposes the actual effective clip/time/weight snapshot for evidence;
+`state()` provides final root and source visual speed/phase/yaw/contact fields.
+`evaluator()` shares the already-corrected rig with the prepared phone. No palette
+clone or per-frame sample vector is needed.
+
+An actual source `LifeSize` fixture runs 215 frames through gait transitions,
+side/backward travel, braking, jump/from clocks, held fall at 99, idle recovery,
+bike/moto foot-down, seated/exit handoff, idle succession with 99 visible-phone
+frames, and release/reclaim. Renderer-only pool collaborators are inert; source
+claim/targets/frame, mixer, gaze and footing execute on the real selected rig.
+Registration/order/clocks/weights, final roots and visual state match within
+1e-10; ground queries and all 80-joint palettes match within 2e-5. First named use,
+mount changes, seat updates and 2,048 updates/reclaims allocate zero heap blocks.
+Foreign source/clip owners and invalid input fail before mutating the pose.
+
+## Remaining life-size contract
 
 Ordinary life-size placement ignores the simple figure's base scale; prepared
 driver-exit placement has its own source matrix/clock/weights. Nonuniform placement

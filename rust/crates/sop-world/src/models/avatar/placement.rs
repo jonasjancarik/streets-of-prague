@@ -17,7 +17,7 @@ pub struct AvatarSeat {
 pub fn avatar_front() -> DQuat {
     DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2)
 }
-fn matrix_valid(m: DMat4) -> bool {
+pub(super) fn matrix_valid(m: DMat4) -> bool {
     m.is_finite()
         && m.determinant().is_finite()
         && m.determinant() != 0.
