@@ -1,6 +1,64 @@
 //! One shared source bus -> ANC shelf -> duck -> master -> compressor graph.
 //! Safe bounded command slots preserve the existing &self settings facade.
 use super::compressor::Compressor;
+#[cfg(test)]
+mod traffic_environment_tests {
+    use super::*;
+    #[test]
+    fn source_traffic_environment_uses_ordered_retained_settings_and_reports_full() {
+        let (c, mut p) = Control::new();
+        let gate = Gate {
+            running: true,
+            on: true,
+            playing: true,
+        };
+        c.set_state(gate, false);
+        assert_eq!(c.volume(Bus::Traffic, 1.6), Submit::Queued);
+        assert_eq!(c.anc(true), Submit::Queued);
+        assert_eq!(c.traffic_environment(0.6), Submit::Queued);
+        p.frame([[0.0; 2]; 9]);
+        let i = Bus::Traffic as usize;
+        assert_eq!(
+            p.bus[i].target,
+            f64::from((f64::from(1.6f32) * 0.5 * (1.0 - 0.9 * 0.6)) as f32)
+        );
+        assert_eq!(c.traffic_environment(0.6), Submit::Queued);
+        assert_eq!(c.volume(Bus::Traffic, 0.7), Submit::Queued);
+        assert_eq!(c.anc(false), Submit::Queued);
+        for _ in 0..128 {
+            p.frame([[0.0; 2]; 9]);
+        }
+        assert_eq!(p.bus[i].target, f64::from(0.7f32));
+        assert_eq!(p.bus[i].alpha, 1.0 - (-1.0 / (0.4 * RATE)).exp());
+        for _ in 0..64 {
+            assert_eq!(c.traffic_environment(0.2), Submit::Queued);
+        }
+        assert_eq!(c.volume(Bus::Traffic, 0.1), Submit::Full);
+        assert_eq!(c.traffic_environment(1.0), Submit::Full);
+        for _ in 0..128 {
+            p.frame([[0.0; 2]; 9]);
+        }
+        assert_eq!(p.volumes[i], f64::from(0.7f32));
+        assert_eq!(
+            p.bus[i].target,
+            f64::from((f64::from(0.7f32) * (1.0 - 0.9 * 0.2)) as f32)
+        );
+        assert_eq!(p.bus[i].alpha, 1.0 - (-1.0 / (0.5 * RATE)).exp());
+        assert_eq!(c.stats().queue_full, 2);
+        assert_eq!(c.traffic_environment(f64::NAN), Submit::Invalid);
+        assert_eq!(c.traffic_environment(1.1), Submit::Invalid);
+        c.set_state(Gate { on: false, ..gate }, false);
+        assert_eq!(c.traffic_environment(0.0), Submit::Held);
+        c.set_state(
+            Gate {
+                running: false,
+                ..gate
+            },
+            false,
+        );
+        assert_eq!(c.traffic_environment(0.0), Submit::Held);
+    }
+}
 use sop_app::sound::{EventStamp, Gate};
 use std::sync::{
     Arc,
@@ -305,6 +363,21 @@ impl Control {
         w[2] = f64::from(value).to_bits();
         self.shared.command(w)
     }
+    /// Actual active Sound.update Traffic-bus target, before passing selection.
+    /// This ordered operation is separate from the passing snapshot queue.
+    pub fn traffic_environment(&self, aloft: f64) -> Submit {
+        if !aloft.is_finite() || !(0.0..=1.0).contains(&aloft) {
+            return Submit::Invalid;
+        }
+        let state = self.shared.state.load(Ordering::Acquire);
+        if state & (RUN | ON | PAUSED) != (RUN | ON) {
+            return Submit::Held;
+        }
+        let mut w = [0; WORDS];
+        w[0] = 9;
+        w[1] = aloft.to_bits();
+        self.shared.command(w)
+    }
     pub fn anc(&self, on: bool) -> Submit {
         let mut w = [0; WORDS];
         w[0] = 2;
@@ -516,6 +589,11 @@ impl Processor {
     }
     fn apply(&mut self, w: [u64; WORDS]) {
         match w[0] {
+            9 => {
+                let level = self.volumes[Bus::Traffic as usize] * if self.anc { 0.5 } else { 1.0 };
+                self.bus[Bus::Traffic as usize]
+                    .target(level * (1.0 - 0.9 * f64::from_bits(w[1])), 0.5);
+            }
             7 => {
                 let on = w[1] != 0;
                 self.master.target(if on { 0.8 } else { 0.0 }, 0.05);
