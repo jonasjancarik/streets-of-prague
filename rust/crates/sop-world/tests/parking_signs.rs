@@ -303,7 +303,7 @@ fn actual_source_full_tile_inputs_catalogue_requests_and_float32_delivery() {
             requests += out.requests().len();
             peak = peak.max(out.charged_bytes);
             let committed = catalogue.commit(&inputs, candidate).unwrap();
-            assert_eq!(committed.catalogue.revision(), old.revision() + 1);
+            assert_eq!(committed.catalogue().revision(), old.revision() + 1);
             drop(committed);
             drop(snapshot);
             drop(old);

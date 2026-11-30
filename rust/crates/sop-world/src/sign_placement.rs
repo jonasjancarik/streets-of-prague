@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::mem::size_of;
 mod direction_posts;
 mod directions;
+pub mod geometry;
 pub mod raw;
 mod worker;
 pub use direction_posts::{BodyPlacement, GantryPlacement, PreparedDirections, prepare_directions};
@@ -255,7 +256,7 @@ impl Catalogue {
         Ok(Some(index as u32))
     }
 }
-pub(super) struct Budget {
+pub(super) struct Budget<'a> {
     limits: Limits,
     bytes: usize,
     work: u64,
@@ -264,8 +265,10 @@ pub(super) struct Budget {
     text: usize,
     branches: usize,
     labels: usize,
+    cancel: Option<&'a dyn geometry::Control>,
+    cancelled: bool,
 }
-impl Budget {
+impl<'a> Budget<'a> {
     fn new(limits: Limits) -> Result<Self, Error> {
         let m = Limits::default();
         if limits.names > m.names
@@ -292,11 +295,14 @@ impl Budget {
             text: 0,
             branches: 0,
             labels: 0,
+            cancel: None,
+            cancelled: false,
         };
         b.bytes(size_of::<PreparedPosts>() + 8 * size_of::<Vec<u8>>())?;
         Ok(b)
     }
     fn take(&mut self, n: usize) -> Result<(), Error> {
+        self.check_cancel()?;
         self.work = self.work.checked_add(n as u64).ok_or(Error::Limit)?;
         if self.work > self.limits.work {
             return Err(Error::Limit);
@@ -304,6 +310,7 @@ impl Budget {
         Ok(())
     }
     fn bytes(&mut self, n: usize) -> Result<(), Error> {
+        self.check_cancel()?;
         self.bytes = self.bytes.checked_add(n).ok_or(Error::Limit)?;
         if self.bytes > self.limits.bytes {
             return Err(Error::Limit);
@@ -317,6 +324,7 @@ impl Budget {
         Ok(v)
     }
     fn grow<T>(&mut self, v: &mut Vec<T>, maximum: usize) -> Result<(), Error> {
+        self.check_cancel()?;
         if v.len() >= maximum {
             return Err(Error::Limit);
         }
@@ -338,5 +346,18 @@ impl Budget {
                 .and_then(|v| v.checked_mul(2))
                 .ok_or(Error::Limit)?,
         )
+    }
+    fn check_cancel(&mut self) -> Result<(), Error> {
+        if self.cancel.is_some_and(geometry::Control::cancelled) {
+            self.cancelled = true;
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+    fn controlled(limits: Limits, control: &'a dyn geometry::Control) -> Result<Self, Error> {
+        let mut b = Self::new(limits)?;
+        b.cancel = Some(control);
+        b.check_cancel()?;
+        Ok(b)
     }
 }

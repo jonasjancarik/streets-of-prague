@@ -3,7 +3,8 @@
 The module ports traffic-sign style/catalogue operations, `stand`, `signPosts`,
 tile ownership over actual decoded Float32 rows, direction faces/layout/placement
 and full worker post packing.
-No mesh, atlas, vertex range, actor or native provider is invented here.
+The separate [CPU geometry packet](rust-sign-geometry.md) qualifies source meshes
+and real ranges. No atlas pixels, actors or native providers are invented here.
 
 `Catalogue` owns complete source names and fixed atlas columns. It preserves the
 source style patterns, including lexical numeric patterns and JavaScript's

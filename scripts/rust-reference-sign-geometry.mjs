@@ -1,0 +1,45 @@
+// Actual source/Three CPU geometry only; no canvas, fonts, material or GPU.
+import './offline-city.mjs';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {gzipSync,gunzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
+import ts from 'typescript';
+import * as THREE from 'three';
+const S=await import('../src/map/signs.ts'),D=await import('../src/map/directions.ts'),G=await import('../src/map/geo.ts');
+const root=new URL('../',import.meta.url),hashes={};
+function ast(path){const s=readFileSync(new URL(path,root),'utf8');hashes[path]=createHash('sha256').update(s).digest('hex');return ts.createSourceFile(path,s,ts.ScriptTarget.Latest,true);}
+const wa=ast('src/tileWorker.ts'),fa=ast('src/signFalls.ts'),sa=ast('src/signs.ts');ast('src/map/signs.ts');ast('src/map/directions.ts');
+const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+const selected=(a,names)=>a.statements.filter(n=>names.includes(n.name?.text)||ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>names.includes(d.name.getText(a)))).map(n=>n.getText(a)).join('\n').replaceAll('export ','');
+const land=wa.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='land'),start=land.body.statements.findIndex(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(wa)==='signs')),end=land.body.statements.findIndex(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(wa)==='signPostList'));
+const worker=compile(land.body.statements.slice(start,end+1).map(n=>n.getText(wa)).join('\n'));
+const mesh=sa.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='signMesh'),prefix=mesh.body.statements.slice(0,mesh.body.statements.findIndex(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(sa)==='mesh')));
+const cpuMesh=new Function('THREE','arrays',compile(prefix.map(n=>n.getText(sa)).join('\n'))+';return g;');
+let fallsCode=selected(fa,['MAKES','BOARD_MASS','REACH','v','grown','SignFalls']);
+// Read-only observer at the source launch boundary; no formulas/branches changed.
+fallsCode=fallsCode.replace('looseFurniture.launch({','observeStart({runs,was,wasN,box,middle,half,post,speed,mass,sound}); looseFurniture.launch({');
+fallsCode=compile(fallsCode);
+const bits=a=>Array.from(new Uint32Array(a.buffer,a.byteOffset,a.length));
+const number=n=>Object.is(n,-0)?'-0':Number.isNaN(n)?'nan':n===Infinity?'inf':n===-Infinity?'-inf':n;
+function nums(v){if(typeof v==='number')return number(v);if(Array.isArray(v))return v.map(nums);if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,v])=>[k,nums(v)]));return v;}
+const load=file=>JSON.parse(gunzipSync(readFileSync(new URL(`rust/tests/fixtures/${file}.json.gz`,root))));
+const cases=[...load('direction-placement').cases.map(c=>({...c,source_case:'direction:'+c.name})),...load('sign-placement').cases.map(c=>({name:c.name,source_case:'traffic:'+c.name,directions:[],signs:{names:c.names,cols:c.cols,points_bits:c.points_bits},ground:true,scene:c.scene}))];
+const square=(x0,y0,x1,y1)=>[[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]];
+const all=['give way','stop','main road','crossing lit','one way','crossing','speed bump','roundabout','ahead only','left only','right only','no entry','no lorries','no motor vehicles','no left turn','no right turn','speed 50','weight 3.5','height 4.2','living street','zone 30','parking RES','parking MIX','parking VIS','except access','parking plate VIS','parking plate RES 11'];
+for(const wall of [false,true])cases.push({name:'all-traffic-shapes:'+wall,source_case:'all-traffic-shapes:'+wall,directions:[],ground:true,signs:{names:all,cols:S.atlasCols(all.length+S.SPARE_CELLS),points_bits:bits(Float32Array.from(all.flatMap((_,i)=>[i,0,i*10,0])))},scene:{road:[square(-100,-100,.45,1000)],buildings:wall?[square(.7,-100,100,1000)]:[],profile:'flat'}});
+for(const half of [.6,.01])cases.push({name:'source-degenerate-panel:'+half,source_case:'source-degenerate-panel:'+half,ground:true,signs:null,directions:[{x:0,y:0,angle:0,kind:'gantry',branches:[],gantry:{lanes:4,half,panels:[{first:0,last:0,places:[],refs:[],symbol:'',colour:'blue',turns:[]}]}}],scene:{road:[],buildings:[],profile:'flat'}});
+const count={vertices:0,parts:0,groups:0};
+for(const c of cases){const queries=[];let predicates=0;const onPolygons=polys=>{const kind=predicates++===0?'road':'inside',f=G.onPolygons(polys);return(x,y)=>{const value=f(x,y);queries.push(nums({kind,x,y,value}));return value;}};const hAt=(x,y)=>{const p=c.scene.profile,value=p==='nan'?NaN:p==='inf'?Infinity:p==='-inf'?-Infinity:p==='huge'?1e308:p==='-0'?-0:p==='mixed'?(c.source_case.startsWith('traffic:')?(x>0?NaN:3.5):(x<0?NaN:3.5)):p==='slope'?3.5+x*.025-y*.0125:3.5;queries.push(nums({kind:'height',x,y,value}));return value;};
+ const data={roads:{road:c.scene.road},buildings:c.scene.buildings.map(rings=>({rings})),signs:c.signs?{...c.signs,points:new Float32Array(Uint32Array.from(c.signs.points_bits).buffer)}:undefined,directions:c.directions};let standing=[];
+ const result=new Function('data','ground','hAt','onPolygons','signPosts','signGeometry','directionGeometry','furniture','FLAT_FURNITURE','KNOCKABLE','FURNITURE_SIZE','POST_OWNER',worker+';return {signs,directions,posts,solid,signPostList};')(data,c.ground?{}:null,hAt,onPolygons,(...args)=>{standing=S.signPosts(...args);return standing;},S.signGeometry,D.directionGeometry,{spots:[]},new Set(),new Set(),[],1<<20);
+ const warnings=[];const oldError=console.error;console.error=(...args)=>warnings.push(String(args[0]));let geometries;try{geometries=[result.signs,result.directions].map(a=>a?cpuMesh(THREE,a):null);}finally{console.error=oldError;}
+ const arrays=[result.signs,result.directions].map((a,i)=>a?{...Object.fromEntries(['position','normal','uv','color','posts','postParts','ranges','mounts'].map(k=>[k,bits(a[k])])),sphere:nums({center:geometries[i].boundingSphere.center.toArray(),radius:geometries[i].boundingSphere.radius})}:null);
+ const registered=[],released=[],starts=[],launches=[],meshes=geometries.map((g,i)=>g?{geometry:g,userData:{ranges:[result.signs,result.directions][i].ranges}}:null);const Falls=new Function('THREE','posts','looseFurniture','POST_OWNER','crash','observeStart',fallsCode+';return SignFalls;')(THREE,{add:p=>registered.push(p),remove:()=>{}},{dropBodies:()=>{},release:(_,owner)=>released.push(owner),launch:p=>launches.push(nums({from:p.from,middle:p.middle.toArray(),half:p.half.toArray(),mass:p.mass,sound:p.sound,ground:p.ground,ang:p.ang,speed:p.speed}))},1<<20,()=>{},s=>starts.push({runs:[...s.runs],was:bits(s.was),was_normal:bits(s.wasN)}));
+ new Falls().addTile('fixture',result.signPostList,meshes,{});const groups=[],seen=new Set();for(const p of registered){released.length=0;starts.length=0;launches.length=0;p.down={ang:.37};p.knocked(p,5);const key=released.join(',');if(!seen.has(key)){seen.add(key);const indices=released.map(n=>n-(1<<20));groups.push({mesh:result.posts[indices[0]].mesh,part:result.posts[indices[0]].part,posts:indices,owners:[...released],...starts[0],launch:launches[0]});}}
+ c.expected={queries,standing:nums(standing),arrays,post_bits:bits(result.signPostList),groups,warnings};delete c.queries;delete c.layout;delete c.placements;delete c.gantries;delete c.worker_posts;delete c.solid;delete c.sign_post_bits;delete c.groups;delete c.direction_posts;delete c.direction_parts;delete c.direction_ranges;delete c.traffic_posts;
+ for(const a of arrays)if(a){count.vertices+=a.position.length/3;count.parts+=a.ranges.length/2;}count.groups+=groups.length;
+}
+// Resolve installed source provenance through the package, not the worktree's
+// absent node_modules directory. No shipping dependency is added.
+const {createRequire}=await import('node:module'),path=await import('node:path');const req=createRequire(import.meta.url),base=path.resolve(req.resolve('three'),'../..');const three_hashes={};for(const p of ['package.json','LICENSE','src/geometries/BoxGeometry.js','src/geometries/CylinderGeometry.js','src/core/BufferGeometry.js','src/core/BufferAttribute.js','src/math/Matrix3.js','src/math/Matrix4.js','src/math/Quaternion.js','src/math/Vector3.js','src/math/ColorManagement.js','src/math/Box3.js','src/math/Sphere.js','examples/jsm/utils/BufferGeometryUtils.js'])three_hashes[p]=createHash('sha256').update(readFileSync(path.join(base,p))).digest('hex');
+const out=Buffer.from(JSON.stringify({source:'Actual unmodified signGeometry/directionGeometry/SignParts/mergedArrays and Three0.187 CPU attributes; actual signMesh CPU prefix for bounds; actual SignFalls addTile/knocked/start with read-only launch-boundary observer and registration/release/launch sinks. No actors/canvas/font/GPU readiness.',node:process.versions.node,hashes,three_hashes,cases}));if(out.length>64*1024*1024)throw Error('geometry fixture cap '+out.length);writeFileSync(new URL('rust/tests/fixtures/sign-geometry.json.gz',root),gzipSync(out));console.log(JSON.stringify({cases:cases.length,...count,decoded_bytes:out.length}));

@@ -49,17 +49,24 @@ pub fn prepare_worker(
     limits: Limits,
 ) -> Result<PreparedWorker, Error> {
     let mut b = Budget::new(limits)?;
+    prepare_in(input, e, &mut b)
+}
+pub(super) fn prepare_in(
+    input: WorkerInput<'_>,
+    e: &mut impl Environment,
+    b: &mut Budget,
+) -> Result<PreparedWorker, Error> {
     b.bytes(size_of::<PreparedWorker>() + std::mem::size_of_val(input.points))?;
     if let Some(c) = input.catalogue {
         b.take(c.names.len())?;
         b.bytes(c.retained_bytes())?;
-        posts::inspect(c, input.points, &mut b)?;
+        posts::inspect(c, input.points, b)?;
     } else if !input.points.is_empty() {
         return Err(Error::Invalid);
     }
-    directions::inspect(input.directions, &mut b)?;
+    directions::inspect(input.directions, b)?;
     let traffic = if let Some(c) = input.catalogue {
-        Some(posts::prepare_ready(c, input.points, e, &mut b)?)
+        Some(posts::prepare_ready(c, input.points, e, b)?)
     } else {
         None
     };
@@ -77,13 +84,13 @@ pub fn prepare_worker(
                         mesh: 0,
                         part: i as i32,
                     },
-                    &mut b,
+                    b,
                 )?;
             }
         }
     }
-    let layout = directions::layout_in(input.directions, &mut b)?;
-    let directions = direction_posts::place(layout, e, &mut b)?;
+    let layout = directions::layout_in(input.directions, b)?;
+    let directions = direction_posts::place(layout, e, b)?;
     // AFTER every direction has been placed and its post metadata quantized.
     for (row, &part) in directions.posts.iter().zip(&directions.post_parts) {
         b.take(1)?;
@@ -91,7 +98,7 @@ pub fn prepare_worker(
             continue;
         }
         let (x, y) = (row[0] as f64, row[1] as f64);
-        let z = posts::height(e, x, y, &mut b)?;
+        let z = posts::height(e, x, y, b)?;
         push(
             &mut posts,
             WorkerPost {
@@ -101,7 +108,7 @@ pub fn prepare_worker(
                 mesh: 1,
                 part,
             },
-            &mut b,
+            b,
         )?;
     }
     let mut packed = b.reserve(posts.len())?;
@@ -168,8 +175,11 @@ pub fn prepare_worker(
 /// Actual explicitly absent ground branch. It is never an unready/error fallback.
 pub fn source_ground_absent(limits: Limits) -> Result<PreparedWorker, Error> {
     let mut b = Budget::new(limits)?;
+    absent_in(&mut b)
+}
+pub(super) fn absent_in(b: &mut Budget) -> Result<PreparedWorker, Error> {
     b.bytes(size_of::<PreparedWorker>())?;
-    let layout = directions::layout_in(&[], &mut b)?;
+    let layout = directions::layout_in(&[], b)?;
     Ok(PreparedWorker {
         traffic: None,
         directions: PreparedDirections {

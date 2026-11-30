@@ -74,6 +74,12 @@ impl CatalogueSnapshot {
     pub fn revision(&self) -> u64 {
         self.0.revision
     }
+    pub(super) fn shares_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0.owner, &other.0.owner) && Arc::ptr_eq(&self.0.asset, &other.0.asset)
+    }
+    pub(super) fn same_version(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 pub struct CatalogueOwner {
     owner: Arc<()>,
@@ -115,6 +121,9 @@ impl InputCounts {
 #[derive(Clone)]
 pub struct InputSnapshot(Arc<InputsVersion>);
 impl InputSnapshot {
+    pub(super) fn same_version(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
     pub fn revision(&self) -> u64 {
         self.0.revision
     }
@@ -169,9 +178,23 @@ impl Candidate {
     }
 }
 pub struct Committed {
-    pub catalogue: CatalogueSnapshot,
-    pub inputs: InputSnapshot,
-    pub output: TileOutput,
+    catalogue: CatalogueSnapshot,
+    inputs: InputSnapshot,
+    output: TileOutput,
+}
+impl Committed {
+    pub fn catalogue(&self) -> &CatalogueSnapshot {
+        &self.catalogue
+    }
+    pub fn inputs(&self) -> &InputSnapshot {
+        &self.inputs
+    }
+    pub fn output(&self) -> &TileOutput {
+        &self.output
+    }
+    pub(super) fn retained_bytes_bound(&self) -> usize {
+        self.output.charged_bytes
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefusalKind {
@@ -192,7 +215,7 @@ impl std::fmt::Debug for CommitRefusal {
             .finish_non_exhaustive()
     }
 }
-fn budget(l: ParkingLimits) -> Result<Budget> {
+fn budget(l: ParkingLimits) -> Result<Budget<'static>> {
     let m = ParkingLimits::default();
     if l.edges > m.edges
         || l.vertices > m.vertices
