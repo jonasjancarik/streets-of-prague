@@ -82,6 +82,15 @@ pub(crate) mod traffic_test_support {
 )]
 mod oneshot;
 mod radio;
+#[cfg(test)]
+pub(crate) mod radio_test_support {
+    use super::*;
+    pub fn context<F>(volumes: MixVolumes, anc: bool, on: bool, factory: F) -> (Sound, Voice, RadioOwner)
+    where F: FnOnce(RadioConstruction<'_>) -> anyhow::Result<RadioAttachment> {
+        let (sound, voice, owner) = Sound::prepare_context(vec![],volumes,anc,on,0x1234,Some(factory)).unwrap();
+        (sound,voice,owner.unwrap())
+    }
+}
 #[allow(
     unused_imports,
     reason = "Live radio requires explicit integration-owner attachment"

@@ -1,4 +1,30 @@
 use super::*;
+#[test]
+fn attached_radio_uses_actual_source_writes_memory_on_failure_and_no_readback_or_full_retry() {
+    let mut prefs=loaded(Store::default());let initial=prefs.initial_mix();
+    let mut prepared=audio::PreparedLiveRadio::new(prefs.radio_store()).unwrap();
+    let (mut sound,voice,owner)=audio::radio_test_support::context(initial.volumes,initial.anc,initial.effective_on,
+        |c:audio::RadioConstruction<'_>|prepared.attach(c,prefs.radio_store(),false));
+    let mut radio=prepared.finish(owner).unwrap();prefs.attach(&sound,initial).unwrap();
+    prefs.store.inner.writes.clear();
+    let receipt=prefs.set_radio(false,&mut radio,&mut sound).unwrap();
+    assert_eq!(receipt.runtime,RuntimeOutcome::RadioApplied);assert_eq!(receipt.persistence,Persistence::Stored);
+    assert_eq!(prefs.store.inner.writes.len(),2,"extra preference-layer write before source Set");
+    assert!(!prefs.audio().radio_on);assert!(!radio.intent());
+    prefs.store.inner.writes.clear();prefs.store.inner.write_fail.insert("radio".into());
+    let receipt=prefs.set_radio(true,&mut radio,&mut sound).unwrap();
+    assert_eq!(receipt.persistence,Persistence::Failed);assert_eq!(prefs.store.inner.writes.len(),2);
+    assert!(prefs.audio().radio_on&&radio.on()&&radio.intent());
+    assert_eq!(prefs.store.inner.map.get("radio").map(String::as_str),Some("off"));
+    prefs.observe_radio(&radio);assert!(prefs.audio().radio_on,"attached getter reread failed storage");
+    assert_eq!(prefs.store.inner.writes.len(),2);
+    radio.test_queue_full();
+    let receipt=prefs.set_radio(false,&mut radio,&mut sound).unwrap();
+    assert!(matches!(receipt.runtime,RuntimeOutcome::RadioRejected(_)));
+    assert_eq!(receipt.persistence,Persistence::Unchanged);assert_eq!(prefs.store.inner.writes.len(),2);
+    assert!(prefs.audio().radio_on&&radio.on());
+    drop(voice);radio.retire(sound).run();
+}
 use preferences::{Bus, ViewFlags};
 use serde_json::{Value, json};
 use sop_app::sound::ContextState;

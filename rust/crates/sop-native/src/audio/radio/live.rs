@@ -160,12 +160,18 @@ impl Prepared {
 }
 use anyhow::Context as _;
 impl Session {
+    #[cfg(test)]
+    pub(crate) fn test_queue_full(&self) { self.source.fill_test_queue(); }
     pub fn status(&self) -> Status {
         let c = self.source.controller();
         #[cfg(windows)]
-        let dns = self.workers.dns_stats().map(|s| (s.pending,s.refused)).unwrap_or_default();
+        let dns = self
+            .workers
+            .dns_stats()
+            .map(|s| (s.pending, s.refused))
+            .unwrap_or_default();
         #[cfg(not(windows))]
-        let dns = (0,0);
+        let dns = (0, 0);
         Status {
             context: c.context(),
             on: c.station().is_some(),
