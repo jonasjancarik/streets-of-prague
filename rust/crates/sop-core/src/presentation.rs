@@ -81,9 +81,92 @@ pub struct ForegroundFrame {
     pub view: View,
     pub paused: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtractError {
+    Unready,
+    NonFinite,
+    Unsupported,
+}
+/// One authoritative body pose for foreground and ordinary loose/city cars.
+/// Actual solver output wins while retained Physics exists. Otherwise this is
+/// CarPool's plain-car four-height/YZX placement, including lean and rollover.
+/// No world query mutates support and no render call creates Physics.
+pub fn car_transform(
+    car: &crate::driving::Car,
+    support: &crate::support::Support,
+    world: &impl Ground,
+) -> Result<Transform, ExtractError> {
+    if car.four_wheel().is_none() {
+        return Err(ExtractError::Unsupported);
+    }
+    if car.physical.is_some() {
+        let transform = Transform {
+            origin: car.origin,
+            axes: car.axes,
+        };
+        if !transform
+            .origin
+            .into_iter()
+            .chain(transform.axes.into_iter().flatten())
+            .all(f64::is_finite)
+        {
+            return Err(ExtractError::NonFinite);
+        }
+        return Ok(transform);
+    }
+    let shape = car.dimensions();
+    if ![car.x, car.y, car.h, car.lean(), shape.length, shape.width]
+        .into_iter()
+        .all(f64::is_finite)
+        || shape.length <= 0.
+        || shape.width <= 0.
+        || support.height.is_some_and(|h| !h.is_finite())
+    {
+        return Err(ExtractError::NonFinite);
+    }
+    let (fx, fy) = (car.h.cos(), car.h.sin());
+    let l = shape.length / 2.;
+    let w = shape.width / 2.;
+    let points = [
+        [car.x + fx * l, car.y + fy * l],
+        [car.x - fx * l, car.y - fy * l],
+        [car.x - fy * w, car.y + fx * w],
+        [car.x + fy * w, car.y - fx * w],
+    ];
+    if !world.ready(car.x, car.y) || !points.into_iter().all(|[x, y]| world.ready(x, y)) {
+        return Err(ExtractError::Unready);
+    }
+    let view = support.view(world);
+    // Preserve source provider call order: front, back, left, right.
+    let [hf, hb, hl, hr] = points.map(|[x, y]| view.height(x, y));
+    if ![hf, hb, hl, hr].into_iter().all(f64::is_finite) {
+        return Err(ExtractError::NonFinite);
+    }
+    let lift = car
+        .rollover()
+        .map_or(0., |r| r.snapshot().lift - car.sunk());
+    let height = (hf + hb + hl + hr) / 4. + lift;
+    let bank = (hl - hr).atan2(2. * w) - car.lean();
+    let pitch = (hf - hb).atan2(2. * l);
+    // Three Object3D Euler order YZX: model x forward, y up, z right.
+    let matrix = glam::DMat4::from_translation(glam::DVec3::new(car.x, height, -car.y))
+        * glam::DMat4::from_rotation_y(car.h)
+        * glam::DMat4::from_rotation_z(pitch)
+        * glam::DMat4::from_rotation_x(bank);
+    if !matrix.is_finite() {
+        return Err(ExtractError::NonFinite);
+    }
+    Ok(Transform::from_render_matrix(matrix))
+}
+/// Compatibility entry point for callers already holding a validated ready
+/// frame. Native refresh should use try_extract and retain its prior frame on Err.
 pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
+    try_extract(game, world).expect("foreground extraction requires finite ready actor poses")
+}
+pub fn try_extract(game: &Game, world: &impl Ground) -> Result<ForegroundFrame, ExtractError> {
     let w = &game.walker;
     let c = &game.car;
+    let car_transform = car_transform(c, &game.car_support, world)?;
     let scale = w.base_scale / 1.35;
     let origin = glam::DVec3::new(
         w.x,
@@ -101,7 +184,10 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
             p.body_rotation[2],
         );
     let matrix = body * glam::DMat4::from_scale(glam::DVec3::splat(scale));
-    ForegroundFrame {
+    if !matrix.is_finite() {
+        return Err(ExtractError::NonFinite);
+    }
+    Ok(ForegroundFrame {
         canopy: p.canopy_visible.then(|| {
             (body * glam::DMat4::from_scale(p.canopy_scale.into()))
                 .as_mat4()
@@ -128,10 +214,7 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
             ActorFrame {
                 id: PLAYER_CAR,
                 model: ModelId::Hatchback,
-                transform: Transform {
-                    origin: c.origin,
-                    axes: c.axes,
-                },
+                transform: car_transform,
                 horizontal_velocity: [c.vx, c.vy],
                 support_level: game.car_support.level,
                 visible: true,
@@ -148,5 +231,5 @@ pub fn extract(game: &Game, world: &impl Ground) -> ForegroundFrame {
         ],
         view: game.view,
         paused: game.paused,
-    }
+    })
 }

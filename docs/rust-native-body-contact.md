@@ -101,3 +101,22 @@ trams, responders, parked city population and full source fence/rim/prop worlds
 are not fabricated. The native adapters must retain their honest KnownActors
 and Native/MVP names. A live player hit/loose transfer, pause and GPU recovery
 scene remains the integration owner's serialized GPU check.
+
+## Render transform after Physics clears
+
+`presentation::car_transform(car,support,world)` is the shared foreground/loose
+body placement. While Physics is retained, its actual origin/axes remain the
+body transform. Without Physics, it samples the actual Support view in source
+front/back/left/right order, averages their height, applies the source plain-car
+YZX bank/yaw/pitch with `lean()`, and adds source rollover lift minus sunk dents.
+This preserves ground slopes and current heading instead of using historical
+solver axes. The helper does not mutate Car/Support or create Physics.
+
+`try_extract` refuses an unready or nonfinite frame so the native refresh owner
+can retain its previous coherent frame. Existing `extract` preserves the old
+signature with an explicit validated-ready precondition. Native refresh must
+use `try_extract`, and use this same car helper for loose instances. Detailed
+axle-fit and suspension presentation are still separate from this plain-car
+branch. Four focused actual `CarPool.render` matrices (including nonzero lean)
+and their exact height-call order qualify its map/Y-up/model basis conversion;
+the existing retained-Physical extraction test remains in place.

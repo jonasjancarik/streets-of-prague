@@ -40,7 +40,14 @@ for(const speed of [4,14]){
  for(let i=0;i<4;i++){c.update(dt,{throttle:0,steer:0,handbrake:false},grid,'physical');frames.push({body:body(c),origin:[...c.physics.origin],axes:[...c.physics.axes]});}
  absorb.push({speed,dt,hit,before,frames});
 }
+const poses=[];const posePool=new C.CarPool(new three.Scene());posePool.prepare([{type:'hatch'},{type:'sedan'},{type:'van'}]);
+for(const [kind,h]of [['hatch',0],['hatch',1.2],['sedan',-.7],['van',2.8]]){
+ const c=make(kind,[1,3,h,4,1,.2,0],'loose'),queries=[],height=(x,y)=>{const z=9+.04*x-.07*y;queries.push([x,y,z]);return z;};
+ if(kind==='van')c.lean=.31;
+ posePool.render([c],height,0,0,false);const matrix=new three.Matrix4();if(!posePool.matrixOf(c,matrix))throw Error('source car matrix absent');
+ poses.push({kind,h,x:c.x,y:c.y,lean:c.lean,queries,matrix:[...matrix.elements]});
+}
 unlisten();const files=['src/car.ts','src/rollover.ts','src/physicalHandling.ts','public/cars.glb'];
 const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(new URL('../'+f,import.meta.url))).digest('hex')]));
-writeFileSync(new URL('../rust/tests/fixtures/body-contact.json',import.meta.url),JSON.stringify({source:'Actual collideBodies/Car jolted/upset/knock/takeImpactDamage, null-control source arcadeVelocity, retained Physical absorb; ordinary classes, fixture-empty dynamic registries, no native production-readiness claim',hashes,pairs,coast,absorb}));
+writeFileSync(new URL('../rust/tests/fixtures/body-contact.json',import.meta.url),JSON.stringify({source:'Actual collideBodies/Car jolted/upset/knock/takeImpactDamage, null-control source arcadeVelocity, retained Physical absorb; ordinary classes, fixture-empty dynamic registries, no native production-readiness claim',hashes,pairs,coast,absorb,poses}));
 console.log(`Exported ${pairs.length} body pairs, ${coast.length} coast traces/${coast.reduce((n,c)=>n+c.frames.length,0)} steps, ${absorb.length} retained Physical impulses`);
