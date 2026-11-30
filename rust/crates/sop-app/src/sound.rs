@@ -1,5 +1,7 @@
 //! Source audio event/recipe math. No movement, audio device or guessed events.
 use serde::{Deserialize, Serialize};
+mod context_clock;
+pub use context_clock::{ContextInstallError, ContextRequest, ContextState, SourceContextClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

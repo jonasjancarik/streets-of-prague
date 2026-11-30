@@ -1,0 +1,59 @@
+# Source context request mapper
+
+`sop_app::sound::SourceContextClock` is a platform-independent owner of source
+sound-on intent, observed context presence/state and main.ts's `soundHeld`
+transition checkpoint. It makes no device calls and invents no hardware suspend
+or resume promise. Native rodio's software clock can be changed synchronously;
+the host then reports that observed result. Browser/platform request failures
+leave observed state unchanged until an actual observation says otherwise.
+
+The initial sound preference is caller-owned. A new helper has no context and
+`soundHeld=false`, exactly as in the source. `ContextState::NotRunning` covers
+all nonrunning states, including suspended, closed and interrupted: the source
+only compares against `'running'`, and retains the existing context even when a
+resume attempt fails. `ContextRequest` is None, Create, Resume or Suspend.
+
+- `hold(true, hidden)` requests Suspend if a context exists, even while off.
+- `hold(false, hidden)` requests Resume only while on and visible. Off leaves
+  the previously observed held context held.
+- `toggle()` flips sound intent without needing a context. Toggle-on requests
+  Resume whenever one exists, even while hidden or gameplay is paused.
+- `start()` requests Create when absent, including while off. With an existing
+  context, it requests Resume only while on and nonrunning.
+- `sync_game_pause(paused, hidden)` records only a change in the source main-loop
+  pause value, then calls hold. It records changes even before context creation.
+  Repeated sync does not reissue a request after visibility/start/toggle resumes.
+- `visibility_changed(hidden)` issues the source independent visibility hold.
+  Direct holds can map other real source suspend/occlusion events. Neither
+  changes the gameplay-pause transition checkpoint.
+
+Requests do not optimistically change `running()`. After actually creating a
+context, the host calls `created(sample_rate, state)`; invalid new contexts must
+be closed. Source admission is exactly `sampleRate > 0`, including its tagged
+mock-only Infinity boundary. An already-present context cannot be overwritten.
+`observe(state)` updates only an installed context and cannot create a phantom
+one. Native can apply the actual Gate running state and immediately observe the
+result; an unavailable backend must not be reported running.
+
+`on()`, `context()`, `running()`, `last_game_pause()` and
+`start_listeners_removable()` expose the state needed by consumers. The last
+getter follows the source gesture-handler condition: listeners can be removed
+when the actual context is running, including while sound intent is off.
+Mixer/quiet targets, radio streaming, preference writes, UI input ordering and
+graph/device creation remain with their real owners. This helper does not
+pretend those effects occurred.
+
+`scripts/rust-reference-context-clock.mjs` executes actual audio.ts hold,
+toggle, resume and the start prefix through context assignment, plus the actual
+main.ts `soundHeld` initializer and conditional. Recording objects collect
+requests; constructor outcomes, observed state changes and failures are injected
+separately. Graph construction is intentionally outside this fixture. The 67
+source decisions cover pre-context pause, held release while off, hidden toggle,
+independent visibility/game holds, repeated sync, start retries, zero/negative/
+NaN sample rate, failed creation, closed/interrupted contexts and listener removal.
+Two Rust unit tests match those source traces and reject phantom/replacement
+installations. All-target sop-app Clippy with warnings denied, rustfmt and the
+offline wasm32-unknown-unknown sop-app compilation check pass.
+There are no per-frame allocations, platform dependencies or new Cargo features.
+No native host integration, hardware interruption or browser execution claim is
+made from this CPU-only request-mapper test.
