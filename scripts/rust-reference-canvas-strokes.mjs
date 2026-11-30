@@ -81,7 +81,7 @@ if(wide){
   const dir=new URL(`public/data/${area}_now/`,root),index=JSON.parse(readFileSync(new URL('index.json',dir)));let bestWalk,bestPassage;
   for(const key of index.tiles){const file=new URL(`tiles/${key[0]}_${key[1]}.json`,dir),bytes=readFileSync(file),tile=JSON.parse(bytes),[x0,y0,x1,y1]=tile.box,g={size:[x1-x0,y1-y0],origin:[-x0,-y0]};
    for(const [kind,entries,widthFn]of [['walk',tile.walk??[],walkWidth],['passage',tile.passages??[],passageWidth]])for(const e of entries){const width=widthFn(e,2),old=kind==='walk'?bestWalk:bestPassage;
-    if(!old||width>old.width){const record={g,width,lines:[e.pts],metadata:{area,tile:key.join('_'),built:index.built,metadata_sha256:hash(bytes),furniture_source_sha256:hash(Buffer.from(furniture)),width_expression:kind==='walk'?walkExpression:passageExpression}};if(kind==='walk')bestWalk=record;else bestPassage=record;}
+    if(!old||width>old.width){const record={g,width,lines:[e.pts],metadata:{area,tile:`${key[0]}_${key[1]}`,built:index.built,metadata_sha256:hash(bytes),furniture_source_sha256:hash(Buffer.from(furniture)),width_expression:kind==='walk'?walkExpression:passageExpression}};if(kind==='walk')bestWalk=record;else bestPassage=record;}
    }
   }
   for(const [kind,b]of [['walk',bestWalk],['passage',bestPassage]])if(b){const width=Math.ceil(b.g.size[0]*2),height=Math.ceil(b.g.size[1]*2);add(`furniture-${kind}:${area}:${b.width}`,width,height,b.g,[{kind:'stroke',paint:'white',width:b.width,cap:'butt',lines:b.lines}],b.metadata);}
