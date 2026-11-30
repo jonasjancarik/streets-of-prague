@@ -1,5 +1,6 @@
 //! Source tileWorker.ts stampTrunks. An off-thread preparation boundary, not a
 //! replacement for treeInstances, furniture stamping or native tile readiness.
+pub use crate::raster::Geo;
 use sop_core::{
     network::GraphBudget,
     tree_escape::{Shape, Trunk},
@@ -19,11 +20,6 @@ pub struct Raster<'a> {
     pub loose: &'a LooseCells,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Geo {
-    pub size: [f64; 2],
-    pub origin: [f64; 2],
-}
 #[derive(Clone, Copy, Debug)]
 pub struct Trees<'a> {
     /// Retained source Float32 matrices, in broadleaf/big/shrub/conifer order.
