@@ -29,6 +29,8 @@ pub struct Car {
     #[serde(default)]
     pub class: crate::vehicle::FourWheelClass,
     #[serde(default)]
+    pub body_style: crate::vehicle::BodyStyle,
+    #[serde(default)]
     pub variant: Option<crate::vehicle::VariantIdentity>,
     #[serde(default)]
     pub physical_spec: crate::vehicle::PhysicalSpec,
@@ -62,6 +64,7 @@ impl Car {
     pub fn new(x: f64, y: f64, h: f64) -> Self {
         Self {
             class: Default::default(),
+            body_style: Default::default(),
             variant: None,
             physical_spec: Default::default(),
             axles: Default::default(),
@@ -108,6 +111,7 @@ impl Car {
             return false;
         }
         self.class = profile.class;
+        self.body_style = profile.body_style;
         self.variant = profile.variant;
         self.physical_spec = profile.spec;
         self.axles = profile.axles;
@@ -123,6 +127,9 @@ impl Car {
             width: self.interaction_geometry.width,
             height: self.physical_spec.height,
         }
+    }
+    pub fn body_key(&self) -> &'static str {
+        self.body_style.body_key(self.class)
     }
     pub fn open_door(&mut self, n: u8, on: bool) {
         if !(1..=4).contains(&n) || (!on && self.door.is_none()) {

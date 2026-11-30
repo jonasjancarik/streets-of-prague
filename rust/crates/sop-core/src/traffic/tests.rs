@@ -290,6 +290,31 @@ fn missing_assets_and_capacity_preserve_pending_candidate_rng_id_and_density() {
     assert_eq!(gate, AdmissionGate::UnsupportedProfile);
     assert_eq!(candidate.kind(), "bike");
     assert_eq!(draws.get(), before);
+    let police = SpawnSampler::new(
+        &g,
+        vec![g.edges()[0].clone()],
+        SpawnKind::Explicit("police".into()),
+    )
+    .unwrap();
+    let candidate = t
+        .prepare_candidate(&g, &police, &mut rng, &mut |_, _, _| true)
+        .unwrap()
+        .unwrap();
+    let before = draws.get();
+    assert!(matches!(
+        t.admit(
+            &g,
+            candidate,
+            &mut |_| panic!("police style not yet resolved"),
+            &mut rng
+        )
+        .unwrap(),
+        SpawnOutcome::Blocked {
+            gate: AdmissionGate::BodySelectionUnavailable,
+            ..
+        }
+    ));
+    assert_eq!(draws.get(), before);
     assert!(t.movement_gate().contains("not yet qualified"));
     let mut capped = Traffic::new(
         &g,

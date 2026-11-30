@@ -1,23 +1,23 @@
 // Generated from actual source by scripts/rust-reference-traffic.mjs.
 const BODIES:&[Body]=&[
-Body{kind:"hatch",traffic:4.,class:Some(FourWheelClass::Hatch),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],variants:&[("Schade|Vima|1.2",0.16),("Nordwerk|Vento|1.6",0.1),("Schade|Tavo|1.2 T",0.1),("Schade|Alva|1.0 T",0.08),("Rivière|Sora|1.5 D",0.08),("Prairie|Dova|1.0 T",0.08),("Hanbit|Dalia|1.4",0.08),("Dalmaji|Kuro|1.6 D",0.07),("Lyonel|Vell|1.2 T",0.06),("Sakura|Mika|1.5 Hybrid",0.05),("Blitzen|Kovi|1.2",0.05),("Schade|Nuvo|1.0",0.04),("Nordwerk|Brisa|1.0 T",0.05)]},
-Body{kind:"sedan",traffic:4.,class:Some(FourWheelClass::Sedan),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],variants:&[("Schade|Avanta|1.9 D",0.14),("Schade|Avanta|2.0 D",0.1),("Schade|Avanta|1.4 T",0.1),("Schade|Regia|2.0 T",0.08),("Nordwerk|Corvan|2.0 D",0.08),("Lumen|Kora|2.0 D",0.07),("Kronberg|Tarn|2.0 D",0.07),("Aurum|Solen|2.2 D",0.05),("Kaze|Aiko|2.0",0.05),("Sakura|Hana|1.8 Hybrid",0.05),("Norrland|Skarn|2.0 D",0.04),("Hanbit|Seon|1.6",0.04),("Voltar|Axion|Elektro",0.05),("Schade|Tavo Wide|1.6 D",0.04)]},
-Body{kind:"coupe",traffic:0.26,class:None,paints:&[],variants:&[]},
-Body{kind:"estate",traffic:2.,class:None,paints:&[],variants:&[]},
-Body{kind:"suv",traffic:3.,class:Some(FourWheelClass::Suv),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],variants:&[("Schade|Ionia|Elektro 80 kWh",0.1),("Voltar|Axion X|Elektro",0.06),("Schade|Torra|2.0 D",0.12),("Schade|Vexa|1.5 T",0.12),("Schade|Kiro|1.0 T",0.09),("Nordwerk|Tavira|2.0 D",0.08),("Hanbit|Rovi|1.6 T",0.07),("Dalmaji|Vala|1.6 D",0.06),("Sakura|Tano|2.5 Hybrid",0.05),("Kronberg|Rhena|2.0 D",0.04),("Carpatia|Brava|1.5 D",0.06),("Prairie|Mesa|2.0 D",0.04),("Lumen|Lorix|2.0 T",0.04),("Kaze|Hoshi|2.0",0.03),("Lyonel|Veluz|1.2 T",0.04)]},
-Body{kind:"van",traffic:1.,class:Some(FourWheelClass::Van),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],variants:&[]},
-Body{kind:"taxi",traffic:1.,class:None,paints:&[],variants:&[]},
-Body{kind:"pickup",traffic:0.5,class:None,paints:&[],variants:&[]},
-Body{kind:"police",traffic:0.,class:None,paints:&[],variants:&[]},
-Body{kind:"bike",traffic:1.6,class:None,paints:&[],variants:&[]},
-Body{kind:"moto",traffic:1.2,class:None,paints:&[],variants:&[]},
-Body{kind:"truck",traffic:0.,class:None,paints:&[],variants:&[]},
-Body{kind:"artic",traffic:0.,class:None,paints:&[],variants:&[]},
-Body{kind:"bus",traffic:0.,class:None,paints:&[],variants:&[]},
-Body{kind:"minibus",traffic:0.,class:None,paints:&[],variants:&[]},
-Body{kind:"fire",traffic:0.,class:None,paints:&[],variants:&[]},
-Body{kind:"ambulance",traffic:0.,class:None,paints:&[],variants:&[]},
-Body{kind:"garbage",traffic:0.,class:None,paints:&[],variants:&[]}
+Body{kind:"hatch",traffic:4.,class:Some(FourWheelClass::Hatch),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],fixed_paint:None,variants:&[("Schade|Vima|1.2",0.16),("Nordwerk|Vento|1.6",0.1),("Schade|Tavo|1.2 T",0.1),("Schade|Alva|1.0 T",0.08),("Rivière|Sora|1.5 D",0.08),("Prairie|Dova|1.0 T",0.08),("Hanbit|Dalia|1.4",0.08),("Dalmaji|Kuro|1.6 D",0.07),("Lyonel|Vell|1.2 T",0.06),("Sakura|Mika|1.5 Hybrid",0.05),("Blitzen|Kovi|1.2",0.05),("Schade|Nuvo|1.0",0.04),("Nordwerk|Brisa|1.0 T",0.05)]},
+Body{kind:"sedan",traffic:4.,class:Some(FourWheelClass::Sedan),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],fixed_paint:None,variants:&[("Schade|Avanta|1.9 D",0.14),("Schade|Avanta|2.0 D",0.1),("Schade|Avanta|1.4 T",0.1),("Schade|Regia|2.0 T",0.08),("Nordwerk|Corvan|2.0 D",0.08),("Lumen|Kora|2.0 D",0.07),("Kronberg|Tarn|2.0 D",0.07),("Aurum|Solen|2.2 D",0.05),("Kaze|Aiko|2.0",0.05),("Sakura|Hana|1.8 Hybrid",0.05),("Norrland|Skarn|2.0 D",0.04),("Hanbit|Seon|1.6",0.04),("Voltar|Axion|Elektro",0.05),("Schade|Tavo Wide|1.6 D",0.04)]},
+Body{kind:"coupe",traffic:0.26,class:Some(FourWheelClass::Coupe),paints:&["#c83b30","#28649a","#b5c0c6","#e5b13a","#354f49","#ebe8df","#343944"],fixed_paint:None,variants:&[("Kronberg|Silhouette|3.0 S",1.)]},
+Body{kind:"estate",traffic:2.,class:Some(FourWheelClass::Estate),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],fixed_paint:None,variants:&[("Schade|Avanta Kombi|1.9 D",0.14),("Schade|Avanta Kombi|2.0 D",0.1),("Schade|Avanta Kombi|1.4 T",0.08),("Schade|Regia Kombi|2.0 D",0.08),("Nordwerk|Corvan Kombi|2.0 D",0.09),("Nordwerk|Vento Kombi|1.6 D",0.07),("Schade|Vima Kombi|1.2",0.07),("Prairie|Orla Kombi|1.5 D",0.06),("Blitzen|Arvo Kombi|2.0 D",0.05),("Norrland|Skarn Kombi|2.0 D",0.05),("Lumen|Kora Kombi|2.0 D",0.05),("Kronberg|Tarn Kombi|2.0 D",0.04),("Dalmaji|Kuro Kombi|1.6 D",0.05),("Hanbit|Dalia Kombi|1.4",0.04),("Sakura|Hana Kombi|1.8 Hybrid",0.03)]},
+Body{kind:"suv",traffic:3.,class:Some(FourWheelClass::Suv),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],fixed_paint:None,variants:&[("Schade|Ionia|Elektro 80 kWh",0.1),("Voltar|Axion X|Elektro",0.06),("Schade|Torra|2.0 D",0.12),("Schade|Vexa|1.5 T",0.12),("Schade|Kiro|1.0 T",0.09),("Nordwerk|Tavira|2.0 D",0.08),("Hanbit|Rovi|1.6 T",0.07),("Dalmaji|Vala|1.6 D",0.06),("Sakura|Tano|2.5 Hybrid",0.05),("Kronberg|Rhena|2.0 D",0.04),("Carpatia|Brava|1.5 D",0.06),("Prairie|Mesa|2.0 D",0.04),("Lumen|Lorix|2.0 T",0.04),("Kaze|Hoshi|2.0",0.03),("Lyonel|Veluz|1.2 T",0.04)]},
+Body{kind:"van",traffic:1.,class:Some(FourWheelClass::Van),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],fixed_paint:None,variants:&[]},
+Body{kind:"taxi",traffic:1.,class:Some(FourWheelClass::Taxi),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],fixed_paint:Some("#e9c62f"),variants:&[("Schade|Avanta|1.5 T",0.18),("Schade|Regia|1.4 Plug-in",0.1),("Sakura|Hana|1.8 Hybrid",0.14),("Sakura|Shiro|2.5 Hybrid",0.08),("Hanbit|Ione|Elektro",0.05),("Voltar|Axion|Elektro",0.08),("Aurum|Maris|2.0 D",0.1),("Schade|Regia|2.0 D",0.13),("Nordwerk|Corvan|2.0 D",0.08),("Schade|Avanta|2.0 D",0.06),("Schade|Avanta|1.9 D",0.),("Schade|Avanta|1.6 D",0.),("Schade|Tavo|1.6 D",0.),("Carpatia|Lemo|1.5 D",0.),("Prairie|Cadro|2.0 D",0.),("Blitzen|Zenta|1.7 D",0.),("Schade|Vima|1.2",0.),("Sakura|Nami|1.6",0.)]},
+Body{kind:"pickup",traffic:0.5,class:Some(FourWheelClass::Pickup),paints:&["#e8e6e1","#bfc3c7","#8d9398","#2c2f33","#1d2a44","#7a1f1f","#b33a2c","#2f5140","#5b6d7c","#d9d2c0","#3f4a5a","#9a7b4f"],fixed_paint:None,variants:&[("Prairie|Rancher|5.0 V8",1.)]},
+Body{kind:"police",traffic:0.,class:Some(FourWheelClass::Police),paints:&[],fixed_paint:Some("#c9ced2"),variants:&[]},
+Body{kind:"bike",traffic:1.6,class:None,paints:&[],fixed_paint:None,variants:&[]},
+Body{kind:"moto",traffic:1.2,class:None,paints:&[],fixed_paint:None,variants:&[]},
+Body{kind:"truck",traffic:0.,class:None,paints:&[],fixed_paint:None,variants:&[]},
+Body{kind:"artic",traffic:0.,class:None,paints:&[],fixed_paint:None,variants:&[]},
+Body{kind:"bus",traffic:0.,class:None,paints:&[],fixed_paint:Some("#c8102e"),variants:&[]},
+Body{kind:"minibus",traffic:0.,class:None,paints:&[],fixed_paint:Some("#c8102e"),variants:&[]},
+Body{kind:"fire",traffic:0.,class:None,paints:&[],fixed_paint:Some("#c4161c"),variants:&[]},
+Body{kind:"ambulance",traffic:0.,class:None,paints:&[],fixed_paint:Some("#e6dc24"),variants:&[]},
+Body{kind:"garbage",traffic:0.,class:None,paints:&[],fixed_paint:Some("#e8701e"),variants:&[]}
 ];
 const COURIER_BOXES:&[&str]=&["#d70f64","#2fbf71","#0a9fdc"];
 const WEEKDAY:[f64;24]=[0.04,0.02,0.02,0.01,0.02,0.03,0.21,0.41,0.6,0.63,0.64,0.65,0.65,0.65,0.73,0.88,1.,0.95,0.72,0.43,0.3,0.27,0.11,0.08];

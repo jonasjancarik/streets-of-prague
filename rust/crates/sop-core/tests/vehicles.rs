@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use sop_core::{
     driving::{Car, Controls},
     play::Ground,
-    vehicle::{self, FourWheelClass, Profile, RoadConditions},
+    vehicle::{self, BodyStyle, FourWheelClass, Profile, RoadConditions},
 };
 #[derive(Deserialize)]
 struct Input {
@@ -39,11 +39,17 @@ struct Weather {
 }
 #[derive(Deserialize)]
 struct Golden {
+    source_admission: Vec<Admission>,
     profiles: Vec<Profile>,
     door_points: Vec<Vec<DoorPoint>>,
     weather_queries: Vec<Weather>,
     inputs: Vec<Input>,
     cases: Vec<Trace>,
+}
+#[derive(Deserialize)]
+struct Admission {
+    kind: String,
+    physical: bool,
 }
 struct Plane(f64);
 impl Ground for Plane {
@@ -60,7 +66,7 @@ fn golden() -> Golden {
 #[test]
 fn exported_source_profiles_and_prepared_asset_geometry_are_the_catalog() {
     let fixture = golden();
-    assert_eq!(fixture.profiles.len(), 46);
+    assert_eq!(fixture.profiles.len(), 87);
     let hatch = vehicle::profile(FourWheelClass::Hatch, None).unwrap();
     let default = Car::new(0., 0., 0.);
     assert_eq!(default.physical_spec, hatch.spec);
@@ -70,10 +76,19 @@ fn exported_source_profiles_and_prepared_asset_geometry_are_the_catalog() {
         serde_json::to_value(hatch.geometry).unwrap()
     );
     assert_eq!(vehicle::profiles().count(), fixture.profiles.len());
+    assert_eq!(fixture.source_admission.len(), 18);
+    for row in &fixture.source_admission {
+        assert_eq!(
+            vehicle::profiles().any(|p| p.class.body_key() == row.kind),
+            row.physical,
+            "actual source Physical selector for {}",
+            row.kind
+        );
+    }
     for (i, p) in fixture.profiles.iter().enumerate() {
         assert!(p.valid());
         let key = p.variant.as_ref().map(|v| v.name.as_str());
-        let actual = vehicle::profile(p.class, key).unwrap();
+        let actual = vehicle::profile_with_style(p.class, p.body_style, key).unwrap();
         assert_eq!(
             serde_json::to_value(actual.clone()).unwrap(),
             serde_json::to_value(p).unwrap()
@@ -92,7 +107,7 @@ fn exported_source_profiles_and_prepared_asset_geometry_are_the_catalog() {
         }
         assert!(outline.iter().any(|[x, _]| *x == d.length / 2.));
         assert!(outline.iter().any(|[_, y]| *y == d.width / 2.));
-        assert_eq!(car.class.body_key(), p.class.body_key());
+        assert_eq!(car.body_key(), p.body_key());
     }
     for q in fixture.weather_queries {
         assert_eq!(
@@ -100,6 +115,45 @@ fn exported_source_profiles_and_prepared_asset_geometry_are_the_catalog() {
             q.road
         );
     }
+}
+#[test]
+fn police_body_styles_pin_different_authored_chassis_and_old_snapshots_default() {
+    let base = vehicle::profile(FourWheelClass::Police, None).unwrap();
+    let city =
+        vehicle::profile_with_style(FourWheelClass::Police, BodyStyle::PoliceCity, None).unwrap();
+    assert_eq!(base.class, city.class);
+    assert_eq!(base.spec, city.spec);
+    assert_eq!(base.body_key(), "police");
+    assert_eq!(city.body_key(), "police_city");
+    assert_ne!(base.axles, city.axles);
+    assert_ne!(base.geometry.doors, city.geometry.doors);
+    let mut car = Car::from_profile(base, 0., 0., 0.).unwrap();
+    car.velocity(
+        Controls {
+            throttle: 1.,
+            ..Controls::default()
+        },
+        &Plane(0.),
+        1. / 60.,
+    );
+    assert!(car.physical.is_some());
+    let mut bad = city.clone();
+    bad.class = FourWheelClass::Hatch;
+    assert!(!bad.valid());
+    assert!(!car.admit_profile(bad));
+    assert_eq!(car.body_key(), "police");
+    assert!(car.physical.is_some());
+    assert!(car.admit_profile(city));
+    assert_eq!(car.body_key(), "police_city");
+    assert!(car.physical.is_none());
+    assert!(
+        vehicle::profile_with_style(FourWheelClass::Hatch, BodyStyle::PoliceCity, None).is_none()
+    );
+    let mut old = serde_json::to_value(Car::new(0., 0., 0.)).unwrap();
+    old.as_object_mut().unwrap().remove("body_style");
+    let restored: Car = serde_json::from_value(old).unwrap();
+    assert_eq!(restored.body_style, BodyStyle::Default);
+    assert_eq!(restored.body_key(), "hatch");
 }
 #[test]
 fn physical_per_variant_weather_slope_drivetrain_and_speed_cap_match_source() {

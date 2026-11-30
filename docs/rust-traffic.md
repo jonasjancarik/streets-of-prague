@@ -68,8 +68,10 @@ before constructor RNG or actor allocation. The host must retain/report that exa
 candidate and stop the current replenishment pass. It can retry admission of the
 same candidate when its asset becomes ready. It must not reselect/reroll, substitute
 a hatch, alter wanted counts or describe the resulting sparse scene as parity.
-Supported profiles are currently Hatch/Sedan/Suv/Van; source estate/coupe/taxi,
-two-wheelers, buses and heavy vehicles remain explicit UnsupportedProfile gates.
+Supported ordinary classes are Hatch/Sedan/Suv/Van/Coupe/Estate/Taxi/Pickup.
+Police profiles exist, but traffic returns BodySelectionUnavailable before RNG
+until its paint-driven Default/PoliceCity body choice can be readied exactly.
+Two-wheelers, buses and heavy vehicles remain explicit UnsupportedProfile gates.
 Their source traffic selection weights and preconstructor choices are retained.
 `body_ready(FourWheelClass)->bool` means that exact source body, materials and
 pipelines are prepared. Existing variants share each class's source body; their
@@ -96,8 +98,8 @@ source first update consumes two RNG draws for notice; that ordering is preserve
 
 `node scripts/rust-reference-traffic.mjs` executes actual Traffic.spawn/update,
 Car constructor/refit, prepareSpawn/pickTraffic and roadLoad/trafficWanted after
-CPU-only source asset preparation. Twenty-four traces cover ordinary/explicit
-hatch, sedan, SUV and van at 30/60/120 Hz. Eighty-two preconstructor boundaries
+CPU-only source asset preparation. Forty-eight traces cover ordinary/explicit
+hatch, sedan, SUV, van, coupe, estate, taxi and pickup at 30/60/120 Hz. Eighty-two preconstructor boundaries
 cover every source type, short paths, motorway lorry selection, duplicates, spawn
 rejection, spacing and 40-attempt exhaustion. For unsupported classes, the exporter
 extracts the actual source spawn method via the TypeScript AST and replaces only
@@ -160,7 +162,7 @@ identities, horn/retreat timing, loose pieces, people/trams, bridge separation,
 sirens behind/oncoming/crossing, red/amber cycles, opposing lanes and both stable
 merge orders. Tests compare every near/signal call, RNG count and ordered outcome,
 plus periodic complete source pose/route/pass-map/timer state at the unchanged
-1e-8 tolerance. The 24 branch-free traces now call the same production controller
+1e-8 tolerance. The 48 branch-free traces now call the same production controller
 at 30/60/120 Hz. The common exact-zero endpoint fix and the unchanged baseline
 source queues/merges assertion gaps are recorded in
 [route world segments](rust-route-world-segments.md).
@@ -168,7 +170,7 @@ source queues/merges assertion gaps are recorded in
 Remaining controller gates include parked-car adoption/kerb transitions, taxi
 stops/reckless driving/crawl, bus runs/heavy vehicles, live traffic/free-body impact
 transfer and full actor producers. These states have no live constructor in this
-ordinary four-class slice. Native world providers and integrated scenarios must
+ordinary eight-class slice. Native world providers and integrated scenarios must
 be qualified before movement admission; CPU source parity does not qualify them.
 Root owns world query adapters, native dynamic extraction and source population
 scheduling (lifeT .5 s, spawnT .25 s, up to ten refill attempts, surplus removal at

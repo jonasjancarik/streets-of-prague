@@ -1,16 +1,25 @@
 # Ordinary Physical vehicle profiles
 
-The first parameterized slice covers hatch, sedan, SUV and van simulation. Its 46
-profiles are the four base `TYPES` records plus 42 actual named `VARIANTS`; source
+The catalog covers hatch, sedan, SUV, van, coupe, estate, taxi, pickup and police
+simulation. Its 87 profiles include nine base `TYPES`, 77 named `VARIANTS` and the
+police city's distinct body; source
 `Car.setVariant` and `drivingSpec` produce their effective Physical parameters.
-Physical remains the only handling mode. Coupe, estate, pickup, taxis/responders,
-heavy/articulated vehicles, two-wheelers, boats and aircraft are not admitted by
-this bounded four-class catalog.
+Physical remains the only selectable handling mode. Commercial/heavy classes,
+two-wheelers, boats and aircraft are not admitted by this cabin-equipped catalog.
+The source class/controller audit and remaining contracts are recorded in
+[vehicle coverage](rust-vehicle-coverage.md).
 
-`vehicle::Profile` owns class/variant identity, `PhysicalSpec`, authored `Axles`
+`vehicle::Profile` owns logical class, serde-default BodyStyle, variant identity,
+`PhysicalSpec`, authored `Axles`
 and shared `VehicleGeometry`. `variant.name` is the exact source saved identity
 `make|model|engine`; `variant.id` retains the source engine/audio category. A base
 profile (`None`) uses `TYPES`, not the source weighted random refit distribution.
+`profile(class,variant)` selects Default body style; `profile_with_style` selects
+the exact `(class,style,variant)` tuple. Police Default and PoliceCity share the
+same logical police type and effective source spec, but have different authored
+wheel mounts and door geometry. `Car::body_key()` / `Profile::body_key()` resolve
+the actual model (`police` or `police_city`); class.body_key remains the default
+body helper. Invalid cross-class styles are rejected by catalog admission.
 Traffic spawning/weights, random variant selection and runtime developer tuning
 are separate producers. The generated catalog uses the source's current default
 driving multipliers, including radius ×1.65 and response ×15.
@@ -31,7 +40,8 @@ or unknown chassis. Invalid admission leaves the car unchanged. Successful
 admission updates all profile fields together and drops cached physics, old door
 state and travel; the next Physical update prepares the new body. Raw public
 fields remain for compatibility, but profile changes must use this admission path.
-Old serialized cars default to the existing base hatch specification and axles.
+Old serialized cars default to the existing base hatch specification/axles and
+Default body style. Profile changes copy style and chassis atomically.
 
 Physical initialization now follows actual source tallness, drive-dependent mass
 share/centre, inertia, ride frequencies, roll stiffness, spring travel/droop, grip,
@@ -61,8 +71,15 @@ number wheel mounts and checks prepared source axles against those authored
 mounts, rather than quietly accepting guessed fits. Source weather math is
 extracted from `Car.update` with the TypeScript AST. The script generates both
 the production Rust catalog and the independent recorded traces.
+It also executes the actual source Physical-selection expression for all 18
+road classes and refuses any profile the source would not drive physically.
+CPU source factory preparation defers finish TextureLoader requests with
+unuploaded Texture objects; no texture fetch, GPU readiness or visual quality is
+claimed. Prepared source axle/door data still come from actual assets/factories.
+For the coupe, axlesOf uses the authored front track scalar even though the
+authored rear wheels sit wider; this source Physics choice is preserved.
 
-The 138 traces cover 64,584 steps across every profile: dry, wet, snow, slope,
+The 261 traces cover 122,148 steps across every profile: dry, wet, snow, slope,
 variable dt, acceleration, steering, braking, reversing, positive/negative caps
 and handbrake. Tests compare position/heading/velocities, full origin/axes, wheel
 travel, steering, skid values, brake lights and body landing events against the
@@ -71,16 +88,24 @@ snow. Tests also pin source door points, dimensions/outline, camera dimension us
 atomic rejection/reset and legacy serde defaults. Physical/support/player and
 boarding/flight regressions, Clippy and shared Wasm are checked separately.
 
-Simulation qualification does **not** mark a native model ready. `class.body_key()`
+Simulation qualification does **not** mark a native model ready. `Car::body_key()`
 identifies the exact required body; the native host must prepare and qualify that
 model's geometry, wheels, doors, materials and pipelines before admitting a live
 spawn. This slice adds no class selection, native spawns or hatch-render fallback
-for another class. Only the already qualified hatch remains live. Source Three
+for another class. Root keeps each unprepared source body unready. Source Three
 CPU preparation in the fixture is evidence for source metadata, not Rust GPU
 readiness. Native views and device measurements remain with the integration owner.
 
-Remaining gates include other classes and chassis, runtime tuning and variant
-selection, native body/material/wheel qualification, source wheel bend/dent forces,
+Ordinary traffic preparation now admits the other four non-police classes through
+the same source controller and records 48 constructor/ordinary/explicit traces at
+30/60/120 Hz. Taxi retains the paint roll before refit but its final paint is fixed
+source yellow. Police traffic admission returns BodySelectionUnavailable before
+constructor RNG; actual paint-to-body resolution and exact style readiness must
+be qualified before that gate opens. No responder behavior is invented by adding
+a police profile.
+
+Remaining gates include other chassis, runtime tuning, police body selection,
+native body/material/wheel qualification, source wheel bend/dent forces,
 bridge rims/air/water/rollover handoff, all collision producers, live weather,
 source camera parity and player/traffic/transit integration. This slice does not
 complete Stage 5 or qualify any new vehicle as playable natively.

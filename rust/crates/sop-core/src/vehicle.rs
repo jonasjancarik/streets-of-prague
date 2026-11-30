@@ -10,6 +10,11 @@ pub enum FourWheelClass {
     Sedan,
     Suv,
     Van,
+    Coupe,
+    Estate,
+    Taxi,
+    Pickup,
+    Police,
 }
 impl FourWheelClass {
     pub const fn body_key(self) -> &'static str {
@@ -18,6 +23,26 @@ impl FourWheelClass {
             Self::Sedan => "sedan",
             Self::Suv => "suv",
             Self::Van => "van",
+            Self::Coupe => "coupe",
+            Self::Estate => "estate",
+            Self::Taxi => "taxi",
+            Self::Pickup => "pickup",
+            Self::Police => "police",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyStyle {
+    #[default]
+    Default,
+    PoliceCity,
+}
+impl BodyStyle {
+    pub const fn body_key(self, class: FourWheelClass) -> &'static str {
+        match self {
+            Self::Default => class.body_key(),
+            Self::PoliceCity => "police_city",
         }
     }
 }
@@ -96,12 +121,17 @@ pub struct VariantIdentity {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Profile {
     pub class: FourWheelClass,
+    #[serde(default)]
+    pub body_style: BodyStyle,
     pub variant: Option<VariantIdentity>,
     pub spec: PhysicalSpec,
     pub axles: Axles,
     pub geometry: VehicleGeometry,
 }
 impl Profile {
+    pub fn body_key(&self) -> &'static str {
+        self.body_style.body_key(self.class)
+    }
     pub fn dimensions(&self) -> Dimensions {
         Dimensions {
             length: self.geometry.length,
@@ -114,6 +144,7 @@ impl Profile {
     pub fn valid(&self) -> bool {
         let Some(record) = CATALOG.iter().find(|r| {
             r.class == self.class
+                && r.body_style == self.body_style
                 && r.variant.map(|v| v.1) == self.variant.as_ref().map(|v| v.name.as_str())
         }) else {
             return false;
@@ -128,6 +159,7 @@ impl Profile {
 }
 struct Record {
     class: FourWheelClass,
+    body_style: BodyStyle,
     variant: Option<(&'static str, &'static str)>,
     spec: PhysicalSpec,
     axles: Axles,
@@ -139,6 +171,7 @@ impl Record {
     fn owned(&self) -> Profile {
         Profile {
             class: self.class,
+            body_style: self.body_style,
             variant: self.variant.map(|(id, name)| VariantIdentity {
                 id: id.into(),
                 name: name.into(),
@@ -157,9 +190,18 @@ include!("vehicle_profiles.rs");
 /// Source identity uses Car.setVariant's exact make|model|engine string. None
 /// selects the base TYPES record, not a random traffic/refit distribution.
 pub fn profile(class: FourWheelClass, variant: Option<&str>) -> Option<Profile> {
+    profile_with_style(class, BodyStyle::Default, variant)
+}
+pub fn profile_with_style(
+    class: FourWheelClass,
+    body_style: BodyStyle,
+    variant: Option<&str>,
+) -> Option<Profile> {
     CATALOG
         .iter()
-        .find(|r| r.class == class && r.variant.map(|v| v.1) == variant)
+        .find(|r| {
+            r.class == class && r.body_style == body_style && r.variant.map(|v| v.1) == variant
+        })
         .map(Record::owned)
 }
 pub fn profiles() -> impl Iterator<Item = Profile> {

@@ -34,6 +34,7 @@ pub enum SpawnKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdmissionGate {
     UnsupportedProfile,
+    BodySelectionUnavailable,
     BodyNotReady,
     ActorCapacity,
     AgentCapacity,
@@ -135,6 +136,7 @@ struct Body {
     traffic: f64,
     class: Option<FourWheelClass>,
     paints: &'static [&'static str],
+    fixed_paint: Option<&'static str>,
     variants: &'static [(&'static str, f64)],
 }
 include!("traffic_catalog.rs");
@@ -142,6 +144,11 @@ fn constructor_profile(
     body: &Body,
     r: &mut dyn FnMut() -> f64,
 ) -> Result<(crate::vehicle::Profile, &'static str), NetworkError> {
+    if body.kind == "police" {
+        return Err(NetworkError::Invalid(
+            "police paint/body selection not admitted",
+        ));
+    }
     let class = body
         .class
         .ok_or(NetworkError::Invalid("unsupported traffic constructor"))?;
@@ -167,7 +174,7 @@ fn constructor_profile(
     };
     let profile = crate::vehicle::profile(class, variant)
         .ok_or(NetworkError::Invalid("unready source traffic variant"))?;
-    Ok((profile, paint))
+    Ok((profile, body.fixed_paint.unwrap_or(paint)))
 }
 fn sample(r: &mut dyn FnMut() -> f64) -> Result<f64, NetworkError> {
     let n = r();
@@ -442,6 +449,12 @@ impl Traffic {
             return Err(NetworkError::Invalid("foreign traffic graph"));
         }
         let body = BODIES.iter().find(|b| b.kind == candidate.kind).unwrap();
+        if body.kind == "police" {
+            return Ok(SpawnOutcome::Blocked {
+                candidate,
+                gate: AdmissionGate::BodySelectionUnavailable,
+            });
+        }
         let Some(class) = body.class else {
             return Ok(SpawnOutcome::Blocked {
                 candidate,
