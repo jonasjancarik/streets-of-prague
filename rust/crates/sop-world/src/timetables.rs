@@ -3,6 +3,7 @@
 use serde_json::Value;
 use sop_core::timetables::{HourlySchedule, TramTimetable};
 use std::{error::Error, fmt};
+pub mod buses;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
