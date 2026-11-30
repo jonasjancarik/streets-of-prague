@@ -6,6 +6,14 @@ wiring are unchanged. Ordinary Sound constructors still have no radio owner or
 reader, and native radio intent still reports RadioUnavailable. There are no
 station requests, decoder dependencies, fake stations or live playback claims.
 
+Root integrated validation passes all 17 focused radio tests and strict native
+Clippy. The release build's unchanged default Sound path also passes the actual
+output/hold/mute/resume/footfall/horn smoke in
+`docs/evidence/rust-stage8/audio-clock/1796039701129-22008`, with an exclusive
+device lock and the child's confirmed API port. This validates the constructor
+refactor's existing native path; the opt-in controlled endpoint has CPU Voice
+evidence and does not acquire an actual live radio/device acceptance claim.
+
 ## API and ownership
 
 `Sound::open_with_radio(clips, volumes, anc, on, factory)` returns Sound and a

@@ -1043,3 +1043,9 @@ The opt-in controlled radio facade now reaches the actual Sound/Voice callback
 with one retained PCM owner and source constructor ordering. All 17 focused
 radio tests pass on the integration branch; live transport/decoding and actual
 gameplay/settings producers remain open. See [radio facade](rust-radio-facade-audio.md).
+
+At integration checkpoint `1f977416`, the complete `sop-world` test suite passes,
+as do strict all-target app/render/native Clippy and shared core/world/render/app
+Wasm compilation. The latest native release's existing default audio path passes
+the actual output regression after the Sound/Voice facade refactor. These checks
+do not close the unimplemented world, presentation, live media or release gates.
