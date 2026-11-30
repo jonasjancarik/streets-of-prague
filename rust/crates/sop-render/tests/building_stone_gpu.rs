@@ -1,7 +1,150 @@
 #[path = "../src/building_stone_frame.rs"]
 mod building_stone_frame;
+use sop_render::sky_textures;
+use sop_world::Vertex;
+#[path = "../src/building_plaster_base.rs"]
+#[allow(dead_code)]
+mod building_plaster_base;
+#[path = "../src/building_plaster_mips.rs"]
+#[allow(dead_code)]
+mod building_plaster_mips;
+#[path = "../src/building_stone_material.rs"]
+#[allow(dead_code)]
+mod building_stone_material;
+#[path = "../../sop-world/src/building_stone.rs"]
+#[allow(dead_code)]
+mod building_stone_world;
+#[path = "../src/canonical_hash.rs"]
+#[allow(dead_code)]
+mod canonical_hash;
+#[path = "../examples/support/stone_compare.rs"]
+#[allow(dead_code)]
+mod compare;
+#[path = "../src/device_loss.rs"]
+#[allow(dead_code)]
+mod device_loss;
+#[path = "../examples/support/stone_frame.rs"]
+#[allow(dead_code)]
+mod frame;
+#[path = "../src/building_stone_gpu.rs"]
+#[allow(dead_code)]
+mod gpu;
+#[path = "../examples/support/stone_reference.rs"]
+#[allow(dead_code)]
+mod reference;
 use building_stone_frame::{HOT_BYTES, StoneTransforms, TRANSFORM_BYTES};
 const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+thread_local! {static COUNT:Cell<Option<usize>>=const{Cell::new(None)};}
+struct Alloc;
+fn count() {
+    let _ = COUNT.try_with(|c| {
+        if let Some(n) = c.get() {
+            c.set(Some(n + 1));
+        }
+    });
+}
+unsafe impl GlobalAlloc for Alloc {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(l) };
+        if !p.is_null() {
+            count();
+        }
+        p
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc_zeroed(l) };
+        if !p.is_null() {
+            count();
+        }
+        p
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        let q = unsafe { System.realloc(p, l, n) };
+        if !q.is_null() {
+            count();
+        }
+        q
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) }
+    }
+}
+#[global_allocator]
+static ALLOC: Alloc = Alloc;
+#[allow(dead_code, clippy::too_many_arguments)]
+fn retained_futures_are_send(
+    adapter: &wgpu::Adapter,
+    d: &wgpu::Device,
+    q: &wgpu::Queue,
+    owner: &std::sync::Arc<()>,
+    loss: &device_loss::DeviceLossState,
+    bank: &sop_render::sky_admission::CanonicalSkyTextures,
+    frame: &gpu::SharedFrame,
+    shared: &gpu::ReadyShared,
+    plaster: building_plaster_mips::ReadyPlaster,
+    walls: Vec<building_stone_world::PreparedFacade>,
+    t: &StoneTransforms,
+    f: &building_stone_material::StoneFrame,
+) {
+    fn send(_: impl Send) {}
+    send(gpu::ReadyShared::prepare(
+        adapter, d, q, owner, loss, bank, frame,
+    ));
+    send(gpu::ReadyStone::prepare(
+        adapter, d, q, owner, loss, shared, plaster, walls, t, f,
+    ));
+}
+#[test]
+fn output_shader_and_retained_hot_packet_are_allocation_free() {
+    let shader = format!(
+        "{}\n{}",
+        sop_render::grade::WGSL,
+        include_str!("../examples/support/stone_output.wgsl")
+    );
+    let m = wgpu::naga::front::wgsl::parse_str(&shader).unwrap();
+    wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::empty(),
+    )
+    .validate(&m)
+    .unwrap();
+    let r = reference::Reference::load().unwrap();
+    let t = r.transforms(&r.jobs().unwrap()[0]).unwrap();
+    COUNT.set(Some(0));
+    for _ in 0..4096 {
+        std::hint::black_box(t).validate().unwrap();
+        std::hint::black_box(t.hot_bytes());
+        std::hint::black_box(building_stone_material::StoneFrame::new([0.; 4], 0.5, true).unwrap());
+    }
+    let allocations = COUNT.replace(None).unwrap();
+    assert_eq!(allocations, 0);
+}
+#[test]
+fn captured_source_frames_and_frozen_comparisons_are_complete() {
+    let r = reference::Reference::load().unwrap();
+    for j in r.jobs().unwrap() {
+        frame::frame(&r, j).unwrap();
+        let raw = r.raw(j).unwrap();
+        let kind = j["capture"]["kind"].as_str().unwrap();
+        assert_eq!(
+            compare::raw(kind, &raw, &raw, &r.data["gates"]).unwrap()["pass"],
+            true
+        );
+    }
+    let mut raw = vec![0u8; 131072];
+    let original = raw.clone();
+    raw[0..2].copy_from_slice(&1u16.to_le_bytes());
+    assert_eq!(
+        compare::raw("hdr", &original, &raw, &r.data["gates"]).unwrap()["pass"],
+        false
+    );
+    assert_eq!(compare::half(0x3c00), 1.);
+    assert_eq!(compare::half(0x8000).to_bits(), (-0f64).to_bits());
+}
 #[test]
 fn literal_source_derivative_header_and_all_entries_validate() {
     let m = wgpu::naga::front::wgsl::parse_str(WGSL).unwrap();
@@ -49,4 +192,98 @@ fn source_packed_signed_zero_and_immutable_scope_are_preserved() {
     let mut rotated = i3.clone();
     rotated[0..4].copy_from_slice(&0f32.to_le_bytes());
     assert!(StoneTransforms::captured(&i4, &view, sun, zero, &i4, &rotated, &i3).is_err());
+}
+#[test]
+fn resource_limits_and_empty_geometry_fail_closed_before_device_work() {
+    let native = wgpu::Limits::default();
+    gpu::validate_limits(&native).unwrap();
+    assert!(gpu::validate_limits(&wgpu::Limits::downlevel_webgl2_defaults()).is_err());
+    assert!(gpu::geometry_plan(&[], &native).is_err());
+    assert_eq!(gpu::ReadyShared::payload_bytes(), 17_907_008);
+    assert_eq!(gpu::ENTRIES.len(), 9);
+}
+#[test]
+fn frozen130_job_bundle_policy_and_packed_camera_inputs_are_attested() {
+    let r = reference::Reference::load().unwrap();
+    for j in r.jobs().unwrap() {
+        let t = r.transforms(j).unwrap();
+        assert_eq!(t.hot_bytes().len(), 160);
+        let c = &j["capture"];
+        assert_eq!(
+            &t.bytes()[64..128],
+            reference::field(c, "cameraViewMatrix").unwrap()
+        );
+    }
+    for (text, want) in [
+        ("", b"".as_slice()),
+        ("Zg==", b"f".as_slice()),
+        ("Zm9v", b"foo".as_slice()),
+        ("Zm9vYg==", b"foob".as_slice()),
+    ] {
+        assert_eq!(reference::base64(text, 16).unwrap(), want);
+    }
+    for bad in ["Zg=", "Zh==", "Zm9=", "Zg==Zg=="] {
+        assert!(reference::base64(bad, 16).is_err());
+    }
+}
+#[test]
+fn missing_backend_policy_or_active_packed_bytes_cannot_qualify() {
+    let mut r = reference::Reference::load().unwrap();
+    r.data["report"]["backend"]["is_webgpu"] = serde_json::json!(false);
+    assert!(r.validate().is_err());
+    r.data["report"]["backend"]["is_webgpu"] = serde_json::json!(true);
+    let j = r.data["jobs"].as_array_mut().unwrap().pop().unwrap();
+    assert!(r.validate().is_err());
+    r.data["jobs"].as_array_mut().unwrap().push(j);
+    r.data["gates"]["hdr"]["maximum_ordered_half_steps"] = serde_json::json!(5);
+    assert!(r.validate().is_err());
+    r.data["gates"]["hdr"]["maximum_ordered_half_steps"] = serde_json::json!(4);
+    r.data["jobs"][0]["capture"]["uniform_buffer_writes"] = serde_json::json!([]);
+    assert!(r.transforms(&r.jobs().unwrap()[0]).is_err());
+}
+#[test]
+fn hdr_requires_both_half_distance_and_absolute_bound_with_no_clear_exclusions() {
+    let gates: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/building-stone-gpu-gates.json"
+    ))
+    .unwrap();
+    let mut source = vec![0u8; 131072];
+    source[..2].copy_from_slice(&0x3c00u16.to_le_bytes());
+    source[6..8].copy_from_slice(&0x3c00u16.to_le_bytes());
+    let mut native = source.clone();
+    native[..2].copy_from_slice(&0x3c04u16.to_le_bytes());
+    assert_eq!(
+        compare::raw("hdr", &source, &native, &gates).unwrap()["pass"],
+        true
+    );
+    native[..2].copy_from_slice(&0x3c05u16.to_le_bytes());
+    assert_eq!(
+        compare::raw("hdr", &source, &native, &gates).unwrap()["pass"],
+        false
+    );
+    source[..2].copy_from_slice(&0x4000u16.to_le_bytes());
+    native[..2].copy_from_slice(&0x4004u16.to_le_bytes());
+    assert_eq!(
+        compare::raw("hdr", &source, &native, &gates).unwrap()["pass"],
+        false
+    );
+    let mut source = vec![0u8; 65536];
+    source[3] = 255;
+    let mut native = source.clone();
+    native[0] = 2;
+    assert_eq!(
+        compare::encoded(&source, &native, &gates).unwrap()["pass"],
+        true
+    );
+    native[0] = 3;
+    assert_eq!(
+        compare::encoded(&source, &native, &gates).unwrap()["pass"],
+        false
+    );
+    native[0] = 0;
+    native[4] = 1;
+    assert_eq!(
+        compare::encoded(&source, &native, &gates).unwrap()["pass"],
+        false
+    );
 }

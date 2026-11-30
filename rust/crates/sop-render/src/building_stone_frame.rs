@@ -75,7 +75,7 @@ impl StoneTransforms {
     }
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            bytemuck::cast_slice::<_, f32>(&self.bytes())
+            bytemuck::cast_slice::<_, f32>(self.bytes())
                 .iter()
                 .all(|x| x.is_finite()),
             "stone transform nonfinite"

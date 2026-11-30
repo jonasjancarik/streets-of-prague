@@ -1,0 +1,4 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {command} from '../rust-native-stone-gpu.mjs';
+const base=['--exe','probe.exe','--assets','public','--geometry','geometry'];
+test('native stone wrapper requires explicit exclusive lease, independent CPU path',()=>{assert.throws(()=>command(base),/choose CPU/);assert.throws(()=>command([...base,'--plan','--gpu-authorized']),/choose CPU/);assert.equal(command([...base,'--plan']).gpu,false);assert.throws(()=>command([...base,'--gpu-authorized']),/fresh/);assert.equal(command([...base,'--gpu-authorized','--out','does-not-exist-native-stone-ephemeral']).gpu,true);});
+test('unknown, duplicate and missing source inputs fail before process/device work',()=>{for(const a of [['--plan'],[...base,'--plan','--wat'],[...base,'--plan','--assets','public'],[...base,'--plan','--out'],[...base,'--plan','--out','.']])assert.throws(()=>command(a));});
