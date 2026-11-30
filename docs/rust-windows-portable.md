@@ -1,0 +1,119 @@
+# Portable Windows preview
+
+This packages an explicitly supplied native executable, local map and the runtime
+assets used by the two offered launch profiles. The player extracts the whole
+folder and opens `play.cmd`; no Cargo, Node, Python or server is needed to play.
+`play-city-life.cmd` additionally enables the current traffic, civilian and cycle
+preview. Physical is the only handling mode. This is an internal preview packaging
+checkpoint, not a platform release or a claim that the full port is complete.
+
+Both launchers use relative packaged paths and create a writable `profile` beside
+the executable. Saves, settings and `last-run.log` stay there. Existing profiles
+are neither read during packaging nor included in the archive. Keep the whole
+extracted folder together; use the game's pause/Saved Games menu or
+`play.cmd --resume auto` to load a save. Esc opens the pause menu and F10 opens audio
+settings. Sound starts normally; `play.cmd --mute` uses the existing silent mode.
+The world is local. Optional internet radio requires its ordinary station access.
+
+## Build and verify
+
+Packaging requires Node on the developer's Windows machine and an already-built
+x64 executable. It never builds, downloads or runs the game. Use a fresh output
+under an existing real directory; an existing output or archive is refused.
+
+```powershell
+node scripts/rust-package-windows.mjs build `
+  --binary 'C:/path/to/already-built/sop-native.exe' `
+  --public 'C:/path/to/streets-of-prague/public' `
+  --data 'C:/path/to/streets-of-prague/public/data/ujezd_now' `
+  --out 'C:/preview/Streets of Prague (preview) & 1' --zip
+
+node scripts/rust-package-windows.mjs verify 'C:/preview/Streets of Prague (preview) & 1'
+node scripts/rust-package-windows.mjs imports 'C:/path/to/already-built/sop-native.exe'
+node --test scripts/rust-package-windows.test.mjs
+```
+
+`--zip` uses the existing Windows `tar.exe`; it is optional. The folder itself is
+the runnable artifact. Verification is a developer CPU operation and does not
+launch the game. Mutable contents of a real local `profile` directory are ignored;
+a junction/symlink profile is refused. Hashes detect ordinary corruption, not an
+attacker replacing both files and their unsigned manifest.
+
+`package-manifest.json` records per-file SHA-256, byte counts/roles, executable
+identity, actual PE imports, declared launchers and map index/build identity.
+It also records the exact packager/script-spec hashes. The payload list excludes
+the manifest itself and the later mutable profile; the separately reported ZIP
+hash covers the complete archive, including the manifest.
+Source locations in the developer binary are reported as counts without copying
+the matched paths into the manifest. `--strict-source-paths` additionally refuses
+such a binary before creating output. The supplied developer executable still
+contains Rust diagnostic source locations; remapping belongs to a later release
+build. No executable bytes are patched. An optional full 40-digit
+`--source-commit` is a caller claim, explicitly unverified against the executable;
+its SHA-256 is the actual binary identity. There is no native `--version` command.
+
+## Runtime inputs and bounds
+
+[Runtime asset groups](../scripts/rust-windows-runtime-assets.json) were audited
+against `sop-app::mvp`, native startup/audio/ambience/tram/crash/crowd readers and
+the world tile readers at `3c94eff2`. The package contains source models and their
+embedded textures, the foreground/NPC Rocketbox model/clip/action banks, tunnel
+textures, cloud bank and the actual recording banks. Procedural cycle parts and
+shader/lookup programs are compiled into the executable. Jiff's Prague timezone
+database is bundled by its existing `tzdb-bundle-always` feature.
+
+The selected public map directory is copied byte for byte, including its optional
+map-wide evidence. Its format 2 index must have 1–4,096 distinct tile IDs. Closure
+checks require every tile's metadata/height payload, declared IPR, TIN and level
+payloads, plus the real footfall density files. The check verifies presence and
+identity; it does not replace the game's GLB/audio/terrain decoding or readiness.
+These launchers do not offer facade/near-traffic/stop-sign caches, external
+departures data, services or other unqualified command profiles. Extra manually
+supplied command-line flags are outside the packaged profile's closure contract.
+
+Enumeration streams directory entries and admits at most 20,000 entries per input
+tree, depth 8, 20,000 output files, 512 MiB per file and 4 GiB total packaged payload.
+Runtime-spec lists and manifest input are separately bounded. Whole-file reads,
+JSON parsing and PE/string diagnostics have transient memory overhead; these are
+CPU tooling limits, not an allocator/RSS bound or a runtime performance result.
+Input/output overlap, traversal, reserved Windows device names, input links and
+parent junctions are rejected. Missing inputs and complete output-name/size
+conflicts refuse before output creation. A later source mutation/copy failure
+leaves its failed fresh folder for inspection; there is no delete/merge/retry.
+Shared inputs must remain immutable during packaging.
+
+Required static and delay imports must be in the explicit Windows system/API-set
+classification. Unknown, VC/MinGW-runtime or driver imports refuse rather than
+copying arbitrary DLLs. No system DLL or GPU driver is redistributed. String DLL
+references are diagnostic and cannot prove the complete dynamic LoadLibrary
+closure. Windows 10/11 x64 and a working supported GPU driver remain device gates.
+
+The package includes the existing AGPL, asset/audio/Rocketbox credits, and local
+Three/Chromium/Skia/V8 derivative notices. It is not a public release: complete
+Rust dependency licence aggregation, corresponding-source/reproducible-build
+delivery, source-remapped binaries, signing/SmartScreen and clean-machine platform
+validation remain release work. Nothing is published or installed by this script.
+
+## CPU receipt and provenance
+
+The initial three-file draft was authored in this isolated worktree by Claude
+CLI 2.1.332 using `--model opus --effort high` (resolved `claude-opus-5-5`), then
+stopped at its account quota. It was not retried. The original draft snapshot,
+CLI transcript, original 171-file package and failed checks remain under local
+`.codex-attachments`; subsequent completion reviewed the source readers, tightened
+containment/enumeration/verification and corrected launcher instructions/tests.
+
+The completed CPU build and ZIP extraction each verify 171 payload files plus the
+manifest, 51,728,551 payload
+bytes, Ujezd's 25 tiles and index SHA-256
+`d908d74d9ab9bdc0ca6be5816a6d41bd8235d0b3992f0fb0087ff4ce7edf7052`.
+The supplied executable is
+`7258b5f20c8040285c9bedf53db0b8deac1d70cd0cd2afcd04bfc92a5f9ac039`;
+its 33 static imports match an independent existing LLVM `--coff-imports` inspection,
+and it has no delay imports. Original Claude artifact SHA48d090… remains separate.
+Focused tests exercise missing/corrupt assets, malformed manifests/PEs, source-path
+diagnostics, Windows junctions, fresh-output refusal and success/error launcher
+paths containing spaces, parentheses and `&`, using Windows utility stubs only.
+Junction tests need the host permission to create owned temporary junctions.
+Actual extracted-game launch, save/reload and GPU/audio validation are performed
+separately by the integration owner under the device lock.

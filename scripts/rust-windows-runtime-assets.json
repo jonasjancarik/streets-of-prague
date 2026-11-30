@@ -1,0 +1,108 @@
+{
+  "schema": "sop-native-runtime-assets/1",
+  "about": "Public runtime files the native game (sop-native) reads from --assets, grouped by the launch options that need them. Derived from the readers named in each group at 3c94eff2; shaders, cycle models, stop-sign geometry and sky/noise tables are compiled into the binary. The map directory given by --data is copied whole and checked against its index.json separately.",
+  "groups": {
+    "world": {
+      "reader": "sop-app/src/mvp.rs load_streamed_with_facades (--stream)",
+      "files": [
+        "figures.glb",
+        "cars.glb",
+        "hatch-street.glb",
+        "car-drivers.glb",
+        "rocketbox/female-adult-01.glb",
+        "rocketbox/clips.bin",
+        "rocketbox/actions.bin",
+        "tunnel-wall.webp",
+        "tunnel-soffit.webp"
+      ]
+    },
+    "sky": {
+      "reader": "sop-native/src/main.rs cloud-bank.webp (--source-atmosphere)",
+      "files": ["cloud-bank.webp"]
+    },
+    "audio": {
+      "reader": "sop-native/src/audio.rs clips() and crash/recordings.rs COMMON_CARS (not --mute)",
+      "files": [
+        "audio/engine-idle.wav",
+        "audio/engine-mid.wav",
+        "audio/roll.wav",
+        "audio/squeal.wav",
+        "audio/footfalls.wav",
+        "audio/crash-car-1.m4a",
+        "audio/crash-car-2.m4a",
+        "audio/crash-car-3.m4a",
+        "audio/crash-mid.m4a",
+        "audio/bump-1.m4a",
+        "audio/bump-2.m4a",
+        "audio/bump-3.m4a",
+        "audio/bump-door.m4a"
+      ]
+    },
+    "ambience": {
+      "reader": "sop-native/src/audio/ambience.rs bank() NAMES (--stream, not --mute); footfall.* come from --data",
+      "files": [
+        "audio/amb-crowd.m4a",
+        "audio/amb-crowd2.m4a",
+        "audio/amb-traffic.m4a",
+        "audio/amb-night.m4a",
+        "audio/amb-blackbird.m4a",
+        "audio/amb-garden.m4a",
+        "audio/amb-morning.m4a"
+      ]
+    },
+    "tram": {
+      "reader": "sop-native/src/audio/tram/recordings.rs NAMES (--stream, not --mute)",
+      "files": [
+        "audio/roll.wav",
+        "audio/motor.wav",
+        "audio/squeal.wav",
+        "audio/bell-1.m4a",
+        "audio/bell-2.m4a",
+        "audio/bell-3.m4a",
+        "audio/depart-1.m4a",
+        "audio/depart-2.m4a",
+        "audio/arrive.m4a"
+      ]
+    },
+    "crowd": {
+      "reader": "sop-native/src/native_crowd_view.rs AvatarChoice 9 (--crowd; --cycles reuses figures.glb)",
+      "files": [
+        "rocketbox/male-adult-07.glb",
+        "rocketbox/clips.bin",
+        "rocketbox/actions.bin",
+        "figures.glb"
+      ]
+    }
+  },
+  "dataRequired": {
+    "reader": "sop-app/src/mvp.rs, sop-world/src/tile_job.rs, tile_sources.rs, sop-native/src/native_ambience.rs",
+    "files": ["index.json", "footfall.json", "footfall.png"]
+  },
+  "launchers": [
+    {
+      "file": "play.cmd",
+      "title": "Walk and drive (streamed Ujezd map, source sky)",
+      "args": ["--stream", "--source-atmosphere"],
+      "groups": ["world", "sky", "audio", "ambience", "tram"]
+    },
+    {
+      "file": "play-city-life.cmd",
+      "title": "Same, plus the traffic, first civilian and cycle previews",
+      "args": ["--stream", "--source-atmosphere", "--traffic", "--crowd", "--cycles"],
+      "groups": ["world", "sky", "audio", "ambience", "tram", "crowd"]
+    }
+  ],
+  "licenceFiles": [
+    { "from": "LICENSE", "to": "licences/LICENSE-AGPL-3.0.txt" },
+    { "from": "README.md", "to": "licences/README-credits.md" },
+    { "from": "assets/SOURCES.md", "to": "licences/assets-SOURCES.md" },
+    { "from": "docs/rust-audio-notices.txt", "to": "licences/rust-audio-notices.txt" },
+    { "from": "rust/licenses/three-LICENSE.txt", "to": "licences/three-LICENSE.txt" },
+    { "from": "rust/third_party/chromium/LICENSE", "to": "licences/chromium-LICENSE.txt" },
+    { "from": "rust/third_party/chromium/canvas-path-LICENSE", "to": "licences/chromium-canvas-path-LICENSE.txt" },
+    { "from": "rust/third_party/skia/LICENSE", "to": "licences/skia-LICENSE.txt" },
+    { "from": "rust/third_party/three/LICENSE", "to": "licences/three-third-party-LICENSE.txt" },
+    { "from": "rust/third_party/v8/LICENSE", "to": "licences/v8-LICENSE.txt" }
+  ],
+  "publicLicenceFiles": ["audio/SOURCES.md", "rocketbox/LICENSE.md"]
+}
