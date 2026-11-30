@@ -12,7 +12,11 @@
 use serde::Serialize;
 use sop_core::{
     city_identity::{CityActorId, CityIds},
-    driving::{Car, body_contact},
+    crowd::Wardrobe,
+    driving::{
+        Car, CourierColour, VehicleKind, body_contact,
+        cycle::{Ride, RiderLook},
+    },
     interaction::distance,
     network::{DriveEdge, DriveGraph, NetworkError},
     play::{Game, Ground},
@@ -20,8 +24,9 @@ use sop_core::{
     traffic::{
         self, AdmissionGate, CarKey, CarMode, CityVehicle, ControllerInputs, ControllerLimits,
         ExternalCar, Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate,
-        SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits,
+        SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits, VehicleNeed,
     },
+    two_wheel::Kind as CycleKind,
     vehicle::FourWheelClass,
 };
 use std::{cell::RefCell, sync::Arc};
@@ -90,6 +95,34 @@ impl Default for Limits {
         }
     }
 }
+/// Actual spare person slots, after ambient/pending reservation, supplied by
+/// NativeCrowd. This never declares frame/audio/rider asset readiness.
+#[derive(Clone, Copy)]
+pub struct VehicleAdmission {
+    pub wardrobe: Wardrobe,
+    pub spare_ejections: usize,
+}
+enum Readiness<'a> {
+    Legacy(&'a mut dyn FnMut(FourWheelClass) -> bool),
+    #[allow(dead_code, reason = "Additive path stays gated until real cycle consumers are installed")]
+    Vehicles {
+        admission: VehicleAdmission,
+        ready: &'a mut dyn FnMut(VehicleNeed) -> bool,
+    },
+}
+impl Readiness<'_> {
+    fn validate(&self) -> Result<(), NetworkError> {
+        if let Self::Vehicles { admission, .. } = self
+            && (admission.spare_ejections > 7
+                || ![admission.wardrobe.cold, admission.wardrobe.warm]
+                    .into_iter()
+                    .all(|v| v.is_finite() && (0. ..=1.).contains(&v)))
+            {
+                return Err(NetworkError::Invalid("native vehicle admission metadata"));
+            }
+        Ok(())
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Held {
     Paused,
@@ -123,6 +156,34 @@ pub struct HonkOrigin {
     pub y: f64,
     pub class: FourWheelClass,
 }
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct CycleHonkOrigin {
+    pub id: CityActorId,
+    pub x: f64,
+    pub y: f64,
+    pub kind: CycleKind,
+}
+/// Genuine cycle data; never a FourWheel class/body proxy.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct CyclePose {
+    pub id: CityActorId,
+    pub kind: CycleKind,
+    pub courier: Option<CourierColour>,
+    pub paint: [f32; 4],
+    pub x: f64,
+    pub y: f64,
+    pub h: f64,
+    pub height: f64,
+    pub level: Option<i32>,
+    pub vx: f64,
+    pub vy: f64,
+    pub angular_velocity: f64,
+    pub loose: bool,
+    pub braking: bool,
+    pub transform: Transform,
+    pub ride: Option<Ride>,
+    pub rider: Option<RiderLook>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyKey {
     Foreground,
@@ -153,6 +214,7 @@ pub struct ExternalBody {
     width: f64,
     moving: bool,
     standing: bool,
+    mounted_rider: bool,
 }
 impl ExternalBody {
     pub fn from_vehicle(v: &CityVehicle, moving: bool, held: bool) -> Result<Self, NetworkError> {
@@ -173,6 +235,7 @@ impl ExternalBody {
             length: d.length,
             width: d.width,
             moving,
+            mounted_rider: c.two_wheel().is_some() && c.rider.is_some(),
             standing: held || !sop_core::driving::native_coast::moving(c),
         })
     }
@@ -386,10 +449,14 @@ fn cell(x: f64, y: f64) -> Result<[i32; 2], NetworkError> {
 
 pub struct NativeTraffic {
     traffic: Traffic,
+    ids: CityIds,
     limits: Limits,
     snapshot: Snapshot,
     events: Vec<Event>,
     honk_origins: Vec<HonkOrigin>,
+    cycle_honk_origins: Vec<CycleHonkOrigin>,
+    cycle_poses: Vec<CyclePose>,
+    next_cycle_poses: Vec<CyclePose>,
     poses: Vec<Pose>,
     paint_cache: Vec<Option<(CityActorId, [f32; 4], Transform)>>,
     next_poses: Vec<Pose>,
@@ -434,7 +501,7 @@ impl NativeTraffic {
         }
         let mut traffic = Traffic::new(
             graph,
-            ids,
+            ids.clone(),
             TrafficLimits {
                 agents: limits.agents,
                 ..Default::default()
@@ -452,10 +519,14 @@ impl NativeTraffic {
         )?;
         Ok(Self {
             traffic,
+            ids,
             limits,
             snapshot: Snapshot::new(limits),
             events: Vec::with_capacity(limits.events),
             honk_origins: Vec::with_capacity(limits.agents),
+            cycle_honk_origins: Vec::with_capacity(7),
+            cycle_poses: Vec::with_capacity(7),
+            next_cycle_poses: Vec::with_capacity(7),
             poses: Vec::with_capacity(limits.agents),
             paint_cache: vec![None; 1024],
             next_poses: Vec::with_capacity(limits.agents),
@@ -498,6 +569,41 @@ impl NativeTraffic {
     }
     pub fn events(&self) -> &[Event] {
         &self.events
+    }
+    /// Called once per render refresh, never fixed-step. The bounded preview
+    /// reserves at most7 mounted riders, below source simple figure capacity64.
+    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    pub fn advance_cycle_presentation(&mut self, dt: f64) -> Result<(), NetworkError> {
+        if self.mounted_riders() > 7 || !dt.is_finite() || dt < 0. {
+            return Err(NetworkError::Invalid("native cycle render clock"));
+        }
+        let result = self
+            .traffic
+            .vehicles_mut()
+            .filter(|v| v.car.two_wheel().is_some())
+            .try_for_each(|v| {
+                v.car
+                    .advance_cycle_lean(dt)
+                    .and_then(|_| v.car.advance_cycle_rider(dt, false))
+                    .map(|_| ())
+                    .map_err(|_| NetworkError::Invalid("native cycle presentation"))
+            });
+        self.latch(result)
+    }
+    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    pub fn cycle_poses(&self) -> &[CyclePose] {
+        &self.cycle_poses
+    }
+    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    pub fn cycle_honk_origins(&self) -> &[CycleHonkOrigin] {
+        &self.cycle_honk_origins
+    }
+    pub fn mounted_riders(&self) -> usize {
+        self.traffic
+            .agents()
+            .iter()
+            .filter(|a| a.vehicle().car.two_wheel().is_some() && a.vehicle().car.rider.is_some())
+            .count()
     }
     pub fn honk_origins(&self) -> &[HonkOrigin] {
         &self.honk_origins
@@ -611,7 +717,37 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
+        self.initialize_impl(graph, world, frame, random, &mut Readiness::Legacy(ready))
+    }
+    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    pub fn initialize_vehicles(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+    ) -> Result<Receipt, NetworkError> {
+        self.initialize_impl(
+            graph,
+            world,
+            frame,
+            random,
+            &mut Readiness::Vehicles { admission, ready },
+        )
+    }
+    fn initialize_impl(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut Readiness<'_>,
+    ) -> Result<Receipt, NetworkError> {
+        ready.validate()?;
         self.honk_origins.clear();
+        self.cycle_honk_origins.clear();
         self.external_bodies.clear();
         self.external_mask.fill(None);
         self.retired_mask.fill(None);
@@ -675,7 +811,7 @@ impl NativeTraffic {
             std::iter::empty(),
             &[],
             random,
-            ready,
+            &mut Readiness::Legacy(ready),
             false,
         )
     }
@@ -690,7 +826,16 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
-        self.step_impl(graph, world, frame, bodies, &[], random, ready, true)
+        self.step_impl(
+            graph,
+            world,
+            frame,
+            bodies,
+            &[],
+            random,
+            &mut Readiness::Legacy(ready),
+            true,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     pub fn step_with_people(
@@ -703,7 +848,40 @@ impl NativeTraffic {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, NetworkError> {
-        self.step_impl(graph, world, frame, bodies, people, random, ready, true)
+        self.step_impl(
+            graph,
+            world,
+            frame,
+            bodies,
+            people,
+            random,
+            &mut Readiness::Legacy(ready),
+            true,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code, reason = "Additive cycle host API; old main keeps its four-wheel readiness gate")]
+    pub fn step_with_vehicles(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        bodies: impl IntoIterator<Item = ExternalBody>,
+        people: &[PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+    ) -> Result<Receipt, NetworkError> {
+        self.step_impl(
+            graph,
+            world,
+            frame,
+            bodies,
+            people,
+            random,
+            &mut Readiness::Vehicles { admission, ready },
+            true,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     fn step_impl(
@@ -714,10 +892,12 @@ impl NativeTraffic {
         bodies: impl IntoIterator<Item = ExternalBody>,
         people: &[PersonObstacle],
         random: &mut dyn FnMut() -> f64,
-        ready: &mut impl FnMut(FourWheelClass) -> bool,
+        ready: &mut Readiness<'_>,
         defer_extract: bool,
     ) -> Result<Receipt, NetworkError> {
+        ready.validate()?;
         self.honk_origins.clear();
+        self.cycle_honk_origins.clear();
         self.external_bodies.clear();
         self.people.clear();
         self.external_mask.fill(None);
@@ -845,7 +1025,7 @@ impl NativeTraffic {
         world: &impl Ground,
         frame: &mut Frame<'_>,
         random: &mut dyn FnMut() -> f64,
-        ready: &mut impl FnMut(FourWheelClass) -> bool,
+        ready: &mut Readiness<'_>,
         defer_extract: bool,
     ) -> Result<Receipt, NetworkError> {
         self.held_actors.clear();
@@ -977,16 +1157,25 @@ impl NativeTraffic {
             if ![c.x, c.y].into_iter().all(f64::is_finite) {
                 return Err(NetworkError::Invalid("native honk origin"));
             }
-            let class = c
-                .four_wheel()
-                .ok_or(NetworkError::Invalid("native honk class"))?
-                .class;
-            self.honk_origins.push(HonkOrigin {
-                id: v.id(),
-                x: c.x,
-                y: c.y,
-                class,
-            });
+            match c.kind() {
+                VehicleKind::FourWheel(class) => self.honk_origins.push(HonkOrigin {
+                    id: v.id(),
+                    x: c.x,
+                    y: c.y,
+                    class,
+                }),
+                VehicleKind::TwoWheel(kind) => {
+                    if self.cycle_honk_origins.len() == 7 {
+                        return Err(NetworkError::Limit("native mounted rider preview"));
+                    }
+                    self.cycle_honk_origins.push(CycleHonkOrigin {
+                        id: v.id(),
+                        x: c.x,
+                        y: c.y,
+                        kind,
+                    });
+                }
+            }
         }
         for event in
             self.traffic
@@ -1111,7 +1300,7 @@ impl NativeTraffic {
         world: &impl Ground,
         frame: &mut Frame<'_>,
         random: &mut dyn FnMut() -> f64,
-        ready: &mut impl FnMut(FourWheelClass) -> bool,
+        ready: &mut Readiness<'_>,
         receipt: &mut Receipt,
     ) -> Result<(), NetworkError> {
         let Some(mut batch) = self.batch.take() else {
@@ -1174,7 +1363,48 @@ impl NativeTraffic {
                 self.batch = Some(batch);
                 return Ok(());
             }
-            match self.traffic.admit(graph, candidate, ready, random)? {
+            let mounted = self.mounted_riders()
+                + self
+                    .external_bodies
+                    .iter()
+                    .filter(|b| b.mounted_rider)
+                    .count();
+            let cycle = matches!(candidate.kind(), "bike" | "moto");
+            // Preserve IDs for every existing mounted rider before admitting
+            // another vehicle; no early person lease/source RNG is consumed.
+            let reserved = mounted + usize::from(cycle);
+            let outcome = if self.ids.available() <= reserved
+                && (mounted != 0 || matches!(ready, Readiness::Vehicles { .. }))
+            {
+                SpawnOutcome::Blocked {
+                    candidate,
+                    gate: AdmissionGate::ActorCapacity,
+                }
+            } else {
+                match ready {
+                    Readiness::Legacy(ready) => {
+                        self.traffic.admit(graph, candidate, ready, random)?
+                    }
+                    Readiness::Vehicles { admission, ready } => {
+                        if admission.spare_ejections > 7 {
+                            return Err(NetworkError::Limit("native ejection preview reserve"));
+                        }
+                        let mut available = |need: VehicleNeed| {
+                            (!matches!(need.kind, VehicleKind::TwoWheel(_))
+                                || mounted < admission.spare_ejections)
+                                && ready(need)
+                        };
+                        self.traffic.admit_vehicle(
+                            graph,
+                            candidate,
+                            &mut available,
+                            random,
+                            admission.wardrobe,
+                        )?
+                    }
+                }
+            };
+            match outcome {
                 SpawnOutcome::Spawned(id) => {
                     self.event(Event::Spawned(id))?;
                     receipt.spawned += 1;
@@ -1197,6 +1427,7 @@ impl NativeTraffic {
     }
     fn extract(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
         self.next_poses.clear();
+        self.next_cycle_poses.clear();
         for a in self.traffic.agents() {
             let v = a.vehicle();
             let c = &v.car;
@@ -1205,10 +1436,6 @@ impl NativeTraffic {
                 .height
                 .filter(|h| h.is_finite())
                 .ok_or(NetworkError::Invalid("native traffic support height"))?;
-            let class = c
-                .four_wheel()
-                .ok_or(NetworkError::Invalid("native traffic render class"))?
-                .class;
             let cached = self
                 .paint_cache
                 .get_mut(v.id().slot() as usize)
@@ -1230,25 +1457,52 @@ impl NativeTraffic {
                     .map_err(|_| NetworkError::Invalid("native traffic body transform"))?
             };
             *cached = Some((v.id(), color, transform));
-            self.next_poses.push(Pose {
-                id: v.id(),
-                class,
-                paint: color,
-                x: c.x,
-                y: c.y,
-                h: c.h,
-                height,
-                level: v.support.level,
-                vx: c.vx,
-                vy: c.vy,
-                braking: c.braking,
-                angular_velocity: c.w,
-                loose: false,
-                broken: c.damage_state().map_or(0, |d| d.broken()),
-                transform,
-            });
+            match c.kind() {
+                VehicleKind::TwoWheel(kind) => {
+                    if self.next_cycle_poses.len() == 7 {
+                        return Err(NetworkError::Limit("native cycle pose preview"));
+                    }
+                    self.next_cycle_poses.push(CyclePose {
+                        id: v.id(),
+                        kind,
+                        courier: c.courier,
+                        paint: color,
+                        x: c.x,
+                        y: c.y,
+                        h: c.h,
+                        height,
+                        level: v.support.level,
+                        vx: c.vx,
+                        vy: c.vy,
+                        angular_velocity: c.w,
+                        loose: false,
+                        braking: c.braking,
+                        transform,
+                        ride: c.cycle_animation(),
+                        rider: c.cycle_rider(),
+                    });
+                }
+                VehicleKind::FourWheel(class) => self.next_poses.push(Pose {
+                    id: v.id(),
+                    class,
+                    paint: color,
+                    x: c.x,
+                    y: c.y,
+                    h: c.h,
+                    height,
+                    level: v.support.level,
+                    vx: c.vx,
+                    vy: c.vy,
+                    braking: c.braking,
+                    angular_velocity: c.w,
+                    loose: false,
+                    broken: c.damage_state().map_or(0, |d| d.broken()),
+                    transform,
+                }),
+            }
         }
         std::mem::swap(&mut self.poses, &mut self.next_poses);
+        std::mem::swap(&mut self.cycle_poses, &mut self.next_cycle_poses);
         Ok(())
     }
     pub fn refresh_poses(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
@@ -1268,6 +1522,9 @@ impl NativeTraffic {
                 + self.retired_mask.capacity())
                 * std::mem::size_of::<Option<CityActorId>>()
             + self.honk_origins.capacity() * std::mem::size_of::<HonkOrigin>()
+            + self.cycle_honk_origins.capacity() * std::mem::size_of::<CycleHonkOrigin>()
+            + (self.cycle_poses.capacity() + self.next_cycle_poses.capacity())
+                * std::mem::size_of::<CyclePose>()
             + self.external_bodies.capacity() * std::mem::size_of::<ExternalBody>()
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
             + self.external.capacity() * std::mem::size_of::<ExternalCar>()
@@ -1276,10 +1533,10 @@ impl NativeTraffic {
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","full_crowd_population","trams","responders","furniture"],
-            "people_snapshot":self.people.len(),
+            "people_snapshot":self.people.len(),"cycles":self.cycle_poses,"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
-            "remaining_attempts":self.batch.as_ref().map(|b|b.remaining),"pending":self.pending.as_ref().map(|p|serde_json::json!({"kind":p.candidate.kind(),"gate":p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}")),"station":p.candidate.station(),"edge":p.candidate.edge().serial()})),
+            "remaining_attempts":self.batch.as_ref().map(|b|b.remaining),"pending":self.pending.as_ref().map(|p|serde_json::json!({"kind":p.candidate.kind(),"courier":p.candidate.courier(),"gate":p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}")),"station":p.candidate.station(),"edge":p.candidate.edge().serial()})),
             "life_t":self.life_t,"spawn_t":self.spawn_t,"steps":self.steps,"life_rounds":self.life_rounds,"refill_rounds":self.refill_rounds,
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),

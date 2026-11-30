@@ -4,13 +4,13 @@ use super::{Car, Chassis, body_contact::Error};
 pub mod bags;
 #[path = "cycle_ejection.rs"]
 pub mod ejection;
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct RiderLook {
     pub look: crate::crowd::Look,
     pub seed: Option<u64>,
 }
 /// Exact mounted source Anim clock; static riding clips never gait-crossfade.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Ride {
     pub kind: crate::two_wheel::Kind,
     pub time: f64,

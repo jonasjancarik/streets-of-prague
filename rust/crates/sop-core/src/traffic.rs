@@ -341,6 +341,11 @@ impl Traffic {
             _allocation: allocation,
         })
     }
+    /// Borrow the same owned cars, without a temporary list, replacement lease
+    /// or independent movement path (used by source render-clock refresh).
+    pub fn vehicles_mut(&mut self) -> impl Iterator<Item = &mut CityVehicle> {
+        self.agents.iter_mut().map(|a| &mut a.vehicle)
+    }
     pub fn agents(&self) -> &[Agent] {
         &self.agents
     }

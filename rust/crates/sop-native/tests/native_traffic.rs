@@ -752,3 +752,117 @@ fn final_settling_mover_is_in_both_hash_groups_but_body_keys_are_unique() {
         "three mover + three resting + foreground + walker circles"
     );
 }
+
+#[test]
+fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() {
+    use sop_core::{crowd::Wardrobe, driving::VehicleKind};
+    let f: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/cycle_admission.json"
+    ))
+    .unwrap();
+    for case in f["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["box"] == true && c["wardrobe"]["cold"] == 0 && c["wardrobe"]["warm"] == 0.4)
+        .take(4)
+    {
+        let mut graph = DriveGraph::default();
+        let _batch = graph
+            .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+            .unwrap();
+        let ids = CityIds::new(graph.budget(), 1024).unwrap();
+        let mut t = NativeTraffic::new(&graph, ids.clone(), Limits::default()).unwrap();
+        let edges = [graph.edges()[0].clone()];
+        let game = Game::default();
+        let world = Flat { ready: true };
+        let draws = Cell::new(0);
+        let mut r = || {
+            let i = draws.get();
+            draws.set(i + 1);
+            case["random"][i].as_f64().unwrap_or(0.5)
+        };
+        let mut offscreen = |_, _| false;
+        let mut input = frame(&game, &edges, &mut offscreen);
+        t.initialize(&graph, &world, &mut input, &mut r, &mut |_| {
+            panic!("cycle passed legacy class gate")
+        })
+        .unwrap();
+        assert_eq!(t.status()["pending"]["gate"], "UnsupportedProfile");
+        let selected = t.status()["pending"].clone();
+        let before = draws.get();
+        let admission = VehicleAdmission {
+            wardrobe: Wardrobe::default(),
+            spare_ejections: 0,
+        };
+        let receipt = t
+            .step_with_vehicles(
+                &graph,
+                &world,
+                &mut input,
+                std::iter::empty(),
+                &[],
+                &mut r,
+                admission,
+                &mut |_| panic!("no real rider reserve"),
+            )
+            .unwrap();
+        assert!(receipt.updated);
+        assert_eq!(draws.get(), before);
+        assert_eq!(t.status()["pending"]["station"], selected["station"]);
+        assert_eq!(ids.available(), 1024);
+        let admission = VehicleAdmission {
+            spare_ejections: 7,
+            ..admission
+        };
+        let mut need = None;
+        t.step_with_vehicles(
+            &graph,
+            &world,
+            &mut input,
+            std::iter::empty(),
+            &[],
+            &mut r,
+            admission,
+            &mut |n| {
+                need = Some(n);
+                true
+            },
+        )
+        .unwrap();
+        t.advance_cycle_presentation(1. / 60.).unwrap();
+        t.refresh_poses(&world).unwrap();
+        assert_eq!(t.poses().len(), 0);
+        assert_eq!(t.cycle_poses().len(), 1);
+        let p = t.cycle_poses()[0];
+        assert!(matches!(need.unwrap().kind,VehicleKind::TwoWheel(k)if k==p.kind));
+        assert_eq!(p.courier, need.unwrap().courier);
+        assert!(p.rider.is_some() && p.ride.is_some());
+        assert_eq!(ids.available(), 1023);
+        let id = p.id;
+        t.step_with_vehicles(
+            &graph,
+            &world,
+            &mut input,
+            std::iter::empty(),
+            &[],
+            &mut r,
+            admission,
+            &mut |_| true,
+        )
+        .unwrap();
+        t.refresh_poses(&world).unwrap();
+        assert_eq!(t.honk_origins().len(), 0);
+        assert_eq!(t.cycle_honk_origins().len(), 1);
+        assert_eq!(t.cycle_honk_origins()[0].id, id);
+        assert_eq!(t.cycle_honk_origins()[0].kind, p.kind);
+        let v = t.take_for_shunt(id).unwrap();
+        assert_eq!(v.id(), id);
+        assert!(v.car.four_wheel().is_none());
+        t.refresh_poses(&world).unwrap();
+        assert_eq!(t.cycle_poses().len(), 0);
+        assert_eq!(ids.available(), 1023);
+        drop(v);
+        assert_eq!(ids.available(), 1024);
+    }
+}
