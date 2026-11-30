@@ -1,0 +1,296 @@
+//! Source tree placement preparation. This first checkpoint qualifies inputs,
+//! local randomness and canopy lookup, not a live world tree producer.
+pub use crate::raster::Geo;
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Limit,
+    Allocation,
+    Height,
+    Room,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "invalid tree preparation input",
+            Self::Limit => "tree preparation resource limit",
+            Self::Allocation => "tree preparation allocation failed",
+            Self::Height => "tree ground query unavailable",
+            Self::Room => "tree overhead-room query unavailable",
+        })
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub cells: usize,
+    pub trees: usize,
+    pub work: u64,
+    pub bytes: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            cells: 16 * 1024 * 1024,
+            trees: 65_536,
+            work: 100_000_000,
+            bytes: 128 * 1024 * 1024,
+        }
+    }
+}
+fn valid_limits(limits: Limits) -> Result<(), Error> {
+    let max = Limits::default();
+    if limits.cells > max.cells
+        || limits.trees > max.trees
+        || limits.work > max.work
+        || limits.bytes > max.bytes
+    {
+        Err(Error::Limit)
+    } else {
+        Ok(())
+    }
+}
+fn coordinate(x: f64, y: f64) -> bool {
+    [x, y].into_iter().all(|v| v.is_finite() && v.abs() <= 1e6)
+}
+
+/// Absence certifies that the actual source tile has no young-wood mask. Missing
+/// raster data is an error at the host boundary, never Absent or zero-filled.
+#[derive(Clone, Copy)]
+pub enum Young<'a> {
+    Absent,
+    Cells(&'a [u8]),
+}
+/// Borrowed COMPLETE recorded/source-prepared land bytes, at exactly 1px/m.
+/// Constructing this view does not certify the land-paint or height producer.
+pub struct Raster<'a> {
+    geo: Geo,
+    width: usize,
+    height: usize,
+    cells: &'a [u8],
+    young: Young<'a>,
+}
+impl<'a> Raster<'a> {
+    pub fn new(geo: Geo, cells: &'a [u8], young: Young<'a>, limits: Limits) -> Result<Self, Error> {
+        valid_limits(limits)?;
+        if !geo.valid() {
+            return Err(Error::Invalid);
+        }
+        let [width, height] = geo.size.map(|v| v.ceil() as usize);
+        let count = width.checked_mul(height).ok_or(Error::Limit)?;
+        if count > limits.cells {
+            return Err(Error::Limit);
+        }
+        if cells.len() != count || matches!(young,Young::Cells(v)if v.len()!=count) {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            geo,
+            width,
+            height,
+            cells,
+            young,
+        })
+    }
+    pub fn geo(&self) -> Geo {
+        self.geo
+    }
+    pub fn dimensions(&self) -> [usize; 2] {
+        [self.width, self.height]
+    }
+    pub fn at(&self, x: f64, y: f64) -> Result<u8, Error> {
+        self.lookup(self.cells, x, y)
+    }
+    fn lookup(&self, cells: &[u8], x: f64, y: f64) -> Result<u8, Error> {
+        if !coordinate(x, y) {
+            return Err(Error::Invalid);
+        }
+        let i = (x + self.geo.origin[0]).floor();
+        let j = (self.geo.size[1] - (y + self.geo.origin[1])).floor();
+        if i < 0. || j < 0. || i >= self.width as f64 || j >= self.height as f64 {
+            Ok(255)
+        } else {
+            Ok(cells[j as usize * self.width + i as usize])
+        }
+    }
+    pub fn is_young(&self, x: f64, y: f64) -> Result<bool, Error> {
+        match self.young {
+            Young::Absent => {
+                if !coordinate(x, y) {
+                    return Err(Error::Invalid);
+                }
+                Ok(false)
+            }
+            Young::Cells(cells) => Ok(self.lookup(cells, x, y)? > 127),
+        }
+    }
+}
+
+/// Exact geo.ts rng (Mulberry32). Local tree seed42 and spatial seeds are not
+/// the host's SessionRandom; source short-circuit draw order remains significant.
+#[derive(Clone, Copy, Debug)]
+pub struct Random(u32);
+impl Random {
+    pub fn new(seed: u32) -> Self {
+        Self(seed)
+    }
+    pub fn next_unit(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x6d2b79f5);
+        let mut t = self.0;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+        (t ^ (t >> 14)) as f64 / 4294967296.
+    }
+}
+/// Source integer lattice seed. Inputs are integer map-lattice coordinates;
+/// imul/xor truncations are preserved even for negative cells.
+pub fn lattice_seed(i: i32, j: i32, salt: u32) -> u32 {
+    (i as u32).wrapping_mul(73856093) ^ (j as u32).wrapping_mul(19349663) ^ salt
+}
+pub fn value_noise(x: f64, y: f64, cell: f64, salt: u32) -> Result<f64, Error> {
+    if !coordinate(x, y) || !cell.is_finite() || cell <= 0. || cell > 1e6 {
+        return Err(Error::Invalid);
+    }
+    let gx = x / cell;
+    let gy = y / cell;
+    // Source integer hashing has a precise ToInt32 domain. Refuse ranges where
+    // a public arbitrary tiny cell would exceed the qualified integer lattice.
+    if gx.abs() > i32::MAX as f64 - 2. || gy.abs() > i32::MAX as f64 - 2. {
+        return Err(Error::Limit);
+    }
+    let i = gx.floor() as i32;
+    let j = gy.floor() as i32;
+    let fx = gx - i as f64;
+    let fy = gy - j as f64;
+    let sx = fx * fx * (3. - 2. * fx);
+    let sy = fy * fy * (3. - 2. * fy);
+    let h = |a: i32, b: i32| {
+        let mut n = (a as u32)
+            .wrapping_mul(374761393)
+            .wrapping_add((b as u32).wrapping_mul(668265263))
+            .wrapping_add(salt);
+        n = (n ^ (n >> 13)).wrapping_mul(1274126177);
+        (n ^ (n >> 16)) as f64 / 4294967296.
+    };
+    let top = h(i, j) + (h(i + 1, j) - h(i, j)) * sx;
+    let bottom = h(i, j + 1) + (h(i + 1, j + 1) - h(i, j + 1)) * sx;
+    Ok(top + (bottom - top) * sy)
+}
+pub fn conifer(x: f64, y: f64, share: f64) -> Result<bool, Error> {
+    if !coordinate(x, y) || !share.is_finite() || !(0. ..=1.).contains(&share) {
+        return Err(Error::Invalid);
+    }
+    let seed = ((x * 8.).floor() as i32 as u32).wrapping_mul(19349663)
+        ^ ((y * 8.).floor() as i32 as u32).wrapping_mul(83492791);
+    Ok(Random::new(seed).next_unit() < share)
+}
+
+#[derive(Deserialize)]
+pub struct Canopy {
+    pub w: usize,
+    pub h: usize,
+    pub runs: String,
+}
+pub struct DecodedCanopy {
+    geo: Geo,
+    w: usize,
+    h: usize,
+    cells: Vec<u8>,
+    work: u64,
+}
+impl DecodedCanopy {
+    /// Canonical source runs: a band0..4 and two base36 length digits. Partial
+    /// coverage remains zero-filled and an overrun is clamped exactly as source.
+    /// Invalid/truncated encodings are refused, not silently repaired.
+    pub fn decode(geo: Geo, input: &Canopy, limits: Limits) -> Result<Self, Error> {
+        valid_limits(limits)?;
+        if !geo.valid() || input.w == 0 || input.h == 0 {
+            return Err(Error::Invalid);
+        }
+        let count = input.w.checked_mul(input.h).ok_or(Error::Limit)?;
+        if input.w > 4096
+            || input.h > 4096
+            || count > limits.cells
+            || count > limits.bytes
+            || input.runs.len() > limits.cells.checked_mul(3).ok_or(Error::Limit)?
+        {
+            return Err(Error::Limit);
+        }
+        let runs = input.runs.as_bytes();
+        if !runs.len().is_multiple_of(3) {
+            return Err(Error::Invalid);
+        }
+        let digit = |b: u8| -> Result<usize, Error> {
+            match b {
+                b'0'..=b'9' => Ok((b - b'0') as usize),
+                b'a'..=b'z' => Ok((b - b'a' + 10) as usize),
+                b'A'..=b'Z' => Ok((b - b'A' + 10) as usize),
+                _ => Err(Error::Invalid),
+            }
+        };
+        let mut work = count as u64;
+        // Validate all runs before allocating, even ones after a filled array.
+        for run in runs.as_chunks::<3>().0 {
+            if !(b'0'..=b'4').contains(&run[0]) {
+                return Err(Error::Invalid);
+            }
+            digit(run[1])?;
+            digit(run[2])?;
+            work = work.checked_add(1).ok_or(Error::Limit)?;
+        }
+        if work > limits.work {
+            return Err(Error::Limit);
+        }
+        let mut cells = Vec::new();
+        cells
+            .try_reserve_exact(count)
+            .map_err(|_| Error::Allocation)?;
+        cells.resize(count, 0);
+        let mut at = 0usize;
+        for run in runs.as_chunks::<3>().0 {
+            if at >= count {
+                break;
+            }
+            let n = digit(run[1])? * 36 + digit(run[2])?;
+            let end = at.saturating_add(n).min(count);
+            work = work.checked_add((end - at) as u64).ok_or(Error::Limit)?;
+            if work > limits.work {
+                return Err(Error::Limit);
+            }
+            cells[at..end].fill(run[0] - b'0');
+            at = at.checked_add(n).ok_or(Error::Limit)?;
+        }
+        Ok(Self {
+            geo,
+            w: input.w,
+            h: input.h,
+            cells,
+            work,
+        })
+    }
+    pub fn cells(&self) -> &[u8] {
+        &self.cells
+    }
+    pub fn work(&self) -> u64 {
+        self.work
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.cells.capacity()
+    }
+    pub fn standing(&self, x: f64, y: f64) -> Result<i8, Error> {
+        if !coordinate(x, y) {
+            return Err(Error::Invalid);
+        }
+        let i =
+            (((x - (-self.geo.origin[0])) / 2.).floor().max(0.)).min((self.w - 1) as f64) as usize;
+        let j =
+            (((y - (-self.geo.origin[1])) / 2.).floor().max(0.)).min((self.h - 1) as f64) as usize;
+        Ok(match self.cells[j * self.w + i] {
+            0 => 0,
+            1 => -1,
+            v => v as i8 - 1,
+        })
+    }
+}
