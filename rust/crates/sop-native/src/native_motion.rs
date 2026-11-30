@@ -560,6 +560,10 @@ impl NativeMotion {
     ) -> Result<(), Error> {
         self.collide_owned(game, traffic, ground, effects)
     }
+    #[allow(
+        dead_code,
+        reason = "Bridge consumes this genuine no-cycle owner overload; standalone path harnesses omit Bridge"
+    )]
     pub fn collide_owned_without_cycles(
         &mut self,
         host: &mut impl HostBodies,
@@ -568,6 +572,10 @@ impl NativeMotion {
     ) -> Result<(), Error> {
         self.collide_owned(host, traffic, world, &mut NoCycleEffects)
     }
+    #[allow(
+        dead_code,
+        reason = "Bridge consumes this genuine no-cycle owner overload; standalone path harnesses omit Bridge"
+    )]
     pub fn collide_standing_owned_without_cycles(
         &mut self,
         host: &mut impl HostBodies,
