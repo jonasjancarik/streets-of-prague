@@ -15,10 +15,20 @@ mod foreground;
 )]
 mod horn;
 #[allow(
+    dead_code,
+    reason = "Real traffic honks are wired by the integration owner"
+)]
+mod toot;
+#[allow(
     unused_imports,
     reason = "Source horn events are consumed by integration-owner host wiring"
 )]
 pub use horn::{Kind as HornKind, Stats as HornStats, Submit as HornSubmission};
+#[allow(
+    unused_imports,
+    reason = "Actual ordered traffic honk producer is integration-owned"
+)]
+pub use toot::{Input as TootInput, Stats as TootStats, Submit as TootSubmission};
 #[allow(
     dead_code,
     reason = "Bus controls for future source producers are exposed before host wiring"
@@ -360,6 +370,7 @@ pub struct Sound {
     pub events: OneShots,
     foreground: foreground::Foreground,
     horn: horn::Control,
+    toots: toot::Control,
     sirens: siren::Control,
     weather: weather::Control,
     passing: passing::Control,
@@ -511,6 +522,7 @@ impl Sound {
                 .map_err(|e| anyhow::anyhow!("source crash initialization: {e:?}"))?;
         let processor = processor.with_crashes(crash_dsp);
         let (horn, horn_dsp) = horn::Control::new();
+        let (toots, toot_dsp) = toot::Control::new();
         let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
         events.attach_mix(mix.shared.clone());
@@ -528,6 +540,7 @@ impl Sound {
         .with_ambience(ambience_dsp)
         .with_trams(tram_dsp)
         .with_rotors(rotor_dsp);
+        voice = voice.with_toots(toot_dsp);
         let (radio_link, radio_retained, radio_owner) = if let Some(r) = radio {
             assert!(
                 Arc::ptr_eq(&r.mixer, &mix.shared),
@@ -545,6 +558,7 @@ impl Sound {
                 events,
                 foreground,
                 horn,
+                toots,
                 sirens,
                 weather,
                 passing,
@@ -602,6 +616,7 @@ impl Sound {
         self.mix.set_paused(false);
         self.foreground.set_state(gate, quiet);
         self.horn.set_state(gate);
+        self.toots.set_state(gate);
         self.sirens.set_state(gate);
         self.weather.set_state(gate);
         self.passing.set_state(gate);
@@ -634,6 +649,7 @@ impl Sound {
         self.events.begin_epoch(epoch);
         self.foreground.begin_epoch(epoch);
         self.horn.begin_epoch(epoch);
+        self.toots.begin_epoch(epoch);
         self.sirens.begin_epoch(epoch);
         self.weather.begin_epoch(epoch);
         self.passing.begin_epoch(epoch);
@@ -648,6 +664,14 @@ impl Sound {
     }
     pub fn foreground_stats(&self) -> ForegroundStats {
         self.foreground.stats()
+    }
+    pub fn toot(&mut self, input: TootInput) -> TootSubmission {
+        let mix = &self.mix;
+        self.toots
+            .submit(input, || mix.clock_frames(), || uniform(&mut self.random))
+    }
+    pub fn toot_stats(&self) -> TootStats {
+        self.toots.stats()
     }
     pub fn foreground_qualification() -> ForegroundQualification {
         let mut q = foreground::Foreground::qualification();
@@ -827,6 +851,7 @@ pub struct Voice {
     shots: oneshot::Mixer,
     foreground: foreground::Mixer,
     horn: horn::Dsp,
+    toots: Option<toot::Dsp>,
     sirens: siren::Dsp,
     weather: Option<weather::Dsp>,
     passing: Option<passing::Dsp>,
@@ -882,6 +907,7 @@ impl Voice {
             shots: oneshot::Mixer::new(shared),
             foreground,
             horn,
+            toots: None,
             sirens,
             weather: None,
             passing: None,
@@ -931,6 +957,10 @@ impl Voice {
         self.radio = Some(radio);
         self
     }
+    fn with_toots(mut self, toots: toot::Dsp) -> Self {
+        self.toots = Some(toots);
+        self
+    }
 }
 impl Iterator for Voice {
     type Item = f32;
@@ -958,6 +988,10 @@ impl Iterator for Voice {
             buses[Bus::City as usize][ch] += ambience[ch];
         }
         buses[Bus::Horns as usize] = [self.horn.sample(); 2];
+        let toots = self.toots.as_mut().map_or([0.; 2], toot::Dsp::frame);
+        for ch in 0..2 {
+            buses[Bus::Horns as usize][ch] += toots[ch];
+        }
         let sirens = self.sirens.frame();
         for (channel, siren) in sirens.into_iter().enumerate() {
             buses[Bus::Horns as usize][channel] += siren;

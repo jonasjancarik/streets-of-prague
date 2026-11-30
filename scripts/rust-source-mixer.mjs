@@ -25,7 +25,7 @@ const sirenMix=panAst.statements.filter(n=>(ts.isVariableStatement(n)&&n.declara
 const program=ts.transpileModule(`return (()=>{${declarations.join('\n')}
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));${voiceVars} ${voiceClasses} ${pan} ${passage} ${sirenMix} ${passingMix} ${ambienceMix}
 class Mix {constructor(ctx,initial){this.ctx=ctx;this.on=initial?.on??true;this.anc=initial?.anc??false;this.volumes=Object.fromEntries(BUSES.map((b,i)=>[b,initial?.volumes?.[i]??1]));this.buses={};this.shelves={};${st.slice(first,last).map(n=>n.getText(ast)).join('\n')}}
-${['level','setVolume','setAnc','toggle','doorShut','footfall','horn'].map(n=>method(n).getText(ast)).join('\n')}
+${['level','setVolume','setAnc','toggle','doorShut','footfall','horn','toot'].map(n=>method(n).getText(ast)).join('\n')}
 resume(){} duckAt(dip){const t=this.ctx.currentTime;${crash.getText(ast)}} quietAt(quiet){const s={quiet},t=this.ctx.currentTime;${quiet.getText(ast)}} trafficAt(aloft){const t=this.ctx.currentTime;${traffic.getText(ast)}} }
 class PassingCalls{constructor(ctx,noise,dest){this.ctx=ctx;this.on=true;this.right=null;this.passing=Array.from({length:PASSING.voices},(_,i)=>new PassingVoice(ctx,noise,dest,i));}update(s){const ctx=this.ctx;${sirenGuard.getText(ast)} const car=s.car;this.right=s.right??null;${soundUpdate.slice(carsAt,carsAt+6).map(n=>n.getText(ast)).join('\n')}}}
 class WeatherCalls{constructor(ctx,noise,dest){this.ctx=ctx;this.on=true;this.strikes=-1;this.weather=new WeatherSound(ctx,noise,dest);}update(s){${shelter.getText(ast)} const ctx=this.ctx;${sirenGuard.getText(ast)} const t=ctx.currentTime;${weather.getText(ast)} ${strikes.getText(ast)}}}
