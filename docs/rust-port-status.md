@@ -875,6 +875,12 @@ strokes, painting order, seed reachability and static/dynamic object inputs rema
 separate from this structure-mask gate.
 See [mask qualification](rust-canvas-masks.md).
 
+Complete source worker-grid painting and finishing now match 92 raw/final
+Canvas cases, with exact wall/passage strokes and closed-courtyard values.
+The dense Praha fixture exposed and resolved a raster work-cap failure while
+keeping all pixels and limits unchanged. Effective world inputs and native
+provider admission remain separate; see [grid assembly](rust-grid-flood.md).
+
 Pure sampled sky composition and perspective-ray reconstruction now pass 2,400
 source cases, 48 Three camera/sphere cases and 4,096 separate hash probes. Actual
 GPU star precision, fog/dome resources and host activation remain open. Actual

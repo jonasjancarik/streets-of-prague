@@ -2,6 +2,8 @@
 //! Geometry painting and effective input ownership must be qualified separately.
 use crate::{raster::Geo, steps::Edge};
 use anyhow::{Result, ensure};
+mod paint;
+pub use paint::{Input as PaintInput, paint, prepare};
 pub const MAX_CELLS: usize = 16 * 1024 * 1024;
 pub const MAX_SEEDS: usize = 1_000_000;
 pub const MAX_WORK: usize = 100_000_000;

@@ -33,3 +33,32 @@ separate Canvas byte oracles. All 141 grids /739,104 cells and 18,894 finite-poi
 queries match exactly. Cases cover 99/100/101 thresholds, isolated courtyards,
 no/duplicate/outside/nonfinite seeds, fractional origins and all 13 existing
 source step cases. Native world/camera switching and performance remain open.
+
+## Complete worker paint recipe
+
+`tile_grid::paint(&PaintInput)` now assembles the exact source opaque recipe:
+water white, all wall polylines in one 1.8-pixel butt-cap stroke, bridge areas/roads
+black only for the explicitly non-leveled profile, building and shed footprints
+white, then each passage in its own black square-cap stroke. Coordinates retain
+source Geo order until Float32 Canvas conversion. Shed corners retain source
+Double cos/sin and transform order. `prepare` additionally applies the finishing
+stage above. All input shapes are counted/validated before device copies; kernel
+scratch and caller-owned input storage remain distinct.
+
+`rust-reference-tile-grid.mjs` observes raw red before the unmodified source
+tileGrid threshold/stamp/flood body completes. Its 92 cases contain 28 installed
+map/profile cases and 64 synthetic mixtures. All 6,806,460 raw pixels and final
+cells match through the actual Rust recipe. The 38,821,378-byte decoded fixture
+stays below its 64 MiB cap. Real fixtures use explicit declared-land inputs;
+upstream effective grounded/IPR/landmark selection is deliberately not certified.
+Seeds are supplied fixture inputs; native street ownership/generation is still
+the caller's separate responsibility.
+
+The dense Praha 73_46 case (501×500, 240 buildings) initially exhausted the
+unchanged 100 million raster-work cap. Qualified
+[path-bounded alpha maintenance](rust-canvas-dirty-bounds.md) preserves every
+reference byte, with 946,306 total charged operations on that case and 2,267,788
+at the corpus maximum. These are algorithmic work counts, not measured speedups.
+No input geometry, source labels, thresholds or resource limits were reduced.
+Native still uses its earlier collision provider until the complete effective
+inputs, vegetation/furniture and moving-world leases are qualified.
