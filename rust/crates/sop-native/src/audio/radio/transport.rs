@@ -109,6 +109,12 @@ pub enum InitError {
     InvalidNoise,
 }
 impl Control {
+    #[cfg(test)]
+    pub(super) fn fill_test_queue(&self) {
+        for _ in 0..4 {
+            self.shared.queue.publish(Plan::default());
+        }
+    }
     pub(super) fn link(&self) -> Link {
         Link(self.shared.clone())
     }

@@ -86,6 +86,8 @@ pub struct Owner {
     control: transport::Control,
     listener: ListenerId,
     bytes: usize,
+    readiness: Readiness,
+    initial_intent: bool,
 }
 pub struct PreparedAction<P> {
     inner: source::PreparedAction<transport::Permit<P>>,
@@ -103,6 +105,40 @@ impl Construction<'_> {
         listener: ListenerId,
         hidden: bool,
         endpoint: ControlledEndpoint,
+    ) -> Result<Attachment> {
+        self.prepare_endpoint(prefs, store, listener, hidden, endpoint, CONTROLLED)
+    }
+    pub(super) fn prepare_live(
+        self,
+        prefs: &mut RadioPreferences,
+        store: &impl Storage,
+        listener: ListenerId,
+        hidden: bool,
+        reader: super::media::Reader,
+        retained: Arc<super::media::Retained>,
+    ) -> Result<Attachment> {
+        let endpoint = ControlledEndpoint::new(reader, retained, super::media::Owner::pcm_bytes())?;
+        self.prepare_endpoint(
+            prefs,
+            store,
+            listener,
+            hidden,
+            endpoint,
+            Readiness {
+                controlled_pcm: false,
+                live_transport: true,
+                live_decoder: true,
+            },
+        )
+    }
+    fn prepare_endpoint(
+        self,
+        prefs: &mut RadioPreferences,
+        store: &impl Storage,
+        listener: ListenerId,
+        hidden: bool,
+        endpoint: ControlledEndpoint,
+        readiness: Readiness,
     ) -> Result<Attachment> {
         // Exclusive preferences access reserves this exact registration without
         // mutating the source listener list before the selector draw.
@@ -143,6 +179,8 @@ impl Construction<'_> {
                 control,
                 listener,
                 bytes: endpoint.bytes,
+                readiness,
+                initial_intent: saved,
             },
             callback: Callback {
                 dsp,
@@ -154,6 +192,10 @@ impl Construction<'_> {
     }
 }
 impl Owner {
+    #[cfg(test)]
+    pub(super) fn fill_test_queue(&self) {
+        self.control.fill_test_queue();
+    }
     pub fn controller(&self) -> &source::Controller {
         &self.controller
     }
@@ -161,7 +203,10 @@ impl Owner {
         self.listener
     }
     pub fn readiness(&self) -> Readiness {
-        CONTROLLED
+        self.readiness
+    }
+    pub(super) fn initial_intent(&self) -> bool {
+        self.initial_intent
     }
     pub fn retained_pcm_bytes(&self) -> usize {
         self.bytes

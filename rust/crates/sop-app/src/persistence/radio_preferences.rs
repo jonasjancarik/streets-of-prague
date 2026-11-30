@@ -161,6 +161,18 @@ fn shape_bounds(raw: &str) -> Result<(), ResourceError> {
     Ok(())
 }
 impl RadioPreferences {
+    /// Retained owned payload/layout, excluding allocator bookkeeping and
+    /// temporary parsing scratch. Used by explicit native context budgets.
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.blocked.capacity() * std::mem::size_of::<Blocked>()
+            + self.listeners.capacity() * std::mem::size_of::<ListenerId>()
+            + self
+                .blocked
+                .iter()
+                .map(|b| b.units.capacity() * 2 + b.raw.get().len())
+                .sum::<usize>()
+    }
     /// Source catches storage/JSON failures. Resource refusals remain explicit.
     pub fn load(store: &impl Storage) -> Result<Self, LoadError> {
         let Ok(Some(raw)) = store.get_item(KEY) else {

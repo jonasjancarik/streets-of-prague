@@ -43,6 +43,7 @@ struct Slot {
     wait: std::sync::Mutex<()>,
     callback_done: AtomicBool,
     profile: AtomicU8,
+    failed: AtomicBool,
     consumed: AtomicU64,
     source_assigned: AtomicBool,
     listeners: AtomicBool,
@@ -67,6 +68,7 @@ impl Slot {
             wait: std::sync::Mutex::new(()),
             callback_done: AtomicBool::new(false),
             profile: AtomicU8::new(0),
+            failed: AtomicBool::new(false),
             consumed: AtomicU64::new(0),
             source_assigned: AtomicBool::new(false),
             listeners: AtomicBool::new(false),
@@ -97,6 +99,7 @@ impl Slot {
         self.input_end.store(0, Ordering::Relaxed);
         self.callback_done.store(false, Ordering::Relaxed);
         self.profile.store(0, Ordering::Relaxed);
+        self.failed.store(false, Ordering::Relaxed);
         self.consumed.store(0, Ordering::Relaxed);
         self.source_assigned.store(false, Ordering::Relaxed);
         self.listeners.store(false, Ordering::Relaxed);
@@ -147,6 +150,22 @@ pub struct Worker {
     retired: bool,
     done_bit: u8,
     _worker: PhantomData<Cell<()>>,
+}
+#[derive(Clone)]
+pub(super) struct Cancellation {
+    shared: Arc<Shared>,
+    slot: usize,
+    key: MediaKey,
+}
+impl Cancellation {
+    pub fn cancel(&self) {
+        let s = &self.shared.slots[self.slot];
+        if s.matches(self.key) {
+            s.cancel.store(true, Ordering::Release);
+            s.paused.store(true, Ordering::Release);
+            s.wake.notify_all();
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Push {
@@ -288,12 +307,28 @@ impl Owner {
     /// Actual callback-consumed frames, published at connection-poll cadence.
     /// Queueing/decode readiness alone never reports Playing.
     pub fn playback(&self) -> impl Iterator<Item = (source::StreamToken, u64)> + '_ {
-        self.logical.iter().flatten().map(|l| {
-            (
-                l.token,
-                self.shared.slots[l.slot].consumed.load(Ordering::Acquire),
-            )
-        })
+        self.logical
+            .iter()
+            .flatten()
+            .filter(|l| !self.shared.slots[l.slot].failed.load(Ordering::Acquire))
+            .map(|l| {
+                (
+                    l.token,
+                    self.shared.slots[l.slot].consumed.load(Ordering::Acquire),
+                )
+            })
+    }
+    pub fn pcm_bytes() -> usize {
+        SLOTS * PCM * 8
+    }
+    /// Actual native media failure. Later source play() requests remain rejected
+    /// for this generation, as a failed media resource does, until source reopen.
+    pub fn failed(&mut self, token: source::StreamToken) {
+        if let Some(l) = self.logical.iter().flatten().find(|l| l.token == token) {
+            let s = &self.shared.slots[l.slot];
+            s.failed.store(true, Ordering::Release);
+            s.paused.store(true, Ordering::Release);
+        }
     }
     pub fn memory() -> Memory {
         let ring_payload = SLOTS * (ENCODED + PCM * 8);
@@ -570,9 +605,9 @@ impl<E: source::Effects> source::Effects for Adapter<'_, E> {
                     .flatten()
                     .find(|l| l.token == stream)
                     .expect("actual source play");
-                self.owner.shared.slots[l.slot]
-                    .paused
-                    .store(false, Ordering::Release);
+                let slot = &self.owner.shared.slots[l.slot];
+                slot.paused
+                    .store(slot.failed.load(Ordering::Acquire), Ordering::Release);
                 record(lease, Step::Play, l.slot, stream.into());
             }
             _ => {}
@@ -688,6 +723,13 @@ impl Drop for Owner {
     }
 }
 impl Worker {
+    pub fn cancellation(&self) -> Cancellation {
+        Cancellation {
+            shared: self.shared.clone(),
+            slot: self.slot,
+            key: self.key,
+        }
+    }
     fn active(&self) -> bool {
         !self.retired
             && self.shared.slots[self.slot].matches(self.key)

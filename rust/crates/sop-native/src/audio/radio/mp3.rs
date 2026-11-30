@@ -23,7 +23,7 @@ const PACKET_READ: usize = 64 * 1024;
 pub const DECODER_CAP: usize = 256 * 1024;
 pub const GLOBAL_CAP: usize = 512 * 1024;
 pub const APPLICATION_CAP: usize = 6 * 1024 * 1024;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[repr(u8)]
 pub enum Stop {
     EofBoundaryUnknown = 1,

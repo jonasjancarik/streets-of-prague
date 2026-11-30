@@ -82,6 +82,15 @@ pub(crate) mod traffic_test_support {
 )]
 mod oneshot;
 mod radio;
+#[allow(
+    unused_imports,
+    reason = "Live radio requires explicit integration-owner attachment"
+)]
+pub use radio::live::{
+    Car as RadioCar, Command as RadioCommand, Failure as RadioFailure,
+    Prepared as PreparedLiveRadio, Session as LiveRadio, Shutdown as RadioShutdown,
+    Status as LiveRadioStatus,
+};
 mod reflections;
 #[allow(
     unused_imports,
@@ -491,7 +500,8 @@ impl Sound {
         sound._sink.as_ref().unwrap().mixer().add(voice);
         Ok(sound)
     }
-    /// Opt-in controlled PCM boundary only. This does not enable native streams.
+    /// Opt-in controlled or live radio attachment. The supplied typed factory
+    /// owns actual backend readiness; this adds no implicit native producer.
     /// The factory must return its attachment immediately after successful source
     /// registration; throwing/reentering or abandoning an already delivered
     /// source listener is a provider contract violation, not a rollback receipt.

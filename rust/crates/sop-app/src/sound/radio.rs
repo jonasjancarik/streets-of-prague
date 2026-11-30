@@ -719,6 +719,9 @@ impl Controller {
             .ok()
             .and_then(|i| STATIONS.get(i))
     }
+    pub fn allows_station(&self, index: i32) -> bool {
+        self.policy.allows(index)
+    }
     pub fn owner(&self) -> Option<Owner> {
         self.owner
     }

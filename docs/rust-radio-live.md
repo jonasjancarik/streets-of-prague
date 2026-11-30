@@ -78,3 +78,62 @@ late cancellation tests. New checks cover text/ICY body admission and actual
 consumed-frame observation plus held connection retirement. Strict all-target
 native Clippy passes. No external station request or device/GPU run was made for
 this prerequisite; host policy, workers and user controls still need installation.
+
+## Live owner API
+
+`audio::PreparedLiveRadio::new(&store)` loads the existing source policy and
+prepares real bounded rings and four persistent workers. It draws no source RNG
+and opens no URL. During the existing App-thread `Sound::open_with_radio` factory,
+call `prepared.attach(construction, &store, hidden)`, then bind the returned actual
+RadioOwner with `prepared.finish(owner)`. The real reader/DSP enters Voice before
+sink publication. Default Sound construction and controlled-endpoint tests remain
+available; live readiness is a separate typed attachment.
+
+`LiveRadio::apply(command, &mut sound, &mut store)` uses the qualified source
+controller. `SetStreaming` belongs before foreground update and `Update` after it,
+as in source Sound.update. Supply actual context running/on/visibility/quiet/volume
+facts and the actual occupied car lifetime/remembered station; do not infer them
+from gameplay pause. Warm is a later call with actual near-car/near-linger queries;
+missing queries mean no Warm call. Next/Prev/Pick/Set are the real user controls.
+`remembered(key)` exposes actual source OwnerStation writes for save capture.
+
+`poll` delivers generation-bound actual-consumption Playing observations and real
+media failures, retaining undelivered observations on queue Full. Source controls,
+worker slots, rings and car-field capacity are reserved before RNG/store/car writes.
+There are four generations, two HTTP workers and two decoder workers, with bounded
+four-item job queues and retained terminal receipts. No threads are spawned per
+station or frame. Current owner lookup is constant-time; bounded older-car lookup
+runs on transitions. A failed media generation stays failed; source play requests
+cannot revive its old buffered PCM or silently start another GET.
+
+Actual HTTP status/network or admitted-codec decode failure uses the source Error
+listener. Native unsupported format, resource refusal and the 15-second progress
+deadline are distinct visible native gates: source SetStreaming(false) closes
+downloads and ends loading static while preserving on/volume/station intent.
+Only an admitted user tune/off/on or policy action clears that gate; no automatic
+station substitution/retry is added. Cancellation and underrun are not source
+Error. The deadline is native transport policy, not browser timing identity.
+Finite raw EOF remains separately unqualified and emits no invented Ended event.
+
+The original 6 MiB application allowance checks ring ownership, two 256 KiB decoder
+reserves, the 512 KiB cold global reserve, 128 KiB worker/queue/car metadata allowance
+and a separate 512 KiB source-preference reserve. Retained preference payload is
+checked from actual vector capacities/raw strings before construction, with room
+for all eight listeners. Allocator bookkeeping, cold parse scratch, existing shared
+noise/DSP, network parser/TLS/OS allocations and four 1 MiB worker-stack reservations
+are separate. The claim is bounded logical payload, not process RSS or a hard bound
+on upstream network allocators.
+
+`LiveRadio::retire(self, matching_sound)` drops the actual sink/Voice while its
+single-threaded source/media owners remain alive, cancels remaining jobs and returns
+sendable `RadioShutdown`. Run its joins on the host worker. It never detaches endless
+threads. Ordinary epochs retain source radio context/streams; a source-page-equivalent
+load retires/recreates the Sound/radio context while reusing immutable decoded assets.
+
+All 58 focused radio tests pass. The three live-owner tests use only an owned local
+MP3 endpoint and the actual Sound/Voice callback: real decoded PCM passes the source
+speaker/Radio bus after the loading-static tail, hold freezes clock/output while
+retirement still completes, mute advances the context, epoch preserves owner state,
+Full precedes RNG/storage/car writes, and failed storage keeps live intent. Strict
+all-target app/native Clippy passes. These are CPU/ownership/route checks; actual
+station, native device, user controls and save/reload acceptance remain integration work.

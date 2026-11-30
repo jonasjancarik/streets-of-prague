@@ -14,6 +14,10 @@ pub(super) use transport::Link;
 mod facade_tests;
 #[path = "radio/http.rs"]
 mod http;
+#[path = "radio/live.rs"]
+pub(super) mod live;
+#[path = "radio/live_workers.rs"]
+mod live_workers;
 #[path = "radio/media.rs"]
 mod media;
 #[path = "radio/mp3.rs"]
