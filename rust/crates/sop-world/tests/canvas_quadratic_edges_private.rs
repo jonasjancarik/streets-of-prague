@@ -122,6 +122,7 @@ fn pinned_analytic_states_match_setup_updates_and_continuity() {
         let setup = setup.unwrap();
         assert_eq!(setup.is_some(), sample.expected.accepted, "{}", sample.name);
         if let Some((mut edge, mut q)) = setup {
+            assert!(q.original_quad);
             assert_eq!(
                 values(&edge, &q),
                 sample.expected.states[0].values,
@@ -145,6 +146,7 @@ fn pinned_analytic_states_match_setup_updates_and_continuity() {
                     sample.name,
                     sample.mode
                 );
+                assert!(q.original_quad);
             }
         }
     }

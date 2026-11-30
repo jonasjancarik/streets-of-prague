@@ -289,3 +289,33 @@ fn raster_work_uses_six_prepared_buffers_and_never_allocates_per_edge_or_trapezo
     assert!(matches!(result, Err(Error::Limit)));
     assert_eq!(ALLOCS.with(Cell::get), 0);
 }
+
+#[test]
+fn pre_curve_line_work_and_draw_abi_remain_unchanged() {
+    #[derive(Deserialize)]
+    struct Baseline {
+        draw_bytes: usize,
+        pointer_bytes: usize,
+        work: Vec<(String, u64)>,
+    }
+    let baseline: Baseline = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/canvas-line-work-baseline.json"
+    ))
+    .unwrap();
+    if std::mem::size_of::<usize>() == baseline.pointer_bytes {
+        assert_eq!(
+            std::mem::size_of::<sop_world::canvas_lines::Draw<'_>>(),
+            baseline.draw_bytes
+        );
+    }
+    let g = load();
+    assert_eq!(baseline.work.len(), g.cases.len());
+    let mut total = 0;
+    for (c, (name, work)) in g.cases.iter().zip(&baseline.work) {
+        assert_eq!(&c.name, name);
+        let image = rasterize(c.width, c.height, &c.device, Limits::default()).unwrap();
+        assert_eq!(image.work, *work, "{}", c.name);
+        total += image.work;
+    }
+    assert_eq!(total, 19_280_902);
+}

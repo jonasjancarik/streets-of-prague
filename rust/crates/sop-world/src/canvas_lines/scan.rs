@@ -1,11 +1,32 @@
 // Copyright 2016 The Android Open Source Project.
-// Line-only indexed translation of pinned SkScan_AAAPath convex/generic walkers.
+// Indexed translation of pinned SkScan_AAAPath convex/generic walkers.
 // BSD license: rust/third_party/skia/LICENSE.
 use super::{
-    Error, Rule,
+    Error, Rule, Work,
     blit::{Blitter, fixed_alpha, partial},
     edge::{self, Edge, ONE, ceil, ceil_fixed, mul},
 };
+/// Monomorphized hook: the established line entry points use a zero-sized
+/// implementation, with no storage or additional work charges.
+pub(super) trait CurveOps {
+    #[inline(always)]
+    fn update(
+        &mut self,
+        _edges: &mut [Edge],
+        _index: usize,
+        _continuous: bool,
+        _work: &mut Work,
+    ) -> Result<bool, Error> {
+        Ok(false)
+    }
+    #[inline(always)]
+    fn smooth(&self, edges: &[Edge], e: usize, n: usize) -> bool {
+        edges[n].dx.saturating_sub(edges[e].dx).unsigned_abs() <= ONE as u32
+            && edges[n].lower_y - edges[n].upper_y >= ONE
+    }
+}
+pub(super) struct LineOnly;
+impl CurveOps for LineOnly {}
 fn update_y(y: i32, next: i32, next_next: &mut i32) {
     if y > next && y < *next_next {
         *next_next = y;
@@ -100,6 +121,30 @@ pub(super) fn general(
     skip_intersect: bool,
     rule: Rule,
 ) -> Result<(), Error> {
+    general_with(
+        edges,
+        b,
+        start,
+        stop,
+        left_clip,
+        right_clip,
+        skip_intersect,
+        rule,
+        &mut LineOnly,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn general_with<C: CurveOps>(
+    edges: &mut [Edge],
+    b: &mut Blitter<'_>,
+    start: i32,
+    stop: i32,
+    left_clip: i32,
+    right_clip: i32,
+    skip_intersect: bool,
+    rule: Rule,
+    curves: &mut C,
+) -> Result<(), Error> {
     let (head, tail) = (edges.len() - 2, edges.len() - 1);
     edges[head].x = left_clip;
     edges[head].upper_x = left_clip;
@@ -175,6 +220,11 @@ pub(super) fn general(
                 edges[curr].step(next_y, shift);
             }
             let next = edges[curr].next;
+            while edges[curr].lower_y <= next_y {
+                if !curves.update(edges, curr, true, b.work)? {
+                    break;
+                }
+            }
             if edges[curr].lower_y <= next_y {
                 edge::remove(edges, curr);
             } else {
@@ -218,19 +268,22 @@ pub(super) fn general(
     }
     Ok(())
 }
-fn smooth(edges: &[Edge], e: usize, n: usize) -> bool {
-    edges[n].dx.saturating_sub(edges[e].dx).unsigned_abs() <= ONE as u32
-        && edges[n].lower_y - edges[n].upper_y >= ONE
-}
-fn smooth_pair(edges: &[Edge], left: usize, right: usize, mut curr: usize, stop: i32) -> bool {
+fn smooth_pair<C: CurveOps>(
+    edges: &[Edge],
+    left: usize,
+    right: usize,
+    mut curr: usize,
+    stop: i32,
+    curves: &C,
+) -> bool {
     if edges[curr].upper_y >= stop * ONE {
         return false;
     }
     if edges[left].lower_y + ONE < edges[right].lower_y {
-        return smooth(edges, left, curr);
+        return curves.smooth(edges, left, curr);
     }
     if edges[left].lower_y > edges[right].lower_y + ONE {
-        return smooth(edges, right, curr);
+        return curves.smooth(edges, right, curr);
     }
     let mut next = edges[curr].next;
     if edges[next].upper_y >= stop * ONE {
@@ -239,7 +292,7 @@ fn smooth_pair(edges: &[Edge], left: usize, right: usize, mut curr: usize, stop:
     if edges[next].upper_x < edges[curr].upper_x {
         std::mem::swap(&mut curr, &mut next);
     }
-    smooth(edges, left, curr) && smooth(edges, right, next)
+    curves.smooth(edges, left, curr) && curves.smooth(edges, right, next)
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn convex(
@@ -249,6 +302,26 @@ pub(super) fn convex(
     stop: i32,
     left_bound: i32,
     right_bound: i32,
+) -> Result<(), Error> {
+    convex_with(
+        edges,
+        b,
+        _start,
+        stop,
+        left_bound,
+        right_bound,
+        &mut LineOnly,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn convex_with<C: CurveOps>(
+    edges: &mut [Edge],
+    b: &mut Blitter<'_>,
+    _start: i32,
+    stop: i32,
+    left_bound: i32,
+    right_bound: i32,
+    curves: &mut C,
 ) -> Result<(), Error> {
     let head = edges.len() - 2;
     let mut left_e = edges[head].next;
@@ -260,19 +333,23 @@ pub(super) fn convex(
         while edges[left_e].lower_y <= y || edges[right_e].lower_y <= y {
             while edges[left_e].lower_y <= y {
                 b.work.take(1)?;
-                if edges[curr].upper_y >> 16 >= stop {
-                    return Ok(());
+                if !curves.update(edges, left_e, false, b.work)? {
+                    if edges[curr].upper_y >> 16 >= stop {
+                        return Ok(());
+                    }
+                    left_e = curr;
+                    curr = edges[curr].next;
                 }
-                left_e = curr;
-                curr = edges[curr].next;
             }
             while edges[right_e].lower_y <= y {
                 b.work.take(1)?;
-                if edges[curr].upper_y >> 16 >= stop {
-                    return Ok(());
+                if !curves.update(edges, right_e, false, b.work)? {
+                    if edges[curr].upper_y >> 16 >= stop {
+                        return Ok(());
+                    }
+                    right_e = curr;
+                    curr = edges[curr].next;
                 }
-                right_e = curr;
-                curr = edges[curr].next;
             }
             y = y.max(edges[left_e].upper_y).max(edges[right_e].upper_y);
         }
@@ -287,7 +364,7 @@ pub(super) fn convex(
             std::mem::swap(&mut left_e, &mut right_e);
         }
         let mut bottom = edges[left_e].lower_y.min(edges[right_e].lower_y);
-        if smooth_pair(edges, left_e, right_e, curr, stop) {
+        if smooth_pair(edges, left_e, right_e, curr, stop, curves) {
             bottom = ceil_fixed(bottom);
         }
         bottom = bottom.min(stop * ONE);

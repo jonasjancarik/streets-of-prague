@@ -30,6 +30,9 @@ pub(super) struct QuadState {
     pub snapped_y: i32,
     pub count: u8,
     pub shift: u8,
+    // Original source type survives count==0; combineVertical must not treat
+    // the final segment of a quadratic as an originally authored line.
+    pub original_quad: bool,
 }
 const _: () = assert!(std::mem::size_of::<QuadState>() == 44);
 
@@ -176,6 +179,7 @@ impl QuadState {
             snapped_y: qy,
             count: (1 << shift) as u8,
             shift: (shift - 1) as u8,
+            original_quad: true,
         };
         if state.update(&mut edge, work)? {
             Ok(Some((edge, state)))

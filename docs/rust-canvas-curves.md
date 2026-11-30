@@ -55,7 +55,7 @@ scripts/rust.ps1 test -p sop-world --test canvas_conics_private --locked --offli
 
 ## Agreed future integration boundary
 
-The approved renderer contract keeps old `Draw`, 48-byte Edge layout, existing
+The approved renderer contract keeps old `Draw`, 48-byte native Edge layout, existing
 line entry signatures, six line-only buffers and exact line-only work unchanged.
 A new `CurveDraw` wrapper and `render_opaque_curves` entry will interleave
 existing fills/strokes with full opaque circles whose center/radius stay double
@@ -85,6 +85,23 @@ geometry, quads, state sidecar, raster output and temporary overlap. Ordered
 mixed draws reuse one prepared raster kit; calling the allocating old renderer
 once per draw is outside this contract. Allocator/peak/failure cleanup, Edge/Draw
 stride and exact old work regressions are prerequisites to integration.
+
+The shared private walkers now accept monomorphized CurveOps hooks at the
+actual source update and smooth-predicate points. Their established entry
+functions instantiate zero-sized LineOnly hooks, preserving signatures and
+work charges. No public curve entry or active curve arena is installed yet.
+QuadState uses one padded byte to preserve original quad type after count
+reaches zero; its stride remains 44 bytes. Source combineVertical must retain
+that distinction when a final quadratic segment happens to be vertical.
+
+A baseline was executed from committed pre-hook walker revision
+6b4a5092af8f68bc1efb6b8b3fd551183d909f2d. All 598 line cases retain exactly
+their original charged work: total 19,280,902 and maximum 892,093. The baseline
+records the actual native Draw size (24 bytes with 8-byte pointers), and the
+regression asserts it is unchanged on that pointer width. Edge has a separate
+compile-time size assertion (48 native bytes / 40 Wasm bytes). Existing six
+allocation and source pixel tests remain green. These are allocation/operation
+contract checks, not a CPU timing or FPS claim.
 
 ## Private analytic quadratic state checkpoint
 

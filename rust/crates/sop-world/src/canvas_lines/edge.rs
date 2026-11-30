@@ -38,6 +38,8 @@ pub(super) struct Edge {
     pub dy: i32,
     pub winding: i32,
 }
+// Curve state is a separate optional arena; never enlarge the line kit's edge.
+const _: () = assert!(std::mem::size_of::<Edge>() == 2 * std::mem::size_of::<usize>() + 32);
 impl Edge {
     fn line(a: Point, b: Point) -> Option<Self> {
         let quant = |x: f32| ((x * 4. * 64.) as i32).wrapping_shl(10) >> 2;
