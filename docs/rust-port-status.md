@@ -695,3 +695,21 @@ diagnostics. 588 source tile-order cases, native fault/reload candidate/material
 comparisons, strict Clippy and shared Wasm pass. Query storage is separately
 charged at 65,568 bytes. These checks do not qualify full population or native
 performance. See [native navigation](rust-native-navigation.md).
+
+### Native real landing injury and on-foot hospital recovery
+
+Actual dry-landing outcomes now reach native Health once. Source Clock/freeze/
+Health order precedes movement; the admitted native step no longer advances
+those owners a second time. The session seeded stream matches 1,024 actual source
+draws. The expanded coordinator fixture has 15 traces/312 steps; its native
+adapter matches health, timers, controls, knock/idle state, counters and targets.
+
+An executed natural mapped rooftop fall in Centrum passes death/pause/freeze,
+settled-save guards, exact hospital time/no fee, real streamed hospital placement
+and parked-car identity retention. A second dead exit leaves the last good save
+byte-identical. TPV/overhead/eye HUD and fall/idle views are inspected; the down
+camera still crops the body and full presentation remains open. Shared recovery,
+boarding/flight/control tests, native strict Clippy and shared Wasm pass.
+See [native recovery](rust-native-recovery.md). Active transport/arrest/mission,
+occupied-car injury, response resets, hurt overlay and full native performance
+acceptance remain separate gates.

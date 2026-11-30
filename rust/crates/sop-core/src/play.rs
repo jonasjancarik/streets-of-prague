@@ -354,6 +354,14 @@ impl Game {
     pub fn tick(&mut self, ground: &impl Ground, ctl: Controls, dt: f64) {
         self.tick_with_options(ground, ctl, dt, PlayOptions::default());
     }
+    /// Shared preflight lets host Clock/Health run before movement without
+    /// advancing them on a native streaming/paused admission failure.
+    pub fn step_ready(&self, ground: &impl Ground, dt: f64) -> bool {
+        !self.paused
+            && dt.is_finite()
+            && dt > 0.
+            && (!self.boarding.active() || self.walker.down > 0. || self.boarding_ready(ground))
+    }
     pub fn tick_with_options(
         &mut self,
         ground: &impl Ground,
@@ -362,15 +370,11 @@ impl Game {
         options: PlayOptions,
     ) {
         self.player_outcomes = Default::default();
-        if self.paused || !dt.is_finite() || dt <= 0. {
+        if !self.step_ready(ground, dt) {
             return;
         }
         let dt = dt.min(0.05);
         let scripted = self.boarding.active();
-        // Native streaming gate: never move an actor into an unready door/seat.
-        if scripted && self.walker.down <= 0. && !self.boarding_ready(ground) {
-            return;
-        }
         self.elapsed += dt;
         self.orbit_age += dt;
         self.last_impact = 0.;

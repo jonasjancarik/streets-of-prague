@@ -26,5 +26,6 @@ default money/health, 0.55 admitted simulation seconds, paused steps and
 render-only holds. It saves a readable TPV HUD capture under ignored
 `docs/evidence/rust-stage9/progress-smoke/`. This is correctness evidence, not
 performance qualification. Shared app/render Wasm checking and workspace Clippy
-with warnings denied pass. Injury producers, recovery, live saves and save UI
-are separate integration work; these owners alone do not complete progression.
+with warnings denied pass. Source-format native saves and on-foot landing
+injury/recovery have since been integrated separately; full progression and save
+UI remain open. See [native recovery](rust-native-recovery.md).

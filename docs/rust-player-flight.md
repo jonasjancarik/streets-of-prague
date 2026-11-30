@@ -43,7 +43,8 @@ flight; `Flight.deck`, rather than current support, records its splash return.
 `Game.player_outcomes` and cleared at each tick entry. It is skipped by save serde.
 It reports actual transition results without inventing a health system or async
 event bus; native consumers must copy/consume it when adding health/splash UI and
-sound. This slice does not yet subtract hit points or implement wasted/recovery.
+sound. The subsequent [native recovery adapter](rust-native-recovery.md) now
+consumes actual dry-landing injury once and implements on-foot wasted/recovery.
 
 The source host preserves raw aim during flight; street aim conversion applies
 only while grounded. Looking can still turn the body before flight steering.

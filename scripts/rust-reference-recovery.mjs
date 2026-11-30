@@ -10,7 +10,7 @@ const sources=Object.fromEntries(files.map(n=>[n,readFileSync(new URL(`src/${n}.
 const ast=Object.fromEntries(Object.entries(sources).map(([n,s])=>[n,ts.createSourceFile(n+'.ts',s,ts.ScriptTarget.Latest,true)]));
 const vars=(file,names)=>ast[file].statements.flatMap(s=>ts.isVariableStatement(s)?s.declarationList.declarations.filter(d=>names.includes(d.name.getText(ast[file]))).map(d=>'const '+d.getText(ast[file])+';'):[]).join('\n');
 const klass=(file,name)=>ast[file].statements.find(s=>ts.isClassDeclaration(s)&&s.name.text===name).getText(ast[file]);
-const selected={};function find(n){if(ts.isVariableDeclaration(n)&&['HOSPITALS','HOSPITAL_NAMES','wasted','comeRound','hurt','simulate'].includes(n.name.getText(ast.main)))selected[n.name.getText(ast.main)]=n;ts.forEachChild(n,find);}find(ast.main);
+const selected={};function find(n){if(ts.isVariableDeclaration(n)&&['seeded','HOSPITALS','HOSPITAL_NAMES','wasted','comeRound','hurt','simulate'].includes(n.name.getText(ast.main)))selected[n.name.getText(ast.main)]=n;ts.forEachChild(n,find);}find(ast.main);
 const wasted=selected.wasted.initializer.getText(ast.main);
 if(wasted.split('inHeli = null;').length!==2)throw Error('source helicopter clear moved');
 const prefix=selected.simulate.initializer.body.statements.slice(0,6).map(s=>s.getText(ast.main)).join('\n');
@@ -56,7 +56,11 @@ add('unhurt-guard',{unhurt:true});add('nonlethal-and-healing',{ops:[{op:'hurt',v
 add('all-transport-order-and-shared-rng',{context:{mission:true,funicular:true,ferry:true,bus:true,boat:true,helicopter:{east:1,north:2,level:3,height:20},car:true,inspector:true,police:true,arrest:true},consume_mission:true,consume_exit:true,draws:[.1,.2,.3,.4,.5]});
 add('teleport-pending',{teleport:'pending'});add('teleport-failed-does-not-rewind',{teleport:'failed'});
 add('mission-callback-failure',{throw_on:'mission_wasted'});add('banner-callback-failure-after-timers',{throw_on:'show_wasted_banner'});
+const sessionRandom=new Function(`return ${selected.seeded.initializer.getText(ast.main)}`)(),sessionDraws=Array.from({length:1024},()=>sessionRandom());
+for(const [name,frame,points] of [['native-host-empty',empty,100],['native-host-hospital',prague,100],['native-host-nonlethal',empty,20]]){
+ add(name,{frame,draws:sessionDraws.slice(0,3),teleport:'pending',ops:[{op:'hurt',value:points},{op:'hurt',value:5},...Array.from({length:80},()=>({op:'step',value:.05}))]});
+}
 const selection=[];for(const frame of [prague,empty,edge,single])for(const x of [-10000,-5000,0,5000,10000])for(const y of [-10000,0,10000])selection.push({frame,position:[x,y],target:ref.select(frame,[x,y])});
 const hashes=Object.fromEntries(Object.entries(sources).map(([n,s])=>[n,createHash('sha256').update(s).digest('hex')]));
-writeFileSync(new URL('rust/tests/fixtures/recovery.json',root),JSON.stringify({source:'actual main wasted/comeRound/hurt and first six simulate statements; source Health/Clock; recording actor/accessor effects and marker after inHeli=null; actual proj4 hospital expression; injected random/teleport outcomes',hashes,hospitals:ref.HOSPITALS,names:ref.HOSPITAL_NAMES,cases,selection})+'\n');
+writeFileSync(new URL('rust/tests/fixtures/recovery.json',root),JSON.stringify({source:'actual main wasted/comeRound/hurt and first six simulate statements; source Health/Clock; recording actor/accessor effects and marker after inHeli=null; actual proj4 hospital expression; injected random/teleport outcomes',hashes,sessionDraws,hospitals:ref.HOSPITALS,names:ref.HOSPITAL_NAMES,cases,selection})+'\n');
 console.log(`Exported ${cases.length} lifecycle traces / ${cases.reduce((n,c)=>n+c.steps.length,0)} steps and ${selection.length} hospital selections`);

@@ -93,3 +93,9 @@ its opaque fields. Replacing it with an identical-looking car captures a fresh
 car subtree. The native resume regression passes both cases, preventing retired
 car metadata from leaking into a replacement, including while writes are owned
 by the worker.
+
+Native on-foot death now uses the source settled guard: manual/automatic captures
+skip wasted/dead state. Closing while dead retains the last valid slot; a valid
+snapshot already owned by a worker finishes first. The actual mapped landing /
+hospital scene checks rejected dead saves and byte-identical last-slot retention
+on a second dead exit. See [native recovery](rust-native-recovery.md).

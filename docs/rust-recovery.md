@@ -96,4 +96,7 @@ Per-step timer operations and bounded hospital selection allocate no payloads;
 the host effects own their work. No performance gain is claimed. Native on-foot
 flight injury/knock and real hospital teleport, all active transport/arrest/mission
 handlers, camera/animation/presentation, localized font/banner work and normal
-gameplay scenarios remain integration gates. This is not native recovery acceptance.
+gameplay scenarios remain integration gates. The subsequent
+[native on-foot adapter](rust-native-recovery.md) now executes actual landing
+injury, freeze/death, streamed hospital placement and settled-save guards.
+Active transport/arrest/mission handlers and full recovery acceptance stay open.

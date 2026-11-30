@@ -1,0 +1,274 @@
+//! Actual on-foot injury/recovery adapter. The current host admits no live
+//! missions/transit/responders. Their active contexts need separate handlers.
+use anyhow::{Result, bail};
+use sop_app::{
+    progress::Progress,
+    recovery::{
+        Action, Capabilities, Context, HospitalTarget, RecoveryEffects, RecoveryState,
+        TeleportOutcome,
+    },
+};
+use sop_core::{driving::Controls, play::Game, player::Clip, random::SessionRandom};
+use sop_world::MapIndex;
+
+#[derive(Default)]
+pub struct Recovery {
+    pub state: RecoveryState,
+    pub pending: Option<HospitalTarget>,
+    pub wasted: u64,
+    pub killed_events: u64,
+}
+
+struct Effects<'a> {
+    game: &'a mut Game,
+    random: &'a mut SessionRandom,
+    pending: &'a mut Option<HospitalTarget>,
+    wasted: &'a mut u64,
+    killed_events: &'a mut u64,
+}
+impl RecoveryEffects for Effects<'_> {
+    type Error = &'static str;
+    fn random(&mut self) -> f64 {
+        self.random.draw()
+    }
+    fn emit(&mut self, action: Action, _: RecoveryState) -> Result<(), Self::Error> {
+        match action {
+            // Explicitly absent in this foreground-only host; these arms must
+            // change when a live producer is admitted. No active handler stub.
+            Action::MissionWasted { active: false }
+            | Action::ClearBoat { active: false }
+            | Action::ResetInspector { active: false }
+            | Action::PoliceForgive { live: false }
+            | Action::ClearInspectorOwed => {}
+            Action::ShowWalker | Action::ShowWastedBanner => {}
+            Action::Knock { east, north } => self.game.walker.knock(east, north),
+            Action::Down(t) => self.game.walker.down = t,
+            Action::PlayIdle => self.game.walker.animation.play(Clip::Idle, true, 0.15),
+            Action::IncrementWasted => {
+                *self.wasted = self.wasted.checked_add(1).expect("wasted count exhausted")
+            }
+            Action::TelemetryKilled => {
+                *self.killed_events = self
+                    .killed_events
+                    .checked_add(1)
+                    .expect("killed count exhausted")
+            }
+            _ => return Err("active recovery dependency has no native handler"),
+        }
+        Ok(())
+    }
+    fn teleport(
+        &mut self,
+        target: HospitalTarget,
+        _: RecoveryState,
+    ) -> Result<TeleportOutcome, Self::Error> {
+        if self.pending.is_some() {
+            return Err("hospital placement already pending");
+        }
+        *self.pending = Some(target);
+        Ok(TeleportOutcome::Pending)
+    }
+}
+impl Recovery {
+    fn effects<'a>(&'a mut self, game: &'a mut Game, random: &'a mut SessionRandom) -> Effects<'a> {
+        Effects {
+            game,
+            random,
+            pending: &mut self.pending,
+            wasted: &mut self.wasted,
+            killed_events: &mut self.killed_events,
+        }
+    }
+    pub fn prefix(
+        &mut self,
+        game: &mut Game,
+        progress: &mut Progress,
+        random: &mut SessionRandom,
+        index: &MapIndex,
+        mut ctl: Controls,
+        dt: f64,
+    ) -> Result<Controls> {
+        if self.state.before_arrest(&mut progress.clock, dt) {
+            ctl.throttle = 0.;
+            ctl.steer = 0.;
+            ctl.aim = None;
+            ctl.run = false;
+            ctl.handbrake = true;
+        }
+        // No live arrest owner is admitted in this host yet.
+        let position = if game.driving {
+            [game.car.x, game.car.y]
+        } else {
+            [game.walker.x, game.walker.y]
+        };
+        let mut state = self.state;
+        let outcome = state.after_arrest(
+            &mut progress.health,
+            &mut progress.clock,
+            dt,
+            position,
+            index,
+            &mut self.effects(game, random),
+        );
+        self.state = state;
+        outcome.map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(ctl)
+    }
+    pub fn landing(
+        &mut self,
+        game: &mut Game,
+        progress: &mut Progress,
+        random: &mut SessionRandom,
+    ) -> Result<()> {
+        let points = game.player_outcomes.hurt_points;
+        if points <= 0. {
+            return Ok(());
+        }
+        if game.driving {
+            bail!("landing injury cannot come from an occupied car");
+        }
+        let context = Context {
+            mission: false,
+            funicular: false,
+            ferry: false,
+            bus: false,
+            boat: false,
+            helicopter: None,
+            car: false,
+            inspector: false,
+            police: false,
+            arrest: false,
+        };
+        let mut state = self.state;
+        let outcome = state.hurt(
+            &mut progress.health,
+            points,
+            false,
+            context,
+            Capabilities::default(),
+            &mut self.effects(game, random),
+        );
+        self.state = state;
+        outcome.map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
+    }
+    pub fn status(&self, random: &SessionRandom) -> serde_json::Value {
+        serde_json::json!({"frozen":self.state.frozen,"wasted_in":self.state.wasted_t,"wasted":self.wasted,"killed_events":self.killed_events,"random_draws":random.draws(),"hospital":self.pending.map(|h|serde_json::json!({"id":h.id,"name":h.name,"target":h.local}))})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_source_session_stream_and_host_health_effects_match() {
+        let data: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../tests/fixtures/recovery.json"))
+                .unwrap();
+        let mut random = SessionRandom::default();
+        for expected in data["sessionDraws"].as_array().unwrap() {
+            assert_eq!(random.draw(), expected.as_f64().unwrap());
+        }
+        for case in data["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"].as_str().unwrap().starts_with("native-host-"))
+        {
+            let input = &case["input"];
+            let index=MapIndex::decode(&serde_json::to_vec(&serde_json::json!({"format":2,"area":input["frame"]["area"],"built":"source","size":[1000,1000],"origin":[500,500],"tile":250,"cols":4,"rows":4,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250},"bbox_wgs84":input["frame"]["bbox_wgs84"]})).unwrap()).unwrap();
+            let mut game = Game::default();
+            game.walker.x = 0.;
+            game.walker.y = 0.;
+            let mut progress = Progress::new(
+                sop_core::clock::PragueTime {
+                    day: 0,
+                    seconds: 0.,
+                },
+                1.,
+            )
+            .unwrap();
+            progress.clock.t = input["clock"].as_f64().unwrap();
+            let mut random = SessionRandom::default();
+            let mut recovery = Recovery::default();
+            for step in case["steps"].as_array().unwrap() {
+                let op = &step["op"];
+                if op["op"] == "hurt" {
+                    game.player_outcomes.hurt_points = op["value"].as_f64().unwrap();
+                    recovery
+                        .landing(&mut game, &mut progress, &mut random)
+                        .unwrap();
+                } else {
+                    let controls = Controls {
+                        throttle: 1.,
+                        steer: 1.,
+                        run: true,
+                        jump: true,
+                        ..Default::default()
+                    };
+                    let ctl = recovery
+                        .prefix(
+                            &mut game,
+                            &mut progress,
+                            &mut random,
+                            &index,
+                            controls,
+                            op["value"].as_f64().unwrap(),
+                        )
+                        .unwrap();
+                    assert_eq!(ctl.handbrake, step["freeze"].as_bool().unwrap());
+                    if ctl.handbrake {
+                        assert_eq!(ctl.throttle, 0.);
+                        assert_eq!(ctl.steer, 0.);
+                        assert!(!ctl.run);
+                        assert!(ctl.jump);
+                    }
+                }
+                for (actual, expected) in [
+                    (progress.health.value, &step["health"]["value"]),
+                    (progress.health.quiet, &step["health"]["quiet"]),
+                    (progress.health.flash, &step["health"]["flash"]),
+                    (progress.clock.t, &step["clock"]),
+                    (recovery.state.frozen, &step["frozen"]),
+                    (recovery.state.wasted_t, &step["wasted_t"]),
+                ] {
+                    assert!(
+                        (actual - expected.as_f64().unwrap()).abs() < 1e-7,
+                        "{} {op}: {actual} != {expected}",
+                        case["name"]
+                    );
+                }
+                assert_eq!(random.draws(), step["used"].as_u64().unwrap());
+                for action in step["actions"].as_array().unwrap() {
+                    match action["action"].as_str().unwrap() {
+                        "knock" => {
+                            assert_eq!(game.walker.vx, action["east"].as_f64().unwrap());
+                            assert_eq!(game.walker.vy, action["north"].as_f64().unwrap());
+                            assert_eq!(game.walker.animation.name, Clip::Fall);
+                        }
+                        "down" => assert_eq!(game.walker.down, action["value"].as_f64().unwrap()),
+                        "play_idle" => assert_eq!(game.walker.animation.name, Clip::Idle),
+                        "teleport" => {
+                            let target = recovery.pending.unwrap();
+                            for (i, &actual) in target.local.iter().enumerate() {
+                                assert!(
+                                    (actual - action["target"][i].as_f64().unwrap()).abs() < 1e-5
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(
+                recovery.wasted,
+                if case["name"] == "native-host-nonlethal" {
+                    0
+                } else {
+                    1
+                }
+            );
+            assert_eq!(recovery.killed_events, recovery.wasted);
+        }
+    }
+}

@@ -6,6 +6,7 @@ mod native_audio;
 mod navigation;
 mod presentation;
 mod profiling;
+mod recovery;
 mod saves;
 mod streaming;
 mod test_server;
@@ -127,6 +128,7 @@ enum Event {
     Failed(Option<u64>, String),
     Saved(saves::Written),
     RestorePlaced(Result<[f64; 2], String>),
+    HospitalPlaced(u32, Result<[f64; 2], String>),
 }
 struct Gpu {
     renderer: Renderer,
@@ -174,6 +176,10 @@ struct App {
     audio_events: native_audio::Events,
     scene_epoch: u32,
     audio_on: bool,
+    recovery: recovery::Recovery,
+    random: sop_core::random::SessionRandom,
+    hospital_placing: bool,
+    hospital_error: Option<String>,
     mouse_down: bool,
     mouse_position: Option<(f64, f64)>,
     gpu: Option<Box<Gpu>>,
@@ -235,6 +241,7 @@ impl App {
                     on: self.audio_on && !self.options.mute,
                     playing: self.started.is_some()
                         && self.pending_restore.is_none()
+                        && self.recovery.pending.is_none()
                         && !self.exit_requested,
                 },
                 false,
@@ -263,13 +270,52 @@ impl App {
             self.audio_events.foreground = Some(sound.foreground(frame));
         }
     }
-    fn advance_progress(&mut self, dt: f64) {
-        self.progress.advance(dt);
+    fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        let Some(mvp) = &self.mvp else {
+            return Ok(false);
+        };
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        if self.recovery.pending.is_some() || !self.game.step_ready(&world, dt) {
+            return Ok(false);
+        }
+        let dt = dt.min(0.05);
+        let ctl = self.recovery.prefix(
+            &mut self.game,
+            &mut self.progress,
+            &mut self.random,
+            &mvp.world.index,
+            self.input,
+            dt,
+        )?;
+        self.game.tick_with_options(
+            &world,
+            ctl,
+            dt,
+            sop_core::play::PlayOptions {
+                canopy_ready: self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|g| g.renderer.canopy_prepared()),
+            },
+        );
+        self.recovery
+            .landing(&mut self.game, &mut self.progress, &mut self.random)?;
+        // Wallet's real-frame clock stays distinct from the simulation prefix.
+        // This host currently admits one unscaled step per frame/explicit step.
+        self.progress.wallet.update(dt);
         if self.saves.enabled() {
             self.saves.interval += dt;
         }
+        if self.recovery.pending.is_some() {
+            self.begin_hospital();
+        }
+        Ok(true)
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
+        anyhow::ensure!(
+            self.save_settled(),
+            "cannot save during death or hospital placement"
+        );
         let mvp = self.mvp.as_ref().context("game is not ready")?;
         anyhow::ensure!(
             self.started.is_some() && self.pending_restore.is_none(),
@@ -296,6 +342,9 @@ impl App {
             && !self.exit_requested
         {
             self.saves.interval = 0.;
+            if !self.save_settled() {
+                return;
+            }
             if let Err(error) = self.request_save(Some("auto".into())) {
                 tracing::warn!(%error,"autosave unavailable");
             }
@@ -329,6 +378,15 @@ impl App {
             event_loop.exit();
             return;
         }
+        if !self.save_settled() {
+            // Source settled guard retains the last good slot. A currently
+            // owned valid write still finishes before closing.
+            if !self.saves.busy() {
+                event_loop.exit();
+                return;
+            }
+            self.exit_write_started = true;
+        }
         self.exit_requested = true;
         self.exit_previous_pause = self.game.paused;
         self.game.paused = true;
@@ -336,6 +394,11 @@ impl App {
         if !self.saves.busy() {
             self.start_exit_save();
         }
+    }
+    fn save_settled(&self) -> bool {
+        self.recovery.state.wasted_t <= 0.
+            && !self.progress.health.dead()
+            && self.recovery.pending.is_none()
     }
     fn maybe_prepare_restore(&mut self) {
         let Some(resume) = self.pending_restore.as_mut() else {
@@ -377,6 +440,69 @@ impl App {
         self.runtime.spawn_blocking(move || {
             let result = snapshot.place(target).map_err(|e| format!("{e:#}"));
             let _ = proxy.send_event(Event::RestorePlaced(result));
+        });
+    }
+    fn begin_hospital(&mut self) {
+        let Some(target) = self.recovery.pending else {
+            return;
+        };
+        self.hospital_error = None;
+        let available = self
+            .streaming
+            .as_ref()
+            .is_some_and(|s| s.coverage.at(target.local).is_some());
+        if !available {
+            self.recovery.pending = None;
+            self.hospital_error =
+                Some("hospital target needs available streamed map coverage".into());
+            return;
+        }
+        self.game.walker.end_flight();
+        self.game.walker.x = target.local[0];
+        self.game.walker.y = target.local[1];
+        self.game.walker.vx = 0.;
+        self.game.walker.vy = 0.;
+        self.game.walker_support = Default::default();
+        self.game.camera.fresh = true;
+        if let Some(stream) = &mut self.streaming {
+            stream.invalidate();
+        }
+    }
+    fn maybe_prepare_hospital(&mut self) {
+        let Some(target) = self.recovery.pending else {
+            return;
+        };
+        if self.hospital_placing || self.gpu.is_none() {
+            return;
+        }
+        let (Some(stream), Some(mvp)) = (&self.streaming, &self.mvp) else {
+            return;
+        };
+        let c = stream.cache.counts();
+        if c.wanted == 0 || c.pending_jobs != 0 || c.coarse_ready != c.wanted {
+            return;
+        }
+        if !stream
+            .coverage
+            .at(target.local)
+            .is_some_and(|id| stream.cache.playable(id))
+        {
+            return;
+        }
+        let snapshot = saves::restore::CollisionSnapshot {
+            coverage: sop_world::streaming::Coverage::new(&mvp.world.index),
+            worlds: stream
+                .cache
+                .residents()
+                .filter_map(|r| r.payload.as_ref().map(|p| (r.ticket.tile, p.world.clone())))
+                .collect(),
+        };
+        self.hospital_placing = true;
+        let proxy = self.proxy.clone();
+        let epoch = self.scene_epoch;
+        self.runtime.spawn_blocking(move || {
+            let result = snapshot.place(target.local).map_err(|e| format!("{e:#}"));
+            let _ = proxy.send_event(Event::HospitalPlaced(epoch, result));
         });
     }
     fn initialize(&mut self) {
@@ -745,8 +871,12 @@ impl App {
                     mvp.world.index.area.to_uppercase(),
                     if self.streaming.as_ref().is_some_and(|s| !s.can_tick(g)) {
                         "LOADING"
+                    } else if self.recovery.pending.is_some() {
+                        "HOSPITAL"
                     } else if g.paused {
                         "PAUSED"
+                    } else if self.recovery.state.wasted_t > 0. {
+                        "WASTED"
                     } else if g.driving {
                         "PHYSICAL"
                     } else if g.walker.flight.is_some() {
@@ -800,6 +930,18 @@ impl App {
         );
     }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
+        let mut value = self.execute_command(command, event_loop);
+        if value.get("game").is_some() {
+            value["recovery"] = self.recovery.status(&self.random);
+            value["hospital_error"] = serde_json::json!(self.hospital_error);
+        }
+        value
+    }
+    fn execute_command(
+        &mut self,
+        command: Command,
+        event_loop: &ActiveEventLoop,
+    ) -> serde_json::Value {
         if matches!(command, Command::Shutdown) {
             self.request_exit(event_loop);
             return serde_json::json!({"ok":true});
@@ -831,6 +973,14 @@ impl App {
                 Ok(()) => serde_json::json!({"save":self.saves.status()}),
                 Err(error) => serde_json::json!({"error":format!("{error:#}")}),
             };
+        }
+        if (self.recovery.state.wasted_t > 0. || self.recovery.pending.is_some())
+            && matches!(
+                command,
+                Command::Reset | Command::Place { .. } | Command::Travel { .. } | Command::Interact
+            )
+        {
+            return serde_json::json!({"error":"player is recovering"});
         }
         if matches!(command, Command::Metrics) {
             let mut sorted = self.frame_times.clone();
@@ -904,20 +1054,8 @@ impl App {
                         .as_ref()
                         .is_none_or(|s| s.can_tick(&self.game))
                     {
-                        let elapsed_before = self.game.elapsed;
-                        self.game.tick_with_options(
-                            &world,
-                            input,
-                            dt,
-                            sop_core::play::PlayOptions {
-                                canopy_ready: self
-                                    .gpu
-                                    .as_ref()
-                                    .is_some_and(|g| g.renderer.canopy_prepared()),
-                            },
-                        );
-                        if self.game.elapsed > elapsed_before {
-                            self.advance_progress(dt.min(0.05));
+                        if let Err(e) = self.tick_game(dt) {
+                            error = Some(format!("{e:#}"));
                         }
                         self.input.jump = false;
                         audio_dt = Some(dt);
@@ -930,7 +1068,7 @@ impl App {
                 }
             }
             Command::Interact => {
-                if !self.game.interact(&world) {
+                if self.recovery.state.frozen > 0. || !self.game.interact(&world) {
                     error = Some("interaction blocked, too far away or moving".into());
                 }
             }
@@ -1112,6 +1250,29 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error) = result {
                     self.fail(event_loop, format!("resume failed: {error:#}"));
                 }
+            }
+            Event::HospitalPlaced(epoch, result) => {
+                if epoch != self.scene_epoch || self.recovery.pending.is_none() {
+                    return;
+                }
+                self.hospital_placing = false;
+                self.recovery.pending = None;
+                match result {
+                    Ok([x, y]) => {
+                        self.game.walker.x = x;
+                        self.game.walker.y = y;
+                        if let Some(mvp) = &self.mvp {
+                            let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+                            self.game.walker_support.place(&world, x, y, 0);
+                        }
+                        self.game.camera.fresh = true;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error,"hospital placement failed");
+                        self.hospital_error = Some(error);
+                    }
+                }
+                self.sync_audio_state();
             }
             Event::LoadedMvp(mvp, clips, seed, resume) => {
                 if let Some(seed) = seed {
@@ -1318,7 +1479,10 @@ impl ApplicationHandler<Event> for App {
                                     tracing::warn!(%error,"manual save unavailable");
                                 }
                             }
-                            KeyCode::KeyE => {
+                            KeyCode::KeyE
+                                if self.recovery.state.frozen <= 0.
+                                    && self.recovery.pending.is_none() =>
+                            {
                                 if let Some(mvp) = &self.mvp {
                                     self.game.interact(&GroundView::new(
                                         &mvp.world,
@@ -1327,7 +1491,10 @@ impl ApplicationHandler<Event> for App {
                                 }
                             }
                             KeyCode::KeyP => self.game.paused = !self.game.paused,
-                            KeyCode::KeyR => {
+                            KeyCode::KeyR
+                                if self.recovery.state.wasted_t <= 0.
+                                    && self.recovery.pending.is_none() =>
+                            {
                                 self.game.reset();
                                 self.reset_car_presentation()
                                     .expect("validated fixed hatch reset inputs");
@@ -1483,6 +1650,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
+                self.maybe_prepare_hospital();
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
                 if !self.options.scripted
@@ -1492,22 +1660,11 @@ impl ApplicationHandler<Event> for App {
                         .streaming
                         .as_ref()
                         .is_none_or(|s| s.can_tick(&self.game))
-                    && let Some(mvp) = &self.mvp
+                    && self.mvp.is_some()
                 {
-                    let elapsed_before = self.game.elapsed;
-                    self.game.tick_with_options(
-                        &GroundView::new(&mvp.world, self.streaming.as_ref()),
-                        self.input,
-                        dt,
-                        sop_core::play::PlayOptions {
-                            canopy_ready: self
-                                .gpu
-                                .as_ref()
-                                .is_some_and(|g| g.renderer.canopy_prepared()),
-                        },
-                    );
-                    if self.game.elapsed > elapsed_before {
-                        self.advance_progress(dt.min(0.05));
+                    if let Err(e) = self.tick_game(dt) {
+                        self.fail(event_loop, format!("native player step: {e:#}"));
+                        return;
                     }
                     self.input.jump = false;
                 }
@@ -1903,6 +2060,10 @@ fn main() -> Result<()> {
         audio_events: native_audio::Events::default(),
         scene_epoch: 1,
         audio_on: true,
+        recovery: recovery::Recovery::default(),
+        random: sop_core::random::SessionRandom::default(),
+        hospital_placing: false,
+        hospital_error: None,
         mouse_down: false,
         mouse_position: None,
         gpu: None,
