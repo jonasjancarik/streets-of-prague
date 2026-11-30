@@ -69,6 +69,11 @@ is retained; it does not establish bitwise equivalence at a discontinuity. Actua
 shared exact-point rimAt query tests belong to the streamed provider's admission
 gate, which is still open. The original dry Hatch golden remains unchanged.
 
+The [world rim kernel/cache](rust-world-rims.md) now separately compares actual
+source calls at the same explicit inputs, preserving first-sample numeric cache
+semantics. It still requires a complete real streamed provider and moving lease;
+neither helper constitutes native bridge admission by itself.
+
 Clean budget rejection, all three fatal callback causes, no callback/retry after
 poison, invalid wall rejection and unknown-terrain clearance are tested. This
 does not admit native bridge movement, overboard recovery, new vehicle families,

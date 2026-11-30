@@ -13,6 +13,7 @@ pub mod levels;
 pub mod models;
 pub mod navigation;
 pub mod placement;
+pub mod rims;
 pub mod roads;
 pub mod roof_surface;
 pub mod sound_surface;
