@@ -4,12 +4,19 @@
 //! Missing cohort data never becomes known-empty; detached loose cars are not
 //! members of source SoundState.traffic and therefore do not belong in this list.
 use crate::audio;
-use crate::native_traffic::{Event, HonkOrigin};
+use crate::native_traffic::{CycleHonkOrigin, Event, HonkOrigin};
 use sop_app::sound::EventStamp;
 use sop_core::traffic::TrafficEvent;
 use sop_core::{interaction::distance, traffic::Agent, vehicle::FourWheelClass};
 const SOURCES: usize = 1024;
 const EVENTS: usize = 2048;
+#[derive(Clone, Copy)]
+struct SoundOrigin {
+    id: sop_core::city_identity::CityActorId,
+    x: f64,
+    y: f64,
+    kind: Option<audio::HornKind>,
+}
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct HonkReceipt {
     pub observed: u64,
@@ -58,7 +65,7 @@ pub struct State {
     no_device: u64,
     invalid: u64,
     max_heard: u8,
-    origins: Vec<Option<HonkOrigin>>,
+    origins: Vec<Option<SoundOrigin>>,
     honk_step: Option<EventStamp>,
     honks: HonkReceipt,
     last_honks: Option<HonkReceipt>,
@@ -102,6 +109,19 @@ impl State {
         events: &[Event],
         origins: &[HonkOrigin],
         listener: audio::PassingListener,
+        sound: Option<&mut audio::Sound>,
+    ) -> HonkReceipt {
+        self.consume_vehicle_honks(step, events, origins, &[], listener, sound)
+    }
+    /// Vehicle-aware transport uses the exact pre-controller cycle origins;
+    /// it never substitutes a car class or a later render pose.
+    pub fn consume_vehicle_honks(
+        &mut self,
+        step: EventStamp,
+        events: &[Event],
+        origins: &[HonkOrigin],
+        cycles: &[CycleHonkOrigin],
+        listener: audio::PassingListener,
         mut sound: Option<&mut audio::Sound>,
     ) -> HonkReceipt {
         let mut receipt = HonkReceipt::default();
@@ -115,9 +135,25 @@ impl State {
         }
         self.honk_step = Some(step);
         self.origins.fill(None);
-        let mut refused = origins.len() > SOURCES || events.len() > EVENTS;
+        let mut refused =
+            origins.len().saturating_add(cycles.len()) > SOURCES || events.len() > EVENTS;
         if !refused {
-            for origin in origins {
+            let four = origins.iter().map(|o| SoundOrigin {
+                id: o.id,
+                x: o.x,
+                y: o.y,
+                kind: ordinary(o.class).then_some(audio::HornKind::Car),
+            });
+            let two = cycles.iter().map(|o| SoundOrigin {
+                id: o.id,
+                x: o.x,
+                y: o.y,
+                kind: Some(match o.kind {
+                    sop_core::two_wheel::Kind::Bike => audio::HornKind::Bike,
+                    sop_core::two_wheel::Kind::Moto => audio::HornKind::Moto,
+                }),
+            });
+            for origin in four.chain(two) {
                 let Some(slot) = self.origins.get_mut(origin.id.slot() as usize) else {
                     refused = true;
                     break;
@@ -126,7 +162,7 @@ impl State {
                     refused = true;
                     break;
                 }
-                *slot = Some(*origin);
+                *slot = Some(origin);
             }
         }
         if refused {
@@ -154,10 +190,10 @@ impl State {
                 receipt.missing_origin += 1;
                 continue;
             };
-            if !ordinary(origin.class) {
+            let Some(kind) = origin.kind else {
                 receipt.unsupported += 1;
                 continue;
-            }
+            };
             let east = origin.x - listener.x;
             let north = origin.y - listener.y;
             let distance = distance(east, north);
@@ -178,7 +214,7 @@ impl State {
                 east,
                 north,
                 right: listener.right,
-                kind: audio::HornKind::Car,
+                kind,
                 long: *long,
             }) {
                 audio::TootSubmission::Queued => receipt.queued += 1,
@@ -328,11 +364,24 @@ impl State {
             "scratch_bytes":self.inputs.capacity()*std::mem::size_of::<audio::PassingInput>(),
             "backend":backend.map(|s|serde_json::json!({"queue_full":s.queue_full,"invalid":s.invalid,"retired":s.retired,"incomplete":s.incomplete})),
             "honks":{"total":self.honks,"last":self.last_honks,"duplicate_steps":self.duplicate_steps,"refused_steps":self.refused_steps,
-                "scratch_bytes":self.origins.capacity()*std::mem::size_of::<Option<HonkOrigin>>(),
+                "scratch_bytes":self.origins.capacity()*std::mem::size_of::<Option<SoundOrigin>>(),
                 "backend":sound.map(|s|{let b=s.toot_stats();serde_json::json!({"retained_bytes":b.retained_bytes,"admitted":b.admitted,"queue_full":b.queue_full,"tails_full":b.tails_full,"invalid":b.invalid,"retired":b.retired,"reserved":b.reserved})})}})
     }
 }
 fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
+    use sop_core::driving::VehicleKind;
+    let two = match car.kind() {
+        VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike) => Some(audio::PassingTwo::Bike),
+        VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Moto) => Some(audio::PassingTwo::Moto),
+        _ => None,
+    };
+    if let Some(two) = two {
+        return Ok(audio::PassingTraits {
+            electric_variant: false,
+            heavy: false,
+            two: Some(two),
+        });
+    }
     let Some(profile) = car.four_wheel() else {
         return Err(Error::UnsupportedClass);
     };
@@ -622,6 +671,75 @@ mod tests {
     }
     fn stamp(sequence: u64) -> EventStamp {
         EventStamp { epoch: 1, sequence }
+    }
+    #[test]
+    fn cycle_origins_keep_actual_kind_rng_identity_and_once_only_delivery() {
+        use sop_core::{driving::Car, two_wheel::Kind};
+        let (_graph, _batch, ids, traffic) = traffic("hatch");
+        let listener = listener(&traffic);
+        let lease = ids.allocate().unwrap();
+        let mut state = State::new();
+        let (mut sound, mut voice) = sound();
+        for (index, kind) in [Kind::Bike, Kind::Moto].into_iter().enumerate() {
+            let car = Car::from_two_wheel(kind, listener.x + 5., listener.y, 0.).unwrap();
+            let passing = traits(&car).unwrap();
+            assert_eq!(
+                passing.two,
+                Some(match kind {
+                    Kind::Bike => audio::PassingTwo::Bike,
+                    Kind::Moto => audio::PassingTwo::Moto,
+                })
+            );
+            assert!(!passing.heavy && !passing.electric_variant);
+            let origin = CycleHonkOrigin {
+                id: lease.id(),
+                x: car.x,
+                y: car.y,
+                kind,
+            };
+            let events = [Event::Controller(TrafficEvent::Honk {
+                actor: origin.id,
+                long: true,
+            })];
+            let step = stamp(index as u64 + 1);
+            let rng = audio::traffic_test_support::random(&sound);
+            audio::traffic_test_support::audit_allocations(|| {
+                let result = state.consume_vehicle_honks(
+                    step,
+                    &events,
+                    &[],
+                    &[origin],
+                    listener,
+                    Some(&mut sound),
+                );
+                assert_eq!(
+                    (result.observed, result.queued, result.unsupported),
+                    (1, 1, 0)
+                );
+                assert_eq!(
+                    audio::traffic_test_support::random(&sound) == rng,
+                    kind == Kind::Bike
+                );
+                let after = audio::traffic_test_support::random(&sound);
+                assert!(
+                    state
+                        .consume_vehicle_honks(
+                            step,
+                            &events,
+                            &[],
+                            &[origin],
+                            listener,
+                            Some(&mut sound)
+                        )
+                        .duplicate
+                );
+                assert_eq!(audio::traffic_test_support::random(&sound), after);
+                assert!(render(&mut voice, 4410) > 1e-5);
+                render(&mut voice, 88200);
+            });
+            assert!(ids.is_live(origin.id));
+            assert_eq!(sound.toot_stats().reserved, 0);
+        }
     }
     #[test]
     fn precontroller_owned_origin_survives_retirement_and_step_consumption_does_not_replay() {
