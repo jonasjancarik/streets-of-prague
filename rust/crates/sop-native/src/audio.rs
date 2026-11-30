@@ -40,6 +40,33 @@ pub use foreground::{
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[cfg(test)]
 mod lifecycle;
+#[cfg(test)]
+#[path = "native_traffic_audio.rs"]
+mod native_traffic_audio_test;
+// CPU-only bridge for the sibling native traffic producer's tests. No device
+// constructor or production Sound/Voice ownership boundary changes.
+#[cfg(test)]
+pub(crate) mod traffic_test_support {
+    pub(crate) fn context() -> (super::Sound, super::Voice) {
+        let (sound, voice, owner) = super::Sound::prepare_context(
+            Vec::new(),
+            super::MixVolumes::default(),
+            false,
+            true,
+            17,
+            None::<fn(super::RadioConstruction<'_>) -> anyhow::Result<super::RadioAttachment>>,
+        )
+        .unwrap();
+        assert!(owner.is_none());
+        (sound, voice)
+    }
+    pub(crate) fn random(sound: &super::Sound) -> u64 {
+        sound.random
+    }
+    pub(crate) fn audit_allocations(operation: impl FnOnce()) {
+        super::oneshot::audit_allocations(operation);
+    }
+}
 #[allow(
     dead_code,
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"
