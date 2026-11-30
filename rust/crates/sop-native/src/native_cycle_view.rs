@@ -1,0 +1,851 @@
+// Connected ordinary cycle presentation. Core owns cars, mounted clocks,
+// ejection and bags. This owner survives GPU recreation and never creates GPU
+// resources on a frame. Main supplies actual view/quality/night and aggregates
+// the single detailed packet with the walking civilian in one renderer update.
+use crate::native_traffic::CyclePose;
+use anyhow::{Context, Result, ensure};
+use sop_core::{
+    Camera,
+    city_identity::CityActorId,
+    crowd::Look as SourceLook,
+    driving::{
+        Car, CourierColour,
+        cycle::{self, bags::Bag},
+    },
+    two_wheel::Kind,
+};
+use sop_render::{Renderer, city_cycles::CycleInstance, ground_bags, simple_people};
+use sop_world::models::{
+    ActionSample, Model, ModelIdentity,
+    avatar::{
+        AvatarAction, AvatarController, AvatarDrawPacket, AvatarIdleDraw, AvatarLook,
+        AvatarVisualInput, PreparedAvatar,
+    },
+    cycles::{Detail, Key, PreparedCycles, PreparedParts},
+    figure_parts::PreparedFigureParts,
+};
+use std::{mem::size_of, sync::Arc};
+const MAX_CYCLES: usize = 1024;
+const MAX_MOUNTED: usize = 7;
+const FIRST_SEED: u64 = 104729;
+pub type OutfitResolver = fn(&[[f64; 3]], AvatarLook) -> i8;
+
+/// Cold source resources. Neither the embedded source factories nor the real
+/// FigureKit sidecar require an extra runtime asset or JavaScript bridge.
+pub struct CycleAssets {
+    pub bodies: Arc<PreparedCycles>,
+    pub parts: Arc<PreparedParts>,
+    pub figures: PreparedFigureParts,
+    owner: ModelIdentity,
+}
+impl CycleAssets {
+    pub fn prepare(model: &Model, figures_glb: &[u8]) -> Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            bodies: Arc::new(PreparedCycles::prepare()?),
+            parts: Arc::new(PreparedParts::prepare()?),
+            figures: PreparedFigureParts::prepare(model, figures_glb)?,
+            owner: model.identity(),
+        }))
+    }
+    pub fn owns(&self, m: &Model) -> bool {
+        m.owns(&self.owner)
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.bodies.retained_bytes()
+            + self.parts.retained_bytes()
+            + self.figures.retained_bytes()
+            - size_of::<PreparedFigureParts>()
+    }
+}
+#[derive(Clone, Copy)]
+pub struct Input {
+    pub camera: Camera,
+    pub street: bool,
+    /// Actual selected source tier. High is car30/avatar36, supplied by Main.
+    pub car_reach: f64,
+    pub avatar_reach: f64,
+    /// Actual native source lamp-on decision, not inferred from a shader colour.
+    pub night: bool,
+}
+impl Input {
+    fn validate(self) -> Result<()> {
+        ensure!(
+            self.camera
+                .eye
+                .into_iter()
+                .chain(self.camera.target)
+                .chain(self.camera.up)
+                .all(f64::is_finite)
+                && [self.car_reach, self.avatar_reach]
+                    .into_iter()
+                    .all(|v| v.is_finite() && v > 0. && v <= 10000.),
+            "invalid native cycle view/camera/tier"
+        );
+        ensure!(
+            glam::DVec3::from_array(self.camera.eye)
+                .distance_squared(glam::DVec3::from_array(self.camera.target))
+                > 1e-12,
+            "native cycle camera direction is zero"
+        );
+        Ok(())
+    }
+    fn size(self) -> f32 {
+        if self.street { 1. } else { 1.35 }
+    }
+}
+#[derive(Clone, Copy, Default)]
+pub struct Ready {
+    pub frames: bool,
+    pub simple: bool,
+    pub bags: bool,
+    pub detailed: bool,
+}
+impl Ready {
+    pub fn from_renderer(r: &Renderer) -> Self {
+        Self {
+            frames: r.city_cycles_ready(),
+            simple: r.simple_people_ready(),
+            bags: r.ground_bags_ready(),
+            detailed: r.city_avatars_ready() && r.city_avatar_status().capacity >= 2,
+        }
+    }
+    pub fn basic(self) -> bool {
+        self.frames && self.simple && self.bags
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Claim {
+    pub id: CityActorId,
+    pub ordinal: u64,
+    pub seed: u64,
+}
+/// Copy the actual additional Crowd pose. Ambient group1/person0 remains with
+/// CivilianView; all other source people have an honest fallback here.
+#[derive(Clone, Copy)]
+pub struct PersonPose {
+    pub id: CityActorId,
+    pub appearance: sop_core::crowd::Appearance,
+    pub rider_seed: Option<u64>,
+    pub animation: sop_core::player::AnimationState,
+    pub transform: sop_core::presentation::Transform,
+    pub held: bool,
+}
+struct Pending {
+    claim: Claim,
+    look: SourceLook,
+    committed: bool,
+}
+#[derive(Clone, Copy)]
+struct Slot {
+    id: CityActorId,
+    close: bool,
+    look: Option<(SourceLook, AvatarLook)>,
+}
+#[derive(Clone, Copy)]
+struct Selected {
+    id: CityActorId,
+    key: Key,
+    close: bool,
+}
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Status {
+    pub frames: usize,
+    pub fitted: usize,
+    pub simple_riders: usize,
+    pub detailed_riders: usize,
+    pub bags: usize,
+    pub extra_people: usize,
+    pub source_claims: u64,
+    pub first_rider: Option<CityActorId>,
+    pub ejected_person: Option<CityActorId>,
+    pub detailed_actor: Option<CityActorId>,
+}
+struct Detailed {
+    prepared: Arc<PreparedAvatar>,
+    controller: AvatarController,
+    packet: AvatarDrawPacket,
+    visible: bool,
+    look: Option<SourceLook>,
+    outfit: i8,
+    resolver: OutfitResolver,
+    rebound: Option<(CityActorId, u32, u32)>,
+}
+pub struct CycleView {
+    pub assets: Arc<CycleAssets>,
+    slots: Vec<Option<Slot>>,
+    poses: Vec<CyclePose>,
+    people: Vec<PersonPose>,
+    selected: Vec<Selected>,
+    ids: Vec<u64>,
+    group_order: [usize; 16],
+    group_count: usize,
+    pending: Vec<Pending>,
+    claims_finished: bool,
+    input: Option<Input>,
+    ready: Ready,
+    next_ordinal: u64,
+    first_rider: Option<CityActorId>,
+    ejected_person: Option<CityActorId>,
+    frames: Vec<CycleInstance>,
+    simple: Vec<simple_people::Instance>,
+    bags: Vec<ground_bags::Instance>,
+    detailed: Detailed,
+    status: Status,
+    random: sop_core::random::SessionRandom,
+}
+fn key_slot(key: Key) -> usize {
+    let c = match key.courier {
+        None => 0,
+        Some(CourierColour::Pink) => 1,
+        Some(CourierColour::Green) => 2,
+        Some(CourierColour::Blue) => 3,
+    };
+    usize::from(key.kind == Kind::Moto) * 8 + c * 2 + usize::from(key.detail == Detail::Fitted)
+}
+impl CycleView {
+    /// Cold controller for the first actual rider ordinal0/seed104729 only.
+    /// Other identities retain their source simple figure, even if a future
+    /// ordinal happens to select the same catalogue model. No controller pool.
+    pub fn new(
+        assets: Arc<CycleAssets>,
+        model: &Model,
+        prepared: Arc<PreparedAvatar>,
+        resolver: OutfitResolver,
+    ) -> Result<Self> {
+        ensure!(
+            assets.owns(model) && prepared.source.choice.index() == 9,
+            "native cycle FigureKit/M013 owner mismatch"
+        );
+        let controller = prepared.civilian_controller(2, 0)?;
+        let packet = prepared.pose(&controller)?;
+        let mut slots = Vec::with_capacity(MAX_CYCLES);
+        slots.resize(MAX_CYCLES, None);
+        Ok(Self {
+            assets,
+            slots,
+            poses: Vec::with_capacity(MAX_CYCLES),
+            people: Vec::with_capacity(MAX_MOUNTED),
+            selected: Vec::with_capacity(MAX_CYCLES),
+            ids: Vec::with_capacity(MAX_CYCLES),
+            group_order: [0; 16],
+            group_count: 0,
+            pending: Vec::with_capacity(MAX_MOUNTED),
+            claims_finished: true,
+            input: None,
+            ready: Ready::default(),
+            next_ordinal: 0,
+            first_rider: None,
+            ejected_person: None,
+            frames: Vec::with_capacity(MAX_CYCLES),
+            simple: Vec::with_capacity(MAX_MOUNTED),
+            bags: Vec::with_capacity(128),
+            detailed: Detailed {
+                prepared,
+                controller,
+                packet,
+                visible: false,
+                look: None,
+                outfit: -1,
+                resolver,
+                rebound: None,
+            },
+            status: Status::default(),
+            random: Default::default(),
+        })
+    }
+    fn select(&mut self, p: CyclePose, input: Input) -> Result<Selected> {
+        let index = p.id.slot() as usize;
+        ensure!(index < self.slots.len(), "native cycle ID slot capacity");
+        let entry = self.slots[index].get_or_insert(Slot {
+            id: p.id,
+            close: false,
+            look: None,
+        });
+        if entry.id != p.id {
+            *entry = Slot {
+                id: p.id,
+                close: false,
+                look: None,
+            };
+        }
+        let reach = input.car_reach * if entry.close { 1.15 } else { 1. };
+        let distance = (p.x - input.camera.eye[0]).powi(2) + (p.y + input.camera.eye[2]).powi(2);
+        ensure!(distance.is_finite(), "native cycle distance overflow");
+        entry.close = input.street && distance < reach * reach;
+        Ok(Selected {
+            id: p.id,
+            key: Key {
+                kind: p.kind,
+                courier: p.courier,
+                detail: if entry.close {
+                    Detail::Fitted
+                } else {
+                    Detail::Overhead
+                },
+            },
+            close: entry.close,
+        })
+    }
+    /// Source groups retain first-seen key order, then genuine car order within
+    /// each body key. Stage claims here; commit through each actual mutable owner
+    /// before refreshing its CyclePose. This never borrows a snapshot and car
+    /// mutably at once, nor chooses a seed from an actor ID.
+    pub fn plan_claims(
+        &mut self,
+        poses: impl IntoIterator<Item = CyclePose>,
+        input: Input,
+        ready: Ready,
+    ) -> Result<()> {
+        ensure!(self.claims_finished, "unfinished native cycle claims");
+        input.validate()?;
+        self.poses.clear();
+        self.ids.clear();
+        for p in poses {
+            ensure!(
+                self.poses.len() < MAX_CYCLES,
+                "native cycle cohort capacity"
+            );
+            ensure!(
+                [p.x, p.y, p.height, p.h].into_iter().all(f64::is_finite),
+                "invalid native cycle source pose"
+            );
+            self.ids.push(p.id.encoded());
+            self.poses.push(p);
+        }
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|p| p[0] != p[1]),
+            "duplicate native cycle owner"
+        );
+        ensure!(
+            self.poses.iter().filter(|p| p.rider.is_some()).count() <= MAX_MOUNTED,
+            "native mounted rider preview capacity"
+        );
+        self.selected.clear();
+        for i in 0..self.poses.len() {
+            let s = self.select(self.poses[i], input)?;
+            let key = key_slot(s.key);
+            if !self.group_order[..self.group_count].contains(&key) {
+                self.group_order[self.group_count] = key;
+                self.group_count += 1;
+            }
+            self.selected.push(s);
+        }
+        self.pending.clear();
+        if ready.basic() && ready.detailed && input.street {
+            for &key in &self.group_order[..self.group_count] {
+                for (p, s) in self.poses.iter().zip(&self.selected) {
+                    if key_slot(s.key) != key || !s.close {
+                        continue;
+                    }
+                    let Some(rider) = p.rider.filter(|r| r.seed.is_none()) else {
+                        continue;
+                    };
+                    let ordinal = self
+                        .next_ordinal
+                        .checked_add(self.pending.len() as u64)
+                        .context("native rider ordinal overflow")?;
+                    let seed = ordinal
+                        .checked_add(1)
+                        .and_then(|v| v.checked_mul(104729))
+                        .filter(|v| *v <= 9007199254740991)
+                        .context("native rider source seed overflow")?;
+                    ensure!(
+                        self.pending.len() < MAX_MOUNTED,
+                        "native cycle claim capacity"
+                    );
+                    self.pending.push(Pending {
+                        claim: Claim {
+                            id: p.id,
+                            ordinal,
+                            seed,
+                        },
+                        look: rider.look,
+                        committed: false,
+                    });
+                }
+            }
+        }
+        self.input = Some(input);
+        self.ready = ready;
+        self.claims_finished = false;
+        Ok(())
+    }
+    pub fn claims(&self) -> impl Iterator<Item = Claim> + '_ {
+        self.pending.iter().map(|p| p.claim)
+    }
+    /// Call in NativeTraffic/NativeMotion::visit_cycle_cars_mut. An unrelated car
+    /// is a no-op; a requested car must still hold the very same actual rider.
+    pub fn commit_claim(&mut self, id: CityActorId, car: &mut Car) -> Result<()> {
+        let Some(p) = self.pending.iter_mut().find(|p| p.claim.id == id) else {
+            return Ok(());
+        };
+        ensure!(
+            !self.claims_finished && !p.committed,
+            "duplicate/late native rider claim"
+        );
+        let rider = car
+            .cycle_rider()
+            .context("native claimed car lost its rider")?;
+        ensure!(
+            rider.look == p.look && rider.seed.is_none(),
+            "native rider changed before actual claim"
+        );
+        ensure!(
+            car.claim_cycle_rider_seed(p.claim.ordinal)
+                .map_err(|e| anyhow::anyhow!("source rider claim: {e:?}"))?
+                == Some(p.claim.seed),
+            "native source rider seed mismatch"
+        );
+        p.committed = true;
+        Ok(())
+    }
+    pub fn finish_claims(&mut self) -> Result<()> {
+        ensure!(
+            !self.claims_finished && self.pending.iter().all(|p| p.committed),
+            "native rider claim owner missing"
+        );
+        for p in &self.pending {
+            if p.claim.ordinal == 0 {
+                ensure!(p.claim.seed == FIRST_SEED, "first source rider identity");
+                self.first_rider = Some(p.claim.id);
+            }
+        }
+        self.next_ordinal += self.pending.len() as u64;
+        self.claims_finished = true;
+        Ok(())
+    }
+    /// Call ONLY from the actual typed car-to-person ejection event. The car
+    /// continues as a loose frame; this is a different actual person lease.
+    pub fn transfer_ejected(&mut self, car: CityActorId, person: CityActorId) -> Result<()> {
+        ensure!(car != person, "ejected person cannot alias cycle lease");
+        if self.first_rider == Some(car) {
+            ensure!(
+                self.ejected_person.is_none_or(|old| old == person),
+                "first rider already transferred to another person"
+            );
+            self.ejected_person = Some(person);
+        }
+        Ok(())
+    }
+    /// Supply fresh post-clock/post-claim poses in the SAME genuine owner order.
+    /// Core Ride remains the sole cadence/footDown clock and crank phase owner.
+    pub fn update(
+        &mut self,
+        model: &Model,
+        poses: impl IntoIterator<Item = CyclePose>,
+        bags: &[Bag],
+        dt: f64,
+    ) -> Result<()> {
+        self.update_with_people(model, poses, std::iter::empty(), bags, dt)
+    }
+    pub fn update_with_people(
+        &mut self,
+        model: &Model,
+        poses: impl IntoIterator<Item = CyclePose>,
+        people: impl IntoIterator<Item = PersonPose>,
+        bags: &[Bag],
+        dt: f64,
+    ) -> Result<()> {
+        ensure!(
+            self.claims_finished && self.assets.owns(model),
+            "native cycle frame/figure owner mismatch"
+        );
+        ensure!(dt.is_finite() && dt >= 0., "invalid native cycle visual dt");
+        let input = self.input.context("plan actual cycle view before update")?;
+        self.people.clear();
+        for p in people {
+            if p.appearance.group == 1 && p.appearance.person == 0 {
+                continue;
+            }
+            ensure!(
+                self.people.len() < MAX_MOUNTED && (p.id.slot() as usize) < MAX_CYCLES,
+                "native extra Crowd capacity"
+            );
+            ensure!(
+                self.people.iter().all(|old| old.id != p.id),
+                "duplicate native extra Crowd ID"
+            );
+            self.people.push(p);
+        }
+        self.poses.clear();
+        for p in poses {
+            ensure!(
+                self.poses.len() < self.selected.len(),
+                "native cycle cohort grew after claim plan"
+            );
+            let s = self.selected[self.poses.len()];
+            ensure!(
+                s.id == p.id && s.key.kind == p.kind && s.key.courier == p.courier,
+                "native cycle cohort changed after claim plan"
+            );
+            self.poses.push(p);
+        }
+        ensure!(
+            self.poses.len() == self.selected.len() && bags.len() <= 128,
+            "native cycle/bag frame capacity"
+        );
+        for pending in &self.pending {
+            ensure!(
+                self.poses.iter().any(|p| p.id == pending.claim.id
+                    && p.rider.is_some_and(
+                        |r| r.seed == Some(pending.claim.seed) && r.look == pending.look
+                    )),
+                "fresh native rider pose did not receive committed claim"
+            );
+        }
+        ensure!(
+            self.poses.iter().filter(|p| p.rider.is_some()).count() + self.people.len()
+                <= MAX_MOUNTED,
+            "native combined rider/ejected reservation exceeded"
+        );
+        self.frames.clear();
+        self.simple.clear();
+        self.bags.clear();
+        let mut detailed = false;
+        for n in 0..self.poses.len() {
+            let p = self.poses[n];
+            let selected = self.selected[n];
+            if !self.ready.basic() {
+                continue;
+            }
+            let frame = p.transform.render_matrix_f64();
+            let size = input.size();
+            let cranks = if selected.close && p.kind == Kind::Bike {
+                Some(
+                    cycle::crank_matrices(
+                        frame,
+                        p.ride.map_or(0.25, |r| r.crank_phase()),
+                        f64::from(size),
+                    )
+                    .map_err(|e| anyhow::anyhow!("actual source crank: {e:?}"))?,
+                )
+            } else {
+                None
+            };
+            self.frames.push(CycleInstance {
+                id: p.id,
+                key: selected.key,
+                frame: frame.as_mat4().to_cols_array_2d(),
+                paint: p.paint,
+                lamps: u32::from(input.night) * 32 + u32::from(p.braking) * 64,
+                figure_size: size,
+                cranks,
+            });
+            let Some(rider) = p.rider else {
+                continue;
+            };
+            let ride = p
+                .ride
+                .context("native mounted rider lacks actual Core clock")?;
+            ensure!(ride.kind == p.kind, "native rider/body kind mismatch");
+            let slot = self.slots[p.id.slot() as usize]
+                .as_mut()
+                .context("native rider slot missing")?;
+            let look = if let Some((source, look)) =
+                slot.look.filter(|(source, _)| *source == rider.look)
+            {
+                let _ = source;
+                look
+            } else {
+                let look = AvatarLook::from_hex(rider.look.hex, rider.look.sleeves)?;
+                slot.look = Some((rider.look, look));
+                look
+            };
+            let distance = (p.x - input.camera.eye[0]).hypot(p.y + input.camera.eye[2]);
+            let known = self.detailed.visible && self.first_rider == Some(p.id);
+            let near = distance <= input.avatar_reach + if known { 6. } else { 0. }
+                && (known || distance >= 0.3);
+            let qualified = self.ready.detailed
+                && input.street
+                && selected.close
+                && near
+                && self.first_rider == Some(p.id)
+                && rider.seed == Some(FIRST_SEED);
+            let qualified = qualified && self.ejected_person.is_none();
+            if qualified {
+                if self.detailed.look != Some(rider.look) {
+                    ensure!(
+                        self.detailed.look.is_none(),
+                        "first rider appearance changed within lifetime"
+                    );
+                    self.detailed.outfit =
+                        (self.detailed.resolver)(&self.detailed.prepared.wardrobe.matching, look);
+                    self.detailed.look = Some(rider.look);
+                }
+                let prepared = &self.detailed.prepared;
+                let forward = (glam::DVec3::from_array(input.camera.target)
+                    - glam::DVec3::from_array(input.camera.eye))
+                .normalize();
+                self.detailed.controller.update_with_idle_choice(
+                    &prepared.source,
+                    &prepared.clips,
+                    AvatarVisualInput {
+                        target: frame,
+                        action: AvatarAction {
+                            name: ride.name(),
+                            time: ride.time,
+                            from: None,
+                            from_time: 0.,
+                            from_weight: 0.,
+                            looped: true,
+                            from_looped: false,
+                            blend: false,
+                            gait: 0.,
+                            phase: 0.,
+                            foot_down: ride.foot_down,
+                        },
+                        seat: None,
+                        dt,
+                        camera_forward: forward.to_array(),
+                        idle_choice: 0.,
+                    },
+                    None,
+                    &mut || {
+                        AvatarIdleDraw::new(self.random.draw()).expect("presentation unit random")
+                    },
+                )?;
+                self.detailed.packet = AvatarDrawPacket::new(
+                    &prepared.source,
+                    self.detailed.controller.evaluator(),
+                    self.detailed.controller.state().root,
+                    prepared.wardrobe.wear(self.detailed.outfit)?,
+                    &prepared.phone,
+                    self.detailed.controller.state().phone_visible,
+                )?;
+                detailed = true;
+            } else {
+                ensure!(
+                    self.simple.len() < MAX_MOUNTED,
+                    "native simple rider preview capacity"
+                );
+                self.simple.push(simple_people::Instance {
+                    id: p.id,
+                    frame: frame.as_mat4().to_cols_array_2d(),
+                    sample: model.action_sample(ActionSample {
+                        clip: ride.name(),
+                        time: ride.time,
+                        from: None,
+                        from_time: 0.,
+                        weight: 0.,
+                    })?,
+                    look,
+                    figure_size: size,
+                });
+            }
+        }
+        for n in 0..self.people.len() {
+            let p = self.people[n];
+            if !self.ready.basic() {
+                continue;
+            }
+            let index = p.id.slot() as usize;
+            let slot = self.slots[index].get_or_insert(Slot {
+                id: p.id,
+                close: false,
+                look: None,
+            });
+            if slot.id != p.id {
+                *slot = Slot {
+                    id: p.id,
+                    close: false,
+                    look: None,
+                };
+            }
+            let look = if let Some((_, look)) =
+                slot.look.filter(|(source, _)| *source == p.appearance.look)
+            {
+                look
+            } else {
+                let look = AvatarLook::from_hex(p.appearance.look.hex, p.appearance.look.sleeves)?;
+                slot.look = Some((p.appearance.look, look));
+                look
+            };
+            let target = p.transform.render_matrix_f64();
+            let distance = (target.w_axis.x - input.camera.eye[0])
+                .hypot(target.w_axis.z - input.camera.eye[2]);
+            let known =
+                self.detailed.visible && self.detailed.rebound.is_some_and(|(id, _, _)| id == p.id);
+            let near = distance <= input.avatar_reach + if known { 6. } else { 0. }
+                && (known || distance >= 0.3);
+            let qualified = self.ready.detailed
+                && input.street
+                && near
+                && self.ejected_person == Some(p.id)
+                && p.rider_seed == Some(FIRST_SEED)
+                && p.appearance.choice == 9;
+            let a = p.animation;
+            if qualified {
+                if let Some(old) = self.detailed.look {
+                    ensure!(
+                        old == p.appearance.look,
+                        "ejected first rider changed source Look"
+                    );
+                } else {
+                    self.detailed.outfit =
+                        (self.detailed.resolver)(&self.detailed.prepared.wardrobe.matching, look);
+                    self.detailed.look = Some(p.appearance.look);
+                }
+                let identity = (
+                    p.id,
+                    p.appearance.group.try_into()?,
+                    p.appearance.person.try_into()?,
+                );
+                let prepared = &self.detailed.prepared;
+                if self.detailed.rebound != Some(identity) {
+                    self.detailed.controller.reclaim_civilian(
+                        &prepared.source,
+                        &prepared.clips,
+                        identity.1,
+                        identity.2,
+                    )?;
+                    self.detailed.rebound = Some(identity);
+                }
+                let forward = (glam::DVec3::from_array(input.camera.target)
+                    - glam::DVec3::from_array(input.camera.eye))
+                .normalize();
+                self.detailed.controller.update_with_idle_choice(
+                    &prepared.source,
+                    &prepared.clips,
+                    AvatarVisualInput {
+                        target,
+                        action: AvatarAction {
+                            name: a.name.as_str(),
+                            time: a.t,
+                            from: a.from.map(|c| c.as_str()),
+                            from_time: a.ft,
+                            from_weight: a.w,
+                            looped: a.name.looping(),
+                            from_looped: a.from.is_some_and(|c| c.looping()),
+                            blend: a.blend,
+                            gait: a.gait,
+                            phase: a.phase,
+                            foot_down: 0.,
+                        },
+                        seat: None,
+                        dt: if p.held { 0. } else { dt },
+                        camera_forward: forward.to_array(),
+                        idle_choice: 0.,
+                    },
+                    None,
+                    &mut || {
+                        AvatarIdleDraw::new(self.random.draw()).expect("presentation unit random")
+                    },
+                )?;
+                self.detailed.packet = AvatarDrawPacket::new(
+                    &prepared.source,
+                    self.detailed.controller.evaluator(),
+                    self.detailed.controller.state().root,
+                    prepared.wardrobe.wear(self.detailed.outfit)?,
+                    &prepared.phone,
+                    self.detailed.controller.state().phone_visible,
+                )?;
+                detailed = true;
+            } else {
+                ensure!(
+                    self.simple.len() < MAX_MOUNTED,
+                    "native simple/ejected reservation capacity"
+                );
+                self.simple.push(simple_people::Instance {
+                    id: p.id,
+                    frame: target.as_mat4().to_cols_array_2d(),
+                    sample: model.action_sample(ActionSample {
+                        clip: a.name.as_str(),
+                        time: a.t,
+                        from: a.from.map(|c| c.as_str()),
+                        from_time: a.ft,
+                        weight: a.w,
+                    })?,
+                    look,
+                    figure_size: input.size(),
+                });
+            }
+        }
+        if !detailed && self.detailed.visible {
+            self.detailed
+                .controller
+                .release(&self.detailed.prepared.source)?;
+        }
+        self.detailed.visible = detailed;
+        if self.ready.basic() {
+            for b in bags {
+                self.bags.push(ground_bags::Instance {
+                    id: b.id,
+                    colour: b.colour,
+                    model: (glam::DMat4::from_translation(glam::dvec3(b.x, b.height, -b.y))
+                        * glam::DMat4::from_rotation_y(b.heading))
+                    .as_mat4()
+                    .to_cols_array_2d(),
+                });
+            }
+        }
+        self.status = Status {
+            frames: self.frames.len(),
+            fitted: self
+                .frames
+                .iter()
+                .filter(|f| f.key.detail == Detail::Fitted)
+                .count(),
+            simple_riders: self.simple.len(),
+            detailed_riders: usize::from(detailed),
+            bags: self.bags.len(),
+            extra_people: self.people.len(),
+            source_claims: self.next_ordinal,
+            first_rider: self.first_rider,
+            ejected_person: self.ejected_person,
+            detailed_actor: self.instance().map(|p| p.id),
+        };
+        Ok(())
+    }
+    pub fn instance(&self) -> Option<sop_render::city_avatars::Instance<'_>> {
+        self.detailed
+            .visible
+            .then(|| sop_render::city_avatars::Instance {
+                id: self
+                    .ejected_person
+                    .or(self.first_rider)
+                    .expect("visible genuine first rider"),
+                packet: &self.detailed.packet,
+            })
+    }
+    /// Writes only body/simple/bag banks. Main aggregates `instance()` with the
+    /// walking CivilianView packet ONCE, never overwriting either cohort.
+    pub fn render(&self, r: &mut Renderer, model: &Model) -> Result<()> {
+        if r.city_cycles_ready() {
+            r.update_city_cycles(&self.frames)?;
+        } else {
+            ensure!(self.frames.is_empty(), "cycle body GPU readiness lost");
+        }
+        if r.simple_people_ready() {
+            r.update_simple_people(model, &self.simple)?;
+        } else {
+            ensure!(self.simple.is_empty(), "simple rider GPU readiness lost");
+        }
+        if r.ground_bags_ready() {
+            r.update_ground_bags(&self.bags)?;
+        } else {
+            ensure!(self.bags.is_empty(), "courier bag GPU readiness lost");
+        }
+        Ok(())
+    }
+    pub fn status(&self) -> Status {
+        self.status
+    }
+    /// Shared immutable assets/M013 pixel chains are charged once by their host
+    /// owners. This is only this coordinator's bounded storage/controller.
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.slots.capacity() * size_of::<Option<Slot>>()
+            + self.poses.capacity() * size_of::<CyclePose>()
+            + self.people.capacity() * size_of::<PersonPose>()
+            + self.selected.capacity() * size_of::<Selected>()
+            + self.ids.capacity() * 8
+            + self.pending.capacity() * size_of::<Pending>()
+            + self.frames.capacity() * size_of::<CycleInstance>()
+            + self.simple.capacity() * size_of::<simple_people::Instance>()
+            + self.bags.capacity() * size_of::<ground_bags::Instance>()
+            + self.detailed.controller.retained_bytes()
+            - size_of::<AvatarController>()
+    }
+}

@@ -1,0 +1,488 @@
+// Compile only the additive child; integration owner wires Main separately.
+#[allow(dead_code)]
+#[path = "../src/native_traffic.rs"]
+mod native_traffic;
+#[allow(dead_code)]
+mod native_cycle_view {
+    include!("../src/native_cycle_view.rs");
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use sop_core::{
+            city_identity::CityIds,
+            network::{GraphBudget, GraphLimits},
+            presentation::Transform,
+        };
+        use std::{
+            alloc::{GlobalAlloc, Layout, System},
+            cell::Cell,
+            sync::OnceLock,
+        };
+        thread_local! {static ALLOCS:Cell<Option<usize>>=const{Cell::new(None)};}
+        struct Alloc;
+        fn allocated() {
+            let _ = ALLOCS.try_with(|v| {
+                if let Some(n) = v.get() {
+                    v.set(Some(n + 1));
+                }
+            });
+        }
+        unsafe impl GlobalAlloc for Alloc {
+            unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+                allocated();
+                unsafe { System.alloc(l) }
+            }
+            unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+                allocated();
+                unsafe { System.alloc_zeroed(l) }
+            }
+            unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+                allocated();
+                unsafe { System.realloc(p, l, n) }
+            }
+            unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+                unsafe { System.dealloc(p, l) }
+            }
+        }
+        #[global_allocator]
+        static ALLOC: Alloc = Alloc;
+        struct Assets {
+            model: Model,
+            assets: Arc<CycleAssets>,
+            detailed: Arc<PreparedAvatar>,
+        }
+        fn assets() -> &'static Assets {
+            static A: OnceLock<Assets> = OnceLock::new();
+            A.get_or_init(|| {
+                let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+                let figure = std::fs::read(root.join("figures.glb")).unwrap();
+                let mut model = Model::decode(&figure, true).unwrap();
+                model.prepare_actions().unwrap();
+                let assets = CycleAssets::prepare(&model, &figure).unwrap();
+                let detailed = Arc::new(
+                    PreparedAvatar::prepare(
+                        sop_world::models::avatar::AvatarChoice::new(9).unwrap(),
+                        &std::fs::read(root.join("rocketbox/male-adult-07.glb")).unwrap(),
+                        &std::fs::read(root.join("rocketbox/clips.bin")).unwrap(),
+                        &std::fs::read(root.join("rocketbox/actions.bin")).unwrap(),
+                        sop_world::models::avatar::AvatarAppearance {
+                            look: None,
+                            outfit: -1,
+                        },
+                    )
+                    .unwrap(),
+                );
+                Assets {
+                    model,
+                    assets,
+                    detailed,
+                }
+            })
+        }
+        fn view() -> CycleView {
+            let a = assets();
+            CycleView::new(a.assets.clone(), &a.model, a.detailed.clone(), |_, _| -1).unwrap()
+        }
+        fn input() -> Input {
+            Input {
+                camera: Camera {
+                    eye: [0., 2.1, 0.],
+                    target: [10., 1., 0.],
+                    up: [0., 1., 0.],
+                    fov: 60.,
+                    near: 0.1,
+                },
+                street: true,
+                car_reach: 30.,
+                avatar_reach: 36.,
+                night: false,
+            }
+        }
+        fn ready() -> Ready {
+            Ready {
+                frames: true,
+                simple: true,
+                bags: true,
+                detailed: true,
+            }
+        }
+        fn car(kind: Kind, x: f64, courier: Option<CourierColour>) -> Car {
+            let mut c = Car::from_two_wheel(kind, x, 0., 0.31).unwrap();
+            c.rider = Some(SourceLook {
+                hex: [0x3b4a63, 0x23272e, 0xe3b99a, 0x2a1d15],
+                sleeves: true,
+            });
+            c.courier = courier;
+            c.advance_cycle_rider(1. / 60., false).unwrap();
+            c
+        }
+        fn pose(id: CityActorId, c: &Car) -> CyclePose {
+            let sop_core::driving::VehicleKind::TwoWheel(kind) = c.kind() else {
+                panic!("cycle")
+            };
+            let (co, si) = (c.h.cos(), c.h.sin());
+            CyclePose {
+                id,
+                kind,
+                courier: c.courier,
+                paint: [0.2, 0.3, 0.4, 1.],
+                x: c.x,
+                y: c.y,
+                h: c.h,
+                height: 5.5,
+                level: None,
+                vx: c.vx,
+                vy: c.vy,
+                angular_velocity: c.w,
+                loose: false,
+                braking: c.braking,
+                transform: Transform {
+                    origin: [c.x, c.y, 5.5],
+                    axes: [[co, si, 0.], [-si, co, 0.], [0., 0., 1.]],
+                },
+                ride: c.cycle_animation(),
+                rider: c.cycle_rider(),
+            }
+        }
+        #[test]
+        fn real_group_order_claims_then_shared_m013_and_simple_riders_survive_view_changes() {
+            let a = assets();
+            let mut v = view();
+            let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 3).unwrap();
+            let leases: Vec<_> = (0..3).map(|_| ids.allocate().unwrap()).collect();
+            let mut cars = [
+                car(Kind::Bike, 3., Some(CourierColour::Pink)),
+                car(Kind::Moto, 4., None),
+                car(Kind::Bike, 5., Some(CourierColour::Pink)),
+            ];
+            v.plan_claims(
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                input(),
+                Ready {
+                    detailed: false,
+                    ..ready()
+                },
+            )
+            .unwrap();
+            assert_eq!(v.claims().count(), 0);
+            v.finish_claims().unwrap();
+            v.update(
+                &a.model,
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                &[],
+                1. / 60.,
+            )
+            .unwrap();
+            assert_eq!(
+                (v.status().simple_riders, v.status().detailed_riders),
+                (3, 0)
+            );
+            v.plan_claims(
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                input(),
+                ready(),
+            )
+            .unwrap();
+            let claims: Vec<_> = v.claims().collect();
+            assert_eq!(
+                claims.iter().map(|c| c.id).collect::<Vec<_>>(),
+                [leases[0].id(), leases[2].id(), leases[1].id()]
+            );
+            assert_eq!(
+                claims.iter().map(|c| c.seed).collect::<Vec<_>>(),
+                [104729, 209458, 314187]
+            );
+            for (i, c) in cars.iter_mut().enumerate() {
+                v.commit_claim(leases[i].id(), c).unwrap();
+            }
+            v.finish_claims().unwrap();
+            v.update(
+                &a.model,
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                &[],
+                1. / 60.,
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    v.status().frames,
+                    v.status().fitted,
+                    v.status().simple_riders,
+                    v.status().detailed_riders
+                ),
+                (3, 3, 2, 1)
+            );
+            let detailed = v.instance().unwrap();
+            assert_eq!(detailed.id, leases[0].id());
+            assert!(detailed.packet.owns(&a.detailed.source));
+            assert_eq!(
+                v.frames[0].cranks.unwrap(),
+                cycle::crank_matrices(
+                    pose(leases[0].id(), &cars[0]).transform.render_matrix_f64(),
+                    cars[0].cycle_crank_phase(),
+                    1.
+                )
+                .unwrap()
+            );
+            let overhead = Input {
+                street: false,
+                ..input()
+            };
+            v.plan_claims(
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                overhead,
+                ready(),
+            )
+            .unwrap();
+            assert_eq!(v.claims().count(), 0);
+            v.finish_claims().unwrap();
+            v.update(
+                &a.model,
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                &[],
+                0.,
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    v.status().fitted,
+                    v.status().simple_riders,
+                    v.status().detailed_riders
+                ),
+                (0, 3, 0)
+            );
+            assert!(v.instance().is_none());
+            assert!(
+                v.frames
+                    .iter()
+                    .all(|f| f.figure_size == 1.35 && f.cranks.is_none())
+            );
+            assert_eq!(v.status().source_claims, 3);
+        }
+        #[test]
+        fn strict_source_body_reach_hysteresis_and_core_bag_sink_are_visible_packets() {
+            let a = assets();
+            let mut v = view();
+            let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+            let lease = ids.allocate().unwrap();
+            let mut c = car(Kind::Bike, 30., None);
+            c.rider = None;
+            for (x, want) in [
+                (30., false),
+                (29., true),
+                (33., true),
+                (34.5, false),
+                (33., false),
+            ] {
+                c.x = x;
+                v.plan_claims([pose(lease.id(), &c)], input(), ready())
+                    .unwrap();
+                v.finish_claims().unwrap();
+                v.update(&a.model, [pose(lease.id(), &c)], &[], 0.).unwrap();
+                assert_eq!(v.frames[0].key.detail == Detail::Fitted, want);
+            }
+            let mut bags =
+                cycle::bags::Bags::new(&GraphBudget::new(GraphLimits::default()), 128).unwrap();
+            bags.drop_at([3., -4.], CourierColour::Blue, 0.7, &mut |_, _| Ok(5.5))
+                .unwrap();
+            bags.update(181.5, [0., 0.], &mut |_, _| Ok(5.5)).unwrap();
+            v.plan_claims([], input(), ready()).unwrap();
+            v.finish_claims().unwrap();
+            v.update(&a.model, [], bags.list(), 0.).unwrap();
+            assert_eq!(v.bags[0].model[3], [3., 5.25, 4., 1.]);
+            assert_eq!(v.bags[0].colour, CourierColour::Blue);
+            let unready = Ready {
+                bags: false,
+                ..ready()
+            };
+            v.plan_claims([pose(lease.id(), &c)], input(), unready)
+                .unwrap();
+            v.finish_claims().unwrap();
+            v.update(&a.model, [pose(lease.id(), &c)], bags.list(), 0.)
+                .unwrap();
+            assert!(v.frames.is_empty() && v.simple.is_empty() && v.bags.is_empty());
+        }
+        #[test]
+        fn steady_real_mounted_packet_updates_allocate_nothing_and_missing_claim_owner_fails() {
+            let a = assets();
+            let mut v = view();
+            let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+            let lease = ids.allocate().unwrap();
+            let mut c = car(Kind::Bike, 3., None);
+            v.plan_claims([pose(lease.id(), &c)], input(), ready())
+                .unwrap();
+            assert!(v.finish_claims().is_err());
+            v.commit_claim(lease.id(), &mut c).unwrap();
+            v.finish_claims().unwrap();
+            v.update(&a.model, [pose(lease.id(), &c)], &[], 1. / 60.)
+                .unwrap();
+            let cap = v.retained_bytes();
+            let clock = c.cycle_animation();
+            ALLOCS.set(Some(0));
+            for _ in 0..32 {
+                v.plan_claims([pose(lease.id(), &c)], input(), ready())
+                    .unwrap();
+                v.finish_claims().unwrap();
+                v.update(&a.model, [pose(lease.id(), &c)], &[], 1. / 60.)
+                    .unwrap();
+            }
+            let n = ALLOCS.replace(None).unwrap();
+            assert_eq!(n, 0);
+            assert_eq!(v.retained_bytes(), cap);
+            assert_eq!(c.cycle_animation(), clock);
+            assert_eq!(v.random.draws(), 0);
+        }
+        #[test]
+        fn actual_event_rebinds_new_person_identity_and_action_with_no_extra_controller_or_heap() {
+            let a = assets();
+            let mut v = view();
+            let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 3).unwrap();
+            let car_id = ids.allocate().unwrap();
+            let person_id = ids.allocate().unwrap();
+            let other_id = ids.allocate().unwrap();
+            let mut c = car(Kind::Bike, 3., None);
+            v.plan_claims([pose(car_id.id(), &c)], input(), ready())
+                .unwrap();
+            v.commit_claim(car_id.id(), &mut c).unwrap();
+            v.finish_claims().unwrap();
+            v.update(&a.model, [pose(car_id.id(), &c)], &[], 1. / 60.)
+                .unwrap();
+            let source_look = c.rider.unwrap();
+            let mut animation = sop_core::player::AnimationState::default();
+            animation.play(sop_core::player::Clip::Fall, true, 0.);
+            animation.step(0.2, 1.);
+            let p = PersonPose {
+                id: person_id.id(),
+                appearance: sop_core::crowd::Appearance {
+                    group: 1,
+                    person: 1,
+                    choice: 9,
+                    look: source_look,
+                },
+                rider_seed: Some(FIRST_SEED),
+                animation,
+                transform: Transform {
+                    origin: [3., 1., 5.5],
+                    axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                },
+                held: false,
+            };
+            let other = PersonPose {
+                id: other_id.id(),
+                appearance: sop_core::crowd::Appearance {
+                    person: 2,
+                    choice: 2,
+                    ..p.appearance
+                },
+                rider_seed: Some(209458),
+                ..p
+            };
+            c.rider = None;
+            c.rider_seed = None;
+            let cap = v.retained_bytes();
+            ALLOCS.set(Some(0));
+            v.transfer_ejected(car_id.id(), person_id.id()).unwrap();
+            v.plan_claims([pose(car_id.id(), &c)], input(), ready())
+                .unwrap();
+            v.finish_claims().unwrap();
+            v.update_with_people(&a.model, [pose(car_id.id(), &c)], [p, other], &[], 1. / 60.)
+                .unwrap();
+            let allocs = ALLOCS.replace(None).unwrap();
+            assert_eq!(allocs, 0);
+            assert_eq!(v.retained_bytes(), cap);
+            assert_eq!(v.instance().unwrap().id, person_id.id());
+            assert_eq!(v.detailed.rebound, Some((person_id.id(), 1, 1)));
+            assert_eq!(
+                (
+                    v.status().extra_people,
+                    v.status().simple_riders,
+                    v.status().detailed_riders
+                ),
+                (2, 1, 1)
+            );
+            assert_eq!(v.simple[0].id, other_id.id());
+            let prepared = &a.detailed;
+            let mut fresh = prepared.civilian_controller(1, 1).unwrap();
+            let forward = (glam::DVec3::from_array(input().camera.target)
+                - glam::DVec3::from_array(input().camera.eye))
+            .normalize();
+            fresh
+                .update(
+                    &prepared.source,
+                    &prepared.clips,
+                    AvatarVisualInput {
+                        target: p.transform.render_matrix_f64(),
+                        action: AvatarAction {
+                            name: "fall",
+                            time: animation.t,
+                            from: animation.from.map(|c| c.as_str()),
+                            from_time: animation.ft,
+                            from_weight: animation.w,
+                            looped: false,
+                            from_looped: true,
+                            blend: false,
+                            gait: animation.gait,
+                            phase: animation.phase,
+                            foot_down: 0.,
+                        },
+                        seat: None,
+                        dt: 1. / 60.,
+                        camera_forward: forward.to_array(),
+                        idle_choice: 0.,
+                    },
+                    None,
+                )
+                .unwrap();
+            let expected = prepared.pose(&fresh).unwrap();
+            let actual = v.instance().unwrap().packet;
+            assert_eq!(actual.uniform().body.bones, expected.uniform().body.bones);
+            assert_eq!(actual.uniform().body.model, expected.uniform().body.model);
+            // The same extra person is visible before a typed transfer, and while
+            // detailed GPU readiness is absent; the source simple action remains.
+            let no_detail = Ready {
+                detailed: false,
+                ..ready()
+            };
+            v.plan_claims([pose(car_id.id(), &c)], input(), no_detail)
+                .unwrap();
+            v.finish_claims().unwrap();
+            v.update_with_people(&a.model, [pose(car_id.id(), &c)], [p, other], &[], 0.)
+                .unwrap();
+            assert_eq!(v.status().simple_riders, 2);
+            assert!(v.instance().is_none());
+            let mut self_actor = prepared.controller(0, 0).unwrap();
+            assert!(
+                self_actor
+                    .reclaim_civilian(&prepared.source, &prepared.clips, 1, 1)
+                    .is_err()
+            );
+            let fresh_source = sop_world::models::avatar::AvatarSource::decode(
+                sop_world::models::avatar::AvatarChoice::new(9).unwrap(),
+                &std::fs::read(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../public/rocketbox/male-adult-07.glb"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert!(
+                v.detailed
+                    .controller
+                    .reclaim_civilian(&fresh_source, &prepared.clips, 1, 1)
+                    .is_err()
+            );
+        }
+    }
+}
