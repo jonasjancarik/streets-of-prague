@@ -16,7 +16,7 @@ anyhow = "=1.0.100"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.145", features = ["raw_value", "float_roundtrip"] }
 glam = "=0.30.9"
-bytemuck = { version = "=1.24.0", features = ["derive"] }
+bytemuck = { version = "=1.24.0", features = ["derive", "min_const_generics"] }
 flate2 = "=1.1.5"
 wgpu = { version = "=30.0.2", features = ["webgl"] }
 winit = "=0.30.13"
