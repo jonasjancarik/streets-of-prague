@@ -30,32 +30,48 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
         throw Error('genuine source reference resource limits unsupported (not a Portable qualification)');
     const { GPUFeatureName } = await import('/three/src/renderers/webgpu/utils/WebGPUConstants.js');
     const requiredFeatures = Object.values(GPUFeatureName).filter(name => adapter.features.has(name));
-    const device = await adapter.requestDevice({ requiredFeatures }), errors = [], resources = [], bindLayouts = [], binds = [], uniformWrites = new Map, ids = new WeakMap;
-    let nextId = 0, textureBytes = 0, bufferBytes = 0;
+    const device = await adapter.requestDevice({ requiredFeatures }), errors = [], resources = [], bindLayouts = [], binds = [], ids = new WeakMap;
+    let nextId = 0, textureBytes = 0, bufferBytes = 0, globalMetadataBytes = 0;
+    const appendMetadata = (list, value) => { globalMetadataBytes += new TextEncoder().encode(JSON.stringify(value)).length; if (globalMetadataBytes > limits.max_metadata_bytes)
+        throw Error('global descriptor metadata cap'); list.push(value); };
     device.addEventListener('uncapturederror', e => errors.push(String(e.error?.message ?? e.error)));
     const id = x => {
         if (!ids.has(x))
             ids.set(x, ++nextId);
         return ids.get(x);
     };
-    const { wrapOwnMethods, requireWebGpuBackend, requireWgslCapture } = await import('/stone-device.js');
-    const restoreQueue = wrapOwnMethods(device.queue, { writeBuffer(original, b, off, data, dataOff = 0, size) {
-            if (b.usage & GPUBufferUsage.UNIFORM) {
-                const elem = data.BYTES_PER_ELEMENT ?? 1, start = (data.byteOffset ?? 0) + dataOff * elem, len = size === undefined ? data.byteLength - dataOff * elem : size * elem;
-                uniformWrites.set(id(b), { offset: off, bytes: Array.from(new Uint8Array(data.buffer ?? data, start, len)) });
-            }
-            return original(b, off, data, dataOff, size);
-        } });
+    const { wrapOwnMethods, requireWebGpuBackend, requireWgslCapture, UniformUploads, snapshotActiveDraw, requireRepeatedUniformBytes } = await import('/stone-device.js');
+    const uploads = new UniformUploads(), observedGroups = new WeakSet;
+    const restoreQueue = wrapOwnMethods(device.queue, { writeBuffer(original, b, off, data, dataOff = 0, size) { const result = original(b, off, data, dataOff, size); if (b.usage & GPUBufferUsage.UNIFORM)
+            uploads.write(b, off, data, dataOff, size); return result; } });
     const restoreDevice = wrapOwnMethods(device, {
-        createTexture(original, d) { const size = Array.isArray(d.size) ? d.size : [d.size.width, d.size.height ?? 1, d.size.depthOrArrayLayers ?? 1], bpp = d.format.startsWith('rgba32') ? 16 : d.format.startsWith('rgba16') ? 8 : d.format.startsWith('rg16') ? 4 : d.format.startsWith('r8') ? 1 : 4; let bytes = 0; for (let l = 0; l < (d.mipLevelCount ?? 1); l++)
-            bytes += Math.max(1, size[0] >> l) * Math.max(1, size[1] >> l) * (size[2] ?? 1) * bpp * (d.sampleCount ?? 1); if (!Number.isSafeInteger(bytes) || bytes <= 0 || !size.every(x => Number.isInteger(x) && x > 0))
-            throw Error('unaccountable texture descriptor'); textureBytes += bytes; if (textureBytes > 256 * 1024 * 1024)
-            throw Error('reference aggregate texture creation cap'); const x = original(d); resources.push({ id: id(x), kind: 'texture', descriptor: JSON.parse(JSON.stringify(d)), logical_bytes: bytes }); return x; },
-        createSampler(original, d) { const x = original(d); resources.push({ id: id(x), kind: 'sampler', descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
-        createBuffer(original, d) { bufferBytes += Number(d.size); if (bufferBytes > 128 * 1024 * 1024)
-            throw Error('reference aggregate buffer creation cap'); const x = original(d); resources.push({ id: id(x), kind: 'buffer', descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
-        createBindGroupLayout(original, d) { const x = original(d); bindLayouts.push({ id: id(x), descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
-        createBindGroup(original, d) { const x = original(d); binds.push({ id: id(x), layout: id(d.layout), entries: d.entries.map(e => ({ binding: e.binding, resource: e.resource.buffer ? { buffer: id(e.resource.buffer), offset: e.resource.offset ?? 0, size: e.resource.size ?? e.resource.buffer.size } : { id: id(e.resource) } })) }); return x; }
+        createTexture(original, d) {
+            const size = Array.isArray(d.size) ? d.size : [d.size.width, d.size.height ?? 1, d.size.depthOrArrayLayers ?? 1], bpp = d.format.startsWith('rgba32') ? 16 : d.format.startsWith('rgba16') ? 8 : d.format.startsWith('rg16') ? 4 : d.format.startsWith('r8') ? 1 : 4;
+            let bytes = 0;
+            for (let l = 0; l < (d.mipLevelCount ?? 1); l++)
+                bytes += Math.max(1, size[0] >> l) * Math.max(1, size[1] >> l) * (size[2] ?? 1) * bpp * (d.sampleCount ?? 1);
+            if (!Number.isSafeInteger(bytes) || bytes <= 0 || !size.every(x => Number.isInteger(x) && x > 0))
+                throw Error('unaccountable texture descriptor');
+            textureBytes += bytes;
+            if (textureBytes > 256 * 1024 * 1024)
+                throw Error('reference aggregate texture creation cap');
+            const x = original(d);
+            appendMetadata(resources, { id: id(x), kind: 'texture', descriptor: JSON.parse(JSON.stringify(d)), logical_bytes: bytes });
+            return x;
+        },
+        createSampler(original, d) { const x = original(d); appendMetadata(resources, { id: id(x), kind: 'sampler', descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
+        createBuffer(original, d) {
+            bufferBytes += Number(d.size);
+            if (bufferBytes > 128 * 1024 * 1024)
+                throw Error('reference aggregate buffer creation cap');
+            const x = original(d);
+            if (d.usage & GPUBufferUsage.UNIFORM)
+                uploads.create(x, d, id(x));
+            appendMetadata(resources, { id: id(x), kind: 'buffer', descriptor: JSON.parse(JSON.stringify(d)) });
+            return x;
+        },
+        createBindGroupLayout(original, d) { const x = original(d); appendMetadata(bindLayouts, { id: id(x), descriptor: JSON.parse(JSON.stringify(d)) }); return x; },
+        createBindGroup(original, d) { const x = original(d); observedGroups.add(x); appendMetadata(binds, { id: id(x), layout: id(d.layout), entries: d.entries.map(e => ({ binding: e.binding, resource: e.resource.buffer ? { buffer: id(e.resource.buffer), offset: e.resource.offset ?? 0, size: e.resource.size ?? e.resource.buffer.size } : { id: id(e.resource) } })) }); return x; }
     });
     const renderer = new THREE.WebGPURenderer({ device, antialias: false, alpha: true });
     await renderer.init();
@@ -69,8 +85,7 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
     scene.background = null;
     renderer.toneMapping = THREE.NoToneMapping;
     const placeSun = new Function('sun', 'sky', bundle.sunPlacement);
-    const fogBlock = new Function('streetCam', 'weather', 'sky', 'eyeReach', 'scene', 'BACKDROP', bundle.fogBlock), builders = [];
-    renderer.debug.onNodeBuilderCreated = (builder, object) => builders.push({ builder, object });
+    const fogBlock = new Function('streetCam', 'weather', 'sky', 'eyeReach', 'scene', 'BACKDROP', bundle.fogBlock);
     const legacy = source.load('src/streetMaterial.ts').material, cacheKey = legacy.customProgramCacheKey(), material = renderer.library.fromMaterial(legacy), port = common.ports.filter(p => p.match.test(cacheKey));
     if (!material.isMeshLambertNodeMaterial || port.length !== 1)
         throw Error('actual source Lambert conversion/port changed');
@@ -84,6 +99,19 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
     const diagnosticMaterials = Object.fromEntries(Object.entries(diagnostics).map(([key, node]) => { const m = new THREE.MeshBasicNodeMaterial(); m.side = legacy.side; m.depthFunc = legacy.depthFunc; m.toneMapped = false; m.fog = false; m.fragmentNode = TSL.Fn(() => { TSL.If(building.REFERENCE.cutMask.not(), () => TSL.Discard()); return node; })(); return [key, m]; }));
     const serialize = v => v?.isTexture ? { texture_uuid: v.uuid, width: v.image?.width, height: v.image?.height, depth: v.image?.depth ?? 1, color_space: v.colorSpace, flip_y: v.flipY, premultiply: v.premultiplyAlpha, mipmaps: v.generateMipmaps, wrap_s: v.wrapS, wrap_t: v.wrapT, min_filter: v.minFilter, mag_filter: v.magFilter, anisotropy: v.anisotropy } : v?.toArray ? v.toArray() : typeof v === 'number' || typeof v === 'boolean' ? v : Array.isArray(v) || ArrayBuffer.isView(v) ? Array.from(v) : null;
     const textures = Object.fromEntries(Object.entries({ facade_atlas: atlas, ...finishes.facadeFinishes, strips: strips.STRIPS.value, passage: passage.passageAtlas.value, noise: shading.NOISE.value, cloud: clouds.CLOUD_MAP.value }).map(([k, v]) => [k, serialize(v)]));
+    let expectedDraw = null, drawSnapshot = null, drawCount = 0;
+    const restoreDraw = wrapOwnMethods(renderer.backend, { draw(original, ro, info) { const result = original(ro, info); if (expectedDraw && ro.object === expectedDraw.mesh) {
+            if (++drawCount !== 1)
+                throw Error('multiple source draw objects for one capture');
+            drawSnapshot = snapshotActiveDraw(ro, expectedDraw, renderer.backend, uploads, id, serialize, g => observedGroups.has(g));
+        } return result; } });
+    function renderObserved(mesh, camera, target) { expectedDraw = { mesh, material: mesh.material, camera, target }; drawSnapshot = null; drawCount = 0; try {
+        renderer.render(scene, camera);
+    }
+    finally {
+        expectedDraw = null;
+    } if (drawCount !== 1 || !drawSnapshot)
+        throw Error('no actual matching source backend draw'); return drawSnapshot; }
     const bytesToBase64 = bytes => {
         let s = '';
         for (let i = 0; i < bytes.length; i += 32768)
@@ -100,7 +128,7 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
         renderer.setRenderTarget(target);
         renderer.setClearColor(0, 0);
         renderer.clear();
-        renderer.render(scene, camera);
+        const observed = renderObserved(mesh, camera, target);
         const raw = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 128, 128), bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
         readbackTotal += bytes.length;
         if (readbackTotal > limits.max_readback_bytes)
@@ -123,25 +151,22 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
             }
         }
         renderer.clear();
-        renderer.render(scene, camera);
+        const repeated = renderObserved(mesh, camera, target);
         const second = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 128, 128), again = new Uint8Array(second.buffer, second.byteOffset, second.byteLength);
         readbackTotal += again.length;
         if (readbackTotal > limits.max_readback_bytes)
             throw Error('repeat readback cap');
         if (!copy.every((v, i) => v === again[i]))
             throw Error('source raw repeated capture changed (no tolerance)');
-        const shaders = await renderer.debug.getShaderAsync(scene, camera, mesh), uniforms = [];
-        for (const x of builders)
-            if (x.object.object === mesh || x.object.material === mesh.material) {
-                for (const stage of ['vertex', 'fragment'])
-                    for (const u of x.builder.uniforms[stage] ?? [])
-                        uniforms.push({ stage, name: u.name, type: u.type, value: serialize(u.value) });
-            }
+        requireRepeatedUniformBytes(observed, repeated);
+        const { shaders, uniforms, binding_groups, uniform_buffer_writes } = observed;
         requireWebGpuBackend(renderer, device, requiredFeatures);
-        requireWgslCapture(shaders, uniformWrites, resources);
+        requireWgslCapture(shaders, new Map(uniform_buffer_writes.map(x => [x.id, x])), resources);
+        const composedView = new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld), composedNormal = new THREE.Matrix3().getNormalMatrix(composedView), equal = (a, b) => a.every((v, i) => Object.is(v, b[i]));
+        const meshFieldStatus = { authoritative: false, note: 'Mesh fields may not be updated or consumed by this source shader; actual bound GPU bytes and active uniforms are authoritative.', model_view_matches_composed: equal(mesh.modelViewMatrix.elements, composedView.elements), normal_view_matches_composed: equal(mesh.normalMatrix.elements, composedNormal.elements) };
         const name = `${stem}-${kind}`;
         await globalThis.saveStoneArtifact(name + '.raw', bytesToBase64(copy));
-        await globalThis.saveStoneRecord(name + '.json', { kind, frame, extent: [128, 128], storage: kind === 'hdr' ? 'rgba16float' : 'rgba32float', row_order: 'WebGPU top-left readback, no flip', camera: { projection: camera.projectionMatrix.toArray(), world: camera.matrixWorld.toArray(), view: camera.matrixWorldInverse.toArray(), model_view: mesh.modelViewMatrix.toArray(), normal_view: mesh.normalMatrix.toArray(), model: mesh.matrixWorld.toArray() }, uniforms, uniform_buffer_writes: Array.from(uniformWrites, ([id, v]) => ({ id, ...v })), shaders });
+        await globalThis.saveStoneRecord(name + '.json', { kind, frame, extent: [128, 128], storage: kind === 'hdr' ? 'rgba16float' : 'rgba32float', row_order: 'WebGPU top-left readback, no flip', camera: { projection: camera.projectionMatrix.toArray(), world: camera.matrixWorld.toArray(), view: camera.matrixWorldInverse.toArray(), model_view: mesh.modelViewMatrix.toArray(), normal_view: mesh.normalMatrix.toArray(), mesh_field_status: meshFieldStatus, model: mesh.matrixWorld.toArray() }, uniforms, binding_groups, uniform_buffer_writes, repeat_uniform_bytes_exact: true, shaders });
         summary.push({ name, bytes: copy.length, covered_pixels: covered, repeat_exact: true });
         if (errors.length)
             throw Error('uncaptured GPU errors ' + errors.join(';'));
@@ -215,7 +240,7 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
             scene.remove(mesh);
             geometry.dispose();
         }
-        return { backend: { is_webgpu: true, exact_device_identity: true, wgsl_checked: true, uniform_uploads_observed: true }, adapter: { ...adapter.info, vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description, isFallbackAdapter: adapter.info.isFallbackAdapter }, device_limits: Object.fromEntries(Object.getOwnPropertyNames(Object.getPrototypeOf(device.limits)).filter(k => k !== 'constructor').map(k => [k, device.limits[k]])), browser_context: { user_agent: navigator.userAgent, platform: navigator.platform, source_sign_font_checks: { georgia: document.fonts.check('bold 46px Georgia'), sans_serif: document.fonts.check('bold 44px sans-serif') } }, required_features: requiredFeatures, source_policy: sourcePolicy, textures, resources, bind_layouts: bindLayouts, binds, logical_created_texture_bytes: textureBytes, logical_created_buffer_bytes: bufferBytes, jobs: summary, readback_bytes: readbackTotal, errors, qualified: false, qualification: 'Actual source-only GPU observation. No native stone material comparison, facade replacement, numeric tolerance, performance or release acceptance.' };
+        return { backend: { is_webgpu: true, exact_device_identity: true, wgsl_checked: true, uniform_uploads_observed: true }, adapter: { ...adapter.info, vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description, isFallbackAdapter: adapter.info.isFallbackAdapter }, device_limits: Object.fromEntries(Object.getOwnPropertyNames(Object.getPrototypeOf(device.limits)).filter(k => k !== 'constructor').map(k => [k, device.limits[k]])), browser_context: { user_agent: navigator.userAgent, platform: navigator.platform, source_sign_font_checks: { georgia: document.fonts.check('bold 46px Georgia'), sans_serif: document.fonts.check('bold 44px sans-serif') } }, required_features: requiredFeatures, source_policy: sourcePolicy, textures, resources, bind_layouts: bindLayouts, binds, logical_created_texture_bytes: textureBytes, logical_created_buffer_bytes: bufferBytes, global_descriptor_metadata_bytes: globalMetadataBytes, observer_uniform_cpu_bytes_created: uploads.createdBytes, observer_uniform_cpu_cap_bytes: uploads.maxCreatedBytes, jobs: summary, readback_bytes: readbackTotal, errors, qualified: false, qualification: 'Actual source-only GPU observation. No native stone material comparison, facade replacement, numeric tolerance, performance or release acceptance.' };
     }
     finally {
         target16.dispose();
@@ -227,6 +252,7 @@ export async function runSource({ bundle, instantiateText, walls, limits }) {
             renderer.dispose();
         }
         finally {
+            restoreDraw();
             restoreDevice();
             restoreQueue();
             device.destroy();

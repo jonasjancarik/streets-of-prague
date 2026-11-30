@@ -112,13 +112,24 @@ must be reviewed first and the exact arithmetic/HDR/coverage gates frozen
 **before** native kit implementation/comparison. Texture and mask gates remain
 exact; the already qualified source/native plaster mip proof is unchanged.
 
-Each capture records physical 128² extent, actual Three f64 projection/world/view
-and computed modelView/normal matrices, builder uniform names/types/values,
-actual uploaded uniform bytes, bind layouts/groups and complete generated
-WGSL. Thus a later <=96-byte family-only normal packet can follow the two actual
-observed matrices and their transpose/order. Camera80 and shared Lighting remain
-unchanged; no matrix is reconstructed from the VP rows. Samplers and textures
-retain source descriptors and actual GPU descriptor metadata.
+Each capture records physical 128² extent, actual Three f64 projection/world/view,
+and the exact RenderObject observed at `backend.draw` after node/binding updates.
+Its `getBindings()` and `backend.get(binding).buffer` identify active uniforms,
+names/types/values, byte offsets, actual packed bytes and binding aliases. Active
+sampled-texture/sampler names and GPU identities remain linked to source texture
+descriptors. Complete WGSL comes from that RenderObject's actual builder state,
+including when another mesh shares the cached state; no debug recompilation or
+historical builder callback is substituted for the current draw.
+
+Mesh modelView/normal fields are retained only as explicitly nonauthoritative
+diagnostics, with a status comparing them against the current composed view.
+Three need not refresh or consume those fields on the actual optimized path.
+**The active bound uniform bytes take precedence.** A later <=96-byte family-only
+normal packet must follow actual observed matrices and transpose/order.
+Camera80 and shared Lighting remain unchanged; no matrix is reconstructed from
+VP rows. Global descriptor/bind metadata is retained once, and the unchanged
+32 MiB metadata cap now charges saved draw records plus the exact final report,
+including helper hashes and its own byte-count field.
 
 An independent existing source grade/Three RenderOutput **CPU callback** applies
 to the captured half-float HDR bytes and records encoded RGBA hashes. It is
@@ -155,3 +166,28 @@ exact numerical results against the legacy API over actual source states,
 half-float HDR/alpha, mutated inputs and reordered/interleaved closures. These
 tests and mocked brand/backend guards are CPU contracts, not the still-required
 corrected real GPU source capture. The native material kit remains unapproved.
+
+A later genuine WebGPU attempt passed 102 raw draws/repeats without browser
+messages, then correctly aborted on the 32 MiB metadata gate. The old observer
+selected historic builders using mesh **or** reused material identity and kept
+every retired uniform buffer's last write. Those incomplete artifacts do not
+freeze normal inputs or comparison tolerances either.
+
+The corrected active-draw observer requires exact mesh, material, camera and
+target identity and one real backend draw. It merges partial `writeBuffer`
+updates into zero-initialized state keyed weakly by each observed real uniform
+buffer, with 64 KiB per-buffer and 8 MiB cumulative observer-byte caps. It never
+retains retired GPU buffers through a global history map. A buffer is copied
+once per snapshot, preserving every active alias. Actual creation, size, write
+bounds/alignment and exact full active CPU/GPU packed-byte agreement are checked.
+Known real zero-initialized buffers with no source writes are recorded explicitly
+only if every active CPU byte is zero; they are never labelled observed uploads.
+Missing groups/buffers, nonzero missing writes, stale bytes, unknown binding
+types and duplicate uniform declarations fail closed. Snapshots own their data,
+and repeated draws must preserve exact active packed bytes as well as pixels.
+
+`reference_helper_hashes` separately pins the exact runner, GPU page module,
+source module adapter, device/session observers, grade adapter and Rust geometry
+exporter. Actual source/Three/asset hashes remain separate. No metadata cap was
+raised, no source fields or active uniforms were silently dropped, and no new
+native material/whole-wall readiness is admitted by these observer corrections.

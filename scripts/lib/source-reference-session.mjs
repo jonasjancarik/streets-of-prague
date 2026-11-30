@@ -94,3 +94,17 @@ export async function gradeSourceHdr(bytes, input, { width = 128, height = 128, 
     await checkpoint('host grade complete');
     return rgba;
 }
+// Count the complete pretty-printed report once alongside already saved draw
+// records. The metadata_bytes number includes its own final decimal spelling.
+export function finalizeReferenceReport(record, savedRecordBytes, cap) {
+    let total = savedRecordBytes;
+    for (let i = 0; i < 4; i++) {
+        const complete = { ...record, metadata_bytes: total }, text = JSON.stringify(complete, null, 2), exact = savedRecordBytes + Buffer.byteLength(text);
+        if (exact > cap)
+            throw Error('shared records/global metadata cap');
+        if (exact === total)
+            return { record: complete, text };
+        total = exact;
+    }
+    throw Error('reference report metadata accounting did not converge');
+}

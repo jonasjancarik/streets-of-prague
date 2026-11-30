@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { sourceOutput, prepareSourceOutput } from '../rust-reference-grade.mjs';
-import { SourceDeadline, boundedSourceSession, gradeSourceHdr, decodeHalf } from '../lib/source-reference-session.mjs';
+import { SourceDeadline, boundedSourceSession, gradeSourceHdr, decodeHalf, finalizeReferenceReport } from '../lib/source-reference-session.mjs';
 import { wrapOwnMethods, requireWebGpuBackend, requireWgslCapture } from '../lib/source-reference-device.mjs';
 const old = JSON.parse(gunzipSync(readFileSync(new URL('../../rust/tests/fixtures/grade.json.gz', import.meta.url)), { maxOutputLength: 32 * 1024 * 1024 }));
 const words = [0, 0x8000, 1, 0x03ff, 0x0400, 0x31c3, 0x3800, 0x3c00, 0x4200, 0x7bff];
@@ -65,9 +65,15 @@ test('whole session timeout retires work, releases lease and records partial fai
 test('launch rejection and close rejection both release lease and cannot complete', async () => {
     for (const launch of [true, false]) {
         const calls = [], failure = [];
-        await assert.rejects(boundedSourceSession({ milliseconds: 1000, work: async () => { if (launch)
-                throw Error('launch rejected'); return 1; }, cleanup: async () => { calls.push('close'); if (!launch)
-                throw Error('close rejected'); }, release: () => calls.push('release'), onFailure: (e, d) => failure.push(d) }), launch ? /launch rejected/ : /close rejected/);
+        await assert.rejects(boundedSourceSession({ milliseconds: 1000, work: async () => {
+                if (launch)
+                    throw Error('launch rejected');
+                return 1;
+            }, cleanup: async () => {
+                calls.push('close');
+                if (!launch)
+                    throw Error('close rejected');
+            }, release: () => calls.push('release'), onFailure: (e, d) => failure.push(d) }), launch ? /launch rejected/ : /close rejected/);
         assert.deepEqual(calls, ['close', 'release']);
         assert.equal(failure[0].session_complete, false);
     }
@@ -101,9 +107,15 @@ test('own-method instrumentation preserves the original branded receiver and ide
     assert.throws(() => requireWebGpuBackend({ backend: { isWebGPUBackend: true, device: new Proxy(device, {}) } }, device, required), /fallback/);
 });
 test('GLSL/fallback and missing uploads fail the capture contract', () => {
-    const writes = new Map([[1, { bytes: [0, 1, 2, 3] }]]), resources = [{ kind: 'texture' }, { kind: 'buffer', descriptor: { usage: 64 } }], wgsl = { vertexShader: '@vertex fn main(){}', fragmentShader: '@fragment fn main(){}' };
+    const writes = new Map([[1, { bytes: [0, 1, 2, 3], write_count: 1 }]]), resources = [{ kind: 'texture' }, { kind: 'buffer', descriptor: { usage: 64 } }], wgsl = { vertexShader: '@vertex fn main(){}', fragmentShader: '@fragment fn main(){}' };
     requireWgslCapture(wgsl, writes, resources);
     assert.throws(() => requireWgslCapture({ vertexShader: '#version 300 es', fragmentShader: '#version 300 es' }, writes, resources), /not real WGSL/);
     assert.throws(() => requireWgslCapture(wgsl, new Map, resources), /missing actual/);
     assert.throws(() => requireWgslCapture(wgsl, writes, []), /missing actual/);
+});
+test('one unchanged metadata cap includes saved records and the exact final pretty report', () => {
+    const saved = 123, complete = finalizeReferenceReport({ session_complete: true, reference_helper_hashes: { runner: 'abcd' } }, saved, 1024);
+    assert.equal(complete.record.metadata_bytes, saved + Buffer.byteLength(complete.text));
+    assert.deepEqual(JSON.parse(complete.text), complete.record);
+    assert.throws(() => finalizeReferenceReport({ large: 'x'.repeat(1000) }, saved, 1024), /metadata cap/);
 });
