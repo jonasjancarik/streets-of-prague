@@ -109,3 +109,33 @@ fn source_look_rejects_invalid_colors_and_preserves_sleeves() {
     look.colors[4] = -0.1;
     assert!(look.validate().is_err());
 }
+#[test]
+fn pinned_browser_look_and_explicit_selected_outfit_match_without_replacing_node_evidence() {
+    let f: Value = serde_json::from_slice(
+        &sop_world::unpack(include_bytes!(
+            "../../../tests/fixtures/avatar-dyes-chrome158.json.gz"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(f["version"]["product"], "Chrome/158.0.8127.89");
+    assert_eq!(f["version"]["jsVersion"], "15.8.62.31");
+    assert_eq!(f["look_mismatches"], 0);
+    assert_eq!(f["selected_default"], 0);
+    for c in f["actual_cases"].as_array().unwrap() {
+        let look = AvatarLook::from_hex(
+            std::array::from_fn(|i| c["hex"][i].as_u64().unwrap() as u32),
+            false,
+        )
+        .unwrap();
+        for (i, &value) in look.colors.iter().enumerate() {
+            assert_eq!(value, c["wearing"][i].as_f64().unwrap() as f32);
+        }
+    }
+    let original = AvatarWardrobe::prepare(AvatarChoice::new(0).unwrap())
+        .unwrap()
+        .wear(f["selected_default"].as_i64().unwrap() as i8)
+        .unwrap();
+    assert_eq!(original.top, [0.; 4]);
+    assert_eq!(original.bottom, [0.; 4]);
+}

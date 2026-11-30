@@ -1,0 +1,31 @@
+// Explicitly authorized CPU-only reference page, no game, graphics or timings.
+import './rust-reference-avatar-math-inputs.mjs';import{chromium}from'playwright';import{readFileSync,writeFileSync,mkdirSync}from'node:fs';import{fileURLToPath}from'node:url';import{gunzipSync,gzipSync}from'node:zlib';import ts from'typescript';
+import{createRequire}from'node:module';import{createHash}from'node:crypto';
+const{outfit,wardrobe,DYES}=await import('../src/avatarDyes.ts');const{Figures}=await import('../src/figures.ts');const base=new URL('../.codex-attachments/cache/sin-audit/',import.meta.url),root=new URL('../',import.meta.url),cache=new URL('chrome-cache/',base);mkdirSync(cache,{recursive:true});
+const coreBytes=readFileSync(createRequire(import.meta.url).resolve('three').replace(/three\.cjs$/,'three.core.js')),core=coreBytes.toString().replace(/export\s*\{[^}]*\};?\s*$/,'return {Color};'),sha=b=>createHash('sha256').update(b).digest('hex');
+const source=readFileSync(new URL('src/avatarDyes.ts',root),'utf8'),linear=ts.transpileModule(source.slice(source.indexOf('const linear ='),source.indexOf('function wardrobe(')),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+const fixture=JSON.parse(gunzipSync(readFileSync(new URL('rust/tests/fixtures/avatar-dyes.json.gz',root))));
+const data={core,outfit:outfit.toString(),wardrobe:wardrobe.toString(),DYES,linear,look:Figures.prototype.look.toString(),looks:fixture.cases,sin:readFileSync(new URL('sin.bin',base)).toString('base64'),hash:readFileSync(new URL('hash.bin',base)).toString('base64'),choices:readFileSync(new URL('choices.bin',base)).toString('base64'),catalogue:JSON.parse(readFileSync(new URL('rust/crates/sop-world/src/models/avatar/dyes.json',root))).catalogue};
+const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-gpu','--disable-software-rasterizer'],env:{...process.env,TEMP:fileURLToPath(cache),TMP:fileURLToPath(cache)}});
+try{const page=await browser.newPage();const cdp=await browser.newBrowserCDPSession(),version=await cdp.send('Browser.getVersion');
+ if(version.product!=='Chrome/158.0.8127.89'||version.jsVersion!=='15.8.62.31')throw Error('Reference Chrome changed: review/version the oracle rather than overwriting Chrome158 evidence');
+ const result=await page.evaluate(data=>{
+ const decode=s=>new DataView(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer),sin=decode(data.sin),hash=decode(data.hash),choices=decode(data.choices),THREE=new Function(data.core)();
+ const outfit=new Function('THREE','DYES','DRESS_SPREAD','const _c=new THREE.Color(),wardrobes=new Map();'+data.linear+'const wardrobe=('+data.wardrobe+');return ('+data.outfit+');')(THREE,data.DYES,.12);
+ const look=new Function('THREE','return function '+data.look)(THREE);let look_mismatches=0;const actual_cases=[];
+ for(const c of data.looks){const fig={wardrobe:new Float32Array(12),wardrobeSleeves:new Float32Array(1),wearing:new Int32Array(1).fill(-1),capacity:1,wear(){}};const hex=c.hex.map(v=>'#'+v.toString(16).padStart(6,'0'));look.call(fig,0,{shirt:hex[0],trousers:hex[1],skin:hex[2],hair:hex[3],sleeves:false});fig.wardrobe.forEach((v,i)=>{if(v!==c.wearing[i])look_mismatches++;});actual_cases.push({hex:c.hex,wearing:[...fig.wardrobe],outfits:data.catalogue.map(c=>outfit(c.id,fig.wardrobe))});}
+ let sin_mismatches=0,hash_mismatches=0,outfit_mismatches=0,first_sin=null;
+ const bits=x=>{const a=new DataView(new ArrayBuffer(8));a.setFloat64(0,x,true);return a.getBigUint64(0,true);};
+ for(let i=8;i<sin.byteLength;i+=16){const x=sin.getFloat64(i,true),actual=Math.sin(x);if(bits(actual)!==sin.getBigUint64(i+8,true)){sin_mismatches++;first_sin??={x,actual,expected:sin.getFloat64(i+8,true)};}sin.setFloat64(i+8,actual,true);}
+ for(let i=8;i<hash.byteLength;i+=56){let h=0;for(let j=0;j<12;j++)h=Math.sin(h*12.9898+hash.getFloat32(i+j*4,true)*78.233+j)*43758.5453%1;if(bits(h)!==hash.getBigUint64(i+48,true))hash_mismatches++;hash.setFloat64(i+48,h,true);}
+ for(let i=0;i<choices.byteLength;i+=62){const wearing=Float32Array.from({length:12},(_,j)=>choices.getFloat32(i+j*4,true));data.catalogue.forEach((c,j)=>{const which=outfit(c.id,wearing);if(which!==choices.getInt8(i+48+j))outfit_mismatches++;choices.setInt8(i+48+j,which);});}
+ const selected_default=outfit(data.catalogue[0].id,Float32Array.from(data.looks[0].wearing));
+ const encode=view=>{const bytes=new Uint8Array(view.buffer);let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s);};
+ return{sin:encode(sin),hash:encode(hash),choices:encode(choices),actual_cases,sin_mismatches,hash_mismatches,outfit_mismatches,look_mismatches,selected_default,first_sin,platform:navigator.platform,user_agent:navigator.userAgent};
+ },data);
+ const chunks=['sin','hash','choices'].map(key=>Buffer.from(result[key],'base64'));for(const key of['sin','hash','choices'])delete result[key];
+ const header=Buffer.alloc(16);header.write('AVM1');chunks.forEach((b,i)=>header.writeUInt32LE(b.length,4+i*4));const binary=Buffer.concat([header,...chunks]);
+ const metadata={version,node:process.versions.node,node_v8:process.versions.v8,source_hashes:{'src/avatarDyes.ts':sha(Buffer.from(source)),'src/figures.ts':sha(readFileSync(new URL('src/figures.ts',root))),'three.core.js':sha(coreBytes)},sin_pairs:(chunks[0].length-8)/16,hashes:(chunks[1].length-8)/56,outfit_choices:chunks[2].length/62*14,binary_sha256:sha(binary),...result,qualification:'Actual Figures.look, private wardrobe/outfit and actual Three Color. Separately versioned Chrome158 oracle; CPU-only blank page with GPU/software rasterizer disabled. No game, GPU, device timing or graphics context.'};
+ writeFileSync(new URL('rust/tests/fixtures/avatar-math-chrome158.bin.gz',root),gzipSync(binary));writeFileSync(new URL('rust/tests/fixtures/avatar-dyes-chrome158.json.gz',root),gzipSync(JSON.stringify(metadata)));
+ console.log(JSON.stringify({version,sin_pairs:metadata.sin_pairs,hashes:metadata.hashes,outfit_choices:metadata.outfit_choices,selected_default:result.selected_default,vs_node:{sin:result.sin_mismatches,hash:result.hash_mismatches,outfit:result.outfit_mismatches,look:result.look_mismatches}}));
+}finally{await browser.close();}

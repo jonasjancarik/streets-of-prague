@@ -289,6 +289,10 @@ explicit resolved outfit, suitable for appearance persistence; it does not claim
 dynamic source wardrobe selection. Canonical source Math.sin parity requires
 separate evidence before production admission. The shader's actual region/key/
 brightness and color-space behavior still need implementation and GPU checks.
+The separately versioned [math parity audit](rust-avatar-math-parity.md) records
+the executed Chrome158/Node boundary; Chrome confirms the selected default
+outfit remains 0. The old-Node matching kernel is not admitted as a canonical
+current-browser resolver.
 
 First native admission preserves the source view split: simple figures overhead,
 Rocketbox at street level. Both paths remain prepared for instant allocation-free
