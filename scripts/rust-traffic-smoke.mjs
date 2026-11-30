@@ -279,7 +279,7 @@ try {
     await call({op:'orbit',yaw:Math.PI/2-s.game.walker.h,pitch:0});s=await step();
   }
   if(person){const result=await perch({call,step,mark,shot});s=result.state;personReceipt=result.receipt;}
-  if(cycles){const result=await checkCycles({call,step,mark,shot});s=result.state;cycleReceipt=result.receipt;}
+  if(cycles){const result=await checkCycles({call,step,mark,shot,onReceipt:receipt=>{cycleReceipt=receipt;}});s=result.state;cycleReceipt=result.receipt;}
   // Small real player approach; never place, reset or teleport a traffic actor.
   if(!cycles){
     s=await step({throttle:1},45);
