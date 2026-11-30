@@ -1,4 +1,6 @@
 use super::*;
+#[path = "mp3_tests.rs"]
+mod mp3_tests;
 use serde_json::{Value, json};
 use sop_app::persistence::radio_preferences::Policy;
 use source::{Command, ContextFrame, Controller, Effect, Effects, StreamToken, UnitRandom};

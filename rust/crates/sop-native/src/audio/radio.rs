@@ -16,6 +16,9 @@ mod facade_tests;
 #[path = "radio/media.rs"]
 mod media;
 #[cfg(test)]
+#[path = "radio/mp3.rs"]
+mod mp3;
+#[cfg(test)]
 #[path = "radio/tests.rs"]
 mod tests;
 #[path = "radio/transport.rs"]

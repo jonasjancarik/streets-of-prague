@@ -6,6 +6,8 @@ only under tests by the private audio::radio::media module. It does not attach t
 Sound, start a worker/network task, decode anything, request a station, or change
 native RadioUnavailable/settings/main behavior. The existing controlled facade
 is in [rust-radio-facade-audio.md](rust-radio-facade-audio.md).
+The later private [raw MP3 worker checkpoint](rust-radio-mp3.md) adds a split
+encoded producer/consumer and persistent decoder without live attachment.
 
 Root has now separately pinned native-only direct Symphonia 0.5.5 with default
 features disabled and `mp3` enabled. Cargo added only
@@ -80,10 +82,11 @@ outside the zero-heap callback claim. Sound attachment is deliberately deferred.
 Each of four slots contains a 131,072-byte encoded ring and 65,536-frame packed
 stereo f32 PCM ring (524,288 bytes). Both are safe numeric SPSC storage using
 Release publication and Acquire consumption; there is no unsafe memory access.
-An injected worker port currently owns encoded feed/read and decoded writes.
-Splitting real HTTP ingestion from decoder execution needs an explicit unique
-producer/consumer/job-lifetime contract; this is not a generic concurrent Read
-adapter yet.
+The original injected worker port owns encoded feed/read and decoded writes.
+It can now be consumed into unique encoded-producer, encoded-consumer and
+decoded-writer ports. All three retirement bits must be acknowledged before
+physical reuse. Explicit EOF/failure/cancel and the worker-only blocking bridge
+are described in [the MP3 checkpoint](rust-radio-mp3.md); HTTP is still absent.
 
 Encoded pushes are at most 16 KiB; PCM pushes at most 2,048 frames. Entire input
 shape/capacity is checked before consuming or publishing a chunk. PCM admits
@@ -92,7 +95,7 @@ there is no clipping/resampling. A changed profile is Unsupported. The unused
 second mono input is not a sample; admitted mono duplicates the actual first
 channel. A missing profile/route stays explicitly unavailable. Sample arrival
 never becomes Playing. Encoded read's zero means temporarily empty, never EOF;
-a later blocking decoder adapter must wait for data/real EOF/cancellation on its
+the private blocking decoder adapter waits for data/real EOF/cancellation on its
 worker, outside the callback.
 
 Worker notices are Profile, PcmAvailable, End and Failure diagnostics, separate
@@ -122,8 +125,8 @@ HTTP headers and does not request ICY metadata or guess a playlist/HLS format.
 ## Exact application budget and evidence
 
 Four encoded plus four PCM rings total 2,621,440 payload bytes. On this x64
-build, the conservative complete budget is 2,811,280 bytes under a checked
-3,145,728-byte cap. The remaining 189,840 includes shared/index/control and
+build, the conservative complete budget with split ports is 2,812,144 bytes under a checked
+3,145,728-byte cap. The remaining 190,704 includes shared/index/control and
 notice storage, strong/weak Arc headers, all fixed handles, four simultaneous
 leases, local command copies, maximum PCM/ICY scratch for four workers and cold
 shared-construction copies. Notice payload is included separately from the two
@@ -157,7 +160,7 @@ connect/read-stall policy, no whole-body download and no total live-body timeout
 Browser origin/CORS restrictions remain a distinct gate; native HTTP success
 alone cannot establish browser Web Audio availability.
 
-Root owns the proposed native-only manifest addition, not performed here:
+Root separately landed the native-only manifest addition:
 
 ```toml
 symphonia = { version = "=0.5.5", default-features = false, features = ["mp3"] }
@@ -165,8 +168,8 @@ symphonia = { version = "=0.5.5", default-features = false, features = ["mp3"] }
 
 The [pinned bundle manifest](https://raw.githubusercontent.com/pdeljanov/Symphonia/v0.5.5/symphonia-bundle-mp3/Cargo.toml)
 adds symphonia-bundle-mp3 0.5.5 (MPL-2.0); its four dependencies are already
-locked/cached. The new bundle itself is uncached. Cargo must generate its real
-lock checksum and linkage; no existing version upgrade is required. Rodio's
+locked/cached. The root prerequisite fetched the one new bundle and generated
+its real lock checksum/linkage without any existing version upgrade. Rodio's
 iterator hides packet errors and skips decode errors without a retry bound, so
 the planned worker uses direct Symphonia APIs. The
 [pinned guide](https://github.com/pdeljanov/Symphonia/blob/v0.5.5/GETTING_STARTED.md)

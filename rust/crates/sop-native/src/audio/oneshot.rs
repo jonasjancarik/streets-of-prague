@@ -608,6 +608,10 @@ pub(super) fn audit_allocations(operation: impl FnOnce()) {
     tests::audit_allocations(operation);
 }
 #[cfg(test)]
+pub(super) fn audit_requested_bytes(operation: impl FnOnce()) -> (usize, isize, usize) {
+    tests::audit_requested_bytes(operation)
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -615,13 +619,22 @@ mod tests {
         cell::Cell,
     };
     struct AuditAllocator;
-    thread_local! {static AUDIT:Cell<bool>=const{Cell::new(false)};static ALLOCS:Cell<usize>=const{Cell::new(0)};static FREES:Cell<usize>=const{Cell::new(0)};}
+    thread_local! {static AUDIT:Cell<bool>=const{Cell::new(false)};static ALLOCS:Cell<usize>=const{Cell::new(0)};static FREES:Cell<usize>=const{Cell::new(0)};
+    static LIVE:Cell<isize>=const{Cell::new(0)};static PEAK:Cell<usize>=const{Cell::new(0)};static REQUESTED:Cell<usize>=const{Cell::new(0)};}
+    fn add_bytes(n: usize) {
+        REQUESTED.with(|v| v.set(v.get() + n));
+        LIVE.with(|v| {
+            v.set(v.get() + n as isize);
+            PEAK.with(|p| p.set(p.get().max(v.get().max(0) as usize)));
+        });
+    }
     // Test-only transparent System wrapper. The queue and mixer use no unsafe.
     unsafe impl GlobalAlloc for AuditAllocator {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             let _ = AUDIT.try_with(|on| {
                 if on.get() {
                     ALLOCS.with(|n| n.set(n.get() + 1));
+                    add_bytes(layout.size());
                 }
             });
             unsafe { System.alloc(layout) }
@@ -630,6 +643,7 @@ mod tests {
             let _ = AUDIT.try_with(|on| {
                 if on.get() {
                     FREES.with(|n| n.set(n.get() + 1));
+                    LIVE.with(|n| n.set(n.get() - layout.size() as isize));
                 }
             });
             unsafe { System.dealloc(p, layout) }
@@ -639,6 +653,9 @@ mod tests {
                 if on.get() {
                     ALLOCS.with(|n| n.set(n.get() + 1));
                     FREES.with(|n| n.set(n.get() + 1));
+                    // Conservatively count old and new allocations overlapping.
+                    add_bytes(size);
+                    LIVE.with(|n| n.set(n.get() - layout.size() as isize));
                 }
             });
             unsafe { System.realloc(p, layout, size) }
@@ -646,6 +663,26 @@ mod tests {
     }
     #[global_allocator]
     static ALLOCATOR: AuditAllocator = AuditAllocator;
+    pub(super) fn audit_requested_bytes(operation: impl FnOnce()) -> (usize, isize, usize) {
+        assert!(!AUDIT.with(Cell::get));
+        LIVE.with(|n| n.set(0));
+        PEAK.with(|n| n.set(0));
+        REQUESTED.with(|n| n.set(0));
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                AUDIT.with(|v| v.set(false));
+            }
+        }
+        let _reset = Reset;
+        AUDIT.with(|v| v.set(true));
+        operation();
+        (
+            PEAK.with(Cell::get),
+            LIVE.with(Cell::get),
+            REQUESTED.with(Cell::get),
+        )
+    }
     pub(super) fn audit_allocations(operation: impl FnOnce()) {
         ALLOCS.with(|n| n.set(0));
         FREES.with(|n| n.set(0));

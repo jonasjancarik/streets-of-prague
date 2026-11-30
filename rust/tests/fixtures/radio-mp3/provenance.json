@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/web-platform-tests/wpt",
+  "revision": "2d536a791720823dba5041fe9205859f85df866e",
+  "license": "BSD-3-Clause",
+  "path": "media/sine440.mp3",
+  "sha256": "d86437635c6877c6fb5a35dcf5d673c4cb0feadf74e3994eb392fd7ffa748e4c",
+  "bytes": 80666
+}

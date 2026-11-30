@@ -1,0 +1,17 @@
+{
+  "header": {
+    "offset": 0,
+    "sample_rate": 44100,
+    "channels": 1,
+    "bitrate": 128000,
+    "bytes": 418
+  },
+  "browser": "158.0.8127.89",
+  "sample_rate": 44100,
+  "channels": 1,
+  "frames": 222336,
+  "duration": 5.0416326530612245,
+  "peak": 0.6949378848075867,
+  "energy": 52650.48735287107,
+  "first_nonzero": 1
+}

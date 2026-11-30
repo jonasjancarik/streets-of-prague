@@ -1,6 +1,8 @@
 //! Private injected media lifecycle/handoff. No HTTP/decoder/Playing policy.
 #[path = "media/icy.rs"]
 mod icy;
+#[path = "media/ports.rs"]
+pub(super) mod ports;
 #[path = "media/ring.rs"]
 mod ring;
 #[cfg(test)]
@@ -35,6 +37,10 @@ struct Slot {
     paused: AtomicBool,
     cancel: AtomicBool,
     worker_done: AtomicBool,
+    retired_parts: AtomicU8,
+    input_end: AtomicU8,
+    wake: std::sync::Condvar,
+    wait: std::sync::Mutex<()>,
     callback_done: AtomicBool,
     profile: AtomicU8,
     source_assigned: AtomicBool,
@@ -54,6 +60,10 @@ impl Slot {
             paused: AtomicBool::new(true),
             cancel: AtomicBool::new(false),
             worker_done: AtomicBool::new(false),
+            retired_parts: AtomicU8::new(0),
+            input_end: AtomicU8::new(0),
+            wake: std::sync::Condvar::new(),
+            wait: std::sync::Mutex::new(()),
             callback_done: AtomicBool::new(false),
             profile: AtomicU8::new(0),
             source_assigned: AtomicBool::new(false),
@@ -81,6 +91,8 @@ impl Slot {
         self.paused.store(true, Ordering::Relaxed);
         self.cancel.store(false, Ordering::Relaxed);
         self.worker_done.store(false, Ordering::Relaxed);
+        self.retired_parts.store(0, Ordering::Relaxed);
+        self.input_end.store(0, Ordering::Relaxed);
         self.callback_done.store(false, Ordering::Relaxed);
         self.profile.store(0, Ordering::Relaxed);
         self.source_assigned.store(false, Ordering::Relaxed);
@@ -129,6 +141,7 @@ pub struct Worker {
     slot: usize,
     key: MediaKey,
     retired: bool,
+    done_bit: u8,
     _worker: PhantomData<Cell<()>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,7 +290,8 @@ impl Owner {
             + std::mem::size_of::<Self>()
             + std::mem::size_of::<Reader>()
             + std::mem::size_of::<Retained>()
-            + SLOTS * std::mem::size_of::<Worker>()
+            + SLOTS
+                * (3 * std::mem::size_of::<Worker>() + std::mem::size_of::<ports::DecoderPorts>())
             + 4 * std::mem::size_of::<Lease>()
             + 2 * std::mem::size_of::<Plan>()
             + SLOTS * (MAX_FRAMES * 8 + MAX_CHUNK);
@@ -313,6 +327,7 @@ impl Owner {
             slot: l.slot,
             key: token.into(),
             retired: false,
+            done_bit: 7,
             _worker: PhantomData,
         })
     }
@@ -520,6 +535,7 @@ impl<E: source::Effects> source::Effects for Adapter<'_, E> {
                 s.source_assigned.store(false, Ordering::Release);
                 record(lease, Step::ClearSource, l.slot, key);
                 s.cancel.store(true, Ordering::Release);
+                s.wake.notify_all();
                 record(lease, Step::CancelLoad, l.slot, key);
                 s.connected.store(false, Ordering::Release);
                 record(lease, Step::Disconnected, l.slot, key);
@@ -640,6 +656,7 @@ impl Drop for Owner {
         for s in &self.shared.slots {
             s.paused.store(true, Ordering::Release);
             s.cancel.store(true, Ordering::Release);
+            s.wake.notify_all();
         }
     }
 }
@@ -748,7 +765,7 @@ impl Worker {
             self.shared
                 .next_notice
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                    (v < u64::MAX - 1).then_some(v + 1)
+                    (v < u64::MAX - 1).then(|| v + 1)
                 })
         else {
             return Err(Push::Generation);
@@ -773,9 +790,11 @@ impl Worker {
         if !self.retired {
             self.retired = true;
             if self.shared.slots[self.slot].matches(self.key) {
-                self.shared.slots[self.slot]
-                    .worker_done
-                    .store(true, Ordering::Release);
+                let s = &self.shared.slots[self.slot];
+                if s.retired_parts.fetch_or(self.done_bit, Ordering::AcqRel) | self.done_bit == 7 {
+                    s.worker_done.store(true, Ordering::Release);
+                }
+                s.wake.notify_all();
             }
         }
     }

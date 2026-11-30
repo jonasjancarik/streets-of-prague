@@ -1,0 +1,28 @@
+{
+  "fixture": {
+    "repository": "https://github.com/web-platform-tests/wpt",
+    "revision": "2d536a791720823dba5041fe9205859f85df866e",
+    "license": "BSD-3-Clause",
+    "path": "media/sine440.mp3",
+    "sha256": "d86437635c6877c6fb5a35dcf5d673c4cb0feadf74e3994eb392fd7ffa748e4c",
+    "bytes": 80666
+  },
+  "browser": "158.0.8127.89",
+  "sample_rate": 44100,
+  "channels": 1,
+  "frames": 222336,
+  "comparison_offset": 0,
+  "max_error": 0,
+  "normalized_error": 0,
+  "correlation": 1,
+  "delta_db": 0,
+  "native_peak": 0.6949378848075867,
+  "stereo_silence": {
+    "frames": 4608,
+    "channels": 2,
+    "sample_rate": 44100,
+    "peak": 0
+  },
+  "raw_demux_gapless": false,
+  "live_station_ready": false
+}
