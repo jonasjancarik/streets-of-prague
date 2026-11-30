@@ -1,0 +1,166 @@
+//! Exact scalar kerbDrop.ts samplers over complete owned source raster data.
+//! The Canvas/chamfer raster producer and effective caller inputs are separate.
+use crate::road_height::Side;
+use serde::Deserialize;
+pub const KERB_HEIGHT: f64 = 0.12;
+#[derive(Deserialize)]
+pub struct Fade {
+    pub w: usize,
+    pub h: usize,
+    pub cells: Vec<u8>,
+}
+#[derive(Deserialize)]
+pub struct Input {
+    #[serde(rename = "box")]
+    pub box_: [f64; 4],
+    pub w: usize,
+    pub h: usize,
+    pub drop: Vec<u8>,
+    pub fade: Option<Fade>,
+}
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub cells: usize,
+    pub bytes: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            cells: 16 * 1024 * 1024,
+            bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum PrepareError {
+    Invalid,
+    Limit,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum QueryError<E> {
+    Invalid,
+    Base(E),
+}
+pub struct Raster {
+    input: Input,
+}
+fn finite(v: f64) -> bool {
+    v.is_finite() && v.abs() <= 1e6
+}
+impl Raster {
+    /// Takes ownership only of complete recorded/qualified source arrays. None
+    /// fade certifies the actual source no-fade result, not an absent join tile.
+    pub fn new(input: Input, limits: Limits) -> Result<Self, PrepareError> {
+        let max = Limits::default();
+        if limits.cells > max.cells || limits.bytes > max.bytes {
+            return Err(PrepareError::Limit);
+        }
+        let [x0, y0, x1, y1] = input.box_;
+        if !input.box_.into_iter().all(finite) || x1 <= x0 || y1 <= y0 {
+            return Err(PrepareError::Invalid);
+        }
+        if input.w < 2
+            || input.h < 2
+            || input.w != ((x1 - x0) * 4.).ceil() as usize
+            || input.h != ((y1 - y0) * 4.).ceil() as usize
+            || input.w.checked_mul(input.h) != Some(input.drop.len())
+        {
+            return Err(PrepareError::Invalid);
+        }
+        let mut cells = input.drop.len();
+        let mut bytes = std::mem::size_of::<Self>()
+            .checked_add(input.drop.capacity())
+            .ok_or(PrepareError::Limit)?;
+        if let Some(f) = &input.fade {
+            if f.w < 2
+                || f.h < 2
+                || f.w != (x1 - x0 + 18.).ceil() as usize
+                || f.h != (y1 - y0 + 18.).ceil() as usize
+                || f.w.checked_mul(f.h) != Some(f.cells.len())
+            {
+                return Err(PrepareError::Invalid);
+            }
+            cells = cells
+                .checked_add(f.cells.len())
+                .ok_or(PrepareError::Limit)?;
+            bytes = bytes
+                .checked_add(f.cells.capacity())
+                .ok_or(PrepareError::Limit)?;
+        }
+        if cells > limits.cells || bytes > limits.bytes {
+            return Err(PrepareError::Limit);
+        }
+        Ok(Self { input })
+    }
+    pub fn source(&self) -> &Input {
+        &self.input
+    }
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.input.drop.capacity()
+            + self.input.fade.as_ref().map_or(0, |f| f.cells.capacity())
+    }
+    pub fn drop_at(&self, x: f64, y: f64) -> Result<f64, QueryError<()>> {
+        if !finite(x) || !finite(y) {
+            return Err(QueryError::Invalid);
+        }
+        let k = &self.input;
+        Ok(bilinear(
+            &k.drop,
+            k.w,
+            k.h,
+            (x - k.box_[0]) * 4. - 0.5,
+            (y - k.box_[1]) * 4. - 0.5,
+        ) * (KERB_HEIGHT / 255.))
+    }
+    pub fn street_depth(&self, x: f64, y: f64) -> Result<f64, QueryError<()>> {
+        if !finite(x) || !finite(y) {
+            return Err(QueryError::Invalid);
+        }
+        let k = &self.input;
+        Ok(k.fade.as_ref().map_or(1., |f| {
+            bilinear(
+                &f.cells,
+                f.w,
+                f.h,
+                (x - k.box_[0] + 9.) * 1. - 0.5,
+                (y - k.box_[1] + 9.) * 1. - 0.5,
+            ) / 255.
+        }))
+    }
+}
+fn bilinear(c: &[u8], w: usize, h: usize, u: f64, v: f64) -> f64 {
+    let u = u.max(0.).min((w - 1) as f64);
+    let v = v.max(0.).min((h - 1) as f64);
+    let i = (u.floor() as usize).min(w - 2);
+    let j = (v.floor() as usize).min(h - 2);
+    let a = u - i as f64;
+    let b = v - j as f64;
+    let at = j * w + i;
+    (c[at] as f64 * (1. - a) + c[at + 1] as f64 * a) * (1. - b)
+        + (c[at + w] as f64 * (1. - a) + c[at + w + 1] as f64 * a) * b
+}
+/// Exact withKerbs: omitted side stays omitted, base first, every side lowered.
+/// None raster means certified source absence, never missing/unready data.
+pub fn with_kerbs<E>(
+    k: Option<&Raster>,
+    x: f64,
+    y: f64,
+    side: Option<Side>,
+    mut base: impl FnMut(f64, f64, Option<Side>) -> Result<f64, E>,
+) -> Result<f64, QueryError<E>> {
+    if !finite(x) || !finite(y) {
+        return Err(QueryError::Invalid);
+    }
+    let h = base(x, y, side).map_err(QueryError::Base)?;
+    match k {
+        None => Ok(h),
+        Some(k) => Ok(h - k.drop_at(x, y).map_err(|_| QueryError::Invalid)?),
+    }
+}
+pub fn street_depth(k: Option<&Raster>, x: f64, y: f64) -> Result<f64, QueryError<()>> {
+    if !finite(x) || !finite(y) {
+        return Err(QueryError::Invalid);
+    }
+    k.map_or(Ok(0.), |k| k.street_depth(x, y))
+}
