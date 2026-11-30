@@ -175,7 +175,11 @@ struct App {
     sound: Option<audio::Sound>,
     audio_events: native_audio::Events,
     scene_epoch: u32,
-    audio_on: bool,
+    audio_clock: sop_app::sound::SourceContextClock,
+    audio_hidden: bool,
+    audio_start_listener: bool,
+    audio_pending: Option<Vec<audio::Clip>>,
+    audio_error: Option<String>,
     recovery: recovery::Recovery,
     random: sop_core::random::SessionRandom,
     hospital_placing: bool,
@@ -234,20 +238,81 @@ impl App {
         }
         Ok(())
     }
-    fn sync_audio_state(&self) {
+    fn audio_gate(&self, running: bool) -> sop_app::sound::Gate {
+        sop_app::sound::Gate {
+            running,
+            on: self.audio_clock.on() && !self.options.mute,
+            playing: self.started.is_some()
+                && self.pending_restore.is_none()
+                && self.recovery.pending.is_none()
+                && !self.exit_requested,
+        }
+    }
+    fn audio_request(&mut self, request: sop_app::sound::ContextRequest) {
+        use sop_app::sound::{ContextRequest, ContextState};
+        match request {
+            ContextRequest::None => {}
+            ContextRequest::Create => {
+                let Some(clips) = &self.audio_pending else {
+                    return;
+                };
+                match audio::Sound::open_with_mix(
+                    clips.clone(),
+                    audio::MixVolumes::default(),
+                    false,
+                    self.audio_clock.on(),
+                ) {
+                    Ok(mut sound) => {
+                        sound.begin_epoch(self.audio_events.epoch());
+                        sound.set_state(self.audio_gate(true), false);
+                        self.audio_clock
+                            .created(f64::from(audio::CONTEXT_SAMPLE_RATE), ContextState::Running)
+                            .expect("actual positive-rate new software context");
+                        self.sound = Some(sound);
+                        self.audio_pending = None;
+                        self.audio_error = None;
+                    }
+                    Err(error) => {
+                        self.audio_error = Some(format!("{error:#}"));
+                        tracing::warn!(%error,"audio output unavailable; next start gesture may retry");
+                    }
+                }
+            }
+            ContextRequest::Resume | ContextRequest::Suspend => {
+                if let Some(sound) = &self.sound {
+                    let running = request == ContextRequest::Resume;
+                    // The native software callback clock is applied synchronously;
+                    // this does not claim an OS device-interruption notification.
+                    sound.set_state(self.audio_gate(running), false);
+                    assert!(self.audio_clock.observe(if running {
+                        ContextState::Running
+                    } else {
+                        ContextState::NotRunning
+                    }));
+                }
+            }
+        }
+    }
+    fn audio_gesture(&mut self) {
+        if self.audio_start_listener {
+            let request = self.audio_clock.start();
+            self.audio_request(request);
+            if self.audio_clock.start_listeners_removable() {
+                self.audio_start_listener = false;
+            }
+        }
+    }
+    fn sync_audio_state(&mut self) {
+        let hidden = self.suspended || self.occluded;
+        if hidden != self.audio_hidden {
+            self.audio_hidden = hidden;
+            self.audio_request(self.audio_clock.visibility_changed(hidden));
+        }
+        let request = self.audio_clock.sync_game_pause(self.game.paused, hidden);
+        self.audio_request(request);
         if let Some(sound) = &self.sound {
             sound.update(&self.game, self.input);
-            sound.set_state(
-                sop_app::sound::Gate {
-                    running: !self.game.paused && !self.suspended && !self.occluded,
-                    on: self.audio_on && !self.options.mute,
-                    playing: self.started.is_some()
-                        && self.pending_restore.is_none()
-                        && self.recovery.pending.is_none()
-                        && !self.exit_requested,
-                },
-                false,
-            );
+            sound.set_state(self.audio_gate(self.audio_clock.running()), false);
         }
     }
     fn update_audio_frame(&mut self, dt: f64) {
@@ -320,7 +385,7 @@ impl App {
         if let Some(contact) =
             self.audio_events
                 .walk_contact(dt, metres, w.jumping() || w.flight.is_some())
-            && self.audio_on
+            && self.audio_clock.on()
         {
             use sop_world::sound_surface::{self, Error, Footing, Missing};
             let base = if w.perch > 0.25 {
@@ -1259,7 +1324,13 @@ impl App {
                     error = Some("controls/aim must be finite and within input ranges".to_string());
                 }
             }
-            Command::Audio { on } => self.audio_on = on,
+            Command::Audio { on } => {
+                if on != self.audio_clock.on() {
+                    let request = self.audio_clock.toggle();
+                    self.audio_request(request);
+                }
+            }
+            Command::AudioStart => self.audio_gesture(),
             Command::Step { dt, input } => {
                 if !self.options.scripted {
                     error = Some("step requires --scripted".into());
@@ -1393,7 +1464,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"audio_on":self.audio_on,"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -1404,6 +1475,7 @@ impl App {
 impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
+        self.sync_audio_state();
         if self.window.is_none() {
             match event_loop.create_window(
                 Window::default_attributes()
@@ -1536,13 +1608,8 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.mvp = Some(mvp);
                 if !self.options.mute {
-                    match audio::Sound::open(clips) {
-                        Ok(mut sound) => {
-                            sound.begin_epoch(self.audio_events.epoch());
-                            self.sound = Some(sound);
-                        }
-                        Err(error) => tracing::warn!(%error,"audio output unavailable"),
-                    }
+                    self.audio_pending = Some(clips);
+                    self.audio_request(self.audio_clock.start());
                 }
                 self.initialize();
             }
@@ -1609,6 +1676,16 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match &event {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.audio_gesture()
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => self.audio_gesture(),
+            _ => {}
+        }
         match event {
             WindowEvent::CloseRequested => self.request_exit(event_loop),
             WindowEvent::Resized(size) => {
@@ -2284,7 +2361,11 @@ fn main() -> Result<()> {
         sound: None,
         audio_events: native_audio::Events::default(),
         scene_epoch: 1,
-        audio_on: true,
+        audio_clock: sop_app::sound::SourceContextClock::new(true),
+        audio_hidden: false,
+        audio_start_listener: true,
+        audio_pending: None,
+        audio_error: None,
         recovery: recovery::Recovery::default(),
         random: sop_core::random::SessionRandom::default(),
         hospital_placing: false,

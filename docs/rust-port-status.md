@@ -773,3 +773,19 @@ behavior. Progression/save regressions, strict Clippy and shared Wasm pass.
 These muted tests do not qualify playback, tail lifecycle, complete passage roofs/
 reflections, weather effects or FPV body/camera presentation. See
 [native footfalls](rust-native-footfalls.md).
+
+### Native detailed foreground and audio clock follow-up
+
+Streamed street views now draw the selected source Rocketbox avatar with retained
+textures, source action/gait/gaze/footing and a real fitted player driver. Overhead
+retains the simple kit. Actual GPU views, ordinary entry/driving/exit, first-person
+lens correction and full GPU recreation pass; material math has independent
+source/Naga checks. Full looks, lighting, batching and all camera cases remain open.
+
+Source mono footstep reflections and hold/mute tail retention now route through
+the shared mixer. Native uses stateful source context requests, retaining an
+absent device for gesture retry without inventing a running backend. The actual
+default output callback passes hold/mute/toggle/start transitions and six normal
+footfall submissions. Hardware loudness/interruption, full settings, roof inputs,
+all remaining producers and performance acceptance remain open. See
+[context clock](rust-audio-context-clock.md).

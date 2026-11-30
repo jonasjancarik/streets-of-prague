@@ -57,3 +57,32 @@ offline wasm32-unknown-unknown sop-app compilation check pass.
 There are no per-frame allocations, platform dependencies or new Cargo features.
 No native host integration, hardware interruption or browser execution claim is
 made from this CPU-only request-mapper test.
+
+## Native software context integration
+
+Native now owns this mapper rather than deriving its audio clock from every
+Game.paused snapshot. Actual game-pause transitions and window visibility/
+suspension events submit source requests independently. Repeated rendering and
+status reads do not repeat holds. Toggle-on can therefore resume audio while
+gameplay remains paused; an unpause while off leaves a held context held.
+
+Successful native graph creation applies its running Gate before observing that
+state. Its software context rate is 44,100 Hz before the OS sink resamples;
+this is not a claim about the hardware device rate. An unavailable default sink
+leaves context absent, retains bounded decoded clip Arcs and retries from later
+pointer/key start gestures. Constructor-equivalent start listeners retire only
+after a successful running observation. The opt-in audio_start command exercises
+that same listener path; it cannot revive a listener already removed. Native
+settings/radio persistence and real device-interruption notifications remain open.
+
+The mixer publishes its existing context frame counter at its 128-frame command
+poll boundary. Reads do not advance time; no extra per-sample atomic, output
+readback or callback allocation is introduced. `node scripts/rust-audio-clock-smoke.mjs`
+opens the actual default output and verifies callback time through hold, mute,
+unpause-while-off, toggle-on-while-paused and removed-listener cases. It passes
+six ordinary FPV footfall submissions with zero unready/lifecycle-drop results.
+All 28 selected audio/native-producer CPU tests, strict native Clippy and shared
+Wasm checks pass. The first scene assertion used a bare Queued string, then was
+corrected to inspect the actual Queued(Recipe) result; no audio gate was changed.
+These results do not measure audible loudness, hardware loopback, interruption
+recovery, settings UI, full producers or game performance.

@@ -156,6 +156,7 @@ pub(super) struct Shared {
     duplicate: AtomicU64,
     ducked: AtomicU64,
     duck_guard: AtomicU64,
+    clock_frames: AtomicU64,
 }
 impl Shared {
     fn new() -> Self {
@@ -168,6 +169,7 @@ impl Shared {
             duplicate: AtomicU64::new(0),
             ducked: AtomicU64::new(0),
             duck_guard: AtomicU64::new(0),
+            clock_frames: AtomicU64::new(0),
         }
     }
     fn command(&self, w: [u64; WORDS]) -> Submit {
@@ -201,6 +203,10 @@ pub struct Control {
     last_duck: Option<u64>,
 }
 impl Control {
+    /// Actual software context time, published at its existing 128-frame poll.
+    pub fn clock_frames(&self) -> u64 {
+        self.shared.clock_frames.load(Ordering::Relaxed)
+    }
     pub fn new() -> (Self, Processor) {
         Self::with_settings(Volumes::default(), false, true)
             .expect("source fresh settings are valid")
@@ -577,6 +583,9 @@ impl Processor {
         }
         self.held = !running;
         if self.callback == 0 {
+            self.shared
+                .clock_frames
+                .store(self.frames, Ordering::Relaxed);
             for _ in 0..CAP {
                 let Some(w) = self.shared.queue.pop() else {
                     break;

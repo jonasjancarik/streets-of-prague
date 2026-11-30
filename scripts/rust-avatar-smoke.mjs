@@ -35,6 +35,7 @@ try{
  for(let i=0;i<90;i++)await step({handbrake:true});assert(s.game.car.vx**2+s.game.car.vy**2<2.5**2);s=await command({op:'interact'});assert(!s.error,s.error);
  for(let i=0;i<100;i++){await step();if(!s.game.driving&&!s.game.boarding.play)break;}assert(!s.game.driving&&!s.game.boarding.play);await capture('exited-third');
  for(let i=0;i<400;i++)await step();assert(s.detailed_avatar.pose.idle_draws>0);const draws=s.detailed_avatar.pose.idle_draws;for(let i=0;i<10;i++)check(await command({op:'status'}));assert.equal((await command({op:'status'})).detailed_avatar.pose.idle_draws,draws);
+ for(let i=0;i<3600&&!s.detailed_avatar.pose.phone;i++)await step();assert(s.detailed_avatar.pose.phone,'source idle successors never reached real phone attachment');s=await command({op:'orbit',yaw:Math.PI,pitch:0});await capture('phone-front');s=await command({op:'orbit',yaw:0,pitch:0});
  await command({op:'shutdown'});assert.equal(await done,0,log);assert(!log.includes('"level":"ERROR"'),log);writeFileSync(join(out,'result.json'),JSON.stringify({states,captures},null,2));console.log(`Passed: retained detailed avatar GPU, ${states.length} ordinary control steps, actual walking/jump/door/seat/driving/exit, idle RNG, pause and ${captures} view captures; ${out}`);
  }
 }finally{clearTimeout(timeout);if(!exited){child.kill();await Promise.race([done,sleep(1000)]);}writeFileSync(join(out,'native.log'),log);writeFileSync(join(out,'last.json'),JSON.stringify(s,null,2));slot.out();}

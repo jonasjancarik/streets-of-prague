@@ -173,6 +173,8 @@ pub enum Command {
     Audio {
         on: bool,
     },
+    /// Opt-in harness equivalent of the constructor's actual start gesture.
+    AudioStart,
     /// Read-only source-ordered graph candidates; absence stays explicit.
     Navigation {
         x: f64,

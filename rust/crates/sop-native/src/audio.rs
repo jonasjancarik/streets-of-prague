@@ -36,6 +36,8 @@ mod lifecycle;
 )]
 mod oneshot;
 mod reflections;
+/// Rate of the retained software context, before the OS sink resamples output.
+pub const CONTEXT_SAMPLE_RATE: u32 = 44_100;
 use anyhow::{Context, Result, ensure};
 pub use oneshot::{OneShots, Stats as EventStats, Submit};
 use rodio::Source;
@@ -171,6 +173,9 @@ pub struct Sound {
     reason = "Source event API awaits integration-owner main wiring"
 )]
 impl Sound {
+    pub fn clock_frames(&self) -> u64 {
+        self.mix.clock_frames()
+    }
     pub fn open(clips: Vec<Clip>) -> Result<Self> {
         Self::open_with_mix(clips, MixVolumes::default(), false, true)
     }
@@ -382,7 +387,7 @@ impl Source for Voice {
         2.try_into().unwrap()
     }
     fn sample_rate(&self) -> rodio::SampleRate {
-        44100.try_into().unwrap()
+        CONTEXT_SAMPLE_RATE.try_into().unwrap()
     }
     fn total_duration(&self) -> Option<std::time::Duration> {
         None

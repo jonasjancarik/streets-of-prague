@@ -30,8 +30,9 @@ Host policy remains a separate boundary. Actual source `hold(false)` resumes
 only when sound is on and the document is visible. Toggle-on calls `resume()`
 unconditionally, and `start()` can retry on later user input. A derived
 `!Game.paused` boolean cannot express all these cases. The integration owner is
-porting that source request mapper; these DSP tests do not claim native window,
-settings or device-interruption acceptance.
+has integrated that source request mapper and checked actual native callback
+time; see [context clock](rust-audio-context-clock.md). These DSP tests do not
+claim settings or device-interruption acceptance.
 
 `rust-reference-audio-lifecycle.mjs` uses actual source footfall/toggle/master
 statements and the shared City graph in Chrome OfflineAudioContext. Real offline
