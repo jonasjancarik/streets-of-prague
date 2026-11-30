@@ -1,0 +1,128 @@
+//! Linear foreground vehicle ownership, independent of source seat animation.
+//! The Game stores the one controlled mutable body; this owner retains its
+//! genuine city lease and parks the original reserved hatch intact. Host
+//! admission remains closed until interaction, movement, render and saves agree.
+use crate::native_motion::Key;
+use sop_core::{
+    city_identity::CityActorId,
+    driving::Car,
+    play::Game,
+    support::Support,
+    traffic::{CityVehicle, CityVehicleOwner},
+    vehicle::FourWheelClass,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    AlreadyControlled,
+    InvalidGame,
+    NotControlled,
+}
+/// A clean refusal returns the actual caller's body AND lease unchanged.
+#[derive(Debug)]
+pub struct Rejected {
+    pub error: Error,
+    pub vehicle: CityVehicle,
+}
+#[derive(Debug)]
+pub struct ParkedHatch {
+    pub car: Car,
+    pub support: Support,
+}
+#[derive(Debug, Default)]
+pub struct NativePlayerVehicle {
+    city: Option<CityVehicleOwner>,
+    parked: Option<ParkedHatch>,
+}
+impl NativePlayerVehicle {
+    /// Key is permanent body identity. Foreground always identifies the original
+    /// hatch; controlling a city vehicle does not rename it to that key.
+    pub fn controlled_key(&self) -> Key {
+        self.city
+            .as_ref()
+            .map_or(Key::Foreground, |v| Key::City(v.id()))
+    }
+    pub fn city_id(&self) -> Option<CityActorId> {
+        self.city.as_ref().map(CityVehicleOwner::id)
+    }
+    pub fn city_paint(&self) -> Option<&str> {
+        self.city.as_ref().map(CityVehicleOwner::paint)
+    }
+    /// Actual player role is separate from identity; parked key2 is not driven.
+    pub fn controls(&self, game: &Game, key: Key) -> bool {
+        game.driving && key == self.controlled_key()
+    }
+    pub fn parked(&self) -> Option<&ParkedHatch> {
+        self.parked.as_ref()
+    }
+    pub fn parked_mut(&mut self) -> Option<&mut ParkedHatch> {
+        self.parked.as_mut()
+    }
+    pub fn body<'a>(&'a self, game: &'a Game, key: Key) -> Option<(&'a Car, &'a Support)> {
+        if key == self.controlled_key() {
+            Some((&game.car, &game.car_support))
+        } else if key == Key::Foreground {
+            self.parked.as_ref().map(|p| (&p.car, &p.support))
+        } else {
+            None
+        }
+    }
+    /// Ownership primitive, not an E selector or a render-readiness receipt.
+    /// The caller preflights actual source mounting and the loose-source removal
+    /// before this synchronous transfer. Both destination slots are checked
+    /// before either body moves. All refusal paths return the incoming owner.
+    #[allow(
+        clippy::result_large_err,
+        reason = "Cold transition refusal returns the actual linear body/lease without allocating"
+    )]
+    pub fn take_control(&mut self, game: &mut Game, vehicle: CityVehicle) -> Result<(), Rejected> {
+        let error = if self.city.is_some() || self.parked.is_some() {
+            Some(Error::AlreadyControlled)
+        } else if game.driving
+            || game.boarding.active()
+            || !game
+                .car
+                .four_wheel()
+                .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none())
+        {
+            Some(Error::InvalidGame)
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            return Err(Rejected { error, vehicle });
+        }
+        let (car, support, owner) = vehicle.into_parts();
+        // The replacements are REAL incoming vehicle values, never placeholders.
+        let original = ParkedHatch {
+            car: std::mem::replace(&mut game.car, car),
+            support: std::mem::replace(&mut game.car_support, support),
+        };
+        self.parked = Some(original);
+        self.city = Some(owner);
+        game.driving = true;
+        Ok(())
+    }
+    /// Caller must reserve the real loose destination BEFORE invoking this
+    /// primitive. Returned CityVehicle owns the same lease and current body;
+    /// publish it once to that reservation. No source dismount placement occurs
+    /// here, and a refusal leaves both owners untouched.
+    pub fn release_control(&mut self, game: &mut Game) -> Result<CityVehicle, Error> {
+        if self.city.is_none() || self.parked.is_none() || !game.driving || game.boarding.active() {
+            return Err(Error::NotControlled);
+        }
+        if self
+            .city
+            .as_ref()
+            .is_some_and(|owner| owner.kind() != game.car.kind())
+        {
+            return Err(Error::InvalidGame);
+        }
+        let original = self.parked.take().expect("checked parked ownership slot");
+        let owner = self.city.take().expect("checked controlled ownership slot");
+        let car = std::mem::replace(&mut game.car, original.car);
+        let support = std::mem::replace(&mut game.car_support, original.support);
+        game.driving = false;
+        Ok(owner.join(car, support))
+    }
+}

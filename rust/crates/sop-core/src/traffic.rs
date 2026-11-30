@@ -251,7 +251,51 @@ pub struct CityVehicle {
     paint: &'static str,
     _allocation: OwnedAllocation,
 }
+/// Linear ownership envelope while the SAME body is controlled elsewhere.
+/// No constructor/Clone exists: splitting preserves the real actor lease,
+/// source paint and retained budget charge until join or actual retirement.
+#[derive(Debug)]
+pub struct CityVehicleOwner {
+    identity: ActorLease,
+    paint: &'static str,
+    kind: VehicleKind,
+    allocation: OwnedAllocation,
+}
+impl CityVehicleOwner {
+    pub fn id(&self) -> CityActorId {
+        self.identity.id()
+    }
+    pub fn paint(&self) -> &str {
+        self.paint
+    }
+    pub fn kind(&self) -> VehicleKind {
+        self.kind
+    }
+    /// Rejoin the owned body/support without allocating or changing identity.
+    pub fn join(self, car: Car, support: Support) -> CityVehicle {
+        CityVehicle {
+            identity: self.identity,
+            car,
+            support,
+            paint: self.paint,
+            _allocation: self.allocation,
+        }
+    }
+}
 impl CityVehicle {
+    pub fn into_parts(self) -> (Car, Support, CityVehicleOwner) {
+        let kind = self.car.kind();
+        (
+            self.car,
+            self.support,
+            CityVehicleOwner {
+                identity: self.identity,
+                paint: self.paint,
+                kind,
+                allocation: self._allocation,
+            },
+        )
+    }
     pub fn id(&self) -> CityActorId {
         self.identity.id()
     }
