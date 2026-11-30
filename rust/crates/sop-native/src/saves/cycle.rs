@@ -175,4 +175,5 @@ pub(super) fn patch(data: SaveData, courier: Option<CourierColour>) -> Result<Sa
 }
 
 #[cfg(test)]
+#[path = "cycle/tests.rs"]
 mod tests;

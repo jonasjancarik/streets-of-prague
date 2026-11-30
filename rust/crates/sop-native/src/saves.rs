@@ -11,11 +11,17 @@ use sop_app::{
 use sop_core::{play::Game, vehicle::FourWheelClass};
 use sop_world::MapIndex;
 use std::{path::PathBuf, sync::Arc};
+#[path = "saves/catalog.rs"]
 pub mod catalog;
+#[path = "saves/cycle.rs"]
 pub mod cycle;
+#[path = "saves/damage.rs"]
 mod damage;
+#[path = "saves/load.rs"]
 pub mod load;
+#[path = "saves/radio.rs"]
 pub mod radio;
+#[path = "saves/restore.rs"]
 pub mod restore;
 
 pub struct Session {
@@ -334,4 +340,5 @@ impl WriteJob {
 }
 
 #[cfg(test)]
+#[path = "saves/tests.rs"]
 mod tests;

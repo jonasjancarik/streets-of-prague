@@ -186,4 +186,5 @@ where
         .map_err(|e| Error::Write(e.into()))
 }
 #[cfg(test)]
+#[path = "load/tests.rs"]
 mod tests;
