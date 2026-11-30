@@ -40,6 +40,7 @@ mod source_data;
 mod source_math;
 pub mod steps;
 pub mod streaming;
+pub mod surveyed_stairs;
 pub mod terrain;
 pub mod terrain_cut;
 pub mod tile_grid;
@@ -245,6 +246,8 @@ pub struct TileMetadata {
     pub walls: Vec<bounded::Barrier>,
     #[serde(default)]
     pub fences: Vec<bounded::Barrier>,
+    #[serde(default)]
+    pub flights: Vec<surveyed_stairs::Flight>,
     #[serde(default)]
     pub terraces: Option<Vec<terrain::Terrace>>,
     #[serde(default, rename = "stepLines")]

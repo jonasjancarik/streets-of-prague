@@ -465,6 +465,22 @@ impl World {
             world.add_bridges()?;
             world.add_tunnels()?;
             world.mesh.append(buildings.unwrap());
+            // The source draws the surveyed treads over the underlying ground
+            // sampler. Keep the same real native sampler used by gameplay; the
+            // appearance of stairs does not flatten or replace collision height.
+            let stairs = crate::surveyed_stairs::prepare(
+                &world.tiles[0].metadata.flights,
+                world.index.reference(),
+                |x, y| Ok(world.ground(x, y)),
+            )?;
+            for (arrays, color) in [
+                (&stairs.body, [0xac, 0xa5, 0x96]),
+                (&stairs.edges, [0xbd, 0xb6, 0xa8]),
+            ] {
+                let mesh = arrays.mesh(color)?;
+                world.surface_triangles += mesh.vertices.len() / 3;
+                world.mesh.append(mesh);
+            }
         }
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
         for (a, b) in if perimeter {
