@@ -1065,8 +1065,9 @@ not an installed native material or complete facade; see
 
 The indexed cutter's bounded step index now preserves source segment bits and
 324 ordered source queries, including stamp rollover, cumulative limits and
-outstanding-result retirement. The full metered cutter/native ground pipeline
-remains open; see [step index](rust-ground-step-index.md).
+outstanding-result retirement. The complete numeric cutter now composes it under
+one budget; native ground publication remains open; see
+[step index](rust-ground-step-index.md).
 
 Recorded sign wall mounting additionally matches 105 source redraws and 27 ray
 cases exactly, with ownership/cancellation/frontier tests. Actual effective wall
@@ -1093,12 +1094,13 @@ qualify runtime atlas stitching or native fonts; see [sign atlases](rust-sign-at
 
 The shared terrain Earcut kernel now meters fallible scratch/output and preserves
 76 direct source cases plus all complete recorded cuts. Arrangement/layer job
-composition remains open; see [triangulation](rust-ground-triangulation.md).
+publication remains open; see [triangulation](rust-ground-triangulation.md).
 
 The shared flat supporting-line arrangement kernel now matches 96 direct source
 cases, every intermediate part, identity and alpha. Its buffers and work are
-fallible/metered, including all ten allocation failures. Outline joining, output
-and complete layer composition remain open; see [terrain cuts](rust-ground-cut.md).
+fallible/metered, including all ten allocation failures. They now join the complete
+numeric cutter; native layer publication remains open; see
+[terrain cuts](rust-ground-cut.md).
 
 The second stone run, after pinning the exact source compiler's coarse footprint
 derivatives, passes all seven footprint jobs. Twenty-five shader comparisons per
@@ -1109,7 +1111,7 @@ gates remain unchanged; the candidate stays uninstalled. Local evidence:
 Outline joining now preserves 168 direct source cases, including canonical
 erase/reinsert identity and twelve explicit open-outline errors. Fallible storage,
 metered probes/simplification and all six allocation failures pass. The complete
-layer's grouping/output/provider/retirement composition remains open; see
+numeric cut's provider/cancellation/native-publication qualification remains open; see
 [terrain cuts](rust-ground-cut.md).
 
 The integration branch additionally passes all eleven private localhost HTTP
@@ -1117,3 +1119,24 @@ tests, including complete HTTP-to-MP3-to-callback bit-exact output and runtime
 cleanup before producer retirement. Post-parse admission is explicitly separate
 from upstream network allocations. No live stations or default Sound attachment
 are admitted; see [radio HTTP](rust-radio-http.md).
+
+`prepare_cut` now composes step indexing, clipping, labels, joining, hole assignment,
+Earcut and indexed output under one carried preparation budget. All 216 source
+jobs and 3,576 ordered calls match exactly. Exact byte/work frontiers, every
+provider failure and sustained scratch retirement pass. Effective provider
+ownership, cancellation and complete native layer publication remain open;
+see [bounded indexed cuts](rust-ground-cut.md).
+
+The integration branch passes all nine stereo-related native tests, including the
+four new real-stereo MP3 cases. Raw packets produce 2,419,200 byte-identical Chrome
+samples; whole-file timing remains a separate failed gate; see
+[stereo qualification](rust-radio-mp3-stereo.md).
+
+Separate sampler diagnosis completes all 63 actual source/native jobs with exact
+repeats. Source implicit sampling equals source coarse gradients. Vulkan samples
+still differ even on exact UV/gradient inputs; actual native DX12 reproduces source
+implicit/coarse samples byte for byte in all seven views. No candidate sampling,
+frozen gate or production backend changed. Full DX12 material qualification and
+backend/performance selection remain separate. Local evidence is under
+`docs/evidence/rust-stage8/stone-sampler-{source,native}-1796046500` and
+`docs/evidence/rust-stage8/stone-sampler-dx12-1796047100`.
