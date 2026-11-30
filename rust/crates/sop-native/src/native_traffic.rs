@@ -36,13 +36,39 @@ pub struct Density {
     pub country: f64,
     pub quiet: bool,
 }
+/// A missing query is never represented by a known-empty street list. Query is
+/// invoked only when a scheduled batch actually constructs a new SpawnSampler,
+/// including after a pending candidate admits and has further attempts left.
+/// The provider validates all ordered receipts and bounds its own allocation
+/// before returning. Candidate duplicates and receipt order must be preserved.
+pub enum Candidates<'a> {
+    Ready(&'a [Arc<DriveEdge>]),
+    Query(&'a mut dyn FnMut() -> Result<Vec<Arc<DriveEdge>>, NetworkError>),
+}
+impl Candidates<'_> {
+    fn load(&mut self, cap: usize) -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
+        let values = match self {
+            Self::Ready(values) => {
+                if values.len() > cap {
+                    return Err(NetworkError::Limit("native traffic candidate references"));
+                }
+                values.to_vec()
+            }
+            Self::Query(query) => query()?,
+        };
+        if values.len() > cap || values.capacity() > cap {
+            return Err(NetworkError::Limit("native traffic candidate references"));
+        }
+        Ok(values)
+    }
+}
 pub struct Frame<'a> {
     pub game: &'a Game,
     pub dt: f64,
     pub clock: f64,
     pub density: Density,
     /// Source tile flattening order and duplicates; never graph.edges() order.
-    pub edges: &'a [Arc<DriveEdge>],
+    pub edges: Candidates<'a>,
     pub offscreen: &'a mut dyn FnMut(f64, f64) -> bool,
     pub profile: Profile,
 }
@@ -620,12 +646,9 @@ impl NativeTraffic {
                 pending.candidate
             } else {
                 if sampler.is_none() {
-                    if frame.edges.len() > graph.budget().limits().candidates {
-                        return Err(NetworkError::Limit("native traffic candidate references"));
-                    }
                     sampler = Some(SpawnSampler::new(
                         graph,
-                        frame.edges.to_vec(),
+                        frame.edges.load(graph.budget().limits().candidates)?,
                         SpawnKind::Ordinary,
                     )?);
                 }

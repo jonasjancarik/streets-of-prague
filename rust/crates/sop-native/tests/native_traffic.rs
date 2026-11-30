@@ -48,7 +48,7 @@ fn frame<'a>(
             country: 1.,
             quiet: false,
         },
-        edges,
+        edges: Candidates::Ready(edges),
         offscreen,
         profile: Profile::NativeKnownActors,
     }
@@ -468,4 +468,91 @@ fn missing_selected_ground_retains_exact_candidate_until_real_readiness() {
     assert_eq!(n, c["spawnDraws"].as_u64().unwrap() as usize);
     assert_eq!(t.poses()[0].x, 73.);
     assert!(t.status()["pending"].is_null());
+}
+
+#[test]
+fn ordered_candidate_query_runs_only_for_an_actual_new_sampler() {
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let edges = [g.edges()[0].clone(), g.edges()[1].clone()];
+    let game = Game::default();
+    let world = Flat { ready: true };
+    let mut t = NativeTraffic::new(&g, ids, Limits::default()).unwrap();
+    let queries = Cell::new(0);
+    let mut query = || {
+        queries.set(queries.get() + 1);
+        Ok(edges.to_vec())
+    };
+    let mut offscreen = |_, _| false;
+    let mut n = 0;
+    let mut random = || {
+        let value = c["random"][n].as_f64().unwrap_or(0.5);
+        n += 1;
+        value
+    };
+    let mut input = frame(&game, &edges, &mut offscreen);
+    input.edges = Candidates::Query(&mut query);
+    input.density.graphics *= 2.;
+    t.initialize(&g, &world, &mut input, &mut random, &mut |_| false)
+        .unwrap();
+    assert_eq!(queries.get(), 1);
+    assert_eq!(t.status()["remaining_attempts"], 2);
+    for _ in 0..60 {
+        t.step(
+            &g,
+            &world,
+            &mut input,
+            &mut || panic!("blocked constructor reroll"),
+            &mut |_| false,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        queries.get(),
+        1,
+        "pending body queried candidates every step"
+    );
+    t.step(&g, &world, &mut input, &mut random, &mut |_| true)
+        .unwrap();
+    assert_eq!(
+        queries.get(),
+        2,
+        "resumed batch did not obtain fresh ordered candidates for its remaining attempt"
+    );
+    assert_eq!(t.status()["initial_complete"], true);
+    for _ in 0..16 {
+        t.step(&g, &world, &mut input, &mut random, &mut |_| true)
+            .unwrap();
+    }
+    assert_eq!(
+        queries.get(),
+        2,
+        "movement-only frames rebuilt the candidate list"
+    );
+}
+
+#[test]
+fn unavailable_candidate_query_is_a_latched_error_not_an_empty_road() {
+    let (g, _receipt, ids) = setup();
+    let mut t = NativeTraffic::new(&g, ids, Limits::default()).unwrap();
+    let game = Game::default();
+    let mut offscreen = |_, _| false;
+    let error = sop_core::network::NetworkError::Invalid("missing actual graph receipt");
+    let mut query = || Err(error);
+    let mut input = frame(&game, &[], &mut offscreen);
+    input.edges = Candidates::Query(&mut query);
+    assert_eq!(
+        t.initialize(
+            &g,
+            &Flat { ready: true },
+            &mut input,
+            &mut || panic!("missing graph used RNG"),
+            &mut |_| panic!()
+        )
+        .unwrap_err(),
+        error
+    );
+    assert_eq!(t.fault(), Some(error));
+    assert!(t.agents().is_empty());
 }
