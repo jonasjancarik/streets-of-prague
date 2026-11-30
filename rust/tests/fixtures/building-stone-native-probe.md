@@ -193,3 +193,48 @@ diagnostic capture; `substitution_qualified` and `native_qualified` remain
 false. A subsequent substitution requires observed operation evidence and then
 the unchanged full frozen130 every-pixel gates; failure to reproduce source
 must remain explicit. Root owns all GPU execution. No benchmarks or host edits.
+
+### DX12 diagnostic control
+
+The actual source/native sampler captures `1796046500` completed all63 jobs.
+Within each backend, implicit exactly equals its own coarse-gradient sample;
+source coarse and Native Vulkan coarse still differ. At wall00-front,693
+covered pixels have bit-identical captured UV plus all four coarse-gradient
+scalars across backends;599 of those sampled RGBs differ (maximum red
+.0027619004). Wall16-front has490 changed samples among560 such pixels
+(maximum red .0032044053). These recorded-input observations narrow the issue
+beyond coordinate drift, without proving a particular driver's filter scheme.
+Actual WebGPU sampler descriptors agree: linear min/mag/mips, repeat U/V,
+clamp W, LOD0–32, anisotropy4. Pinned Dawn's D3D12 implementation uses zero bias
+and the standard anisotropic filter; cached wgpu-hal's Vulkan mapping uses
+zero-default bias and anisotropy enabled/max4. Matching descriptors do not
+guarantee cross-backend anisotropic filtering numerics: the
+[Vulkan sampling specification](https://github.khronos.org/Vulkan-Site/spec/latest/chapters/textures.html#textures-texel-anisotropic-filtering)
+leaves the scheme implementation-dependent. The Vulkan frozen gate remains
+failed; no approximate filter or tolerance change is admitted.
+
+`--backend dx12` is an explicit **sampler diagnostic only** control. It requires
+`--sampler-source`, restricts instance creation to DX12, asserts the actual
+adapter backend and rejects software adapters. Missing or `--backend vulkan`
+keeps the original Vulkan route; the frozen130 route cannot select DX12.
+All canonical inputs, eight diagnostic pipelines, original candidate shader,
+ten mip hashes and63 observations are otherwise identical. No host/native
+application backend is changed. The cached locked feature tree already enables
+wgpu(default)→dx12→wgpu-core/dx12; no dependencies, versions or features changed.
+
+Reuse the completed source capture, build the example, then run CPU preflight:
+
+```text
+node scripts/rust-native-stone-gpu.mjs --plan --backend dx12 --exe rust/target/debug/examples/stone_gpu.exe --assets public --geometry ABS_GEOMETRY --sampler-source ABS_SOURCE_CAPTURE
+```
+
+Only the integration owner's serialized GPU lease runs the same command with
+`--gpu-authorized` and a fresh `--out`. The report records requested and actual
+backends, including failure. Adapter/device/preparation Result errors preserve
+their complete chain; textual initialization/validation panics are recorded as
+failed/incomplete with their message. There is no alternate-backend fallback.
+DX12 compiler settings remain wgpu30.0.2's cached default **Auto**, which may
+select cached DXC or FXC; the report records that request and explicitly does
+not claim an unexposed actual compiler identity. No DLL retrieval, compiler
+override or install is added. Failure to initialize or reproduce source is
+an explicit diagnostic result, never source/material/performance admission.

@@ -2,6 +2,8 @@
 mod building_stone_frame;
 use sop_render::sky_textures;
 use sop_world::Vertex;
+#[path = "../examples/support/stone_backend.rs"]
+mod backend;
 #[path = "../src/building_plaster_base.rs"]
 #[allow(dead_code)]
 mod building_plaster_base;
@@ -37,6 +39,35 @@ mod reference;
 mod sampler_reference;
 use building_stone_frame::{HOT_BYTES, StoneTransforms, TRANSFORM_BYTES};
 const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
+#[test]
+fn backend_control_is_explicit_diagnostic_only_and_rejects_actual_fallback() {
+    use backend::ProbeBackend as B;
+    assert_eq!(B::parse(None, false).unwrap(), B::Vulkan);
+    assert_eq!(
+        B::parse(Some("vulkan"), false).unwrap().backends(),
+        wgpu::Backends::VULKAN
+    );
+    assert!(B::parse(Some("dx12"), false).is_err());
+    let d = B::parse(Some("dx12"), true).unwrap();
+    assert_eq!(d.name(), "dx12");
+    assert_eq!(d.backends(), wgpu::Backends::DX12);
+    d.require_actual(wgpu::Backend::Dx12).unwrap();
+    assert!(d.require_actual(wgpu::Backend::Vulkan).is_err());
+    assert!(d.require_actual(wgpu::Backend::Gl).is_err());
+    assert!(B::Vulkan.require_actual(wgpu::Backend::Dx12).is_err());
+    for bad in ["DX12", "all", "gl", ""] {
+        assert!(B::parse(Some(bad), true).is_err());
+    }
+    assert_eq!(
+        backend::panic_message(&"exact adapter failure"),
+        "exact adapter failure"
+    );
+    assert_eq!(
+        backend::panic_message(&"exact DLL failure".to_owned()),
+        "exact DLL failure"
+    );
+    assert!(backend::panic_message(&42u32).contains("non-text"));
+}
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,

@@ -1,5 +1,7 @@
 //! PRIVATE isolated source comparison; never installs or hides coarse geometry.
 //! CPU --plan; device access requires root serialized lease --gpu-authorized.
+#[path = "support/stone_backend.rs"]
+mod backend;
 #[path = "../src/building_plaster_base.rs"]
 mod building_plaster_base;
 #[path = "../src/building_plaster_mips.rs"]
@@ -56,7 +58,7 @@ const PROBE_LOGICAL_CAP: u64 = 2 * (4_755_432 + 17_907_008) + 720_944 + MIP_READ
 const _: () = assert!(PROBE_LOGICAL_CAP < 64 * 1024 * 1024);
 const OUTPUT_WGSL: &str = include_str!("support/stone_output.wgsl");
 fn candidate_hashes() -> Value {
-    json!({"native_runner":hex(&canonical_hash::sha256(include_bytes!("stone_gpu.rs"))),"stone_shader":hex(&canonical_hash::sha256(gpu::WGSL.as_bytes())),"kit":hex(&canonical_hash::sha256(include_bytes!("../src/building_stone_gpu.rs"))),"transforms":hex(&canonical_hash::sha256(include_bytes!("../src/building_stone_frame.rs"))),"reference_reader":hex(&canonical_hash::sha256(include_bytes!("support/stone_reference.rs"))),"frame_adapter":hex(&canonical_hash::sha256(include_bytes!("support/stone_frame.rs"))),"comparator":hex(&canonical_hash::sha256(include_bytes!("support/stone_compare.rs"))),"output_adapter":hex(&canonical_hash::sha256(OUTPUT_WGSL.as_bytes())),"grade":hex(&canonical_hash::sha256(sop_render::grade::WGSL.as_bytes()))})
+    json!({"backend_guard":hex(&canonical_hash::sha256(include_bytes!("support/stone_backend.rs"))),"native_runner":hex(&canonical_hash::sha256(include_bytes!("stone_gpu.rs"))),"stone_shader":hex(&canonical_hash::sha256(gpu::WGSL.as_bytes())),"kit":hex(&canonical_hash::sha256(include_bytes!("../src/building_stone_gpu.rs"))),"transforms":hex(&canonical_hash::sha256(include_bytes!("../src/building_stone_frame.rs"))),"reference_reader":hex(&canonical_hash::sha256(include_bytes!("support/stone_reference.rs"))),"frame_adapter":hex(&canonical_hash::sha256(include_bytes!("support/stone_frame.rs"))),"comparator":hex(&canonical_hash::sha256(include_bytes!("support/stone_compare.rs"))),"output_adapter":hex(&canonical_hash::sha256(OUTPUT_WGSL.as_bytes())),"grade":hex(&canonical_hash::sha256(sop_render::grade::WGSL.as_bytes()))})
 }
 struct ThreadWake(std::thread::Thread);
 impl Wake for ThreadWake {
@@ -109,7 +111,14 @@ struct Device {
 impl Device {
     fn request(adapter: &wgpu::Adapter, profile: Profile) -> Result<Self> {
         let caps = Capabilities::inspect(adapter, profile);
-        let (device, queue) = block_on(adapter.request_device(&caps.device_descriptor()))??;
+        let (device, queue) = block_on(adapter.request_device(&caps.device_descriptor()))
+            .context("bounded explicit-backend device request")?
+            .with_context(|| {
+                format!(
+                    "request {:?} device with default cached compiler settings; no alternate backend",
+                    adapter.get_info().backend
+                )
+            })?;
         let owner = Arc::new(());
         let loss = device_loss::DeviceLossState::install_at_creation(&device, &owner);
         let errors = Arc::new(Mutex::new(Vec::new()));
@@ -697,6 +706,7 @@ fn actual(
 }
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
+    let mut backend_name = None;
     let (mut plan, mut authorized, mut assets, mut geometry, mut out, mut sampler_source) =
         (false, false, None, None, None, None);
     while let Some(a) = args.next() {
@@ -709,6 +719,10 @@ fn main() -> Result<()> {
             "--sampler-source" => {
                 sampler_source = Some(PathBuf::from(args.next().context("--sampler-source")?))
             }
+            "--backend" => {
+                ensure!(backend_name.is_none(), "duplicate --backend");
+                backend_name = Some(args.next().context("--backend value")?);
+            }
             _ => anyhow::bail!("unknown argument {a}"),
         }
     }
@@ -716,6 +730,7 @@ fn main() -> Result<()> {
         plan ^ authorized,
         "choose CPU --plan OR root lease --gpu-authorized"
     );
+    let backend = backend::ProbeBackend::parse(backend_name.as_deref(), sampler_source.is_some())?;
     let assets = assets.context("explicit --assets public directory")?;
     let geometry = geometry.context("explicit --geometry canonical CPU export directory")?;
     let r = reference::Reference::load()?;
@@ -759,7 +774,7 @@ fn main() -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &json!({"gpu_executed":false,"native_qualified":false,"candidate_source_hashes":candidate_hashes(),"jobs":130,"bundle_decoded_sha256":std::str::from_utf8(reference::BUNDLE_SHA)?,"geometry_gpu_bytes":gp.gpu,"geometry_cpu_reserved_bytes":gp.cpu,"geometry_buffers":gp.buffers,"empty_stone_packets":gp.empty,"kit_payload_bytes":4_755_432,"shared_payload_bytes_counted_once":gpu::ReadyShared::payload_bytes(),"canonical_bank_cpu_bytes":bank.retained_cpu_bytes(),"canonical_plaster_cpu_bytes":base.retained_cpu_bytes(),"canonical_plaster_source_version":base.source_version(),"canonical_plaster_decode_regression_budget":building_plaster_base::CANONICAL_DECODE_REGRESSION_BUDGET,"encoded_input_overlap_bytes":encoded.len()+encoded_bank.len(),"fixture_decoded_bytes":45_014_762,"fixture_decoded_cap":67_108_864,"fixture_json_heap":"reference tool separately allocated, no general64MiB JSON heap assertion","depth":"source Depth24Plus; host Depth32Float unqualified","portable":"canonical2760 exceeds2048 profile; no browser inference"})
+                &json!({"gpu_executed":false,"native_qualified":false,"requested_backend":backend.name(),"actual_backend":null,"candidate_source_hashes":candidate_hashes(),"jobs":130,"bundle_decoded_sha256":std::str::from_utf8(reference::BUNDLE_SHA)?,"geometry_gpu_bytes":gp.gpu,"geometry_cpu_reserved_bytes":gp.cpu,"geometry_buffers":gp.buffers,"empty_stone_packets":gp.empty,"kit_payload_bytes":4_755_432,"shared_payload_bytes_counted_once":gpu::ReadyShared::payload_bytes(),"canonical_bank_cpu_bytes":bank.retained_cpu_bytes(),"canonical_plaster_cpu_bytes":base.retained_cpu_bytes(),"canonical_plaster_source_version":base.source_version(),"canonical_plaster_decode_regression_budget":building_plaster_base::CANONICAL_DECODE_REGRESSION_BUDGET,"encoded_input_overlap_bytes":encoded.len()+encoded_bank.len(),"fixture_decoded_bytes":45_014_762,"fixture_decoded_cap":67_108_864,"fixture_json_heap":"reference tool separately allocated, no general64MiB JSON heap assertion","depth":"source Depth24Plus; host Depth32Float unqualified","portable":"canonical2760 exceeds2048 profile; no browser inference"})
             )?
         );
         if let Some(input) = &sampler_input {
@@ -775,9 +790,10 @@ fn main() -> Result<()> {
     let out = out.context("fresh --out")?;
     ensure!(!out.exists(), "preserve existing evidence");
     fs::create_dir_all(&out)?;
+    let mut actual_backend = None;
     let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
+            backends: backend.backends(),
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -785,7 +801,16 @@ fn main() -> Result<()> {
             compatible_surface: None,
             force_fallback_adapter: false,
             ..Default::default()
-        }))??;
+        }))
+        .context("bounded explicit-backend adapter request")?
+        .with_context(|| {
+            format!(
+                "request explicit {} adapter; no backend fallback",
+                backend.name()
+            )
+        })?;
+        actual_backend = Some(adapter.get_info().backend);
+        backend.require_actual(adapter.get_info().backend)?;
         ensure!(
             adapter.get_info().device_type != wgpu::DeviceType::Cpu,
             "actual hardware required"
@@ -796,15 +821,28 @@ fn main() -> Result<()> {
             actual(&adapter, &r, &geometry, &base, &bank, &out)
         }
     }));
-    let report = match attempt {
+    let mut report = match attempt {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             json!({"all_device_gates_pass":false,"native_qualified":false,"incomplete":true,"error":format!("{e:#}")})
         }
-        Err(_) => {
-            json!({"all_device_gates_pass":false,"native_qualified":false,"incomplete":true,"panic":true})
+        Err(payload) => {
+            json!({"all_device_gates_pass":false,"native_qualified":false,"incomplete":true,"panic":true,"panic_message":backend::panic_message(payload.as_ref())})
         }
     };
+    report["requested_backend"] = json!(backend.name());
+    report["actual_backend"] = json!(actual_backend.map(|b| format!("{b:?}")));
+    report["dx12_compiler_requested"] = json!(if backend == backend::ProbeBackend::Dx12 {
+        Some(format!(
+            "{:?}",
+            wgpu::Dx12BackendOptions::default().shader_compiler
+        ))
+    } else {
+        None
+    });
+    report["dx12_compiler_note"] = json!(
+        "wgpu default Auto may choose cached DXC or FXC; this report does not identify an unexposed actual compiler selection"
+    );
     save(
         &out.join(if sampler_input.is_some() {
             "native-stone-sampler.json"
