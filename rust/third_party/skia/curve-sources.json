@@ -1,0 +1,77 @@
+{
+  "scope": "private configured conic/analytic quadratic prerequisites; no curve Draw or AA admission",
+  "revision": "3279352fdf1fbbd01a6dd024a52d3f178a6d5f07",
+  "chromium": "refs/tags/158.0.8127.89",
+  "licenses": [
+    "LICENSE",
+    "../chromium/LICENSE"
+  ],
+  "sources": [
+    {
+      "project": "skia",
+      "path": "src/core/SkGeometry.cpp",
+      "sha256": "0011e5054c4b3c7a5e2c2951c93a609019b0ff2b1d4f315b1961fdf9118523d6",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkGeometry.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkGeometry.h",
+      "sha256": "0849e6bbe87e1bbae4bfc890d8ffb05870627d0736b6c5c83bcbb3b36fd0fe8b",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkGeometry.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkPointPriv.h",
+      "sha256": "337cdbde10fc08d9238dc19b97ea0a3e9af0ff57f038c72377f2817ab4195e04",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkPointPriv.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkAnalyticEdge.cpp",
+      "sha256": "37e8b5d840de18358b97aab4aebc51f7901c1ebd1fb6507eec26219adfde53b1",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkAnalyticEdge.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkAnalyticEdge.h",
+      "sha256": "ef84bb3acf42b8a9fb891f745b53eba319777dd30823e719f983d6c27920c7a7",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkAnalyticEdge.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkEdgeBuilder.cpp",
+      "sha256": "1261e0d4cc6b4f4b38fdb4de8c8fcfe39927673f059bea6e871c31f5d48f7f68",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkEdgeBuilder.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkEdgeClipper.cpp",
+      "sha256": "0282c8fb2df9be39f599622fc68549e2f0fdfba390be5d71c4f63bb65661d88c",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkEdgeClipper.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkEdgeClipper.h",
+      "sha256": "18f6cc35758c02fbcc03103a4ce953203b5f10e01628c7391a14086f2dd12fb2",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkEdgeClipper.h"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkScan_AAAPath.cpp",
+      "sha256": "32207e8ff3afff2a56cdc4998eea36a5b7f45c2af0dd169341e2ed4c447f3d17",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkScan_AAAPath.cpp"
+    },
+    {
+      "project": "skia",
+      "path": "src/core/SkMathPriv.h",
+      "sha256": "784d519fdfd08137d44725fcfda5a39e34878dfe3aef6b61a59a26fd19c18df2",
+      "url": "https://skia.googlesource.com/skia/+/3279352fdf1fbbd01a6dd024a52d3f178a6d5f07/src/core/SkMathPriv.h"
+    },
+    {
+      "project": "chromium",
+      "path": "skia/config/SkUserConfig.h",
+      "sha256": "fadc9f4b6a5265745c94f16db9cd5a68e6c551fbf0af46ecb78f0586c0dbb244",
+      "url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/skia/config/SkUserConfig.h?format=TEXT"
+    }
+  ]
+}
