@@ -47,6 +47,15 @@ fn actual_prague_stairs_draw_in_world_and_match_source_factory() -> Result<()> {
         .iter()
         .flat_map(|c| &c.vertices)
         .collect::<Vec<_>>();
+    // Source ground.finish() lights ordinary ground straight up. The actual
+    // stair-source comparison below still requires authored riser/nose normals.
+    let road_colors = [[0.13, 0.145, 0.16], [0.23, 0.24, 0.25], [0.43, 0.42, 0.39]];
+    let road_vertices = raw_world_vertices
+        .iter()
+        .filter(|v| road_colors.contains(&v.color))
+        .collect::<Vec<_>>();
+    assert!(!road_vertices.is_empty());
+    assert!(road_vertices.iter().all(|v| v.normal == [0., 1., 0.]));
     for arrays in [&actual.body, &actual.edges] {
         for &i in &arrays.index {
             let p = arrays.position[i as usize];

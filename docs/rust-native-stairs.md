@@ -44,3 +44,9 @@ car-road edges across tiles 2_1 and 2_2. The former north-end stairs remain a us
 walking/eye-height visual check. Adaptive subdivision and complete native ground
 layer composition remain separate work; this slice installs the missing visible
 surveyed stairs without substituting new terrain heights.
+
+The follow-on ground lighting correction matches source `ground.finish()`:
+ordinary streamed earth (lattice or TIN) and draped street/pavement layers use
+upward normals. This removes artificial triangle-by-triangle lighting facets
+without moving a vertex or changing a height query. Step walls, buildings,
+authored stair risers and nose strips keep their own normals.

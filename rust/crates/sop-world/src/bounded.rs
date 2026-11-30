@@ -290,11 +290,17 @@ impl World {
             None
         };
         if !perimeter {
-            let terrain = if let Some(tin) = &world.tin {
+            let mut terrain = if let Some(tin) = &world.tin {
                 tin.mesh(world.index.reference())
             } else {
                 world.lattice_mesh(&mut cut_index)?
             };
+            // Source ground.finish() uses up normals after draping. Sloping
+            // per-triangle normals turn the native lattice into shaded facets.
+            // Walls, buildings and authored stairs are appended separately.
+            for vertex in &mut terrain.vertices {
+                vertex.normal = [0., 1., 0.];
+            }
             world.terrain_triangles = terrain.vertices.len() / 3;
             world.mesh.append(terrain);
         }
@@ -457,6 +463,11 @@ impl World {
             }
         }
         world.surface_triangles = mesh.vertices.len() / 3;
+        if !perimeter {
+            for vertex in &mut mesh.vertices {
+                vertex.normal = [0., 1., 0.];
+            }
+        }
         world.mesh.vertices.extend(mesh.vertices);
         if !perimeter {
             world.add_steps()?;
