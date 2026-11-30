@@ -215,6 +215,7 @@ struct MenuCandidate {
     prepared: saves::load::Prepared,
     poses: presentation::ForegroundPoses,
     player: native_player_vehicle::NativePlayerVehicle,
+    traffic: Option<native_traffic::NativeTraffic>,
     motion: Option<(
         native_motion::NativeMotion,
         native_motion_bridge::NativeMotionBridge,
@@ -964,6 +965,24 @@ impl App {
                     key,
                 )
             };
+        let traffic = if motion.is_some() {
+            let graph = &self
+                .streaming
+                .as_ref()
+                .context("cycle graph absent")?
+                .navigation
+                .drive;
+            Some(native_traffic::NativeTraffic::new(
+                graph,
+                self.city_ids
+                    .as_ref()
+                    .context("cycle host identities absent")?
+                    .clone(),
+                Default::default(),
+            )?)
+        } else {
+            None
+        };
         let cycles = self
             .cycle_visuals
             .as_ref()
@@ -985,6 +1004,7 @@ impl App {
             prepared,
             poses,
             player,
+            traffic,
             motion,
             appearance,
             bodies,
@@ -1036,6 +1056,7 @@ impl App {
             poses,
             epoch,
             player,
+            traffic,
             motion,
             appearance,
             bodies,
@@ -1050,7 +1071,7 @@ impl App {
         let retired = (
             std::mem::replace(&mut self.game, prepared.game),
             std::mem::replace(&mut self.player_vehicle, player),
-            self.city_traffic.take(),
+            std::mem::replace(&mut self.city_traffic, traffic),
             std::mem::replace(&mut self.city_motion, motion),
             self.city_crowd.take(),
             self.cycle_contacts.take(),

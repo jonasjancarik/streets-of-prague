@@ -1,5 +1,26 @@
 # Native cycle adapter checkpoints
 
+## Controlled player integration, 30 November
+
+The native `--cycles` path now connects source Bike/Moto controls, ordinary E
+quick seating/exit, same-lease loose ownership, actual SELF rendering and
+source-compatible cycle saves. The original hatch remains a real parked body.
+Scene loads prepare the complete candidate before exact-document auto writes,
+then install Game, player ownership, Motion/Bridge, Traffic and picture inputs
+together. Physical remains the only handling mode. Courier-carry player admission
+is still refused until the carried-box consumer is connected.
+
+Device qualification is running with `scripts/rust-cycle-mount-smoke.mjs`.
+The first receipt `1796078745428-31916`, binary
+`e726911666c29c6dfd8fd8a91239e9b87d2cf89989736c214a8deaa0f36afa7b`,
+stopped at startup with `city presentation owners disagree`: the prepared Motion
+existed before Traffic was created. Traffic is now prepared before the auto write
+and installed in the same scene transaction. This failed receipt remains intact;
+it provides no mounted movement, appearance or performance acceptance.
+
+The ownership-preparation notes below describe their earlier checkpoints;
+remaining device and broader gameplay gates are recorded separately.
+
 NativeTraffic now has additive initialize_vehicles and step_with_vehicles entry points. VehicleAdmission carries actual Wardrobe and spare ejection capacity supplied by the owning Crowd. Resource callback receives the genuine VehicleNeed, including courier colour. Old initialize/step/people/external overloads keep their four-wheel constructor gates and default behavior.
 
 This explicit preview reserves at most7 future ejected people alongside ambient1/capacity8, below the source simple rider pool64. Before constructor RNG, admission counts every mounted traffic/external loose rider, preserves the future shared CityIds and refuses a cycle if the actual remaining person reserve is insufficient. It retains the exact selected candidate. No person lease is consumed until actual source throwRider. This is a bounded integration preview, not full source-population/performance qualification.
