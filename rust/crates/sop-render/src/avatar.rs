@@ -120,7 +120,8 @@ pub fn validate_source(source: &PreparedAvatar, limits: &wgpu::Limits) -> Result
             && limits.max_bindings_per_bind_group >= 4
             && limits.max_uniform_buffers_per_shader_stage >= 3
             && limits.max_sampled_textures_per_shader_stage >= 2
-            && limits.max_samplers_per_shader_stage >= 1,
+            && limits.max_samplers_per_shader_stage >= 1
+            && limits.max_inter_stage_shader_variables >= 5,
         "avatar vertex/uniform/material limits unsupported"
     );
     ensure!(

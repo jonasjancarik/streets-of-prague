@@ -71,6 +71,10 @@ fn actual_materials_authored_chains_and_unchanged_streams_fit_native_and_portabl
             max_bind_groups: 2,
             ..Default::default()
         },
+        wgpu::Limits {
+            max_inter_stage_shader_variables: 4,
+            ..Default::default()
+        },
     ] {
         assert!(validate_source(&p, &bad).is_err());
     }

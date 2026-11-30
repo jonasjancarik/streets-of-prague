@@ -362,6 +362,51 @@ device. Existing hatch, canopy and tunnel CPU shader regressions pass. These are
 component checks; actual device preparation, cold traversal, view changes and
 native avatar/material images belong to the integration owner.
 
+## Source material math qualification
+
+The detailed shader now uses Three187's default WebGPU material roughness:
+`min(1, max(base, .045) + max(abs(dNormalView/dx), abs(dNormalView/dy)))`.
+It previously used a fixed .0525 floor and omitted geometry roughness. The
+normal derivative is taken from the normalized, unperturbed view-space skin
+normal, not a normal-map result or a camera-independent world-axis maximum.
+Core's centered perspective VP rows reconstruct view rotation per vertex; one
+extra view-normal varying keeps this exact space without changing camera80,
+body5264/phone5376, vertex strides or Ready APIs. The five-varying requirement is
+included in device preflight and fits the negotiated Portable CPU limit check.
+This reconstruction is qualified for Core's centered perspective camera, not
+off-axis/VR projections.
+
+The GGX helper preserves current source alpha/floor, Schlick, correlated Smith
+visibility, distribution and operation order. Normal-map derivative frames
+preserve actual tangent/bitangent back-face treatment, mirrored UVs and the
+degenerate-frame path. That sign behavior was already correct; its source
+provenance is now tested directly. Native ambient/sun/environment inputs remain
+an explicit lighting approximation rather than full source scene illumination.
+
+`rust-reference-avatar-material.mjs` extracts and executes the actual installed
+Three187 TSL callbacks with a numeric CPU-node adapter. It records source hashes
+and 24 roughness, 36 GGX, 12 normal-map/front/back/mirrored/degenerate and six
+camera cases. A separate test-only evaluator executes the actual parsed WGSL
+Naga helper IR, rejecting unsupported operations instead of substituting a second
+handwritten shader formula. Geometry roughness matches within 2e-7, mapped
+normals/view rotation within 2e-6 and GGX within 2e-5 relative-plus-absolute bounds.
+These are CPU math checks, not GPU pixel/image or performance acceptance.
+
+## Eye-view source audit
+
+Source `cutAway('rocketbox')` uses the shared world `CUTAWAY` cylinder. Ordinary
+eye view sets that radius to zero; it is not a self-head mask. LifeSize retains
+the self actor even inside the crowd's near-camera exclusion. Source main places
+the on-foot camera .30 m ahead normally, easing at rate14, or .16 m ahead near a
+wall; eye height follows ground + walker lift/perch +1.75, with source gait motion.
+Near is .2 m on the street and .055 near a wall. The producer handles this before
+material rendering. The separate headset path disables self life-size drawing;
+that policy must not be generalized to ordinary desktop eye view.
+
+The integration owner owns the source camera producer and actual eye-view images.
+There is no invented per-head discard in the detailed material. World cutaway,
+headset support and first-person camera correctness remain separately qualified.
+
 ## Source player seat/cabin fit
 
 `AvatarDriverSeats::prepare(car_drivers_glb)` reads the actual three baked donor
