@@ -977,8 +977,10 @@ pass. Effective input selection, preparation peak and native provider admission
 remain open; see
 [ground composition](rust-ground-height.md).
 The source subdivision primitive now matches 113 exact topology/extra/call-order
-cases under one metered twelve-pass resource budget. Bend/refinement caching,
-cuts/conformity and the complete native adaptive ground builder remain required;
+cases under one metered twelve-pass resource budget. Bend/road refinement and
+caching additionally match 220 isolated source cases and 45,819 ordered calls
+with that same budget. Step/raster refinement, cuts/conformity and the complete
+native adaptive ground builder remain required;
 see [ground subdivision](rust-ground-subdivision.md).
 
 Traffic-sign catalogue/ownership/post placement now preserves 424 posts and

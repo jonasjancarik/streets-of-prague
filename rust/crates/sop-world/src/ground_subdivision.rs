@@ -1,6 +1,8 @@
 //! Exact source ground.ts subdivision, before adaptive height/cut/edge draping.
 //! Consumes unpublished owned geometry; any failure drops all partial output.
 use std::mem::size_of;
+mod bending;
+pub use bending::{BendSettings, BendSource, prepare_bent};
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub vertices: usize,
@@ -209,10 +211,25 @@ impl Midpoints {
 /// provider; its own data/cache work is a separate caller admission until the
 /// complete adaptive height/cut/edge pipeline is prepared together.
 pub fn prepare<E>(
+    g: Geometry,
+    max: f64,
+    also: Option<impl FnMut(&[[f64; 3]], usize, usize, f64) -> Result<bool, E>>,
+    limits: Limits,
+) -> Result<Prepared, Error<E>> {
+    let also = also.map(|mut f| {
+        move |p: &[[f64; 3]], i, j, d2, _: &mut Budget| f(p, i, j, d2).map_err(Error::Refine)
+    });
+    prepare_with(g, max, also, limits, 0, 0)
+}
+fn prepare_with<E>(
     mut g: Geometry,
     max: f64,
-    mut also: Option<impl FnMut(&[[f64; 3]], usize, usize, f64) -> Result<bool, E>>,
+    mut also: Option<
+        impl FnMut(&[[f64; 3]], usize, usize, f64, &mut Budget) -> Result<bool, Error<E>>,
+    >,
     limits: Limits,
+    extra_bytes: usize,
+    extra_work: usize,
 ) -> Result<Prepared, Error<E>> {
     let hard = Limits::default();
     if limits.vertices > hard.vertices
@@ -245,9 +262,10 @@ pub fn prepare<E>(
             + size_of::<Prepared>()
             + size_of::<Budget>()
             + size_of::<Midpoints>()
-            + size_of::<Vec<usize>>(),
+            + size_of::<Vec<usize>>()
+            + extra_bytes,
     )?;
-    b.take(g.positions.len() + g.indices.len())?;
+    b.take(g.positions.len() + g.indices.len() + extra_work)?;
     if !g
         .positions
         .iter()
@@ -280,7 +298,7 @@ pub fn prepare<E>(
                     true
                 } else if let Some(refine) = &mut also {
                     b.take(1)?;
-                    refine(&g.positions, i, j, d2).map_err(Error::Refine)?
+                    refine(&g.positions, i, j, d2, &mut b)?
                 } else {
                     false
                 };
