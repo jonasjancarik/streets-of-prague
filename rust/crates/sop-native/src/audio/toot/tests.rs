@@ -159,13 +159,13 @@ fn all_resources_precede_clock_rng_invalid_provider_releases_reservation() {
     assert_eq!(
         c.submit(
             Input {
-                kind: Kind::Heavy,
+                kind: Kind::Bike,
                 ..input()
             },
-            || panic!(),
-            || panic!()
+            || 0,
+            || panic!("a source bell takes no pitch draw")
         ),
-        Submit::UnsupportedKind
+        Submit::Queued
     );
 }
 #[test]
@@ -231,13 +231,162 @@ fn submission_render_retirement_and_epoch_do_not_allocate_or_release_pcm_owners(
     let (mut sound, mut voice) = audio::traffic_test_support::context();
     sound.sync_source_state(gate(), false);
     rms(&mut voice, 128);
-    audio::traffic_test_support::audit_allocations(|| {
-        assert_eq!(sound.toot(input()), Submit::Queued);
-        sound.begin_epoch(55);
-        assert!(rms(&mut voice, 4410) > 0.001);
-        rms(&mut voice, 44100);
+    for kind in [Kind::Car, Kind::Heavy, Kind::Moto, Kind::Bike] {
+        audio::traffic_test_support::audit_allocations(|| {
+            assert_eq!(sound.toot(Input { kind, ..input() }), Submit::Queued);
+            sound.begin_epoch(55);
+            assert!(rms(&mut voice, 4410) > 0.001);
+            rms(&mut voice, 44100);
+            assert_eq!(sound.toot_stats().reserved, 0);
+        });
+    }
+}
+
+#[test]
+fn actual_source_cycle_family_recipes_keep_their_notes_rng_and_bell_schedule() {
+    let data: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../../tests/fixtures/cycle-toot.json"
+    ))
+    .unwrap();
+    for case in data["cases"].as_array().unwrap() {
+        let i = &case["input"];
+        let kind = match i["kind"].as_str().unwrap() {
+            "bike" => Kind::Bike,
+            "moto" => Kind::Moto,
+            _ => Kind::Heavy,
+        };
+        let (mut c, _) = Control::new();
+        c.set_state(Gate {
+            on: i["on"].as_bool().unwrap_or(true),
+            ..gate()
+        });
+        let reads = Cell::new(0);
+        let draws = Cell::new(0);
+        let submitted = c.submit(
+            Input {
+                kind,
+                distance: i["d"].as_f64().unwrap(),
+                east: i["dx"].as_f64().unwrap(),
+                north: i["dy"].as_f64().unwrap(),
+                long: i["long"].as_bool().unwrap(),
+                right: i["right"].as_object().map(|r| EarRight {
+                    x: r["x"].as_f64().unwrap(),
+                    z: r["z"].as_f64().unwrap(),
+                }),
+            },
+            || {
+                reads.set(reads.get() + 1);
+                11025
+            },
+            || {
+                let n = draws.get();
+                draws.set(n + 1);
+                [0.2, 0.8][n]
+            },
+        );
+        assert_eq!(reads.get(), case["clock_reads"].as_u64().unwrap());
+        assert_eq!(draws.get() as u64, case["random_draws"].as_u64().unwrap());
+        if reads.get() == 0 {
+            assert_eq!(submitted, Submit::Inactive);
+            continue;
+        }
+        assert_eq!(submitted, Submit::Queued);
+        let w = c.shared.queue.pop().unwrap();
+        assert_eq!(w[10], kind as u64);
+        assert_eq!(w[2], 11025);
+        let nodes = case["nodes"].as_array().unwrap();
+        let notes: Vec<_> = nodes
+            .iter()
+            .filter(|n| {
+                n["type"]
+                    == if kind == Kind::Bike {
+                        "sine"
+                    } else {
+                        "sawtooth"
+                    }
+            })
+            .collect();
+        assert_eq!(notes.len(), 2);
+        let stop = case["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["op"] == "stop")
+            .unwrap()["time"]
+            .as_f64()
+            .unwrap();
+        assert_eq!(w[4], (stop * RATE).ceil() as u64);
+        if kind == Kind::Bike {
+            assert_eq!(notes[0]["frequency"], 2350.);
+            assert_eq!(notes[1]["frequency"], 3130.);
+            assert_eq!(w[4] - w[2], 44100);
+            assert_eq!(
+                f64::from_bits(w[7]),
+                nodes.iter().find(|n| n["type"] == "gain").unwrap()["gain"]
+                    .as_f64()
+                    .unwrap()
+            );
+        } else {
+            assert_eq!(
+                f64::from_bits(w[5]),
+                notes[0]["frequency"].as_f64().unwrap()
+            );
+            assert_eq!(
+                f64::from_bits(w[6]),
+                notes[1]["frequency"].as_f64().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn actual_cycle_voice_is_spatial_held_and_retired_on_the_shared_context() {
+    for kind in [Kind::Bike, Kind::Moto, Kind::Heavy] {
+        let (mut sound, mut voice) = audio::traffic_test_support::context();
+        sound.sync_source_state(gate(), false);
+        let before = audio::traffic_test_support::random(&sound);
+        assert_eq!(sound.toot(Input { kind, ..input() }), Submit::Queued);
+        assert_eq!(
+            audio::traffic_test_support::random(&sound) == before,
+            kind == Kind::Bike
+        );
+        let mut energy = [0.; 2];
+        let mut peak = 0f32;
+        for _ in 0..4410 {
+            for e in &mut energy {
+                let x = voice.next().unwrap();
+                assert!(x.is_finite());
+                *e += f64::from(x).powi(2);
+                peak = peak.max(x.abs());
+            }
+        }
+        assert!(energy[1] > energy[0]);
+        assert!(peak > 0.01 && peak < 0.7);
+        eprintln!(
+            "5m {kind:?} source toot first100ms RMS {:.2}dBFS peak {:.2}dBFS",
+            10. * ((energy[0] + energy[1]) / 8820.).log10(),
+            20. * f64::from(peak).log10()
+        );
+        sound.sync_source_state(
+            Gate {
+                running: false,
+                ..gate()
+            },
+            false,
+        );
+        let clock = sound.clock_frames();
+        assert_eq!(rms(&mut voice, 4410), 0.);
+        assert_eq!(sound.clock_frames(), clock);
+        sound.begin_epoch(77);
+        sound.sync_source_state(gate(), false);
+        assert!(rms(&mut voice, 4410) > 1e-5);
+        rms(&mut voice, 50000);
         assert_eq!(sound.toot_stats().reserved, 0);
-    });
+        assert_eq!(sound.set_volume(Bus::Horns, 0.), MixSubmit::Queued);
+        rms(&mut voice, 44100);
+        assert_eq!(sound.toot(Input { kind, ..input() }), Submit::Queued);
+        assert!(rms(&mut voice, 50000) < 1e-6);
+    }
 }
 #[test]
 fn late_command_never_catches_up_oscillator_history_and_pending_freezes_on_hold() {
@@ -277,18 +426,10 @@ fn unwinding_provider_publishes_inert_queue_slot_and_releases_tail_before_resumi
 #[test]
 fn fixed_prepared_tables_queue_and_callback_voice_owners_fit_declared_bound() {
     let (c, d) = Control::new();
-    // WaveBank seven4096float tables +601weights of sevenfloats; exact
-    // worker-prepared ranges. No PCM assets/recordings copied for Toot.
-    let bytes = 7 * 4096 * 4
-        + 601 * 7 * 4
-        + c._prepared.attack.capacity() * 8
-        + c._prepared.release.capacity() * 8
-        + std::mem::size_of::<Prepared>()
-        + std::mem::size_of::<Shared>()
-        + std::mem::size_of::<Control>()
-        + std::mem::size_of::<Dsp>()
-        + 2 * 2 * std::mem::size_of::<usize>();
-    assert!(bytes < 640 * 1024);
+    // Both frequency banks, the prepared bell, envelopes and complete owner
+    // storage. No recordings or decoder scratch are retained for Toot.
+    let bytes = c.stats().retained_bytes;
+    assert!(bytes < 1024 * 1024);
     assert_eq!(Arc::strong_count(&c._prepared), 2);
     assert_eq!(Arc::strong_count(&c.shared), 2);
     eprintln!(

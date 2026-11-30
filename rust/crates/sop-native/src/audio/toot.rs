@@ -1,4 +1,4 @@
-//! Source Sound.toot for actual ordinary traffic cars. Context-owned tails;
+//! Source Sound.toot for actual traffic vehicle families. Context-owned tails;
 //! source scene epochs do not cancel an already admitted driver's horn.
 use super::{horn::Kind, mixer::Queue, oneshot::Filter, wave};
 use sop_app::sound::{EarRight, Gate, source_pan};
@@ -31,6 +31,7 @@ pub enum Submit {
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
+    pub retained_bytes: usize,
     pub admitted: u64,
     pub queue_full: u64,
     pub tails_full: u64,
@@ -106,9 +107,6 @@ impl Control {
         if input.distance > 120. {
             return Submit::OutOfRange;
         }
-        if input.kind != Kind::Car {
-            return Submit::UnsupportedKind;
-        }
         if ![input.distance, input.east, input.north]
             .into_iter()
             .all(f64::is_finite)
@@ -164,7 +162,11 @@ impl Control {
         let queued = self.shared.queue.push_with(|| {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let frame = clock();
-                let draws = [random(), random()];
+                let draws = if input.kind == Kind::Bike {
+                    [0.; 2]
+                } else {
+                    [random(), random()]
+                };
                 if draws
                     .iter()
                     .any(|r| !r.is_finite() || !(0. ..1.).contains(r))
@@ -174,7 +176,19 @@ impl Control {
                     return [0; 12];
                 }
                 let t = frame as f64 / RATE;
-                let len = if input.long { 0.9 } else { 0.32 };
+                let len = if input.kind == Kind::Bike {
+                    1.
+                } else if input.long {
+                    0.9
+                } else {
+                    0.32
+                };
+                let hz = match input.kind {
+                    Kind::Car => [415., 523.],
+                    Kind::Heavy => [262., 330.],
+                    Kind::Moto => [620., 780.],
+                    Kind::Bike => [0.; 2],
+                };
                 let pan = source_pan(
                     input.east,
                     input.north,
@@ -189,13 +203,16 @@ impl Control {
                     slot as u64,
                     (t * RATE).ceil() as u64,
                     ((t + len) * RATE).ceil() as u64,
-                    ((t + len + 0.4) * RATE).ceil() as u64,
-                    (415. * (0.97 + draws[0] * 0.06)).to_bits(),
-                    (523. * (0.97 + draws[1] * 0.06)).to_bits(),
-                    (0.16 * (25. / (25. + input.distance))).to_bits(),
+                    ((t + len + if input.kind == Kind::Bike { 0. } else { 0.4 }) * RATE).ceil()
+                        as u64,
+                    (hz[0] * (0.97 + draws[0] * 0.06)).to_bits(),
+                    (hz[1] * (0.97 + draws[1] * 0.06)).to_bits(),
+                    ((if input.kind == Kind::Bike { 1. } else { 0.16 })
+                        * (25. / (25. + input.distance)))
+                        .to_bits(),
                     angle.cos().to_bits(),
                     angle.sin().to_bits(),
-                    0,
+                    input.kind as u64,
                     0,
                 ]
             })) {
@@ -224,6 +241,16 @@ impl Control {
     pub fn stats(&self) -> Stats {
         let s = &self.shared;
         Stats {
+            retained_bytes: self._prepared.saw.retained_heap_bytes()
+                + self._prepared.other_saw.retained_heap_bytes()
+                + self._prepared.bell.capacity() * std::mem::size_of::<f32>()
+                + (self._prepared.attack.capacity() + self._prepared.release.capacity())
+                    * std::mem::size_of::<f64>()
+                + std::mem::size_of::<Prepared>()
+                + std::mem::size_of::<Shared>()
+                + std::mem::size_of::<Control>()
+                + std::mem::size_of::<Dsp>()
+                + 4 * std::mem::size_of::<usize>(),
             admitted: s.admitted.load(Ordering::Relaxed),
             queue_full: s.queue_full.load(Ordering::Relaxed),
             tails_full: s.tails_full.load(Ordering::Relaxed),
@@ -235,6 +262,8 @@ impl Control {
 }
 struct Prepared {
     saw: wave::WaveBank<7>,
+    other_saw: wave::WaveBank<7>,
+    bell: Vec<f32>,
     filter: Filter,
     attack: Vec<f64>,
     release: Vec<f64>,
@@ -243,6 +272,23 @@ impl Prepared {
     fn new() -> Self {
         Self {
             saw: wave::WaveBank::new(wave::Shape::Saw, 14, 400., 550., 0.25),
+            other_saw: wave::WaveBank::new(wave::Shape::Saw, 14, 250., 820., 0.25),
+            bell: (0..44100)
+                .map(|i| {
+                    let t = i as f64 / RATE;
+                    let gain = if t < 0.004 {
+                        f64::from(0.0001f32)
+                            * (f64::from(0.22f32) / f64::from(0.0001f32)).powf(t / 0.004)
+                    } else {
+                        f64::from(0.22f32)
+                            * (f64::from(0.0005f32) / f64::from(0.22f32))
+                                .powf((t.min(0.9) - 0.004) / 0.896)
+                    };
+                    let a = ((std::f64::consts::TAU * 2350. * t).sin() * gain) as f32;
+                    let b = ((std::f64::consts::TAU * 3130. * t).sin() * gain) as f32;
+                    a + b
+                })
+                .collect(),
             filter: Filter::lowpass(2600., 0.7),
             attack: (0..=40000)
                 .map(|n| 1. - (-(n as f64) / (RATE * 0.012)).exp())
@@ -255,6 +301,7 @@ impl Prepared {
 }
 #[derive(Clone, Copy)]
 struct Voice {
+    kind: Kind,
     start: u64,
     release: u64,
     stop: u64,
@@ -292,6 +339,12 @@ impl Dsp {
                 }
                 let slot = w[1] as usize;
                 self.voices[slot] = Some(Voice {
+                    kind: match w[10] {
+                        1 => Kind::Heavy,
+                        2 => Kind::Moto,
+                        3 => Kind::Bike,
+                        _ => Kind::Car,
+                    },
                     start: w[2],
                     release: w[3],
                     stop: w[4],
@@ -310,17 +363,32 @@ impl Dsp {
             if self.frames < v.start {
                 continue;
             }
-            if self.frames >= v.stop + FILTER_TAIL {
+            if self.frames >= v.stop + if v.kind == Kind::Bike { 0 } else { FILTER_TAIL } {
                 *voice = None;
                 self.shared.slots.fetch_and(!(1 << slot), Ordering::Release);
                 self.shared.retired.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
             let mut sum = 0f32;
+            if v.kind == Kind::Bike {
+                if self.frames < v.stop {
+                    let at = (self.frames - v.start) as usize;
+                    let sample = self.prepared.bell.get(at).copied().unwrap_or(0.) * v.level;
+                    for (o, pan) in out.iter_mut().zip(v.pan) {
+                        *o += sample * pan;
+                    }
+                }
+                continue;
+            }
             if self.frames < v.stop {
                 for i in 0..2 {
                     let hz = f64::from(v.hz[i] as f32);
-                    sum += self.prepared.saw.sample(hz, v.phase[i]) as f32;
+                    let bank = if v.kind == Kind::Car {
+                        &self.prepared.saw
+                    } else {
+                        &self.prepared.other_saw
+                    };
+                    sum += bank.sample(hz, v.phase[i]) as f32;
                     v.phase[i] = wave::advance(v.phase[i], hz);
                 }
             }

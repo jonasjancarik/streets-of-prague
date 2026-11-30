@@ -37,6 +37,13 @@ pub(super) fn advance(phase: f64, hz: f64) -> f64 {
     (phase + f64::from((hz as f32) * (SIZE as f32 / RATE as f32)) / SIZE as f64).fract()
 }
 impl<const N: usize> WaveBank<N> {
+    pub fn retained_heap_bytes(&self) -> usize {
+        self.tables
+            .iter()
+            .map(|t| t.capacity() * std::mem::size_of::<f32>())
+            .sum::<usize>()
+            + self.weights.capacity() * std::mem::size_of::<[f32; N]>()
+    }
     pub fn new(shape: Shape, first: usize, minimum: f64, maximum: f64, step: f64) -> Self {
         assert!(N >= 2 && maximum > minimum && step > 0.0);
         let peak_index = match shape {

@@ -329,7 +329,7 @@ impl State {
             "backend":backend.map(|s|serde_json::json!({"queue_full":s.queue_full,"invalid":s.invalid,"retired":s.retired,"incomplete":s.incomplete})),
             "honks":{"total":self.honks,"last":self.last_honks,"duplicate_steps":self.duplicate_steps,"refused_steps":self.refused_steps,
                 "scratch_bytes":self.origins.capacity()*std::mem::size_of::<Option<HonkOrigin>>(),
-                "backend":sound.map(|s|{let b=s.toot_stats();serde_json::json!({"admitted":b.admitted,"queue_full":b.queue_full,"tails_full":b.tails_full,"invalid":b.invalid,"retired":b.retired,"reserved":b.reserved})})}})
+                "backend":sound.map(|s|{let b=s.toot_stats();serde_json::json!({"retained_bytes":b.retained_bytes,"admitted":b.admitted,"queue_full":b.queue_full,"tails_full":b.tails_full,"invalid":b.invalid,"retired":b.retired,"reserved":b.reserved})})}})
     }
 }
 fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
