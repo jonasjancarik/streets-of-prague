@@ -1,0 +1,121 @@
+# Stone source GPU reference checkpoint
+
+This checkpoint supplies a guarded **source-only** capture, not an installed
+native material. No renderer layout, host, facade replacement or Ready API is
+changed. The complete corpus still has 181,014 vertices, all 17 surface kinds
+and every auxiliary field. Stone kinds 2–4 alone cannot hide a complete coarse
+wall. The other 14 kinds, plates, boards, steps and foot shading remain gates.
+
+## CPU preparation
+
+From the checkout root, use its existing cached toolchain and a fresh absolute
+output directory (the Rust wrapper runs Cargo from `rust/`):
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $PWD 'rust/target'
+$env:CARGO_BUILD_JOBS = '2'
+$geometry = Join-Path $PWD '.codex-attachments/cache/stone-source-geometry-NEW'
+./scripts/rust.ps1 run -p sop-world --example stone_reference_geometry --locked --offline '--' $geometry
+node --test scripts/tests/building-stone-reference.test.mjs
+node scripts/rust-reference-building-stone-gpu.mjs --inspect-only --geometry $geometry
+```
+
+The typed streaming JSON exporter invokes the already tested `PreparedFacade`
+CPU handoff. It exports 40 complete source packets and their indexed stone
+streams (41,460 indices). It reads at most 64 MiB of inflated fixture JSON and
+uses the handoff's existing per-wall 64 MiB / 20 million work caps. Export JSON
+and file-writing overlap are reference-tool costs, not charged as production
+renderer memory or falsely included in that per-wall handoff accounting.
+
+The reader authenticates the original gzip SHA and original geometry-source
+hashes (only raw/LF/CRLF equivalence is allowed). It compares every retained
+Float32 bit, every indexed vertex's 44+36-byte identity and triangle order
+against the executed-source corpus. No invented UVs or missing sidecars are
+filled in. The legacy 8-byte UV padding stays zero and is not bound by the
+reference geometry. Binary packet v1 has a 64-byte little-endian header:
+`SOPWALL1`, version=1, field count=12, twelve u32 word counts, then the twelve
+Float32 bit streams in the existing handoff order.
+
+## Root-owned serialized device run
+
+After taking the exclusive correctness device lease, the integration owner runs:
+
+```powershell
+node scripts/rust-reference-building-stone-gpu.mjs --gpu-authorized --geometry $geometry --out docs/evidence/rust-stage8/stone-source-NEW
+```
+
+The script also takes the repository's exclusive `game-lock` slot (labelled
+correctness, no timing). It requires installed Chrome **158.0.8127.89**, revision
+`@1de57fa19722fa6d6841d4f596c394d015580656`, real nonfallback WebGPU and Three
+**0.187.0**. It never starts the game. No child lane has executed this command.
+The session has a 180-second bound; errors preserve a failure report and never
+turn qualification true. Prior evidence/output directories are never overwritten.
+
+The genuine source factories, selected source constant declarations, complete
+source common/buildings graphs, source Sky/grade/cloud modules, source main fog
+block and sun-position statement execute in a blank page. The single reviewed
+specialization removes **only** `lampLit(node, positionWorld, true);` from the
+`street-facade` port. Other local-lamp entry points throw if reached. This is the
+current base profile's absence of local lamps, not full source lighting parity.
+
+`TextureLoader` / atlas loaders complete before graph construction. Genuine
+facade atlas+mask, finish plaster+masks+shops+source-font signs, reflection strips
+and passage texture are loaded, including dormant graph dependencies. The
+source desktop pointer policy is asserted; no coarse-pointer/texture stub is
+injected. The seven WebPs total **2,905,776 encoded bytes** on this source tree.
+All source, Three modules and asset hashes are recorded in the report.
+
+Reference-only bounds are explicit: each encoded asset <=32 MiB, aggregate
+<=64 MiB; image headers/dimensions are checked before browser decoding; source
+array is exactly 256×512×144. Adapter requires at least 4096 in 2D and 144 array
+layers. Descriptor guards cap cumulative logical texture creation at 256 MiB
+and buffer creation at 128 MiB. The atlas alone is roughly 100 MiB with mips.
+Its source packing has **226,492,416 bytes** of simultaneous typed pixel arrays,
+plus a nominal 75,497,472-byte Canvas backing and image-decoder/browser overhead.
+These are known input/output/descriptor bounds, **not an arbitrary browser
+decoder, Canvas, JavaScript, pipeline or driver heap ceiling**. They are separate
+from the eventual small native stone kit and do not qualify Portable rendering.
+
+## Observation protocol and future comparison gate
+
+All 40 complete wall packets are retained; the 38 nonempty stone subsets receive
+source Lambert linear HDR and exact raw coverage captures. The two empty stone
+subsets remain explicit in the manifest and cause no fabricated draw.
+Five styles plus a rotated wall receive color, zero-emissive, geometry-world
+normal, relief-view normal, plaster sample, UV/derivative footprint and view
+depth/sky-AO captures. Additional fixtures exercise wet, dirt off, cutaway, fog
+and an oblique 1.75 m eye camera. Diagnostic cameras are explicit fixture policy,
+not a substitute for live TPV camera production. The fog fixture frames the
+actual wall from 200 m with an explicitly recomputed perspective; eye reach
+remains the explicit 350 m source input. The model matrix stays identity.
+
+HDR uses RGBA16Float with source fog, no material tone/encoding. Intrinsic
+diagnostics use RGBA32Float, source mask and no fog. Clear background is
+transparent diagnostic black, not a source dome. Every raw image is repeated
+and must be byte-identical; all diagnostic values must be finite; coverage must
+be exact binary RGBA and baseline images must be nonempty. **Every pixel is
+included; no post-hoc edge exclusion is permitted.** Source depth is LessEqual,
+FrontSide, opaque, depth-write/fog true and black emissive. No Standard substitute.
+
+The bound is 192 saved jobs, 48 MiB saved raw bytes, 96 MiB actual raw readback
+including repeats, 32 MiB aggregate shader/uniform metadata. Native numeric/HDR
+comparison tolerances are deliberately not inferred from a candidate: actual
+source output, repeated stability, full WGSL and live matrix/binding capture
+must be reviewed first and the exact arithmetic/HDR/coverage gates frozen
+**before** native kit implementation/comparison. Texture and mask gates remain
+exact; the already qualified source/native plaster mip proof is unchanged.
+
+Each capture records physical 128² extent, actual Three f64 projection/world/view
+and computed modelView/normal matrices, builder uniform names/types/values,
+actual uploaded uniform bytes, bind layouts/groups and complete generated
+WGSL. Thus a later <=96-byte family-only normal packet can follow the two actual
+observed matrices and their transpose/order. Camera80 and shared Lighting remain
+unchanged; no matrix is reconstructed from the VP rows. Samplers and textures
+retain source descriptors and actual GPU descriptor metadata.
+
+An independent existing source grade/Three RenderOutput **CPU callback** applies
+to the captured half-float HDR bytes and records encoded RGBA hashes. It is
+explicitly not a source GPU output-pass or whole postFX qualification. AO beyond
+the current source sky attribute, local/geometric shadows, missing materials,
+environment/reflections/car coat, dome, full postFX, producer limits, visual
+acceptance and performance remain separate gates. No FPS claim is made.
