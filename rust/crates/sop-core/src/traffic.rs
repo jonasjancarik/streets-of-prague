@@ -1,0 +1,532 @@
+//! Source traffic admission. Live movement is gated until ordinary inputs land.
+use crate::{
+    city_identity::{ActorLease, CityActorId, CityIds},
+    driving::Car,
+    network::*,
+    routing::*,
+    support::Support,
+    vehicle::FourWheelClass,
+};
+use std::sync::Arc;
+#[derive(Clone, Copy, Debug)]
+pub struct TrafficLimits {
+    pub agents: usize,
+    pub bytes: usize,
+}
+impl Default for TrafficLimits {
+    fn default() -> Self {
+        Self {
+            agents: 1024,
+            bytes: 16 * 1024 * 1024,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpawnKind {
+    Ordinary,
+    Explicit(String),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionGate {
+    UnsupportedProfile,
+    BodyNotReady,
+    ActorCapacity,
+    AgentCapacity,
+}
+#[derive(Debug)]
+pub enum SpawnOutcome {
+    Empty,
+    Spawned(CityActorId),
+    Blocked {
+        candidate: SpawnCandidate,
+        gate: AdmissionGate,
+    },
+}
+#[derive(Debug)]
+pub struct SpawnSampler {
+    edges: Vec<Arc<DriveEdge>>,
+    weights: Vec<f64>,
+    total: f64,
+    kind: SpawnKind,
+    _allocation: OwnedAllocation,
+}
+impl SpawnSampler {
+    pub fn new(
+        g: &DriveGraph,
+        edges: Vec<Arc<DriveEdge>>,
+        kind: SpawnKind,
+    ) -> Result<Self, NetworkError> {
+        if edges.len() > g.budget().limits().candidates {
+            return Err(NetworkError::Limit("traffic spawn candidates"));
+        }
+        if edges.iter().any(|e| !g.owns_edge(e)) {
+            return Err(NetworkError::Invalid("foreign spawn edge"));
+        }
+        if let SpawnKind::Explicit(kind) = &kind
+            && !BODIES.iter().any(|b| b.kind == kind)
+        {
+            return Err(NetworkError::Invalid("unknown traffic type"));
+        }
+        let allocation = g.budget().reserve_owned(
+            0,
+            edges
+                .capacity()
+                .checked_mul(8)
+                .and_then(|n| n.checked_add(edges.len().checked_mul(16)?))
+                .and_then(|n| n.checked_add(512))
+                .ok_or(NetworkError::Limit("traffic sampler bytes"))?,
+        )?;
+        let weights: Vec<_> = edges
+            .iter()
+            .map(|e| {
+                e.path().length()
+                    * if kind == SpawnKind::Ordinary {
+                        road_weight(&e.raw().hw)
+                    } else {
+                        1.
+                    }
+            })
+            .collect();
+        let total = weights.iter().fold(0., |a, b| a + b);
+        if !total.is_finite() {
+            return Err(NetworkError::Invalid("traffic spawn weight"));
+        }
+        Ok(Self {
+            edges,
+            weights,
+            total,
+            kind,
+            _allocation: allocation,
+        })
+    }
+    pub fn edges(&self) -> &[Arc<DriveEdge>] {
+        &self.edges
+    }
+    pub fn weights(&self) -> &[f64] {
+        &self.weights
+    }
+    pub fn total(&self) -> f64 {
+        self.total
+    }
+    pub fn kind(&self) -> &SpawnKind {
+        &self.kind
+    }
+    fn pick(&self, r: &mut dyn FnMut() -> f64) -> Result<Option<Arc<DriveEdge>>, NetworkError> {
+        let Some(first) = self.edges.first() else {
+            return Ok(None);
+        };
+        let mut x = sample(r)? * self.total;
+        for (e, w) in self.edges.iter().zip(&self.weights) {
+            x -= w;
+            if x < 0. {
+                return Ok(Some(e.clone()));
+            }
+        }
+        Ok(Some(first.clone())) // exact source zero/rounding fallback
+    }
+}
+struct Body {
+    kind: &'static str,
+    traffic: f64,
+    class: Option<FourWheelClass>,
+    paints: &'static [&'static str],
+    variants: &'static [(&'static str, f64)],
+}
+include!("traffic_catalog.rs");
+fn sample(r: &mut dyn FnMut() -> f64) -> Result<f64, NetworkError> {
+    let n = r();
+    if n.is_finite() && (0. ..1.).contains(&n) {
+        Ok(n)
+    } else {
+        Err(NetworkError::Invalid("traffic random sample"))
+    }
+}
+fn random_type(r: &mut dyn FnMut() -> f64) -> Result<&'static str, NetworkError> {
+    let total = BODIES.iter().fold(0., |a, b| a + b.traffic);
+    let mut x = sample(r)? * total;
+    for b in BODIES {
+        x -= b.traffic;
+        if x < 0. {
+            return Ok(b.kind);
+        }
+    }
+    Ok("sedan")
+}
+pub fn lorry_road(e: &DriveEdge) -> bool {
+    if matches!(e.raw().hw.as_str(), "motorway" | "motorway_link") {
+        return true;
+    }
+    if !matches!(
+        e.raw().hw.as_str(),
+        "trunk" | "trunk_link" | "primary" | "primary_link"
+    ) {
+        return false;
+    }
+    let p = e.path().at(e.path().length() / 2.);
+    crate::interaction::distance(p.x + 3205., p.y - 3097.) > 6500.
+}
+#[derive(Debug)]
+pub struct SpawnCandidate {
+    edge: Arc<DriveEdge>,
+    station: f64,
+    kind: &'static str,
+    ordinary: bool,
+    courier: Option<&'static str>,
+    _allocation: OwnedAllocation,
+}
+impl SpawnCandidate {
+    pub fn edge(&self) -> &Arc<DriveEdge> {
+        &self.edge
+    }
+    pub fn station(&self) -> f64 {
+        self.station
+    }
+    pub fn kind(&self) -> &str {
+        self.kind
+    }
+    pub fn courier(&self) -> Option<&str> {
+        self.courier
+    }
+    pub fn ordinary(&self) -> bool {
+        self.ordinary
+    }
+}
+/// One body and one lease. Host release/loose transfer moves this value intact.
+#[derive(Debug)]
+pub struct CityVehicle {
+    identity: ActorLease,
+    pub car: Car,
+    pub support: Support,
+    paint: &'static str,
+    _allocation: OwnedAllocation,
+}
+impl CityVehicle {
+    pub fn id(&self) -> CityActorId {
+        self.identity.id()
+    }
+    pub fn paint(&self) -> &str {
+        self.paint
+    }
+    pub fn collision_radius(&self) -> f64 {
+        self.car.dimensions().width / 2. + 0.02
+    }
+    pub fn collision_offsets(&self) -> impl Iterator<Item = f64> {
+        let radius = self.collision_radius();
+        let length = self.car.dimensions().length;
+        let n = 3_usize.max(((length - 2. * radius) / (2. * radius)).ceil() as usize + 1);
+        let end = length / 2. - radius;
+        (0..n).map(move |i| -end + 2. * end * i as f64 / (n - 1) as f64)
+    }
+}
+#[derive(Debug)]
+pub struct Agent {
+    vehicle: CityVehicle,
+    route: Route,
+    speed: f64,
+    cruise: f64,
+    stuck: f64,
+    jam: f64,
+    ignore: f64,
+    off: f64,
+    off_v: Option<f64>,
+    notice: Option<f64>,
+}
+impl Agent {
+    pub fn vehicle(&self) -> &CityVehicle {
+        &self.vehicle
+    }
+    pub fn route(&self) -> &Route {
+        &self.route
+    }
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+    pub fn cruise(&self) -> f64 {
+        self.cruise
+    }
+    pub fn source_state(&self) -> AgentState {
+        AgentState {
+            speed: self.speed,
+            cruise: self.cruise,
+            stuck: self.stuck,
+            jam: self.jam,
+            ignore: self.ignore,
+            off: self.off,
+            off_v: self.off_v,
+            notice: self.notice,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct AgentState {
+    pub speed: f64,
+    pub cruise: f64,
+    pub stuck: f64,
+    pub jam: f64,
+    pub ignore: f64,
+    pub off: f64,
+    pub off_v: Option<f64>,
+    pub notice: Option<f64>,
+}
+#[derive(Debug)]
+pub struct Traffic {
+    ids: CityIds,
+    agents: Vec<Agent>,
+    limits: TrafficLimits,
+    _allocation: OwnedAllocation,
+}
+impl Traffic {
+    pub fn new(g: &DriveGraph, ids: CityIds, limits: TrafficLimits) -> Result<Self, NetworkError> {
+        let bytes = limits
+            .agents
+            .checked_mul(std::mem::size_of::<Agent>())
+            .and_then(|n| n.checked_add(512))
+            .filter(|n| *n <= limits.bytes)
+            .ok_or(NetworkError::Limit("traffic agent bytes"))?;
+        let allocation = g.budget().reserve_owned(0, bytes)?;
+        Ok(Self {
+            ids,
+            agents: Vec::with_capacity(limits.agents),
+            limits,
+            _allocation: allocation,
+        })
+    }
+    pub fn agents(&self) -> &[Agent] {
+        &self.agents
+    }
+    pub fn detach(&mut self, id: CityActorId) -> Option<CityVehicle> {
+        let i = self.agents.iter().position(|a| a.vehicle.id() == id)?;
+        let mut agent = self.agents.remove(i);
+        agent.vehicle.support.grounded = false;
+        agent.vehicle.support.road_level = None;
+        Some(agent.vehicle)
+    }
+    /// Pure source spawn phase through the last expression before new Car().
+    pub fn prepare_candidate(
+        &self,
+        g: &DriveGraph,
+        sampler: &SpawnSampler,
+        r: &mut dyn FnMut() -> f64,
+        avoid: &mut impl FnMut(Point, &DriveEdge, f64) -> bool,
+    ) -> Result<Option<SpawnCandidate>, NetworkError> {
+        // Both sealed collections were admitted atomically under one owner.
+        // Their first handle proves that owner without rescanning each pass.
+        if sampler.edges.first().is_some_and(|e| !g.owns_edge(e))
+            || self
+                .agents
+                .first()
+                .is_some_and(|a| !g.owns_edge(a.route.head()))
+        {
+            return Err(NetworkError::Invalid("foreign traffic graph"));
+        }
+        for _ in 0..40 {
+            let Some(edge) = sampler.pick(r)? else {
+                return Ok(None);
+            };
+            if edge.path().length() < 12. {
+                continue;
+            }
+            let ordinary = sampler.kind == SpawnKind::Ordinary;
+            let bus = matches!(&sampler.kind,SpawnKind::Explicit(k) if k=="bus"||k=="minibus");
+            let mut kind = match &sampler.kind {
+                SpawnKind::Ordinary => random_type(r)?,
+                SpawnKind::Explicit(k) => BODIES.iter().find(|b| b.kind == k).unwrap().kind,
+            };
+            if ordinary
+                && lorry_road(&edge)
+                && sample(r)?
+                    < if edge.raw().hw.starts_with("motorway") {
+                        0.15
+                    } else {
+                        0.05
+                    }
+            {
+                kind = if sample(r)? < 0.6 { "artic" } else { "truck" };
+            }
+            let lorry = matches!(kind, "truck" | "artic");
+            let station = 4. + sample(r)? * (edge.path().length() - 8.);
+            let p = edge.path().at(station);
+            if !avoid([p.x, p.y], &edge, station) {
+                continue;
+            }
+            if self.agents.iter().any(|a| {
+                crate::interaction::distance(a.vehicle.car.x - p.x, a.vehicle.car.y - p.y)
+                    < if bus {
+                        20.
+                    } else if lorry {
+                        24.
+                    } else {
+                        12.
+                    }
+            }) {
+                continue;
+            }
+            let box_on = ordinary
+                && !lorry
+                && if kind == "bike" {
+                    sample(r)? < 0.5
+                } else {
+                    kind == "moto" && sample(r)? < 0.35
+                };
+            let courier = if box_on {
+                Some(COURIER_BOXES[(sample(r)? * COURIER_BOXES.len() as f64).floor() as usize])
+            } else {
+                None
+            };
+            let allocation = g.budget().reserve_owned(0, 512)?;
+            return Ok(Some(SpawnCandidate {
+                edge,
+                station,
+                kind,
+                ordinary,
+                courier,
+                _allocation: allocation,
+            }));
+        }
+        Ok(None)
+    }
+    /// Admission resumes exactly before source Car's paint/refit draws. Failed
+    /// readiness/capacity consumes neither constructor RNG nor an identity slot.
+    pub fn admit(
+        &mut self,
+        g: &DriveGraph,
+        candidate: SpawnCandidate,
+        body_ready: &mut impl FnMut(FourWheelClass) -> bool,
+        r: &mut dyn FnMut() -> f64,
+    ) -> Result<SpawnOutcome, NetworkError> {
+        if !g.owns_edge(&candidate.edge)
+            || self
+                .agents
+                .first()
+                .is_some_and(|a| !g.owns_edge(a.route.head()))
+        {
+            return Err(NetworkError::Invalid("foreign traffic graph"));
+        }
+        let body = BODIES.iter().find(|b| b.kind == candidate.kind).unwrap();
+        let Some(class) = body.class else {
+            return Ok(SpawnOutcome::Blocked {
+                candidate,
+                gate: AdmissionGate::UnsupportedProfile,
+            });
+        };
+        let gate = if self.agents.len() >= self.limits.agents {
+            Some(AdmissionGate::AgentCapacity)
+        } else if self.ids.available() == 0 {
+            Some(AdmissionGate::ActorCapacity)
+        } else if !body_ready(class) {
+            Some(AdmissionGate::BodyNotReady)
+        } else {
+            None
+        };
+        if let Some(gate) = gate {
+            return Ok(SpawnOutcome::Blocked { candidate, gate });
+        }
+        let allocation = g.budget().reserve_owned(0, 8192)?;
+        let identity = self.ids.allocate()?;
+        let paint = body.paints[(sample(r)? * body.paints.len() as f64).floor() as usize];
+        let variant = if body.variants.is_empty() {
+            None
+        } else {
+            let mut x = sample(r)? * body.variants.iter().fold(0., |a, b| a + b.1);
+            Some(
+                body.variants
+                    .iter()
+                    .find(|v| {
+                        if v.1 > 0. {
+                            x -= v.1;
+                            x < 0.
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(&body.variants[0])
+                    .0,
+            )
+        };
+        let profile = crate::vehicle::profile(class, variant)
+            .ok_or(NetworkError::Invalid("unready source traffic variant"))?;
+        let p = candidate.edge.path().at(candidate.station);
+        let car = Car::from_profile(profile, p.x, p.y, p.ang)
+            .ok_or(NetworkError::Invalid("traffic car profile"))?;
+        let mut support = Support::default();
+        support.hint = Some(road_hint(&candidate.edge, candidate.station));
+        let mut choice = RouteChoice {
+            random: r,
+            pick: None,
+        };
+        let route = Route::new(
+            g,
+            candidate.edge.clone(),
+            candidate.station,
+            &mut choice,
+            RouteOptions {
+                main: false,
+                lean: candidate.ordinary,
+            },
+            SearchLimits::default(),
+        )?;
+        let cruise = 0.95 + sample(r)? * 0.25;
+        let speed = candidate.edge.speed() * 0.6;
+        let vehicle = CityVehicle {
+            identity,
+            car,
+            support,
+            paint,
+            _allocation: allocation,
+        };
+        let id = vehicle.id();
+        self.agents.push(Agent {
+            vehicle,
+            route,
+            speed,
+            cruise,
+            stuck: 0.,
+            jam: 0.,
+            ignore: 0.,
+            off: 0.,
+            off_v: None,
+            notice: None,
+        });
+        Ok(SpawnOutcome::Spawned(id))
+    }
+    pub fn spawn(
+        &mut self,
+        g: &DriveGraph,
+        sampler: &SpawnSampler,
+        r: &mut dyn FnMut() -> f64,
+        avoid: &mut impl FnMut(Point, &DriveEdge, f64) -> bool,
+        body_ready: &mut impl FnMut(FourWheelClass) -> bool,
+    ) -> Result<SpawnOutcome, NetworkError> {
+        let Some(candidate) = self.prepare_candidate(g, sampler, r, avoid)? else {
+            return Ok(SpawnOutcome::Empty);
+        };
+        self.admit(g, candidate, body_ready, r)
+    }
+    /// No live empty-near shortcut. The next slice supplies source obstacle,
+    /// signal and emergency semantics before activating movement.
+    pub fn movement_gate(&self) -> &'static str {
+        "ordinary obstacle/signal/emergency controller inputs not yet qualified"
+    }
+}
+pub fn road_load(t: f64) -> Option<f64> {
+    if !t.is_finite() || t < 0. {
+        return None;
+    }
+    let day = (t / 86400.).floor() % 7.;
+    let h = ((t % 86400.) / 3600. + 23.5) % 24.;
+    let row = if day == 5. {
+        &SATURDAY
+    } else if day == 6. {
+        &SUNDAY
+    } else {
+        &WEEKDAY
+    };
+    let i = h.floor() as usize;
+    let f = h - i as f64;
+    Some(row[i] * (1. - f) + row[(i + 1) % 24] * f)
+}
+pub fn traffic_wanted(t: f64) -> Option<u32> {
+    road_load(t).map(|n| (10. + 36. * n.sqrt() + 0.5).floor() as u32)
+}
+#[cfg(test)]
+mod tests;

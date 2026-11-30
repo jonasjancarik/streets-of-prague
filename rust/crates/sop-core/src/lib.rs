@@ -1,6 +1,7 @@
 //! Shared coordinates. Keep map/simulation arithmetic double precision until extraction.
 pub mod boarding;
 pub mod camera;
+pub mod city_identity;
 pub mod clock;
 pub mod driving;
 pub mod flight;
@@ -15,6 +16,7 @@ pub mod presentation;
 pub mod routing;
 pub mod support;
 pub mod timetables;
+pub mod traffic;
 pub mod vehicle;
 pub fn render_position(east: f64, north: f64, height: f64) -> [f32; 3] {
     [east as f32, height as f32, -north as f32]
