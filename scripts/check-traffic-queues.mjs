@@ -38,7 +38,7 @@ function fixture(roads) {
     const n = Math.max(3, Math.ceil((L - 2 * r) / (2 * r)) + 1), end = L / 2 - r;
     const offsets = Array.from({ length: n }, (_, i) => -end + 2 * end * i / (n - 1));
     const car = { x: p.x, y: p.y, h: p.ang, vx: Math.cos(p.ang) * speed, vy: Math.sin(p.ang) * speed,
-      w: 0, r, mode: 'traffic', gz: 0, type, spec: { L, W, heavy, wheelbase, vmax }, sync() {},
+      w: 0, r, offsets, mode: 'traffic', gz: 0, type, spec: { L, W, heavy, wheelbase, vmax }, sync() {},
       circles() { return offsets.map(o => [this.x + Math.cos(this.h) * o, this.y + Math.sin(this.h) * o]); } };
     const a = { car, route: new Route(graph, edge, s, () => .5, type === 'bus'), speed, stuck: 0, jam: 0, off: 0, ignore: 0, cruise: 1 };
     traffic.agents.push(a); all.push(a); return a;
