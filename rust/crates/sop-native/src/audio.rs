@@ -1,6 +1,11 @@
 //! Native source direct foreground bus and explicit one-shot events.
 #[allow(
     dead_code,
+    reason = "Standalone source compressor qualification precedes shared bus wiring"
+)]
+mod compressor;
+#[allow(
+    dead_code,
     reason = "Foreground graph under CPU qualification before explicit root wiring"
 )]
 mod foreground;
