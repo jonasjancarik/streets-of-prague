@@ -186,6 +186,9 @@ impl Eval<'_> {
                 let c = arg2.map(|h| self.value(h));
                 match fun {
                     M::Abs => a.map(f32::abs),
+                    M::Floor => a.map(f32::floor),
+                    M::Fract => a.map(|x| x - x.floor()),
+                    M::Atan2 => a.zip(b.as_ref().unwrap(), f32::atan2),
                     M::Min => a.zip(b.as_ref().unwrap(), f32::min),
                     M::Max => a.zip(b.as_ref().unwrap(), f32::max),
                     M::Clamp => a

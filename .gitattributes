@@ -1,3 +1,4 @@
 # Retain exact source texture bytes independently of newline/diff heuristics.
 rust/crates/sop-render/assets/cloud-r8.bin binary
+rust/crates/sop-render/assets/noise-r8.bin binary
 rust/shaders/dfg-rg16f.bin binary

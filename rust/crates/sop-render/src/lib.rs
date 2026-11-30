@@ -12,6 +12,7 @@ pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
 pub mod shared_lighting;
+pub mod sky_textures;
 pub mod source_scene;
 mod source_shaders;
 use actors::{Actor, Pose};
