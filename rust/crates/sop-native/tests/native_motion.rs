@@ -87,6 +87,9 @@ fn setup() -> (
     car.vx = 0.;
     car.vy = 0.;
     car.w = 0.;
+    let support = &mut traffic.vehicle_mut(id).unwrap().support;
+    support.height = Some(0.);
+    support.level = Some(0);
     (
         g,
         batch,
@@ -273,4 +276,213 @@ fn loose_streaming_hold_keeps_current_body_and_does_not_poison_owner() {
     assert!(ids.is_live(id));
     motion.advance_loose(&Flat, 0.01, false).unwrap();
     motion.collide(&mut game, &mut host, &Flat).unwrap();
+}
+#[test]
+fn guarded_edge_hold_is_local_remains_a_real_collider_and_resumes_without_new_ids() {
+    use std::cell::RefCell;
+    let (g, _batch, ids, mut host, first) = setup();
+    host.vehicle_mut(first).unwrap().car.spin = 0.3;
+    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    let mut game = player(16.);
+    motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+    motion.collide(&mut game, &mut host, &Flat).unwrap();
+    // A second actual source constructor/lease, not a cloned loose body.
+    let sampler = SpawnSampler::new(
+        &g,
+        vec![g.edges()[0].clone()],
+        SpawnKind::Explicit("hatch".into()),
+    )
+    .unwrap();
+    let SpawnOutcome::Spawned(second) = host
+        .traffic
+        .spawn(&g, &sampler, &mut || 0.5, &mut |_, _, _| true, &mut |_| {
+            true
+        })
+        .unwrap()
+    else {
+        panic!("source second hatch spawn")
+    };
+    let vehicle = host.vehicle_mut(second).unwrap();
+    vehicle.car.x = -36.7;
+    vehicle.car.y = 0.3;
+    vehicle.car.h = 0.;
+    vehicle.support.height = Some(0.);
+    vehicle.support.level = Some(0);
+    game = player(16.);
+    game.car.x = -40.;
+    host.order = vec![Key::City(first), Key::City(second), Key::Foreground];
+    motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+    motion.collide(&mut game, &mut host, &Flat).unwrap();
+    assert_eq!(motion.loose().len(), 2);
+    assert_eq!(ids.available(), 6);
+    let first_before = &motion.loose()[0];
+    let first_pose = [
+        first_before.vehicle().car.x,
+        first_before.vehicle().car.y,
+        first_before.vehicle().car.h,
+    ];
+    let first_support = serde_json::to_value(&first_before.vehicle().support).unwrap();
+    let spin = first_before.vehicle().car.spin;
+    let retained = first_before
+        .retained_transform()
+        .unwrap()
+        .render_matrix_f64();
+    let second_x = motion.loose()[1].vehicle().car.x;
+    struct Edge(RefCell<Vec<[f64; 2]>>);
+    impl Ground for Edge {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x < 10.
+        }
+        fn height(&self, x: f64, y: f64) -> f64 {
+            assert!(x < 10., "unavailable floor sampled");
+            self.0.borrow_mut().push([x, y]);
+            0.
+        }
+        fn solid(&self, x: f64, _: f64) -> bool {
+            assert!(x < 10., "unavailable collision sampled");
+            false
+        }
+    }
+    let edge = Edge(RefCell::new(Vec::new()));
+    assert!(!motion.ready(&edge, 0.01), "strict API remains available");
+    let elapsed = game.elapsed;
+    game.tick(&edge, Controls::default(), 0.01);
+    assert!(
+        game.elapsed > elapsed,
+        "foreground own footprint remains ready"
+    );
+    motion.advance_loose_guarded(&edge, 0.01, false).unwrap();
+    assert_eq!(motion.counters().held, 1);
+    assert_eq!(motion.counters().moved, 1);
+    let held = &motion.loose()[0];
+    assert!(held.held());
+    assert_eq!(
+        held.hold_reason(),
+        Some(HoldReason::MotionFootprintUnavailable)
+    );
+    assert_eq!(
+        [
+            held.vehicle().car.x,
+            held.vehicle().car.y,
+            held.vehicle().car.h
+        ],
+        first_pose
+    );
+    assert_eq!(
+        [
+            held.vehicle().car.vx,
+            held.vehicle().car.vy,
+            held.vehicle().car.w
+        ],
+        [0.; 3]
+    );
+    assert_eq!(
+        serde_json::to_value(&held.vehicle().support).unwrap(),
+        first_support
+    );
+    assert_eq!(held.vehicle().car.spin, spin);
+    assert_eq!(
+        held.retained_transform().unwrap().render_matrix_f64(),
+        retained
+    );
+    assert_ne!(motion.loose()[1].vehicle().car.x, second_x);
+    motion.collide(&mut game, &mut host, &edge).unwrap();
+    // Hit the held body from the still-loaded side. The body itself, not an
+    // invented wall, supplies the original circles/mass/support/identity.
+    game = player(12.);
+    game.car.x = first_pose[0] - 3.2;
+    game.car.y = first_pose[1] - 0.3;
+    game.tick(&edge, Controls::default(), 0.01);
+    assert!(game.car.physical.is_some());
+    motion.advance_loose_guarded(&edge, 0.01, false).unwrap();
+    edge.0.borrow_mut().clear();
+    motion.collide(&mut game, &mut host, &edge).unwrap();
+    let held = &motion.loose()[0];
+    assert_eq!(
+        [
+            held.vehicle().car.x,
+            held.vehicle().car.y,
+            held.vehicle().car.h
+        ],
+        first_pose
+    );
+    assert_eq!(
+        [
+            held.vehicle().car.vx,
+            held.vehicle().car.vy,
+            held.vehicle().car.w
+        ],
+        [0.; 3]
+    );
+    let hit = motion
+        .events()
+        .iter()
+        .find(|e| e.b == Key::City(first))
+        .unwrap();
+    assert!(hit.kinematic_b);
+    assert!(!hit.kinematic_a);
+    assert!(hit.detached.is_none());
+    assert!(hit.contact.hit > 0.);
+    assert!(
+        edge.0.borrow().is_empty(),
+        "held body contact may not sample its floor"
+    );
+    let spin = held.vehicle().car.spin;
+    let before = held.retained_transform().unwrap().render_matrix_f64();
+    assert!(!motion.advance_loose_guarded(&edge, 0.01, true).unwrap());
+    assert_eq!(
+        motion.loose()[0]
+            .retained_transform()
+            .unwrap()
+            .render_matrix_f64(),
+        before
+    );
+    assert!(ids.is_live(first) && ids.is_live(second));
+    motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+    assert!(!motion.loose()[0].held());
+    assert_eq!(motion.counters().resumed, 1);
+    assert!(motion.loose()[0].vehicle().car.spin < spin);
+    assert_eq!(ids.available(), 6);
+    drop(motion);
+    assert_eq!(ids.available(), 8);
+}
+#[test]
+fn missing_held_body_support_refuses_before_contact_and_keeps_real_traffic_lease() {
+    struct Edge;
+    impl Ground for Edge {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x < 10.
+        }
+        fn height(&self, x: f64, _: f64) -> f64 {
+            assert!(x < 10.);
+            0.
+        }
+        fn solid(&self, x: f64, _: f64) -> bool {
+            assert!(x < 10.);
+            false
+        }
+    }
+    let (_g, _batch, ids, mut host, id) = setup();
+    let mut game = player(16.);
+    host.vehicle_mut(id).unwrap().support.height = None;
+    let before = serde_json::to_value(&game.car).unwrap();
+    let body = serde_json::to_value(&host.vehicle(id).unwrap().car).unwrap();
+    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    motion.advance_loose_guarded(&Edge, 0.01, false).unwrap();
+    assert_eq!(
+        motion.collide(&mut game, &mut host, &Edge),
+        Err(Error::MissingBody)
+    );
+    assert_eq!(motion.fatal(), Some(Error::MissingBody));
+    assert_eq!(serde_json::to_value(&game.car).unwrap(), before);
+    assert_eq!(
+        serde_json::to_value(&host.vehicle(id).unwrap().car).unwrap(),
+        body
+    );
+    assert!(ids.is_live(id));
+    assert!(motion.loose().is_empty());
+    assert_eq!(
+        motion.collide(&mut game, &mut host, &Edge),
+        Err(Error::MissingBody)
+    );
 }

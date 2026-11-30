@@ -65,9 +65,11 @@ The owner retains non-Clone CityVehicle values and their original ActorLease,
 paint, profile, support and body identity. Root should keep this CPU owner
 through GPU recreation and pause. Dropping the scene owner retires its leases.
 
-Before Game/Clock advancement, require `NativeMotion::ready(ground,dt)` together
-with existing Game/streaming admission. After the player's Game tick, call
-`advance_loose(ground,dt,paused)`; then construct the ordinary frozen traffic
+The strict source-comparison API retains `NativeMotion::ready(ground,dt)` and
+`advance_loose`. Live **NativeKnownActors** instead uses the per-loose guarded
+policy below: only the foreground's own Game/streaming admission gates Game and
+Clock. After the player's Game tick, call
+`advance_loose_guarded(ground,dt,paused)`; then construct the ordinary frozen traffic
 snapshot including borrowed loose bodies, run Traffic, and call
 `collide(game,traffic_adapter,ground)`. Newly detached cars move in the next
 source mover phase. Root must refresh traffic/loose render extraction after the
@@ -120,3 +122,40 @@ axle-fit and suspension presentation are still separate from this plain-car
 branch. Four focused actual `CarPool.render` matrices (including nonzero lean)
 and their exact height-call order qualify its map/Y-up/model basis conversion;
 the existing retained-Physical extraction test remains in place.
+
+## Per-loose NativeKnownActors streaming hold
+
+The installed map is bounded; one offscreen loose car reaching its edge must
+not freeze foreground play. `advance_loose_guarded` advances each ready loose
+actor through the same shared coast/map implementation, and holds unavailable
+actors individually. Their actual public vx/vy/w become zero and braking true;
+their Car identity, lease, x/y/h, support, Physics, spin/roll clocks and retained
+genuine transform remain owned and unchanged. No source controller or ground
+query runs for a held body. This is a NativeKnownActors streaming boundary
+policy, not a TypeScript handling/math change or complete-world qualification.
+
+`LooseVehicle::{held,hold_reason,retained_transform}` supplies status and the
+last actual `presentation::car_transform`. Native extraction must use that
+retained transform while held without querying missing height or manufacturing
+Physics. The transform is captured on actual ready motion/contacts. Counters
+include current held and newly resumed counts. Resume starts from the actual
+zero velocities and continues the retained internal state; pause/GPU rebuild
+does not mint replacement leases or move these CPU owners.
+
+The held body remains in actual spatial membership with its real dimensions,
+circle offsets and last finite support height. A ready car colliding with it
+uses source `collideBodies` with the held body's inverse mass zero. Events mark
+`kinematic_a`/`kinematic_b` explicitly. A held traffic car likewise stays in
+Traffic rather than being detached into unavailable coast. Source all-ready
+two-mass and low-closing branches are unchanged. No static proxy wall, unknown
+floor, silent removal or replacement identity stands in for the body.
+
+Contact requiring absent/nonfinite true retained support/placement refuses
+with `MissingBody` before detach, position correction, impulse or damage. The
+existing fatal owner boundary prevents replay of a partially completed frame.
+The focused CPU test has two real source-created leases: one held edge actor,
+one moving ready neighbor and a ready moving foreground. It verifies unchanged
+held pose/support/clock, zero motion, real invMass=0 contact with no held-floor
+queries, resume, pause, and final lease retirement. A separate missing-support
+case verifies refusal before either actual Car mutates. The source numerical
+fixtures and selectable Physical-only policy remain unchanged.

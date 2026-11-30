@@ -7,6 +7,7 @@ use sop_core::{
         native_coast,
     },
     play::{Game, Ground, native_car},
+    presentation::{self, Transform},
     traffic::CityVehicle,
 };
 
@@ -22,6 +23,7 @@ pub enum Error {
     Limit,
     Provider,
     Sequence,
+    MissingBody,
     Contact(body_contact::Error),
     Motion(native_car::Error),
 }
@@ -71,6 +73,12 @@ pub trait TrafficAccess {
 pub struct LooseVehicle {
     vehicle: CityVehicle,
     settled: bool,
+    held: bool,
+    transform: Option<Transform>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldReason {
+    MotionFootprintUnavailable,
 }
 impl LooseVehicle {
     pub fn vehicle(&self) -> &CityVehicle {
@@ -78,6 +86,17 @@ impl LooseVehicle {
     }
     pub fn settled(&self) -> bool {
         self.settled
+    }
+    pub fn held(&self) -> bool {
+        self.held
+    }
+    pub fn hold_reason(&self) -> Option<HoldReason> {
+        self.held.then_some(HoldReason::MotionFootprintUnavailable)
+    }
+    /// Last genuine source plain-car/solver transform. A held actor must use
+    /// this value without querying its unavailable ground or creating Physics.
+    pub fn retained_transform(&self) -> Option<Transform> {
+        self.transform
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +110,8 @@ pub struct ContactEvent {
     pub crash: bool,
     /// Source crash mass is the heavier actual body, not a generic car default.
     pub mass: f64,
+    pub kinematic_a: bool,
+    pub kinematic_b: bool,
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Counters {
@@ -98,6 +119,8 @@ pub struct Counters {
     pub candidates: usize,
     pub pairs: usize,
     pub moved: usize,
+    pub held: usize,
+    pub resumed: usize,
 }
 pub struct NativeMotion {
     loose: Vec<LooseVehicle>,
@@ -110,6 +133,7 @@ pub struct NativeMotion {
     limits: Limits,
     fatal: Option<Error>,
     advanced: bool,
+    guarded: bool,
     counters: Counters,
 }
 impl NativeMotion {
@@ -149,6 +173,7 @@ impl NativeMotion {
             limits,
             fatal: None,
             advanced: false,
+            guarded: false,
             counters: Default::default(),
         })
     }
@@ -201,6 +226,26 @@ impl NativeMotion {
         dt: f64,
         paused: bool,
     ) -> Result<bool, Error> {
+        self.advance(ground, dt, paused, false)
+    }
+    /// NativeKnownActors map-edge policy: one missing loose footprint holds
+    /// only that actor. The foreground must gate on its own Game footprint,
+    /// never on the strict all-loose ready() above.
+    pub fn advance_loose_guarded(
+        &mut self,
+        ground: &impl Ground,
+        dt: f64,
+        paused: bool,
+    ) -> Result<bool, Error> {
+        self.advance(ground, dt, paused, true)
+    }
+    fn advance(
+        &mut self,
+        ground: &impl Ground,
+        dt: f64,
+        paused: bool,
+        guarded: bool,
+    ) -> Result<bool, Error> {
         if let Some(e) = self.fatal {
             return Err(e);
         }
@@ -213,15 +258,34 @@ impl NativeMotion {
         if !dt.is_finite() || dt < 0. || dt > 0.05 {
             return Err(Error::Invalid);
         }
-        if !self.ready(ground, dt) {
+        if !guarded && !self.ready(ground, dt) {
             return Err(Error::Unready);
         }
         self.active.clear();
         self.events.clear();
         self.counters = Default::default();
+        self.guarded = guarded;
         for v in &mut self.loose {
+            // Invalid stored body state is an error, not a streaming hold.
+            if let Err(e) = body_contact::validate(&v.vehicle.car) {
+                let e = Error::Contact(e);
+                self.fatal = Some(e);
+                return Err(e);
+            }
+            if guarded && !native_car::ready(&v.vehicle.car, ground, dt) {
+                v.held = true;
+                v.vehicle.car.vx = 0.;
+                v.vehicle.car.vy = 0.;
+                v.vehicle.car.w = 0.;
+                v.vehicle.car.braking = true;
+                self.counters.held += 1;
+                continue;
+            }
+            let resumed = v.held;
+            v.held = false;
+            self.counters.resumed += usize::from(resumed);
             let moving = native_coast::moving(&v.vehicle.car);
-            if moving || !v.settled {
+            if moving || !v.settled || resumed {
                 v.settled = !moving;
                 self.active.push(v.vehicle.id());
                 if let Err(e) = native_car::advance(
@@ -236,6 +300,13 @@ impl NativeMotion {
                     return Err(e);
                 }
                 self.counters.moved += 1;
+                match presentation::car_transform(&v.vehicle.car, &v.vehicle.support, ground) {
+                    Ok(pose) => v.transform = Some(pose),
+                    Err(_) => {
+                        self.fatal = Some(Error::MissingBody);
+                        return Err(Error::MissingBody);
+                    }
+                }
             }
         }
         self.advanced = true;
@@ -350,45 +421,72 @@ impl NativeMotion {
             Key::Foreground => None,
             Key::City(id) => self.index(id),
         };
-        let (ac, az) = if let Some(i) = ai {
-            (
-                &self.loose[i].vehicle.car,
-                self.loose[i].vehicle.support.height,
-            )
+        let (ac, asupport) = if let Some(i) = ai {
+            (&self.loose[i].vehicle.car, &self.loose[i].vehicle.support)
         } else {
-            (&game.car, game.car_support.height)
+            (&game.car, &game.car_support)
         };
-        let (bc, bz, is_traffic) = match b {
-            Key::Foreground => (&game.car, game.car_support.height, false),
+        let (bc, bsupport, is_traffic) = match b {
+            Key::Foreground => (&game.car, &game.car_support, false),
             Key::City(id) => {
                 if let Some(i) = bi {
                     (
                         &self.loose[i].vehicle.car,
-                        self.loose[i].vehicle.support.height,
+                        &self.loose[i].vehicle.support,
                         false,
                     )
                 } else {
                     let v = traffic.vehicle(id).ok_or(Error::Provider)?;
-                    (&v.car, v.support.height, true)
+                    (&v.car, &v.support, true)
                 }
             }
         };
         // Source main's near is an axis-aligned strict box, not a circle.
         let dx = ac.x - bc.x;
         let dy = ac.y - bc.y;
+        let (az, bz) = (asupport.height, bsupport.height);
         if dx.abs() >= 7. || dy.abs() >= 7. || body_contact::apart(az, bz) {
             return Ok(());
         }
         let cb = bc.collision_circles().map_err(Error::Contact)?;
-        if is_traffic && !body_contact::touching(ca, &cb) {
+        if !body_contact::touching(ca, &cb) {
             return Ok(());
         }
-        // Detached motion must have real loaded Native ground; do not shove a
-        // body across an unavailable map boundary and later invent its floor.
-        if !native_car::ready(ac, ground, 0.05) || !native_car::ready(bc, ground, 0.05) {
+        let ar_ready = native_car::ready(ac, ground, 0.05);
+        let br_ready = native_car::ready(bc, ground, 0.05);
+        let kinematic_a = ai.is_some_and(|i| self.loose[i].held);
+        // An already-held Traffic actor remains in Traffic until its real
+        // footprint is available; it cannot be detached into unready coast.
+        let kinematic_b =
+            bi.is_some_and(|i| self.loose[i].held) || (self.guarded && is_traffic && !br_ready);
+        if !self.guarded && (!ar_ready || !br_ready) {
             return Ok(());
         }
-        let shunt = is_traffic && body_contact::center_closing(ac, bc) > 3.5;
+        if self.guarded {
+            if (!ar_ready && !kinematic_a) || (!br_ready && !kinematic_b) {
+                return Err(Error::Unready);
+            }
+            for (i, z, kinematic) in [(ai, az, kinematic_a), (bi, bz, kinematic_b)] {
+                if kinematic
+                    && (z.is_none_or(|z| !z.is_finite())
+                        || i.is_some_and(|i| self.loose[i].transform.is_none()))
+                {
+                    return Err(Error::MissingBody);
+                }
+            }
+            if kinematic_a && kinematic_b {
+                return Ok(());
+            }
+        }
+        // Missing actual body placement is refused before detach, separation,
+        // impulses or dents. Unexpected later provider changes remain fatal.
+        if !kinematic_a {
+            presentation::car_transform(ac, asupport, ground).map_err(|_| Error::MissingBody)?;
+        }
+        if !kinematic_b {
+            presentation::car_transform(bc, bsupport, ground).map_err(|_| Error::MissingBody)?;
+        }
+        let shunt = is_traffic && !kinematic_b && body_contact::center_closing(ac, bc) > 3.5;
         if self.events.len() == self.limits.events {
             return Err(Error::Limit);
         }
@@ -410,6 +508,8 @@ impl NativeMotion {
             self.loose.push(LooseVehicle {
                 vehicle,
                 settled: false,
+                held: false,
+                transform: None,
             });
             if actual != id {
                 return Err(Error::Provider);
@@ -456,8 +556,8 @@ impl NativeMotion {
             ),
             _ => return Err(Error::Provider),
         };
-        let ia = 1. / ac.mass();
-        let ib = if br == Role::Traffic {
+        let ia = if kinematic_a { 0. } else { 1. / ac.mass() };
+        let ib = if br == Role::Traffic || kinematic_b {
             0.
         } else {
             1. / bc.mass()
@@ -471,6 +571,8 @@ impl NativeMotion {
                 detached,
                 crash: c.impulse && c.hit >= 1.2,
                 mass: ac.mass().max(bc.mass()),
+                kinematic_a,
+                kinematic_b,
             });
             body_contact::smash(ac, bc, c, br != Role::Traffic, false).map_err(Error::Contact)?;
             if let Some(i) = ai {
@@ -482,6 +584,17 @@ impl NativeMotion {
             if a == Key::Foreground || b == Key::Foreground {
                 game.last_impact = game.last_impact.max(c.hit);
                 game.collisions = game.collisions.saturating_add(1);
+            }
+            // Publish only actual ready poses after correction. Held bodies
+            // retain the prior genuine transform and are never floor-sampled.
+            for i in [ai, bi].into_iter().flatten() {
+                if !self.loose[i].held {
+                    let v = &mut self.loose[i];
+                    v.transform = Some(
+                        presentation::car_transform(&v.vehicle.car, &v.vehicle.support, ground)
+                            .map_err(|_| Error::MissingBody)?,
+                    );
+                }
             }
         }
         Ok(())
