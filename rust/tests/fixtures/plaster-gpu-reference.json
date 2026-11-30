@@ -1,0 +1,171 @@
+{
+  "provenance": "Actual root serialized Chrome source TextureLoader/Three187 GPU capture; raw evidence remains ignored; no native qualification",
+  "source_report_sha256": "70ae83f0b5ab0981b22c0cdc37c9160835bc7e42e79d5e72ca9ab03d9855c6d7",
+  "version": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/158.0.8127.89",
+    "revision": "@1de57fa19722fa6d6841d4f596c394d015580656",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "jsVersion": "15.8.62.31"
+  },
+  "adapter": {
+    "vendor": "nvidia",
+    "architecture": "blackwell",
+    "device": "",
+    "description": "",
+    "isFallbackAdapter": false
+  },
+  "source_sampler": {
+    "wrap_s": 1000,
+    "wrap_t": 1000,
+    "flip_y": true,
+    "anisotropy": 4,
+    "mag": 1006,
+    "min": 1008,
+    "color_space": "",
+    "premultiply_alpha": false,
+    "generate_mipmaps": true
+  },
+  "copy_observations": [
+    {
+      "html_image": true,
+      "flip_y": true,
+      "premultiplied_alpha": false,
+      "color_space": "srgb",
+      "mip_level": 0,
+      "origin_z": 0,
+      "width": 640,
+      "height": 640
+    }
+  ],
+  "source_hashes": {
+    "src/facadeFinishes.ts": "a7db904670c6984448431844c81a357a6504b1476be1bbc47e3ed59752bf3254",
+    "rust/crates/sop-render/src/building_stone_texture.rs": "0e669b4c3736188fcabfcceceea8e26408de73d80736ae0beadca0a251e07266",
+    "three/package.json": "87f2c99a8718e5fdd6f5e51427fde52c6075f2f698ddf8f7b4e162882df93940",
+    "public/street-plaster.webp": "ac9af9b27af08c251e93ccf90122a7e3cb8465b2cd8b968a593f5eb536491138",
+    "public/street-facade-masks.webp": "3f46f289c279adb554ddcb06f527f7ce706a0d9b7f29fe01565d1539254abbf8",
+    "public/shop-displays.webp": "65ab04074333fe6ebea0af9a4f2f42d9705142424fd1f1c5130a236b89589a7c",
+    "three/build/three.module.js": "104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341",
+    "three/build/three.core.js": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
+    "three/src/renderers/webgpu/utils/WebGPUTextureUtils.js": "3fe43685ea451dd425a41465d1a673f5974cf6543141365280d31ff6236e8ea4",
+    "three/src/renderers/webgpu/utils/WebGPUConstants.js": "80093ba158428ad402e588819cdd51f4b6e5ee1d81e93f516d4fc7099983b269",
+    "three/src/math/ColorManagement.js": "3b579a8c4dc7c048567aae6948246b93c317a19b392287606091103a8045f462",
+    "three/src/renderers/webgpu/utils/WebGPUTexturePassUtils.js": "d15c9b19468eac2c89457e1606af85fe5f9221afbb78cd8717f27ead9e59bf38",
+    "three/src/renderers/webgpu/utils/WebGPUUtils.js": "54ee6e65519d66aa708585eb92ec1f99f494f7a06b83d2845913ae701a8e8f94",
+    "three/src/renderers/webgpu/descriptors/GPUBufferDescriptor.js": "7b8e70a5ffbd691ee5c9c49812267e698cf57048947ad8774f363a4910da4838",
+    "three/src/renderers/webgpu/descriptors/GPUCommandEncoderDescriptor.js": "25f7d69a6228c1fbac5a6568845088de9ff78bf9b1ddcfd04e6f9bc3ab9b8308",
+    "three/src/renderers/webgpu/descriptors/GPUSamplerDescriptor.js": "cc9144a65f2c499a3d6a866b2e5e7bdf17d22ef1a70e0584488888e4f0dd7d5d",
+    "three/src/renderers/webgpu/descriptors/GPUTexelCopyTextureInfo.js": "0afd945517c194301b46287682fe783fe254f093d58589573344f9c57b637df7",
+    "three/src/renderers/webgpu/descriptors/GPUTexelCopyBufferInfo.js": "67e3736f4a1f18487d9185c1614deae2fb80df43f299208cd70e7985bca1aaf1",
+    "three/src/renderers/webgpu/descriptors/GPUTexelCopyBufferLayout.js": "409d33d56b6d84e857a6390395dfffa9bf009b65cb98597082282055e6c2da68",
+    "three/src/renderers/webgpu/descriptors/GPUCopyExternalImageSourceInfo.js": "72796a803ed8840179519660aa403600b09c97b608ef1b8e8c8956e10cb38dc3",
+    "three/src/renderers/webgpu/descriptors/GPUCopyExternalImageDestInfo.js": "ceeda458dafefafa17c833c47c2a524a85b2869d1e4ca6009875471512874e5c",
+    "three/src/renderers/webgpu/descriptors/GPUTextureDescriptor.js": "11623f1e27671e0cbbb76bbc13ddf85672e0ac4ec4a654001fd7cfaab0036a15",
+    "three/src/renderers/webgpu/descriptors/GPUExtent3D.js": "d435db0112c5313a3c6074149c5e77e1a200a0482212070dba9c3233eeda8b25",
+    "three/src/constants.js": "12ddef7a09bb9017953273371c5d3fa95268a7caae0baf90b9349f64a06a543d",
+    "three/src/textures/CubeTexture.js": "3d53b1529eeea457a2a48f72ad68289b7df0a2fe0745a439a36a2d0245ef5231",
+    "three/src/textures/Texture.js": "b84dfe7dfd1a69565e3dff3e7ff178faed642e5a4a2371c9204422bdd9f5b461",
+    "three/src/utils.js": "32d3c19b1f9cc1ec9395338e3dd2c518f7635a3b2f97946032f7465a2dfbae82",
+    "three/src/math/Matrix3.js": "7121c75bd53d013c875fab1287a71d545df5b5fe11ce3d63de8a857a8f507f7a",
+    "three/src/renderers/common/DataMap.js": "943c549f262d6f60ced6e9d5d3a1c614149166f934ed8e4f2aae3ef9be22d8de",
+    "three/src/renderers/webgpu/descriptors/GPUBindGroupDescriptor.js": "f8efed78850ed6fad8ecab5c16bdeec277d002e31a77d6eda1ee562aa7373c18",
+    "three/src/renderers/webgpu/descriptors/GPURenderBundleEncoderDescriptor.js": "5e46f6472b25c50f955d778b292fad27abb8c0212af3d9259b1be3b2a7e08d1d",
+    "three/src/renderers/webgpu/descriptors/GPURenderPassColorAttachment.js": "577153aca87927fb5af0486ffff88819b38ece68701d2a19040f98c3b9d54355",
+    "three/src/renderers/webgpu/descriptors/GPURenderPassDescriptor.js": "15318b0db14f72e683f526b8821682758eed5f59a268f4cb78abe1f4ed2f86b0",
+    "three/src/renderers/webgpu/descriptors/GPURenderPipelineDescriptor.js": "d374d1cda8f6bb84914d7a30d7335f36c634ebfe18d96a853b588c333fede513",
+    "three/src/renderers/webgpu/descriptors/GPUShaderModuleDescriptor.js": "c94315696c06e4f5d82bc3d8640b7740d60a64b2b073b74884a5e589f334a6b0",
+    "three/src/renderers/webgpu/descriptors/GPUTextureViewDescriptor.js": "15084cf9b66ed6b031b90b33d541c40e44cfd9fe7c9431745d871df94b51ffd2",
+    "three/src/core/EventDispatcher.js": "bf032f809ea34e50cf0b63512d9c7e0ba9fd90ca8b0c81c9e5efe121bce1bd97",
+    "three/src/math/MathUtils.js": "dcb68bacb1d970686b1f19504fbebbe2388b36494380cf946e375705789c90f4",
+    "three/src/math/Vector2.js": "ce272e52c89ec0ce53054de08210fde248214938b78fcb07bb72d1b7bb3a7b48",
+    "three/src/math/Vector3.js": "ecb0f310d3ce795b802937552356fa421c2b8d0b01386d7a7f25b5f2da1bd2ce",
+    "three/src/textures/TextureSource.js": "5e8ddf1c5b1df1378260251bd19b0a2a3cc2307fe5035da89a55ec74962cc0c5",
+    "three/src/math/Quaternion.js": "6c18e09a14f2d2fa7813e23bb257b3a9df542c5f7ad605f79ab8a99fa3bd8497",
+    "three/src/extras/ImageUtils.js": "864c388a71ff12221dbb7f88fdbfe44a49bd83597419cf8c26d5268a50fb23ad",
+    "scripts/rust-reference-plaster-upload.mjs": "4b5c8145f890e221a3662887e83efeed7a4bd75692fa2aae75f8a8dcb3946450",
+    "scripts/lib/plaster-upload-reference.mjs": "fa9fef05f461184418874f630604a3af2cfa2f29cbef30f56a4c29c33cb26d6c"
+  },
+  "levels": [
+    {
+      "level": 0,
+      "width": 640,
+      "height": 640,
+      "bytes": 1638400,
+      "file": "source-mip-00-640x640.rgba",
+      "sha256": "659a2788b820282afcd0a8cac6791cb25a1314ed364cd1d5b01772f8574a21c4"
+    },
+    {
+      "level": 1,
+      "width": 320,
+      "height": 320,
+      "bytes": 409600,
+      "file": "source-mip-01-320x320.rgba",
+      "sha256": "7836af5b57e6ffde9f737d1a1cdf134fccc116a175fe9760211d044cfcb07dde"
+    },
+    {
+      "level": 2,
+      "width": 160,
+      "height": 160,
+      "bytes": 102400,
+      "file": "source-mip-02-160x160.rgba",
+      "sha256": "305eb671deaa77ff3b989f0cee27073cc9b615baa6c1957c95c8dd8990849974"
+    },
+    {
+      "level": 3,
+      "width": 80,
+      "height": 80,
+      "bytes": 25600,
+      "file": "source-mip-03-80x80.rgba",
+      "sha256": "a1de314ef3bd313bee34d19bae236535da501a4327d890880c97a881162b0342"
+    },
+    {
+      "level": 4,
+      "width": 40,
+      "height": 40,
+      "bytes": 6400,
+      "file": "source-mip-04-40x40.rgba",
+      "sha256": "f7a8ece73cbefe435e0ba5d5e01420ed3a7dd0193165834ac0246b13ee94e965"
+    },
+    {
+      "level": 5,
+      "width": 20,
+      "height": 20,
+      "bytes": 1600,
+      "file": "source-mip-05-20x20.rgba",
+      "sha256": "6997f6992908064eb3b6aedcb79e4613fa35cd0eb747fcddbe6cfaa4c4dd6994"
+    },
+    {
+      "level": 6,
+      "width": 10,
+      "height": 10,
+      "bytes": 400,
+      "file": "source-mip-06-10x10.rgba",
+      "sha256": "b002269ff328bf127d674715e8ea90df27417da12434e8df41013b237d83449e"
+    },
+    {
+      "level": 7,
+      "width": 5,
+      "height": 5,
+      "bytes": 100,
+      "file": "source-mip-07-5x5.rgba",
+      "sha256": "891db3d6c0d127e9894e092a91ddf69bf07cc5c994b65cca9519d56d821c3538"
+    },
+    {
+      "level": 8,
+      "width": 2,
+      "height": 2,
+      "bytes": 16,
+      "file": "source-mip-08-2x2.rgba",
+      "sha256": "bfbc8ac2e80852185f0c4cfa5045e1b8311c2ac3f0bd5ea29d9e380d4fd9d3fa"
+    },
+    {
+      "level": 9,
+      "width": 1,
+      "height": 1,
+      "bytes": 4,
+      "file": "source-mip-09-1x1.rgba",
+      "sha256": "35c55b39e12bb820cea37dc9184b88488974b5e08c4f1c8a3817025c8cc05d33"
+    }
+  ],
+  "gpu_qualified": false
+}
