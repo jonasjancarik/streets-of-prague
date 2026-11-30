@@ -29,6 +29,28 @@ native receipts, stream leases and actual provider installation remain required.
 The native MVP ground provider is not switched by this slice. These are
 correctness/resource checks, not native performance measurements.
 
+`ground_height::Owned` additionally moves complete prepared inputs into an immutable
+owner that can cross a worker boundary and be retained with an `Arc`. Terrain,
+ramp, grade and ordered surface preparations can consume their source arrays
+without cloning; existing borrowed APIs retain the same query implementations.
+The owner rejects borrowed static inputs, mixed references/bounds and retained-byte
+admission failure before publication. It uses no unsafe code or self references.
+Full owned source capacities, prepared indices, the canonical TIN owner and
+conservative map-node storage count toward a maximum 128 MiB final receipt.
+Host accounting must deduplicate that TIN Arc if retained elsewhere.
+
+Owned queries also match all 52,164 non-null-ground oracle samples. Owner publication
+and queries allocate/deallocate nothing; complete corpus parsing/preparation and
+drop release every tracked allocation. A worker move and last-Arc retirement keep
+the source alive for queries, and failed byte/reference/bounds/ownership admission
+releases all staging. Source arrays and earlier prepared components already exist
+at owner admission: this final retained bound does not establish the combined
+preparation peak/work budget. Effective input selection and native stream lease
+installation remain host work, including map-wide road-surface ownership.
+The scoped complete-corpus parse/preparation check peaks at 4,584,742 requested
+heap bytes on the recorded Windows x64 target; this includes the oracle records
+and is not an installed city-job or process-RSS measurement.
+
 ```text
 node scripts/rust-reference-ground-height.mjs
 scripts/rust.ps1 test -p sop-world --test ground_height --locked --offline

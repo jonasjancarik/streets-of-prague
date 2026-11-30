@@ -294,6 +294,15 @@ impl SourceSampler {
                 + self.steps.flat.capacity())
                 * 4
     }
+    /// Counts the canonical retained mesh once for this complete sampler owner.
+    /// Hosts sharing it elsewhere must deduplicate the same Arc allocation.
+    pub fn retained_bytes(&self) -> usize {
+        self.retained_index_bytes()
+            + self.tin.retained_bytes()
+            + size_of::<Tin>()
+            + 32
+            + (self.tin.cells.len() + self.tin.step_cells.len()) * 960
+    }
     fn cell<'a>(&self, lists: &'a Lists, c: i64) -> &'a [u32] {
         if c < 0 || c as usize >= self.nc * self.nr {
             return &[];

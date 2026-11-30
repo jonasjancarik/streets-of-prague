@@ -1,6 +1,7 @@
 //! Ordered source road-surface sampling. Packed file decoding and native world
 //! readiness are separate: a missing file must not manufacture an empty list.
 use crate::road_height::Side;
+use crate::source_data::Slice;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 mod reader;
@@ -20,7 +21,7 @@ pub struct Patch {
 
 /// Borrow the complete ordered patches; no copy, sorting or query allocation.
 pub struct Prepared<'a> {
-    patches: &'a [Patch],
+    patches: Slice<'a, Patch>,
     indices: Option<&'a [usize]>,
     reference: f64,
 }
@@ -45,7 +46,7 @@ impl<'a> Prepared<'a> {
             "road surface patch index"
         );
         let prepared = Self {
-            patches,
+            patches: Slice::Borrowed(patches),
             indices,
             reference,
         };
@@ -107,6 +108,24 @@ impl<'a> Prepared<'a> {
     }
     fn patch(&self, index: usize) -> &Patch {
         &self.patches[self.indices.map_or(index, |a| a[index])]
+    }
+    pub(crate) fn owns_source(&self) -> bool {
+        self.patches.is_owned() && self.indices.is_none()
+    }
+    pub(crate) fn owned_bytes(&self) -> usize {
+        self.patches.owned_bytes()
+            + if self.patches.is_owned() {
+                self.patches
+                    .iter()
+                    .map(|p| {
+                        p.id.capacity()
+                            + p.weights.capacity()
+                            + p.heights.as_ref().map_or(0, |h| h.capacity() * 8)
+                    })
+                    .sum::<usize>()
+            } else {
+                0
+            }
     }
 
     /// An installed nonempty wrapper defaults undefined to false. An absent or
@@ -207,5 +226,31 @@ impl<'a> Prepared<'a> {
             };
         }
         base(x, y, Some(side)).map_err(QueryError::Base)
+    }
+}
+impl Prepared<'static> {
+    /// Takes the complete source-ordered patch list by move, without copying it.
+    pub fn new_owned(patches: Vec<Patch>, reference: f64) -> Result<Self> {
+        ensure!(
+            patches.capacity() * std::mem::size_of::<Patch>() <= 32 * 1024 * 1024,
+            "owned road surface allocation budget"
+        );
+        Prepared::new(&patches, reference)?;
+        ensure!(
+            patches.capacity() * std::mem::size_of::<Patch>()
+                + patches
+                    .iter()
+                    .map(|p| p.id.capacity()
+                        + p.weights.capacity()
+                        + p.heights.as_ref().map_or(0, |h| h.capacity() * 8))
+                    .sum::<usize>()
+                <= 32 * 1024 * 1024,
+            "owned road surface retained-byte budget"
+        );
+        Ok(Self {
+            patches: Slice::Owned(patches),
+            indices: None,
+            reference,
+        })
     }
 }

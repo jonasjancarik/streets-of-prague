@@ -35,6 +35,106 @@ pub enum PrepareError {
     Invalid,
     Reference,
     Bounds,
+    Ownership,
+    Limit,
+}
+/// Already prepared complete inputs moved into a query owner. None means actual
+/// source absence, never an unready optional job. No source fields are defaulted.
+pub struct OwnedInput {
+    pub box_: [f64; 4],
+    pub reference: f64,
+    pub terrain: terrain::SourceSampler<'static>,
+    pub tin: Option<tin::SourceSampler>,
+    pub ramps: levels::SourceRamps<'static>,
+    pub profile: Option<road_height::Prepared>,
+    pub surfaces: Option<road_surfaces::Prepared<'static>>,
+    pub grades: levels::SourceGrades<'static>,
+    pub bridge: Option<bridge_walk::Fit>,
+    pub kerbs: Option<kerb_height::Raster>,
+}
+/// An immutable movable owner, suitable for retaining with a host's tile lease.
+/// It uses the same query implementation as the borrowed source composition.
+pub struct Owned {
+    input: OwnedInput,
+    retained_bytes: usize,
+}
+impl Owned {
+    pub const MAX_RETAINED_BYTES: usize = 128 * 1024 * 1024;
+    /// This is final retained-owner admission, not a preparation/triangulation
+    /// peak or a substitute for the host's same-revision effective-input receipt.
+    pub fn new(input: OwnedInput, byte_limit: usize) -> Result<Self, PrepareError> {
+        if byte_limit > Self::MAX_RETAINED_BYTES {
+            return Err(PrepareError::Limit);
+        }
+        if !input.terrain.owns_source()
+            || !input.ramps.owns_source()
+            || !input.grades.owns_source()
+            || input.surfaces.as_ref().is_some_and(|p| !p.owns_source())
+        {
+            return Err(PrepareError::Ownership);
+        }
+        let retained_bytes = std::mem::size_of::<Self>()
+            + input.terrain.retained_bytes()
+            + input.terrain.owned_bytes()
+            + input
+                .tin
+                .as_ref()
+                .map_or(0, tin::SourceSampler::retained_bytes)
+            + input.ramps.retained_bytes()
+            + input.grades.retained_bytes()
+            + input
+                .surfaces
+                .as_ref()
+                .map_or(0, road_surfaces::Prepared::owned_bytes)
+            + input
+                .bridge
+                .as_ref()
+                .map_or(0, bridge_walk::Fit::retained_bytes)
+            + input
+                .kerbs
+                .as_ref()
+                .map_or(0, kerb_height::Raster::retained_bytes);
+        if retained_bytes > byte_limit {
+            return Err(PrepareError::Limit);
+        }
+        let owner = Self {
+            input,
+            retained_bytes,
+        };
+        Prepared::new(owner.ready())?;
+        Ok(owner)
+    }
+    fn ready(&self) -> Ready<'_> {
+        let s = &self.input;
+        Ready {
+            box_: s.box_,
+            reference: s.reference,
+            terrain: &s.terrain,
+            tin: s.tin.as_ref(),
+            ramps: &s.ramps,
+            profile: s.profile.as_ref(),
+            surfaces: s.surfaces.as_ref(),
+            grades: &s.grades,
+            bridge: s.bridge.as_ref(),
+            kerbs: s.kerbs.as_ref(),
+        }
+    }
+    pub fn bounds(&self) -> [f64; 4] {
+        self.input.box_
+    }
+    pub fn reference(&self) -> f64 {
+        self.input.reference
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.retained_bytes
+    }
+    pub fn sample(&self, x: f64, y: f64, side: Option<Side>) -> Result<f64, QueryError> {
+        // The immutable owner's complete Ready view was checked at publication.
+        Prepared {
+            ready: Some(self.ready()),
+        }
+        .sample(x, y, side)
+    }
 }
 pub struct Prepared<'a> {
     ready: Option<Ready<'a>>,

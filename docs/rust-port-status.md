@@ -930,6 +930,13 @@ native sessions check reload, forced mute and independent storage/runtime errors
 Menus/localization, radio and platform release acceptance remain open; see
 [native audio preferences](rust-native-audio-preferences.md).
 
+Shared radio station preferences and synchronous control now match actual source
+selection, constructor, UTF16 and effect-order traces, with listener reservation
+before preference writes and allocation-free hot control. Native playback remains
+unavailable until speaker/static DSP, real bounded transport/decoding, actor warm
+queries and Sound/Voice integration are admitted; see
+[radio control](rust-radio-control-audio.md).
+
 Complete furniture placement now matches source inference, mapped replacements,
 grates, 480 spots and 6,238 ordered height queries, including every Float32 matrix
 bit across all 20 kinds. The complete zone producer now matches all 3,758,828 source
@@ -964,13 +971,18 @@ queries and fallback calls, with bounded flat lookup indices and allocation-free
 prepared queries; see [TIN sampler](rust-tin-sampler.md). The complete borrowed
 ground-height stack now matches 52,542 exact source queries across every optional
 wrapper combination, with allocation-free composition and explicit reference/bounds
-checks. Owned effective inputs and native provider admission remain open; see
+checks. Complete prepared inputs can also move into an immutable ground owner;
+52,164 non-null source queries, allocation/drop and cross-thread lifetime checks
+pass. Effective input selection, preparation peak and native provider admission
+remain open; see
 [ground composition](rust-ground-height.md).
 
 Traffic-sign catalogue/ownership/post placement now preserves 424 posts and
 9,968 ordered source provider calls, while retaining the complete 69,812-row
-Praha global receipt. Directions, effective colliders, atlas/geometry and native
-registration remain separate work; see [sign placement](rust-sign-placement.md).
+Praha global receipt. Directions/full-worker packing additionally match 229 faces,
+3,565 ordered calls, 112 posts, solids and constructor groups. Effective colliders,
+atlas/geometry and native registration remain separate work; see
+[sign placement](rust-sign-placement.md).
 
 The complete nine-asset tram bank and pinned source resampling are qualified
 against original samples and decoded source PCM. Retained tram DSP/controller
