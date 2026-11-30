@@ -40,6 +40,9 @@ pub use foreground::{
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
 #[cfg(test)]
 mod lifecycle;
+#[cfg(test)]
+#[path = "native_audio_settings.rs"]
+mod native_audio_settings_test;
 #[allow(
     dead_code,
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"

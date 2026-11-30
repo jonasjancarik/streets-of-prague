@@ -1,0 +1,462 @@
+//! Keyboard HUD for the live native audio controls. Main owns pause/input,
+//! preference application, context gestures and actual output availability.
+use crate::{
+    audio,
+    native_audio_preferences::{Persistence, ProfileMode, Receipt, RuntimeOutcome},
+};
+use sop_app::persistence::preferences::{AudioPrefs, Bus, PreferenceEdit};
+use std::fmt::Write;
+const ROWS: usize = 12;
+const WIDTH: usize = 48;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+    Mute,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    Ignored,
+    Consumed,
+    Sound(bool),
+    Edit(PreferenceEdit),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition {
+    Opened,
+    Closed { restore_pause: bool },
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Output {
+    Ready,
+    AwaitingGesture,
+    Loading,
+    Error,
+}
+#[derive(Clone, Copy)]
+pub struct Snapshot<'a> {
+    pub prefs: &'a AudioPrefs,
+    pub effective_on: bool,
+    pub output: Output,
+    pub profile: ProfileMode,
+    pub last: Option<Receipt>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Save {
+    Automatic,
+    Stored,
+    SessionOnly,
+    Failed,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayKey {
+    selected: u8,
+    on: bool,
+    effective: bool,
+    volumes: [u8; 4],
+    anc: bool,
+    output: u8,
+    save: Save,
+    apply_failed: bool,
+}
+pub struct Panel {
+    open: bool,
+    previous_pause: bool,
+    selected: u8,
+    cache: Option<DisplayKey>,
+    lines: [String; ROWS],
+    revision: u64,
+}
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            open: false,
+            previous_pause: false,
+            selected: 0,
+            cache: None,
+            lines: std::array::from_fn(|_| String::with_capacity(WIDTH)),
+            revision: 0,
+        }
+    }
+}
+impl Panel {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn selection(&self) -> usize {
+        usize::from(self.selected)
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn toggle(&mut self, game_paused: bool) -> Transition {
+        if let Some(restore_pause) = self.close() {
+            Transition::Closed { restore_pause }
+        } else {
+            self.open = true;
+            self.previous_pause = game_paused;
+            self.cache = None;
+            Transition::Opened
+        }
+    }
+    pub fn close(&mut self) -> Option<bool> {
+        if !self.open {
+            return None;
+        }
+        self.open = false;
+        self.cache = None;
+        Some(self.previous_pause)
+    }
+    /// A replacement Game owns its own pause value. Do not restore old pause.
+    pub fn dismiss(&mut self) {
+        self.open = false;
+        self.previous_pause = false;
+        self.selected = 0;
+        self.cache = None;
+    }
+    pub fn input(&mut self, key: Key, prefs: &AudioPrefs) -> Action {
+        if !self.open {
+            return Action::Ignored;
+        }
+        match key {
+            Key::Up => {
+                self.selected = (self.selected + 5) % 6;
+                Action::Consumed
+            }
+            Key::Down => {
+                self.selected = (self.selected + 1) % 6;
+                Action::Consumed
+            }
+            Key::Mute => Action::Sound(!prefs.on),
+            Key::Left | Key::Right | Key::Activate => {
+                let target = |value: bool| match key {
+                    Key::Left => false,
+                    Key::Right => true,
+                    _ => !value,
+                };
+                match self.selected {
+                    0 => {
+                        let on = target(prefs.on);
+                        if on == prefs.on {
+                            Action::Consumed
+                        } else {
+                            Action::Sound(on)
+                        }
+                    }
+                    5 => {
+                        let on = target(prefs.anc);
+                        if on == prefs.anc {
+                            Action::Consumed
+                        } else {
+                            Action::Edit(PreferenceEdit::Anc(on))
+                        }
+                    }
+                    i => {
+                        if key == Key::Activate {
+                            return Action::Consumed;
+                        }
+                        let bus =
+                            [Bus::Engine, Bus::Tyres, Bus::City, Bus::Weather][usize::from(i - 1)];
+                        let old = prefs.volume(bus);
+                        let next =
+                            (old + if key == Key::Right { 0.05 } else { -0.05 }).clamp(0., 1.);
+                        if old == next {
+                            Action::Consumed
+                        } else {
+                            Action::Edit(PreferenceEdit::Volume(bus, next))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// Cached text only. This borrows real settings/status; it neither owns a
+    /// preference schema nor writes storage/commands/context state.
+    pub fn rows(&mut self, s: Snapshot<'_>) -> &[String] {
+        let save = match s.profile {
+            ProfileMode::Disabled => Save::SessionOnly,
+            ProfileMode::Unavailable => Save::Failed,
+            ProfileMode::Ready => match s.last.map(|r| r.persistence) {
+                Some(Persistence::Stored) => Save::Stored,
+                Some(Persistence::Failed) => Save::Failed,
+                _ => Save::Automatic,
+            },
+        };
+        let key = DisplayKey {
+            selected: self.selected,
+            on: s.prefs.on,
+            effective: s.effective_on,
+            volumes: [Bus::Engine, Bus::Tyres, Bus::City, Bus::Weather]
+                .map(|b| (s.prefs.volume(b) * 100.).round() as u8),
+            anc: s.prefs.anc,
+            output: match s.output {
+                Output::Ready => 0,
+                Output::AwaitingGesture => 1,
+                Output::Loading => 2,
+                Output::Error => 3,
+            },
+            save,
+            apply_failed: s.last.is_some_and(|r| {
+                matches!(
+                    r.runtime,
+                    RuntimeOutcome::Parameter(audio::MixSubmit::Full | audio::MixSubmit::Invalid)
+                )
+            }),
+        };
+        if self.cache == Some(key) {
+            return &self.lines;
+        }
+        self.cache = Some(key);
+        self.revision = self.revision.saturating_add(1);
+        for line in &mut self.lines {
+            line.clear();
+        }
+        self.lines[0].push_str("SOUND SETTINGS - GAME PAUSED");
+        self.lines[1].push_str(if key.output == 3 {
+            "COULD NOT START SOUND"
+        } else if key.on && !key.effective {
+            "SOUND MUTED FOR THIS RUN"
+        } else if !key.on {
+            "SOUND OFF"
+        } else {
+            match s.output {
+                Output::Ready => "SOUND OUTPUT READY",
+                Output::AwaitingGesture => "PRESS A KEY TO START SOUND",
+                Output::Loading => "SOUND IS LOADING",
+                Output::Error => unreachable!(),
+            }
+        });
+        if key.output == 3 {
+            self.lines[2].push_str("TURN SOUND ON AND PRESS A KEY TO RETRY");
+        } else if key.apply_failed {
+            self.lines[2].push_str("COULD NOT APPLY SOUND CHANGE");
+        }
+        for (row, label) in [
+            "SOUND",
+            "ENGINE",
+            "TYRES",
+            "CITY",
+            "WEATHER",
+            "NOISE CANCELLATION",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let line = &mut self.lines[row + 3];
+            line.push_str(if row == usize::from(key.selected) {
+                " - "
+            } else {
+                "   "
+            });
+            write!(line, "{label:<19} ").unwrap();
+            match row {
+                0 => line.push_str(if key.on { "ON" } else { "OFF" }),
+                5 => line.push_str(if key.anc { "ON" } else { "OFF" }),
+                i => write!(line, "{:3} / 100", key.volumes[i - 1]).unwrap(),
+            };
+        }
+        self.lines[9].push_str(match key.save {
+            Save::Automatic => "SETTINGS SAVE AUTOMATICALLY",
+            Save::Stored => "CHANGES SAVED",
+            Save::SessionOnly => "CHANGES LAST THIS SESSION",
+            Save::Failed => "COULD NOT SAVE SETTINGS",
+        });
+        self.lines[10].push_str("UP DOWN SELECT - LEFT RIGHT CHANGE");
+        self.lines[11].push_str("ENTER TOGGLE - F10 OR ESC CLOSE");
+        debug_assert!(self.lines.iter().all(|l| l.len() <= WIDTH));
+        &self.lines
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn prefs() -> AudioPrefs {
+        AudioPrefs {
+            on: true,
+            volumes: [1.; 9],
+            anc: false,
+            radio_on: true,
+        }
+    }
+    fn snapshot(prefs: &AudioPrefs) -> Snapshot<'_> {
+        Snapshot {
+            prefs,
+            effective_on: prefs.on,
+            output: Output::Ready,
+            profile: ProfileMode::Disabled,
+            last: None,
+        }
+    }
+    #[test]
+    fn opening_closing_and_scene_replacement_preserve_pause_ownership() {
+        let mut p = Panel::default();
+        assert!(!p.is_open());
+        assert!(matches!(p.input(Key::Mute, &prefs()), Action::Ignored));
+        for prior in [false, true] {
+            assert_eq!(p.toggle(prior), Transition::Opened);
+            assert!(p.is_open());
+            assert_eq!(p.close(), Some(prior));
+            assert_eq!(p.close(), None);
+        }
+        p.toggle(true);
+        p.input(Key::Down, &prefs());
+        p.dismiss();
+        assert!(!p.is_open());
+        assert_eq!(p.selection(), 0);
+        assert_eq!(p.close(), None);
+        assert_eq!(p.toggle(false), Transition::Opened);
+        assert_eq!(
+            p.toggle(true),
+            Transition::Closed {
+                restore_pause: false
+            }
+        );
+    }
+    #[test]
+    fn keys_select_only_live_controls_and_return_canonical_preference_edits() {
+        let mut p = Panel::default();
+        let prefs = prefs();
+        p.toggle(false);
+        assert!(matches!(p.input(Key::Left, &prefs), Action::Sound(false)));
+        assert!(matches!(p.input(Key::Right, &prefs), Action::Consumed));
+        p.input(Key::Down, &prefs);
+        assert_eq!(p.selection(), 1);
+        assert!(
+            matches!(p.input(Key::Left,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Engine,v)) if (v-0.95).abs()<1e-12)
+        );
+        assert!(matches!(p.input(Key::Right, &prefs), Action::Consumed));
+        assert!(matches!(p.input(Key::Activate, &prefs), Action::Consumed));
+        for bus in [Bus::Tyres, Bus::City, Bus::Weather] {
+            p.input(Key::Down, &prefs);
+            assert!(
+                matches!(p.input(Key::Left,&prefs),Action::Edit(PreferenceEdit::Volume(b,_)) if b==bus)
+            );
+        }
+        p.input(Key::Down, &prefs);
+        assert!(matches!(
+            p.input(Key::Activate, &prefs),
+            Action::Edit(PreferenceEdit::Anc(true))
+        ));
+        p.input(Key::Down, &prefs);
+        assert_eq!(p.selection(), 0);
+        p.input(Key::Up, &prefs);
+        assert_eq!(p.selection(), 5);
+        assert!(matches!(p.input(Key::Mute, &prefs), Action::Sound(false)));
+    }
+    #[test]
+    fn cached_glyph_safe_rows_report_real_storage_and_output_results() {
+        let mut p = Panel::default();
+        let prefs = prefs();
+        p.toggle(false);
+        let s = snapshot(&prefs);
+        let first = p.rows(s).as_ptr();
+        let revision = p.revision();
+        for _ in 0..10000 {
+            assert_eq!(p.rows(s).as_ptr(), first);
+        }
+        assert_eq!(p.revision(), revision);
+        assert!(p.rows(s).iter().all(|l| {
+            l.len() <= WIDTH
+                && l.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b" -/.:".contains(&b))
+        }));
+        assert_eq!(p.rows(s)[9], "CHANGES LAST THIS SESSION");
+        let failed = Receipt {
+            persistence: Persistence::Failed,
+            runtime: RuntimeOutcome::Parameter(audio::MixSubmit::Full),
+            context: sop_app::sound::ContextRequest::None,
+            host_sync_required: false,
+        };
+        let rows = p.rows(Snapshot {
+            profile: ProfileMode::Ready,
+            last: Some(failed),
+            ..s
+        });
+        assert_eq!(rows[9], "COULD NOT SAVE SETTINGS");
+        assert_eq!(rows[2], "COULD NOT APPLY SOUND CHANGE");
+        let rows = p.rows(Snapshot {
+            output: Output::Error,
+            ..s
+        });
+        assert_eq!(rows[1], "COULD NOT START SOUND");
+        assert!(!rows.iter().any(|l| l.contains("private")));
+        assert_eq!(
+            p.rows(Snapshot {
+                effective_on: false,
+                ..s
+            })[1],
+            "SOUND MUTED FOR THIS RUN"
+        );
+        assert_eq!(
+            p.rows(Snapshot {
+                output: Output::AwaitingGesture,
+                ..s
+            })[1],
+            "PRESS A KEY TO START SOUND"
+        );
+        assert_eq!(
+            p.rows(Snapshot {
+                output: Output::Loading,
+                ..s
+            })[1],
+            "SOUND IS LOADING"
+        );
+    }
+    #[test]
+    fn actual_session_edits_persist_and_reload_without_a_fake_audio_backend() {
+        use crate::native_audio_preferences::Session;
+        use sop_app::{
+            persistence::preferences::{LoadContext, ViewFlags},
+            sound::SourceContextClock,
+        };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .join(".codex-attachments")
+            .join(format!(
+                "audio-settings-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        let context = || LoadContext {
+            lang_query: None,
+            host_language: "en",
+            view_flags: ViewFlags::default(),
+        };
+        let mut session = Session::load(Some(&root), false, context());
+        let mut clock = SourceContextClock::new(session.audio().on);
+        let mut panel = Panel::default();
+        panel.toggle(false);
+        panel.input(Key::Down, session.audio());
+        let before = session.audio().volume(Bus::Engine);
+        let Action::Edit(edit) = panel.input(Key::Left, session.audio()) else {
+            panic!("expected volume edit")
+        };
+        let receipt = session.apply(edit, &mut clock, None).unwrap();
+        assert_eq!(receipt.persistence, Persistence::Stored);
+        assert_eq!(receipt.runtime, RuntimeOutcome::NotAttached);
+        let rows = panel.rows(Snapshot {
+            prefs: session.audio(),
+            effective_on: session.effective_on(),
+            output: Output::AwaitingGesture,
+            profile: session.profile_mode(),
+            last: Some(receipt),
+        });
+        assert_eq!(rows[9], "CHANGES SAVED");
+        let reloaded = Session::load(Some(&root), false, context());
+        assert!((reloaded.audio().volume(Bus::Engine) - (before - 0.05).max(0.)).abs() < 1e-12);
+        let mut transient = Session::load(None, false, context());
+        let mut clock = SourceContextClock::new(transient.audio().on);
+        let receipt = transient
+            .apply(PreferenceEdit::Anc(true), &mut clock, None)
+            .unwrap();
+        assert_eq!(receipt.persistence, Persistence::Disabled);
+    }
+}
