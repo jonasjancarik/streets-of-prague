@@ -1,4 +1,7 @@
-//! Worker-prepared source tram recording bank. No actor, RNG, context attachment,
-//! playback or callback ownership lives in this asset checkpoint.
+//! Source tram assets, recorded actor snapshots and retained CPU-qualified DSP.
+//! Native host wiring and genuine transit producers have separate admission.
+pub mod controller;
+mod dsp;
 pub mod recordings;
 mod sinc;
+pub mod transport;

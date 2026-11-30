@@ -5,6 +5,56 @@ use super::compressor::Compressor;
 mod traffic_environment_tests {
     use super::*;
     #[test]
+    fn source_tram_environment_orders_actual_settings_and_reports_full_separately() {
+        let (c, mut p) = Control::new();
+        let gate = Gate {
+            running: true,
+            on: true,
+            playing: false,
+        };
+        c.source_state(gate);
+        assert_eq!(c.volume(Bus::Trams, 1.6), Submit::Queued);
+        assert_eq!(c.anc(true), Submit::Queued);
+        assert_eq!(c.tram_environment(0.6), Submit::Queued);
+        p.frame([[0.; 2]; 9]);
+        let i = Bus::Trams as usize;
+        assert_eq!(
+            p.bus[i].target,
+            f64::from((f64::from(1.6f32) * 0.5 * (1. - 0.9 * 0.6)) as f32)
+        );
+        assert_eq!(p.bus[i].alpha, 1. - (-1. / (0.5 * RATE)).exp());
+        assert_eq!(c.tram_environment(0.2), Submit::Queued);
+        assert_eq!(c.volume(Bus::Trams, 0.7), Submit::Queued);
+        assert_eq!(c.anc(false), Submit::Queued);
+        for _ in 0..128 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(p.bus[i].target, f64::from(0.7f32));
+        assert_eq!(p.bus[i].alpha, 1. - (-1. / (0.4 * RATE)).exp());
+        for _ in 0..CAP {
+            assert_eq!(c.tram_environment(0.2), Submit::Queued);
+        }
+        assert_eq!(c.tram_environment(1.), Submit::Full);
+        for _ in 0..128 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(
+            p.bus[i].target,
+            f64::from((f64::from(0.7f32) * (1. - 0.9 * 0.2)) as f32)
+        );
+        assert_eq!(c.stats().queue_full, 1);
+        for v in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
+            assert_eq!(c.tram_environment(v), Submit::Invalid);
+        }
+        c.source_state(Gate { on: false, ..gate });
+        assert_eq!(c.tram_environment(0.), Submit::Held);
+        c.source_state(Gate {
+            running: false,
+            ..gate
+        });
+        assert_eq!(c.tram_environment(0.), Submit::Held);
+    }
+    #[test]
     fn source_traffic_environment_uses_ordered_retained_settings_and_reports_full() {
         let (c, mut p) = Control::new();
         let gate = Gate {
@@ -412,6 +462,21 @@ impl Control {
         w[1] = aloft.to_bits();
         self.shared.command(w)
     }
+    /// Actual Sound.update Trams target; the host orders this before Traffic
+    /// environment and voice selection. Separate queue from tram snapshots.
+    pub fn tram_environment(&self, aloft: f64) -> Submit {
+        if !aloft.is_finite() || !(0.0..=1.0).contains(&aloft) {
+            return Submit::Invalid;
+        }
+        let state = self.shared.state.load(Ordering::Acquire);
+        if state & (RUN | ON | PAUSED) != (RUN | ON) {
+            return Submit::Held;
+        }
+        let mut w = [0; WORDS];
+        w[0] = 12;
+        w[1] = aloft.to_bits();
+        self.shared.command(w)
+    }
     pub fn anc(&self, on: bool) -> Submit {
         let mut w = [0; WORDS];
         w[0] = 2;
@@ -627,6 +692,11 @@ impl Processor {
     }
     fn apply(&mut self, w: [u64; WORDS]) {
         match w[0] {
+            12 => {
+                let level = self.volumes[Bus::Trams as usize] * if self.anc { 0.5 } else { 1.0 };
+                self.bus[Bus::Trams as usize]
+                    .target(level * (1.0 - 0.9 * f64::from_bits(w[1])), 0.5);
+            }
             11 => {
                 let on = w[1] != 0;
                 self.master.target(if on { 0.8 } else { 0.0 }, 0.05);
