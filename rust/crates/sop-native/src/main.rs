@@ -1228,6 +1228,7 @@ impl App {
     }
     fn lighting_status(&self) -> serde_json::Value {
         serde_json::json!({"active":self.gpu.as_ref().is_some_and(|g|g.renderer.source_scene().is_some()),"requested":self.options.source_lighting,"profile":self.gpu.as_ref().and_then(|g|g.renderer.source_scene().map(|s|format!("{:?}",s.profile()))),"gpu_timing_qualified":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
+            "source_gpu_timing":self.gpu.as_ref().map(|g|g.renderer.source_gpu_status()),
             "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_buffer_bytes()),
             "texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_texture_bytes()),
             "grade_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_source_scene_buffer_bytes()),
@@ -2427,19 +2428,25 @@ impl ApplicationHandler<Event> for App {
                         let draw = (|| -> Result<sop_render::diagnostics::DrawStats> {
                             let view = gpu.output_view(&frame.texture)?;
                             if let Some(target) = &gpu.source_target {
-                                gpu.renderer.draw_source_frame(
-                                    target,
-                                    OutputAttachment {
-                                        view: &view,
-                                        extent: SourceExtent::new(
-                                            gpu.config.width,
-                                            gpu.config.height,
-                                        )?,
-                                        format: gpu.output_format()?,
-                                    },
-                                    camera,
-                                    source_packet.as_ref().context("source packet absent")?,
-                                )
+                                let output = OutputAttachment {
+                                    view: &view,
+                                    extent: SourceExtent::new(gpu.config.width, gpu.config.height)?,
+                                    format: gpu.output_format()?,
+                                };
+                                let packet =
+                                    source_packet.as_ref().context("source packet absent")?;
+                                if profile {
+                                    gpu.renderer.draw_source_frame_profiled(
+                                        target,
+                                        output,
+                                        camera,
+                                        packet,
+                                        self.frames,
+                                    )
+                                } else {
+                                    gpu.renderer
+                                        .draw_source_frame(target, output, camera, packet)
+                                }
                             } else {
                                 Ok(gpu.renderer.draw_frame(
                                     &view,
@@ -2487,6 +2494,8 @@ impl ApplicationHandler<Event> for App {
                         if self.profiler.trace.enabled {
                             let poll_clock = self.profiler.clock();
                             self.profiler.collect_gpu(gpu.renderer.gpu_samples());
+                            self.profiler
+                                .collect_source_gpu(gpu.renderer.source_gpu_samples());
                             sample.diagnostics_ms = elapsed(poll_clock);
                             sample.cpu_work_ms += sample.diagnostics_ms;
                         }
@@ -2893,6 +2902,8 @@ fn main() -> Result<()> {
                 timeout: Some(Duration::from_secs(5)),
             });
             app.profiler.collect_gpu(gpu.renderer.gpu_samples());
+            app.profiler
+                .collect_source_gpu(gpu.renderer.source_gpu_samples());
             app.profiler.memory(
                 "final",
                 &gpu.renderer,

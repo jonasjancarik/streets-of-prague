@@ -2,7 +2,7 @@
 //! No report serialization or blocking GPU readback occurs in the measured frame.
 use serde::Serialize;
 use serde_json::{Value, json};
-use sop_render::diagnostics::{DrawStats, GpuSample};
+use sop_render::diagnostics::{DrawStats, GpuSample, SourceGpuSample};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -117,6 +117,7 @@ pub struct Profiler {
     pub detailed: bool,
     pub frames: Vec<Frame>,
     pub gpu: Vec<GpuSample>,
+    pub source_gpu: Vec<SourceGpuSample>,
     pub completions: Arc<Mutex<Vec<Completion>>>,
     pub events: Vec<Value>,
     pub memories: Vec<Value>,
@@ -134,6 +135,7 @@ impl Profiler {
             detailed,
             frames: Vec::new(),
             gpu: Vec::new(),
+            source_gpu: Vec::new(),
             completions: Arc::new(Mutex::new(Vec::new())),
             events: Vec::new(),
             memories: Vec::new(),
@@ -162,9 +164,15 @@ impl Profiler {
         }
     }
     pub fn collect_gpu(&mut self, samples: Vec<GpuSample>) {
-        let room = 216_000 - self.gpu.len();
+        let room = 216_000 - self.gpu.len() - self.source_gpu.len();
         self.dropped_gpu_samples += samples.len().saturating_sub(room) as u64;
         self.gpu.extend(samples.into_iter().take(room));
+    }
+    pub fn collect_source_gpu(&mut self, samples: Vec<SourceGpuSample>) {
+        // The two labelled streams share the original total diagnostic cap.
+        let room = 216_000 - self.gpu.len() - self.source_gpu.len();
+        self.dropped_gpu_samples += samples.len().saturating_sub(room) as u64;
+        self.source_gpu.extend(samples.into_iter().take(room));
     }
     pub fn marker(&mut self, name: &str, value: Value) {
         if self.trace.enabled && self.events.len() < 4096 {
@@ -240,6 +248,23 @@ impl Profiler {
         };
         let report = json!({"schema":1,"metadata":metadata,"startup":self.trace.spans.lock().unwrap().as_slice(),"events":self.events,"memory":self.memories,"inputs":self.inputs,"gpu_completions":self.completions.lock().unwrap().as_slice(),"frames":self.frames,"gpu_samples":self.gpu,"dropped_frames":self.dropped_frames,"dropped_gpu_samples":self.dropped_gpu_samples,"dropped_inputs":self.dropped_inputs,
             "summary":{"interval_ms":summary(&self.frames.iter().filter(|f|f.interval_valid).map(|f|f.interval_ms).collect::<Vec<_>>()),"driver_ms":values(|f|f.driver_ms),"stream_install_ms":values(|f|f.stream_install_ms),"simulation_ms":values(|f|f.simulation_ms),"extraction_ms":values(|f|f.extraction_ms),"audio_ms":values(|f|f.audio_ms),"acquire_ms":values(|f|f.acquire_ms),"encoding_ms":values(|f|f.draw.encode_ms),"submit_ms":values(|f|f.draw.submit_ms),"present_ms":values(|f|f.present_ms),"cpu_work_ms":values(|f|f.cpu_work_ms),"gpu_scene_ms":summary(&self.gpu.iter().map(|s|s.scene_ms).collect::<Vec<_>>()),"gpu_hud_ms":summary(&self.gpu.iter().filter_map(|s|s.hud_ms).collect::<Vec<_>>())}});
+        let mut report = report;
+        report["source_gpu_samples"] = serde_json::to_value(&self.source_gpu)?;
+        // Source passes have different boundaries from legacy scene/HUD samples.
+        report["summary"]["source_hdr_scene_ms"] = summary(
+            &self
+                .source_gpu
+                .iter()
+                .map(|s| s.hdr_scene_ms)
+                .collect::<Vec<_>>(),
+        );
+        report["summary"]["source_output_hud_ms"] = summary(
+            &self
+                .source_gpu
+                .iter()
+                .map(|s| s.output_hud_ms)
+                .collect::<Vec<_>>(),
+        );
         std::fs::write(path, serde_json::to_vec(&report)?)?;
         Ok(())
     }
@@ -366,5 +391,21 @@ mod tests {
         p.collect_gpu(vec![sample; 3]);
         assert_eq!(p.gpu.len(), 216_000);
         assert_eq!(p.dropped_gpu_samples, 2);
+        let source = SourceGpuSample {
+            frame: 7,
+            profile: sop_render::source_scene::SourceProfile::BaseLightingAtmosphereNoPost,
+            hdr_scene_ms: 2.,
+            output_hud_ms: 0.1,
+            readback_latency_ms: 1.,
+        };
+        p.collect_source_gpu(vec![source.clone()]);
+        assert!(p.source_gpu.is_empty());
+        assert_eq!(p.dropped_gpu_samples, 3);
+        p.gpu.pop();
+        p.collect_source_gpu(vec![source; 2]);
+        assert_eq!(p.source_gpu.len(), 1);
+        assert_eq!(p.source_gpu[0].frame, 7);
+        assert_eq!(p.gpu.len() + p.source_gpu.len(), 216_000);
+        assert_eq!(p.dropped_gpu_samples, 4);
     }
 }

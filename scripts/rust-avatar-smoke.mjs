@@ -1,7 +1,7 @@
 // Actual retained detailed-avatar GPU execution and host view/seat ownership.
 // Correctness only: builds may overlap; these frames are not timing evidence.
 import {spawn} from 'node:child_process';
-import {writeFileSync,mkdirSync} from 'node:fs';
+import {writeFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {resolve,join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -9,16 +9,35 @@ import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 const sourceAtmosphere=process.argv.includes('--source-atmosphere');
 const sourceLighting=sourceAtmosphere||process.argv.includes('--source-lighting');
+const timing=process.argv.includes('--timing');
+assert(!timing||sourceLighting,'--timing checks source profiles only; select --source-lighting or --source-atmosphere.');
 const root=resolve(import.meta.dirname,'..'),out=join(root,sourceAtmosphere?'docs/evidence/rust-stage8/atmosphere-native':sourceLighting?'docs/evidence/rust-stage8/base-lighting-native':'docs/evidence/rust-stage5/avatar-smoke',`${Date.now()}-${process.pid}`);mkdirSync(out,{recursive:true});
 const lifecycle=process.argv.includes('--lifecycle');
 const slot=await checkIn('game','Native detailed avatar GPU, actual walking and driver seat');await slot.take();
 const reservation=createServer();await new Promise(r=>reservation.listen(0,'127.0.0.1',r));const port=reservation.address().port;await new Promise(r=>reservation.close(r));
-const child=spawn(join(root,'rust/target/release/sop-native.exe'),['--stream',...(sourceAtmosphere?['--source-atmosphere']:sourceLighting?['--source-lighting']:[]),'--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--test-port',String(port),'--scripted','--mute',...(lifecycle?['--lifecycle-smoke','--capture',join(out,'lifecycle.png')]:[])],{cwd:root,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
+const child=spawn(join(root,'rust/target/release/sop-native.exe'),['--stream',...(sourceAtmosphere?['--source-atmosphere']:sourceLighting?['--source-lighting']:[]),'--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--test-port',String(port),'--scripted','--mute',...(timing?['--metrics-out',join(out,'metrics.json'),'--diagnostics','gpu']:[]),...(lifecycle?['--lifecycle-smoke','--capture',join(out,'lifecycle.png')]:[])],{cwd:root,env:{...process.env,RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
 let log='',exited=false;child.stdout.on('data',b=>log+=b);child.stderr.on('data',b=>log+=b);const done=new Promise((r,j)=>{child.on('error',j);child.on('exit',code=>{exited=true;r(code);});});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),command=v=>send(v,port),timeout=setTimeout(()=>child.kill(),120000),states=[];let s;
 function check(s){assert(!s.error,s.error);const a=s.detailed_avatar;assert(a.prepared&&a.gpu_ready);assert.equal(a.buffer_gpu_bytes,306624);assert.equal(a.texture_gpu_bytes,19573416);assert.equal(a.cpu_texture_bytes,19573412);assert(a.cpu_bytes<64*1024*1024);assert.equal(a.driver_seat_bytes,24);assert(a.pose.root.every(Number.isFinite));assert.equal(a.street_view,s.game.view!=='overhead');const l=s.shared_lighting;assert(l.ready);assert.equal(l.active,sourceLighting);assert.equal(l.buffer_bytes,128);assert.equal(l.texture_bytes,66560);assert(l.source.sun_direction.every(Number.isFinite));assert(l.source.cloud[2]>=0&&l.source.cloud[2]<=.6);if(sourceLighting){assert.equal(l.profile,sourceAtmosphere?'BaseLightingAtmosphereNoPost':'BaseLightingNoPost');assert.equal(l.grade_buffer_bytes,48);assert.equal(l.hdr_target_bytes,l.hdr_extent[0]*l.hdr_extent[1]*12);assert.equal(l.gpu_timing_qualified,false);if(sourceAtmosphere){checkAtmosphere(l.atmosphere,s.game.view);}}}
 function checkAtmosphere(a,view){assert(a.requested&&a.ready);assert.equal(a.buffer_bytes,304);assert.equal(a.texture_bytes,17839936);assert.equal(a.canonical_cpu_bytes,17774400);assert.equal(a.encoded_cpu_bytes,1368848);assert.equal(a.asset_version,'three187-chrome158-cloud-bank-v1');assert.equal(a.eye_reach,400);assert.equal(a.mist_haze,.06);assert.equal(a.state.show_dome,view!=='overhead');assert(a.state.fog.color.every(Number.isFinite));assert(a.state.fog.far>=a.state.fog.near);}
 async function step(input={},dt=1/60){s=await command({op:'step',dt,input});check(s);states.push(s);return s;}
+function checkTiming(){
+ const m=JSON.parse(readFileSync(join(out,'metrics.json'),'utf8'));
+ assert.equal(m.metadata.shared_lighting.gpu_timing_qualified,false);
+ assert.equal(m.gpu_samples.length,0,'Source frames must never be labelled legacy scene/HUD.');
+ const available=m.metadata.shared_lighting.source_gpu_timing.available;
+ const frames=new Map(m.frames.map(f=>[f.frame,f]));const seen=new Set();
+ assert(m.frames.length>0);
+ if(available){assert(m.source_gpu_samples.length>0);assert.equal(m.metadata.shared_lighting.source_gpu_timing.errors,0);}
+ else assert.equal(m.source_gpu_samples.length,0);
+ for(const sample of m.source_gpu_samples){
+  assert(frames.has(sample.frame),`GPU sample has no submitted CPU frame: ${sample.frame}`);
+  assert(!seen.has(sample.frame),'Duplicate GPU frame association');seen.add(sample.frame);
+  assert.equal(sample.profile,sourceAtmosphere?'BaseLightingAtmosphereNoPost':'BaseLightingNoPost');
+  for(const key of ['hdr_scene_ms','output_hud_ms','readback_latency_ms'])assert(Number.isFinite(sample[key])&&sample[key]>=0,key);
+ }
+ console.log(`Source timing diagnostics: ${m.source_gpu_samples.length} correctly associated samples; performance remains unqualified.`);
+}
 let captures=0;async function capture(name){await command({op:'capture',path:join(out,`${name}.png`)});captures++;}
 try{
  if(lifecycle){
@@ -41,4 +60,5 @@ try{
  for(let i=0;i<3600&&!s.detailed_avatar.pose.phone;i++)await step();assert(s.detailed_avatar.pose.phone,'source idle successors never reached real phone attachment');s=await command({op:'orbit',yaw:Math.PI,pitch:0});await capture('phone-front');s=await command({op:'orbit',yaw:0,pitch:0});
  await command({op:'shutdown'});assert.equal(await done,0,log);assert(!log.includes('"level":"ERROR"'),log);writeFileSync(join(out,'result.json'),JSON.stringify({states,captures},null,2));console.log(`Passed: retained detailed avatar GPU, ${states.length} ordinary control steps, actual walking/jump/door/seat/driving/exit, idle RNG, pause and ${captures} view captures; ${out}`);
  }
+ if(timing)checkTiming();
 }finally{clearTimeout(timeout);if(!exited){child.kill();await Promise.race([done,sleep(1000)]);}writeFileSync(join(out,'native.log'),log);writeFileSync(join(out,'last.json'),JSON.stringify(s??null,null,2));slot.out();}

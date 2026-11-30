@@ -41,6 +41,21 @@ fog, full scene visuals, lighting effects, lamps, shadows, AO and postFX remain
 separate gates. Correctness runs allow overlapping CPU builds and establish no
 native performance result; GPU timing qualification remains false.
 
+Optional `--metrics-out` with GPU diagnostics now submits source-profile timings
+using the actual application frame ID. Source samples are serialized separately
+from legacy scene/HUD samples, with whole HDR and output-plus-HUD durations. Both
+streams share the original 216,000-sample retention cap. The device correctness
+check passed ring saturation, skip, tag isolation and exact draining on two fresh
+devices. `rust-avatar-smoke.mjs --source-atmosphere --timing` also passed 2,658
+sample-to-submitted-frame associations, with no legacy-labelled source sample.
+Two additional fresh terminal devices exercised real destruction paths: a
+map-after-destroy callback returned an actual mapping error, and destroying an
+already submitted source frame produced an unreadable mapped range. Each retired
+one failed slot, cleared pending state and emitted no sample or validation error.
+Successful slots also passed reuse. This checks the RTX/Vulkan cleanup paths;
+the reports retain unqualified performance flags and these diagnostic values
+are not a measured city performance baseline.
+
 Reproduce the host correctness checks, one native instance at a time:
 
 ```powershell
