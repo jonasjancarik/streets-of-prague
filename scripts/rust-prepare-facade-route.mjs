@@ -12,7 +12,7 @@ const values=k=>args.flatMap((x,i)=>x===k?[args[i+1]]:[]),one=(k,d)=>values(k)[0
 const data=resolve(one('--data',resolve(root,'public/data/ujezd_now'))),out=resolve(one('--out',resolve(root,'.codex-attachments/cache/facade-route')));
 const points=values('--point').map(s=>s.split(',').map(Number));if(!points.length)points.push([1,-181.12]);
 const reach=Number(one('--reach','84'));if(!(reach>0&&reach<=250)||points.some(p=>p.length!==2||!p.every(Number.isFinite)))throw Error('invalid route points/reach');
-const hash=b=>createHash('sha256').update(b).digest('hex'),sources={},inputs={};
+const hash=b=>createHash('sha256').update(b).digest('hex'),sources={};let inputs={};
 function source(p){const b=readFileSync(resolve(root,p));sources[relative(root,resolve(root,p)).replaceAll('\\','/')]=hash(b);return b.toString('utf8');}
 function input(p){const b=readFileSync(resolve(data,p));inputs[p]=hash(b);return b;}
 const modules=new Map(),external={'three':THREE,'proj4':proj4};
@@ -40,12 +40,12 @@ let parents;
 deps.observeParents=(p,own)=>{parents=Uint32Array.from(p.slice(0,own));};
 const code=ts.transpileModule(selected,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 const ipr=new Function(...Object.keys(deps),code+';return ipr;')(...Object.values(deps));
-const index=JSON.parse(input('index.json')),tiles=values('--tile').length?values('--tile'):['2_1'];
+const indexBytes=input('index.json'),index=JSON.parse(indexBytes),tiles=values('--tile').length?values('--tile'):['2_1'];
 const budget=Number(one('--budget-mib','16'))*1024*1024,groupCap=Number(one('--groups','24'));
 if(!Number.isSafeInteger(budget)||budget<1024||budget>60*1024*1024||!Number.isSafeInteger(groupCap)||groupCap<1||groupCap>4096)throw Error('cache budget/group limit');
 const fields=['position','normal','color','facade','sky','detail','footShade','steps','plateMounts','plaqueMounts','doorPlates','boards'];
 for(const key of tiles){
- if(!/^\d+_\d+$/.test(key))throw Error('invalid tile key');
+ if(!/^\d+_\d+$/.test(key))throw Error('invalid tile key');inputs={'index.json':hash(indexBytes)};
  const meta=JSON.parse(input(`tiles/${key}.json`)),raw=gunzipSync(input(`tiles/${key}.ipr.bin.gz`)),height=gunzipSync(input(`tiles/${key}.height.bin.gz`));
  if(index.tin?.tiles?.includes(key))throw Error('source TIN route preparation not yet supported');
  const ab=b=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),ground={hm:terrain.decodeHeights(ab(height),index.terrain.n,index.iprRef??0,index.terrain.unit??.1),labels:terrain.pointLabels(ab(height),index.terrain.n),box:meta.box,n:index.terrain.n,step:index.terrain.step,unit:index.terrain.unit??.1,ref:index.iprRef??0,terraces:meta.terraces,stepLines:meta.stepLines};
@@ -88,4 +88,3 @@ for(const key of tiles){
  mkdirSync(resolve(out,'tiles'),{recursive:true});writeFileSync(resolve(out,`tiles/${key}.facades.bin`),Buffer.concat([prefix,body]));
  console.log(JSON.stringify({tile:key,groups:provenance.groups,source_groups:selectedGroups,bytes:64+body.length,ipr_triangles:provenance.ipr_triangles,path:resolve(out,`tiles/${key}.facades.bin`)}));
 }
-

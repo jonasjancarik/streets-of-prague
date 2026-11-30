@@ -47,6 +47,20 @@ impl PreparedTile {
     pub fn provenance(&self) -> &Provenance {
         &self.provenance
     }
+    /// Cold worker check for the actual encoded tile JSON/height/IPR bytes it
+    /// already owns. Other source-neighbor inputs remain diagnostic provenance.
+    pub fn check_input(&self, path: &str, encoded: &[u8]) -> Result<()> {
+        let expected = self
+            .provenance
+            .input_hashes
+            .get(path)
+            .context("facade source input missing from provenance")?;
+        ensure!(
+            hex(&hash::sha256(encoded)) == *expected,
+            "facade source input hash mismatch: {path}"
+        );
+        Ok(())
+    }
     pub fn groups(&self) -> &[Group] {
         &self.groups
     }

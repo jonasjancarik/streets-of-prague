@@ -11,7 +11,7 @@ fn cache(index: &MapIndex, tile: &TileMetadata, ipr: &[u8]) -> Vec<u8> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let metadata=serde_json::to_vec(&serde_json::json!({"version":1,"area":index.area,"built":index.built,"size":index.size,"origin":index.origin,"bbox":null,"reference":180.,"tile":[0,0],"box":tile.r#box,"ipr_sha256":sha,"ipr_triangles":2,"groups":1,"source_hashes":{"source":"0".repeat(64)},"input_hashes":{"input":"1".repeat(64)},"profile":{"test":true}})).unwrap();
+    let metadata=serde_json::to_vec(&serde_json::json!({"version":1,"area":index.area,"built":index.built,"size":index.size,"origin":index.origin,"bbox":null,"reference":180.,"tile":[0,0],"box":tile.r#box,"ipr_sha256":sha,"ipr_triangles":2,"groups":1,"source_hashes":{"source":"0".repeat(64)},"input_hashes":{"input":sha},"profile":{"test":true}})).unwrap();
     let fields: [Vec<f32>; 12] = [
         vec![0., 0., 0., 1., 0., 0., 0., 1., 0.],
         vec![0., 0., 1., 0., 0., 1., 0., 0., 1.],
@@ -56,6 +56,9 @@ fn cache(index: &MapIndex, tile: &TileMetadata, ipr: &[u8]) -> Vec<u8> {
 fn atomic_replacement_keeps_coarse_overhead_and_all_fine_primary() {
     let (i, t, ipr) = inputs();
     let p = facade_route::prepare(&cache(&i, &t, &ipr), &i, &t, &ipr).unwrap();
+    p.check_input("input", &ipr).unwrap();
+    assert!(p.check_input("input", b"stale").is_err());
+    assert!(p.check_input("unknown", &ipr).is_err());
     assert_eq!(p.replacement_parents().collect::<Vec<_>>(), [0]);
     let v = Vertex {
         position: [0.; 3],
@@ -80,6 +83,47 @@ fn atomic_replacement_keeps_coarse_overhead_and_all_fine_primary() {
     let before = bytemuck::cast_slice::<Vertex, u8>(&mesh.vertices).to_vec();
     assert!(p.apply(&mut mesh).is_err());
     assert_eq!(before, bytemuck::cast_slice::<Vertex, u8>(&mesh.vertices));
+}
+#[test]
+fn every_primary_kind_has_one_visible_fine_path() {
+    let (i, t, ipr) = inputs();
+    for kind in 0..17 {
+        let mut b = cache(&i, &t, &ipr);
+        let meta = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+        let group = 64 + meta.div_ceil(4) * 4;
+        let mut detail = group + 64 + 4;
+        for field in 0..5 {
+            detail += u32::from_le_bytes(
+                b[group + 4 + field * 4..group + 8 + field * 4]
+                    .try_into()
+                    .unwrap(),
+            ) as usize
+                * 4;
+        }
+        for v in 0..3 {
+            b[detail + v * 16 + 8..detail + v * 16 + 12]
+                .copy_from_slice(&(kind as f32).to_le_bytes());
+        }
+        let h = canonical_hash::sha256(&b[64..]);
+        b[32..64].copy_from_slice(&h);
+        let p = facade_route::prepare(&b, &i, &t, &ipr).unwrap();
+        assert_eq!(p.triangle_counts()[kind], 1);
+        let v = Vertex {
+            position: [0.; 3],
+            normal: [0., 1., 0.],
+            color: [1.; 3],
+            uv: [0.; 2],
+        };
+        let mut mesh = Mesh {
+            vertices: vec![v; 6],
+            ..Mesh::default()
+        };
+        let chunks = p.apply(&mut mesh).unwrap();
+        let stone = chunks.iter().map(|c| c.indices.len() / 3).sum::<usize>();
+        let fallback = (mesh.vertices.len() - 6) / 3;
+        assert_eq!(stone + fallback, 1);
+        assert_eq!(stone, usize::from((2..=4).contains(&kind)));
+    }
 }
 #[test]
 fn stale_or_corrupt_cache_rejects_before_mesh_change() {

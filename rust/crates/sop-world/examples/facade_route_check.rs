@@ -18,6 +18,14 @@ fn main() -> anyhow::Result<()> {
     )?)?;
     let encoded = std::fs::read(cache.join(format!("tiles/{key}.facades.bin")))?;
     let prepared = facade_route::prepare(&encoded, &index, &tile, &ipr)?;
+    for path in [
+        "index.json".to_owned(),
+        format!("tiles/{key}.json"),
+        format!("tiles/{key}.height.bin.gz"),
+        format!("tiles/{key}.ipr.bin.gz"),
+    ] {
+        prepared.check_input(&path, &std::fs::read(data.join(&path))?)?;
+    }
     let mut mesh = Mesh::ipr(
         &ipr,
         [tile.r#box[0], tile.r#box[1]],
