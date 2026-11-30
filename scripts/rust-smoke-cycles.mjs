@@ -1,0 +1,140 @@
+// Practical cycle encounter through the owned native harness. No placement,
+// spawn, velocity, seed, damage or effect commands. Missing natural encounters
+// are bounded failures; the harness retains last status, trace and screenshots.
+import assert from 'node:assert/strict';
+
+export const actorKey = p => `${p.id.slot}:${p.id.generation}`;
+export const cyclePoses = s => [...(s.traffic?.cycle_poses ?? []), ...(s.motion?.cycle_poses ?? [])];
+export const allVehicles = s => [...(s.traffic?.poses ?? []), ...(s.motion?.poses ?? []), ...cyclePoses(s)];
+const clamp = (n, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, n));
+const wrap = n => Math.atan2(Math.sin(n), Math.cos(n));
+const speed = c => Math.hypot(c.vx, c.vy);
+
+export function validateCycles(s) {
+  const c = s.cycles;
+  assert(c?.requested, '--cycles must expose the actual installed cycle path');
+  assert.equal(c.contacts?.fault, null, 'cycle contact/bag owner faulted');
+  const poses = cyclePoses(s);
+  assert(poses.length <= 1024 && poses.filter(p => p.rider).length <= 7, 'cycle riders exceeded the genuine ejection reserve');
+  for (const p of poses) {
+    assert(['bike', 'moto'].includes(p.kind), `invented cycle kind ${p.kind}`);
+    assert([p.x, p.y, p.h, p.height, p.vx, p.vy, ...p.paint].every(Number.isFinite));
+    assert(p.paint.length === 4 && p.paint[3] === 1 && p.paint.slice(0, 3).every(n => n >= 0 && n <= 1));
+    assert(p.id.slot >= 0 && p.id.slot < 1024 && p.id.generation > 0);
+  }
+  assert((s.crowd?.state?.active ?? 0) <= 8, 'actual ejected crowd exceeded its reserved capacity');
+  const ids = [...allVehicles(s), ...(s.crowd?.state?.poses ?? [])].map(actorKey);
+  assert.equal(new Set(ids).size, ids.length, 'cycle/car/person ownership aliases');
+  return s;
+}
+
+// Snapshot simulation-owned state, excluding render clocks/claims/counters.
+// Camera captures and GPU rebuild may publish new packets while paused.
+export function cycleOwnership(s) {
+  return {
+    poses: cyclePoses(s).map(({id,kind,courier,paint,x,y,h,height,level,vx,vy,angular_velocity,loose,braking,rider}) =>
+      ({id,kind,courier,paint,x,y,h,height,level,vx,vy,angular_velocity,loose,braking,rider})),
+    contacts: s.cycles.contacts,
+    people: s.crowd.state.poses,
+  };
+}
+
+export async function checkCycles({call, step, mark, shot}) {
+  let s = validateCycles(await call({op: 'status'}));
+  assert(!s.game.driving && !s.game.boarding.play, 'cycle route starts beside the real parked hatch');
+  const receipt = {observed_kinds: [], observations: [], ejection: null, route: 'ordinary Zborovska northbound encounter', forced_encounter: false};
+  const seen = new Set();
+  function observe() {
+    validateCycles(s);
+    for (const p of cyclePoses(s)) if (!seen.has(p.kind)) {
+      seen.add(p.kind);
+      receipt.observed_kinds.push(p.kind);
+      receipt.observations.push({kind: p.kind, id: p.id, x: p.x, y: p.y, rider: p.rider, courier: p.courier});
+    }
+  }
+  // Source population runs unchanged while the player stands beside the hatch.
+  // Rendering is inspected from ordinary views, aiming at actual current poses.
+  for (let i = 0; i < 1800 && receipt.observations.filter(o => o.captured).length < 2; i++) {
+    s = await step(); observe();
+    const p = cyclePoses(s).find(p => p.rider && !receipt.observations.find(o => o.captured && o.kind === p.kind)
+      && Math.hypot(p.x - s.game.walker.x, p.y - s.game.walker.y) < 70);
+    if (p) {
+      mark(`cycle-${p.kind}-observed`, s);
+      let drawn = 0, riders = 0;
+      for (const view of ['third', 'eye', 'overhead']) {
+        s = await call({op: 'status'});
+        const current = cyclePoses(s).find(q => actorKey(q) === actorKey(p)) ?? p;
+        const w = s.game.walker;
+        const meta = await shot(`cycle-${p.kind}-${view}`, view, Math.atan2(current.y - w.y, current.x - w.x) - w.h);
+        // Renderer key order is kind*8 + courier*2 + fitted. Count the actual
+        // requested kind, not an unrelated visible car or rider bank.
+        drawn += meta.cycles.render.key_counts.slice(p.kind === 'bike' ? 0 : 8, p.kind === 'bike' ? 8 : 16).reduce((a,b) => a+b, 0);
+        riders += meta.cycles.view.simple_riders + meta.cycles.view.detailed_riders;
+      }
+      assert(drawn > 0, `natural ${p.kind} submitted no frame from the inspected views`);
+      assert(riders > 0, `natural ${p.kind} inspection submitted no actual rider`);
+      receipt.observations.find(o => o.kind === p.kind).captured = true;
+    }
+  }
+  assert.equal(receipt.observations.filter(o => o.captured).length, 2,
+    `bounded natural population did not show both Bike and Moto: ${JSON.stringify(s.traffic.state)}`);
+  await call({op: 'view', view: 'third'});
+  s = await call({op: 'interact'});
+  assert(s.game.boarding.play, 'cycle encounter must use ordinary timed hatch entry');
+  for (let i = 0; i < 360 && (!s.game.driving || s.game.boarding.play); i++) { s = await step(); observe(); }
+  assert(s.game.driving && !s.game.boarding.play, 'ordinary Physical hatch entry failed');
+  const start = {...s.game.car};
+  mark('cycle-hatch-occupied', s);
+  // Same actual road corridor as the ordinary car-impact smoke. The target is
+  // a naturally opposing rider inside it; never chase one across a pavement or
+  // beyond the northern junction into the surveyed pedestrian stairs.
+  let target = null;
+  for (let i = 0; i < 3600 && !receipt.ejection; i++) {
+    observe();
+    const c = s.game.car;
+    const candidates = (s.traffic.cycle_poses ?? []).filter(p => p.rider && p.vy < -.25
+      && p.y > c.y - 2 && p.y < c.y + 90 && p.x >= -5 && p.x <= -1);
+    target = candidates.find(p => target && actorKey(p) === actorKey(target))
+      ?? candidates.sort((a, b) => a.y - b.y)[0] ?? null;
+    const before = new Map((s.traffic.cycle_poses ?? []).map(p => [actorKey(p), structuredClone(p)]));
+    const available = !!target && c.y < start.y + 100;
+    const aim = [target ? clamp(target.x, -5, -1) : -3, c.y + 8];
+    const dx = aim[0] - c.x, dy = aim[1] - c.y, d = Math.hypot(dx, dy), v = speed(c);
+    const curve = 2 * Math.sin(wrap(Math.atan2(dy, dx) - c.h)) / Math.max(d, 3);
+    const range = Math.min(Math.atan(2.42 / 5.28), .065 + Math.atan(2.42 * 12 / (v * v + 1)));
+    s = await step(available ? {throttle: clamp((6 - v) * .8), steer: clamp((Math.atan(2.42 * curve) + .0027 * v * v * curve) / range)} : {handbrake: true});
+    validateCycles(s);
+    assert(s.game.driving, 'real cycle contact unexpectedly removed the occupied player');
+    assert(Math.hypot(s.game.car.x - start.x, s.game.car.y - start.y) < 115, 'bounded ordinary encounter left its qualified road corridor');
+    for (const event of s.cycles.contacts.events) {
+      const old = before.get(actorKey({id: event.car}));
+      if (!old) continue;
+      const impact = s.motion.events.find(e => e.detached && actorKey({id:e.detached}) === actorKey(old)
+        && (e.a === 'Foreground' || e.b === 'Foreground'));
+      if (!impact) continue; // An unrelated genuine NPC accident is not this Physical encounter.
+      const loose = s.motion.cycle_poses.find(p => actorKey(p) === actorKey(old));
+      const person = s.crowd.state.poses.find(p => actorKey(p) === actorKey({id: event.person}));
+      assert(loose && !s.traffic.cycle_poses.some(p => actorKey(p) === actorKey(old)), 'cycle shunt duplicated or lost the original car lease');
+      assert(!loose.rider && person?.state === 'down', 'real rider was not transferred to an actual Down person');
+      assert.equal(person.rider_seed, old.rider.seed, 'ejection replaced the genuine claimed rider seed');
+      if (event.bag != null) assert(s.cycles.contacts.bags.some(b => b.bag_id === event.bag), 'courier ejection lost its real bag');
+      receipt.ejection = {event, impact, cycle_before: old, cycle_after: structuredClone(loose), person: structuredClone(person)};
+      mark('cycle-same-id-ejected', s);
+      break;
+    }
+    if (i % 600 === 599) mark(`cycle-approach-${(i + 1) / 60}s`, s);
+  }
+  assert(receipt.ejection, 'bounded ordinary controls produced no real cycle shunt/ejection; inspect retained route/status evidence before revising');
+  s = await step({handbrake: true}, 30);
+  mark('cycle-ejected-coast', s);
+  for (const view of ['third', 'eye', 'overhead']) await shot(`cycle-ejected-${view}`, view);
+  s = await call({op: 'status'});
+  const id = actorKey({id: receipt.ejection.event.car});
+  assert(s.motion.cycle_poses.some(p => actorKey(p) === id), 'ejected car lost its retained loose owner');
+  if (s.cycles.view.first_rider && actorKey({id:s.cycles.view.first_rider}) === id) {
+    assert(s.cycles.view.ejected_person, 'first actual rider controller omitted the ejection handoff');
+    assert.equal(actorKey({id:s.cycles.view.ejected_person}), actorKey({id:receipt.ejection.event.person}),
+      'first real rider controller did not transfer to its actual new person lifetime');
+  }
+  return {state: s, receipt};
+}

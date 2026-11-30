@@ -16,12 +16,15 @@ import {encounter} from './rust-smoke-impact.mjs';
 import {checkMenu} from './rust-smoke-menu.mjs';
 import {perch} from './rust-smoke-person.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
+import {checkCycles,validateCycles,cyclePoses,allVehicles,cycleOwnership} from './rust-smoke-cycles.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(v => v.startsWith(`--${name}=`))?.slice(name.length + 3);
 const noon=process.argv.includes('--noon');
 const audio=process.argv.includes('--audio');
-const fast=process.argv.includes('--fast');
+const cycles=process.argv.includes('--cycles');
+const fast=process.argv.includes('--fast')||(cycles&&!process.argv.includes('--realtime'));
+assert(!(cycles&&audio),'cycle correctness is silent; exercise source audio separately');
 assert(!(fast&&audio),'fast correctness is silent; run audio timing separately');
 const impact=process.argv.includes('--impact');
 const honk=process.argv.includes('--honk');
@@ -32,8 +35,9 @@ const menu=process.argv.includes('--menu-check');
 const near=option('near-traffic-cache');
 const nearCache=near?resolve(root,near):null;
 if(nearCache)assert(statSync(nearCache).isFile(),'near traffic cache must be an existing file');
-const crowd=process.argv.includes('--crowd');
+const crowd=cycles||process.argv.includes('--crowd');
 const person=process.argv.includes('--person-check');
+assert(!(cycles&&(person||impact||honk||lane||menu)),'cycle encounter is a separate ordinary-controls scenario');
 assert(!person||crowd,'--person-check requires --crowd and the actual person pass');
 assert(!(person&&(impact||honk||menu)),'parked-person route is a separate scenario');
 assert(!(menu&&impact),'menu foot/car loop and impact/process resume are separate scenarios');
@@ -56,6 +60,7 @@ let logName=noon?'native-initial.log':'native.log',noonSeed=null,runNumber=-1;
 let approaches = 0, stoppedNearPlayer = 0, nearest = Infinity;
 let impactReceipt=null;
 let personReceipt=null;
+let cycleReceipt=null;
 let honkCaptured=false;
 let nearCaptured=false;
 const slot = await checkIn('bench', 'Exclusive native moving/drawn traffic correctness (no timing)'); await slot.take();
@@ -65,7 +70,7 @@ async function within(promise, ms, label) {
   finally { clearTimeout(timer); }
 }
 const key = p => `${p.id.slot}:${p.id.generation}`;
-const transforms = s => [...s.traffic.poses,...(s.motion?.poses??[])].map(p => ({...p}));
+const transforms = s => (cycles?allVehicles(s):[...s.traffic.poses,...(s.motion?.poses??[])]).map(p => ({...p}));
 const crowdCpu = s => s.crowd ? {state:s.crowd.state,visual:s.crowd.visual,sequence:s.crowd.sequence,
   contacts:s.crowd.person_contacts,crashes:s.crowd.person_crashes,shake:s.crowd.camera_shake} : null;
 async function call(command) {
@@ -76,16 +81,16 @@ function valid(s, population = false) {
   assert.equal(s.handling, 'physical'); assert(s.ground_ready && Number.isFinite(s.ground) && !s.blocked, 'invalid player ground');
   assert.equal(s.follow_camera.error, null); assert(!s.camera_blocked);
   assert.equal(s.presentation_error,null,'foreground presentation lost ready source support');
-  if(!impact)assert.equal(s.game.collisions, 0, 'unexpected foreground collision');
+  if(!impact&&!cycles)assert.equal(s.game.collisions, 0, 'unexpected foreground collision');
   if(s.motion)assert.equal(s.motion.fault,null,'native loose/contact fault');
   assert(s.traffic?.requested, 'build must expose requested live traffic status');
   if (s.traffic.state) {
     assert.equal(s.traffic.state.fault, null, 'native traffic fault');
-    assert.equal(s.traffic.state.active, s.traffic.poses.length);
-    const ids = [...s.traffic.poses,...(s.motion?.poses??[])].map(key); assert.equal(new Set(ids).size, ids.length, 'duplicate city lifetime');
+    assert.equal(s.traffic.state.active, s.traffic.poses.length+(cycles?(s.traffic.cycle_poses?.length??0):0));
+    const ids = transforms(s).map(key); assert.equal(new Set(ids).size, ids.length, 'duplicate city lifetime');
     assert(s.traffic.available_ids >= 0 && s.traffic.available_ids + ids.length <= 1024);
-    for (const p of s.traffic.poses) {
-      assert(classes.includes(p.class), `unready traffic class ${p.class}`);
+    for (const p of [...s.traffic.poses,...(cycles?s.traffic.cycle_poses??[]:[])]) {
+      if(!cycles||p.class)assert(classes.includes(p.class), `unready traffic class ${p.class}`);
       assert(Number.isInteger(p.id.slot) && p.id.slot >= 0 && p.id.slot < 1024 && p.id.generation > 0);
       assert([p.x,p.y,p.h,p.height,p.vx,p.vy,...p.paint].every(Number.isFinite), 'nonfinite current traffic pose');
       assert(p.paint.slice(0,3).every(v => v >= 0 && v <= 1) && p.paint[3] === 1);
@@ -131,16 +136,17 @@ function valid(s, population = false) {
   }
   if(crowd&&s.crowd?.state){
     assert.equal(s.crowd.state.fault,null,'actual native civilian controller fault');
-    assert(s.crowd.state.active<=1,'first civilian capacity exceeded');
-    const ids=[...(s.traffic?.poses??[]),...(s.motion?.poses??[]),...s.crowd.state.poses].map(key);
+    assert(s.crowd.state.active<=(cycles?8:1),'actual civilian/ejection capacity exceeded');
+    const ids=[...transforms(s),...s.crowd.state.poses].map(key);
     assert.equal(new Set(ids).size,ids.length,'civilian and car lifetimes alias');
   }
+  if(cycles&&s.cycles?.contacts)validateCycles(s);
   return s;
 }
 function mark(label, s = last) {
-  assert(trace.length < 48, 'bounded traffic trace exhausted');
+  assert(trace.length < (cycles?96:48), 'bounded traffic trace exhausted');
   trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused,driving:s.game.driving,car:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h,damage:s.game.car.damage}},
-    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,near_traffic:s.near_traffic,motion:s.motion,crowd:s.crowd,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
+    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,near_traffic:s.near_traffic,motion:s.motion,crowd:s.crowd,cycles:s.cycles,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
   const until = Date.now()+90000;
@@ -164,8 +170,8 @@ async function shot(name, view, yaw = 0) {
   await call({op:'capture',path:join(out,`${name}.png`)});
   const metadata = JSON.parse(readFileSync(join(out,`${name}.json`)));
   if(crowd&&last.crowd?.state?.active){
-    assert.equal(metadata.crowd.state.active,1);
-    assert.equal(metadata.crowd.render.visible,1,'real civilian packet not submitted beside foreground');
+    assert(metadata.crowd.state.active>=1&&metadata.crowd.state.active<=(cycles?8:1));
+    if(!cycles)assert.equal(metadata.crowd.render.visible,1,'real civilian packet not submitted beside foreground');
     assert.equal(metadata.crowd.visual.actor.appearance.choice,9,'civilian substituted foreground model');
     assert.equal(metadata.crowd.visual.model,'male-adult-07');
     assert(metadata.crowd.gpu_texture_bytes>0&&metadata.crowd.gpu_buffer_bytes>0);
@@ -201,7 +207,17 @@ async function shot(name, view, yaw = 0) {
     assert.equal(metadata.capture_draw.world_atlas_fallback_draws,0,'atlas windows/joinery unexpectedly used flat fallback');
     if(view==='overhead')assert.equal(metadata.capture_draw.world_atlas_draws,0,'fine atlas windows leaked into overhead');
   }
-  captures.push({name, view, yaw, render:r, near_traffic:metadata.near_traffic, crowd:metadata.crowd, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
+  if(cycles){
+    const c=metadata.cycles;assert(c?.requested&&c.assets_ready&&c.ready,'real cycle assets/renderer not ready');
+    assert.equal(c.contacts.fault,null);assert(c.render,'actual retained cycle render stats absent');
+    assert.equal(c.render.frames,c.render.key_counts.reduce((a,b)=>a+b,0));
+    assert.equal(metadata.capture_draw.city_cycle_instances,c.render.frames);
+    assert.equal(metadata.capture_draw.cycle_crank_instances,c.render.crank_parts);
+    assert.equal(metadata.capture_draw.ground_bag_instances,c.ground_bags.visible);
+    assert.equal(metadata.capture_draw.simple_person_instances,c.simple_people.visible);
+    assert(c.render.frames<=cyclePoses(metadata).length);
+  }
+  captures.push({name, view, yaw, render:r, near_traffic:metadata.near_traffic, crowd:metadata.crowd, cycles:metadata.cycles, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
   return metadata;
 }
 async function launch(extra=[]) {
@@ -212,7 +228,7 @@ async function launch(extra=[]) {
   const reservation = createServer();
   await new Promise((r,j)=>{reservation.once('error',j);reservation.listen(0,'127.0.0.1',r);});
   port = reservation.address().port; await new Promise((r,j)=>reservation.close(e=>e?j(e):r()));
-  const args = ['--stream','--source-atmosphere','--traffic',...(crowd?['--crowd']:[]),...(near?['--near-traffic-cache',nearCache]:[]),'--scripted',...(!audio?['--mute']:[]),...(fast?['--test-render-hz','5']:[]),'--diagnostics','basic',
+  const args = ['--stream','--source-atmosphere','--traffic',...(crowd?['--crowd']:[]),...(cycles?['--cycles']:[]),...(near?['--near-traffic-cache',nearCache]:[]),'--scripted',...(!audio?['--mute']:[]),...(fast?['--test-render-hz','5']:[]),'--diagnostics','basic',
     '--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--facade-cache',facadeCache,
     '--save-dir',profile,'--test-port',String(port),'--width','960','--height','640',...extra];
   child = spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -263,9 +279,12 @@ try {
     await call({op:'orbit',yaw:Math.PI/2-s.game.walker.h,pitch:0});s=await step();
   }
   if(person){const result=await perch({call,step,mark,shot});s=result.state;personReceipt=result.receipt;}
+  if(cycles){const result=await checkCycles({call,step,mark,shot});s=result.state;cycleReceipt=result.receipt;}
   // Small real player approach; never place, reset or teleport a traffic actor.
-  s=await step({throttle:1},45);
-  assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
+  if(!cycles){
+    s=await step({throttle:1},45);
+    assert(s.game.distance_walked>1,'ordinary near-player walking did not occur'); mark('player-approach',s);
+  }
   if(lane){
     for(let i=0;i<150&&s.game.walker.x> -1.05;i++)s=await step({steer:1,strafe:true});
     for(let i=0;i<30;i++)s=await step();
@@ -302,9 +321,9 @@ try {
   assert(moved.size>0,`no city ID changed its current map transform over ${seconds} simulation seconds`);
   valid(s,true);
   if(crowd){
-    const p=s.crowd.state.poses[0];assert.equal(key(p),key(firstCivilian),'first civilian lifetime was replaced');
+    const p=s.crowd.state.poses.find(p=>key(p)===key(firstCivilian));assert(p,'original ambient civilian lifetime disappeared');assert.equal(key(p),key(firstCivilian),'first civilian lifetime was replaced');
     assert(Math.hypot(p.x-firstCivilian.x,p.y-firstCivilian.y)>1,'real civilian did not walk');
-    assert(s.crowd.visual.actor.speed>.05,'independent civilian skeletal controller did not advance');
+    if(!cycles)assert(s.crowd.visual.actor.speed>.05,'independent civilian skeletal controller did not advance');
     mark('civilian-walked',s);
   }
   if(audio){
@@ -345,16 +364,20 @@ try {
   if(displays)assert(captures.some(c=>c.draw.world_display_draws>0),'no actual display pane draw was submitted');
   if(atlas)assert(captures.some(c=>c.draw.world_atlas_draws>0),'no actual atlas window/joinery draw was submitted');
 
-  s=await call({op:'pause',value:true}); const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:crowdCpu(s)};
+  s=await call({op:'pause',value:true});
+  const cycleBeforePause=cycles?cycleOwnership(s):null;
+  const frozen={poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:crowdCpu(s)};
   s=await step({throttle:1},30);
   assert.deepEqual({poses:transforms(s),state:s.traffic.state,progress:s.progress,crowd:crowdCpu(s)},frozen,'paused step advanced traffic/progress/civilian');
   if(audio){assert(!s.audio_context.running);assert.equal(s.traffic_audio.last.passing,'Held');}
+  if(cycles)assert.deepEqual(cycleOwnership(s),cycleBeforePause,'paused cycle/Down/bag owners advanced');
   mark('paused-frozen',s);
   const generation=s.graphics.generation, stable={poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:crowdCpu(s)};
   const bodyBefore=captures[0].body_cpu_bytes;
   const request=await call({op:'gpu_destroy'});assert(request.destroy_requested);assert.equal(request.generation,generation);
   s=await ready('device-recovered',generation); assert.equal(s.graphics.generation,generation+1);
   assert.deepEqual({poses:transforms(s),state:s.traffic.state,available_ids:s.traffic.available_ids,crowd:crowdCpu(s)},stable,'device recreation changed actual city lifetimes/core state');
+  if(cycles)assert.deepEqual(cycleOwnership(s),cycleBeforePause,'device recovery changed actual cycle/person/bag ownership');
   const meta=await shot('traffic-recovered','third');assert.equal(meta.traffic_bodies_cpu_bytes,bodyBefore,'device loss replaced/dropped retained body CPU owner');
   s=await call({op:'pause',value:false});s=await step({},30);valid(s,true);mark('resumed',s);
   const menuReceipts=menu?await checkMenu({call,step,shot,mark,profile,audio}):null;
@@ -391,10 +414,13 @@ try {
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
-    visual_review_required:true,fast_correctness:fast,fixed_steps:fixed.stats,test_throughput:testThroughput,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,lane_wait_checked:lane,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,cycles:cycleReceipt,fast_correctness:fast,fixed_steps:fixed.stats,test_throughput:testThroughput,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,lane_wait_checked:lane,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
+}catch(error){
+  writeFileSync(join(out,'failure.json'),JSON.stringify({error:String(error),stack:error.stack,binary_sha256:binaryHash,cycles:cycleReceipt,trace,captures,last},null,2));
+  throw error;
 }finally{
   if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}try{await within(done,3000,'cleanup wait');}catch{}if(!exited){child.kill();try{await within(done,3000,'cleanup kill');}catch{}}}
-  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,impact:impactReceipt,trace,captures,last},null,2));slot.out();
+  clearTimeout(hardTimer);writeFileSync(join(out,logName),log);writeFileSync(join(out,'last.json'),JSON.stringify({noon_source_save_seed:noonSeed,impact:impactReceipt,cycles:cycleReceipt,trace,captures,last},null,2));slot.out();
 }
