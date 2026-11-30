@@ -46,6 +46,12 @@ mod lifecycle;
 )]
 mod oneshot;
 mod reflections;
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "Rotor controller/DSP checkpoint precedes reviewed facade hooks"
+)]
+mod rotor;
 #[allow(
     dead_code,
     reason = "Explicit complete siren snapshots await real integration-owned responders"
