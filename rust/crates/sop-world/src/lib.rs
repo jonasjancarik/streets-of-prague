@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{future::Future, io::Read};
+pub mod ambience_spatial;
 pub mod bounded;
 pub mod bridges;
 pub mod canvas_lines;

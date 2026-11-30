@@ -66,6 +66,19 @@ pub use siren::{
 mod ambience;
 #[allow(
     dead_code,
+    reason = "Density raster preparation precedes actual native spatial admission"
+)]
+mod ambience_spatial;
+#[allow(
+    unused_imports,
+    reason = "Integration owner assembles the shared density map from the worker raster"
+)]
+pub use ambience_spatial::{
+    DensityRaster, LoadError as DensityLoadError, Phase as DensityLoadPhase,
+    load as load_density_raster,
+};
+#[allow(
+    dead_code,
     reason = "Passing snapshots await an actual integration-owned traffic producer"
 )]
 mod passing;
