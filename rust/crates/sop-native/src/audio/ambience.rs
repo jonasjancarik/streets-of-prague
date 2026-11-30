@@ -1,9 +1,12 @@
-//! Actual source ambience targets and all-or-none decoded recording readiness.
-//! No loop admission or live ambience/world producer is implemented here.
+//! Actual source ambience readiness/targets, with separately prepared one-time
+//! context loop attachment. No live world inputs or native host admission.
 use rodio::Source;
 use sop_world::AssetSource;
 use std::{fmt, sync::Arc};
+mod loops;
 mod mp4;
+pub use loops::{Attach, AttachError, Prepared, Stats, Submit, prepare};
+pub(super) use loops::{Control as LoopControl, Dsp as LoopDsp};
 const RATE: u32 = 44100;
 const CLIP_ENCODED: usize = 4 * 1024 * 1024;
 const BANK_ENCODED: usize = 16 * 1024 * 1024;

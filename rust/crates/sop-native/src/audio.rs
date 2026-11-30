@@ -75,10 +75,12 @@ mod wave;
     reason = "Integration owner will qualify and supply actual ambience world inputs"
 )]
 pub use ambience::{
-    Bank as AmbienceBank, BirdSeason, Error as AmbienceError, Failure as AmbienceFailure,
-    Frame as SourceAmbienceFrame, Metadata as AmbienceMetadata, Name as AmbienceName,
+    Attach as AmbienceAttachment, AttachError as AmbienceAttachError, Bank as AmbienceBank,
+    BirdSeason, Error as AmbienceError, Failure as AmbienceFailure, Frame as SourceAmbienceFrame,
+    Metadata as AmbienceMetadata, Name as AmbienceName, Prepared as PreparedAmbience,
     ReadinessError as AmbienceReadinessError, Recording as AmbienceRecording,
-    Targets as AmbienceTargets, bank as ambience_bank, targets as ambience_targets,
+    Stats as AmbienceStats, Submit as AmbienceSubmission, Targets as AmbienceTargets,
+    bank as ambience_bank, prepare as prepare_ambience, targets as ambience_targets,
 };
 #[allow(
     unused_imports,
@@ -234,6 +236,7 @@ pub struct Sound {
     sirens: siren::Control,
     weather: weather::Control,
     passing: passing::Control,
+    ambience: ambience::LoopControl,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
@@ -272,6 +275,7 @@ impl Sound {
                 .map_err(|e| anyhow::anyhow!("source weather initialization: {e:?}"))?;
         let (passing, passing_dsp) = passing::Control::new(foreground.noise())
             .map_err(|e| anyhow::anyhow!("source passing initialization: {e:?}"))?;
+        let (ambience, ambience_dsp) = ambience::LoopControl::new();
         let (horn, horn_dsp) = horn::Control::new();
         let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
@@ -287,7 +291,8 @@ impl Sound {
                 siren_dsp,
                 weather_dsp,
             )
-            .with_passing(passing_dsp),
+            .with_passing(passing_dsp)
+            .with_ambience(ambience_dsp),
         );
         Ok(Self {
             _sink: sink,
@@ -298,6 +303,7 @@ impl Sound {
             sirens,
             weather,
             passing,
+            ambience,
             mix,
             _clips: clips,
             random,
@@ -323,6 +329,7 @@ impl Sound {
         self.sirens.set_state(gate);
         self.weather.set_state(gate);
         self.passing.set_state(gate);
+        self.ambience.set_state(gate);
         if gate.running {
             self.mix.set_state(gate, quiet);
         }
@@ -354,6 +361,7 @@ impl Sound {
         self.sirens.begin_epoch(epoch);
         self.weather.begin_epoch(epoch);
         self.passing.begin_epoch(epoch);
+        self.ambience.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
     pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
@@ -433,6 +441,22 @@ impl Sound {
     pub fn passing_stats(&self) -> PassingStats {
         self.passing.stats()
     }
+    pub fn attach_ambience(&mut self, prepared: PreparedAmbience) -> AmbienceAttachment {
+        let clock = &self.mix;
+        let random = &mut self.random;
+        self.ambience
+            .attach(prepared, || clock.clock_frames(), || uniform(random))
+    }
+    pub fn ambience(&mut self, frame: SourceAmbienceFrame) -> AmbienceSubmission {
+        let clock = &self.mix;
+        self.ambience.submit(frame, || clock.clock_frames())
+    }
+    pub fn ambience_ready(&self) -> bool {
+        self.ambience.ready()
+    }
+    pub fn ambience_stats(&self) -> AmbienceStats {
+        self.ambience.stats()
+    }
 }
 #[allow(
     dead_code,
@@ -461,6 +485,7 @@ pub struct Voice {
     sirens: siren::Dsp,
     weather: Option<weather::Dsp>,
     passing: Option<passing::Dsp>,
+    ambience: Option<ambience::LoopDsp>,
     mix: mixer::Processor,
     right: Option<f32>,
 }
@@ -512,6 +537,7 @@ impl Voice {
             sirens,
             weather: None,
             passing: None,
+            ambience: None,
             mix,
             right: None,
         }
@@ -538,6 +564,10 @@ impl Voice {
         self.passing = Some(passing);
         self
     }
+    fn with_ambience(mut self, ambience: ambience::LoopDsp) -> Self {
+        self.ambience = Some(ambience);
+        self
+    }
 }
 impl Iterator for Voice {
     type Item = f32;
@@ -557,6 +587,13 @@ impl Iterator for Voice {
         buses[Bus::Tyres as usize] = [foreground[1] as f32; 2];
         buses[Bus::Bangs as usize] = shots[0];
         buses[Bus::City as usize] = shots[1];
+        let ambience = self
+            .ambience
+            .as_mut()
+            .map_or([0.0; 2], ambience::LoopDsp::frame);
+        for ch in 0..2 {
+            buses[Bus::City as usize][ch] += ambience[ch];
+        }
         buses[Bus::Horns as usize] = [self.horn.sample(); 2];
         let sirens = self.sirens.frame();
         for (channel, siren) in sirens.into_iter().enumerate() {

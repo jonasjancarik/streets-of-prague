@@ -1,10 +1,9 @@
 # Ambience asset and target checkpoint
 
-This slice prepares the actual seven recordings and pure source gain/cutoff
-targets. It does not start loops, add a Sound ambience consumer, create world
-inputs, or admit native playback. The next loop slice must preserve source
-constructor time, seven ordered random offsets, retained stereo filters and
-hold/mute clocks before any host wiring.
+The bank/target APIs prepare the actual seven recordings and pure source
+gain/cutoff targets independently of playback. The separately qualified retained
+context implementation is described in [Ambience loops](rust-ambience-loops-audio.md).
+Actual live world inputs and native host admission remain open.
 
 `audio::ambience_bank(&AssetSource)` returns a complete `AmbienceBank` or an explicit
 per-recording readiness error. The canonical order is crowd, crowd2, traffic, night,
@@ -90,10 +89,9 @@ comparisons show maximum K-weighted max400 ms/50 ms-hop loudness difference
 0.000000756 LU, normalized waveform error .00000787 and sample error .000105.
 This is decoder qualification, not yet an ambience loop/mix comparison. Optional
 PCM export uses `SOP_AMBIENCE_PROBE_DIR`; the comparator is
-`scripts/rust-ambience-audio-levels.mjs`. All 42 audio CPU tests, all-target native
+`scripts/rust-ambience-audio-levels.mjs`. All 45 audio CPU tests, all-target native
 Clippy with warnings denied, rustfmt and whitespace checks pass, including malformed
 metadata, resource limits, all-or-none failure and allocation-free pure targets.
 
-Retained loop DSP/start-offset scheduling, full shared-City mix agreement,
-actual live inputs, native/device lifecycle, spatial moving scenes and performance
+Actual live inputs, native/device lifecycle, spatial moving scenes and performance
 remain open integration/release gates. Physical remains the only handling mode.
