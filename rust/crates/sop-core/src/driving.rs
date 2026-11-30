@@ -258,12 +258,30 @@ impl Car {
         dt: f64,
         condition: crate::vehicle::RoadConditions,
     ) -> Result<f64, RequiresFourWheel> {
+        self.velocity_contact_on(ctl, ground, dt, condition)
+            .map(|l| l.map_or(0., |l| l.speed))
+    }
+    pub fn velocity_contact(
+        &mut self,
+        ctl: Controls,
+        ground: &impl Ground,
+        dt: f64,
+    ) -> Result<Option<crate::physical::Landing>, RequiresFourWheel> {
+        self.velocity_contact_on(ctl, ground, dt, crate::vehicle::RoadConditions::default())
+    }
+    pub fn velocity_contact_on(
+        &mut self,
+        ctl: Controls,
+        ground: &impl Ground,
+        dt: f64,
+        condition: crate::vehicle::RoadConditions,
+    ) -> Result<Option<crate::physical::Landing>, RequiresFourWheel> {
         let spec = self.four_wheel().ok_or(RequiresFourWheel)?.physical_spec;
         let mut ph = match self.physical.take() {
             Some(ph) => ph,
             None => Box::new(Physics::new(self, ground)?),
         };
-        let landing = ph.advance_on(self, ctl, dt, ground, condition.multiplier(spec));
+        let landing = ph.advance_contact_on(self, ctl, dt, ground, condition.multiplier(spec));
         self.physical = Some(ph);
         Ok(landing)
     }

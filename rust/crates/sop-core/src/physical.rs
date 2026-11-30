@@ -7,6 +7,13 @@ use crate::{
 };
 use glam::{DMat3, DQuat, DVec3 as V};
 const G: f64 = 9.81;
+/// Actual hardest source body/ground contact, before lift and integration.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Landing {
+    pub speed: f64,
+    pub x: f64,
+    pub y: f64,
+}
 pub const FRONT: f64 = 1.15;
 pub const REAR: f64 = -1.27;
 pub const TRACK: f64 = 1.46;
@@ -326,12 +333,36 @@ impl Physics {
         g: &impl Ground,
         road: f64,
     ) -> f64 {
+        self.advance_contact_on(car, ctl, dt, g, road)
+            .map_or(0., |l| l.speed)
+    }
+    pub fn advance_contact(
+        &mut self,
+        car: &mut Car,
+        ctl: Controls,
+        dt: f64,
+        g: &impl Ground,
+    ) -> Option<Landing> {
+        self.advance_contact_on(car, ctl, dt, g, 1.)
+    }
+    pub fn advance_contact_on(
+        &mut self,
+        car: &mut Car,
+        ctl: Controls,
+        dt: f64,
+        g: &impl Ground,
+        road: f64,
+    ) -> Option<Landing> {
         self.absorb(car, g);
         let (x0, y0) = (car.x, car.y);
         let steps = (dt * 240. - 1e-9).ceil().max(1.) as u32;
-        let mut landing: f64 = 0.;
+        let mut landing: Option<Landing> = None;
         for _ in 0..steps {
-            landing = landing.max(self.step(ctl, dt / steps as f64, g, road));
+            if let Some(contact) = self.step(ctl, dt / steps as f64, g, road)
+                && landing.is_none_or(|old| contact.speed > old.speed)
+            {
+                landing = Some(contact);
+            }
         }
         self.publish(car, dt, x0, y0);
         car.braking = self.lit;
@@ -339,7 +370,7 @@ impl Physics {
         car.skid_back = self.wheels[2].slide.max(self.wheels[3].slide);
         landing
     }
-    fn step(&mut self, ctl: Controls, dt: f64, g: &impl Ground, road: f64) -> f64 {
+    fn step(&mut self, ctl: Controls, dt: f64, g: &impl Ground, road: f64) -> Option<Landing> {
         let spec = self.spec;
         self.r = DMat3::from_quat(self.q);
         let r = self.r;
@@ -597,12 +628,18 @@ impl Physics {
             }
         }
         let deep = &contacts[..count];
-        let mut landing: f64 = 0.;
+        let mut landing = None;
+        let mut most = 0.;
         for pass in 0..3 {
             for &(lever, _) in deep {
                 let into = self.touch(lever, V::Z, if pass == 0 { 0.15 } else { 0. }, 0.45);
-                if pass == 0 {
-                    landing = landing.max(into);
+                if pass == 0 && into > most {
+                    most = into;
+                    landing = Some(Landing {
+                        speed: into,
+                        x: self.p.x + lever.x,
+                        y: self.p.y + lever.y,
+                    });
                 }
             }
         }
