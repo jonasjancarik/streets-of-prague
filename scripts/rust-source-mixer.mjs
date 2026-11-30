@@ -9,16 +9,16 @@ const declarations=ast.statements.filter(n=>ts.isVariableStatement(n)&&n.declara
 const crash=method('crash').body.statements.find(n=>ts.isIfStatement(n)&&n.expression.getText(ast).startsWith('dip > 0.02'));
 const quiet=method('update').body.statements.find(n=>n.getText(ast).startsWith('this.master.gain.setTargetAtTime'));
 if(first<0||last<=first||!crash||!quiet)throw Error('source mixer shape changed');
-const voiceNames=['EVERYDAY','SPORTY','DIESEL','KONA','ELECTRIC_VOICE','ELECTRIC','V8_VOICE','PETROL','ENGINES','SURFACES','TYRE','AVAS_KMH','AVAS_RISE','AVAS_NOTES','AVAS_PULSE','BLIP','SMOOTH','gain','filter','loop','DOOR_LEVEL','FOOTSTEPS'];
+const voiceNames=['EVERYDAY','SPORTY','DIESEL','KONA','ELECTRIC_VOICE','ELECTRIC','V8_VOICE','PETROL','ENGINES','SURFACES','TYRE','AVAS_KMH','AVAS_RISE','AVAS_NOTES','AVAS_PULSE','BLIP','SMOOTH','gain','filter','loop','DOOR_LEVEL','FOOTSTEPS','HORNS'];
 const voiceVars=ast.statements.flatMap(n=>ts.isVariableStatement(n)?n.declarationList.declarations.filter(d=>voiceNames.includes(d.name.getText(ast))).map(d=>'const '+d.getText(ast)+';'):[]).join('\n');
-const voiceClasses=ast.statements.filter(n=>(ts.isClassDeclaration(n)&&['Drivetrain','Engine','Tyres'].includes(n.name?.text))||(ts.isFunctionDeclaration(n)&&['softClip','noiseBuffer'].includes(n.name?.text))).map(n=>n.getText(ast)).join('\n');
+const voiceClasses=ast.statements.filter(n=>(ts.isClassDeclaration(n)&&['Drivetrain','Engine','Tyres','Horn'].includes(n.name?.text))||(ts.isFunctionDeclaration(n)&&['softClip','noiseBuffer','ding'].includes(n.name?.text))).map(n=>n.getText(ast)).join('\n');
 const panSource=readFileSync(new URL('src/soundmix.ts',root),'utf8'),panAst=ts.createSourceFile('soundmix.ts',panSource,ts.ScriptTarget.Latest,true),pan=panAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='sourcePan').getText(panAst);
 const passage=panAst.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(panAst)==='PASSAGE_SOUND')).getText(panAst).replace(/^export /,'');
 const program=ts.transpileModule(`return (()=>{${declarations.join('\n')}
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));${voiceVars} ${voiceClasses} ${pan} ${passage}
 class Mix {constructor(ctx,initial){this.ctx=ctx;this.on=initial?.on??true;this.anc=initial?.anc??false;this.volumes=Object.fromEntries(BUSES.map((b,i)=>[b,initial?.volumes?.[i]??1]));this.buses={};this.shelves={};${st.slice(first,last).map(n=>n.getText(ast)).join('\n')}}
-${['level','setVolume','setAnc','toggle','doorShut','footfall'].map(n=>method(n).getText(ast)).join('\n')}
+${['level','setVolume','setAnc','toggle','doorShut','footfall','horn'].map(n=>method(n).getText(ast)).join('\n')}
 resume(){} duckAt(dip){const t=this.ctx.currentTime;${crash.getText(ast)}} quietAt(quiet){const s={quiet},t=this.ctx.currentTime;${quiet.getText(ast)}} }
-return {Mix,BUSES,Engine,Tyres,PETROL,noiseBuffer,PASSAGE_SOUND};})();`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText.replace(/\bexport\s+/g,'' );
+class HornCalls{${method('horn').getText(ast)}} return {Mix,BUSES,Engine,Tyres,PETROL,noiseBuffer,PASSAGE_SOUND,Horn,HornCalls};})();`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText.replace(/\bexport\s+/g,'' );
 return {root,source,panSource,program};
 }

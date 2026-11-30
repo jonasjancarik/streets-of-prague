@@ -11,6 +11,16 @@ mod compressor;
 mod foreground;
 #[allow(
     dead_code,
+    reason = "Source horn input is explicit; integration-owner host wires the real key events"
+)]
+mod horn;
+#[allow(
+    unused_imports,
+    reason = "Source horn events are consumed by integration-owner host wiring"
+)]
+pub use horn::{Kind as HornKind, Stats as HornStats, Submit as HornSubmission};
+#[allow(
+    dead_code,
     reason = "Bus controls for future source producers are exposed before host wiring"
 )]
 mod mixer;
@@ -164,6 +174,7 @@ pub struct Sound {
     pub parameters: Arc<Parameters>,
     pub events: OneShots,
     foreground: foreground::Foreground,
+    horn: horn::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
@@ -197,19 +208,22 @@ impl Sound {
             .map_or(1, |d| d.as_nanos() as u64)
             | 1;
         let (foreground, mixer) = foreground::Foreground::new(random % 2_147_483_646 + 1);
+        let (horn, horn_dsp) = horn::Control::new();
         events.attach_mix(mix.shared.clone());
-        sink.mixer().add(Voice::with_shots(
+        sink.mixer().add(Voice::with_horn(
             clips.clone(),
             parameters.clone(),
             events.shared.clone(),
             mixer,
             processor,
+            horn_dsp,
         ));
         Ok(Self {
             _sink: sink,
             parameters,
             events,
             foreground,
+            horn,
             mix,
             _clips: clips,
             random,
@@ -231,6 +245,7 @@ impl Sound {
         self.foreground.set_paused(false);
         self.mix.set_paused(false);
         self.foreground.set_state(gate, quiet);
+        self.horn.set_state(gate);
         if gate.running {
             self.mix.set_state(gate, quiet);
         }
@@ -258,6 +273,7 @@ impl Sound {
     pub fn begin_epoch(&mut self, epoch: u64) {
         self.events.begin_epoch(epoch);
         self.foreground.begin_epoch(epoch);
+        self.horn.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
     pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
@@ -305,6 +321,13 @@ impl Sound {
     pub fn mix_stats(&self) -> MixStats {
         self.mix.stats()
     }
+    /// A real source input callback, never inferred from car/Game snapshots.
+    pub fn horn(&mut self, held: bool, kind: HornKind) -> HornSubmission {
+        self.horn.set(held, kind)
+    }
+    pub fn horn_stats(&self) -> HornStats {
+        self.horn.stats()
+    }
 }
 #[allow(
     dead_code,
@@ -329,6 +352,7 @@ pub struct Voice {
     clips: Arc<Vec<Clip>>,
     shots: oneshot::Mixer,
     foreground: foreground::Mixer,
+    horn: horn::Dsp,
     mix: mixer::Processor,
     right: Option<f32>,
 }
@@ -340,6 +364,7 @@ impl Voice {
         let (_, mix) = mixer::Control::new();
         Self::with_shots(Arc::new(clips), parameters, events.shared, foreground, mix)
     }
+    #[cfg(test)]
     fn with_shots(
         clips: Arc<Vec<Clip>>,
         _parameters: Arc<Parameters>,
@@ -347,10 +372,22 @@ impl Voice {
         foreground: foreground::Mixer,
         mix: mixer::Processor,
     ) -> Self {
+        let (_, horn) = horn::Control::new();
+        Self::with_horn(clips, _parameters, shared, foreground, mix, horn)
+    }
+    fn with_horn(
+        clips: Arc<Vec<Clip>>,
+        _parameters: Arc<Parameters>,
+        shared: Arc<oneshot::Shared>,
+        foreground: foreground::Mixer,
+        mix: mixer::Processor,
+        horn: horn::Dsp,
+    ) -> Self {
         Self {
             clips,
             shots: oneshot::Mixer::new(shared),
             foreground,
+            horn,
             mix,
             right: None,
         }
@@ -374,6 +411,7 @@ impl Iterator for Voice {
         buses[Bus::Tyres as usize] = [foreground[1] as f32; 2];
         buses[Bus::Bangs as usize] = shots[0];
         buses[Bus::City as usize] = shots[1];
+        buses[Bus::Horns as usize] = [self.horn.sample(); 2];
         let output = self.mix.frame(buses);
         self.right = Some(output[1]);
         Some(output[0])

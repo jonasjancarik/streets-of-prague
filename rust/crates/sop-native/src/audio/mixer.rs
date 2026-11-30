@@ -85,13 +85,13 @@ struct Slot {
     sequence: AtomicUsize,
     words: [AtomicU64; WORDS],
 }
-struct Queue {
+pub(super) struct Queue {
     slots: [Slot; CAP],
     head: AtomicUsize,
     tail: AtomicUsize,
 }
 impl Queue {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::at(0)
     }
     fn at(start: usize) -> Self {
@@ -107,7 +107,7 @@ impl Queue {
             tail: AtomicUsize::new(start),
         }
     }
-    fn push(&self, words: [u64; WORDS]) -> bool {
+    pub(super) fn push(&self, words: [u64; WORDS]) -> bool {
         // Bounded CAS attempts. A stalled producer cannot make the callback wait.
         for _ in 0..CAP {
             let at = self.tail.load(Ordering::Relaxed);
@@ -135,7 +135,7 @@ impl Queue {
         }
         false
     }
-    fn pop(&self) -> Option<[u64; WORDS]> {
+    pub(super) fn pop(&self) -> Option<[u64; WORDS]> {
         let at = self.head.load(Ordering::Relaxed);
         let slot = &self.slots[at % CAP];
         if slot.sequence.load(Ordering::Acquire) != at.wrapping_add(1) {
