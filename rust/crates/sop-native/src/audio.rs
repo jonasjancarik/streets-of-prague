@@ -28,6 +28,8 @@ pub use foreground::{
     reason = "Shared mixer facade is consumed by integration-owner host wiring"
 )]
 pub use mixer::{Bus, Stats as MixStats, Submit as MixSubmit, Volumes as MixVolumes};
+#[cfg(test)]
+mod lifecycle;
 #[allow(
     dead_code,
     reason = "Event entry points await integration-owner main wiring; offline tests exercise the backend"
@@ -209,22 +211,30 @@ impl Sound {
         })
     }
     pub fn update(&self, g: &Game, ctl: Controls) {
+        // Snapshot telemetry only. Actual context pause/resume requests are
+        // explicit in set_state, including source resume while gameplay pauses.
         self.parameters.update(g, ctl);
-        self.events.set_paused(g.paused);
-        self.foreground.set_paused(g.paused);
-        self.mix.set_paused(g.paused);
     }
+    /// Authoritative actual audio-context state, owned by the host.
+    /// running alone clocks retained DSP; on/playing admit new events.
     pub fn set_state(&self, gate: Gate, quiet: bool) {
-        let paused = self.parameters.paused.load(Ordering::Relaxed);
-        self.events.set_state(gate, paused, quiet);
+        // Hold the shared clock before changing producers; resume after them.
+        if !gate.running {
+            self.mix.set_state(gate, quiet);
+        }
+        self.events.set_state(gate, false, quiet);
+        self.foreground.set_paused(false);
+        self.mix.set_paused(false);
         self.foreground.set_state(gate, quiet);
-        self.mix.set_state(gate, quiet);
+        if gate.running {
+            self.mix.set_state(gate, quiet);
+        }
         self.parameters
             .allowed
             .store(gate.active(), Ordering::Relaxed);
         self.parameters
             .audible
-            .store(gate.active() && !paused, Ordering::Relaxed);
+            .store(gate.running && gate.on, Ordering::Relaxed);
     }
     pub fn door_shut(&mut self, stamp: EventStamp, spatial: DoorSpatial) -> Submit {
         self.events
@@ -304,10 +314,9 @@ fn uniform(state: &mut u64) -> f64 {
 }
 impl Parameters {
     pub fn update(&self, g: &Game, _ctl: Controls) {
-        let on = !g.paused && self.allowed.load(Ordering::Relaxed);
         self.paused.store(g.paused, Ordering::Relaxed);
-        self.audible.store(on, Ordering::Relaxed);
-        // No graph/actor/source events are inferred from a Game snapshot.
+        // This is gameplay telemetry, not the actual context clock. set_state
+        // alone owns allowed/audible; source resume may occur during Game.pause.
     }
 }
 
@@ -347,6 +356,11 @@ impl Iterator for Voice {
     fn next(&mut self) -> Option<f32> {
         if let Some(right) = self.right.take() {
             return Some(right);
+        }
+        if !self.mix.running() {
+            let output = self.mix.frame([[0.0; 2]; 9]);
+            self.right = Some(output[1]);
+            return Some(output[0]);
         }
         let shots = self.shots.buses(&self.clips);
         let foreground = self.foreground.buses();

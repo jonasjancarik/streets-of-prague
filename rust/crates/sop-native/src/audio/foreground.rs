@@ -642,6 +642,7 @@ struct Shared {
     queue: Queue,
     generation: AtomicU64,
     running: AtomicBool,
+    playing: AtomicBool,
     on: AtomicBool,
     paused: AtomicBool,
     quiet: AtomicBool,
@@ -660,6 +661,7 @@ impl Shared {
             queue: Queue::new(),
             generation: AtomicU64::new(0),
             running: AtomicBool::new(false),
+            playing: AtomicBool::new(false),
             on: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
@@ -731,9 +733,8 @@ impl Foreground {
         }
     }
     pub fn set_state(&self, gate: sop_app::sound::Gate, quiet: bool) {
-        self.shared
-            .running
-            .store(gate.running && gate.playing, Ordering::Relaxed);
+        self.shared.running.store(gate.running, Ordering::Relaxed);
+        self.shared.playing.store(gate.playing, Ordering::Relaxed);
         self.shared.on.store(gate.on, Ordering::Relaxed);
         self.shared.quiet.store(quiet, Ordering::Relaxed);
     }
@@ -775,6 +776,7 @@ impl Foreground {
     }
     pub fn submit(&mut self, frame: Frame) -> Submission {
         if !self.shared.running.load(Ordering::Relaxed)
+            || !self.shared.playing.load(Ordering::Relaxed)
             || self.shared.paused.load(Ordering::Relaxed)
             || !self.shared.on.load(Ordering::Relaxed)
         {

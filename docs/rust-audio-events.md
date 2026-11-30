@@ -24,8 +24,9 @@ inputs without a world query. Overhead uses `right: None`.
 
 `Sound::set_state(Gate { running, on, playing }, quiet)` admits sound only while
 the device/application context is active. `quiet` is the source metro master
-fade, rather than a pause. `Sound::update` retains its existing signature and
-updates the MVP bed and pause gate. Call both when lifecycle state changes.
+fade, rather than a pause. `Sound::update` retains its existing signature as
+gameplay snapshot telemetry; `set_state` alone owns the actual context clock.
+See the [source hold/mute qualification](rust-audio-lifecycle.md).
 `Sound::begin_epoch(epoch)` clears old events on restore/reset and source
 actor/view transitions. The caller supplies an increasing `sequence` within
 each epoch, shared across event kinds. Duplicate, stale, inactive and unready
@@ -70,9 +71,10 @@ Clone, event submission requires exclusive access, and the callback owns the
 consumer. Release/acquire indices publish and retire entire slots; wrapping
 indices are tested. The callback checks up to 64 queued packets per 128 frames,
 uses 16 fixed voices, and never changes clip ownership. Queue/voice overflow
-drops rather than blocks. A generation invalidates active and queued sounds on
-pause/mute/epoch changes; draining continues while inactive, so stale doors
-cannot reappear. Sound owns the output sink before its retained clip bank in
+drops rather than blocks. A generation invalidates active and queued sounds only
+on explicit epochs. Hold preserves pending/active voices without advancing them;
+mute advances already admitted voices under the shared master fade. New calls
+while held/muted reject before RNG. Sound owns the output sink before its retained clip bank in
 drop order. Pending queue packets contain only Copy numeric recipes.
 
 Recorded playback has stereo linear interpolation, source mono/stereo

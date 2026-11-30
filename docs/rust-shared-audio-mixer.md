@@ -21,8 +21,8 @@ inferred. The source guard, cancellation, 0.03 s dip, delayed 0.25 s
 recovery and 0.4 s recovery constant are retained. A caller must apply
 source range, cooldown and voice admission before submitting this effect.
 
-All timing is 44100 Hz audio time. Hold freezes the clock and clears the
-compressor's six millisecond delay to prevent stale playback; mute lets
+All timing is 44100 Hz audio time. Hold freezes the clock and retains the
+compressor's six millisecond delay, matching source suspension; mute lets
 the clock and master fade continue. Epoch changes reject queued old duck
 events without resetting the global continuous graph. Commands use 64
 fixed atomic slots, with bounded producer retries and a nonwaiting single

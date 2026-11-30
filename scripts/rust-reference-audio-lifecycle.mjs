@@ -1,0 +1,23 @@
+// Actual source footfalls + shared City mixer, no game/device/playback/network.
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {resolve,join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {chromium} from 'playwright';
+import {sourceMixerProgram} from './rust-source-mixer.mjs';
+const {root,source,panSource,program}=sourceMixerProgram();
+const foot=(time,shelter=1)=>({time,kind:'foot',shelter});
+const cases=[{name:'pending-hold',channels:1,seconds:7.25,events:[foot(0),{time:0,kind:'hold',silence_frames:2049}]},{name:'pending-mute',channels:1,seconds:7.25,events:[foot(0),{time:0,kind:'toggle'},{time:.1,kind:'toggle'}]},{name:'voice-hold',channels:1,seconds:7.25,events:[foot(0),{time:.05,kind:'hold',silence_frames:8193}]},{name:'tail-hold',channels:1,seconds:7.25,events:[foot(0),{time:.28,kind:'hold',silence_frames:4097}]},{name:'tail-mute',channels:1,seconds:7.25,events:[foot(0),{time:.28,kind:'toggle'},{time:.31,kind:'toggle'}]}];
+const dir=resolve(process.argv[2]??'.codex-attachments/audio-lifecycle');mkdirSync(dir,{recursive:true});
+const browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-gpu','--disable-software-rasterizer','--mute-audio','--disable-background-networking']});
+try{const page=await browser.newPage();await page.route('**/*',r=>r.abort());const result=await page.evaluate(async({program,cases})=>{const {Mix}=new Function(program)(),out=[],SR=44100,length=SR*2;
+for(const c of cases){const raw=new OfflineAudioContext(2,length,SR);let held=false;const ctx=new Proxy(raw,{get(o,k){if(k==='state')return held?'suspended':'running';const v=Reflect.get(o,k,o);return typeof v==='function'?v.bind(o):v;}}),m=new Mix(ctx,{anc:c.anc??false});const BR=c.rate??SR;m.steps=raw.createBuffer(c.channels,Math.round(c.seconds*BR),BR);for(let ch=0;ch<c.channels;ch++){const d=m.steps.getChannelData(ch);for(let i=0;i<d.length;i++)d[i]=.15*Math.sin(2*Math.PI*(330+ch*270)*i/BR)+.05*Math.sin(2*Math.PI*4100*i/BR);}m.lastStep=-1;const events=[];
+const play=e=>{let draws=0;const old=Math.random;Math.random=()=>{draws++;return .5;};const before=m.lastStep;
+try{if(e.kind==='foot'){m.shelter=e.shelter;m.footfall('step',.5,'hard');}else if(e.kind==='hold'){held=true;m.footfall('step',.5,'hard');held=false;}else{m.toggle();if(m.on)m.quietAt(false);if(!m.on)m.footfall('step',.5,'hard');}}finally{Math.random=old;}
+events.push({...e,frame:Math.round(raw.currentTime*SR),draws,before,last_step:m.lastStep,on:m.on});};
+// Real OfflineAudioContext suspend retains graph time and state. Explicit wall
+// silence counts are native output gaps, not fake samples inserted in this DSP.
+for(const e of c.events){if(e.time===0)play(e);else raw.suspend(e.time).then(()=>{play(e);return raw.resume();});}
+
+const rendered=await raw.startRendering(),pcm=new Float32Array(length*2);for(let i=0;i<length;i++)for(let ch=0;ch<2;ch++)pcm[i*2+ch]=rendered.getChannelData(ch)[i];const bytes=new Uint8Array(pcm.buffer);let encoded='';for(let i=0;i<bytes.length;i+=8192)encoded+=String.fromCharCode(...bytes.subarray(i,i+8192));const frames=[0,263,264,265,1366,1367,1368,1631,1632,3263,3264,3527,3528,...Array.from({length:60},(_,i)=>Math.floor(i*length/60)),...events.flatMap(e=>[e.frame,e.frame+264,e.frame+1632,e.frame+3528]),length-1];out.push({...c,length,events,samples:[...new Set(frames)].sort((a,b)=>a-b).map(frame=>({frame,output:[pcm[frame*2],pcm[frame*2+1]]})),pcm:btoa(encoded)});
+}return out;},{program,cases});const asset=readFileSync(new URL('public/audio/footfalls.wav',root));const meta={actual_bank:{path:'public/audio/footfalls.wav',channels:asset.readUInt16LE(22),rate:asset.readUInt32LE(24),sha256:createHash('sha256').update(asset).digest('hex')},source:'actual source footfall/toggle and shared City graph, real OfflineAudioContext suspend/resume, held/muted trigger gate attempts and retained returns; controlled mono bank; wall silence counts only describe native output gaps; random=.5',source_sha256:createHash('sha256').update(source).digest('hex'),soundmix_sha256:createHash('sha256').update(panSource).digest('hex'),browser:await browser.version(),sample_rate:44100,channels:2,reflections:new Function(program)().PASSAGE_SOUND.reflections,cases:result.map(({pcm,...c})=>c)};for(const c of result)writeFileSync(join(dir,`source-${c.name}.f32`),Buffer.from(c.pcm,'base64'));writeFileSync(join(dir,'metadata.json'),JSON.stringify(meta));writeFileSync(new URL('rust/tests/fixtures/audio-lifecycle.json',root),JSON.stringify(meta)+'\n');console.log(`Rendered ${result.length} actual source audio lifecycle cases offline`);
+}finally{await browser.close();}

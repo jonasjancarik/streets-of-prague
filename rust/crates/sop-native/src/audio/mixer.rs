@@ -13,6 +13,7 @@ const RUN: u32 = 1;
 const ON: u32 = 2;
 const QUIET: u32 = 4;
 const PAUSED: u32 = 8;
+const PLAYING: u32 = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Bus {
@@ -239,7 +240,10 @@ impl Control {
         ))
     }
     pub fn set_state(&self, gate: Gate, quiet: bool) {
-        let mut state = if gate.running && gate.playing { RUN } else { 0 };
+        let mut state = if gate.running { RUN } else { 0 };
+        if gate.playing {
+            state |= PLAYING;
+        }
         if gate.on {
             state |= ON
         }
@@ -341,7 +345,7 @@ impl Control {
             return Submit::Invalid;
         }
         let state = self.shared.state.load(Ordering::Acquire);
-        if state & RUN == 0 || state & ON == 0 || state & PAUSED != 0 {
+        if state & RUN == 0 || state & ON == 0 || state & PAUSED != 0 || state & PLAYING == 0 {
             return Submit::Held;
         }
         let mut w = [0; WORDS];
@@ -459,8 +463,8 @@ pub(super) struct Processor {
     master: Envelope,
     was_on: bool,
     was_quiet: bool,
-    running: bool,
     callback: usize,
+    held: bool,
     pub frames: u64,
     compressor: Compressor,
 }
@@ -479,8 +483,8 @@ impl Processor {
             master: Envelope::new(0.8),
             was_on: true,
             was_quiet: false,
-            running: false,
             callback: 0,
+            held: true,
             frames: 0,
             compressor: Compressor::new(),
         }
@@ -546,11 +550,8 @@ impl Processor {
                     self.shared.stale.fetch_add(1, Ordering::Relaxed);
                     return;
                 }
-                let state = self.shared.state.load(Ordering::Acquire);
-                if state & RUN == 0 || state & ON == 0 || state & PAUSED != 0 {
-                    self.shared.stale.fetch_add(1, Ordering::Relaxed);
-                    return;
-                }
+                // Admission was synchronous at the source event call. A later
+                // context hold/mute cannot cancel already admitted automation.
                 let dip = f64::from_bits(w[3]);
                 let current = self.duck.value as f32 as f64;
                 if dip > 0.02 && 1.0 - current < dip {
@@ -565,7 +566,16 @@ impl Processor {
             _ => {}
         }
     }
+    pub fn running(&self) -> bool {
+        let s = self.shared.state.load(Ordering::Acquire);
+        s & RUN != 0 && s & PAUSED == 0
+    }
     pub fn frame(&mut self, inputs: BusFrame) -> [f32; 2] {
+        let running = self.running();
+        if running && self.held {
+            self.callback = 0;
+        }
+        self.held = !running;
         if self.callback == 0 {
             for _ in 0..CAP {
                 let Some(w) = self.shared.queue.pop() else {
@@ -576,15 +586,9 @@ impl Processor {
         }
         self.callback = (self.callback + 1) % 128;
         let state = self.shared.state.load(Ordering::Acquire);
-        let running = state & RUN != 0 && state & PAUSED == 0;
         if !running {
-            if self.running {
-                self.compressor.clear_delay();
-            }
-            self.running = false;
             return [0.0; 2];
         }
-        self.running = true;
         let on = state & ON != 0;
         let quiet = state & QUIET != 0;
         if on != self.was_on || quiet != self.was_quiet {
@@ -624,6 +628,48 @@ impl Processor {
 mod tests {
     use super::*;
     use serde_json::Value;
+    #[test]
+    fn already_admitted_duck_survives_later_hold_and_mute() {
+        let (mut c, mut p) = Control::new();
+        let gate = Gate {
+            running: true,
+            on: true,
+            playing: true,
+        };
+        c.set_state(gate, false);
+        assert_eq!(
+            c.duck(
+                EventStamp {
+                    epoch: 0,
+                    sequence: 0
+                },
+                0.8
+            ),
+            Submit::Queued
+        );
+        c.set_state(
+            Gate {
+                running: false,
+                ..gate
+            },
+            false,
+        );
+        super::super::oneshot::audit_allocations(|| {
+            for _ in 0..129 {
+                assert_eq!(p.frame([[0.1; 2]; 9]), [0.0; 2]);
+            }
+            assert_eq!(p.frames, 0);
+            assert_eq!(c.stats().ducked, 1);
+            assert_eq!(p.duck.value, 1.0);
+            c.set_state(Gate { on: false, ..gate }, false);
+            for _ in 0..1024 {
+                p.frame([[0.1; 2]; 9]);
+            }
+        });
+        assert!(p.duck.value < 0.6);
+        assert_eq!(c.stats().ducked, 1);
+        assert_eq!(c.stats().stale, 0);
+    }
     #[test]
     fn source_shared_graph() {
         let fixture: Value =

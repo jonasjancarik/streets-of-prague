@@ -98,7 +98,9 @@ impl Queue {
 pub(super) struct Shared {
     queue: Queue,
     generation: AtomicU64,
-    enabled: AtomicBool,
+    running: AtomicBool,
+    playing: AtomicBool,
+    on: AtomicBool,
     paused: AtomicBool,
     active: AtomicBool,
     quiet: AtomicBool,
@@ -117,7 +119,9 @@ impl Shared {
         Self {
             queue: Queue::new(),
             generation: AtomicU64::new(1),
-            enabled: AtomicBool::new(false),
+            running: AtomicBool::new(false),
+            playing: AtomicBool::new(false),
+            on: AtomicBool::new(true),
             paused: AtomicBool::new(false),
             active: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
@@ -133,10 +137,11 @@ impl Shared {
         }
     }
     fn reconcile(&self) {
-        let active = self.enabled.load(Ordering::Relaxed) && !self.paused.load(Ordering::Relaxed);
-        if self.active.swap(active, Ordering::AcqRel) && !active {
-            self.generation.fetch_add(1, Ordering::Release);
-        }
+        let active = self.running.load(Ordering::Relaxed)
+            && self.playing.load(Ordering::Relaxed)
+            && self.on.load(Ordering::Relaxed)
+            && !self.paused.load(Ordering::Relaxed);
+        self.active.store(active, Ordering::Release);
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -168,6 +173,10 @@ pub struct OneShots {
     mix: Option<Arc<super::mixer::Shared>>,
 }
 impl OneShots {
+    #[cfg(test)]
+    pub(super) fn last_step(&self) -> i32 {
+        self.picker.last_step
+    }
     pub fn new(clips: &[Clip]) -> Self {
         let duration = |i: usize| {
             clips
@@ -196,7 +205,9 @@ impl OneShots {
         self.feet.is_some() && self.feet_mono
     }
     pub fn set_state(&self, gate: Gate, paused: bool, quiet: bool) {
-        self.shared.enabled.store(gate.active(), Ordering::Relaxed);
+        self.shared.running.store(gate.running, Ordering::Relaxed);
+        self.shared.playing.store(gate.playing, Ordering::Relaxed);
+        self.shared.on.store(gate.on, Ordering::Relaxed);
         self.shared.paused.store(paused, Ordering::Relaxed);
         self.shared.quiet.store(quiet, Ordering::Relaxed);
         self.shared.reconcile();
@@ -501,12 +512,17 @@ impl Mixer {
             self.generation = generation;
             self.block = 0;
         }
+        if !self.shared.running.load(Ordering::Relaxed)
+            || self.shared.paused.load(Ordering::Relaxed)
+        {
+            return [[0.0; 2]; 2];
+        }
         if self.block == 0 {
             for _ in 0..CAPACITY {
                 let Some(p) = self.shared.queue.pop() else {
                     break;
                 };
-                if p.generation != generation || !self.shared.active.load(Ordering::Relaxed) {
+                if p.generation != generation {
                     self.shared.lifecycle_drop.fetch_add(1, Ordering::Relaxed);
                     continue;
                 }
@@ -528,9 +544,6 @@ impl Mixer {
             }
         }
         self.block = (self.block + 1) % BLOCK;
-        if !self.shared.active.load(Ordering::Relaxed) {
-            return [[0.0; 2]; 2];
-        }
         let mut sum = [[0.0; 2]; 2];
         let mut send = [0.0f32; 2];
         for slot in &mut self.voices {
@@ -734,7 +747,7 @@ mod tests {
         t.join().unwrap();
     }
     #[test]
-    fn events_are_once_bounded_and_no_old_door_reappears_after_pause_or_epoch() {
+    fn events_are_once_bounded_hold_preserves_pending_and_epochs_retire() {
         let clips = bank();
         let mut events = OneShots::new(&clips);
         active(&events);
@@ -766,9 +779,7 @@ mod tests {
             assert_eq!(mixer.frame(&clips), [0.0; 2]);
         }
         events.set_paused(false);
-        for _ in 0..256 {
-            assert_eq!(mixer.frame(&clips), [0.0; 2]);
-        }
+        assert!((0..256).any(|_| mixer.frame(&clips) != [0.0; 2]));
         events.begin_epoch(1);
         assert!(matches!(
             events.door(

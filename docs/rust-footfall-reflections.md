@@ -51,8 +51,7 @@ correlation 0.99999, normalized error 0.0001 and sample error 0.00002. The actua
 interleaved Voice callback is audited for allocation and free calls throughout
 trigger submission, overlaps, dry/return processing and the shared mixer.
 
-This commit retains the earlier native generation-drop policy on pause/mute,
-which clears voices and LP/delay history. That is a known source lifecycle
-divergence, not tail/hold parity. Exact source hold/mute/tail correction is a
-separate slice; epoch retirement remains explicit. Device interruptions,
+The separate [source lifecycle correction](rust-audio-lifecycle.md) now retains
+voices and LP/delay/compressor state across hold and advances them under mute.
+Only explicit epoch retirement clears one-shots/returns. Device interruptions,
 source stereo channel collapse and full Stage 8 acceptance stay open.

@@ -35,8 +35,9 @@ RecordedEngine is independently admitted as gameplay behavior.
 
 ## Integration input and gates
 
-Call the existing `Sound::update(&Game, Controls)` for pause state, then submit
-one `Sound::foreground(ForegroundFrame)` per actual source render update:
+Use `Sound::set_state` for the actual context clock; `Sound::update(&Game,
+Controls)` records snapshot telemetry only. Submit one
+`Sound::foreground(ForegroundFrame)` per actual source render update:
 
 ```rust,ignore
 ForegroundFrame {
