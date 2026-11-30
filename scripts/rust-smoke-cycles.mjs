@@ -76,7 +76,7 @@ export async function checkCycles({call, step, mark, shot, onReceipt = () => {}}
   const start = {...s.game.car};
   mark('cycle-hatch-occupied', s);
   async function inspectNear(p) {
-    const distance = Math.hypot(p.x-s.game.car.x,p.y-s.game.car.y);
+    const distance = Math.hypot(p.x-s.camera.eye[0],p.height-s.camera.eye[1],p.y+s.camera.eye[2]);
     s = await call({op:'pause',value:true});
     mark(`cycle-${p.kind}-near-paused`,s);
     let drawn = 0, riders = 0;
@@ -97,7 +97,7 @@ export async function checkCycles({call, step, mark, shot, onReceipt = () => {}}
     assert(riders>0,`natural near ${p.kind} submitted no actual rider`);
     const observation=receipt.observations.find(o=>o.kind===p.kind);
     observation.captured=true;
-    observation.close_capture={id:p.id,x:p.x,y:p.y,distance_m:distance};
+    observation.close_capture={id:p.id,x:p.x,y:p.y,camera_distance_m:distance};
     receipt.captured_kinds.push(p.kind);
     receipt.missing_visual_kinds=['bike','moto'].filter(kind=>!receipt.captured_kinds.includes(kind));
     mark('cycle-near-inspected-resumed',s);
@@ -113,7 +113,8 @@ export async function checkCycles({call, step, mark, shot, onReceipt = () => {}}
       && p.y > c.y - 2 && p.y < c.y + 90 && p.x >= -5 && p.x <= -1);
     target = candidates.find(p => target && actorKey(p) === actorKey(target))
       ?? candidates.sort((a, b) => a.y - b.y)[0] ?? null;
-    if(target&&receipt.captured_kinds.length===0&&Math.hypot(target.x-c.x,target.y-c.y)<=25) {
+    if(target&&receipt.captured_kinds.length===0&&
+      Math.hypot(target.x-s.camera.eye[0],target.height-s.camera.eye[1],target.y+s.camera.eye[2])<=25) {
       await inspectNear(target); observe();
     }
     const before = new Map((s.traffic.cycle_poses ?? []).map(p => [actorKey(p), structuredClone(p)]));
@@ -122,7 +123,11 @@ export async function checkCycles({call, step, mark, shot, onReceipt = () => {}}
     const dx = aim[0] - c.x, dy = aim[1] - c.y, d = Math.hypot(dx, dy), v = speed(c);
     const curve = 2 * Math.sin(wrap(Math.atan2(dy, dx) - c.h)) / Math.max(d, 3);
     const range = Math.min(Math.atan(2.42 / 5.28), .065 + Math.atan(2.42 * 12 / (v * v + 1)));
-    const count=available?1:Math.min(30,3600-i);
+    // A just-passed rider can still contact this frame. Its real ejection and
+    // body events are per-step, so batching must consider ALL true cycles,
+    // including loose ones, rather than only the current forward target.
+    const nearCycle=cyclePoses(s).some(p=>Math.hypot(p.x-c.x,p.y-c.y)<=40);
+    const count=available||nearCycle?1:Math.min(30,3600-i);
     s = await step(available ? {throttle: clamp((6 - v) * .8), steer: clamp((Math.atan(2.42 * curve) + .0027 * v * v * curve) / range)} : {handbrake: true},count);
     i+=count;
     validateCycles(s);
