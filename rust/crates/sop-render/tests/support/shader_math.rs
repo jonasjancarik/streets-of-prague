@@ -56,6 +56,9 @@ pub fn run(module: &naga::Module, name: &str, args: &[Value]) -> Value {
         .iter()
         .find(|(_, f)| f.name.as_deref() == Some(name))
         .unwrap();
+    execute(module, function, args)
+}
+fn execute(module: &naga::Module, function: &naga::Function, args: &[Value]) -> Value {
     let mut eval = Eval {
         module,
         function,
@@ -65,6 +68,15 @@ pub fn run(module: &naga::Module, name: &str, args: &[Value]) -> Value {
     for statement in function.body.iter() {
         match statement {
             naga::Statement::Emit(_) => {}
+            naga::Statement::Call {
+                function,
+                arguments,
+                result: Some(result),
+            } => {
+                let args: Vec<_> = arguments.iter().map(|h| eval.value(*h)).collect();
+                let value = execute(module, &module.functions[*function], &args);
+                eval.cache[result.index()] = Some(value);
+            }
             naga::Statement::Return { value: Some(v) } => return eval.value(*v),
             other => panic!("unsupported pure shader statement {other:?}"),
         }
@@ -181,6 +193,10 @@ impl Eval<'_> {
                     M::InverseSqrt => a.map(|v| 1. / v.sqrt()),
                     M::Exp2 => a.map(f32::exp2),
                     M::Pow => a.zip(b.as_ref().unwrap(), f32::powf),
+                    M::Mix => a.zip(c.as_ref().unwrap(), |a, c| a * (1. - c)).zip(
+                        &b.as_ref().unwrap().zip(c.as_ref().unwrap(), |b, c| b * c),
+                        |a, b| a + b,
+                    ),
                     M::Dot => Value::Float(
                         a.zip(b.as_ref().unwrap(), |a, b| a * b)
                             .components()

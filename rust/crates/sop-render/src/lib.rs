@@ -8,6 +8,7 @@ pub mod avatar;
 pub mod hatch;
 mod hud;
 pub mod lighting;
+pub mod material_closure;
 use actors::{Actor, Pose};
 pub mod canopy;
 pub mod capabilities;
