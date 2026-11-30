@@ -64,3 +64,21 @@ canonical decode bounds, real route caches and existing display/stone/source-sce
 regressions. The integration owner qualifies real noon/dusk/night TPV/eye/top
 views and loss/recreation. Full facade/masonry/material coverage, lamps, geometric
 shadows, full reflections/coat, AO/openness, postFX and performance remain separate.
+
+## Connected native checkpoint, 30 November
+
+The integration owner ran the actual streamed Prague traffic route at noon and
+night, including eye, TPV, overhead and real GPU destruction/recreation. Local
+records are `docs/evidence/rust-traffic-smoke/1796060123411-35680` (noon) and
+`docs/evidence/rust-traffic-smoke/1796060529516-29544` (night), both binary SHA-256
+`9927b64f8b64745b56a6c4e9b148e3f2ee05bd365269d703cdb34ce86f1652ed`.
+Noon was seeded through an isolated real source save with only `clock` changed
+to 43200; no user profile or native time-jump command was involved.
+
+Each capture reports 80 prepared atlas chunks, 75,497,496 retained CPU bytes and
+100,665,696 GPU bytes. Eye and TPV submit 59 actual atlas draws with zero atlas
+fallback; the overhead view submits zero atlas draws. Recovered captures again
+submit 59 with zero fallback and retain the ready atlas owner. These are actual
+installed material/draw and lifecycle receipts, not whole-facade pixel parity,
+complete scene coverage or performance measurements. Dusk and the remaining
+lighting/material/release scenarios still require their own evidence.

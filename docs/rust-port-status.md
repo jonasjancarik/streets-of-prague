@@ -44,6 +44,13 @@ full world/actor inputs, standing contact coverage and near-car detail remain ga
 The initial boundary-support failure is
 preserved alongside the successful repair; no density or performance claim follows.
 
+The [native pause menu](rust-native-menu.md) now passes missing-slot handling,
+foot/car save, ordinary movement and same-process load from `hand:1`, including
+nested F10 and exact loaded-document publication to `auto`. Scene epochs advance
+while the GPU generation remains unchanged. The [installed windows/joinery atlas](rust-native-facade-atlas.md#connected-native-checkpoint-30-november)
+also passes noon/night eye/TPV draws and real GPU recreation with zero atlas
+fallback in those street views. These receipts do not close Stage 8 or 9.
+
 | Stage | Implementation | Acceptance / outstanding work |
 | --- | --- | --- |
 | 0 | Partial: pinned source, Stage 2 traces, Stage 3 diagnostics | Expand the plan's feature inventory into individual behavior/scenario rows; archive full reference scenes, defaults, asset versions and randomness/event ordering |
@@ -54,8 +61,8 @@ preserved alongside the successful repair; no density or performance claim follo
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | In progress: ordinary source traffic with shared identity, retained instancing, individual terrain holds, passing/horns and active/standing car contacts | Complete population/world inputs, car-person/prop interactions, parking/signals, crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | Pending | Every public transport, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
-| 8 | In progress: retained source foreground, source stone/display materials with real day/night native draws, base lighting, fog/dome, shared mixer and live foreground/passing/horn producers | Atlas/remaining material, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
-| 9 native | Source v1/v2 readers and atomic opt-in save/resume for settled foot/hatch, including real dent/lamp state and opaque metadata | Remaining save fields/transitions, menu load integration, services, full input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
+| 8 | In progress: retained source foreground, installed stone/display/windows/joinery with real day/night native draws and recovery, base lighting, fog/dome, shared mixer and live foreground/passing/horn producers | Remaining materials, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
+| 9 native | Source v1/v2 readers, atomic opt-in foot/hatch saves including dent/lamp state and opaque metadata, and connected pause/manual-save/in-session-load menu | Multi-slot UI, remaining save fields/transitions, services, full input/lifecycle, Windows/macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
 | 10 native | Pending | Final reconciled ledger, scenarios, visual/audio/save/recovery/long sessions, matched complete scenes and release artifact |
 | 10 overall | Pending | Browser parity, compatibility/VR acceptance, deployment/rollback and maintenance ownership; retain TypeScript until every required runtime capability works |
