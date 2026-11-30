@@ -1,5 +1,21 @@
 # Authentic native bus stop signs
 
+## First native integration attempt, 30 November
+
+The initial Centrum run is preserved at local evidence
+`rust-departures-smoke/1796073218053-11960`, executable SHA-256
+`24e9e9a23c2e50c5de643cf435cee6f84f87d7c5e00b85862546d3f6533e05a4`.
+It prepared the actual key70 CPU/GPU bank and placed the sign at
+`(-1099.408949361919,704.060680257653)`, tangent `1.3859440023513159`,
+from real source-ordered road receipts and carriageway data. This run failed
+before walking/captures: a genuine stair work-cap failure in distant tile
+`4_10` left 24 of 25 render tiles ready, and the old restore gate waited for all
+25. It is not a readability or completed departure-board receipt. Destination
+readiness now has a focused regression; the independent geometry failure is
+being repaired without changing clipping output or widening limits.
+
+## Prepared source pictures
+
 This slice uses original `src/stopSign.ts`, its actual Three geometry/Canvas paint and the source bus catalog. It provides standing source pictures only: pavement placement/height, scheduled rows, post collision and loose falling furniture remain separate owners/readiness. There are no invented stops, labels or platform letters. `BusStops.build` omits the platform argument for bus signs; GTFS platform IDs identify the stop in metadata, never text on its insert.
 
 Cold pipeline:
