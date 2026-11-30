@@ -950,6 +950,10 @@ and effective native inputs remain open. See [ground walk](rust-ground-walk.md).
 Ramp and road-grade wrappers now preserve exact side forwarding, fallback/error
 order and source numeric bin-key aliases across 68,364 source queries, including
 their nested composition. See [height wrappers](rust-height-wrappers.md).
+The paired default terrain sampler now matches 38,654 source outputs bit for bit,
+including explicit all-zero labels, diagonal steps and Float32 decoding. Its
+input/index resource and allocation checks pass; full effective ground composition
+is still required. See [terrain sampler](rust-terrain-sampler.md).
 
 The complete nine-asset tram bank and pinned source resampling are qualified
 against original samples and decoded source PCM. Retained tram graphs and actual

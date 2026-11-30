@@ -3,10 +3,13 @@
 use crate::{
     HeightGrid,
     bounded::{Polygon, in_polygon},
+    source_math::hypot2,
 };
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+mod source_sampler;
+pub use source_sampler::{QueryError, SourceSampler};
 
 #[derive(Debug, Deserialize)]
 pub struct Terrace {
@@ -41,7 +44,7 @@ pub struct Sampler {
     order: Vec<usize>,
     flats: BTreeMap<u8, f64>,
     segments: Vec<Segment>,
-    cells: BTreeMap<(i64, i64), Vec<usize>>,
+    cells: BTreeMap<i64, Vec<usize>>,
     reach: f64,
     checked: bool,
 }
@@ -61,6 +64,7 @@ impl Sampler {
                 && grid.n <= 1024
                 && grid.step.is_finite()
                 && grid.step > 0.
+                && grid.step <= 1e6
                 && grid.heights.len() == grid.n * grid.n
                 && grid
                     .labels
@@ -69,10 +73,73 @@ impl Sampler {
             "invalid sampler lattice"
         );
         ensure!(
-            reference.is_finite() && unit.is_finite() && unit > 0.,
+            reference.is_finite()
+                && reference.abs() <= 1e6
+                && unit.is_finite()
+                && unit > 0.
+                && unit <= 1e6,
             "invalid sampler height units"
         );
+        ensure!(
+            terraces.len() <= 4096 && lines.len() <= 65_536,
+            "terrain record budget"
+        );
+        let mut admission = std::mem::size_of::<Self>()
+            + std::mem::size_of::<HeightGrid>()
+            + grid.heights.capacity() * 8
+            + grid.labels.as_ref().map_or(0, Vec::capacity)
+            + std::mem::size_of_val(terraces)
+            + std::mem::size_of_val(lines)
+            + terraces.len() * 1048;
+        let (mut polygons, mut contours, mut vertices, mut segments_count) =
+            (0usize, 0usize, 0usize, 0usize);
+        let add = |n: &mut usize, v: usize| -> Result<()> {
+            *n = n
+                .checked_add(v)
+                .filter(|&n| n <= 128 * 1024 * 1024)
+                .ok_or_else(|| anyhow::anyhow!("terrain preparation byte budget"))?;
+            Ok(())
+        };
+        add(&mut admission, 0)?;
+        for t in terraces {
+            polygons += t.polys.len();
+            add(
+                &mut admission,
+                t.polys.capacity() * std::mem::size_of::<Polygon>(),
+            )?;
+            for p in &t.polys {
+                contours += p.len();
+                add(
+                    &mut admission,
+                    p.capacity() * std::mem::size_of::<Vec<[f64; 2]>>(),
+                )?;
+                for r in p {
+                    vertices += r.len();
+                    add(&mut admission, r.capacity() * 16)?;
+                }
+            }
+        }
+        for l in lines {
+            vertices += l.pts.len();
+            segments_count += l.pts.len().saturating_sub(1);
+            add(
+                &mut admission,
+                l.pts.capacity() * std::mem::size_of::<(f64, f64, Option<f64>, Option<f64>)>(),
+            )?;
+        }
+        ensure!(
+            polygons <= 4096
+                && contours <= 16_384
+                && vertices <= 131_072
+                && segments_count <= 131_072,
+            "terrain geometry budget"
+        );
+        add(
+            &mut admission,
+            segments_count * 3 * std::mem::size_of::<Segment>(),
+        )?;
         let mut order = Vec::new();
+        order.try_reserve_exact(terraces.len())?;
         let mut flats = BTreeMap::new();
         for (i, t) in terraces.iter().enumerate() {
             ensure!(
@@ -139,16 +206,18 @@ impl Sampler {
                 });
                 for x in lo[0]..=hi[0] {
                     for y in lo[1]..=hi[1] {
-                        cells.entry((x, y)).or_default().push(id);
+                        let key = x * 65536 + y;
+                        add(
+                            &mut admission,
+                            if cells.contains_key(&key) { 24 } else { 1048 },
+                        )?;
+                        cells.entry(key).or_default().push(id);
                     }
                 }
             }
         }
         Ok(Self {
-            has_labels: grid
-                .labels
-                .as_ref()
-                .is_some_and(|l| l.iter().any(|&l| l > 0)),
+            has_labels: grid.labels.is_some(),
             order,
             flats,
             segments,
@@ -248,17 +317,18 @@ impl Sampler {
         }
         let (dx, dy) = (s.b[0] - s.a[0], s.b[1] - s.a[1]);
         let len2 = dx * dx + dy * dy;
-        let t = (((x - s.a[0]) * dx + (y - s.a[1]) * dy) / if len2 == 0. { 1. } else { len2 })
-            .clamp(0., 1.);
+        let t = ((x - s.a[0]) * dx + (y - s.a[1]) * dy) / if len2 == 0. { 1. } else { len2 };
+        let t = if t <= 0. { 0. } else { t.min(1.) };
         let (ex, ey) = (x - s.a[0] - dx * t, y - s.a[1] - dy * t);
-        let d = ex.hypot(ey);
+        let d = hypot2(ex, ey);
         if d >= self.reach {
             return None;
         }
         let side = usize::from(s.labels[0] != want);
         let c = if d > 1e-6 {
+            let length = hypot2(dx, dy);
             (if side == 1 { -1. } else { 1. }) * (dx * ey - dy * ex)
-                / (dx.hypot(dy).max(f64::MIN_POSITIVE) * d)
+                / (if length == 0. { 1. } else { length } * d)
         } else {
             1.
         };
@@ -324,10 +394,13 @@ impl Sampler {
         if !self.has_labels || self.flats.contains_key(&want) {
             return ground;
         }
-        let Some(pieces) = self.cells.get(&(
-            (x / self.reach).floor() as i64,
-            (y / self.reach).floor() as i64,
-        )) else {
+        let Some(key) = ((x / self.reach).floor() as i64)
+            .checked_mul(65536)
+            .and_then(|i| i.checked_add((y / self.reach).floor() as i64))
+        else {
+            return ground;
+        };
+        let Some(pieces) = self.cells.get(&key) else {
             return ground;
         };
         let (i, j, fu, fv, _, _) = Self::coordinates(grid, corner, x, y);
@@ -397,8 +470,8 @@ impl Sampler {
             + self
                 .cells
                 .values()
-                .map(|v| v.capacity() * std::mem::size_of::<usize>() + 64)
+                .map(|v| v.capacity() * std::mem::size_of::<usize>() + 1024)
                 .sum::<usize>()
-            + self.flats.len() * 64
+            + self.flats.len() * 1024
     }
 }

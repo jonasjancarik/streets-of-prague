@@ -302,13 +302,17 @@ impl HeightGrid {
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|v| u16::from_le_bytes([v[0], v[1]]) as f64 * meta.unit + 100.0 - reference)
+            .map(|v| {
+                (u16::from_le_bytes([v[0], v[1]]) as f64 * meta.unit + 100.0 - reference) as f32
+                    as f64
+            })
             .collect();
         Ok(Self {
             n: meta.n,
             step: meta.step,
             heights,
-            labels: (bytes.len() == 3 * points).then(|| bytes[2 * points..].to_vec()),
+            labels: (bytes.len() == 3 * points && bytes[2 * points..].iter().any(|&l| l > 0))
+                .then(|| bytes[2 * points..].to_vec()),
         })
     }
     pub fn sample(&self, east: f64, north: f64) -> f64 {
