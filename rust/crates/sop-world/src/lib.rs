@@ -9,6 +9,7 @@ pub mod chunks;
 pub mod codecs;
 pub mod drape;
 pub mod geo;
+pub mod landmark_roofs;
 pub mod levels;
 pub mod models;
 pub mod navigation;

@@ -38,6 +38,8 @@ kernel/cache tests, not qualification of a synthetic provider as real map data.
 
 The [Physical rim solver](rust-physical-rims.md) separately passes its complete
 source query tape; its discontinuous analytic-edge limitation remains recorded.
+The [landmark support preparer](rust-landmark-roofs.md) now separately qualifies
+the existing survey/custom GLB geometry and bounds against actual source queries.
 Native integration still requires complete generated/landmark roofs and close-up
 facade steps, real actor-aware level/gz/overboard views, source revision ownership,
 the full moving probe lease, bridge/shore providers and mapped exact-point cases.

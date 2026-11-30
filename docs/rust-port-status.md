@@ -806,7 +806,26 @@ separate renderer gates.
 
 Inactive shared lighting is now prepared on the actual native GPU from owned
 Clock/season/weather/view inputs. Exact source cloud/DFG payloads, cross-renderer
-ownership rejection,257 updates, Native/Portable resource recreation and full
-native avatar/lights lifecycle pass. The integrated scene passes2581 controls
-and12 captures. Actual family lighting/HDR output remains inactive and separate
+ownership rejection, 257 updates, Native/Portable resource recreation and full
+native avatar/lights lifecycle pass. The integrated scene passes 2,581 controls
+and 12 captures. Actual family lighting/HDR output remains inactive and separate
 from this resource readiness result; see [shared lighting](rust-shared-lighting-resources.md).
+
+### Live movement and selected landmark roof foundations
+
+The full shared live movement context now preserves source actor-aware tracking,
+Physical height/rim queries, collision bypass, bridge falls and exact historical
+shore restoration. Its 55 source traces cover 18,643 steps and 12,754,498 ordered
+query tags/counts; the complete core suite passes. The native provider still needs
+the complete world inputs and moving lease before this replaces the MVP loop.
+
+Existing survey/custom landmark support geometry now has a bounded preparer with
+per-mesh Double bounds and source Float32 triangle expansion. All 41,478 source
+queries across 26 scenes match exactly; this does not admit incomplete generated
+roofs or landmarks into native world readiness. See
+[landmark roofs](rust-landmark-roofs.md).
+
+Source nearest-three siren selection and retained DSP are merged with bounded
+atomic voice updates and actual-source offline PCM/loudness comparisons. All 35
+selected integrated native audio tests pass. Real responder producers and device
+acceptance remain open; see [siren audio](rust-siren-audio.md).
