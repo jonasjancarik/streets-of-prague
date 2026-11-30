@@ -1,5 +1,5 @@
 //! Source PhysicalHandling: four sprung wheels, six degrees of freedom, 240 Hz.
-//! Ordinary profile data varies; bridge rims and crash wheel bends remain pending.
+//! Ordinary profiles, source contact and crash wheel bends; bridge rims pending.
 use crate::{
     driving::{Car, Controls},
     play::Ground,
@@ -69,11 +69,42 @@ pub struct Physics {
     wrote: [f64; 6],
     lit: bool,
     bent_by: Option<u64>,
+    still: f64,
 }
 fn sign(x: f64) -> f64 {
     if x == 0. { 0. } else { x.signum() }
 }
 impl Physics {
+    pub fn up(&self) -> f64 {
+        self.r.z_axis.z
+    }
+    pub fn tipped(&self) -> bool {
+        self.up() < 0.5
+    }
+    pub fn tumbling(&self) -> bool {
+        self.tipped() && self.still < 0.2
+    }
+    pub fn planted(&self) -> bool {
+        self.up() > 0.9 && self.wheels.iter().all(|w| w.contact)
+    }
+    pub fn roll_angle(&self) -> f64 {
+        self.r.y_axis.z.atan2(self.r.z_axis.z)
+    }
+    pub fn speed(&self) -> f64 {
+        crate::damage::length3(self.v.x, self.v.y, self.v.z)
+    }
+    pub fn spin(&self) -> f64 {
+        crate::damage::length3(self.omega.x, self.omega.y, self.omega.z)
+    }
+    pub fn still(&self) -> f64 {
+        self.still
+    }
+    pub fn any_contact(&self) -> bool {
+        self.wheels.iter().any(|w| w.contact)
+    }
+    pub fn contacts(&self) -> [bool; 4] {
+        std::array::from_fn(|i| self.wheels[i].contact)
+    }
     pub fn bent_by(&self) -> Option<u64> {
         self.bent_by
     }
@@ -220,6 +251,7 @@ impl Physics {
             wrote: [0.; 6],
             lit: false,
             bent_by: None,
+            still: 0.,
         };
         this.place(car, g);
         Ok(this)
@@ -400,6 +432,11 @@ impl Physics {
         car.braking = self.lit;
         car.skid_front = self.wheels[0].slide.max(self.wheels[1].slide);
         car.skid_back = self.wheels[2].slide.max(self.wheels[3].slide);
+        self.still = if self.tipped() && self.speed() < 0.35 && self.spin() < 0.35 {
+            self.still + dt
+        } else {
+            0.
+        };
         landing
     }
     fn step(&mut self, ctl: Controls, dt: f64, g: &impl Ground, road: f64) -> Option<Landing> {

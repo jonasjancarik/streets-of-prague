@@ -28,6 +28,7 @@ pub struct Impact {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionError {
+    Rollover(crate::rollover::Error),
     Damage(crate::damage::DamageError),
     Invalid,
     Unready,
@@ -39,6 +40,7 @@ pub struct Limits {
     pub substeps: usize,
     pub outline_samples: usize,
     pub physics_substeps: usize,
+    pub rollover_substeps: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -46,6 +48,7 @@ impl Default for Limits {
             substeps: 1024,
             outline_samples: 256,
             physics_substeps: 4096,
+            rollover_substeps: 4096,
         }
     }
 }
@@ -113,6 +116,8 @@ pub struct Step {
     pub landing_speed: f64,
     pub landing: Option<crate::physical::Landing>,
     pub fall: Option<two_wheel::Fall>,
+    pub rollover: Option<crate::rollover::Step>,
+    pub handed_to_rollover: bool,
 }
 
 fn steps(car: &Car, dt: f64, limits: Limits) -> Result<usize, MotionError> {
@@ -177,6 +182,9 @@ impl Car {
         }
         steps(self, input.dt, input.limits)?;
         world.prepare(self, input.dt)?;
+        if self.rollover().is_some() {
+            return self.rolling_prepared(world, input);
+        }
         // Source computes this before choosing Physical or TwoWheel, even when
         // the selected controller does not consume the result.
         let length = self.dimensions().length;
@@ -202,9 +210,13 @@ impl Car {
                     .velocity_contact_on(ctl, &PhysicalHeight(world), input.dt, input.conditions)
                     .map_err(|e| match e {
                         super::VelocityError::RequiresFourWheel => MotionError::Controller,
+                        super::VelocityError::RolloverActive => MotionError::Controller,
                         super::VelocityError::Damage(e) => MotionError::Damage(e),
                     })?;
                 out.landing_speed = out.landing.map_or(0., |l| l.speed);
+                if let Chassis::FourWheel(c) = &mut self.chassis {
+                    c.lean = 0.;
+                }
                 if let Some(l) = out.landing.filter(|l| l.speed > 0.8) {
                     let hit = l.speed * 2.2;
                     self.damage += l.speed * 2. * if input.touch_driving { 0.7 } else { 0.85 };
@@ -232,6 +244,26 @@ impl Car {
                         },
                     );
                     out.impact = hit;
+                }
+                if let Some(ph) = self
+                    .physical
+                    .as_ref()
+                    .filter(|p| p.tipped() && p.still() > 0.6)
+                {
+                    let r = crate::rollover::Rollover::lying_ordinary(
+                        self.dimensions(),
+                        ph.roll_angle(),
+                    )
+                    .map_err(MotionError::Rollover)?;
+                    if let Chassis::FourWheel(c) = &mut self.chassis {
+                        c.rollover = Some(r);
+                        c.lean = -r.snapshot().angle;
+                    }
+                    self.physical = None;
+                    self.vx = 0.;
+                    self.vy = 0.;
+                    self.w = 0.;
+                    out.handed_to_rollover = true;
                 }
             }
             Chassis::TwoWheel(kind, old) => {
@@ -330,12 +362,86 @@ impl Car {
         )?);
         if two {
             world.tree_end(self, input.dt);
-        } else if world.has_height() {
+        } else if self.physical.is_some() && world.has_height() {
             // Source overSide reads the selected-level ground even before its
             // optional rim/overboard branches. Those producers remain gated.
             world.height(self.x, self.y);
         }
         Ok(out)
+    }
+    fn rolling_prepared(
+        &mut self,
+        world: &mut impl MotionWorld,
+        input: PlayerInput,
+    ) -> Result<Step, MotionError> {
+        let Some(old) = self.rollover().copied() else {
+            return Err(MotionError::Controller);
+        };
+        let mut next = old;
+        let rolled = next
+            .step(input.dt, input.limits.rollover_substeps)
+            .map_err(MotionError::Rollover)?;
+        let speed = distance(self.vx, self.vy);
+        let scrape = if old.face() == crate::rollover::Face::Wheels && !old.snapshot().moving {
+            2.
+        } else {
+            6.
+        };
+        let keep = if speed > 0. {
+            0_f64.max(speed - scrape * input.dt) / speed
+        } else {
+            0.
+        };
+        self.vx *= keep;
+        self.vy *= keep;
+        self.w *= (-3. * input.dt).exp();
+        self.h += self.w * input.dt;
+        self.braking = false;
+        self.skid_back = 0.;
+        self.skid_front = 0.;
+        if let Chassis::FourWheel(c) = &mut self.chassis {
+            c.rollover = Some(next);
+        }
+        if let Some([across, up, angle]) = rolled.corner {
+            self.landed_dent(across, up, angle, rolled.landing)
+                .map_err(MotionError::Damage)?;
+        }
+        self.x += -self.h.sin() * rolled.across;
+        self.y += self.h.cos() * rolled.across;
+        if let Chassis::FourWheel(c) = &mut self.chassis {
+            c.lean = -next.snapshot().angle;
+        }
+        if rolled.landing > 0.5 {
+            self.damage += rolled.landing * 2. * if input.touch_driving { 0.7 } else { 0.85 };
+            let speed = rolled.landing * 2.2;
+            if speed >= 1.2 {
+                world.crash(
+                    self,
+                    Impact {
+                        speed,
+                        kind: ImpactKind::Car,
+                        x: self.x,
+                        y: self.y,
+                        mass: self.mass(),
+                    },
+                );
+            }
+        }
+        if !next.snapshot().moving
+            && next.face() == crate::rollover::Face::Wheels
+            && let Chassis::FourWheel(c) = &mut self.chassis
+        {
+            c.rollover = None;
+            c.lean = 0.;
+        }
+        let impact = self
+            .move_prepared(world, input.dt, input.limits, input.touch_driving)?
+            .max(rolled.landing * 2.2);
+        Ok(Step {
+            impact,
+            rollover: Some(rolled),
+            ..Step::default()
+        })
     }
     /// Source main throwOff clears this before exit/hurt/knock. Consuming it is
     /// not itself a rider transition; the host must run that shared flow.

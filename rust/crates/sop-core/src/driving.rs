@@ -12,6 +12,7 @@ pub struct RequiresFourWheel;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VelocityError {
     RequiresFourWheel,
+    RolloverActive,
     Damage(crate::damage::DamageError),
 }
 impl From<RequiresFourWheel> for VelocityError {
@@ -77,6 +78,45 @@ pub struct Car {
     pub physical: Option<Box<Physics>>,
 }
 impl Car {
+    pub fn rollover(&self) -> Option<&crate::rollover::Rollover> {
+        self.four_wheel().and_then(|c| c.rollover.as_ref())
+    }
+    pub fn lean(&self) -> f64 {
+        match &self.chassis {
+            Chassis::FourWheel(c) => c.lean,
+            Chassis::TwoWheel(_, c) => c.lean,
+        }
+    }
+    pub fn overturned(&self) -> bool {
+        self.physical.as_ref().map_or_else(
+            || {
+                self.rollover().is_some_and(|r| {
+                    r.snapshot().moving || r.face() != crate::rollover::Face::Wheels
+                })
+            },
+            |p| p.tipped(),
+        )
+    }
+    pub fn sunk(&self) -> f64 {
+        let Some(c) = self.four_wheel() else {
+            return 0.;
+        };
+        let Some(r) = c.rollover else {
+            return 0.;
+        };
+        let s = r.snapshot();
+        if s.moving {
+            return 0.;
+        }
+        let (co, sn) = (s.angle.cos(), s.angle.sin());
+        c.dents
+            .blows()
+            .iter()
+            .filter(|b| b.landed && b.dy * co - b.dz * sn > 0.8)
+            .map(|b| b.depth)
+            .fold(0., f64::max)
+            * 0.8
+    }
     pub fn damage_state(&self) -> Option<&crate::damage::DentState> {
         self.four_wheel().map(|c| &c.dents)
     }
@@ -334,6 +374,9 @@ impl Car {
         dt: f64,
         condition: crate::vehicle::RoadConditions,
     ) -> Result<Option<crate::physical::Landing>, VelocityError> {
+        if self.rollover().is_some() {
+            return Err(VelocityError::RolloverActive);
+        }
         let spec = self.four_wheel().ok_or(RequiresFourWheel)?.physical_spec;
         let c = self.four_wheel().ok_or(RequiresFourWheel)?;
         let bend = if self.physical.as_ref().and_then(|p| p.bent_by()) != Some(c.dents.version()) {

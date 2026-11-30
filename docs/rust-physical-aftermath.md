@@ -79,7 +79,7 @@ matching actual missing source accessory bodies rather than granting invisible
 front protection. No native ram, dent shader, broken-lamp finish or wheel-deformation
 readiness is claimed by these CPU helpers.
 
-Resting tipped-body transfer to Rollover, bridge rims and overboard recovery still
-require their source state and ordered world producers. Native render deformation,
+Resting tipped-body transfer and Car.rolling are [source qualified separately](rust-rollover.md).
+Bridge rims and overboard recovery still require their source state and ordered world producers. Native render deformation,
 wheel meshes, injury/recovery and heavy handling remain separate gates. This does
 not complete Stage 5 or enable new native actors.

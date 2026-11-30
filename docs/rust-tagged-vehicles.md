@@ -60,7 +60,8 @@ The FourWheel branch uses the existing qualified Physical helper followed by the
 shared move path. Step exposes exact landing contact, landing_speed and combined
 source impact. [The aftermath oracle](rust-physical-aftermath.md) qualifies actual
 hard-landing damage/dents, wheel bends and knock/crash order. Rim/overboard and
-rollover remain prior gates. The original movement fixture covers a planted Hatch
+native rollover pose remain prior gates; [core handoff/rolling](rust-rollover.md) are
+source qualified. The original movement fixture covers a planted Hatch
 on flat ground and actual optional height absence, while direct move fixtures
 cover class-specific collision response and owned dent state.
 Source overboard movement's furniture/post/fence bypass still needs its real state.

@@ -17,6 +17,8 @@ pub struct FourWheelState {
     pub axles: vehicle::Axles,
     pub toughness: f64,
     pub(super) dents: crate::damage::DentState,
+    pub(super) rollover: Option<crate::rollover::Rollover>,
+    pub(super) lean: f64,
 }
 impl FourWheelState {
     pub fn damage_state(&self) -> &crate::damage::DentState {
@@ -56,6 +58,8 @@ impl Chassis {
             axles: p.axles,
             toughness: p.toughness,
             dents: Default::default(),
+            rollover: None,
+            lean: 0.,
         }))
     }
 }
@@ -85,6 +89,10 @@ struct Wire {
     axles: Option<vehicle::Axles>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dents: Option<crate::damage::DentState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rollover: Option<crate::rollover::Snapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lean: Option<f64>,
 }
 fn present_kind<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -101,6 +109,8 @@ impl TryFrom<Wire> for Chassis {
                 || w.physical_spec.is_some()
                 || w.axles.is_some()
                 || w.dents.is_some()
+                || w.rollover.is_some()
+                || w.lean.is_some()
             {
                 return Err("two-wheel snapshot contains four-wheel chassis fields");
             }
@@ -125,9 +135,20 @@ impl TryFrom<Wire> for Chassis {
             {
                 return Err("four-wheel snapshot does not match its source profile");
             }
+            let rollover = w
+                .rollover
+                .map(|s| crate::rollover::Rollover::restore(&p, s))
+                .transpose()
+                .map_err(|_| "invalid source rollover snapshot")?;
+            let lean = w.lean.unwrap_or(0.);
+            if !lean.is_finite() {
+                return Err("nonfinite source car lean");
+            }
             let mut chassis = Self::from_profile(p);
             if let Chassis::FourWheel(c) = &mut chassis {
                 c.dents = w.dents.unwrap_or_default();
+                c.rollover = rollover;
+                c.lean = lean;
             }
             Ok(chassis)
         }
@@ -147,6 +168,8 @@ impl From<Chassis> for Wire {
                 } else {
                     Some(c.dents)
                 },
+                rollover: c.rollover.map(|r| r.snapshot()),
+                lean: if c.lean == 0. { None } else { Some(c.lean) },
                 ..Self::default()
             },
             Chassis::TwoWheel(kind, state) => Self {
