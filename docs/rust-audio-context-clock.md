@@ -75,8 +75,14 @@ after a successful running observation. The opt-in audio_start command exercises
 that same listener path; it cannot revive a listener already removed. Native
 settings/radio persistence and real device-interruption notifications remain open.
 
-The mixer publishes its existing context frame counter at its 128-frame command
-poll boundary. Reads do not advance time; no extra per-sample atomic, output
+The mixer publishes its existing context frame counter after each completed
+128-frame quantum. The earlier start-of-poll publication remained one quantum
+behind at an exact boundary, then appeared to catch up during the first held
+poll. Full radio callback comparisons exposed this; moving the same single
+atomic store to quantum completion fixes scheduling and preserves the command
+poll order. Tests pin 0/127/128 frames, held polls, muted time and resume. This
+is a shared native audio clock correction, rather than a radio time offset.
+Reads do not advance time; no extra per-sample atomic, output
 readback or callback allocation is introduced. `node scripts/rust-audio-clock-smoke.mjs`
 opens the actual default output and verifies callback time through hold, mute,
 unpause-while-off, toggle-on-while-paused and removed-listener cases. It passes

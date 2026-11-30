@@ -350,7 +350,8 @@ impl Control {
             })
             .unwrap();
     }
-    /// Actual software context time, published at its existing 128-frame poll.
+    /// Actual software context time, published after each completed 128-frame
+    /// quantum. Held polls do not catch an old publication up on the next call.
     pub fn clock_frames(&self) -> u64 {
         self.shared.clock_frames.load(Ordering::Relaxed)
     }
@@ -796,9 +797,6 @@ impl Processor {
         }
         self.held = !running;
         if self.callback == 0 {
-            self.shared
-                .clock_frames
-                .store(self.frames, Ordering::Relaxed);
             for _ in 0..CAP {
                 let Some(w) = self.shared.queue.pop() else {
                     break;
@@ -841,6 +839,11 @@ impl Processor {
         }
         let master = self.master.sample();
         self.frames = self.frames.wrapping_add(1);
+        if self.callback == 0 {
+            self.shared
+                .clock_frames
+                .store(self.frames, Ordering::Relaxed);
+        }
         self.compressor.frame(output.map(|v| (v * master) as f32))
     }
 }
@@ -849,6 +852,41 @@ impl Processor {
 mod tests {
     use super::*;
     use serde_json::Value;
+    #[test]
+    fn published_clock_completes_quantum_and_freezes_under_hold_but_advances_muted() {
+        let (c, mut p) = Control::new();
+        let gate = |running, on| Gate {
+            running,
+            on,
+            playing: true,
+        };
+        c.source_state(gate(true, true));
+        assert_eq!(c.clock_frames(), 0);
+        for _ in 0..127 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(c.clock_frames(), 0);
+        p.frame([[0.; 2]; 9]);
+        assert_eq!(c.clock_frames(), 128);
+        c.source_state(gate(false, true));
+        for _ in 0..257 {
+            assert_eq!(p.frame([[0.; 2]; 9]), [0.; 2]);
+            assert_eq!(c.clock_frames(), 128);
+        }
+        assert_eq!(p.frames, 128);
+        c.source_state(gate(true, false));
+        for _ in 0..127 {
+            p.frame([[0.; 2]; 9]);
+            assert_eq!(c.clock_frames(), 128);
+        }
+        p.frame([[0.; 2]; 9]);
+        assert_eq!(c.clock_frames(), 256);
+        c.source_state(gate(true, true));
+        for _ in 0..128 {
+            p.frame([[0.; 2]; 9]);
+        }
+        assert_eq!(c.clock_frames(), 384);
+    }
     #[test]
     fn source_toggle_and_host_sync_never_replay_automation_or_write_flags_backwards() {
         let (mut c, mut p) = Control::new();
