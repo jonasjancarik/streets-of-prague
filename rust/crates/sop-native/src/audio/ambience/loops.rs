@@ -58,6 +58,13 @@ pub struct Prepared {
     bank: Arc<Bank>,
     filters: Vec<Coeff>,
 }
+impl Prepared {
+    /// Shared PCM plus this prepared table; excludes Arc/allocator/control state.
+    /// The bank is never copied when this owner transfers to its sound context.
+    pub fn retained_bytes(&self) -> usize {
+        self.bank.pcm_bytes() + self.filters.capacity() * std::mem::size_of::<Coeff>()
+    }
+}
 pub fn prepare(bank: Arc<Bank>) -> Result<Prepared, AttachError> {
     if bank
         .recordings

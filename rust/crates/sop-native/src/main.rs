@@ -3,6 +3,7 @@ mod audio;
 mod benchmark;
 mod civil_time;
 mod lighting;
+mod native_ambience;
 mod native_audio;
 mod navigation;
 mod presentation;
@@ -136,6 +137,7 @@ enum Event {
     Saved(saves::Written),
     RestorePlaced(Result<[f64; 2], String>),
     HospitalPlaced(u32, Result<[f64; 2], String>),
+    AmbienceReady(Result<Box<native_ambience::Prepared>, String>),
 }
 struct Gpu {
     renderer: Renderer,
@@ -224,6 +226,7 @@ struct App {
     last_frame: Instant,
     sound: Option<audio::Sound>,
     audio_events: native_audio::Events,
+    ambience: native_ambience::State,
     scene_epoch: u32,
     audio_clock: sop_app::sound::SourceContextClock,
     audio_hidden: bool,
@@ -320,6 +323,7 @@ impl App {
                             .created(f64::from(audio::CONTEXT_SAMPLE_RATE), ContextState::Running)
                             .expect("actual positive-rate new software context");
                         self.sound = Some(sound);
+                        self.ambience.attach(self.sound.as_mut());
                         self.audio_pending = None;
                         self.audio_error = None;
                     }
@@ -391,6 +395,16 @@ impl App {
         if self.streaming.is_some() {
             self.audio_events
                 .weather(self.progress.weather.conditions(), self.sound.as_mut());
+            if self.started.is_some() {
+                self.ambience.update(
+                    dt,
+                    &self.game,
+                    &self.progress,
+                    self.streaming.as_ref(),
+                    self.audio_events.shelter(),
+                    self.sound.as_mut(),
+                );
+            }
         }
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
@@ -1676,7 +1690,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.pending_restore.is_some(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick(&self.game))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -1780,6 +1794,10 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 self.sync_audio_state();
+            }
+            Event::AmbienceReady(result) => {
+                self.ambience.loaded(result.map(|p| *p));
+                self.ambience.attach(self.sound.as_mut());
             }
             Event::LoadedMvp(mvp, clips, seed, resume) => {
                 if let Some(seed) = seed {
@@ -2582,6 +2600,29 @@ fn main() -> Result<()> {
     let foundation = options.foundation;
     let mute = options.mute;
     let streamed = options.stream;
+    if streamed && !mute {
+        let data = profiling::TrackedAssets {
+            inner: assets::Assets::new(&options.data)?,
+            trace: trace.clone(),
+            kind: "ambience_data",
+        };
+        let samples = profiling::TrackedAssets {
+            inner: assets::Assets::new(&options.assets)?,
+            trace: trace.clone(),
+            kind: "ambience_asset",
+        };
+        let handle = runtime.handle().clone();
+        let proxy = proxy.clone();
+        let audio_trace = trace.clone();
+        runtime.spawn_blocking(move || {
+            let begin = Instant::now();
+            let result = handle
+                .block_on(native_ambience::prepare(&data, &samples))
+                .map(Box::new);
+            audio_trace.span("ambience_optional_prepare", begin, None);
+            let _ = proxy.send_event(Event::AmbienceReady(result));
+        });
+    }
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
     let start = if options.at.len() == 2 {
         [options.at[0], options.at[1]]
@@ -2674,6 +2715,7 @@ fn main() -> Result<()> {
         last_frame: Instant::now(),
         sound: None,
         audio_events: native_audio::Events::default(),
+        ambience: native_ambience::State::new(streamed && !mute),
         scene_epoch: 1,
         audio_clock: sop_app::sound::SourceContextClock::new(true),
         audio_hidden: false,

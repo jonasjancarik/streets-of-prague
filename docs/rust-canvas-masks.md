@@ -48,6 +48,10 @@ The largest individual mask contains 251,001 cells. Run from the repository root
 This audit is a correctness/resource check, not a native performance measurement.
 The full world test suite, all-target world Clippy with warnings denied and shared
 Wasm compilation also pass on the integrated adapter and public trunk preparer.
+The native release bridge check passes 28 source-height checks across tiles 2_2
+and 3_2 while walking and Physical driving. Nine overhead/TPV/eye captures preserve
+the separate ground below the deck; all three walking views were inspected.
+These checks use the existing partial presentation, not a full-city visual gate.
 
 Exact masks are one prerequisite for the complete source base grid. Trees,
 furniture, fence semantics, ownership/readiness and integrated movement still

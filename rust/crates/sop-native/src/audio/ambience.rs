@@ -1,5 +1,6 @@
 //! Actual source ambience readiness/targets, with separately prepared one-time
-//! context loop attachment. No live world inputs or native host admission.
+//! context loop attachment. Native central-area input ownership lives in
+//! native_ambience; unsupported world/profile data remain explicit readiness.
 use rodio::Source;
 use sop_world::AssetSource;
 use std::{fmt, sync::Arc};

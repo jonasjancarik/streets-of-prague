@@ -72,6 +72,9 @@ impl Default for Events {
     }
 }
 impl Events {
+    pub fn shelter(&self) -> Option<f64> {
+        self.shelter
+    }
     pub fn epoch(&self) -> u64 {
         u64::from(self.epoch)
     }

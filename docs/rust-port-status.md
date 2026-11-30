@@ -877,12 +877,18 @@ See [mask qualification](rust-canvas-masks.md).
 
 Pure sampled sky composition and perspective-ray reconstruction now pass 2,400
 source cases, 48 Three camera/sphere cases and 4,096 separate hash probes. Actual
-GPU star precision, source image-upload bytes, runtime texture bounds, fog/dome
-resources and host activation remain open. The native base-lighting profile has
-not acquired a sky from these helpers. See [sky composition](rust-sky-composition.md).
+GPU star precision, fog/dome resources and host activation remain open. Actual
+source HTMLImage upload now matches all 17,774,400 Rust-decoded atlas bytes;
+canonical encoded/output hashes and a 64 MiB allocation regression gate bound
+native admission. No new raw atlas is needed. The native base-lighting profile
+has not acquired a sky from these helpers. See
+[sky composition](rust-sky-composition.md) and [sky admission](rust-sky-admission.md).
 
-The retained seven-loop ambience backend is integrated. All 49 selected native
+The retained seven-loop ambience backend is integrated. All 51 selected native
 audio tests pass, including source callback comparisons and attachment/hold/mute/
 epoch ownership. Full original-AAC City graphs passed in the audio worktree.
-Actual spatial inputs and native attachment remain required; no guessed busy/road
-values enable playback. See [ambience loops](rust-ambience-loops-audio.md).
+Actual central-area density/nearby-road/clock/season/shelter inputs and one-time
+native attachment now pass 306 device submissions, walking/entry/exit and source
+pause/mute/cadence checks, without guessed busy/road values. Countryside and full
+device/presentation/performance acceptance remain open. See
+[ambience loops](rust-ambience-loops-audio.md) and [native ambience](rust-native-ambience.md).
