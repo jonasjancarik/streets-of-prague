@@ -23,6 +23,40 @@ pub enum Error {
     Sequence,
     Ownership,
 }
+impl native_motion::StandingTrafficAccess for Access<'_> {
+    fn traffic_actors(
+        &self,
+        out: &mut native_motion::Candidates,
+    ) -> Result<(), native_motion::Error> {
+        for a in self.0.agents() {
+            out.push(Key::City(a.vehicle().id()))?;
+        }
+        Ok(())
+    }
+    fn resting_circles(
+        &self,
+        center: [f64; 2],
+        radius: f64,
+        out: &mut native_motion::StandingCircles,
+    ) -> Result<(), native_motion::Error> {
+        self.0
+            .frozen_resting_circles(center, radius, &mut |body, point, radius| {
+                out.push(native_motion::StandingCircle {
+                    body: match body {
+                        BodyKey::Foreground => Key::Foreground,
+                        BodyKey::City(id) => Key::City(id),
+                    },
+                    point,
+                    radius,
+                })
+                .map_err(|_| NetworkError::Limit("standing circle scratch"))
+            })
+            .map_err(|e| match e {
+                NetworkError::Limit(_) => native_motion::Error::Limit,
+                _ => native_motion::Error::Provider,
+            })
+    }
+}
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -141,7 +175,7 @@ impl NativeMotionBridge {
                     return Err(Error::Limit);
                 }
                 self.external.push(
-                    ExternalBody::from_vehicle(v.vehicle(), v.active_this_step())
+                    ExternalBody::from_vehicle(v.vehicle(), v.active_this_step(), v.held())
                         .map_err(Error::Traffic)?,
                 );
             }
@@ -183,6 +217,7 @@ impl NativeMotionBridge {
             self.skipped = None;
             motion
                 .collide(game, &mut Access(traffic), world)
+                .and_then(|()| motion.collide_standing(game, &mut Access(traffic), world))
                 .map_err(Error::Motion)
         } else {
             self.skipped = receipt.held;

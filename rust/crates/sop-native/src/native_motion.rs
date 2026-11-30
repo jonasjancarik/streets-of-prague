@@ -69,6 +69,43 @@ pub trait TrafficAccess {
     /// Must not allocate, replace its body/model, consume RNG, or retire its ID.
     fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle>;
 }
+#[derive(Clone, Copy, Debug)]
+pub struct StandingCircle {
+    pub body: Key,
+    pub point: [f64; 2],
+    pub radius: f64,
+}
+pub struct StandingCircles {
+    values: Vec<StandingCircle>,
+    cap: usize,
+}
+impl StandingCircles {
+    pub fn push(&mut self, circle: StandingCircle) -> Result<(), Error> {
+        if self.values.len() == self.cap {
+            return Err(Error::Limit);
+        }
+        self.values.push(circle);
+        Ok(())
+    }
+}
+/// Actual remaining source agent order and raw frozen resting circles. Kept
+/// separate so legacy active-only providers cannot masquerade as ready input.
+pub trait StandingTrafficAccess: TrafficAccess {
+    fn traffic_actors(&self, out: &mut Candidates) -> Result<(), Error>;
+    fn resting_circles(
+        &self,
+        center: [f64; 2],
+        radius: f64,
+        out: &mut StandingCircles,
+    ) -> Result<(), Error>;
+}
+#[derive(Clone, Copy)]
+struct StandingHit {
+    actor: CityActorId,
+    body: Key,
+    pen: f64,
+    closing: f64,
+}
 #[derive(Debug)]
 pub struct LooseVehicle {
     vehicle: CityVehicle,
@@ -125,6 +162,11 @@ pub struct Counters {
     pub moved: usize,
     pub held: usize,
     pub resumed: usize,
+    pub standing_queries: usize,
+    pub standing_circles: usize,
+    pub standing_hits: usize,
+    pub standing_resolved: usize,
+    pub standing_work: usize,
 }
 pub struct NativeMotion {
     loose: Vec<LooseVehicle>,
@@ -139,6 +181,9 @@ pub struct NativeMotion {
     advanced: bool,
     guarded: bool,
     counters: Counters,
+    standing: StandingCircles,
+    standing_hits: Vec<StandingHit>,
+    standing_pending: bool,
 }
 impl NativeMotion {
     pub fn new(limits: Limits) -> Result<Self, Error> {
@@ -179,6 +224,12 @@ impl NativeMotion {
             advanced: false,
             guarded: false,
             counters: Default::default(),
+            standing: StandingCircles {
+                values: reserve(8192)?,
+                cap: 8192,
+            },
+            standing_hits: reserve(limits.pairs.min(16384))?,
+            standing_pending: false,
         })
     }
     pub fn loose(&self) -> &[LooseVehicle] {
@@ -204,6 +255,8 @@ impl NativeMotion {
             + self.active.capacity() * std::mem::size_of::<CityActorId>()
             + self.candidates.values.capacity() * std::mem::size_of::<Key>()
             + self.events.capacity() * std::mem::size_of::<ContactEvent>()
+            + self.standing.values.capacity() * std::mem::size_of::<StandingCircle>()
+            + self.standing_hits.capacity() * std::mem::size_of::<StandingHit>()
     }
     fn index(&self, id: CityActorId) -> Option<usize> {
         self.indices
@@ -273,6 +326,7 @@ impl NativeMotion {
             return Err(Error::Unready);
         }
         self.active.clear();
+        self.standing_pending = false;
         self.events.clear();
         self.counters = Default::default();
         self.guarded = guarded;
@@ -335,6 +389,7 @@ impl NativeMotion {
             return Err(Error::Sequence);
         }
         self.advanced = false;
+        self.standing_pending = false;
         self.events.clear();
         Ok(())
     }
@@ -358,10 +413,261 @@ impl NativeMotion {
         self.advanced = false;
         self.done.fill(None);
         let result = self.collide_inner(game, traffic, ground);
+        self.standing_pending = result.is_ok();
         if let Err(e) = result {
             self.fatal = Some(e);
         }
         result
+    }
+    /// Source second body pass. All capsule hits are collected before any
+    /// standing resolution; one detached agent cannot resolve later queued hits.
+    pub fn collide_standing(
+        &mut self,
+        game: &mut Game,
+        traffic: &mut impl StandingTrafficAccess,
+        ground: &impl Ground,
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fatal {
+            return Err(e);
+        }
+        if game.paused {
+            return Ok(());
+        }
+        if !self.standing_pending {
+            return Err(Error::Sequence);
+        }
+        self.standing_pending = false;
+        let result = self.standing_inner(game, traffic, ground);
+        if let Err(e) = result {
+            self.fatal = Some(e);
+        }
+        result
+    }
+    fn standing_work(&mut self) -> Result<(), Error> {
+        let cap = self.limits.pairs.saturating_mul(64).min(1_000_000);
+        if self.counters.standing_work == cap {
+            return Err(Error::Limit);
+        }
+        self.counters.standing_work += 1;
+        Ok(())
+    }
+    fn standing_inner(
+        &mut self,
+        game: &mut Game,
+        traffic: &mut impl StandingTrafficAccess,
+        ground: &impl Ground,
+    ) -> Result<(), Error> {
+        self.candidates.values.clear();
+        self.standing_hits.clear();
+        traffic.traffic_actors(&mut self.candidates)?;
+        for ai in 0..self.candidates.values.len() {
+            let Key::City(actor) = self.candidates.values[ai] else {
+                return Err(Error::Provider);
+            };
+            let a = traffic.vehicle(actor).ok_or(Error::Provider)?;
+            if sop_core::interaction::distance(a.car.vx, a.car.vy) < 0.3 {
+                continue;
+            }
+            let capsule = body_contact::StandingCapsule::new(&a.car).map_err(Error::Contact)?;
+            let center = [a.car.x, a.car.y];
+            let height = a.support.height;
+            self.standing.values.clear();
+            traffic.resting_circles(center, 8., &mut self.standing)?;
+            self.counters.standing_queries += 1;
+            for oi in 0..self.standing.values.len() {
+                self.standing_work()?;
+                self.counters.standing_circles += 1;
+                let circle = self.standing.values[oi];
+                if circle.body == Key::City(actor) {
+                    continue;
+                }
+                let bheight = match circle.body {
+                    Key::Foreground => game.car_support.height,
+                    Key::City(id) => {
+                        if let Some(i) = self.index(id) {
+                            self.loose[i].vehicle.support.height
+                        } else if traffic.vehicle(id).is_some() {
+                            continue;
+                        } else {
+                            return Err(Error::Provider);
+                        }
+                    }
+                };
+                if body_contact::apart(height, bheight) {
+                    continue;
+                }
+                let Some(hit) = capsule
+                    .sample(circle.point, circle.radius)
+                    .map_err(Error::Contact)?
+                else {
+                    continue;
+                };
+                let mut existing = None;
+                for hi in 0..self.standing_hits.len() {
+                    self.standing_work()?;
+                    let h = self.standing_hits[hi];
+                    if h.actor == actor && h.body == circle.body {
+                        existing = Some(hi);
+                        break;
+                    }
+                }
+                if let Some(i) = existing {
+                    if hit.penetration > self.standing_hits[i].pen {
+                        self.standing_hits[i].pen = hit.penetration;
+                        self.standing_hits[i].closing = hit.closing;
+                    }
+                } else {
+                    if self.standing_hits.len() == self.limits.pairs.min(16384) {
+                        return Err(Error::Limit);
+                    }
+                    self.standing_hits.push(StandingHit {
+                        actor,
+                        body: circle.body,
+                        pen: hit.penetration,
+                        closing: hit.closing,
+                    });
+                    self.counters.standing_hits += 1;
+                }
+            }
+        }
+        for i in 0..self.standing_hits.len() {
+            self.standing_work()?;
+            let hit = self.standing_hits[i];
+            if traffic.vehicle(hit.actor).is_none() || (hit.closing <= 3.5 && hit.pen < 0.25) {
+                continue;
+            }
+            self.resolve_standing(game, traffic, ground, hit)?;
+        }
+        Ok(())
+    }
+    fn resolve_standing(
+        &mut self,
+        game: &mut Game,
+        traffic: &mut impl StandingTrafficAccess,
+        ground: &impl Ground,
+        hit: StandingHit,
+    ) -> Result<(), Error> {
+        let a = traffic.vehicle(hit.actor).ok_or(Error::Provider)?;
+        let bi = match hit.body {
+            Key::Foreground => None,
+            Key::City(id) => Some(self.index(id).ok_or(Error::Provider)?),
+        };
+        let (b, bsupport) = if let Some(i) = bi {
+            (&self.loose[i].vehicle.car, &self.loose[i].vehicle.support)
+        } else {
+            (&game.car, &game.car_support)
+        };
+        let kinematic_b = bi.is_some_and(|i| self.loose[i].held);
+        if !native_car::ready(&a.car, ground, 0.05) {
+            return Err(Error::Unready);
+        }
+        if kinematic_b {
+            if bsupport.height.is_none_or(|z| !z.is_finite())
+                || bi.is_some_and(|i| self.loose[i].transform.is_none())
+            {
+                return Err(Error::MissingBody);
+            }
+        } else {
+            if !native_car::ready(b, ground, 0.05) {
+                return Err(Error::Unready);
+            }
+            presentation::car_transform(b, bsupport, ground).map_err(|_| Error::MissingBody)?;
+        }
+        presentation::car_transform(&a.car, &a.support, ground).map_err(|_| Error::MissingBody)?;
+        let ca = a.car.collision_circles().map_err(Error::Contact)?;
+        let cb = b.collision_circles().map_err(Error::Contact)?;
+        let shunt = hit.closing > 3.5;
+        if self.events.len() == self.limits.events {
+            return Err(Error::Limit);
+        }
+        if shunt && self.loose.len() == self.limits.loose {
+            return Err(Error::Limit);
+        }
+        let ai = if shunt {
+            if hit.actor.slot() as usize >= self.indices.len() {
+                return Err(Error::Provider);
+            }
+            let v = traffic.take_for_shunt(hit.actor).ok_or(Error::Provider)?;
+            let actual = v.id();
+            let i = self.loose.len();
+            self.loose.push(LooseVehicle {
+                vehicle: v,
+                settled: false,
+                held: false,
+                transform: None,
+                active: false,
+            });
+            if actual != hit.actor {
+                return Err(Error::Provider);
+            }
+            self.indices[hit.actor.slot() as usize] = Some(i);
+            Some(i)
+        } else {
+            None
+        };
+        let b_role = if hit.body == Key::Foreground && game.driving {
+            Role::Player
+        } else {
+            Role::Loose
+        };
+        let (a, b) = if let Some(ai) = ai {
+            if let Some(bi) = bi {
+                let (left, right) = self.loose.split_at_mut(ai);
+                (&mut right[0].vehicle.car, &mut left[bi].vehicle.car)
+            } else {
+                (&mut self.loose[ai].vehicle.car, &mut game.car)
+            }
+        } else if let Some(bi) = bi {
+            (
+                &mut traffic.vehicle_mut(hit.actor).ok_or(Error::Provider)?.car,
+                &mut self.loose[bi].vehicle.car,
+            )
+        } else {
+            (
+                &mut traffic.vehicle_mut(hit.actor).ok_or(Error::Provider)?.car,
+                &mut game.car,
+            )
+        };
+        let ia = if shunt { 1. / a.mass() } else { 0. };
+        let ib = if kinematic_b { 0. } else { 1. / b.mass() };
+        let contact = body_contact::resolve(
+            a,
+            if shunt { Role::Loose } else { Role::Traffic },
+            &ca,
+            ia,
+            b,
+            b_role,
+            &cb,
+            ib,
+        )
+        .map_err(Error::Contact)?;
+        self.events.push(ContactEvent {
+            a: Key::City(hit.actor),
+            b: hit.body,
+            contact,
+            detached: shunt.then_some(hit.actor),
+            crash: contact.impulse && contact.hit >= 1.2,
+            mass: a.mass().max(b.mass()),
+            kinematic_a: !shunt,
+            kinematic_b,
+        });
+        if shunt {
+            body_contact::smash(a, b, contact, true, false).map_err(Error::Contact)?;
+        }
+        if let Some(i) = bi {
+            self.loose[i].settled = false;
+        }
+        for i in [ai, bi].into_iter().flatten() {
+            if !self.loose[i].held {
+                let v = &mut self.loose[i];
+                v.transform = Some(
+                    presentation::car_transform(&v.vehicle.car, &v.vehicle.support, ground)
+                        .map_err(|_| Error::MissingBody)?,
+                );
+            }
+        }
+        self.counters.standing_resolved += 1;
+        Ok(())
     }
     fn collide_inner(
         &mut self,

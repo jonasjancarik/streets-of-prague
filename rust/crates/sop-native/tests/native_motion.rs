@@ -20,6 +20,21 @@ impl Ground for Flat {
 struct TrafficHost {
     traffic: Traffic,
     order: Vec<Key>,
+    standing: Vec<StandingCircle>,
+}
+impl StandingTrafficAccess for TrafficHost {
+    fn traffic_actors(&self, out: &mut Candidates) -> Result<(), Error> {
+        for a in self.traffic.agents() {
+            out.push(Key::City(a.vehicle().id()))?;
+        }
+        Ok(())
+    }
+    fn resting_circles(&self, _: [f64; 2], _: f64, out: &mut StandingCircles) -> Result<(), Error> {
+        for &circle in &self.standing {
+            out.push(circle)?;
+        }
+        Ok(())
+    }
 }
 impl TrafficAccess for TrafficHost {
     fn candidates(&self, _: [f64; 2], _: f64, out: &mut Candidates) -> Result<(), Error> {
@@ -97,6 +112,7 @@ fn setup() -> (
         TrafficHost {
             traffic,
             order: vec![Key::City(id), Key::Foreground, Key::City(id)],
+            standing: Vec::new(),
         },
         id,
     )
@@ -489,5 +505,395 @@ fn missing_held_body_support_refuses_before_contact_and_keeps_real_traffic_lease
     assert_eq!(
         motion.collide(&mut game, &mut host, &Edge),
         Err(Error::MissingBody)
+    );
+}
+#[test]
+fn actual_source_second_pass_branches_order_damage_and_same_actor_leases() {
+    use serde_json::{Value, json};
+    fn compare(a: &Value, b: &Value) {
+        match (a, b) {
+            (Value::Number(a), Value::Number(b)) => assert!(
+                (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-7,
+                "{a}!={b}"
+            ),
+            (Value::Array(a), Value::Array(b)) => {
+                assert_eq!(a.len(), b.len());
+                for (a, b) in a.iter().zip(b) {
+                    compare(a, b);
+                }
+            }
+            (Value::Object(a), Value::Object(b)) => {
+                for (k, b) in b {
+                    compare(&a[k], b);
+                }
+            }
+            _ => assert_eq!(a, b),
+        }
+    }
+    fn snapshot(c: &Car, loose: bool) -> Value {
+        json!({"body":[c.x,c.y,c.h,c.vx,c.vy,c.w,c.spin,c.damage],"damage":c.damage_state(),"mode":if loose{"loose"}else{"traffic"}})
+    }
+    let fixture: Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/standing-contact.json"
+    ))
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let (g, _batch, ids, mut host, first) = setup();
+        let mut actors = vec![first];
+        if case["initial"].as_array().unwrap().len() == 2 {
+            let sampler = SpawnSampler::new(
+                &g,
+                vec![g.edges()[0].clone()],
+                SpawnKind::Explicit("hatch".into()),
+            )
+            .unwrap();
+            let SpawnOutcome::Spawned(id) = host
+                .traffic
+                .spawn(&g, &sampler, &mut || 0.5, &mut |_, _, _| true, &mut |_| {
+                    true
+                })
+                .unwrap()
+            else {
+                panic!("source second agent")
+            };
+            actors.push(id);
+        }
+        for (i, &id) in actors.iter().enumerate() {
+            let b = &case["initial"][i]["body"];
+            let c = &mut host.vehicle_mut(id).unwrap().car;
+            c.x = b[0].as_f64().unwrap();
+            c.y = b[1].as_f64().unwrap();
+            c.h = b[2].as_f64().unwrap();
+            c.vx = b[3].as_f64().unwrap();
+            c.vy = b[4].as_f64().unwrap();
+            c.w = b[5].as_f64().unwrap();
+        }
+        let mut game = Game::default();
+        let p = &case["parked"]["body"];
+        game.car = Car::new(
+            p[0].as_f64().unwrap(),
+            p[1].as_f64().unwrap(),
+            p[2].as_f64().unwrap(),
+        );
+        game.car_support.height = Some(case["definition"]["bz"].as_f64().unwrap_or(0.));
+        if let Some(query) = case["queries"].as_array().unwrap().first() {
+            host.standing = query["circles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| StandingCircle {
+                    body: Key::Foreground,
+                    point: [
+                        o["point"][0].as_f64().unwrap(),
+                        o["point"][1].as_f64().unwrap(),
+                    ],
+                    radius: o["radius"].as_f64().unwrap(),
+                })
+                .collect();
+        }
+        let mut motion = NativeMotion::new(Limits {
+            slots: 8,
+            loose: 8,
+            ..Default::default()
+        })
+        .unwrap();
+        motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+        motion.collide(&mut game, &mut host, &Flat).unwrap();
+        motion
+            .collide_standing(&mut game, &mut host, &Flat)
+            .unwrap();
+        assert_eq!(
+            motion.counters().standing_queries,
+            case["queries"].as_array().unwrap().len()
+        );
+        assert_eq!(
+            motion.counters().standing_hits,
+            case["hits"].as_array().unwrap().len()
+        );
+        assert_eq!(
+            motion.counters().standing_resolved,
+            case["resolves"].as_array().unwrap().len()
+        );
+        assert!(motion.counters().standing_work >= motion.counters().standing_circles);
+        assert_eq!(
+            motion.events().len(),
+            case["resolves"].as_array().unwrap().len()
+        );
+        for (e, r) in motion
+            .events()
+            .iter()
+            .zip(case["resolves"].as_array().unwrap())
+        {
+            assert_eq!(e.a, Key::City(actors[r["a"].as_u64().unwrap() as usize]));
+            assert_eq!(e.b, Key::Foreground);
+            assert!((e.contact.hit - r["hit"].as_f64().unwrap()).abs() < 1e-7);
+        }
+        let remaining: Vec<_> = host
+            .traffic
+            .agents()
+            .iter()
+            .map(|a| {
+                actors
+                    .iter()
+                    .position(|&id| id == a.vehicle().id())
+                    .unwrap()
+            })
+            .collect();
+        compare(&json!(remaining), &case["remaining"]);
+        let loose: Vec<_> = motion
+            .loose()
+            .iter()
+            .map(|v| {
+                actors
+                    .iter()
+                    .position(|&id| id == v.vehicle().id())
+                    .unwrap()
+            })
+            .collect();
+        compare(&json!(loose), &case["loose"]);
+        for (i, &id) in actors.iter().enumerate() {
+            let (c, loose) = if let Some(v) = host.vehicle(id) {
+                (&v.car, false)
+            } else {
+                (
+                    &motion
+                        .loose()
+                        .iter()
+                        .find(|v| v.vehicle().id() == id)
+                        .unwrap()
+                        .vehicle()
+                        .car,
+                    true,
+                )
+            };
+            let mut expected = case["final"][i].clone();
+            expected.as_object_mut().unwrap().remove("settled");
+            compare(&snapshot(c, loose), &expected);
+            assert!(ids.is_live(id));
+        }
+        let mut expected = case["final_parked"].clone();
+        expected.as_object_mut().unwrap().remove("settled");
+        compare(&snapshot(&game.car, true), &expected);
+        let count = motion.events().len();
+        assert_eq!(
+            motion.collide_standing(&mut game, &mut host, &Flat),
+            Err(Error::Sequence)
+        );
+        assert_eq!(motion.events().len(), count);
+        assert!(motion.fatal().is_none());
+    }
+}
+#[test]
+fn one_agent_with_two_queued_standing_hits_detaches_only_once() {
+    let (g, _batch, ids, mut host, parked) = setup();
+    let mut game = player(16.);
+    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+    motion.collide(&mut game, &mut host, &Flat).unwrap();
+    game.driving = false;
+    game.car = Car::new(-100., -100., 0.);
+    for _ in 0..120 {
+        motion.advance_loose_guarded(&Flat, 0.05, false).unwrap();
+        motion.collide(&mut game, &mut host, &Flat).unwrap();
+    }
+    let b = motion.loose()[0].vehicle();
+    assert_eq!(b.id(), parked);
+    assert!(motion.loose()[0].settled());
+    let (x, y, h) = (b.car.x, b.car.y, b.car.h);
+    let (fx, fy) = (h.cos(), h.sin());
+    let left = [-fy, fx];
+    game.car = Car::new(x + left[0] * 2.3, y + left[1] * 2.3, h);
+    game.car_support.height = Some(0.);
+    let sampler = SpawnSampler::new(
+        &g,
+        vec![g.edges()[0].clone()],
+        SpawnKind::Explicit("hatch".into()),
+    )
+    .unwrap();
+    let SpawnOutcome::Spawned(actor) = host
+        .traffic
+        .spawn(&g, &sampler, &mut || 0.5, &mut |_, _, _| true, &mut |_| {
+            true
+        })
+        .unwrap()
+    else {
+        panic!("source fresh agent")
+    };
+    let a = host.vehicle_mut(actor).unwrap();
+    a.car.x = x + left[0] * 1.15 - fx * 3.1;
+    a.car.y = y + left[1] * 1.15 - fy * 3.1;
+    a.car.h = h;
+    a.car.vx = 14. * fx;
+    a.car.vy = 14. * fy;
+    a.car.w = 0.;
+    a.support.height = Some(0.);
+    host.standing.clear();
+    for (key, c) in [
+        (Key::City(parked), &motion.loose()[0].vehicle().car),
+        (Key::Foreground, &game.car),
+    ] {
+        for &point in c.collision_circles().unwrap().points() {
+            host.standing.push(StandingCircle {
+                body: key,
+                point,
+                radius: c.collision_radius(),
+            });
+        }
+    }
+    motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+    motion.collide(&mut game, &mut host, &Flat).unwrap();
+    motion
+        .collide_standing(&mut game, &mut host, &Flat)
+        .unwrap();
+    assert_eq!(motion.counters().standing_hits, 2);
+    assert_eq!(motion.counters().standing_resolved, 1);
+    assert!(host.traffic.agents().is_empty());
+    assert_eq!(
+        motion
+            .events()
+            .iter()
+            .filter(|e| e.detached == Some(actor))
+            .count(),
+        1
+    );
+    assert_eq!(motion.loose().len(), 2);
+    assert!(ids.is_live(parked) && ids.is_live(actor));
+    assert_eq!(ids.available(), 6);
+}
+#[test]
+fn standing_hit_against_held_loose_body_uses_the_real_kinematic_body() {
+    let (g, _batch, ids, mut host, parked) = setup();
+    let mut game = player(16.);
+    let mut motion = NativeMotion::new(Limits::default()).unwrap();
+    motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+    motion.collide(&mut game, &mut host, &Flat).unwrap();
+    let b = &motion.loose()[0].vehicle().car;
+    let pose = [b.x, b.y, b.h];
+    let transform = motion.loose()[0]
+        .retained_transform()
+        .unwrap()
+        .render_matrix_f64();
+    let sampler = SpawnSampler::new(
+        &g,
+        vec![g.edges()[0].clone()],
+        SpawnKind::Explicit("hatch".into()),
+    )
+    .unwrap();
+    let SpawnOutcome::Spawned(actor) = host
+        .traffic
+        .spawn(&g, &sampler, &mut || 0.5, &mut |_, _, _| true, &mut |_| {
+            true
+        })
+        .unwrap()
+    else {
+        panic!("source fresh agent")
+    };
+    let a = host.vehicle_mut(actor).unwrap();
+    a.car.x = pose[0] - 3.1;
+    a.car.y = pose[1] - 0.3;
+    a.car.h = 0.;
+    a.car.vx = 14.;
+    a.car.vy = 0.;
+    a.car.w = 0.;
+    a.support.height = Some(0.);
+    host.standing = b
+        .collision_circles()
+        .unwrap()
+        .points()
+        .iter()
+        .map(|&point| StandingCircle {
+            body: Key::City(parked),
+            point,
+            radius: b.collision_radius(),
+        })
+        .collect();
+    game.driving = false;
+    game.car = Car::new(-100., -100., 0.);
+    struct Edge(f64);
+    impl Ground for Edge {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x < self.0
+        }
+        fn height(&self, x: f64, _: f64) -> f64 {
+            assert!(x < self.0);
+            0.
+        }
+        fn solid(&self, x: f64, _: f64) -> bool {
+            assert!(x < self.0);
+            false
+        }
+    }
+    let edge = Edge(pose[0] + 6.);
+    motion.advance_loose_guarded(&edge, 0.01, false).unwrap();
+    assert!(motion.loose()[0].held());
+    motion.collide(&mut game, &mut host, &edge).unwrap();
+    motion
+        .collide_standing(&mut game, &mut host, &edge)
+        .unwrap();
+    let b = motion
+        .loose()
+        .iter()
+        .find(|v| v.vehicle().id() == parked)
+        .unwrap();
+    assert_eq!(
+        [b.vehicle().car.x, b.vehicle().car.y, b.vehicle().car.h],
+        pose
+    );
+    assert_eq!(
+        [b.vehicle().car.vx, b.vehicle().car.vy, b.vehicle().car.w],
+        [0.; 3]
+    );
+    assert_eq!(
+        b.retained_transform().unwrap().render_matrix_f64(),
+        transform
+    );
+    assert!(motion.events().iter().any(|e| e.a == Key::City(actor)
+        && e.b == Key::City(parked)
+        && e.kinematic_b
+        && e.detached == Some(actor)));
+    assert!(ids.is_live(actor) && ids.is_live(parked));
+}
+#[test]
+fn standing_work_limit_refuses_before_shunt_and_cannot_replay() {
+    let (_g, _batch, ids, mut host, id) = setup();
+    let a = host.vehicle_mut(id).unwrap();
+    a.car.x = 0.;
+    a.car.y = 0.;
+    a.car.vx = 14.;
+    let mut game = Game::default();
+    game.car = Car::new(3.3, 0.3, 0.);
+    game.car_support.height = Some(0.);
+    host.standing = game
+        .car
+        .collision_circles()
+        .unwrap()
+        .points()
+        .iter()
+        .map(|&point| StandingCircle {
+            body: Key::Foreground,
+            point,
+            radius: game.car.collision_radius(),
+        })
+        .collect();
+    let before = serde_json::to_value(&game.car).unwrap();
+    let mut motion = NativeMotion::new(Limits {
+        pairs: 0,
+        ..Default::default()
+    })
+    .unwrap();
+    motion.advance_loose_guarded(&Flat, 0.01, false).unwrap();
+    motion.collide(&mut game, &mut host, &Flat).unwrap();
+    assert_eq!(
+        motion.collide_standing(&mut game, &mut host, &Flat),
+        Err(Error::Limit)
+    );
+    assert_eq!(motion.fatal(), Some(Error::Limit));
+    assert!(motion.loose().is_empty());
+    assert!(ids.is_live(id));
+    assert_eq!(host.traffic.agents().len(), 1);
+    assert_eq!(serde_json::to_value(&game.car).unwrap(), before);
+    assert_eq!(
+        motion.collide_standing(&mut game, &mut host, &Flat),
+        Err(Error::Limit)
     );
 }

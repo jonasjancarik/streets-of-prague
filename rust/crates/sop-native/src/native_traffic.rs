@@ -142,9 +142,10 @@ pub struct ExternalBody {
     length: f64,
     width: f64,
     moving: bool,
+    standing: bool,
 }
 impl ExternalBody {
-    pub fn from_vehicle(v: &CityVehicle, moving: bool) -> Result<Self, NetworkError> {
+    pub fn from_vehicle(v: &CityVehicle, moving: bool, held: bool) -> Result<Self, NetworkError> {
         body_contact::validate(&v.car).map_err(|_| NetworkError::Invalid("external loose body"))?;
         if v.support.height.is_some_and(|h| !h.is_finite()) {
             return Err(NetworkError::Invalid("external loose support"));
@@ -162,6 +163,7 @@ impl ExternalBody {
             length: d.length,
             width: d.width,
             moving,
+            standing: held || !sop_core::driving::native_coast::moving(c),
         })
     }
 }
@@ -548,6 +550,21 @@ impl NativeTraffic {
             visit(key)
         })
     }
+    pub fn frozen_resting_circles(
+        &self,
+        p: [f64; 2],
+        radius: f64,
+        visit: &mut impl FnMut(BodyKey, [f64; 2], f64) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        self.snapshot.visit(p, radius, &mut |circle| {
+            if circle.resting
+                && let Some(key) = circle.body
+            {
+                visit(key, [circle.value.x, circle.value.y], circle.value.r)?;
+            }
+            Ok(())
+        })
+    }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
     }
@@ -781,19 +798,36 @@ impl NativeTraffic {
             )?;
         }
         for b in &self.external_bodies {
-            self.snapshot.car_values(
-                b.x,
-                b.y,
-                b.h,
-                b.vx,
-                b.vy,
-                b.length,
-                b.width,
-                BodyKey::City(b.id),
-                b.height,
-                false,
-                !b.moving,
-            )?;
+            if b.moving {
+                self.snapshot.car_values(
+                    b.x,
+                    b.y,
+                    b.h,
+                    b.vx,
+                    b.vy,
+                    b.length,
+                    b.width,
+                    BodyKey::City(b.id),
+                    b.height,
+                    false,
+                    false,
+                )?;
+            }
+            if b.standing {
+                self.snapshot.car_values(
+                    b.x,
+                    b.y,
+                    b.h,
+                    b.vx,
+                    b.vy,
+                    b.length,
+                    b.width,
+                    BodyKey::City(b.id),
+                    b.height,
+                    false,
+                    true,
+                )?;
+            }
         }
         let g = frame.game;
         self.snapshot.car(

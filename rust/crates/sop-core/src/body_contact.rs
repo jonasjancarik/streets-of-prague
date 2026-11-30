@@ -38,6 +38,64 @@ pub struct Contact {
     /// A real closing impulse called source crash(), before smash/damage.
     pub impulse: bool,
 }
+/// Prepared source main.ts traffic capsule, before any standing-hit resolution.
+/// Unlike collideBodies, this probe intentionally uses squared distance/sqrt.
+#[derive(Clone, Copy, Debug)]
+pub struct StandingCapsule {
+    x: f64,
+    y: f64,
+    fx: f64,
+    fy: f64,
+    end: f64,
+    radius: f64,
+    vx: f64,
+    vy: f64,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct StandingProbe {
+    pub penetration: f64,
+    pub closing: f64,
+}
+impl StandingCapsule {
+    pub fn new(a: &Car) -> Result<Self, Error> {
+        validate(a)?;
+        let radius = a.collision_radius();
+        let end = a.dimensions().length / 2. - radius;
+        if end < 0. {
+            return Err(Error::Unsupported);
+        }
+        Ok(Self {
+            x: a.x,
+            y: a.y,
+            fx: a.h.cos(),
+            fy: a.h.sin(),
+            end,
+            radius,
+            vx: a.vx,
+            vy: a.vy,
+        })
+    }
+    pub fn sample(self, point: [f64; 2], radius: f64) -> Result<Option<StandingProbe>, Error> {
+        if !point.into_iter().chain([radius]).all(f64::is_finite) || radius <= 0. {
+            return Err(Error::Invalid);
+        }
+        let along = ((point[0] - self.x) * self.fx + (point[1] - self.y) * self.fy)
+            .clamp(-self.end, self.end);
+        let dx = point[0] - self.x - self.fx * along;
+        let dy = point[1] - self.y - self.fy * along;
+        let rr = self.radius + radius;
+        let d2 = dx * dx + dy * dy;
+        if d2 >= rr * rr {
+            return Ok(None);
+        }
+        let d = d2.sqrt();
+        let d = if d == 0. { 1. } else { d };
+        Ok(Some(StandingProbe {
+            penetration: rr - d,
+            closing: (self.vx * dx + self.vy * dy) / d,
+        }))
+    }
+}
 impl Car {
     pub fn collision_radius(&self) -> f64 {
         self.dimensions().width / 2. + 0.02

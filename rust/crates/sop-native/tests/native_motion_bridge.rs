@@ -238,3 +238,82 @@ fn actual_native_controller_hash_hands_same_car_to_loose_then_retains_one_render
     drop(motion);
     assert_eq!(ids.available(), 1024);
 }
+#[test]
+fn real_native_ai_impacts_foreground_parked_car_through_the_second_pass() {
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+    let c = f["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "hatch" && c["mode"] == "ordinary")
+        .unwrap();
+    let mut graph = DriveGraph::default();
+    let _batch = graph
+        .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+        .unwrap();
+    let edges = [graph.edges()[0].clone()];
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut bridge = NativeMotionBridge::new().unwrap();
+    let mut n = 0;
+    let mut random = || {
+        let r = c["random"][n].as_f64().unwrap_or(0.5);
+        n += 1;
+        r
+    };
+    let mut offscreen = |_, _| false;
+    let mut game = Game::default();
+    traffic
+        .initialize(
+            &graph,
+            &Flat,
+            &mut input(&game, &edges, &mut offscreen, false),
+            &mut random,
+            &mut |_| true,
+        )
+        .unwrap();
+    let p = traffic.poses()[0];
+    game.car = Car::new(p.x + 3.2, p.y + 0.3, 0.);
+    game.driving = false;
+    let before = game.car.x;
+    game.tick(&Flat, Controls::default(), 1. / 60.);
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    bridge
+        .step_traffic(
+            &graph,
+            &Flat,
+            &mut traffic,
+            &motion,
+            &mut input(&game, &edges, &mut offscreen, false),
+            &mut random,
+            &mut |_| true,
+        )
+        .unwrap();
+    bridge
+        .collide(&mut motion, &mut traffic, &mut game, &Flat)
+        .unwrap();
+    bridge.refresh_poses(&motion, &mut traffic, &Flat).unwrap();
+    assert!(game.car.x > before);
+    assert!(game.car.vx > 0.);
+    assert!(!game.car.damage_state().unwrap().undamaged());
+    assert_eq!(motion.counters().standing_resolved, 1);
+    assert_eq!(motion.loose().len(), 1);
+    assert_eq!(motion.loose()[0].vehicle().id(), p.id);
+    assert!(traffic.poses().is_empty());
+    assert_eq!(bridge.loose_poses()[0].id, p.id);
+    assert!(
+        motion
+            .events()
+            .iter()
+            .any(|e| e.a == native_motion::Key::City(p.id)
+                && e.b == native_motion::Key::Foreground
+                && e.detached == Some(p.id))
+    );
+    assert!(ids.is_live(p.id));
+    assert_eq!(ids.available(), 1023);
+    assert!(bridge.fault().is_none());
+}

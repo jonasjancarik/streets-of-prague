@@ -81,9 +81,9 @@ body pass so each actual ID appears exactly once.
 `Traffic::detach`, returning the same vehicle without allocation or replacement.
 Candidate circles may contain duplicate IDs; the retained owner scratch
 de-duplicates them without changing first-seen order. Foreground is typed and
-distinct from city IDs. Source's later traffic-against-standing-cars pass is a
-separate currently unconnected dependency; this checkpoint's active pass must
-not be described as complete all-actor contact coverage.
+distinct from city IDs. The source second pass against actual standing owned
+cars now runs after the active pass, as described below. Trams, full parked-city
+population and the remaining world roles still prevent all-actor qualification.
 
 Default bounds are 1,024 loose actors/identity slots, 1,025 candidate keys per
 query, 16,384 candidate pairs and 4,096 contact events per frame. Storage is
@@ -227,3 +227,59 @@ render input, preserves pause/CPU recovery ownership, and exercises a declined
 controller frame followed by successful resume. Existing nine traffic and
 seven motion/readiness tests remain unchanged in behavior. No GPU scene,
 performance result or full population qualification is implied.
+
+## Source traffic against standing owned cars
+
+The bridge's existing `collide` call now runs the active pass followed by the
+actual source second pass; main adds no movement, boarder, or third collision
+implementation. The separate `StandingTrafficAccess` contract supplies remaining
+agents in actual order and raw frozen resting circles in source spatial-query
+order. Both contracts use the same owned Cars, typed keys and leases.
+
+Collection matches the `main.ts` block: skip a traffic Car below 0.3m/s, project
+each resting circle onto its clamped center-line capsule, use squared distance
+and `sqrt` (not `Math.hypot`), and reject separate live support heights. Preserve
+the first `(agent,body)` appearance and replace its penetration/closing only for
+a strictly deeper circle. All hits are collected before any resolution. The
+line/circle math is the allocation-free core `StandingCapsule` helper; the
+resting samples remain genuine retained input, not reconstructed vehicle walls.
+
+Resolution checks actual agent membership again. Closing above 3.5m/s moves
+the same agent's CityVehicle out of Traffic before two-mass `collideBodies`,
+ordered smash and source >8m/s damage. A slower contact needs penetration at
+least 0.25m and uses inverse mass A=0/B=1/mass. The source low branch applies no
+smash or scalar impact damage. A detached agent's later queued hits are skipped.
+The standing body wakes for the next source mover phase; no new Physics is
+created for either AI body. Ordinary absent riders are an explicit fixture/live
+profile, not invented passenger behavior.
+
+Resting membership is independent of the earlier mover list: a final settling
+mover may belong to both source hash groups. Preserve that source behavior and
+query order rather than introducing cross-pass suppression. Ordinary car-key
+queries still de-duplicate at first appearance; the standing pass needs the raw
+resting circles. A held loose body participates in the resting index under the
+named NativeKnownActors policy and retains inverse mass zero. The source low
+branch with both inverse masses zero is an explicit no-op; it neither moves a
+body into missing terrain nor substitutes a fabricated wall/ownership change.
+
+Standing scratch reserves up to 8,192 raw circles and min(pair limit,16,384)
+hits at owner construction. Actor IDs reuse the existing bounded key scratch.
+Provider errors, capacity errors and unexpected data failures latch the owner
+without replay; slots/events are checked before lease handoff. Linear source
+hit searches remain linear, with a cumulative per-frame probe/search/resolution
+work cap of min(pair limit*64,1,000,000). Counters expose standing queries,
+circles, unique hits, resolutions and charged work. No standing-query or
+resolution buffer allocates per step. All retained capacities are included in
+`scratch_bytes`.
+
+`rust-reference-standing-contact.mjs` extracts and executes the verbatim actual
+`main.ts` second-pass block with real SpatialHash, Traffic.release and Car body
+methods. Ten focused caller fixtures cover hard contact, deep low shove,
+grazing, speed/closing thresholds, separate decks, zero perpendicular distance,
+and multiple live agent references to one parked body. Rust matches hit counts,
+source numeric states/dents, ordered resolutions, remaining agents and leases.
+Additional CPU checks verify one agent detaches only once for two queued
+standing hits and that a settling mover belongs to both hash groups. A real
+NativeTraffic-controller/bridge test hits the foreground parked car, moves and
+dents it, and transfers the original AI ID to loose ownership with one pose.
+Source all-ready active-pair and original Physical fixtures remain unchanged.

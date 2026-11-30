@@ -678,3 +678,77 @@ fn one_ground_held_actor_keeps_identity_route_timers_and_zero_snapshot_while_ano
     assert!(t.poses()[0].x > position[0]);
     assert!(t.agents()[0].speed() > 0.);
 }
+#[test]
+fn final_settling_mover_is_in_both_hash_groups_but_body_keys_are_unique() {
+    let f = fixture();
+    let c = source_case(&f);
+    let (g, _receipt, ids) = setup();
+    let edges = [g.edges()[0].clone()];
+    let mut traffic = NativeTraffic::new(&g, ids, Limits::default()).unwrap();
+    let game = Game::default();
+    let mut n = 0;
+    let mut random = || {
+        let value = c["random"][n].as_f64().unwrap_or(0.5);
+        n += 1;
+        value
+    };
+    let mut offscreen = |_, _| false;
+    traffic
+        .initialize(
+            &g,
+            &Flat { ready: true },
+            &mut frame(&game, &edges, &mut offscreen),
+            &mut random,
+            &mut |_| true,
+        )
+        .unwrap();
+    let id = traffic.agents()[0].vehicle().id();
+    let mut vehicle = traffic.take_for_shunt(id).unwrap();
+    vehicle.car.vx = 0.;
+    vehicle.car.vy = 0.;
+    vehicle.car.w = 0.;
+    let external = ExternalBody::from_vehicle(&vehicle, true, false).unwrap();
+    let mut input = frame(&game, &edges, &mut offscreen);
+    input.density.quiet = true;
+    traffic
+        .step_with_external(
+            &g,
+            &Flat { ready: true },
+            &mut input,
+            [external],
+            &mut random,
+            &mut |_| true,
+        )
+        .unwrap();
+    let p = [vehicle.car.x, vehicle.car.y];
+    let mut keys = Vec::new();
+    traffic
+        .frozen_cars_near(p, 8., &mut |key| {
+            keys.push(key);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        keys.iter().filter(|&&key| key == BodyKey::City(id)).count(),
+        1
+    );
+    let mut circles = Vec::new();
+    traffic
+        .frozen_resting_circles(p, 8., &mut |key, point, radius| {
+            circles.push((key, point, radius));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        circles
+            .iter()
+            .filter(|(key, _, _)| *key == BodyKey::City(id))
+            .count(),
+        3
+    );
+    assert_eq!(
+        traffic.status()["circles"],
+        10,
+        "three mover + three resting + foreground + walker circles"
+    );
+}
