@@ -1,0 +1,111 @@
+use serde_json::Value;
+use sop_world::models::avatar::{AvatarChoice, AvatarLook, AvatarWardrobe};
+#[test]
+fn actual_float32_wardrobe_and_all_resolved_source_palettes_match() {
+    let f: Value = serde_json::from_slice(
+        &sop_world::unpack(include_bytes!(
+            "../../../tests/fixtures/avatar-dyes.json.gz"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let wardrobes: Vec<_> = (0..14)
+        .map(|i| AvatarWardrobe::prepare(AvatarChoice::new(i).unwrap()).unwrap())
+        .collect();
+    for (case, c) in f["cases"].as_array().unwrap().iter().enumerate() {
+        let look = AvatarLook::from_hex(
+            std::array::from_fn(|i| c["hex"][i].as_u64().unwrap() as u32),
+            false,
+        )
+        .unwrap();
+        for (i, a) in look.colors.iter().enumerate() {
+            assert_eq!(
+                *a,
+                c["wearing"][i].as_f64().unwrap() as f32,
+                "Float32 case {case} channel {i}"
+            );
+        }
+        for (i, w) in wardrobes.iter().enumerate() {
+            let expected = &c["choices"][i];
+            let which = expected["outfit"].as_i64().unwrap() as i8;
+            let dye = w.wear(which).unwrap();
+            for (j, a) in dye.top.iter().chain(&dye.bottom).enumerate() {
+                assert_eq!(
+                    *a,
+                    expected["dye"][j].as_f64().unwrap() as f32,
+                    "dye case {case} id {i} value {j}"
+                );
+            }
+        }
+    }
+    assert_eq!(f["cases"][0]["choices"][0]["outfit"], 0);
+    let selected = wardrobes[0].wear(0).unwrap();
+    assert_eq!(selected.top, [0.; 4]);
+    assert_eq!(selected.bottom, [0.; 4]);
+    for (i, w) in wardrobes.iter().enumerate() {
+        assert_eq!(
+            w.source_sha256,
+            f["source_hashes"]["src/avatarDyes.ts"].as_str().unwrap()
+        );
+        let r = w.regions();
+        let expected = &f["regions"][i];
+        for (k, &v) in r.rects.iter().flatten().enumerate() {
+            assert_eq!(v, expected["rects"][k / 4][k % 4].as_f64().unwrap() as f32);
+        }
+        for (k, &v) in r.keyed.iter().flatten().enumerate() {
+            assert_eq!(v, expected["keyed"][k].as_f64().unwrap() as f32);
+        }
+        for (k, &v) in r.keep.iter().flatten().enumerate() {
+            assert_eq!(v, expected["keep"][k / 4][k % 4].as_f64().unwrap() as f32);
+        }
+        for (k, &v) in r.reference.iter().enumerate() {
+            assert_eq!(v, expected["reference"][k].as_f64().unwrap() as f32);
+        }
+        for (k, &v) in r.light[..2].iter().enumerate() {
+            assert_eq!(v, expected["light"][k].as_f64().unwrap() as f32);
+        }
+        let absent = w.wear(-1).unwrap();
+        assert_eq!(absent.top, [0.; 4]);
+        assert_eq!(absent.bottom, [0.; 4]);
+        for which in 0..w.matching.len() {
+            let dye = w.wear(which as i8).unwrap();
+            for (part, actual) in [("top", dye.top), ("bottom", dye.bottom)] {
+                let color = &expected[part][which];
+                let want = if color.is_null() {
+                    [0.; 4]
+                } else {
+                    [
+                        color[0].as_f64().unwrap() as f32,
+                        color[1].as_f64().unwrap() as f32,
+                        color[2].as_f64().unwrap() as f32,
+                        1.,
+                    ]
+                };
+                assert_eq!(actual, want, "{} outfit {which} {part}", w.id);
+            }
+        }
+        assert!(w.wear(-2).is_err());
+        assert!(w.wear(w.matching.len() as i8).is_err());
+    }
+    assert_eq!(
+        std::mem::size_of::<sop_world::models::avatar::AvatarDye>(),
+        32
+    );
+    assert_eq!(
+        std::mem::size_of::<sop_world::models::avatar::AvatarDyeRegions>(),
+        384
+    );
+}
+#[test]
+fn source_look_rejects_invalid_colors_and_preserves_sleeves() {
+    assert!(AvatarLook::from_hex([0x1000000; 4], false).is_err());
+    let mut look = AvatarLook::from_hex([0xffffff; 4], true).unwrap();
+    assert!(look.sleeves);
+    look.validate().unwrap();
+    look.colors[4] = f32::NAN;
+    assert!(look.validate().is_err());
+    look.colors[4] = 1.1;
+    assert!(look.validate().is_err());
+    look.colors[4] = -0.1;
+    assert!(look.validate().is_err());
+}

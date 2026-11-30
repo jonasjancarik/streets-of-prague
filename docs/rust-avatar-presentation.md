@@ -266,11 +266,29 @@ driver-exit placement has its own source matrix/clock/weights. Nonuniform placem
 also requires a retained inverse-transpose root normal matrix. Native extraction
 and fixed actor lifetime/reset policy remain the integration owner's contracts.
 
-Source dye is part of the existing wardrobe. The real Float 32 wardrobe storage
-must feed its color hash. With the default Walker Float 32 look, catalogue index 0
-uses source outfit 0: both dye vectors stay zero and the original pink top/jeans
-remain. Passing unrounded Double colors changes that choice. Future preparation
-must port the actual region/key/brightness math and source selection.
+Source dye is prepared separately by `AvatarWardrobe::prepare(choice)`, from a
+checked generated copy of actual `dyeRegions`/`wardrobe` output and its source
+SHA-256. All 14 region and outfit palettes are represented. The immutable shader
+region packet is 384 bytes; `wear(resolved_source_outfit)` emits the 32-byte
+per-person pair of color vectors (or zero vectors for the unchanged original). CPU
+retained bytes include strings and palette capacities. Bounds/finiteness and
+catalogue identity are checked before returning the prepared wardrobe.
+
+`AvatarLook::from_hex` reproduces actual Three color conversion followed by the
+source `Figures.look` Float32 storage, retaining sleeves separately. Fixtures
+check 43 complete looks, all 602 source-resolved choices and every outfit palette,
+plus all region uniforms. With the default Walker Float32 look, catalogue index 0
+uses source outfit 0: both dye vectors stay zero and original pink top/jeans
+remain. Passing unrounded Double colors changes that choice.
+
+Dynamic color-to-outfit resolution remains a separate parity gate. The source
+iterated sine hash is numerically sensitive: native Rust `f64::sin` chose outfit 1
+where the actual Node/V8 source chose outfit 3 for the white/gray fixture. That
+divergent resolver is not exposed. The current API requires a source-qualified,
+explicit resolved outfit, suitable for appearance persistence; it does not claim
+dynamic source wardrobe selection. Canonical source Math.sin parity requires
+separate evidence before production admission. The shader's actual region/key/
+brightness and color-space behavior still need implementation and GPU checks.
 
 First native admission preserves the source view split: simple figures overhead,
 Rocketbox at street level. Both paths remain prepared for instant allocation-free

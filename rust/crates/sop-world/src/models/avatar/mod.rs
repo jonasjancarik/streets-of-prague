@@ -2,7 +2,9 @@
 //! CPU preparation is not renderer readiness or native visual qualification.
 mod clips;
 mod controller;
+mod dye;
 pub use controller::*;
+pub use dye::*;
 mod source;
 pub use clips::*;
 mod sampler;

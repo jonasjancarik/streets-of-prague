@@ -1,7 +1,7 @@
 // Actual source readClips/inPlace and LifeSize.load kind fitting, CPU only.
 import{registerHooks}from'node:module';import{readFileSync,writeFileSync}from'node:fs';import{createHash}from'node:crypto';import{gzipSync}from'node:zlib';import ts from'typescript';import*as THREE from'three';import{glbSkeleton}from'../assets/rocketbox/format.mjs';
 import{fileURLToPath}from'node:url';import path from'node:path';
-registerHooks({load(url,context,next){if(!url.endsWith('.ts'))return next(url,context);let s=readFileSync(new URL(url),'utf8').replaceAll('import.meta.env','({})');if(url.endsWith('/rocketbox.ts'))s+='\nexport {GAITS,STANDING,UMBRELLA,LEFT_ARM,TURN,PHONE,PHONE_LOOK};';return{format:'module',shortCircuit:true,source:ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};}});
+registerHooks({load(url,context,next){if(!url.endsWith('.ts'))return next(url,context);let s=readFileSync(new URL(url),'utf8').replaceAll('import.meta.env','({})');if(url.endsWith('/rocketbox.ts'))s+='\nexport {GAITS,STANDING,UMBRELLA,LEFT_ARM,TURN,PHONE,PHONE_LOOK};';if(url.endsWith('/avatarDyes.ts'))s+='\nexport {wardrobe};';return{format:'module',shortCircuit:true,source:ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText};}});
 globalThis.location??={search:''};globalThis.self??=globalThis;
 const root=new URL('../',import.meta.url),source=readFileSync(new URL('src/rocketbox.ts',root),'utf8');
 const{GAITS,STANDING,UMBRELLA,LEFT_ARM,TURN,PHONE,PHONE_LOOK}=await import('../src/rocketbox.ts');const{readClips,inPlace,CLIPS}=await import('../src/rocketboxClips.ts');
