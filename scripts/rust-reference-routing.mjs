@@ -87,7 +87,14 @@ for(const d of datasets){
  }
 }
 const heap=new P.Heap(),heapInput=[[3,'a'],[1,'b'],[1,'c'],[1,'d'],[2,'e'],[1,'f'],[3,'g']],heapOutput=[];for(const x of heapInput)heap.push(x);while(heap.size)heapOutput.push(heap.pop());
+const aheadBoundaries=[];
+const captureAhead=(name,r,back,fwd)=>{const out=[];const pieces=r.ahead(back,fwd,out);aheadBoundaries.push({name,s:r.s,legs:r.legs.map(l=>({pts:l.path.pts,s0:l.s0,s1:l.s1})),back,fwd,pieces,out});};
+const boundaryGraph=new N.DriveGraph(),be=boundaryGraph.add([e('in','p','q',[0,0],[60,0],{width:9,oneway:true}),e('out','q','r',[60,0],[60,-100],{width:9,oneway:true}),e('after','r','s',[60,-100],[200,-100],{width:9,oneway:true})]);
+const boundaryRoute=new N.Route(boundaryGraph,be[0],0,()=>.5);boundaryRoute.follow([be[1],be[2]]);boundaryRoute.advance(54);boundaryRoute.s=1.9540685707643197;
+for(const fwd of [12.625018470616205,12.625018470616206])captureAhead('junction one-ulp horizon',boundaryRoute,4.95,fwd);
+for(const origin of [0,1e12]){const g=new N.DriveGraph(),[edge]=g.add([e('tiny','p','q',[origin,0],[origin+100,0],{oneway:true})]),r=new N.Route(g,edge,0,()=>0);for(const fwd of [1e-12,.0001220703125])captureAhead('tiny emitted world piece',r,0,fwd);}
+if(aheadBoundaries[1].pieces!==9||aheadBoundaries[2].pieces!==1||aheadBoundaries[4].pieces!==0||aheadBoundaries[5].pieces!==1)throw Error('exact-zero/nonzero ahead boundary changed');
 const files=['src/network.ts','src/satnav.ts','src/walkingDirections.ts','src/pathfinding.ts','src/assist.ts','src/roadLevels.ts','src/tiles.ts',...keys.map(k=>`public/data/centrum_now/tiles/${k}.json`)];
 const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(new URL(f,root))).digest('hex')]));
-writeFileSync(new URL('rust/tests/fixtures/routing.json',root),JSON.stringify({source:'actual Route/findWay/turnAt/walkingSearch/Heap, actual AST-extracted TileWorld.around for streamed centrum query candidates; explicit test access/RNG/clock callbacks; no actors',hashes,datasets,heapInput,heapOutput}));
+writeFileSync(new URL('rust/tests/fixtures/routing.json',root),JSON.stringify({source:'actual Route/findWay/turnAt/walkingSearch/Heap, actual AST-extracted TileWorld.around for streamed centrum query candidates; explicit test access/RNG/clock callbacks; no actors',hashes,datasets,heapInput,heapOutput,aheadBoundaries}));
 console.log(`Exported ${datasets.reduce((n,d)=>n+d.driving.length,0)} drive ways, ${datasets.reduce((n,d)=>n+d.walking.length,0)} walking searches and ${datasets.reduce((n,d)=>n+d.routes.length,0)} route traces`);

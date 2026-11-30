@@ -5,6 +5,68 @@ pub struct RouteChoice<'a> {
     pub random: &'a mut dyn FnMut() -> f64,
     pub pick: Option<&'a mut Pick<'a>>,
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_source_ahead_omits_exact_world_zero_but_retains_tiny_nonzero_pieces() {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/routing.json"))
+                .unwrap();
+        for c in fixture["aheadBoundaries"].as_array().unwrap() {
+            let budget = GraphBudget::new(GraphLimits::default());
+            let legs = c["legs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| RouteLeg {
+                    path: LegPath::Curve(
+                        Polyline::new(serde_json::from_value(l["pts"].clone()).unwrap()).unwrap(),
+                    ),
+                    s0: l["s0"].as_f64().unwrap(),
+                    s1: l["s1"].as_f64().unwrap(),
+                    turn: None,
+                    speed: None,
+                })
+                .collect();
+            let route = Route {
+                legs,
+                s: c["s"].as_f64().unwrap(),
+                dead: false,
+                ended: false,
+                options: Default::default(),
+                plan: None,
+                limits: Default::default(),
+                _allocation: budget.reserve_owned(65_536, 8192).unwrap(),
+                plan_allocation: None,
+            };
+            let mut out = vec![];
+            let pieces = route
+                .ahead(
+                    c["back"].as_f64().unwrap(),
+                    c["fwd"].as_f64().unwrap(),
+                    &mut out,
+                )
+                .unwrap();
+            assert_eq!(pieces, c["pieces"].as_u64().unwrap() as usize);
+            let expected = c["out"].as_array().unwrap();
+            assert_eq!(out.len(), expected.len());
+            for (a, b) in out.iter().zip(expected) {
+                assert!((a - b.as_f64().unwrap()).abs() < 1e-8);
+            }
+            for p in out.chunks_exact(5) {
+                assert!(
+                    p[0] != p[2] || p[1] != p[3],
+                    "identical endpoints are not a world-space segment"
+                );
+            }
+            if c["fwd"].as_f64() == Some(1e-12) && c["legs"][0]["pts"][0][0].as_f64() == Some(0.) {
+                assert_eq!(pieces, 1);
+                assert_eq!(out[2] - out[0], 1e-12);
+            }
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RouteOptions {
     pub main: bool,
@@ -347,6 +409,15 @@ impl Route {
                 if t1 <= t0 {
                     continue;
                 }
+                let ax = a[0] + (b[0] - a[0]) * t0;
+                let ay = a[1] + (b[1] - a[1]) * t0;
+                let bx = a[0] + (b[0] - a[0]) * t1;
+                let by = a[1] + (b[1] - a[1]) * t1;
+                // Match source's exact world-space zero-length guard. Tiny
+                // nonzero pieces retain their source stations and endpoints.
+                if ax == bx && ay == by {
+                    continue;
+                }
                 if n >= self.limits.line_points {
                     return Err(NetworkError::Limit("route ahead pieces"));
                 }
@@ -355,10 +426,10 @@ impl Route {
                 if out.len() < k + 5 {
                     out.resize(k + 5, 0.);
                 }
-                out[k] = a[0] + (b[0] - a[0]) * t0;
-                out[k + 1] = a[1] + (b[1] - a[1]) * t0;
-                out[k + 2] = a[0] + (b[0] - a[0]) * t1;
-                out[k + 3] = a[1] + (b[1] - a[1]) * t1;
+                out[k] = ax;
+                out[k + 1] = ay;
+                out[k + 2] = bx;
+                out[k + 3] = by;
                 out[k + 4] = d + p.cum()[i - 1] + t0 * len - from;
             }
             d += (to - from).max(0.);

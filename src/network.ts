@@ -378,11 +378,16 @@ export class Route {
         if (len < 1e-6) continue;
         const t0 = Math.max(0, (from - cum[i - 1]) / len), t1 = Math.min(1, (to - cum[i - 1]) / len);
         if (t1 <= t0) continue;
+        const ax = a[0] + (b[0] - a[0]) * t0, ay = a[1] + (b[1] - a[1]) * t0;
+        const bx = a[0] + (b[0] - a[0]) * t1, by = a[1] + (b[1] - a[1]) * t1;
+        // A nonzero station fraction can round to one world point. Traffic
+        // projects against these pieces, so it must never divide by zero length.
+        if (ax === bx && ay === by) continue;
         const k = n++ * 5;
-        out[k] = a[0] + (b[0] - a[0]) * t0;
-        out[k + 1] = a[1] + (b[1] - a[1]) * t0;
-        out[k + 2] = a[0] + (b[0] - a[0]) * t1;
-        out[k + 3] = a[1] + (b[1] - a[1]) * t1;
+        out[k] = ax;
+        out[k + 1] = ay;
+        out[k + 2] = bx;
+        out[k + 3] = by;
         out[k + 4] = d + cum[i - 1] + t0 * len - from;
       }
       d += Math.max(0, to - from);
