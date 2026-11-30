@@ -17,11 +17,19 @@ pub struct TileBytes {
     ipr: Option<Vec<u8>>,
     tin: Option<Vec<u8>>,
     levels: Option<Vec<u8>>,
+    facades: Result<Option<Vec<u8>>, String>,
+    facade_index: Option<Vec<u8>>,
+    facade_staging_bytes: usize,
     pub encoded_bytes: usize,
 }
 pub struct PreparedTile {
     pub world: Arc<World>,
     pub chunks: Vec<crate::chunks::Chunk>,
+    /// Immutable CPU cache survives GPU loss; the host prepares GPU resources.
+    pub facades: Option<Arc<crate::facade_route::PreparedTile>>,
+    pub stone_chunks: Vec<crate::facade_route::StoneChunk>,
+    /// Optional presentation failure never certifies absent source geometry.
+    pub facade_error: Option<String>,
     /// Missing legacy graph fields do not masquerade as an empty graph, and
     /// does not prevent a separately ready collision/render tile from loading.
     pub navigation: Result<crate::navigation::Input, String>,
@@ -99,8 +107,56 @@ impl TileBytes {
             ipr,
             tin,
             levels,
+            facades: Ok(None),
+            facade_index: None,
+            facade_staging_bytes: 0,
             encoded_bytes,
         })
+    }
+    /// Optional source-generated presentation cache. Only its presence causes
+    /// another index read. A failed cache leaves the required coarse tile path
+    /// available; hosts must bound AssetSource reads before returning a Vec.
+    pub async fn fetch_facades(
+        &mut self,
+        cache_source: &impl AssetSource,
+        data_source: &impl AssetSource,
+    ) {
+        // Recompute from owned required inputs, including after cancellation of
+        // a previous optional fetch. encoded_bytes is a public diagnostic field.
+        self.encoded_bytes = self.metadata.len()
+            + self.heights.len()
+            + self.ipr.as_ref().map_or(0, Vec::len)
+            + self.tin.as_ref().map_or(0, Vec::len)
+            + self.levels.as_ref().map_or(0, Vec::len);
+        self.facade_staging_bytes = 0;
+        self.facade_index = None;
+        self.facades = Ok(None);
+        let key = format!("tiles/{}_{}.facades.bin", self.id.0, self.id.1);
+        self.facades = async {
+            let Some(cache) = cache_source.read_optional(&key).await? else {
+                return Ok(None);
+            };
+            self.encoded_bytes += cache.len();
+            self.facade_staging_bytes = cache.capacity();
+            ensure!(
+                cache.len() <= crate::facade_route::MAX_CACHE_BYTES,
+                "facade cache encoded byte budget"
+            );
+            let index = data_source
+                .read("index.json")
+                .await
+                .context("facade source index")?;
+            self.encoded_bytes += index.len();
+            self.facade_staging_bytes += index.capacity();
+            ensure!(
+                index.len() <= crate::MAX_ASSET_BYTES,
+                "facade index encoded byte budget"
+            );
+            self.facade_index = Some(index);
+            Ok(Some(cache))
+        }
+        .await
+        .map_err(|e: anyhow::Error| format!("{e:#}"));
     }
     pub fn build(self, index: Arc<MapIndex>) -> Result<PreparedTile> {
         self.build_with_sources(index, None)
@@ -163,12 +219,46 @@ impl TileBytes {
         let terrain_triangles = 0;
         let mut building_triangles = 0;
         let mut roofs = crate::roof_surface::RoofSurface::default();
+        let mut facades = None;
+        let mut stone_chunks = Vec::new();
+        let mut facade_error = self.facades.as_ref().err().cloned();
         if let Some(counts) = &tile.ipr {
             let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
-            let ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
+            let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr(&ipr, &bytes)?;
             building_triangles = ipr.vertices.len() / 3;
-            mesh.vertices.extend(ipr.vertices);
+            if let Ok(Some(cache)) = &self.facades {
+                let result = (|| -> Result<_> {
+                    let prepared = crate::facade_route::prepare(cache, &index, &tile, &bytes)?;
+                    prepared.check_input(
+                        "index.json",
+                        self.facade_index
+                            .as_ref()
+                            .context("facade source index missing")?,
+                    )?;
+                    let key = format!("tiles/{}_{}", self.id.0, self.id.1);
+                    let suffix = if index.gzip { ".gz" } else { "" };
+                    prepared.check_input(&format!("{key}.json"), &self.metadata)?;
+                    prepared.check_input(&format!("{key}.height.bin{suffix}"), &self.heights)?;
+                    prepared.check_input(
+                        &format!("{key}.ipr.bin{suffix}"),
+                        self.ipr.as_ref().context("facade IPR input missing")?,
+                    )?;
+                    // apply is transactional and accepts only this pristine IPR.
+                    let chunks = prepared.apply(&mut ipr)?;
+                    Ok((Arc::new(prepared), chunks))
+                })();
+                match result {
+                    Ok((owner, chunks)) => {
+                        facades = Some(owner);
+                        stone_chunks = chunks;
+                    }
+                    Err(error) => facade_error = Some(format!("{error:#}")),
+                }
+            }
+            mesh.append(ipr);
+        } else if matches!(&self.facades, Ok(Some(_))) {
+            facade_error = Some("facade cache supplied for a tile without IPR".into());
         }
         let mut world = World::streamed_tile_with_surfaces(
             index,
@@ -199,10 +289,25 @@ impl TileBytes {
             std::mem::size_of::<World>(),
             navigation_bytes,
             sound_bytes,
+            self.facade_staging_bytes,
+            facade_error.as_ref().map_or(0, String::capacity),
+            facades.as_ref().map_or(0, |f| {
+                f.retained_bytes()
+                    + std::mem::size_of::<crate::facade_route::PreparedTile>()
+                    + 2 * std::mem::size_of::<usize>() // Arc strong/weak counters
+            }),
+            stone_chunks
+                .iter()
+                .map(crate::facade_route::StoneChunk::retained_bytes)
+                .sum(),
+            stone_chunks.capacity() * std::mem::size_of::<crate::facade_route::StoneChunk>(),
         ])?;
         Ok(PreparedTile {
             world: Arc::new(world),
             chunks,
+            facades,
+            stone_chunks,
+            facade_error,
             navigation,
             sound,
             source_context: sources,
