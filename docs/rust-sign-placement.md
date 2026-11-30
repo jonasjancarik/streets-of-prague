@@ -10,8 +10,9 @@ source style patterns, including lexical numeric patterns and JavaScript's
 whitespace set, and the exact `signIndex` reuse/free-cell cutoff. Index append
 precharges temporary old/new allocation overlap; failures leave names unchanged.
 Prepared post indices refer to the caller's immutable catalogue/map snapshot.
-Actual raw asset decoding, transport/timeouts and paid-parking sign generation
-remain named producer gates; constructor acceptance is not their qualification.
+The [source raw reader](rust-sign-reader.md) now prepares complete immutable
+asset receipts. Transport/timeouts and paid-parking sign generation remain named
+producer gates; constructor acceptance is not their qualification.
 
 `select_points` preserves the actual half-open tile test after global Float32
 conversion. The global receipt cap is 262,144 rows, enough for Praha's complete

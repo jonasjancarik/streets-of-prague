@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::mem::size_of;
 mod direction_posts;
 mod directions;
+pub mod raw;
 mod worker;
 pub use direction_posts::{BodyPlacement, GantryPlacement, PreparedDirections, prepare_directions};
 pub use worker::{
