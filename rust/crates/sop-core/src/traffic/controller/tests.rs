@@ -153,6 +153,7 @@ fn seed_agent(t: &mut Traffic, g: &DriveGraph, d: &Value, r: &mut dyn FnMut() ->
     let mut support = Support::default();
     support.height = Some(d["gz"].as_f64().unwrap_or(0.));
     let vehicle = CityVehicle {
+        cabin: super::super::CabinProvenance::Unknown,
         identity: t.ids.allocate().unwrap(),
         car,
         support,

@@ -1,0 +1,233 @@
+//! Cold player-owned cabin admission. This is not a parked/traffic producer and
+//! never turns a detached unknown NPC cabin into a certified empty one.
+use super::*;
+use crate::vehicle::{self, BodyStyle};
+
+impl CityVehicle {
+    /// A genuine source-restored player cabin has no external driver. The proof
+    /// stays private in the linear owner through entry/exit; no setter exists.
+    pub fn has_empty_cabin(&self) -> bool {
+        matches!(self.cabin, CabinProvenance::RestoredPlayer) && self.car.four_wheel().is_some()
+    }
+    /// Exact profile admission shared by live ownership and cold restore. None
+    /// is an explicit NativeProfile, not a naturally generated source Sedan.
+    pub fn supported_player_four_wheel(car: &Car) -> bool {
+        let Some(c) = car.four_wheel() else {
+            return false;
+        };
+        if c.class != FourWheelClass::Sedan
+            || c.body_style != BodyStyle::Default
+            || c.variant.as_ref().is_some_and(|v| v.id != "sedan")
+        {
+            return false;
+        }
+        let Some(p) = vehicle::profile(c.class, c.variant.as_ref().map(|v| v.name.as_str())) else {
+            return false;
+        };
+        c.physical_spec == p.spec
+            && c.axles == p.axles
+            && c.toughness == p.toughness
+            && c.variant == p.variant
+            && car.interaction_geometry.length == p.geometry.length
+            && car.interaction_geometry.width == p.geometry.width
+            && car.interaction_geometry.doors == p.geometry.doors
+    }
+    pub fn validate_restored_four_wheel(
+        car: &Car,
+        support: &Support,
+        paint: &str,
+    ) -> Result<(), NetworkError> {
+        if !Self::supported_player_four_wheel(car)
+            || crate::driving::body_contact::validate(car).is_err()
+            || car.physical.is_some()
+            || car.tree_escape.is_some()
+            || car.rollover().is_some()
+            || car.bridge().is_none_or(|b| !b.is_default())
+            || car.door.is_some()
+            || car.braking
+            || car.steer != 0.
+            || car.lean() != 0.
+            || car.travel.into_iter().any(|v| v != 0.)
+            || car.rider.is_some()
+            || car.rider_seed.is_some()
+            || car.courier.is_some()
+            || car.damage_state().is_none_or(|d| d.ram())
+            || [
+                car.vx,
+                car.vy,
+                car.w,
+                car.spin,
+                car.skid_front,
+                car.skid_back,
+                car.roll,
+                car.pitch,
+            ]
+            .into_iter()
+            .any(|v| v != 0.)
+            || support.height.is_some_and(|h| !h.is_finite())
+            || support.overboard.is_some()
+        {
+            return Err(NetworkError::Invalid(
+                "restored player four-wheel body/support",
+            ));
+        }
+        if paint.len() != 7
+            || paint.as_bytes()[0] != b'#'
+            || !paint.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+        {
+            return Err(NetworkError::Invalid(
+                "unsupported restored four-wheel paint",
+            ));
+        }
+        Ok(())
+    }
+    /// Validate every descriptor/support field before allocating body budget or
+    /// a fresh city lease. Source saves omit dynamics and runtime actor IDs.
+    pub fn from_restored_four_wheel(
+        budget: &GraphBudget,
+        ids: &CityIds,
+        car: Car,
+        support: Support,
+        paint: &str,
+    ) -> Result<Self, NetworkError> {
+        Self::validate_restored_four_wheel(&car, &support, paint)?;
+        let allocation = budget.reserve_owned(0, 8192 + 64)?;
+        let mut owned_paint = String::new();
+        owned_paint
+            .try_reserve_exact(paint.len())
+            .map_err(|_| NetworkError::Limit("restored four-wheel paint allocation"))?;
+        if owned_paint.capacity() > 64 {
+            return Err(NetworkError::Limit("restored four-wheel paint capacity"));
+        }
+        owned_paint.push_str(paint);
+        let identity = ids.allocate()?;
+        Ok(Self {
+            identity,
+            car,
+            support,
+            paint: Cow::Owned(owned_paint),
+            cabin: CabinProvenance::RestoredPlayer,
+            _allocation: allocation,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn car() -> Car {
+        let profile = vehicle::profiles()
+            .find(|p| {
+                p.class == FourWheelClass::Sedan
+                    && p.body_style == BodyStyle::Default
+                    && p.variant.as_ref().is_some_and(|v| v.id == "sedan")
+            })
+            .unwrap();
+        Car::from_profile(profile, 1., 2., 0.4).unwrap()
+    }
+    #[test]
+    fn restored_sedan_vacancy_and_exact_profile_follow_one_lease() {
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 1).unwrap();
+        let before = budget.usage().bytes;
+        let mut car = car();
+        car.damage = 0.25;
+        let exact = car.four_wheel().unwrap().variant.clone();
+        let vehicle = CityVehicle::from_restored_four_wheel(
+            &budget,
+            &ids,
+            car,
+            Support::default(),
+            "#abC012",
+        )
+        .unwrap();
+        let id = vehicle.id();
+        assert!(vehicle.has_empty_cabin());
+        assert_eq!(ids.available(), 0);
+        let (car, support, owner) = vehicle.into_parts();
+        assert_eq!(car.four_wheel().unwrap().variant, exact);
+        let joined = owner.join(car, support);
+        assert_eq!(joined.id(), id);
+        assert!(joined.has_empty_cabin());
+        assert_eq!(joined.car.damage, 0.25);
+        assert_eq!(joined.paint(), "#abC012");
+        drop(joined);
+        assert_eq!(ids.available(), 1);
+        assert_eq!(budget.usage().bytes, before);
+    }
+    #[test]
+    fn detached_actual_traffic_sedan_never_becomes_a_vacant_cabin() {
+        let f: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json"))
+                .unwrap();
+        let mut graph = DriveGraph::default();
+        let _batch = graph
+            .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+            .unwrap();
+        let ids = CityIds::new(graph.budget(), 1).unwrap();
+        let mut traffic = Traffic::new(
+            &graph,
+            ids.clone(),
+            TrafficLimits {
+                agents: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let sampler = SpawnSampler::new(
+            &graph,
+            vec![graph.edges()[0].clone()],
+            SpawnKind::Explicit("sedan".into()),
+        )
+        .unwrap();
+        let SpawnOutcome::Spawned(id) = traffic
+            .spawn(
+                &graph,
+                &sampler,
+                &mut || 0.5,
+                &mut |_, _, _| true,
+                &mut |_| true,
+            )
+            .unwrap()
+        else {
+            panic!("actual source Sedan spawn refused")
+        };
+        assert!(!traffic.agents()[0].vehicle().has_empty_cabin());
+        let vehicle = traffic.detach(id).unwrap();
+        assert!(!vehicle.has_empty_cabin());
+        let (car, support, owner) = vehicle.into_parts();
+        assert!(!owner.join(car, support).has_empty_cabin());
+    }
+
+    #[test]
+    fn refused_descriptor_never_allocates_or_spends_identity() {
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 1).unwrap();
+        let before = budget.usage().bytes;
+        for (mut c, paint) in [
+            (Car::new(0., 0., 0.), "#123456"),
+            (car(), "red"),
+            (car(), "#123456"),
+        ] {
+            if paint == "#123456" && c.four_wheel().unwrap().class == FourWheelClass::Sedan {
+                c.vx = 1.
+            }
+            assert!(
+                CityVehicle::from_restored_four_wheel(&budget, &ids, c, Support::default(), paint)
+                    .is_err()
+            );
+            assert_eq!(ids.available(), 1);
+            assert_eq!(budget.usage().bytes, before);
+        }
+        for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Sedan) {
+            let allowed = p.body_style == BodyStyle::Default
+                && p.variant.as_ref().is_none_or(|v| v.id == "sedan");
+            let c = Car::from_profile(p, 0., 0., 0.).unwrap();
+            assert_eq!(
+                CityVehicle::validate_restored_four_wheel(&c, &Support::default(), "#123456")
+                    .is_ok(),
+                allowed
+            );
+        }
+    }
+}

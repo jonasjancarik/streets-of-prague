@@ -242,6 +242,13 @@ impl Game {
         self.camera.blend_time = 0.;
         self.camera.fresh = true;
     }
+    /// Source takeSeat transition, shared by timed seating and internal quick
+    /// restore after the host has admitted the actual body/owner/resources.
+    pub fn take_seat(&mut self) {
+        self.walker.perch = 0.;
+        self.driving = true;
+        self.boarding_camera_transition();
+    }
     fn leave_car(&mut self, ground: &impl Ground, at: [f64; 2]) {
         [self.walker.x, self.walker.y] = at;
         self.walker.h = self.car.h;
@@ -275,9 +282,7 @@ impl Game {
                     // There is no produced occupant in the foreground hatch yet.
                     self.boarding.enter(&self.walker, approach.door, false);
                 } else {
-                    self.walker.perch = 0.;
-                    self.driving = true;
-                    self.boarding_camera_transition();
+                    self.take_seat();
                 }
             }
             crate::interaction::Plan::Exit { approach, .. } => {
@@ -327,18 +332,28 @@ impl Game {
     /// Source selection/approach geometry consumed by timed and quick boarding.
     /// It returns owned values and never retains tile/world references.
     pub fn interaction_plan(&self, ground: &impl Ground) -> Option<crate::interaction::Plan> {
+        self.interaction_plan_for_car(&self.car, &self.car_support, ground)
+    }
+    /// Same source door/reach plan for a borrowed candidate, before any body or
+    /// lease moves. This does not claim occupancy or resource readiness.
+    pub fn interaction_plan_for_car(
+        &self,
+        car: &Car,
+        support: &crate::support::Support,
+        ground: &impl Ground,
+    ) -> Option<crate::interaction::Plan> {
         use crate::interaction::{Plan, reachable};
         if self.paused
             || self.walker.flight.is_some()
             || self.boarding.active()
-            || !ground.ready(self.car.x, self.car.y)
-            || !self.car.interaction_geometry.valid()
+            || !ground.ready(car.x, car.y)
+            || !car.interaction_geometry.valid()
         {
             return None;
         }
-        let mut car_support = self.car_support.clone();
-        car_support.track(ground, self.car.x, self.car.y);
-        let vehicle = self.car.interaction_vehicle();
+        let mut car_support = support.clone();
+        car_support.track(ground, car.x, car.y);
+        let vehicle = car.interaction_vehicle();
         let ready = |x: f64, y: f64| {
             [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
                 .iter()
@@ -347,7 +362,7 @@ impl Game {
         if self.driving {
             let view = car_support.view(ground);
             let door = vehicle.exit_door(|[x, y]| !ready(x, y) || foot_blocked(&view, x, y))?;
-            let mut approach = vehicle.approach(door, [self.car.x, self.car.y]);
+            let mut approach = vehicle.approach(door, [car.x, car.y]);
             approach.goal = approach.beside;
             Some(Plan::Exit {
                 approach,
@@ -457,9 +472,7 @@ impl Game {
                     self.leave_car(ground, at);
                 }
                 if events.seated {
-                    self.walker.perch = 0.;
-                    self.driving = true;
-                    self.boarding_camera_transition();
+                    self.take_seat();
                 }
             }
             self.sync_boarding_doors(previous);

@@ -242,6 +242,17 @@ impl SpawnCandidate {
         self.ordinary
     }
 }
+// Vacancy is provenance, not inferred from loose mode or absent cycle Look.
+// A detached traffic driver is deliberately still unknown to cabin admission.
+#[derive(Clone, Copy, Debug, Default)]
+enum CabinProvenance {
+    #[default]
+    Unknown,
+    RestoredPlayer,
+}
+#[path = "traffic/player_factory.rs"]
+mod player_factory;
+
 /// One body and one lease. Host release/loose transfer moves this value intact.
 #[derive(Debug)]
 pub struct CityVehicle {
@@ -249,6 +260,7 @@ pub struct CityVehicle {
     pub car: Car,
     pub support: Support,
     paint: Cow<'static, str>,
+    cabin: CabinProvenance,
     _allocation: OwnedAllocation,
 }
 /// Linear ownership envelope while the SAME body is controlled elsewhere.
@@ -259,6 +271,7 @@ pub struct CityVehicleOwner {
     identity: ActorLease,
     paint: Cow<'static, str>,
     kind: VehicleKind,
+    cabin: CabinProvenance,
     allocation: OwnedAllocation,
 }
 impl CityVehicleOwner {
@@ -278,6 +291,7 @@ impl CityVehicleOwner {
             car,
             support,
             paint: self.paint,
+            cabin: self.cabin,
             _allocation: self.allocation,
         }
     }
@@ -311,6 +325,7 @@ impl CityVehicle {
             car,
             support,
             paint: Cow::Owned(owned_paint),
+            cabin: CabinProvenance::Unknown,
             _allocation: allocation,
         })
     }
@@ -368,6 +383,7 @@ impl CityVehicle {
                 identity: self.identity,
                 paint: self.paint,
                 kind,
+                cabin: self.cabin,
                 allocation: self._allocation,
             },
         )
@@ -714,6 +730,7 @@ impl Traffic {
             car,
             support,
             paint: Cow::Borrowed(paint),
+            cabin: CabinProvenance::Unknown,
             _allocation: allocation,
         };
         let id = vehicle.id();
