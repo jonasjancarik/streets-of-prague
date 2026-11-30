@@ -263,17 +263,23 @@ impl AvatarEvaluator {
         Ok(&self.palette)
     }
     pub(super) fn refresh(&mut self, source: &AvatarSource) {
+        self.refresh_globals(source);
+        for (i, &node) in source.rig.joints.iter().enumerate() {
+            self.palette[i] = (self.globals[node] * source.rig.inverse[i])
+                .as_mat4()
+                .to_cols_array_2d();
+        }
+    }
+    pub(super) fn refresh_globals(&mut self, source: &AvatarSource) {
         for &i in &source.rig.order {
             let local = self.locals[i].matrix();
             self.globals[i] = source.rig.nodes[i]
                 .parent
                 .map_or(local, |p| self.globals[p] * local);
         }
-        for (i, &node) in source.rig.joints.iter().enumerate() {
-            self.palette[i] = (self.globals[node] * source.rig.inverse[i])
-                .as_mat4()
-                .to_cols_array_2d();
-        }
+    }
+    pub(super) fn owns(&self, source: &AvatarSource) -> bool {
+        source.owns(&self.source)
     }
     pub fn palette(&self) -> &AvatarPalette {
         &self.palette

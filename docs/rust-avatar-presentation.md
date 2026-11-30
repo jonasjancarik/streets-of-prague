@@ -155,18 +155,48 @@ These are source mixer and offline matrix-equation checks, not shader execution.
 First named use and 2,048 reordered samples allocate zero CPU heap blocks after
 construction; retained storage stays fixed. Foreign model/clip reuse and invalid
 sample requests preserve the last valid palette. The native visual controller,
-gaze, footing, source root/seat placement and GPU pose resources remain separate
+source root/seat placement and GPU pose resources remain separate
 requirements before detailed-avatar admission.
+
+## Source gaze and skeletal footing
+
+`AvatarCorrections::new(&source)` prepares three source gaze joints and both
+three-joint legs/toes. Frame order is `restore` -> retained mixer sample ->
+`apply`. This returns animated local keys before unchanged-value mixer caching
+can leave a prior correction in place. `release` restores the keys and resets
+gaze/plant/surface state. Asset ownership is checked throughout.
+
+`AvatarContactInput` supplies the final double-precision display root matrix,
+unit camera forward direction, render delta, gaze freedom, actor floor,
+grounded weight, contact phase and planting strength. A height callback is
+borrowed only during `apply` in render-world x/z; the host maps it to the
+selected support/level view. No tile reference or callback is stored. The source
+algorithm asks at most six heights per correction update.
+
+The port preserves camera-follow limits/shares/smoothing, original knee bend
+side, ankle/sole planting, two-bone reach, terrain-normal smoothing, and source
+drop/missing/steep-surface behavior. Three's vector rotation, unit-vector turns
+and matrix decomposition conventions are explicit, including imported nonunit
+quaternions. Global matrices refresh after each dependent bone change; one
+final palette is shared across subsequent consumers.
+
+Actual `PlayerGaze`/`PlayerFooting` class fixtures cover 32 frames and 162 ground
+queries: constant mixer poses, camera turns/behind/vertical, slopes, a step, a
+drop, missing ground, jump disabling, release/reuse and a nonuniform root while
+corrections are off. All query counts/coordinates and all 80-joint palettes
+match within 2e-5. First use and 2,048 restore/sample/plane-query/apply cycles
+allocate zero heap blocks and retain fixed storage. Foreign owners and invalid
+inputs fail. No GPU shader, native camera/body or physical world qualification
+is implied by these CPU checks.
 
 ## Remaining life-size contract
 
-The source's retained visual mixer owns speed/cadence/stride yaw and weight smoothing;
+The remaining source visual controller owns speed/cadence/stride yaw and weight smoothing;
 it does not use the simple kit's baked vertex crossfade as a replacement.
-Named action clocks remain gameplay inputs. Source gaze and skeletal footing
-must restore, apply and release their corrections in the same order before one
-shared 80-joint palette is consumed by all material/pass draws. Ground callbacks
-must be synchronous and retain no tile references. Idle choice is presentation
-input, not extra city simulation randomness.
+Named action clocks remain gameplay inputs. The prepared sampler and source
+corrections must be wired in that controller before one shared 80-joint palette
+is consumed by all material/pass draws. Idle choice is presentation input, not
+extra city simulation randomness.
 
 Ordinary life-size placement ignores the simple figure's base scale; driver-exit
 seat placement has its own source matrix/clock/weights. Nonuniform placement

@@ -36,6 +36,72 @@ unsafe impl GlobalAlloc for Counted {
 #[global_allocator]
 static ALLOCATOR: Counted = Counted;
 #[test]
+fn source_avatar_gaze_and_footing_first_use_restore_and_plane_queries_allocate_zero() {
+    use sop_world::models::avatar::{
+        AvatarChoice, AvatarClipSample, AvatarClips, AvatarContactInput, AvatarCorrections,
+        AvatarSource,
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+    let source = AvatarSource::decode(
+        AvatarChoice::new(0).unwrap(),
+        &std::fs::read(root.join("female-adult-01.glb")).unwrap(),
+    )
+    .unwrap();
+    let clips = AvatarClips::prepare(
+        &source,
+        &std::fs::read(root.join("clips.bin")).unwrap(),
+        &std::fs::read(root.join("actions.bin")).unwrap(),
+    )
+    .unwrap();
+    let mut evaluator = clips.evaluator(&source).unwrap();
+    let mut corrections = AvatarCorrections::new(&source).unwrap();
+    let retained = (evaluator.retained_bytes(), corrections.retained_bytes());
+    let idle = clips.index("idle_neutral_01").unwrap();
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    for i in 0..2048 {
+        let k = if i % 2 == 0 { i } else { 2048 - i };
+        corrections.restore(&source, &mut evaluator).unwrap();
+        evaluator
+            .sample(
+                &source,
+                &clips,
+                &[AvatarClipSample {
+                    clip: idle,
+                    time: 0.37,
+                    weight: 1.,
+                }],
+            )
+            .unwrap();
+        let mut height = |x, z| 0.1 * x + 0.08 * z;
+        let root = glam::DMat4::from_translation(glam::DVec3::new(k as f64 * 0.00001, 0., 0.))
+            * glam::DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2);
+        corrections
+            .apply(
+                &source,
+                &mut evaluator,
+                AvatarContactInput {
+                    root,
+                    camera_forward: [0.8, 0., 0.6],
+                    dt: 0.016,
+                    gaze: 1.,
+                    floor: 0.,
+                    grounded: 1.,
+                    phase: 0.04,
+                    plant: 0.9,
+                },
+                Some(&mut height),
+            )
+            .unwrap();
+        std::hint::black_box(evaluator.palette());
+    }
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    assert_eq!(count, 0);
+    assert_eq!(
+        retained,
+        (evaluator.retained_bytes(), corrections.retained_bytes())
+    );
+}
+#[test]
 fn full_source_avatar_first_named_action_and_reordered_mixing_allocate_zero() {
     use sop_world::models::avatar::{AvatarChoice, AvatarClipSample, AvatarClips, AvatarSource};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
