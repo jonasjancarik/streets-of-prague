@@ -1105,3 +1105,15 @@ derivatives, passes all seven footprint jobs. Twenty-five shader comparisons per
 device still fail, primarily relief and implicit texture sampling. All frozen
 gates remain unchanged; the candidate stays uninstalled. Local evidence:
 `docs/evidence/rust-stage8/stone-native-1796045500`.
+
+Outline joining now preserves 168 direct source cases, including canonical
+erase/reinsert identity and twelve explicit open-outline errors. Fallible storage,
+metered probes/simplification and all six allocation failures pass. The complete
+layer's grouping/output/provider/retirement composition remains open; see
+[terrain cuts](rust-ground-cut.md).
+
+The integration branch additionally passes all eleven private localhost HTTP
+tests, including complete HTTP-to-MP3-to-callback bit-exact output and runtime
+cleanup before producer retirement. Post-parse admission is explicitly separate
+from upstream network allocations. No live stations or default Sound attachment
+are admitted; see [radio HTTP](rust-radio-http.md).
