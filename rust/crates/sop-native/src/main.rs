@@ -23,6 +23,8 @@ mod native_motion_bridge;
 mod native_near_traffic;
 mod native_pause_menu;
 mod native_person_contacts;
+#[allow(dead_code, reason = "Host admission awaits complete controlled vehicle movement/render/save wiring")]
+mod native_player_vehicle;
 mod native_restore_readiness;
 mod native_saved_games;
 mod native_stop_placement;
