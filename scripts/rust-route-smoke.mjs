@@ -265,6 +265,18 @@ try {
     s = result.state;
     const station = result.receipt.remembered_station;
     const file = slot => join(profile, `kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
+    async function radioPlaying(label) {
+      const until=Date.now()+30000;
+      do {
+        s=await steps({handbrake:true});
+        const radio=s.audio_preferences.radio;
+        assert.equal(radio.native_gate,null,JSON.stringify(radio));
+        assert.equal(radio.failed_station,null,JSON.stringify(radio));
+        if(radio.consumed_frames>4410&&radio.playing_events>0&&!radio.loading_static)return;
+        await sleep(16);
+      } while(Date.now()<until);
+      assert.fail(`${label}: saved station did not reach actual output`);
+    }
     s = await saved('hand:1');
     const raw = readFileSync(file('hand:1'), 'utf8');
     assert.equal(JSON.parse(raw).car.radio, station, 'actual station write missing from occupied save');
@@ -292,6 +304,7 @@ try {
     assert.equal(s.audio_preferences.radio_car_station,station);
     assert.equal(s.audio_preferences.radio_station_index,station);
     assert(s.ambience.attached,'loaded Sound lost its immutable ambience bank');
+    await radioPlaying('menu reload');
     record('radio-menu-reloaded',s);
     await capture('radio-menu-reloaded','third');
     await stop();
@@ -300,16 +313,7 @@ try {
     assert(s.game.driving&&!s.game.boarding.play);
     assert.equal(s.audio_preferences.radio_car_station,station);
     assert.equal(s.audio_preferences.radio_station_index,station);
-    const playingUntil=Date.now()+30000;
-    do {
-      s=await steps({handbrake:true});
-      const radio=s.audio_preferences.radio;
-      assert.equal(radio.native_gate,null,JSON.stringify(radio));
-      assert.equal(radio.failed_station,null,JSON.stringify(radio));
-      if(radio.consumed_frames>4410&&radio.playing_events>0&&!radio.loading_static)break;
-      await sleep(16);
-    } while(Date.now()<playingUntil);
-    assert(s.audio_preferences.radio.consumed_frames>4410&&s.audio_preferences.radio.playing_events>0&&!s.audio_preferences.radio.loading_static,'saved station did not reach actual output after fresh process resume');
+    await radioPlaying('fresh process resume');
     await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,

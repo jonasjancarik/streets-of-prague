@@ -36,6 +36,12 @@ state and retires the old traffic/motion cohort off-thread, as source browser
 load restarts the page. The host-wide CityIds allocator survives so new actors
 receive fresh lifetimes. Immutable world/assets and the GPU device remain owned;
 loaded car saves use the existing timed entry. This is not whole-city persistence.
+The source-page-equivalent load also retires the actual Sound/radio context and
+joins its cancelled workers off-thread, then creates the replacement from shared
+decoded clips, ambience filters/PCM and tram recordings. Car station bootstrap
+comes from the selected source document. Ordinary scene epochs retain the same
+context. The [live radio receipt](rust-radio-live.md#connected-native-receipt-30-november)
+checks real station playback after both menu and process reload.
 
 ## Initial hand:1 checkpoint, 30 November
 

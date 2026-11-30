@@ -195,4 +195,5 @@ on-foot saves remain `car:null`. This never writes the separate `radio` preferen
 Two focused CPU cases cover undefined/valid/invalid source numbers, private-marker
 rejection, real file capture/read/qualification, unchanged raw invalid state,
 opaque UTF-16 siblings, wrong-car refusal and independent preference retention.
-Live tune/save/reload acceptance belongs to the connected radio host checkpoint.
+Live tune/save/menu-load/fresh-process acceptance is recorded in the
+[connected radio receipt](rust-radio-live.md#connected-native-receipt-30-november).

@@ -1,9 +1,10 @@
 # Native live radio integration
 
 This work connects the existing source Radio controller, retained speaker/static
-DSP and shared Sound/Radio bus to real station bytes. It does not replace a station
-with noise, a test recording or an always-unavailable reader. Native main/device
-activation remains integration-owned until the worker/coordinator is installed.
+DSP and shared Sound/Radio bus to real station bytes. The native application now
+installs that owner on the actual Sound context, with R/Shift+R, F10 controls and
+remembered car stations. It does not replace a station with noise, a test recording
+or an always-unavailable reader.
 The [private HTTP evidence](rust-radio-http.md), raw codec/file-timeline failure
 records and controlled-endpoint tests remain unchanged. Exact PCM is diagnostic;
 the live checkpoint is ordinary entry/tune/volume/pause/mute/save/reload.
@@ -152,6 +153,46 @@ owner's actual `remembered(key)` for subsequent captures. Do not copy the bootst
 rejected marker into a snapshot or replace an unimplemented backend's raw field.
 The global saved intent and the car's remembered station are separate: source
 entry can restore a car's station even when the constructor read global radio off.
+
+## Connected native receipt, 30 November
+
+Run `node scripts/rust-route-smoke.mjs --radio-check
+--facade-cache=.codex-attachments/cache/facade-directed-route` after building the
+release binary. This check uses ordinary walking/timed car entry, the installed
+R/Shift+R and F10 handlers, real source station URLs, an isolated profile and the
+exclusive game lock. Audio phases advance one fixed step per approximately16ms
+of wall time; the silent accelerated correctness mode is deliberately excluded.
+
+The final receipt is local at
+`docs/evidence/rust-playable-route/1796069041802-23180`, binary SHA-256
+`3561ac00db88406e43225eaebd35e34c42d45ae08e8bdaebcdc73fcdef5c4265`.
+Real Vltava PCM reached the actual device callback, produced source Playing and
+ended loading static. Next/previous tuning, F10 radio off/on and zero/restored
+Radio volume passed. Zero volume closed streaming while the shared context kept
+running. Pause froze actual clock/gameplay; master mute advanced the context and
+closed streaming. Ordinary exit/reentry preserved the same car station/context.
+
+The occupied save contained the actual source station8. Menu load first wrote
+the exact selected source document to auto, retained the GPU and immutable
+ambience, recreated Sound/radio context1→2, and restored actual Vltava playback
+(32,153 consumed frames, static off). A fresh process resumed the same station
+and real playback (15,867 frames, static off). Street/eye captures show readable
+station and scrolled F10 Radio controls. An earlier passing Oldies run remains at
+`1796068853740-47892`; its menu check established station/context restoration,
+while the final run additionally waits for decoded playback after that menu load.
+
+The failed receipt `1796068526920-15584` is preserved. Its real Evropa2 playback,
+tuning and F10 off passed, but F10 on was undone on resume: the host had held the
+context before applying source Radio.update(false), so an immediate settings
+action could write a stale occupied owner. The host now applies that source early
+inactive transition with the actual context/on observation, before another action.
+The controller and test expectations were not changed to conceal the failure.
+
+The single-car MVP also supplies actual source near/linger gap queries. Traffic
+Warm queries remain unavailable pending its complete spatial-query integration.
+This is a Windows live integration receipt, not qualification of every station,
+all networks, formats, long sessions, other platforms or a performance gain.
+Native transport gates and historical finite-file/PCM failures remain separate.
 
 Native policy construction reads `radio-preferences` once before creating the
 transport pool or workers. A typed `std::io::ErrorKind::FileTooLarge` from the
