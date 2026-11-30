@@ -163,8 +163,8 @@ async function ready(label, afterGeneration = -1) {
 }
 const fixed=fixedStepper({call,validate:valid,fast});
 const step=fixed.step;
-async function shot(name, view, yaw = 0) {
-  await call({op:'view',view}); await call({op:'orbit',yaw,pitch:0});
+async function shot(name, view, yaw = 0, pitch = 0) {
+  await call({op:'view',view}); await call({op:'orbit',yaw,pitch});
   // Source camera settles through ordinary frames; actors remain genuine.
   await step({},30);
   await call({op:'capture',path:join(out,`${name}.png`)});
@@ -217,7 +217,7 @@ async function shot(name, view, yaw = 0) {
     assert.equal(metadata.capture_draw.simple_person_instances,c.simple_people.visible);
     assert(c.render.frames<=cyclePoses(metadata).length);
   }
-  captures.push({name, view, yaw, render:r, near_traffic:metadata.near_traffic, crowd:metadata.crowd, cycles:metadata.cycles, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
+  captures.push({name, view, yaw, pitch, render:r, near_traffic:metadata.near_traffic, crowd:metadata.crowd, cycles:metadata.cycles, draw:metadata.capture_draw, body_cpu_bytes:metadata.traffic_bodies_cpu_bytes});
   return metadata;
 }
 async function launch(extra=[]) {

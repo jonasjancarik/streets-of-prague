@@ -155,7 +155,61 @@ export async function checkCycles({call, step, mark, shot, onReceipt = () => {}}
   assert(receipt.captured_kinds.length>0,'real encounter omitted its close mounted-rider inspection');
   s = await step({handbrake: true}, 30);
   mark('cycle-ejected-coast', s);
-  for (const view of ['third', 'eye', 'overhead']) await shot(`cycle-ejected-${view}`, view);
+  // Driving Eye intentionally remains a chase camera. Stop and use source
+  // timed exit so this inspection is from a real pedestrian's eye height.
+  for(let i=0;i<360&&speed(s.game.car)>.15;i++)s=await step({handbrake:true});
+  assert(speed(s.game.car)<=.15,'ordinary brakes did not stop the occupied hatch');
+  s=await call({op:'interact'});
+  assert(s.game.boarding.play,'pedestrian inspection must use timed hatch exit');
+  for(let i=0;i<360&&(s.game.driving||s.game.boarding.play);i++)s=await step();
+  assert(!s.game.driving&&!s.game.boarding.play,'ordinary timed exit did not complete');
+  await call({op:'view',view:'eye'});
+  s=await step({},30); // Settle actual source eyeH after leaving the cabin.
+  const fallenKey=actorKey({id:receipt.ejection.event.person});
+  const fallen=()=>s.crowd.state.poses.find(p=>actorKey(p)===fallenKey);
+  assert(fallen(),'actual ejected person disappeared before pedestrian inspection');
+  s=await call({op:'pause',value:true});
+  const eyeEvidence=[];
+  for(const view of ['third','eye','overhead']){
+    s=await call({op:'status'});
+    const p=fallen(),w=s.game.walker;
+    assert(p,'paused ejected person changed ownership');
+    const distance=Math.hypot(p.x-w.x,p.y-w.y);
+    assert(distance<=36,'actual ejected person is outside the pedestrian inspection reach');
+    const yaw=wrap(Math.atan2(p.y-w.y,p.x-w.x)-w.h);
+    const pitch=view==='eye'?clamp(Math.atan2(p.height+(p.state==='down'?.4:1)-s.camera.eye[1],Math.max(distance,.1)),-.6,.1):0;
+    const meta=await shot(`cycle-ejected-${view}`,view,yaw,pitch);
+    if(view==='eye'){
+      assert(!meta.game.driving&&!meta.game.boarding.play,'Eye capture remained inside the car');
+      const eye=meta.camera.eye;
+      const support=await call({op:'surface',x:eye[0],y:-eye[2],level:meta.game.walker_support.level??0});
+      assert(support.ready&&Number.isFinite(support.height),'pedestrian eye has no actual ready support');
+      const height=eye[1]-support.height;
+      // Source standing eyeH is1.75m; allow ordinary slope/head easing around
+      // normal human eye height, and reject the previous elevated chase view.
+      assert(height>=1.45&&height<=1.95,`pedestrian Eye height ${height}m is not human scale`);
+      const actual=meta.crowd.state.poses.find(p=>actorKey(p)===fallenKey);
+      assert(actual,'pedestrian capture lost the actual ejected person');
+      if(meta.cycles.view.first_rider&&actorKey({id:meta.cycles.view.first_rider})===actorKey({id:receipt.ejection.event.car})){
+        assert(meta.cycles.view.detailed_actor&&actorKey({id:meta.cycles.view.detailed_actor})===fallenKey,'actual M013 handoff was not submitted at pedestrian Eye height');
+      }
+      if(receipt.ejection.event.bag!=null){
+        assert(meta.cycles.contacts.bags.some(b=>b.bag_id===receipt.ejection.event.bag),'pedestrian inspection lost the genuine courier bag');
+        assert(meta.capture_draw.ground_bag_instances>0,'genuine courier bag was not submitted at pedestrian Eye height');
+      }
+      eyeEvidence.push({view,eye,support,height_m:height,person:actual,view_state:meta.cycles.view});
+    }
+  }
+  receipt.pedestrian_eye=eyeEvidence;
+  s=await call({op:'pause',value:false});
+  mark('cycle-pedestrian-inspected',s);
+  await call({op:'view',view:'third'});
+  await call({op:'orbit',yaw:0,pitch:0});
+  s=await call({op:'interact'});
+  assert(s.game.boarding.play,'post-inspection return must use timed hatch entry');
+  for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await step();
+  assert(s.game.driving&&!s.game.boarding.play,'ordinary timed reentry did not complete');
+  mark('cycle-hatch-reoccupied',s);
   s = await call({op: 'status'});
   const id = actorKey({id: receipt.ejection.event.car});
   assert(s.motion.cycle_poses.some(p => actorKey(p) === id), 'ejected car lost its retained loose owner');
