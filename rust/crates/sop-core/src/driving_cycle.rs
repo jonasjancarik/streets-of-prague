@@ -5,7 +5,85 @@ pub struct RiderLook {
     pub look: crate::crowd::Look,
     pub seed: Option<u64>,
 }
+/// Exact mounted source Anim clock; static riding clips never gait-crossfade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ride {
+    pub kind: crate::two_wheel::Kind,
+    pub time: f64,
+    pub foot_down: f64,
+}
+impl Ride {
+    pub fn name(self) -> &'static str {
+        match self.kind {
+            crate::two_wheel::Kind::Bike => "bike",
+            crate::two_wheel::Kind::Moto => "moto",
+        }
+    }
+    pub fn duration(self) -> f64 {
+        match self.kind {
+            crate::two_wheel::Kind::Bike => 1.,
+            crate::two_wheel::Kind::Moto => 2.,
+        }
+    }
+    pub fn crank_phase(self) -> f64 {
+        self.time / self.duration()
+    }
+}
 impl Car {
+    /// Call at source ride() only when its actual rider/slot is render-eligible.
+    /// This does not claim an asset, appearance ordinal or GPU readiness.
+    pub fn advance_cycle_rider(&mut self, dt: f64, driven: bool) -> Result<Option<Ride>, Error> {
+        if ![dt, self.vx, self.vy, self.h]
+            .into_iter()
+            .all(f64::is_finite)
+            || dt < 0.
+        {
+            return Err(Error::Invalid);
+        }
+        let super::VehicleKind::TwoWheel(kind) = self.kind() else {
+            return Ok(None);
+        };
+        if self.rider.is_none() {
+            return Ok(None);
+        }
+        let pedaling = self.two_wheel().unwrap().pedaling;
+        let speed = crate::interaction::distance(self.vx, self.vy);
+        let forward = self.vx * self.h.cos() + self.vy * self.h.sin();
+        let mut a = self.cycle_animation.unwrap_or(Ride {
+            kind,
+            time: if kind == crate::two_wheel::Kind::Bike {
+                0.25
+            } else {
+                0.
+            },
+            foot_down: 0.,
+        });
+        let x = ((speed - 0.15) / (1.6 - 0.15)).clamp(0., 1.);
+        a.foot_down = 1. - x * x * (3. - 2. * x);
+        let cadence = if driven && !pedaling {
+            0.
+        } else {
+            forward.max(0.) / 6.
+        };
+        a.time += dt
+            * if kind == crate::two_wheel::Kind::Bike {
+                cadence * a.duration()
+            } else {
+                1.
+            };
+        if ![a.time, a.foot_down].into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid);
+        }
+        self.cycle_animation = Some(a);
+        Ok(Some(a))
+    }
+    pub fn cycle_animation(&self) -> Option<Ride> {
+        self.cycle_animation
+    }
+    pub fn cycle_crank_phase(&self) -> f64 {
+        self.cycle_animation.map_or(0.25, Ride::crank_phase)
+    }
+
     pub fn cycle_rider(&self) -> Option<RiderLook> {
         self.rider.map(|look| RiderLook {
             look,
@@ -81,7 +159,6 @@ impl Car {
         } else {
             0.
         };
-        s.last_h = Some(self.h);
         let want = if let Some(side) = s.tipped {
             f64::from(side) * std::f64::consts::FRAC_PI_2
         } else if self.rider.is_none() && speed < 0.3 {
@@ -89,7 +166,12 @@ impl Car {
         } else {
             (forward * yaw / 9.81).atan().clamp(-0.7, 0.7)
         };
-        s.lean += (want - s.lean) * (dt * 6.).min(1.);
+        let lean = s.lean + (want - s.lean) * (dt * 6.).min(1.);
+        if !lean.is_finite() {
+            return Err(Error::Invalid);
+        }
+        s.lean = lean;
+        s.last_h = Some(self.h);
         Ok(())
     }
     pub(super) fn clear_cycle_controller(&mut self) {
@@ -98,4 +180,43 @@ impl Car {
             s.pedaling = false;
         }
     }
+}
+
+/// Exact source CycleCranks.add matrices, four retained source box instances.
+/// Source instance buffers are Float32; all local/world composition is f64.
+pub fn crank_matrices(frame: glam::DMat4, phase: f64, scale: f64) -> Result<[[f32; 16]; 4], Error> {
+    if !frame.is_finite() || ![phase, scale].into_iter().all(f64::is_finite) || scale <= 0. {
+        return Err(Error::Invalid);
+    }
+    let angle = std::f64::consts::FRAC_PI_2 - 2. * std::f64::consts::PI * phase;
+    let x = 0.17 * angle.cos();
+    let y = 0.17 * angle.sin();
+    let mut out = [[0.; 16]; 4];
+    for (i, side) in [1., -1.].into_iter().enumerate() {
+        let mut arm = glam::DMat4::from_rotation_z(angle)
+            * glam::DMat4::from_scale(glam::DVec3::new(0.17 * scale, 0.021 * scale, 0.019 * scale));
+        arm.w_axis = glam::DVec4::new(
+            (-0.03 + side * x * 0.5) * scale,
+            (0.30 + side * y * 0.5) * scale,
+            -side * 0.075 * scale,
+            1.,
+        );
+        let mut pedal = glam::DMat4::from_scale(glam::DVec3::new(
+            0.084 * scale,
+            0.020 * scale,
+            0.075 * scale,
+        ));
+        pedal.w_axis = glam::DVec4::new(
+            (-0.03 + side * x) * scale,
+            (0.30 + side * y) * scale,
+            -side * 0.11 * scale,
+            1.,
+        );
+        out[i * 2] = (frame * arm).as_mat4().to_cols_array();
+        out[i * 2 + 1] = (frame * pedal).as_mat4().to_cols_array();
+    }
+    if !out.into_iter().flatten().all(f32::is_finite) {
+        return Err(Error::Invalid);
+    }
+    Ok(out)
 }

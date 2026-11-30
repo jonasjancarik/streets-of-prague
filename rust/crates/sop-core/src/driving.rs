@@ -104,6 +104,8 @@ pub struct Car {
     /// source WeakMap/Look attachment, never derived from CityActorId or saved.
     #[serde(skip)]
     pub rider_seed: Option<u64>,
+    #[serde(skip)]
+    cycle_animation: Option<cycle::Ride>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub courier: Option<CourierColour>,
     /// Source Float32Array: four current angles, then four target angles.
@@ -301,6 +303,7 @@ impl Car {
             chassis,
             rider: None,
             rider_seed: None,
+            cycle_animation: None,
             courier: None,
             interaction_geometry: geometry,
             door: None,

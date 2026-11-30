@@ -41,11 +41,19 @@ for(const kind of ['bike','moto'])for(const rider of [false,true]){
  }
  render.push({kind,rider,frames});
 }
+const riding=[];
+for(const kind of ['bike','moto'])for(const driven of [false,true])for(const pedaling of [false,true]){
+ const c=make(kind,[1,3,.4,0,0,0,0],driven?'player':'traffic');c.rider={shirt:'#3b4a63',trousers:'#23272e',skin:'#e3b99a',hair:'#2a1d15',sleeves:true};c.pedaling=pedaling;const frames=[];
+ for(const speed of [0,.15,.4,1.6,6,9,-2,0]){c.vx=Math.cos(c.h)*speed;c.vy=Math.sin(c.h)*speed;pool.ride(c,0,new three.Matrix4(),.033,false);frames.push({speed,t:c.anim.t,footDown:c.anim.footDown,duration:c.anim.duration,phase:c.anim.t/c.anim.duration});}
+ riding.push({kind,driven,pedaling,frames});
+}
+const {CycleCranks}=await import('../src/cycleCranks.ts');const crankFrames=[];
+for(const phase of [.25,0,.123,7.89]){const scene=new three.Scene(),cranks=new CycleCranks(scene),frame=new three.Matrix4().makeRotationY(.4).setPosition(1,2,-3);cranks.begin();cranks.add(frame,phase,1);cranks.end();const mesh=scene.children[0];crankFrames.push({phase,frame:[...frame.elements],matrices:Array.from({length:4},(_,i)=>[...mesh.instanceMatrix.array.slice(i*16,i*16+16)])});}
 const tipCases=[];
 for(const [dx,dy,lean] of [[0,0,0],[0,.01,-.2],[0,.010000001,-.2],[0,-.01,.2],[0,-.010000001,.2]]){
  const c=make('bike',[0,0,0,0,0,0,0],'loose');c.lean=lean;tip(c,dx,dy);const first=c.tipped;tip(c,-dx,-dy);tipCases.push({dx,dy,lean,first,second:c.tipped});
 }
 const files=['src/main.ts','src/car.ts','src/figures.ts','src/twoWheelerStreet.ts','public/figures.glb'];
 const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(new URL('../'+f,import.meta.url))).digest('hex')]));
-writeFileSync(new URL('../rust/tests/fixtures/cycle-contact.json',import.meta.url),JSON.stringify({source:'actual collideBodies/jolted/upset/knock/takeImpactDamage, AST main smash/tipBike, null-control arcadeVelocity, CarPool lean/plain matrix; reference-only pure provider, no native activation',hashes,pairs,coast,render,tipCases}));
+writeFileSync(new URL('../rust/tests/fixtures/cycle-contact.json',import.meta.url),JSON.stringify({source:'actual collideBodies/jolted/upset/knock/takeImpactDamage, AST main smash/tipBike, null-control arcadeVelocity, CarPool lean/plain matrix; reference-only pure provider, no native activation',hashes,pairs,coast,render,riding,crankFrames,tipCases}));
 console.log('Exported8 cycle pairs/144 coaststeps/32 renderframes/5 exacttip boundaries');

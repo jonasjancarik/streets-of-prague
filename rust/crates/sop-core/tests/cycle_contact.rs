@@ -220,3 +220,50 @@ fn actual_close_rider_claim_is_transient_and_not_a_city_identity() {
     assert!(c.claim_cycle_rider_seed(u64::MAX).is_err());
     assert!(c.rider_seed.is_none());
 }
+
+#[test]
+fn actual_ride_clock_foot_down_coasting_and_crank_instances() {
+    let f = fixture();
+    for d in f["riding"].as_array().unwrap() {
+        let c = make(
+            d["kind"].as_str().unwrap(),
+            &json!([1., 3., 0.4, 0., 0., 0., 0.]),
+        );
+        let mut w = serde_json::to_value(c).unwrap();
+        w["two_state"]["pedaling"] = d["pedaling"].clone();
+        let mut c: Car = serde_json::from_value(w).unwrap();
+        c.rider = Some(sop_core::crowd::Look {
+            hex: [0, 0, 0, 0],
+            sleeves: true,
+        });
+        for frame in d["frames"].as_array().unwrap() {
+            let speed = frame["speed"].as_f64().unwrap();
+            c.vx = c.h.cos() * speed;
+            c.vy = c.h.sin() * speed;
+            let a = c
+                .advance_cycle_rider(0.033, d["driven"].as_bool().unwrap())
+                .unwrap()
+                .unwrap();
+            compare(&json!(a.time), &frame["t"]);
+            compare(&json!(a.foot_down), &frame["footDown"]);
+            compare(&json!(a.duration()), &frame["duration"]);
+            compare(&json!(a.crank_phase()), &frame["phase"]);
+        }
+        let phase = c.cycle_crank_phase();
+        c.rider = None;
+        assert_eq!(c.advance_cycle_rider(1., false).unwrap(), None);
+        assert_eq!(c.cycle_crank_phase(), phase);
+    }
+    for d in f["crankFrames"].as_array().unwrap() {
+        let m: Vec<_> = d["frame"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap())
+            .collect();
+        let m = glam::DMat4::from_cols_array(m.as_slice().try_into().unwrap());
+        let out =
+            sop_core::driving::cycle::crank_matrices(m, d["phase"].as_f64().unwrap(), 1.).unwrap();
+        compare(&json!(out), &d["matrices"]);
+    }
+}
