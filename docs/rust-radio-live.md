@@ -22,7 +22,7 @@ the request/result/cancel/hostname storage. Actual completion frees returned DNS
 records and releases the OS-owned reference. Synchronous returns consume that
 reference without expecting a callback.
 
-One resolver admits at most four outstanding queries, reserved as two A/AAAA
+One process-wide retained resolver pool admits at most four outstanding queries, reserved as two A/AAAA
 pairs before either submission. ASCII names are capped at 253 bytes. Each result
 walk visits at most 256 records and retains at most 16 addresses; the combined
 request returns at most 32. Query structures and hostname allocations have stable
@@ -37,6 +37,13 @@ bounded records remain owned; no hard OS-completion deadline or early-free claim
 is made. OS DNS allocation, returned record-list allocation and scheduler latency
 are separate from the application input/walk limits. Other platforms remain an
 explicit live transport gate until they have a cancellable resolver.
+
+Every new radio context shares this host-wide budget, including reloads while
+old cancelled queries still await OS completion. Retiring a Sound never resets
+that counter. Capacity refusal survives the real reqwest error chain as a native
+resource outcome, rather than a source network Error. The repeated-context test
+checks production pool sharing and cancelled-ticket retention/refusal/release
+without an external DNS or station request.
 
 Four focused mock-Windows CPU tests cover pin/hostname/result retention after
 cancellation, full-pool refusal, actual late capacity release, synchronous and

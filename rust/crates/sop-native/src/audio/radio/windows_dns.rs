@@ -10,7 +10,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
     task::{Context, Poll},
@@ -21,6 +21,11 @@ const MAX_PENDING: usize = 4;
 const MAX_NAME: usize = 253;
 const MAX_ADDRESSES: usize = 16;
 const MAX_RECORDS: usize = 256;
+static HOST_POOL: OnceLock<Arc<Pool>> = OnceLock::new();
+#[derive(Debug)]
+pub(super) struct Capacity;
+impl std::fmt::Display for Capacity { fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {f.write_str("host radio DNS pending limit")} }
+impl std::error::Error for Capacity {}
 thread_local! {
     // Windows can complete inline during query/cancel. That exact callback must
     // not recursively lock the gate held by its own call. Other-thread callbacks
@@ -52,7 +57,7 @@ impl Default for Resolver {
 }
 impl Resolver {
     pub fn new() -> Self {
-        Self::with_api(Arc::new(Windows))
+        Self { pool: HOST_POOL.get_or_init(|| Self::with_api(Arc::new(Windows)).pool).clone() }
     }
     fn with_api(api: Arc<dyn Api>) -> Self {
         Self {
@@ -97,7 +102,7 @@ impl Resolver {
             self.pool.refused.fetch_add(1, Ordering::Relaxed);
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
-                "radio DNS pending limit",
+                Capacity,
             ));
         }
         let a = Query::pending(self.pool.clone(), name, DNS_TYPE_A);

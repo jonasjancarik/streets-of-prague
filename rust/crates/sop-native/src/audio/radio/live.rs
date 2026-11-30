@@ -70,6 +70,8 @@ pub struct Status {
     pub profile_notices: u64,
     pub decoder: Option<live_workers::DecodeReceipt>,
     pub failed_station: Option<usize>,
+    pub dns_pending_host: usize,
+    pub dns_refused_host: usize,
 }
 impl Prepared {
     /// Loads source radio-preferences once; malformed-resource refusal remains
@@ -160,6 +162,10 @@ use anyhow::Context as _;
 impl Session {
     pub fn status(&self) -> Status {
         let c = self.source.controller();
+        #[cfg(windows)]
+        let dns = self.workers.dns_stats().map(|s| (s.pending,s.refused)).unwrap_or_default();
+        #[cfg(not(windows))]
+        let dns = (0,0);
         Status {
             context: c.context(),
             on: c.station().is_some(),
@@ -179,6 +185,8 @@ impl Session {
             profile_notices: self.profiles,
             decoder: self.last_decode,
             failed_station: self.failed_station,
+            dns_pending_host: dns.0,
+            dns_refused_host: dns.1,
         }
     }
     pub fn station_index(&self) -> Option<i32> {
