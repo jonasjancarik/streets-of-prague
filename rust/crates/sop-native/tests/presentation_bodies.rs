@@ -54,6 +54,102 @@ fn ordinary_body_context_preserves_existing_frame_and_hatch_inputs_exactly() {
 }
 
 #[test]
+fn actual_restored_sedan_body_and_source_exit_keep_original_hatch_separate_without_allocations() {
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 1024).unwrap();
+    let profile = sop_core::vehicle::profiles()
+        .find(|p| {
+            p.class == sop_core::vehicle::FourWheelClass::Sedan
+                && p.variant.as_ref().is_some_and(|v| v.id == "sedan")
+        })
+        .unwrap();
+    let car = Car::from_profile(profile, 1., 2., 0.7).unwrap();
+    let vehicle =
+        CityVehicle::from_restored_four_wheel(&budget, &ids, car, Support::default(), "#aBc123")
+            .unwrap();
+    assert!(vehicle.has_empty_cabin());
+    let id = vehicle.id();
+    let mut game = Game::default();
+    game.car.x = 10000.;
+    game.walker.x = 10000.;
+    let hatch = sop_core::presentation::car_transform(&game.car, &game.car_support, &Flat).unwrap();
+    let mut owner = NativePlayerVehicle::default();
+    owner.prepare_original(&mut game, &Flat).unwrap();
+    let motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    owner
+        .adopt_restored_four_wheel(
+            &mut game,
+            transfer,
+            &motion,
+            &Flat,
+            sop_core::crowd::Look::SOURCE_SELF,
+        )
+        .unwrap();
+    let appearance = ControlledAppearance::from_owner(&game, &owner).unwrap();
+    struct Active;
+    impl Ground for Active {
+        fn ready(&self, x: f64, _: f64) -> bool {
+            x.abs() < 10.
+        }
+        fn height(&self, x: f64, _: f64) -> f64 {
+            assert!(
+                x.abs() < 10.,
+                "must not query parked Hatch/hidden Walker support"
+            );
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    game.walker.x = 10000.;
+    ALLOCS.set(Some(0));
+    for _ in 0..32 {
+        let b = BodyContext::from_owner(
+            &game,
+            &owner,
+            Some(appearance),
+            Some((Key::Foreground, hatch)),
+        )
+        .unwrap()
+        .extract(&Active, true)
+        .unwrap();
+        assert!(b.cycle.is_none());
+        let c = b.city_four_wheel.unwrap();
+        assert_eq!(c.id, id);
+        assert_eq!(c.class, sop_core::vehicle::FourWheelClass::Sedan);
+        assert_eq!(c.lamps, 48);
+        assert_eq!(c.driven_input().model, c.transform.render_matrix_f64());
+        assert_eq!(b.frame.actors[1].transform.origin, hatch.origin);
+        assert_eq!(
+            b.frame.actors[1].model,
+            sop_core::presentation::ModelId::Hatchback
+        );
+        assert!(!b.frame.actors[0].visible);
+    }
+    assert_eq!(ALLOCS.replace(None), Some(0));
+    game.walker.x = game.car.x;
+    game.walker.y = game.car.y;
+    assert!(game.interact(&Active));
+    let b = BodyContext::from_owner(
+        &game,
+        &owner,
+        Some(appearance),
+        Some((Key::Foreground, hatch)),
+    )
+    .unwrap()
+    .extract(&Active, false)
+    .unwrap();
+    assert!(matches!(
+        b.city_four_wheel.unwrap().role,
+        presentation::ControlledRole::Exiting
+    ));
+    assert_eq!(owner.city_id(), Some(id));
+    assert_eq!(b.frame.actors[1].transform.origin, hatch.origin);
+}
+
+#[test]
 fn genuine_controlled_lease_keeps_self_pose_look_and_held_hatch_separate_without_frame_allocations()
 {
     let mut graph = DriveGraph::default();

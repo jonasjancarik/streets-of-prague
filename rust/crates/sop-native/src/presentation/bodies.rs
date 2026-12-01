@@ -32,19 +32,45 @@ impl ControlledAppearance {
             .city_id()
             .context("SELF cycle requires actual city owner")?;
         ensure!(
-            owner.controls(game, Key::City(id)) && game.car.two_wheel().is_some(),
-            "SELF appearance requires actual controlled cycle"
+            owner.city_kind() == Some(game.car.kind()),
+            "controlled body kind mismatch"
         );
-        let rider = game.car.cycle_rider().context("SELF rider Look absent")?;
-        ensure!(rider.seed.is_none(), "SELF must not inherit NPC rider seed");
+        let source_look = if game.car.two_wheel().is_some() {
+            ensure!(
+                owner.controls(game, Key::City(id)),
+                "SELF cycle not controlled"
+            );
+            let rider = game.car.cycle_rider().context("SELF rider Look absent")?;
+            ensure!(rider.seed.is_none(), "SELF must not inherit NPC rider seed");
+            rider.look
+        } else {
+            ensure!(
+                supported_sedan(&game.car),
+                "controlled four-wheel body unsupported"
+            );
+            let profile = game.car.four_wheel().unwrap();
+            let actual = sop_core::vehicle::profile(
+                profile.class,
+                profile.variant.as_ref().map(|v| v.name.as_str()),
+            )
+            .context("actual Sedan variant absent from source catalogue")?;
+            ensure!(
+                actual.variant == profile.variant,
+                "actual Sedan variant identity mismatch"
+            );
+            // Car SELF continues its original foreground controller/wardrobe.
+            owner
+                .controlled_look()
+                .context("genuine controlled SELF appearance absent")?
+        };
         let [r, g, b] =
             HatchAppearance::from_hex(owner.city_paint().context("actual city paint absent")?, 0)?
                 .linear;
         Ok(Self {
             id,
             paint: [r, g, b, 1.],
-            source_look: rider.look,
-            look: AvatarLook::from_hex(rider.look.hex, rider.look.sleeves)?,
+            source_look,
+            look: AvatarLook::from_hex(source_look.hex, source_look.sleeves)?,
         })
     }
 }
@@ -84,15 +110,26 @@ impl<'a> BodyContext<'a> {
             .transpose()?;
         if let Some(id) = owner.city_id() {
             ensure!(
-                owner.controls(game, Key::City(id)) && game.car.two_wheel().is_some(),
+                owner.city_kind() == Some(game.car.kind())
+                    && (game.car.two_wheel().is_some() || supported_sedan(&game.car)),
                 "unsupported controlled body role"
             );
             let a = appearance.context("cold SELF appearance absent")?;
-            let rider = game.car.cycle_rider().context("actual SELF rider absent")?;
-            ensure!(
-                a.id == id && a.source_look == rider.look && rider.seed.is_none(),
-                "SELF appearance/lease/Look mismatch"
-            );
+            ensure!(a.id == id, "SELF appearance lease mismatch");
+            if game.car.two_wheel().is_some() {
+                let rider = game.car.cycle_rider().context("actual SELF rider absent")?;
+                ensure!(
+                    owner.controls(game, Key::City(id))
+                        && a.source_look == rider.look
+                        && rider.seed.is_none(),
+                    "SELF appearance/lease/Look mismatch"
+                );
+            } else {
+                ensure!(
+                    owner.controlled_look() == Some(a.source_look),
+                    "controlled SELF appearance changed"
+                );
+            }
         }
         Ok(Self {
             game,
@@ -123,6 +160,7 @@ impl<'a> BodyContext<'a> {
                 frame,
                 hatch: HatchInput::from_game(self.game, night),
                 cycle: None,
+                city_four_wheel: None,
             });
         };
         let pose = match presentation::car_transform(self.hatch, self.support, world) {
@@ -132,17 +170,55 @@ impl<'a> BodyContext<'a> {
                 .context("unresident parked hatch needs its genuine retained transform")?,
             Err(e) => anyhow::bail!("invalid parked hatch pose: {e:?}"),
         };
-        let mut frame = presentation::try_extract_with_hatch_pose(
+        let active = presentation::car_transform(&self.game.car, &self.game.car_support, world)
+            .map_err(|e| anyhow::anyhow!("actual controlled body pose: {e:?}"))?;
+        let mut frame = presentation::try_extract_with_body_poses(
             self.game,
             self.hatch,
             self.support,
             pose,
+            Some(active),
             world,
         )
         .map_err(|e| anyhow::anyhow!("explicit foreground pose: {e:?}"))?;
-        // SELF is emitted by its detailed controller or actual Look/VAT bank.
-        frame.actors[0].visible = false;
         let c = &self.game.car;
+        if supported_sedan(c) {
+            let role = match self.game.boarding.play {
+                Some(sop_core::boarding::Play::In { .. }) => ControlledRole::Entering,
+                Some(sop_core::boarding::Play::Out { .. }) => ControlledRole::Exiting,
+                None if self.game.driving => ControlledRole::Seated,
+                None => anyhow::bail!("city four-wheel target has no genuine player phase"),
+            };
+            let on = night && (self.game.driving || c.speed() >= 0.5);
+            return Ok(BodyFrame {
+                frame,
+                hatch: HatchInput::from_body(self.hatch, false, night),
+                cycle: None,
+                city_four_wheel: Some(ControlledFourWheel {
+                    id,
+                    class: sop_core::vehicle::FourWheelClass::Sedan,
+                    transform: active,
+                    paint: self.appearance.unwrap().paint,
+                    position: [c.x, c.y],
+                    heading: c.h,
+                    steering: c.steer,
+                    travel: c.travel,
+                    doors: c.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
+                    lamps: u32::from(c.damage_state().map_or(0, |d| d.broken()))
+                        + if on { 16 } else { 0 }
+                        + if c.braking && self.game.driving {
+                            64
+                        } else if on {
+                            32
+                        } else {
+                            0
+                        },
+                    role,
+                }),
+            });
+        }
+        // Cycle SELF is emitted by its detailed controller or actual Look/VAT bank.
+        frame.actors[0].visible = false;
         let ride = c
             .cycle_animation()
             .context("actual driven SELF clock unprepared")?;
@@ -163,6 +239,7 @@ impl<'a> BodyContext<'a> {
             frame,
             hatch: HatchInput::from_body(self.hatch, false, night),
             cycle: Some(mounted),
+            city_four_wheel: None,
         })
     }
 }
@@ -251,6 +328,51 @@ pub struct BodyFrame {
     pub frame: ForegroundFrame,
     pub hatch: HatchInput,
     pub cycle: Option<MountedSelf>,
+    pub city_four_wheel: Option<ControlledFourWheel>,
+}
+fn supported_sedan(c: &Car) -> bool {
+    c.four_wheel().is_some_and(|p| {
+        p.class == sop_core::vehicle::FourWheelClass::Sedan
+            && p.body_style == sop_core::vehicle::BodyStyle::Default
+            && p.variant.as_ref().is_none_or(|v| v.id == "sedan")
+    })
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlledRole {
+    Entering,
+    Seated,
+    Exiting,
+}
+#[derive(Clone, Copy)]
+pub struct ControlledFourWheel {
+    pub id: CityActorId,
+    pub class: sop_core::vehicle::FourWheelClass,
+    pub transform: Transform,
+    pub paint: [f32; 4],
+    pub lamps: u32,
+    pub position: [f64; 2],
+    pub heading: f64,
+    pub steering: f64,
+    pub travel: [f64; 4],
+    pub doors: [f32; 4],
+    pub role: ControlledRole,
+}
+impl ControlledFourWheel {
+    pub fn driven_input(self) -> sop_render::near_city_cars::player::DrivenInput {
+        sop_render::near_city_cars::player::DrivenInput {
+            id: self.id,
+            class: self.class,
+            model: self.transform.render_matrix_f64(),
+            paint: self.paint,
+            lamps: self.lamps,
+            position: self.position,
+            heading: self.heading,
+            steering: self.steering,
+            travel: self.travel,
+            doors: self.doors,
+        }
+    }
 }
 pub struct VisualInput<'a> {
     pub camera: sop_core::Camera,

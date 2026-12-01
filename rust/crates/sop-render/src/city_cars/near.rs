@@ -19,6 +19,7 @@ pub const MAX_INSTANCES: usize = super::MAX_INSTANCES;
 pub const INSTANCE_BYTES: usize = size_of::<HatchPose>();
 pub const MAX_GPU_BYTES: u64 = 32 * 1024 * 1024;
 pub mod drivers;
+pub mod player;
 #[derive(Clone, Copy, Debug)]
 pub struct NearView {
     pub street: bool,
@@ -77,6 +78,7 @@ struct Frame {
     ranges: [Range<u32>; 8],
     status: Status,
     camera: Option<CameraUniform>,
+    player: Option<CityActorId>,
 }
 impl Frame {
     fn new() -> Self {
@@ -92,14 +94,26 @@ impl Frame {
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
             camera: None,
+            player: None,
         }
     }
+    #[cfg(test)]
     fn prepare(
         &mut self,
         camera: Camera,
         view: NearView,
         mounts: &[[f64; 16]; 8],
         instances: &[Instance],
+    ) -> Result<(Status, [Range<u32>; 8])> {
+        self.prepare_with_player(camera, view, mounts, instances, None)
+    }
+    fn prepare_with_player(
+        &mut self,
+        camera: Camera,
+        view: NearView,
+        mounts: &[[f64; 16]; 8],
+        instances: &[Instance],
+        player: Option<&player::DrivenInstance>,
     ) -> Result<(Status, [Range<u32>; 8])> {
         self.pending = true;
         ensure!(
@@ -108,7 +122,7 @@ impl Frame {
         );
         view.validate()?;
         ensure!(
-            instances.len() <= MAX_INSTANCES,
+            instances.len() + usize::from(player.is_some()) <= MAX_INSTANCES,
             "near traffic actor capacity"
         );
         ensure!(
@@ -143,6 +157,10 @@ impl Frame {
             self.ids.push(i.id.encoded());
         }
         self.ids.sort_unstable();
+        if let Some(p) = player {
+            self.ids.push(p.id().encoded());
+            self.ids.sort_unstable();
+        }
         ensure!(
             self.ids.windows(2).all(|w| w[0] != w[1]),
             "duplicate near traffic identity"
@@ -156,10 +174,10 @@ impl Frame {
         self.far.clear();
         self.tagged.clear();
         let mut status = Status {
-            candidates: instances.len(),
+            candidates: instances.len() + usize::from(player.is_some()),
             ..Default::default()
         };
-        for i in instances {
+        for i in instances.iter().copied().chain(player.map(|p| p.instance)) {
             let class = super::class_index(i.class)?;
             let old = self
                 .history
@@ -178,41 +196,57 @@ impl Frame {
                 near: false,
                 motion: None,
             });
-            let reach = f64::from(view.reach) * if h.near { 1.15 } else { 1. };
+            let driven = player.filter(|p| p.id() == i.id);
+            let reach = f64::from(if driven.is_some() {
+                view.reach.max(24.)
+            } else {
+                view.reach
+            }) * if h.near { 1.15 } else { 1. };
             let distance2 =
                 (i.position[0] - camera.eye[0]).powi(2) + (i.position[1] + camera.eye[2]).powi(2);
-            h.near = view.street && distance2 < reach * reach;
+            h.near = driven.map_or(view.street && distance2 < reach * reach, |p| p.near());
+            if let Some(p) = driven {
+                h.motion = p.motion;
+            }
             if h.near {
-                let motion = if let Some(m) = &mut h.motion {
-                    m
+                if let Some(p) = driven {
+                    self.tagged.push(Tagged {
+                        id: i.id,
+                        class,
+                        pose: p.pose.context("controlled close pose missing")?,
+                    });
                 } else {
-                    h.motion = Some(HatchMotion::from_mounts(&mounts[class], i.position)?);
-                    h.motion.as_mut().unwrap()
-                };
-                let wheelbase = (mounts[class][0] - mounts[class][8]).abs();
-                let steering = if i.forward_speed.abs() > 0.25 {
-                    (i.angular_velocity * wheelbase / i.forward_speed)
-                        .atan()
-                        .clamp(-0.55, 0.55)
-                } else {
-                    0.
-                };
-                let mut wheels = motion.update(i.position, i.heading, steering, [0.; 4])?;
-                // Ordinary route traffic has no active Physical/suspension fit.
-                // Positive registration disables that shader branch, as source.
-                wheels.roll[3] = wheels.roll[3].abs();
-                self.tagged.push(Tagged {
-                    id: i.id,
-                    class,
-                    pose: HatchPose {
-                        model: i.model,
-                        paint: [i.paint[0], i.paint[1], i.paint[2], i.lamps as f32],
-                        doors: [0.; 4],
-                        roll: wheels.roll,
-                        level: [0., 0., 0., 1.],
-                        shift: [0.; 4],
-                    },
-                });
+                    let motion = if let Some(m) = &mut h.motion {
+                        m
+                    } else {
+                        h.motion = Some(HatchMotion::from_mounts(&mounts[class], i.position)?);
+                        h.motion.as_mut().unwrap()
+                    };
+                    let wheelbase = (mounts[class][0] - mounts[class][8]).abs();
+                    let steering = if i.forward_speed.abs() > 0.25 {
+                        (i.angular_velocity * wheelbase / i.forward_speed)
+                            .atan()
+                            .clamp(-0.55, 0.55)
+                    } else {
+                        0.
+                    };
+                    let mut wheels = motion.update(i.position, i.heading, steering, [0.; 4])?;
+                    // Ordinary route traffic has no active Physical/suspension fit.
+                    // Positive registration disables that shader branch, as source.
+                    wheels.roll[3] = wheels.roll[3].abs();
+                    self.tagged.push(Tagged {
+                        id: i.id,
+                        class,
+                        pose: HatchPose {
+                            model: i.model,
+                            paint: [i.paint[0], i.paint[1], i.paint[2], i.lamps as f32],
+                            doors: [0.; 4],
+                            roll: wheels.roll,
+                            level: [0., 0., 0., 1.],
+                            shift: [0.; 4],
+                        },
+                    });
+                }
                 status.near += 1;
                 status.class_counts[class] += 1;
             } else {
@@ -414,6 +448,7 @@ impl ReadyNearCityCars {
         self.frame.status = Status::default();
         self.frame.ranges = std::array::from_fn(|_| 0..0);
         self.frame.camera = None;
+        self.frame.player = None;
         for h in &mut self.frame.history {
             h.near = false;
         }
@@ -833,16 +868,42 @@ impl Renderer {
         view: NearView,
         instances: &[Instance],
     ) -> Result<()> {
+        self.update_city_cars_with_player(camera, aspect, view, instances, None)
+    }
+    pub fn update_city_cars_with_player(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        view: NearView,
+        instances: &[Instance],
+        player: Option<&player::DrivenInstance>,
+    ) -> Result<()> {
         self.near_city_cars
             .as_ref()
             .context("near traffic not prepared")?
             .check(self)?;
         let near = self.near_city_cars.as_mut().unwrap();
+        if let Some(p) = player {
+            ensure!(
+                p.owner.same_asset(&near.owner),
+                "controlled body model replaced"
+            );
+            let uniform = CameraUniform::new(camera, aspect);
+            ensure!(
+                uniform.view_projection == p.camera.view_projection
+                    && uniform.eye == p.camera.eye
+                    && p.view.street == view.street
+                    && p.view.reach == view.reach,
+                "controlled packet camera/view mismatch"
+            );
+        }
         let far = self
             .city_cars
             .as_mut()
             .context("far traffic not prepared")?;
-        let (status, ranges) = near.frame.prepare(camera, view, &near.mounts, instances)?;
+        let (status, ranges) =
+            near.frame
+                .prepare_with_player(camera, view, &near.mounts, instances, player)?;
         let (cam, far_status, far_ranges) =
             far.frame
                 .prepare(camera, aspect, &far.bounds, near.frame.far.iter().copied())?;
@@ -862,6 +923,7 @@ impl Renderer {
                 u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
         }
         near.frame.commit(status, ranges, cam);
+        near.frame.player = player.map(|p| p.id());
         if let Some(drivers) = &mut self.near_city_drivers {
             drivers.clear_draws();
         }

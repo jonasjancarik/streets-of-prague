@@ -2,7 +2,13 @@
 #[path = "presentation/bodies.rs"]
 mod bodies;
 use anyhow::{Context, Result};
-pub use bodies::{BodyContext, BodyFrame, ControlledAppearance, VisualInput};
+#[allow(
+    unused_imports,
+    reason = "Additive host packet types; Main wiring is integration-owned"
+)]
+pub use bodies::{
+    BodyContext, BodyFrame, ControlledAppearance, ControlledFourWheel, ControlledRole, VisualInput,
+};
 use sop_app::mvp::Mvp;
 use sop_core::presentation::{ForegroundFrame, ModelId};
 use sop_core::{
@@ -15,6 +21,10 @@ use sop_world::models::avatar::{
     AvatarAction, AvatarController, AvatarDrawPacket, AvatarSeat, AvatarVisualInput,
 };
 use sop_world::models::{ActionSample, BakedSample, BonePalette, PoseEvaluator};
+pub struct CityBodyVisual<'a> {
+    pub source: &'a sop_world::models::near_traffic::PreparedNearTraffic,
+    pub packet: &'a sop_render::near_city_cars::player::DrivenInstance,
+}
 const IDENTITY: BonePalette = [[
     [1., 0., 0., 0.],
     [0., 1., 0., 0.],
@@ -163,7 +173,7 @@ impl ForegroundPoses {
         camera: Camera,
         dt: f64,
     ) -> Result<()> {
-        self.update_detailed_body(renderer, mvp, game, ground, camera, dt, None)
+        self.update_detailed_body(renderer, mvp, game, ground, camera, dt, None, None)
     }
     pub fn update_detailed_with_bodies(
         &mut self,
@@ -181,6 +191,31 @@ impl ForegroundPoses {
             input.camera,
             input.dt,
             Some(input.bodies),
+            None,
+        )
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive host entry; Main integration is owned by root"
+    )]
+    pub fn update_detailed_with_city_body(
+        &mut self,
+        renderer: &mut Renderer,
+        mvp: &Mvp,
+        game: &Game,
+        ground: &impl Ground,
+        input: VisualInput<'_>,
+        city: CityBodyVisual<'_>,
+    ) -> Result<()> {
+        self.update_detailed_body(
+            renderer,
+            mvp,
+            game,
+            ground,
+            input.camera,
+            input.dt,
+            Some(input.bodies),
+            Some(city),
         )
     }
     #[allow(
@@ -196,6 +231,7 @@ impl ForegroundPoses {
         camera: Camera,
         dt: f64,
         bodies: Option<&BodyFrame>,
+        city: Option<CityBodyVisual<'_>>,
     ) -> Result<()> {
         let Some(prepared) = &mvp.detailed_avatar else {
             return Ok(());
@@ -214,8 +250,36 @@ impl ForegroundPoses {
             |b| b.frame,
         );
         let mounted = bodies.and_then(|b| b.cycle);
+        let four_wheel = bodies.and_then(|b| b.city_four_wheel);
+        if let Some(body) = four_wheel {
+            let picture = city
+                .as_ref()
+                .context("actual city body picture required for SELF")?;
+            anyhow::ensure!(
+                picture
+                    .packet
+                    .matches_body(body.id, body.class, body.driven_input()),
+                "SELF city picture body/lease mismatch"
+            );
+            if matches!(body.role, ControlledRole::Seated | ControlledRole::Exiting) {
+                anyhow::ensure!(game.driving, "seated city body has no controlled occupant");
+            }
+            if game.driving && !picture.packet.near() {
+                renderer.detailed_avatar_visible(false)?;
+                controller.release(&prepared.source)?;
+                return Ok(());
+            }
+        }
         let a = game.walker.animation;
-        let seat = if game.driving && mounted.is_none() {
+        let seat = if game.driving && four_wheel.is_some() {
+            let picture = city.as_ref().context("actual city cabin picture absent")?;
+            picture.packet.seat(
+                picture.source,
+                mvp.driver_seats
+                    .as_ref()
+                    .context("source donor bounds absent")?,
+            )?
+        } else if game.driving && mounted.is_none() {
             let formed = mvp
                 .formed_hatch
                 .as_ref()
@@ -280,7 +344,7 @@ impl ForegroundPoses {
         let forward = (glam::DVec3::from_array(camera.target)
             - glam::DVec3::from_array(camera.eye))
         .normalize();
-        let view = if mounted.is_some() {
+        let view = if mounted.is_some() || (four_wheel.is_some() && game.driving) {
             game.car_support.view(ground)
         } else {
             game.walker_support.view(ground)

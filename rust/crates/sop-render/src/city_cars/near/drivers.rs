@@ -69,6 +69,10 @@ impl DriverFrame {
         self.roles.clear();
         for role in roles {
             ensure!(
+                Some(role.id) != frame.player,
+                "controlled SELF cannot use a traffic driver donor"
+            );
+            ensure!(
                 frame.ids.binary_search(&role.id.encoded()).is_ok(),
                 "driver role outside current near traffic ID cohort"
             );

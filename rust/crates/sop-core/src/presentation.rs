@@ -183,6 +183,23 @@ pub fn try_extract_with_hatch_pose(
     pose: Transform,
     world: &impl Ground,
 ) -> Result<ForegroundFrame, ExtractError> {
+    let active = if game.driving && game.car.two_wheel().is_some() {
+        Some(car_transform(&game.car, &game.car_support, world)?)
+    } else {
+        None
+    };
+    try_extract_with_body_poses(game, hatch, support, pose, active, world)
+}
+/// Native explicit original-hatch and currently controlled body poses. The
+/// active pose is used only for the hidden seated SELF root, never model slot2.
+pub fn try_extract_with_body_poses(
+    game: &Game,
+    hatch: &crate::driving::Car,
+    support: &crate::support::Support,
+    pose: Transform,
+    active: Option<Transform>,
+    world: &impl Ground,
+) -> Result<ForegroundFrame, ExtractError> {
     if !hatch
         .four_wheel()
         .is_some_and(|c| c.class == crate::vehicle::FourWheelClass::Hatch && c.variant.is_none())
@@ -200,11 +217,15 @@ pub fn try_extract_with_hatch_pose(
     // The hidden walking figure remains at its mount point in the source.
     // Mounted SELF uses the actual controlled cycle root instead; sampling the
     // old walking support after it leaves residency would stall a ready rider.
-    let mounted = if game.driving && game.car.two_wheel().is_some() {
-        Some(car_transform(&game.car, &game.car_support, world)?)
-    } else {
-        None
-    };
+    if active.is_some_and(|p| {
+        !p.origin
+            .into_iter()
+            .chain(p.axes.into_iter().flatten())
+            .all(f64::is_finite)
+    }) {
+        return Err(ExtractError::NonFinite);
+    }
+    let mounted = if game.driving { active } else { None };
     extract_with_car_pose(game, hatch, support, pose, mounted, world)
 }
 fn extract_with_car_pose(
@@ -255,7 +276,11 @@ fn extract_with_car_pose(
                 model: ModelId::Avatar,
                 transform: Transform::from_render_matrix(matrix),
                 horizontal_velocity: [w.vx, w.vy],
-                support_level: game.walker_support.level,
+                support_level: if mounted.is_some() {
+                    game.car_support.level
+                } else {
+                    game.walker_support.level
+                },
                 visible: !game.driving,
                 animation: AnimationInput {
                     action: Some(w.animation),

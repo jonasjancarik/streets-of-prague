@@ -27,6 +27,12 @@ pub type BonePalette = [[[f32; 4]; 4]; 64];
 /// Opaque immutable asset ownership, distinct from gameplay actor identity.
 #[derive(Clone)]
 pub struct ModelIdentity(Arc<()>);
+impl ModelIdentity {
+    /// Opaque immutable owner equality; no actor identity or GPU lifetime implied.
+    pub fn same_asset(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 /// One foreground instance's reusable evaluation storage. Construct at asset
 /// readiness; share the resulting palette across all passes of that instance.
 pub struct PoseEvaluator {
