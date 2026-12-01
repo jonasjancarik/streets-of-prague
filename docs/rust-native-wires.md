@@ -1,0 +1,175 @@
+# Native tram wires and traction poles
+
+This is the Rust port of `src/wires.ts`: contact wires, sagging span wires, traction poles
+and wall rosettes, built for each tile from its real tram tracks and buildings. The slice
+covers only the standing wires and poles. Root still has to wire it into tile preparation,
+streaming and the renderer, then run the device scenario.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `rust/crates/sop-world/src/tram_wires.rs` | CPU preparation: decoding, source placement and geometry. It uses no crate-internal items. |
+| `rust/crates/sop-render/src/tram_wires.rs` | Retained GPU bank: per-ticket vertex buffers, two pipeline pairs and the material uniform. |
+| `rust/shaders/tram_wires.wgsl` | Wire shader (unlit, fogged) and pole shader (Lambert with `POLE_WEAR`, fogged). |
+| `rust/crates/sop-world/tests/tram_wires.rs` | Carrier: compares against the source on real tiles; boundaries, refusals, caps, cancellation. |
+| `rust/crates/sop-render/tests/tram_wires.rs` | Carrier: naga validation for all profiles; bank ownership, caps, retirement, culling, zero-allocation visit. |
+| `rust/tests/tram-wires-oracle.mjs` and `rust/tests/fixtures/tram-wires.json` | Runs the actual `src/wires.ts` under Node 24 on 16 real tile cases. |
+
+Neither module is declared in a `lib.rs` yet. Each carrier compiles its module with
+`#[path]`.
+
+## What is preserved from the source
+
+- Constants: `WIRE` 5.6, `SPAN` 30, `ACROSS` 8, `REACH` 11, `POLE_OUT` 3.3, `POLE_H` 8.2,
+  `POLE_MAX_OUT` 40, `SLIDE`, `ANCHOR_H` 7, `SAG` 0.35, `THICK` 0.06. The post values
+  `POLE_R`, `TOUGH`, `GIVE` and `POLE_MASS` are kept for later.
+- Inputs follow `src/tiles.ts`:
+  - rails: `t.rails` filtered to `kind === 'tram'`
+  - outlines: grounded buildings (`minh < RAISED`), only `noIpr` ones when `withIpr` and
+    `t.solid` is present, then IPR `solid`, then `solid` landmarks; each takes `rings[0]`
+  - `onRoad`: inside any `road`, `sett` or `dirt` polygon (even-odd `inPoly`)
+  - `own`: the tile box, half-open
+- Track height is the source `trackAt` (`track_height` and `deck_rail_level`). When
+  `deckRails` is absent, the first covering deck is used. When it is present but empty, the
+  track is always on the ground. Otherwise the stretch within 2 m names the level.
+- Algorithm and order:
+  - contact wires are sampled at most 10 m apart and come first
+  - spans start at SPAN/2 along each rail, and spans less than 13.5 m from an earlier one
+    are skipped
+  - `ACROSS` casts find the outer tracks; a wall within `REACH` takes a rosette, otherwise
+    a pole steps off the carriageway in 0.5 m steps up to `POLE_MAX_OUT`
+  - a pole must stand inside the tile; the `SLIDE` offsets are tried in order
+  - each span has 6 sagging segments
+  - `Math.hypot` uses the V8 algorithm
+- Geometry is bit-identical to three.js r187:
+  - the pole is a closed 8x1 cylinder plus an 8x4 sphere, and the rosette is a 0.3 m box
+  - three.js order of operations is kept, including `translate` and normal
+    renormalisation
+  - Float32 storage and `wearH` (local height for poles, 9 for rosettes) match the source
+  - the V8 `sin`/`cos` results for the prototype angles are embedded, so the result does not
+    depend on the platform's libm
+- Every `StandingPole` keeps its source `x, y, z`, its vertex range in `poles` and its span
+  wire's range in `wires`. These are the ranges `knocked()` collapses in the source.
+- Materials:
+  - wires: `MeshBasicMaterial` `#202223`, both sides, unlit, fogged
+  - poles and rosettes: `MeshLambertMaterial` `GALVANISED` with `POLE_WEAR`, front faces,
+    using the `pole_wear` WGSL spliced in from `stop_signs.wgsl`
+  - lighting uses `source_lambert` on source profiles; fog uses `source_apply_fog` on the
+    atmosphere profile
+  - linear colours match three.js `Color` exactly (checked in the fixture)
+
+## CPU API (`sop_world::tram_wires` once exported)
+
+```rust
+let solids = tram_wires::landmark_solids(landmarks_json_or_none, i, j)?;   // tiles.ts marks
+let source = tram_wires::Source::decode(&decoded_tile_json, with_ipr, &solids)?;
+let wires = tram_wires::prepare(&source, &decks /* impl Decks */, |x, y| h_at(x, y), || cancelled())?;
+// or prepare_with(&source, track, terrain, cancelled) with explicit heights
+```
+
+- `PreparedWires { wires: Vec<[f32;3]>, poles: Vec<[f32;7]>, standing, bounds, counts }`.
+  Positions are in render space `(east, height, -north)`. Pole vertices are
+  `[px,py,pz,nx,ny,nz,wear_h]`.
+- Errors are explicit:
+  - `Invalid`: malformed JSON, non-finite coordinates, a building without rings, an empty
+    road polygon, or a non-finite sampled height
+  - `Limit`: input caps, 262144 wire or pole vertices, or the work budget
+  - `Allocation`
+  - `Cancelled`: nothing partial is returned
+- `retained_bytes()` and `gpu_bytes()` are for budget accounting.
+
+## Renderer API (`sop_render::tram_wires` once declared)
+
+- `ReadyTramWires::new(Inputs { device, camera_layout, surface_format, source: Option<SourceTarget>, colours }).await`
+  builds every pipeline, layout and uniform once.
+- `matches(Option<(SourceProfile, samples)>)`: rebuild the bank when this returns false.
+- `install(ticket, Geometry { wires, poles, bounds })` validates, then uploads both streams
+  in one step. It refuses `Duplicate`, and `TileResident` when another generation of the
+  tile is still resident. Limits are `MAX_TILES` 128 and `MAX_GPU_BYTES` 64 MiB. An empty
+  tile is recorded as resident with nothing to draw.
+- `retire(ticket)` removes that exact ticket only. `retire_tile(tile)` removes every
+  generation.
+- `set_wear(&queue, wear)` takes 0..1 (the stop-sign `material.control.z` value) and writes
+  the uniform only when the value changes.
+- `draw(&mut pass, source, view_projection, &mut DrawCounts)` binds groups 1 and 2 only.
+  The caller owns group 0 (camera) and, in source scenes, group 3 (shared light or
+  atmosphere). Culling reuses `Chunk::visible` on each tile's bounds. Drawing creates no
+  resources and allocates nothing; the carrier checks the `visit` path with a counting
+  allocator.
+
+## Integration hunks for Root, in order
+
+1. `sop-world/src/lib.rs`: add `pub mod tram_wires;`. In
+   `sop-world/tests/tram_wires.rs`, replace the `#[path]` module with
+   `use sop_world::tram_wires::*;`. In the sop-render carrier, replace `mod cpu` with
+   `use sop_world::tram_wires as cpu;`.
+2. Tile preparation (`tile_job::build_with_sources`, on the worker):
+   - Decode `Source` from `decoded_metadata`. In the native profile, `with_ipr` is
+     `tile.ipr.is_some()`, since IPR bytes are required when declared and OSM-buildings mode
+     is off.
+   - Get `solids` from landmarks.json. `TileSources::fetch` already reads it but keeps only
+     Hus. Either keep the `solid` polygons per tile there, or call `landmark_solids` with the
+     bytes.
+   - After the `World` exists, call `prepare` with the deck and terrain samplers (see the
+     gaps below).
+   - Keep `wires: Result<Arc<PreparedWires>, String>` on `PreparedTile` and charge
+     `retained_bytes()` to `cpu_budget_bytes`. An error stays an error; never substitute an
+     empty tile.
+   - Have the job's cancellation flag back the `cancelled` closure.
+3. Renderer:
+   - Add `pub mod tram_wires;` and `tram_wires: Option<tram_wires::ReadyTramWires>` to
+     `Renderer`.
+   - Construct the bank after the source scene and lighting are ready, as `prepare_ground_bags`
+     does. Use `SourceTarget { profile, shared_layout, samples }`, where `shared_layout` is the
+     atmosphere layout for `BaseLightingAtmosphereNoPost` and the lighting layout otherwise.
+     `colours` are `linear_rgb(WIRE_SRGB)` and `linear_rgb(POLE_SRGB)`.
+   - Clear the bank in `begin_streaming`.
+   - `shader()` currently reaches the source light prefix through `ground_bags::shader`.
+     Inside the crate, Root may switch it to `source_shaders` directly.
+4. Streaming:
+   - Install with the same ticket right after the tile's page commits
+     (`commit_tile*`), so wires appear with their tile.
+   - Call `retire(ticket)` next to `retire_tile(ticket)`.
+   - A new generation must retire the old ticket first.
+5. Draw:
+   - Legacy pass (`lib.rs`): after the world/stone chunk loops, before `stop_signs`, call
+     `w.draw(&mut pass, false, camera_matrix, &mut counts)`.
+   - Source pass (`source_scene.rs`): after the facade loop resets groups 1 and 2, call
+     `w.draw(&mut pass, true, camera.view_projection, &mut counts)`, then reset groups 1 and 2
+     to `source.empty`.
+   - Add `counts` to `DrawStats`.
+6. Frame: call `set_wear(&queue, dirt)` with the value the stop signs get.
+7. GPU loss or recreation: the new renderer builds a new bank and reinstalls every resident
+   ticket from the retained `Arc<PreparedWires>`. CPU geometry survives; nothing is
+   re-prepared.
+
+## Checks (CPU only)
+
+```
+powershell.exe -NoProfile -File ./scripts/rust.ps1 test -p sop-world -p sop-render --test tram_wires -j 2 --locked --offline
+powershell.exe -NoProfile -File ./scripts/rust.ps1 clippy -p sop-world -p sop-render --test tram_wires -j 2 --locked --offline -- -D warnings
+node rust/tests/tram-wires-oracle.mjs   # regenerates the fixture from src/wires.ts and public/data
+```
+
+The oracle covers 12 ujezd tram tiles (deckRails absent, empty and present) and praha
+22_64 (IPR `solid`, IPR and OSM modes), 51_42 and 44_63. Each tile's input FNV and SHA-256
+are recorded, and the test fails if the local data changes.
+
+## Gaps (not done here)
+
+- **Terrain and deck samplers:** source `hAt` is the composed main-thread ground: relief,
+  TIN, road profile, road surfaces, magistrala, bridge walk and kerbs. Source decks are
+  `onLevels` (land-worker level masks plus `withMagistrala(withRamps(heightSampler))`).
+  Root must provide samplers proven equal to these, possibly `ground_height::Owned::sample`
+  and `levels`/`World::raw_level_height`. This slice does not claim that equivalence. The
+  oracle uses analytic heights.
+- **Landmark solids:** `TileSources` does not keep them yet.
+- **Shadows:** the source casts shadows from wires and poles. The native renderer has no
+  shadow pass yet.
+- **Knocked-down poles:** posts, collision, the falling body and collapsing span ranges are
+  not implemented. Only the metadata is kept.
+- **Countryside tiles:** they have no rails, so they get no wires.
+- **Device scenario:** the native TPV walk and drive along the tracks at eye height and
+  overhead, streaming retirement and GPU recovery belong to Root. No GPU, game or
+  performance run was made here.
