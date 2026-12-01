@@ -222,7 +222,7 @@ pub fn plan(source: &PreparedMetroMarkers, limits: &wgpu::Limits) -> Result<Prep
             && limits.max_storage_buffer_binding_size >= size_of::<GpuData>() as u64
             && limits.max_buffer_size >= source.vertices().len() as u64 * 48
             && limits.max_sampled_textures_per_shader_stage >= 7
-            && limits.max_samplers_per_shader_stage >= 3
+            && limits.max_samplers_per_shader_stage >= 4
             // Camera + material + shared light + source atmosphere.
             && limits.max_uniform_buffers_per_shader_stage >= 4
             && limits.max_inter_stage_shader_variables >= 8
