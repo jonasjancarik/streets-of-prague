@@ -75,3 +75,33 @@ correctness checks without increasing the simulation timestep. It excludes
 launch, captures and other command overhead and establishes no real-time FPS,
 audio playback or device performance qualification. The executable and source
 receipt are frozen separately from subsequent route-query development.
+
+## Live offer, approach and give-up
+
+The next executable (`db256cc9…97b4d5`, source `2bf0f886`) passes the opt-in
+`--vehicle=taxi --taxi-mission-check` observer at
+`docs/evidence/rust-taxi-smoke/1796118956202-18152`. It observes the automatic offer,
+ordinary K/J, two explicit briefing advances while the world keeps moving, then
+follows the actual road graph with ordinary Physical throttle/steering. The
+stopped car reaches 94.39 m from the real pickup. A genuine reserved Crowd person
+appears with supported Source Flee intent, actual Look and a submitted simple-person
+cohort. Pause retains its clock/person/timer; ordinary J/J give-up releases that
+same person at time zero without retiring it, paying money or changing progress.
+Timed exit/cancel/remount, saves, menu/fresh reload and GPU recreation then pass.
+
+Both processes exit cleanly. All 16 captures were reviewed. Offer/briefing text,
+the car and the lifecycle views are readable; the distant overhead cohort capture
+does not qualify an individual passenger's close appearance. Full fare, nearby
+passenger appearance, audio and performance remain open. The run advances 6,500
+fixed steps, including 104.33 unpaused simulated seconds in 4.84 seconds of
+step-command time, with no readiness yields. This is accelerated correctness.
+
+The earlier failed receipts remain unchanged: `1796118554487-4176` waited for
+scripted traffic initialization before allowing its first ordinary step;
+`1796118721577-10184` exhausted the observer's eight full-route evidence files;
+`1796118813019-19116` checked GPU submission before a capture; and
+`1796118890051-27256` required suspension deflection above 1 cm on a smooth road.
+The observer now bootstraps through ordinary steps, keeps eight full route files
+plus bounded hashed summaries, checks submission after capture, and accepts finite
+four-wheel suspension deflections. Actual displacement, speed, yaw, Source gates
+and production readiness checks are retained.

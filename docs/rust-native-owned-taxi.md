@@ -2,8 +2,9 @@
 
 This checked CPU prerequisite is now integrated with the actual mission consumers
 and load/input gates; see [application integration](rust-native-taxi-integration.md).
-Live game pictures, audio playback and the complete fare milestone still require
-their real acceptance runs. The current downloadable preview predates this slice.
+The first live lifecycle and its reviewed game pictures are recorded there;
+audio playback and the complete fare milestone still require their real runs.
+The current downloadable preview predates this slice.
 
 The only new profile is actual Source `taxi`, `BodyStyle::Default`, variant
 `Schade|Avanta|1.5 T`, ID `taxi`. Null, every other Taxi variant, other engines and
@@ -101,9 +102,10 @@ $a=@('test','-p','sop-native','--test','native_four_wheel_scene','taxi','--locke
 & ./scripts/rust.ps1 @a
 ```
 
-Root must keep this commit unmerged until real Source places, all-Look passenger
-render resources, runtime/dialog/HUD/progress ownership, actual input and loads
-are connected. Later acceptance is ordinary real Taxi entry/briefing/passenger
-controls, Physical drive, save/menu/fresh load and GPU lifecycle on the integrated
-build. No GPU/game/device/audio-output/performance run or release claim was made
-in this lane; natural constructor RNG/global-session parity remains separate.
+This prerequisite was held until real Source places, all-Look passenger render
+resources, runtime/dialog/HUD/progress ownership, actual input and loads were
+connected. Root then qualified the ordinary owned-body lifecycle on the integrated
+build; the linked integration record distinguishes that evidence from ongoing
+briefing/passenger/fare acceptance. No GPU/game/device/audio-output/performance
+run or release claim was made in this CPU lane; natural constructor RNG/global-session
+parity remains separate.
