@@ -13,7 +13,7 @@ import {fixedStepper} from './rust-fixed-steps.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {observeCourier,mission,carry,assertSaved,assertPersisted,selfTest as contractTest} from './rust-courier-check.mjs';
-import {originalHatch} from './rust-courier-route.mjs';
+import {originalHatch,routeSummary} from './rust-courier-route.mjs';
 const root=resolve(import.meta.dirname,'..');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -121,12 +121,12 @@ export async function main(argv){
     const fresh=s.cycles.contacts.bags.filter(b=>!prior.has(b.bag_id)&&b.colour===colour);assert.equal(fresh.length,1,'real orange ground bag lease absent/ambiguous');const bag=fresh[0];
     assert(Math.hypot(bag.x-dropFrom[0]-.7*Math.cos(h),bag.y-dropFrom[1]-.7*Math.sin(h))<1e-6,'putdown did not use Source .7m offset');
     s=await shot('courier-orange-ground-eye','eye',{pitch:-.85});assert(s.capture_draw.ground_bag_draws>0);await call({op:'interact'});s=await call({op:'status'});carry(s,colour);
-    assert(!s.cycles.contacts.bags.some(b=>b.bag_id===bag.bag_id),'pickup duplicated retained ground bag');await walk(exit);await board();
+    assert(!s.cycles.contacts.bags.some(b=>b.bag_id===bag.bag_id),'pickup duplicated retained ground bag');await walk(exit);s=await board();
     mark('courier-ordinary-putdown-pickup-remount',s);return {performed:true,exit,away,bag,source_offset:.7};
   }
   function recordRoute(way){const raw=JSON.stringify(way),i=directions.length,bytes=Buffer.byteLength(raw);assert(i<512&&bytes<=2*1024*1024);
     const file=i<8?`courier-directions-${i}.json`:null;if(file)writeFileSync(join(out,file),raw,{flag:'wx'});
-    const r={index:i,file,stored:file!==null,bytes,sha256:hash(raw),revision:way.revision,from:way.from,goal:way.goal,gap:way.gap,length:way.length};directions.push(r);return r;}
+    const r={index:i,file,stored:file!==null,bytes,sha256:hash(raw),...routeSummary(way)};directions.push(r);return r;}
   async function save(){let s=await call({op:'status'}),until=Date.now()+15000;while(s.save.busy&&Date.now()<until){await sleep(30);s=await call({op:'status'});}assert(!s.save.busy);
     const before=s.save.completed;await call({op:'save'});until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>before)break;await sleep(30);}while(Date.now()<until);
     assert(!s.save.busy&&s.save.completed>before);assert(/^hand:\d+$/.test(s.save.last_slot)&&s.save.last_slot!==seedSlot);

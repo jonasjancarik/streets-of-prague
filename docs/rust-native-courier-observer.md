@@ -145,3 +145,21 @@ is excluded only from the evidence tally. Forward driving is not claimed for
 reverse travel. A CPU replay of the preserved first input changes throttle from
 +1 to -1 with the same actual steering magnitude .43606; this is a control
 calculation check, not a Physics or live-game qualification.
+
+Repeat `1796128282049-44856` reached the genuine pickup and orange carried bag,
+then passed ordinary exit, putdown, pickup and remount. It did **not** complete
+the job: the delivery DriveWay ended 39.867832m from Anděl, outside Source's 12m
+goTo radius. Its actual reply is retained at `last.json.last.drive_route` (the
+file is a wrapper, not the reply itself): ready/reached, 2,028.48m, 32 edges,
+endpoint `(-4498.676608,1326.744004)`, goal `(-4496.960345,1366.574877)`.
+That is a real pedestrian-access dependency, not authority to loosen the
+Source gate or drive a fabricated final segment. A genuine walking-route query
+and ordinary dismount/walk are the next integration requirement.
+
+The pickup also recorded **370 actual collisions** and damage `0.7247349638`;
+its 20 replans and mixed reverse/forward travel are not a clean-driving claim.
+Leg receipts now report actual before/after collision/damage values and deltas.
+Every queried reply's bounded hash/state/endpoint summary is recorded before
+validation, so rejected endpoints remain apparent in `result.json`, without
+duplicating the retained raw command status. Bag-remount trace uses the actual
+returned boarding status rather than the earlier pickup snapshot.

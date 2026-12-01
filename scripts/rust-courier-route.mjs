@@ -4,6 +4,12 @@ import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {routeReadiness,usableWay} from './rust-taxi-route-check.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const distance=(s,p)=>Math.hypot(s.game.car.x-p[0],s.game.car.y-p[1]);
+export function routeSummary(reply){
+  assert(reply&&typeof reply==='object'&&!Array.isArray(reply),'actual directions reply absent');
+  return {state:reply.state,revision:reply.revision,from:reply.from,goal:reply.goal,reached:reply.reached,gap:reply.gap,length:reply.length,
+    points:reply.points?.length,first_point:reply.points?.[0],last_point:reply.points?.at(-1),edges:reply.edges?.length,
+    kind:reply.kind,reason:reply.reason,point:reply.point,tile:reply.tile};
+}
 export function originalHatch(s,{occupied=true}={}){
   const p=s.player_vehicle;
   assert.equal(s.game.car.class,'hatch','classic observer requires the genuine original Hatch');
@@ -34,6 +40,9 @@ export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep
   let s=await call({op:'status'}),m=mission(s),way,segment=1,best=0,stalled=0,steps=0,queries=0;
   const body=originalHatch(s),run=m.run,done=m.progress.courier_done,start=Date.now(),directions=[],wait={polls:0,steps:0,wall_ms:0};
   let direction=0,stopping=false;
+  const physicalBefore={collisions:s.game.collisions,damage:s.game.car.damage};
+  const physical=()=>({before:physicalBefore,after:{collisions:s.game.collisions,damage:s.game.car.damage},
+    collision_delta:s.game.collisions-physicalBefore.collisions,damage_delta:s.game.car.damage-physicalBefore.damage});
   const motion={forward_control_steps:0,reverse_control_steps:0,direction_change_brake_steps:0,observed_forward_distance:0,observed_reverse_distance:0,decisions:[],
     distance_method:'RPC-endpoint center chords signed by mean actual body heading; substeps not reconstructed'};
   const complete=()=>{m=mission(s);return m.state==='idle'||m.step!==stage;};
@@ -62,18 +71,20 @@ export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep
         if(complete())break;
         assert(queries<256,'bounded Courier authoritative directions exhausted');
         const clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});queries++;
+        // Keep the actual reply's bounded hash/endpoint summary even when a
+        // subsequent Source endpoint/readiness check refuses to drive it.
+        const stored=recordRoute(s.drive_route);assert(stored.bytes<=2*1024*1024&&stored.sha256);
+        directions.push({...routeSummary(s.drive_route),...stored});
         assert.equal(s.progress.clock,clock,'read-only directions advanced Source clock');
         const readiness=routeReadiness(s,mission(s).target);
         if(readiness==='pending'){way=undefined;continue;}
         if(s.drive_route?.state==='missing'&&readiness==='legacy'){await advance({handbrake:true},6);await sleep(10);continue;}
         way=usableWay(s,goal,10);segment=1;
-        const stored=recordRoute(way);assert(stored.bytes<=2*1024*1024&&stored.sha256);
-        directions.push({revision:way.revision,from:way.from,goal:way.goal,gap:way.gap,length:way.length,edges:way.edges.length,points:way.points.length,...stored});
         const chosen=routeDirection(s,way.points),c=s.game.car,along=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);
         stopping=(direction!==0&&chosen!==direction&&Math.hypot(c.vx,c.vy)>.1)||chosen*along<-.1;
         direction=chosen;motion.decisions.push({query:queries,revision:way.revision,point:[c.x,c.y],body_heading:c.h,first_tangent:Math.atan2(way.points[1][1]-way.points[0][1],way.points[1][0]-way.points[0][0]),direction:chosen===-1?'reverse':'forward',stop_before_change:stopping});
         best=station(s,way,segment);stalled=0;
-        if(directions.length===1)mark(`courier-${stage}-actual-route`,s);
+        if(motion.decisions.length===1)mark(`courier-${stage}-actual-route`,s);
       }
       assert(segment<way.points.length,`actual road endpoint remains outside Courier 12m range (${distance(s,goal)}m); no off-road shortcut`);
       if(stopping){await advance({handbrake:true},1);motion.direction_change_brake_steps++;stopping=Math.hypot(s.game.car.vx,s.game.car.vy)>.1;continue;}
@@ -86,8 +97,8 @@ export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep
     }
     m=mission(s);assert(stage===1?m.state==='on'&&m.run===run&&m.step===2:m.state==='idle'&&m.progress.courier_done===done+1,`actual Courier ended without the requested Source transition: ${JSON.stringify(m)}`);
     mark(`courier-${stage}-source-transition`,s);
-  }finally{mark(`courier-${stage}-route-summary`,{...s,courier_route:{stage,goal,steps,queries,wait,directions,motion}});}
-  return {stage,goal,steps,queries,wait,directions,motion,point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
+  }finally{mark(`courier-${stage}-route-summary`,{...s,courier_route:{stage,goal,steps,queries,wait,directions,motion,physical:physical()}});}
+  return {stage,goal,steps,queries,wait,directions,motion,physical:physical(),point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
 }
 export async function selfTest(){
   const s={game:{car:{class:'hatch'},driving:true,boarding:{play:null}},player_vehicle:{id:null,controlled:false,key:2**32+2},pause_menu:{scene_epoch:1}};
@@ -107,4 +118,10 @@ export async function selfTest(){
   const arrival=await driveCourierLeg(context,{stage:1,goal:[10,0]});assert.equal(arrival.steps,1);assert.deepEqual(counts,[{input:{handbrake:true},count:1}]);
   current={...near,route_navigation:{requested:true,ready:false,preparing:false,error:null,from:[0,0],goal:[100,0]},m:{...near.m,target:[100,0]}};
   await assert.rejects(driveCourierLeg(context,{stage:1,goal:[100,0]}),/blocked without pending work/);
+  const rejected={state:'ready',revision:2,from:[0,0,0],goal:[100,0],reached:true,gap:40,length:60,points:[[0,0],[60,0]],stations:[0,60],levels:[0,0],edges:[{id:'source',speed:9}]};
+  const kept=[];let calls=0;
+  current={...near,navigation:{revision:2},game:{...near.game,car:{...near.game.car,h:0},car_support:{level:0}},m:{...near.m,target:[100,0]}};
+  await assert.rejects(driveCourierLeg({...context,call:async command=>{calls++;return command.op==='drive_route'?{...current,drive_route:rejected}:current;},recordRoute:reply=>{kept.push(reply);return{bytes:500,sha256:'actual-test-hash'};}},{stage:1,goal:[100,0]}),/actual drivable endpoint/);
+  assert.equal(calls,2);assert.equal(kept[0],rejected,'rejected actual endpoint reply was lost');
+  assert.equal(routeSummary(rejected).gap,40);assert.deepEqual(routeSummary(rejected).last_point,[60,0]);
 }
