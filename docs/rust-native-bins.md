@@ -138,3 +138,55 @@ and device recreation are still integration-owner acceptance, not CPU test claim
 Focused CPU checks cover both canonical LODs/UVs/owners, source polygon holes,
 road exclusion, duplicate retention, ordered fallible heights, caps, cancellation,
 foreign map owner, real 2_1 rows/heights and old entry remaining unrequested.
+
+## Connected route check
+
+The existing route observer optionally checks this family. For the actual device
+owner, after building the intended binary:
+
+```powershell
+node scripts/rust-route-smoke.mjs --bins-check --fast --device-loss --seed-profile=docs/evidence/rust-traffic-smoke/1796071307065-18068/profile
+```
+
+`--binary=PATH`, `--facade-cache=DIR` and the existing compatible route flags
+remain available. This check requires a genuine noon on-foot Újezd hand:1 seed;
+it copies the raw slot into its fresh profile and does not change source data,
+place actors, alter the clock or invent furniture. The radio/occupied-restore
+branches return before driving the complete route and cannot qualify bins.
+
+On the eastbound Petrinska segment, actual Physical controls brake before the
+corner. Captures `bins-road-third`/`bins-road-top` inspect both source LODs. A
+normal timed E exit records its real door anchor; ordinary steering/throttle
+then walk across the clear road to `(78,-211)`. The current raw 2_1 metadata
+places this point outside all grounded building rings and inside the road;
+runtime World support and collision feedback remain authoritative. The observer
+fails on an obstructed or stalled walk instead of substituting a position.
+The Walker turns toward the actual Float32 row 906 and uses ordinary look input
+for `bins-close-third`, `bins-pedestrian-eye` and `bins-close-top`. Eye is genuinely
+on foot, at the actual supported 1.5–1.95 m height with its existing 55-degree
+lens. It returns to the copied exit anchor, completes ordinary timed remount of
+the original Hatch and continues the existing >450 m drive, pause, save and
+fresh-process resume. A real saved-games menu reload is also checked; optional
+`--device-loss` reuses the existing cold reconstruction scenario before any of
+these near-bin views.
+
+CPU receipt checks require genuine eligible rows 905/906 and rejection of row
+826. Source JSON, survey, tile/height, authored geometry/metadata, atlas and
+observer hashes plus raw/Float32 mapped rows are recorded. Catalogue totals
+are separate from visible instances. Every captured bin view checks actual
+draw counters and the selected street/overview mode, with no global draw
+requirement at cold cameras that can legitimately face away. The status exposes
+only eight sampled visible row IDs: when the visible cohort is at most eight,
+906 must be present; for a larger cohort, `target_row_in_sample` and
+`row_sample_complete` explicitly preserve that diagnostic limit. Images still
+need TPV, pedestrian-Eye and normal-overhead review; a truncated ID sample is
+not a complete target-visibility proof. GPU/source/view/tile errors fail the run.
+No timing, full furniture inference, collision stamping or shadow qualification
+is implied.
+
+The script-only CPU checks need no native binary, scene or GPU:
+
+```powershell
+node --check scripts/rust-route-smoke.mjs
+node scripts/rust-route-smoke.mjs --self-test-bins
+```

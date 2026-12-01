@@ -1,8 +1,10 @@
 // Playable native integration, not a performance or audible-loudness qualification.
 // Build the current release first, then: node scripts/rust-route-smoke.mjs
 // Optional --binary=PATH. The only launched game is this script's owned child.
+// --bins-check adds an ordinary pedestrian inspection to the noon route.
+// --self-test-bins checks only source inputs/observer logic, without launching.
 import {spawn} from 'node:child_process';
-import {mkdirSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
+import {mkdirSync, writeFileSync, readFileSync, existsSync, statSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
@@ -14,6 +16,8 @@ import {checkRadio} from './rust-smoke-radio.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 
 const root = resolve(import.meta.dirname, '..');
+// CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
+if(process.argv.includes('--self-test-bins')) { selfTestBins(); process.exit(0); }
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
@@ -25,11 +29,16 @@ const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 const wireCheck = process.argv.includes('--wire-check');
 const cockpitCheck = process.argv.includes('--cockpit-check');
 const audioRangeCheck = process.argv.includes('--audio-range-check');
+const binsCheck = process.argv.includes('--bins-check');
 const menuLang = option('menu-lang');
 const seedProfile = option('seed-profile');
 assert(!menuLang || menuLang === 'cs', 'this observer supports a canonical Czech menu preference');
 assert(!(fast && radioCheck), 'live radio requires real output and wall time');
 assert(!(radioCheck && occupiedRestoreCheck), 'select one occupied restore scenario');
+assert(!binsCheck || (seedProfile && !radioCheck && !occupiedRestoreCheck),
+  '--bins-check requires a genuine noon --seed-profile and the complete route branch');
+const binReference = binsCheck ? readBinReference() : null;
+const binCaptures = [];
 const expectedSamples = Number(option('samples') ?? 4);
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out), 'fresh evidence only');
@@ -65,6 +74,7 @@ function record(label, s = last) {
     follow: s.follow_camera, settings: s.audio_settings, audio: {device: s.audio.device,
       on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
     preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material, wires: s.wires, cockpit:s.cockpit,
+    bins: binsCheck ? s.bins : undefined,
     save: s.save, progress: s.progress});
 }
 const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walker.x, s.game.walker.y];
@@ -80,6 +90,7 @@ function valid(s) {
   assert.equal(s.game.collisions, 0, 'unintended route collision');
   assert(s.detailed_avatar.gpu_ready, 'detailed avatar disappeared');
   if (s.tile_errors?.length) assert.fail(`streamed tile errors: ${JSON.stringify(s.tile_errors)}`);
+  if(binsCheck) checkBinErrors(s);
   const tile = tileAt(...actor(s));
   if (!tiles.has(tile)) { tiles.add(tile); record(`entered-${tile}`, s); }
   return s;
@@ -96,12 +107,104 @@ async function ready(label) {
     const s = await call({op: 'status'});
     if (s.ready && s.graphics?.ready && !s.graphics.initializing && !s.restoring && s.ground_ready
       && !s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted && !s.save.busy
-      && (!wireCheck || wireReady(s))) {
+      && (!wireCheck || wireReady(s)) && (!binsCheck || binsReady(s))) {
       valid(s); record(label, s); return s;
     }
+    if(binsCheck) checkBinErrors(s);
     await sleep(50);
   }
   throw Error(`native readiness timeout: ${label}`);
+}
+function readBinReference() {
+  const files={
+    index:'public/data/ujezd_now/index.json', catalogue:'public/data/ujezd_now/street-furniture.json',
+    survey:'public/data/ujezd_now/lamps.bin.gz', tile:'public/data/ujezd_now/tiles/2_1.json',
+    heights:'public/data/ujezd_now/tiles/2_1.height.bin.gz',
+    geometry:'rust/assets/furniture-bins-v1.bin.gz', metadata:'rust/assets/furniture-bins-v1.json',
+    atlas:'public/furniture-surfaces.webp', observer:'scripts/rust-route-smoke.mjs',
+  };
+  const raw={};const hashes={};
+  for(const [key,path] of Object.entries(files)) {
+    const file=join(root,path);assert(statSync(file).size<=16*1024*1024,'bounded source input');
+    raw[key]=readFileSync(file);hashes[key]={path,bytes:raw[key].length,sha256:createHash('sha256').update(raw[key]).digest('hex')};
+  }
+  const source=JSON.parse(raw.catalogue),index=JSON.parse(raw.index),tile=JSON.parse(raw.tile),model=JSON.parse(raw.metadata);
+  assert.equal(source.kinds[0],'bin');assert.equal(model.kind,1);
+  assert.deepEqual(model.counts,[3984,108]);assert.deepEqual(model.strides,[44,36]);
+  assert.equal(hashes.atlas.sha256,model.atlas.sha256,'actual source atlas changed');
+  const expected=[[905,80.6,-206,93],[906,81.3,-214.2,92],[826,-6,-158.8,272]];
+  const rows=expected.map(([row,x,y,angle])=>{
+    assert.deepEqual(source.points[row],[x,y,0,angle],'actual mapped row changed: re-audit route instead of inventing placement');
+    const point=[Math.fround(x),Math.fround(y)],degrees=Math.fround(angle);
+    assert.equal(`${Math.floor((point[0]+index.origin[0])/index.tile)}_${Math.floor((point[1]+index.origin[1])/index.tile)}`,'2_1');
+    return {row,raw:source.points[row],point,degrees,eligible:row!==826};
+  });
+  // Current 2_1 has no authored solid replacement. Its real fallback outlines
+  // make the road crossing clear; live support/collision checks remain authoritative.
+  assert(!Object.hasOwn(tile,'solid'),'source solid policy changed: re-audit this walking corridor');
+  const walkingPoint=[78,-211];
+  const ring=(p,r)=>{let inside=false;for(let i=0,j=r.length-1;i<r.length;j=i++) {
+    const a=r[i],b=r[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;
+  }return inside;};
+  const polygon=(p,r)=>ring(p,r[0])&&!r.slice(1).some(h=>ring(p,h));
+  assert(!tile.buildings.some(b=>(b.minh??0)<3&&polygon(walkingPoint,b.rings)),'walking target is in a real building');
+  assert(tile.roads.road.some(r=>polygon(walkingPoint,r)),'audited target left the actual road');
+  for(const r of rows.filter(r=>r.eligible))assert(tile.roads.pavement.some(p=>polygon(r.point,p)),'actual bin no longer lies on source pavement');
+  assert(tile.roads.road.some(p=>polygon(rows[2].point,p)),'rejected spawn row is no longer covered by the source road');
+  return {profile:'mapped_bins_only',files:hashes,source_model:model,rows,walking_point:walkingPoint,
+    source_wear:1,source_solid_present:false,scope:'source rows/provenance and outline audit; live World support/collision still required'};
+}
+function checkBinErrors(s) {
+  const b=s.bins;
+  if(s.ready)assert(b,'--bins-check requires the native bin status contract');
+  if(!b)return;
+  for(const [where,error] of [['source',b.source_error],['view',b.view_error],['catalogue',b.cpu?.catalogue_error],['gpu',b.gpu?.error]])
+    assert(!error,`bins ${where}: ${JSON.stringify(error)}`);
+  for(const t of b.cpu?.tiles??[])assert(t.ready&&!t.error,`bins tile receipt failed: ${JSON.stringify(t)}`);
+}
+function binsReady(s) {
+  checkBinErrors(s);const b=s.bins,c=b?.cpu;
+  const t=c?.tiles?.find(t=>t.ticket.tile[0]===2&&t.ticket.tile[1]===1);
+  return c?.requested&&c.profile==='mapped_bins_only'&&c.catalogue_rows>0&&c.catalogue_bytes>0
+    &&t?.ready&&t.rows.includes(905)&&t.rows.includes(906)&&!t.rows.includes(826)
+    &&b.source_cpu_bytes>0&&b.gpu?.ready&&b.gpu.bytes===1642836&&b.gpu.cpu_bytes>0;
+}
+function binResources(s) {
+  assert(binsReady(s),'authentic bin catalogue, eligible2_1 receipts and source GPU bank not ready');
+  const b=s.bins;
+  return {source_cpu_bytes:b.source_cpu_bytes,catalogue_rows:b.cpu.catalogue_rows,
+    catalogue_bytes:b.cpu.catalogue_bytes,gpu_bytes:b.gpu.bytes,renderer_cpu_bytes:b.gpu.cpu_bytes};
+}
+function checkBinDraw(s,view,row,samples) {
+  binResources(s);const f=s.bins.gpu.frame,d=s.capture_draw;
+  assert.equal(s.capture_samples,samples);
+  assert(f.visible>0,'actual source bin frame is empty');
+  // rows is deliberately only the first eight, not the complete visible ID list.
+  // A larger cohort needs image review; do not hot-sort it to satisfy an observer.
+  if(f.visible<=8)assert(f.rows.slice(0,f.visible).includes(row),'actual target source row was not in the complete small visible frame');
+  assert.equal(f.street,view!=='overhead','source bin LOD does not match the actual camera view');
+  assert(d?.furniture_bin_draws>0&&d.furniture_bin_instances===f.visible,'capture did not submit the published bin instances');
+}
+function binWalkInput(w,target) {
+  const distance=Math.hypot(target[0]-w.x,target[1]-w.y);
+  const error=Math.atan2(Math.sin(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h),Math.cos(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h));
+  return {steer:Math.max(-1,Math.min(1,error*2)),throttle:Math.abs(error)<.6?Math.min(.65,distance*1.2):0};
+}
+function selfTestBins() {
+  const ref=readBinReference();assert.deepEqual(ref.rows[1].point,[Math.fround(81.3),Math.fround(-214.2)]);
+  const s={bins:{source_error:null,view_error:null,source_cpu_bytes:1200000,cpu:{requested:true,profile:'mapped_bins_only',
+    catalogue_error:null,catalogue_rows:100,catalogue_bytes:2000,tiles:[{ticket:{tile:[2,1]},ready:true,rows:[905,906]}]},
+    gpu:{ready:true,error:null,bytes:1642836,cpu_bytes:340000,frame:{visible:2,rows:[905,906,0,0,0,0,0,0],street:true}}},
+    capture_samples:4,capture_draw:{furniture_bin_draws:1,furniture_bin_instances:2}};
+  checkBinDraw(s,'eye',906,4);s.bins.gpu.frame.street=false;checkBinDraw(s,'overhead',906,4);
+  s.bins.gpu.frame.street=true;assert.throws(()=>checkBinDraw(s,'overhead',906,4));
+  s.bins.view_error='actual rejected owner';assert.throws(()=>binsReady(s));s.bins.view_error=null;
+  s.bins.cpu.tiles[0].rows.push(826);assert(!binsReady(s));s.bins.cpu.tiles[0].rows.pop();
+  s.capture_draw.furniture_bin_instances=1;assert.throws(()=>checkBinDraw(s,'eye',906,4));
+  s.bins.gpu.frame={visible:29,rows:[1,2,3,4,5,6,7,8],street:true};
+  s.capture_draw.furniture_bin_instances=29;checkBinDraw(s,'eye',906,4);
+  for(const h of [-Math.PI,-1,0,1,Math.PI]){const i=binWalkInput({x:0,y:0,h},[3,1]);assert(Math.abs(i.steer)<=1&&i.throttle>=0&&i.throttle<=.65);}
+  console.log('Passed CPU bin source rows, Float32 ownership, real outline audit and draw/status observer checks; no game/GPU launched.');
 }
 function wireReady(s) {
   const wire=s.wires, cpu=wire?.cpu;
@@ -219,6 +322,7 @@ async function capture(name, view) {
     }
     assert(ready,'standing wire capture readiness did not converge');
   }
+  const binStatus=binsCheck?valid(await call({op:'status'})):null;
   await call({op: 'capture', path: join(out, `${name}.png`)});
   const captured=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert.equal(captured.capture_samples,expectedSamples,'capture used a different HDR sample count');
@@ -239,6 +343,20 @@ async function capture(name, view) {
     assert.equal(c.render.city,null,'original Hatch view selected a city body');
     if(active){assert.equal(captured.camera.fov,55);assert.equal(captured.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(Math.abs(c.local_eye[0]+.04)<1e-6&&Math.abs(c.local_eye[1]-1.28)<1e-6&&Math.abs(c.local_eye[2]+.42)<1e-6,'source Hatch VR-seat anchor changed');}
   }
+  if(binsCheck) {
+    // Capture JSON is a draw record. Bind it to actual live status, rather than
+    // passing metadata to valid() and pretending absent gameplay fields exist.
+    assert.deepEqual(captured.game,binStatus.game,'bin capture/status gameplay snapshot mismatch');
+    const observed={...binStatus,...captured};binResources(observed);
+    if(name.startsWith('bins-'))checkBinDraw(observed,view,906,expectedSamples);
+    assert(binCaptures.length<32,'bounded bin capture receipts');
+    binCaptures.push({name,view,camera:captured.camera,bins:observed.bins,draw:captured.capture_draw,
+      target_row:906,target_row_in_sample:observed.bins.gpu.frame.rows.slice(0,Math.min(8,observed.bins.gpu.frame.visible)).includes(906),
+      row_sample_complete:observed.bins.gpu.frame.visible<=8,
+      actor:actor(binStatus),generation:binStatus.graphics.generation});
+    return observed;
+  }
+  return captured;
 }
 async function saved(name) {
   await call({op: 'save', slot: name});
@@ -323,6 +441,62 @@ function pursuit(s, segment, start) {
     steer: clamp((Math.atan(2.42 * curve) + .0027 * v * v * curve) / range)}};
 }
 
+async function walkBinsTo(target,label) {
+  let s=valid(await call({op:'status'}));assert(!s.game.driving&&!s.game.boarding.play);
+  let best=Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1]),sinceProgress=0;
+  for(let i=0;i<1200&&Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1])>.25;i++) {
+    s=await steps({...binWalkInput(s.game.walker,target),handbrake:true});
+    const distance=Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1]);
+    if(distance<best-.08){best=distance;sinceProgress=0;}else sinceProgress++;
+    assert(sinceProgress<240,`${label}: ordinary walking is obstructed; no fallback placement is allowed`);
+    assert(!s.game.driving&&!s.game.boarding.play,'bin inspection unexpectedly boarded a vehicle');
+  }
+  assert(Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1])<=.25,`${label}: bounded walk did not arrive`);
+  s=await steps({handbrake:true},30);record(label,s);return s;
+}
+async function turnBinsTo(target) {
+  let s=valid(await call({op:'status'}));
+  for(let i=0;i<180;i++) {
+    const w=s.game.walker,error=wrap(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h);
+    if(Math.abs(error)<.01)return s;
+    s=await steps({steer:Math.max(-1,Math.min(1,error/(4.2/60))),handbrake:true});
+  }
+  assert.fail('bounded ordinary Walker turn did not face the authentic bin');
+}
+async function inspectMappedBins(s) {
+  const resources=binResources(s),walked=s.game.distance_walked;
+  for(let i=0;i<240&&speed(s)>.1;i++)s=await steps({handbrake:true});
+  s=await steps({handbrake:true},60);assert(speed(s)<.1,'ordinary brake did not stop for bins');
+  assert(s.game.car.x>65&&s.game.car.x<77&&s.game.car.y<-207&&s.game.car.y>-219,'bin stop left the actual audited road corridor');
+  const parked=[s.game.car.x,s.game.car.y,s.game.car.h];record('bins-braked-on-route',s);
+  await capture('bins-road-third','third');await capture('bins-road-top','overhead');
+  s=await call({op:'interact'});assert(s.game.boarding.play?.kind==='out','bin inspection must use timed ordinary E exit');
+  for(let i=0;i<360&&(s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
+  assert(!s.game.driving&&!s.game.boarding.play,'ordinary bin-view exit did not complete');
+  const exit=[s.game.walker.x,s.game.walker.y];record('bins-actual-exit-anchor',s);
+  await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});
+  s=await walkBinsTo(binReference.walking_point,'bins-walked-across-real-road');
+  await turnBinsTo(binReference.rows.find(r=>r.row===906).point);
+  await call({op:'orbit',yaw:0,pitch:-.28});
+  await capture('bins-close-third','third');
+  s=await capture('bins-pedestrian-eye','eye');
+  assert(!s.game.driving&&!s.game.boarding.play,'bin Eye must be a genuine pedestrian view');
+  assert(s.camera.eye[1]-s.ground>=1.5&&s.camera.eye[1]-s.ground<=1.95,'bin view is not actual supported pedestrian eye height');
+  assert.equal(s.camera.fov,55,'pedestrian Eye lens changed');
+  await capture('bins-close-top','overhead');
+  await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});
+  s=await walkBinsTo(exit,'bins-returned-to-actual-door');
+  assert(Math.hypot(s.game.car.x-parked[0],s.game.car.y-parked[1])<.1,'original Hatch moved away during pedestrian inspection');
+  await turnBinsTo([s.game.car.x,s.game.car.y]);
+  s=await call({op:'interact'});assert(s.game.boarding.play?.kind==='in','ordinary bin-view remount did not start');
+  for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
+  assert(s.game.driving&&!s.game.boarding.play&&s.game.car.class==='hatch','ordinary original Hatch remount failed');
+  assert(s.game.distance_walked-walked>10&&s.game.distance_walked-walked<40,'bin side trip was not a bounded real walk');
+  assert.deepEqual(binResources(s),resources,'bin side trip replaced immutable resources');
+  await call({op:'orbit',yaw:0,pitch:0});await call({op:'view',view:'third'});
+  s=await steps({handbrake:true},30);record('bins-remounted-original-hatch',s);return s;
+}
+
 try {
   let s = await start();
   if (facadeCache) {
@@ -340,12 +514,14 @@ try {
   await capture('cold-third');
   if(deviceLoss) {
     const before={game:s.game,progress:s.progress,facades:s.facades};
+    const binsBefore=binsCheck?binResources(s):null;
     const generation=s.graphics.generation;
     await call({op:'gpu_destroy'});
     s=await ready('recreated-pages-and-material');
     assert.equal(s.graphics.generation,generation+1);
     assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
     assert.deepEqual({game:s.game,progress:s.progress,facades:s.facades},before,'GPU recreation changed retained gameplay/world');
+    if(binsCheck)assert.deepEqual(binResources(s),binsBefore,'device recreation changed retained bin source/bank budgets');
     assert(s.stone_material.ready && (fast || (s.audio.device && s.audio_context.running)));
     await capture('recreated-third');
   }
@@ -446,13 +622,16 @@ try {
   } else {
   s=await parkingTurn(s);
   const routeStart = [s.game.car.x, s.game.car.y];
-  let segment = 0, peakSpeed = 0;
+  let segment = 0, peakSpeed = 0, binsInspected=false;
   for (let frame = 0; frame < 24000 && segment < route.length; frame++) {
     const control = pursuit(s, segment, routeStart);
     if (control.reached) { record(`waypoint-${segment}`, s); segment++; continue; }
     s = await steps(control.input);
     assert(s.game.driving && !s.game.boarding.play, 'route lost occupied vehicle');
     peakSpeed = Math.max(peakSpeed, speed(s));
+    if(binsCheck&&!binsInspected&&segment===3&&s.game.car.x>65.5&&s.game.car.y<-207) {
+      s=await inspectMappedBins(s);binsInspected=true;
+    }
     if (frame % 600 === 0) { record(`drive-step-${frame}`, s); console.log(`route ${frame / 60}s: segment ${segment}, ${s.game.car.x.toFixed(1)},${s.game.car.y.toFixed(1)}`); }
     if (s.game.car.y > -48 && s.game.car.x > 55 && !existsSync(join(out, 'drive-eye.png'))) {
       if(wireCheck)await capture('wire-third','third');
@@ -476,6 +655,7 @@ try {
     }
   }
   assert.equal(segment, route.length, 'bounded Physical route did not finish');
+  if(binsCheck)assert(binsInspected,'route never reached the authentic mapped-bin inspection');
   assert(peakSpeed > 2 && s.game.distance_driven > 450, 'Physical acceleration/traversal did not occur');
   assert(tiles.has('2_1') && tiles.has('2_2'), 'actual actor did not cross tile2_1 -> tile2_2');
   if(!fast){
@@ -496,8 +676,10 @@ try {
   s = await call({op: 'audio_settings', action: 'toggle'}); // Same action as F10, not an independent settings path.
   assert(s.audio_settings.open && s.game.paused && !s.audio_context.running);
   const paused = {pose: actor(s), car: s.game.car, elapsed: s.game.elapsed, clock: s.progress.clock};
+  const pausedBins=binsCheck?binResources(s):null;
   s = await steps({throttle: 1}, 30);
   assert.deepEqual({pose: actor(s), car: s.game.car, elapsed: s.game.elapsed, clock: s.progress.clock}, paused, 'settings pause advanced gameplay');
+  if(binsCheck)assert.deepEqual(binResources(s),pausedBins,'pause changed retained bin resources');
   await call({op: 'audio_settings', action: 'down'});
   s = await call({op: 'audio_settings', action: 'left'});
   let engineAfter = Math.max(0, engineBefore - .05);
@@ -521,10 +703,19 @@ try {
   const foot = [...actor(s)];
   s = await saved('hand:1'); record('manual-hand1', s);
   if(menuLang)await menuPreview();
-  const progress = s.progress;
+  let progress = s.progress;
   const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
   const savedData = JSON.parse(readFileSync(savePath, 'utf8'));
   assert.equal(savedData.v, 2); assert.equal(savedData.car, null);
+  if(binsCheck) {
+    const resources=binResources(s),generation=s.graphics.generation;
+    s=await menuReload('bin-world-retained-menu-load');
+    assert.deepEqual(binResources(s),resources,'menu load changed real map/model/GPU bin owners or budgets');
+    assert.equal(s.graphics.generation,generation,'menu load recreated the GPU');
+    assert.equal(s.progress.clock,savedData.clock,'menu load advanced the source saved clock');
+    assert(Math.hypot(s.game.walker.x-foot[0],s.game.walker.y-foot[1])<.001,'menu load changed saved on-foot geography');
+    await capture('menu-reloaded-bin-world','third');progress=s.progress;
+  }
   await stop();
 
   s = await start(['--resume', 'hand:1']);
@@ -549,6 +740,7 @@ try {
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
+    bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
   console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);
@@ -563,6 +755,6 @@ try {
     }
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
-  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last}, null, 2));
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
   slot.out();
 }
