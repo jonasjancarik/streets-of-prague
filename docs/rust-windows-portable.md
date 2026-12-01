@@ -519,11 +519,19 @@ passed before ZIP creation. Frozen executable bytes and all other payloads were
 unchanged. Local scripts/receipts are `package-db256-{build,extract}.mjs` and
 `package-db256-*.log`; these tooling records are not included in the archive.
 
-**This artifact has not been launched here.** Root owns the subsequent serialized
-extracted-launcher/device check. No Rust build, game/browser/audio/GPU/performance
+The packaging lane did not launch this artifact. No Rust build, game/browser/audio/GPU/performance
 run, network download or deployment occurred in this packaging lane. The old
 7e ZIP remains byte-identical at SHA-256
 `6c6cedeabb15ad013e8276c77d79ca12fa22af9b8badcf6519321973ebd62f72`.
+
+Root subsequently copied and authenticated that exact archive under the main
+checkout's `.codex-attachments/portable-native-20261201-db256`, then checked a
+fresh extraction through both actual launchers. Receipt
+`docs/evidence/rust-portable-smoke/1796120103290-41556` passes ordinary walking,
+entry/Physical driving, local save/fresh resume and city-life startup. All three
+owned processes exit 0; all five captures were reviewed. This muted accelerated
+check qualifies local launcher correctness and appearance, not completed fares,
+audio, FPS or release acceptance. The archive remains unchanged.
 
 ## Connected 7e41 preview, 1 December
 
