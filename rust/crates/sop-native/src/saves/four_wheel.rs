@@ -1,10 +1,10 @@
-//! Source save fields for the bounded actual controlled Sedan profile. Native
+//! Source save fields for the bounded actual controlled Sedan/Van profiles. Native
 //! ownership/readiness/visible vacancy are separate from save-data acceptance.
 #![allow(dead_code, reason = "Owned Sedan host integration lands separately")]
 use super::{NativeCar, Session, Snapshot};
 use anyhow::{Context, Result, ensure};
 use sop_app::{
-    persistence::{SaveData, live::RestorePlan},
+    persistence::{RawObject, SaveData, SavePatch, live::RestorePlan},
     progress::Progress,
 };
 use sop_core::{
@@ -23,33 +23,59 @@ pub struct Restored {
     pub support: Support,
     pub paint: String,
 }
-/// No constructor RNG is invented. None is this explicit native base profile;
-/// actual source constructors refit, so this is not natural-spawn parity.
+/// Source base Van has no armoured body and its c.ram is undefined. Preserve
+/// actual damage/blows and all opaque siblings while matching JSON omission.
+pub(super) fn van_optionals(data: SaveData) -> Result<SaveData> {
+    let raw = data
+        .field_raw(&["car"])?
+        .context("captured Van car is absent")?;
+    let car = RawObject::parse(&raw)?;
+    ensure!(
+        data.field_value(&["car", "type"])? == Some(serde_json::json!("van")),
+        "captured Van type mismatch"
+    );
+    ensure!(
+        car.get("ram").is_none_or(|v| v.get() == "false"),
+        "captured Van ram is unsupported"
+    );
+    let car = car.without("ram")?;
+    Ok(data.patched([SavePatch::from_raw(&["car"], car.get())])?)
+}
+/// No constructor RNG is invented. Sedan None is the existing explicit native
+/// base profile. Van None is its genuine source base (no VARIANTS.van exists).
 pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
     ensure!(
-        class == FourWheelClass::Sedan,
+        matches!(class, FourWheelClass::Sedan | FourWheelClass::Van),
         "owned four-wheel class is not prepared"
     );
-    let p = vehicle::profile(class, name).context("saved Sedan variant is not prepared")?;
+    let p = vehicle::profile(class, name).context("saved four-wheel variant is not prepared")?;
     ensure!(
-        p.body_style == BodyStyle::Default && p.variant.as_ref().is_none_or(|v| v.id == "sedan"),
-        "saved Sedan engine/body is not prepared"
+        p.body_style == BodyStyle::Default
+            && match class {
+                FourWheelClass::Sedan => p.variant.as_ref().is_none_or(|v| v.id == "sedan"),
+                FourWheelClass::Van => p.variant.is_none(),
+                _ => false,
+            },
+        "saved four-wheel engine/body is not prepared"
     );
     Ok(p)
 }
 pub fn qualify(car: &Car, paint: &str) -> Result<()> {
     ensure!(
         super::cycle::supported_paint(paint),
-        "saved Sedan paint is not prepared"
+        "saved four-wheel paint is not prepared"
     );
     ensure!(
         sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
-        "actual Sedan profile differs from source catalogue"
+        "actual four-wheel profile differs from source catalogue"
     );
-    ensure!(car.courier.is_none(), "owned Sedan box is not prepared");
+    ensure!(
+        car.courier.is_none(),
+        "owned four-wheel box is not prepared"
+    );
     ensure!(
         car.damage_state().is_some_and(|d| !d.ram()),
-        "owned Sedan ram is not prepared"
+        "owned four-wheel ram is not prepared"
     );
     ensure!(
         car.bridge().is_some_and(|b| b.fatal().is_none())
@@ -57,10 +83,10 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
                 .physical
                 .as_ref()
                 .is_none_or(|p| p.fatal_rim().is_none()),
-        "owned Sedan failed query state is not prepared"
+        "owned four-wheel failed query state is not prepared"
     );
     sop_core::driving::body_contact::validate(car)
-        .map_err(|e| anyhow::anyhow!("owned Sedan body: {e:?}"))?;
+        .map_err(|e| anyhow::anyhow!("owned four-wheel body: {e:?}"))?;
     Ok(())
 }
 pub(super) fn read(
@@ -74,19 +100,21 @@ pub(super) fn read(
     let Some(desc) = &candidate.descriptor else {
         return Ok(None);
     };
-    if desc.type_key != "sedan" {
-        return Ok(None);
-    }
+    let class = match desc.type_key.as_str() {
+        "sedan" => FourWheelClass::Sedan,
+        "van" => FourWheelClass::Van,
+        _ => return Ok(None),
+    };
     ensure!(
         data.field_raw(&["car", "box"])?.is_none(),
-        "saved Sedan box is not prepared; original retained"
+        "saved four-wheel box is not prepared; original retained"
     );
-    let p = profile(FourWheelClass::Sedan, desc.model.as_deref())?;
+    let p = profile(class, desc.model.as_deref())?;
     let mut car = Car::from_profile(p, target[0], target[1], plan.car_heading)
-        .context("saved Sedan pose is invalid")?;
+        .context("saved four-wheel pose is invalid")?;
     car.damage = candidate.damage;
     car.restore_dents(super::damage::read(data)?)
-        .map_err(|e| anyhow::anyhow!("saved Sedan dents: {e:?}"))?;
+        .map_err(|e| anyhow::anyhow!("saved four-wheel dents: {e:?}"))?;
     qualify(&car, &desc.paint)?;
     Ok(Some(Restored {
         car,
@@ -138,3 +166,6 @@ impl Session {
 #[cfg(test)]
 #[path = "four_wheel/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "four_wheel/van_tests.rs"]
+mod van_tests;

@@ -92,6 +92,17 @@ impl Resume {
     pub fn is_owned_four_wheel(&self) -> bool {
         self.four_wheel.is_some()
     }
+    #[allow(
+        dead_code,
+        reason = "Host preflights actual class-specific body/cabin resources"
+    )]
+    pub fn owned_four_wheel_class(&self) -> Option<sop_core::vehicle::FourWheelClass> {
+        self.four_wheel
+            .as_ref()?
+            .car
+            .four_wheel()
+            .map(|car| car.class)
+    }
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
         ensure!(
@@ -237,16 +248,25 @@ impl Resume {
         let mut vehicle = *self
             .four_wheel
             .take()
-            .context("saved vehicle is not a prepared Sedan")?;
+            .context("saved vehicle is not a prepared owned four-wheel body")?;
         ensure!(
             sop_core::play::native_car::ready(&vehicle.car, ground, 0.),
-            "Sedan destination is not ready"
+            "owned four-wheel destination is not ready"
         );
         vehicle.support.track(ground, vehicle.car.x, vehicle.car.y);
         ensure!(
             vehicle.support.height.is_some_and(f64::is_finite),
-            "Sedan destination support is not finite"
+            "owned four-wheel destination support is not finite"
         );
+        // The player factory owns exact profile/body/fresh-state admission.
+        // In particular unsupported Van deformation must fail before any
+        // candidate is handed to auto-write or actor lease adoption.
+        sop_core::traffic::CityVehicle::validate_restored_four_wheel(
+            &vehicle.car,
+            &vehicle.support,
+            &vehicle.paint,
+        )
+        .map_err(|e| anyhow::anyhow!("owned four-wheel restore body: {e:?}"))?;
         let side = vehicle.car.dimensions().width / 2. + 0.6;
         let beside = [
             vehicle.car.x - vehicle.car.h.sin() * side,
@@ -254,7 +274,7 @@ impl Resume {
         ];
         ensure!(
             ground.ready(beside[0], beside[1]) && !ground.solid(beside[0], beside[1]),
-            "saved Sedan entry is blocked; original retained"
+            "saved four-wheel entry is blocked; original retained"
         );
         self.plan.car = None;
         let data = self.apply(game, progress, foot, ground)?;
@@ -264,7 +284,7 @@ impl Resume {
         game.walker_support.track(ground, beside[0], beside[1]);
         ensure!(
             game.walker_support.height.is_some_and(f64::is_finite),
-            "saved Sedan walker support is not finite"
+            "saved four-wheel walker support is not finite"
         );
         // Actual source resume invokes enterOrExit() with quick=true. The owner
         // must source-quick-seat this exact body after real resource preflight.
