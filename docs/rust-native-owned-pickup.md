@@ -96,3 +96,21 @@ The actual V8 path renders264600finite direct-foreground samples with RMS
 -38.9483dBFS and peak-31.2045dBFS under the existing test master; this is not LUFS,
 full-mixer/sample identity, perceived loudness or device acceptance. Strict native
 all-target Clippy is clean. No game/device/GPU process is launched.
+
+## Connected native lifecycle, 1 December
+
+Executable `0ba5ac2b32d101b271c26bc1dc0e1dc7c74cae6352823b5413aac6f965511d51`
+from native source `747d3b9b` passes
+`docs/evidence/rust-pickup-smoke/1796108172249-36928` with `--vehicle=pickup`,
+the genuine noon source seed and qualified near/facade caches. The actual named
+Prairie Rancher passes ordinary timed exit, walking, entry cancellation, same-ID
+remount, Physical controls and wheel travel, pause, exact source capture,
+menu/fresh reload and GPU recovery. All eleven TPV, actual pedestrian-eye and
+overhead views were reviewed; plates, cabin and original-Hatch retention are
+present. Seated Eye retains chase without unsupported cockpit masks.
+
+The muted check completes 1,194 fixed steps / 17.9 unpaused simulation seconds,
+zero readiness retries and 0.3558 seconds of command processing. Both owned
+processes close cleanly. The new signal bank also remains ready without source,
+GPU or view errors and submits real head/lens draws in this lifecycle. These
+checks do not qualify audible V8 output, formed street detail, full traffic or FPS.

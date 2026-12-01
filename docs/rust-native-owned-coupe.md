@@ -75,6 +75,23 @@ No new source corpus, source assets, native Main, world, renderer or Cargo chang
 are part of this lane. Live play, TPV/pedestrian Eye/overhead image acceptance and
 normal-speed audio remain Root's separate checks.
 
+## Connected native lifecycle, 1 December
+
+Executable `5c0fd24d7b886c75c176d9adbf1f2cf82485e2876178b500e50cbc373d97bff4`
+from native source `f6864fb7` passes actual receipt
+`docs/evidence/rust-coupe-smoke/1796106184270-45568` with `--vehicle=coupe`,
+the genuine noon source seed and qualified near/facade caches. Ordinary timed
+exit, walking, entry cancellation, same-ID remount, Physical controls and wheel
+travel, pause, exact source capture, menu/fresh reload and GPU recovery pass.
+All eleven TPV, actual pedestrian-eye and overhead views were reviewed; the
+pre-formed plate limitation below remains open. Seated Eye retains chase for
+this class, without cockpit visibility masks.
+
+The muted check completes 1,214 fixed steps / 18.2333 unpaused simulation seconds,
+zero readiness retries and 0.3781 seconds of command processing. Both owned
+processes close cleanly. This is functional lifecycle evidence, not normal-speed
+flat-six audio, a formed street model or performance qualification.
+
 ## Observed blank registration plates
 
 Live receipt `1796106184270-45568` shows blank front and rear plates. The
@@ -100,7 +117,7 @@ and `src/main.ts`:
 `37f8ab16354985148334035ba8b951e5a123be1a176f6d68b59816c5acbb9c03`.
 The reusable observer's actual source-validator self-test passes all five admitted
 four-wheel families. Core factory checks pass (5), shared timed-owner checks pass
-(11), and the actual near-cache cold carrier passes all42 checks including
+(11), and the actual near-cache cold carrier passes all 42 checks including
 Sedan/Van/SUV/Estate/Coupe, source refusal, exact auto and permitted NTFS atomic
 import behavior. The retained cabin/seat/history check passes across all five
 classes. All six source foreground-control/PCM/hold/queue checks pass, and strict
