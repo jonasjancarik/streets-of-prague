@@ -100,6 +100,7 @@ impl<B> Resident<B> {
             double_sided: false,
             visibility: Default::default(),
             material: Default::default(),
+            role: Default::default(),
         }
         .visible(view_projection)
     }

@@ -199,6 +199,7 @@ struct Face {
     sided: bool,
     policy: Visibility,
     material: crate::MaterialFamily,
+    role: crate::render_roles::Role,
 }
 fn fan(
     r: &[usize],
@@ -206,6 +207,7 @@ fn fan(
     sided: bool,
     policy: Visibility,
     material: crate::MaterialFamily,
+    role: crate::render_roles::Role,
 ) -> Result<()> {
     ensure!(
         to.len().saturating_add(r.len().saturating_sub(2)) <= MAX_FACES,
@@ -217,12 +219,14 @@ fn fan(
             sided,
             policy,
             material,
+            role,
         });
     }
     Ok(())
 }
 pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
     mesh.validate_materials()?;
+    crate::render_roles::validate(&mesh.render_roles, mesh.vertices.len())?;
     if index.prisms.is_empty() {
         return Ok(mesh);
     }
@@ -259,6 +263,7 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
     let mut sided = mesh.double_sided.iter().peekable();
     let mut policies = mesh.visibility.iter().peekable();
     let mut materials = mesh.materials.iter().peekable();
+    let mut roles = mesh.render_roles.iter().peekable();
     for start in (0..mesh.vertices.len()).step_by(3) {
         while sided.peek().is_some_and(|r| r.end <= start) {
             sided.next();
@@ -278,6 +283,13 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
             .peek()
             .filter(|r| r.vertices.start <= start)
             .map_or(crate::MaterialFamily::default(), |r| r.family);
+        while roles.peek().is_some_and(|r| r.vertices.end <= start) {
+            roles.next();
+        }
+        let role = roles
+            .peek()
+            .filter(|r| r.vertices.start <= start)
+            .map_or(crate::render_roles::Role::default(), |r| r.role);
         let ids = [start, start + 1, start + 2];
         let [a, b, c] = ids.map(|i| points[i]);
         let bounds = [
@@ -364,6 +376,7 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
                             ..policy
                         },
                         material,
+                        role,
                     )?;
                     rest.extend(saved);
                 }
@@ -375,7 +388,7 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
             }
         }
         for part in parts.unwrap_or_else(|| vec![ids.to_vec()]) {
-            fan(&part, &mut outside, sided, policy, material)?;
+            fan(&part, &mut outside, sided, policy, material, role)?;
         }
     }
     if inside.is_empty() {
@@ -411,6 +424,20 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
                 out.visibility.push(VisibilityRange {
                     vertices: start..start + 3,
                     policy: face.policy,
+                });
+            }
+        }
+        if face.role != crate::render_roles::Role::Opaque {
+            if let Some(last) = out
+                .render_roles
+                .last_mut()
+                .filter(|r| r.vertices.end == start && r.role == face.role)
+            {
+                last.vertices.end = start + 3;
+            } else {
+                out.render_roles.push(crate::render_roles::Range {
+                    vertices: start..start + 3,
+                    role: face.role,
                 });
             }
         }

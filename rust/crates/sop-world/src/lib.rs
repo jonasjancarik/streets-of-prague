@@ -34,6 +34,7 @@ pub mod parking_inputs;
 pub mod physics_source;
 pub mod placement;
 pub mod raster;
+pub mod render_roles;
 pub mod rims;
 pub mod road_height;
 pub mod road_order;
@@ -365,6 +366,7 @@ pub struct Mesh {
     /// Source aboveOnly/outsideTunnel policy, retained independently of material.
     pub visibility: Vec<VisibilityRange>,
     pub materials: Vec<MaterialRange>,
+    pub render_roles: Vec<render_roles::Range>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MaterialFamily {
@@ -437,6 +439,12 @@ impl Mesh {
                 vertices: r.vertices.start + offset..r.vertices.end + offset,
                 family: r.family,
             }));
+        self.render_roles.extend(other.render_roles.into_iter().map(|r| {
+            render_roles::Range {
+                vertices: r.vertices.start + offset..r.vertices.end + offset,
+                role: r.role,
+            }
+        }));
         self.vertices.extend(other.vertices);
     }
     pub fn terrain_clipped(grid: &HeightGrid, b: [f64; 4]) -> Self {

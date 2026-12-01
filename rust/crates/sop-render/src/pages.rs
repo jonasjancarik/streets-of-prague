@@ -25,6 +25,7 @@ impl GpuChunk {
             double_sided: self.double_sided,
             visibility: self.visibility,
             material: self.material,
+            role: Default::default(),
         }
         .visible(matrix)
     }

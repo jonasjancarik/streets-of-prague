@@ -405,6 +405,7 @@ impl World {
             if captured_ground.is_none() {
                 terrain = stair_ground.as_mut().unwrap().replace(terrain)?;
             }
+            crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             physics::append(&mut world.mesh, terrain, captured)?;
         }
@@ -630,9 +631,15 @@ impl World {
             mesh = stair_ground.as_mut().unwrap().replace(mesh)?;
         }
         drop(stair_ground);
+        crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
         world.surface_triangles = mesh.vertices.len() / 3;
-        if captured { physics::append(&mut world.mesh, mesh, true)?; } else { world.mesh.vertices.extend(mesh.vertices); }
-        if let Some(g) = captured_ground {
+        if captured {
+            physics::append(&mut world.mesh, mesh, true)?;
+        } else {
+            world.mesh.append(mesh);
+        }
+        if let Some(mut g) = captured_ground {
+            crate::render_roles::mark(&mut g.kerb, crate::render_roles::Role::GroundKerb)?;
             world.surface_triangles += g.kerb.vertices.len() / 3;
             physics::append(&mut world.mesh, g.kerb, captured)?;
         }
@@ -661,7 +668,8 @@ impl World {
                 (&stairs.body, [0xac, 0xa5, 0x96]),
                 (&stairs.edges, [0xbd, 0xb6, 0xa8]),
             ] {
-                let mesh = arrays.mesh(color)?;
+                let mut mesh = arrays.mesh(color)?;
+                crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundTread)?;
                 world.surface_triangles += mesh.vertices.len() / 3;
                 physics::append(&mut world.mesh, mesh, captured)?;
             }
@@ -1333,6 +1341,7 @@ impl World {
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
+            self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
             self.cells.capacity(),
             self.kerbs.as_ref().map_or(0, |k| k.retained_bytes()),
             self.carriageway_bytes(),

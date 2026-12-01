@@ -1,0 +1,66 @@
+//! Render-only provenance, independent of material, collision and support.
+use crate::Mesh;
+use anyhow::{Result, ensure};
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Role {
+    #[default]
+    Opaque,
+    GroundBase,
+    GroundOverlay,
+    GroundKerb,
+    GroundTread,
+}
+impl Role {
+    /// Only actual level-zero ground producers mint these roles.
+    pub fn ground_level(self) -> Option<i32> {
+        (self != Self::Opaque).then_some(0)
+    }
+}
+#[derive(Debug)]
+pub struct Range {
+    pub vertices: std::ops::Range<usize>,
+    pub role: Role,
+}
+/// Caller validates once before scanning; gaps remain unqualified opaque input.
+pub fn at(ranges: &[Range], first_vertex: usize) -> Role {
+    let i = ranges.partition_point(|r| r.vertices.end <= first_vertex);
+    ranges
+        .get(i)
+        .filter(|r| r.vertices.start <= first_vertex)
+        .map_or(Role::Opaque, |r| r.role)
+}
+pub fn validate(ranges: &[Range], vertices: usize) -> Result<()> {
+    let mut end = 0;
+    for r in ranges {
+        ensure!(
+            r.vertices.start >= end
+                && r.vertices.start < r.vertices.end
+                && r.vertices.end <= vertices
+                && r.vertices.start.is_multiple_of(3)
+                && r.vertices.end.is_multiple_of(3),
+            "invalid render role range"
+        );
+        end = r.vertices.end;
+    }
+    Ok(())
+}
+/// A completed genuine producer mesh, after its cuts and before append.
+/// Untagged legacy geometry remains Opaque, never assumed to be ground.
+pub(crate) fn mark(mesh: &mut Mesh, role: Role) -> Result<()> {
+    ensure!(
+        mesh.render_roles.is_empty(),
+        "ground producer already has render roles"
+    );
+    ensure!(
+        mesh.vertices.len().is_multiple_of(3),
+        "render role triangle alignment"
+    );
+    if !mesh.vertices.is_empty() {
+        mesh.render_roles.try_reserve_exact(1)?;
+        mesh.render_roles.push(Range {
+            vertices: 0..mesh.vertices.len(),
+            role,
+        });
+    }
+    Ok(())
+}

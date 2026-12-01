@@ -133,6 +133,7 @@ fn frustum_is_conservative_for_near_crossings_and_camera_inside_bounds() {
         double_sided: false,
         visibility: Default::default(),
         material: Default::default(),
+        role: Default::default(),
     };
     assert!(c([[-1., 1., -20.], [1., 3., -10.]]).visible(m));
     assert!(c([[-1., 1., -1.], [1., 3., 1.]]).visible(m));

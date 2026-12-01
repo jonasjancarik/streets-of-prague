@@ -524,6 +524,7 @@ impl GpuStoneChunk {
             double_sided: false,
             visibility: self.visibility,
             material: sop_world::MaterialFamily::FlatLit,
+            role: Default::default(),
         }
         .visible(matrix)
     }

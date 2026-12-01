@@ -69,6 +69,7 @@ fn plane(depth: f32, family: MaterialFamily) -> Chunk {
         double_sided: true,
         visibility: Default::default(),
         material: family,
+            role: Default::default(),
     }
 }
 #[allow(clippy::too_many_arguments)] // Independently vary attachment and packet contracts.

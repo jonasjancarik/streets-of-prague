@@ -113,6 +113,7 @@ fn mesh_bytes(m: &Mesh) -> usize {
         + m.double_sided.capacity() * size_of::<std::ops::Range<usize>>()
         + m.visibility.capacity() * size_of::<VisibilityRange>()
         + m.materials.capacity() * size_of::<MaterialRange>()
+        + m.render_roles.capacity() * size_of::<crate::render_roles::Range>()
 }
 fn reserve<T>(v: &mut Vec<T>, need: usize, cap: usize, b: &mut Budget) -> Result<()> {
     ensure!(need <= cap, "stair ground output count budget");
@@ -315,6 +316,10 @@ impl Mask {
                 .take(input.materials.len() + input.visibility.len() + input.double_sided.len()),
         )?;
         input.validate_materials()?;
+        ensure!(
+            input.render_roles.is_empty(),
+            "stair ground roles must be marked after the cut"
+        );
         let mut end = 0;
         for r in &input.double_sided {
             ensure!(

@@ -13,6 +13,7 @@ pub struct Chunk {
     pub double_sided: bool,
     pub visibility: crate::Visibility,
     pub material: crate::MaterialFamily,
+    pub role: crate::render_roles::Role,
 }
 impl Chunk {
     pub fn bytes(&self) -> usize {
@@ -47,6 +48,7 @@ impl Chunk {
 }
 pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
     mesh.validate_materials()?;
+    crate::render_roles::validate(&mesh.render_roles, mesh.vertices.len())?;
     ensure!(
         cell.is_finite() && (16. ..=256.).contains(&cell),
         "invalid render chunk cell"
@@ -83,10 +85,8 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
     }
     let mut policies = mesh.visibility.iter().peekable();
     let mut materials = mesh.materials.iter().peekable();
-    let mut groups = BTreeMap::<
-        (crate::Visibility, bool, crate::MaterialFamily, i32, i32),
-        Vec<&[Vertex; 3]>,
-    >::new();
+    let mut groups =
+        BTreeMap::<(crate::Visibility, bool, crate::MaterialFamily, i32, i32), Vec<usize>>::new();
     for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
         let first = i * 3;
         while sided.peek().is_some_and(|r| r.end <= first) {
@@ -130,11 +130,24 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
                 (c.z / cell).floor() as i32,
             ))
             .or_default()
-            .push(tri);
+            .push(first);
     }
+    crate::streaming::checked_bytes([
+        mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>()
+    ])?;
     let mut chunks = Vec::new();
     for ((visibility, double_sided, material, _, _), group) in groups {
-        for batch in group.chunks(MAX_CHUNK_TRIANGLES) {
+        let mut start = 0;
+        while start < group.len() {
+            let role = crate::render_roles::at(&mesh.render_roles, group[start]);
+            let mut end = start + 1;
+            while end < group.len()
+                && end - start < MAX_CHUNK_TRIANGLES
+                && crate::render_roles::at(&mesh.render_roles, group[end]) == role
+            {
+                end += 1;
+            }
+            let batch = &group[start..end];
             let mut chunk = Chunk {
                 vertices: Vec::new(),
                 indices: Vec::with_capacity(batch.len() * 3),
@@ -142,10 +155,11 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
                 double_sided,
                 visibility,
                 material,
+                role,
             };
             let mut lookup = HashMap::<[u32; 11], u32>::new();
-            for tri in batch {
-                for v in *tri {
+            for first in batch {
+                for v in &mesh.vertices[*first..*first + 3] {
                     let mut key = [0; 11];
                     for (i, x) in v
                         .position
@@ -170,6 +184,7 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
                 }
             }
             chunks.push(chunk);
+            start = end;
         }
     }
     Ok(chunks)
