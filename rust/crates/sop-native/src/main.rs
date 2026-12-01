@@ -26,6 +26,8 @@ mod native_follow;
 mod native_four_wheel_scene;
 mod native_game_hud;
 mod native_minimap;
+mod native_navigation_io;
+mod native_route_interest;
 #[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
 mod native_mission_passenger;
 #[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
@@ -232,6 +234,8 @@ enum Event {
     ),
     StreamWires(Box<native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamWiresFailed(native_stream_wires::CompletionKey, String),
+    NavigationMetadata(Box<navigation::MetadataFinished>),
+    NavigationMetadataFailed(navigation::MetadataKey, String),
     SignalsReady(native_signals_io::Completed),
     MissionPlacesReady(Result<Arc<sop_core::taxi_mission::Places>, String>),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
@@ -1595,6 +1599,9 @@ impl App {
         }
         self.cycle_error = None;
         self.departures.reset_scene();
+        if let Some(stream) = &mut self.streaming {
+            stream.cancel_navigation();
+        }
         self.minimap.reset_scene();
         self.minimap_error = None;
         if let Some(contacts) = &mut self.person_contacts {
@@ -1636,6 +1643,9 @@ impl App {
         self.cockpit_refusal = None;
         self.foreground_bodies = None;
         self.original_hatch_pose = None;
+        if let Some(stream) = &mut self.streaming {
+            stream.cancel_navigation();
+        }
         self.minimap.reset_scene();
         self.minimap_error = None;
         self.radio_remembered = None;
@@ -3931,6 +3941,7 @@ impl App {
         record["extra_people"] = self.people_status();
         record["mission_places"] = self.mission_places_status();
         record["taxi_mission"] = self.mission_status();
+        record["route_navigation"] = self.streaming.as_ref().map(Streaming::navigation_route_status).into();
         record["near_traffic"] = self.near_traffic_status();
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
@@ -5156,6 +5167,7 @@ impl App {
             value["mission_places"] = self.mission_places_status();
             value["extra_people"] = self.people_status();
             value["taxi_mission"] = self.mission_status();
+            value["route_navigation"] = self.streaming.as_ref().map(Streaming::navigation_route_status).into();
             value["graphics"] = serde_json::json!({
                 "generation": self.generation,
                 "ready": self.gpu.is_some(),
@@ -6048,6 +6060,26 @@ impl ApplicationHandler<Event> for App {
                 self.traffic_signals
                     .complete(completed, self.streaming.as_ref().map(Streaming::index));
             }
+            Event::NavigationMetadata(finished) => {
+                if let Some(stream) = &mut self.streaming {
+                    stream.complete_navigation(*finished);
+                    if self.exit_requested {
+                        stream.cancel_navigation();
+                    } else {
+                        stream.start_navigation(&self.runtime, &self.proxy);
+                    }
+                }
+            }
+            Event::NavigationMetadataFailed(key, error) => {
+                if let Some(stream) = &mut self.streaming {
+                    stream.navigation_worker_failed(key, error);
+                    if self.exit_requested {
+                        stream.cancel_navigation();
+                    } else {
+                        stream.start_navigation(&self.runtime, &self.proxy);
+                    }
+                }
+            }
             Event::StreamWires(done) => {
                 if let Some(stream) = &mut self.streaming {
                     match stream.complete_wires(*done) {
@@ -6602,6 +6634,18 @@ impl ApplicationHandler<Event> for App {
                 sample.driver_ms = elapsed(driver_clock);
                 let stream_clock = self.profiler.clock();
                 let play_options = self.play_options();
+                if let Some(stream) = &mut self.streaming {
+                    let target = (self.game.driving && !self.exit_requested)
+                        .then(|| self.missions.as_ref().and_then(|mission| mission.target()))
+                        .flatten();
+                    stream.update_navigation(
+                        u64::from(self.scene_epoch),
+                        [self.game.car.x, self.game.car.y],
+                        target,
+                        &self.runtime,
+                        &self.proxy,
+                    );
+                }
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     let eye = self
                         .camera

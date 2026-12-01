@@ -31,6 +31,11 @@ pub struct Streaming {
     pub cache: Cache<PreparedTile>,
     pub coverage: Coverage,
     pub navigation: crate::navigation::Navigation,
+    route_interest: crate::native_route_interest::Planner,
+    route_epoch: Option<u64>,
+    route_request: Option<crate::native_route_interest::Interest>,
+    route_error: Option<String>,
+    route_interest_error: Option<crate::native_route_interest::Error>,
     index: Arc<MapIndex>,
     source: Arc<TrackedAssets>,
     facades: Option<Arc<TrackedAssets>>,
@@ -48,10 +53,106 @@ pub struct Streaming {
 }
 impl Drop for Streaming {
     fn drop(&mut self) {
+        self.navigation.cancel_metadata();
         self.wires.cancel_all();
     }
 }
 impl Streaming {
+    pub fn navigation_route_status(&self) -> serde_json::Value {
+        serde_json::json!({
+            "requested":self.route_request.is_some(),
+            "ready":self.route_error.is_none() && self.navigation.metadata_ready(),
+            "preparing":self.route_request.is_some() && self.route_error.is_none()
+                && !self.navigation.metadata_ready() && self.navigation.pending_metadata_jobs()>0,
+            "error":self.route_error,
+            "planner":self.route_interest.status(),
+            "metadata":self.navigation.metadata_status(),
+            "from":self.route_request.as_ref().map(|r|r.from),
+            "goal":self.route_request.as_ref().map(|r|r.goal),
+        })
+    }
+    pub fn cancel_navigation(&mut self) {
+        let _ = self.route_interest.reconcile(&self.coverage, None);
+        self.route_epoch = None;
+        self.route_request = None;
+        self.route_error = None;
+        self.route_interest_error = None;
+        self.navigation.cancel_metadata();
+    }
+    pub fn start_navigation(
+        &mut self,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &EventLoopProxy<Event>,
+    ) {
+        if let Err(error) = crate::native_navigation_io::start(
+            &mut self.navigation,
+            self.source.clone(),
+            runtime,
+            proxy,
+        ) {
+            self.route_error = Some(format!("navigation worker: {error:#}"));
+        }
+    }
+    pub fn complete_navigation(&mut self, finished: crate::navigation::MetadataFinished) {
+        if let Err(error) = self.navigation.complete_metadata(finished) {
+            self.route_error = Some(format!("navigation completion: {error:#}"));
+        }
+    }
+    pub fn navigation_worker_failed(&mut self, key: crate::navigation::MetadataKey, error: String) {
+        if let Err(error) = self.navigation.metadata_worker_failed(key, error) {
+            self.route_error = Some(format!("navigation worker completion: {error:#}"));
+        }
+    }
+    pub fn update_navigation(
+        &mut self,
+        epoch: u64,
+        from: [f64; 2],
+        goal: Option<[f64; 2]>,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &EventLoopProxy<Event>,
+    ) {
+        self.route_request =
+            goal.map(|goal| crate::native_route_interest::Interest { epoch, from, goal });
+        let changed = match self
+            .route_interest
+            .reconcile(&self.coverage, self.route_request)
+        {
+            Ok(changed) => changed,
+            Err(error) => {
+                if self.route_interest_error != Some(error) || self.route_epoch.is_some() {
+                    self.navigation.cancel_metadata();
+                    self.route_error = Some(format!("navigation interest: {error:?}"));
+                }
+                self.route_epoch = None;
+                self.route_interest_error = Some(error);
+                return;
+            }
+        };
+        self.route_interest_error = None;
+        let Some(epoch) = self.route_interest.epoch() else {
+            if self.route_epoch.is_some() {
+                self.navigation.cancel_metadata();
+            }
+            self.route_epoch = None;
+            self.route_error = None;
+            return;
+        };
+        if changed || self.route_epoch != Some(epoch) {
+            if let Err(error) = self.navigation.reconcile_metadata(
+                self.index.clone(),
+                epoch,
+                self.route_interest.tiles(),
+            ) {
+                self.navigation.cancel_metadata();
+                self.route_epoch = None;
+                self.route_error = Some(format!("navigation interest admission: {error:#}"));
+                return;
+            }
+            self.route_epoch = Some(epoch);
+        }
+        self.route_error = None;
+        self.start_navigation(runtime, proxy);
+    }
     pub fn index(&self) -> &Arc<MapIndex> {
         &self.index
     }
@@ -243,6 +344,11 @@ impl Streaming {
             cache,
             coverage,
             navigation,
+            route_interest: crate::native_route_interest::Planner::new()?,
+            route_epoch: None,
+            route_request: None,
+            route_error: None,
+            route_interest_error: None,
             index,
             source: Arc::new(TrackedAssets {
                 inner: Assets::new(location)?,
