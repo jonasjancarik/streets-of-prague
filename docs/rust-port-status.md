@@ -7,8 +7,8 @@ This ledger records implementation and acceptance separately. Pending rows are
 required work, not optional follow-ups or claims of completion.
 
 The [1 December physics decision](../plans/042-rust-engine-port.md#physics-decision-1-december-rapier-foundation-driving-later)
-chooses Rapier as the native foundation. **R1 is in progress and R2 is planned;
-neither required physics slice is qualified.** R1 covers bounded streamed real-world colliders and a real
+chooses Rapier as the native foundation. **A bounded R1 live profile passes;
+R1 remains incomplete and R2 is planned.** R1 covers bounded streamed real-world colliders and a real
 loose-body/contact slice. R2 later replaces driving authority, starting with the
 Hatch, then heavy/two-wheel vehicles and every admitted road-vehicle class.
 Physical remains the sole handling mode. Existing custom-solver builds and
@@ -50,13 +50,13 @@ cursor and metro seed receipts are retained. The normal non-scripted controller
 reader also starts and exits cleanly at `1796143830980-14600`; hardware remains
 unqualified. None of these muted correctness checks qualifies audio/performance.
 
-The gameplay owner now implements actual shared-bike stocking/rental/return;
-its pricing, deferred genuine population phase and bounded real catalogue are
-merged prerequisites, with no live rental admission yet. The R1 owner connects
-fixed stepping, collider/support residency and actual contacts. Complete masonry
-material/startup/observer patches are integrated at `90822cd3` for the next
-compatible build and serial visible check; its owner continues real metalwork.
-No live Rapier, complete visual parity or stage closure is claimed.
+The gameplay owner has integrated actual shared-bike stocking/rental/return,
+its pricing, deferred genuine population phase and bounded real catalogue.
+The first live receipt `rust-shared-bike-smoke/1796150879967-33004` rents the
+pinned real Šlapeto Bike51:1 for1Kč, then fails an observer waypoint predicate:
+the actual road's long segment has an off-station interval between vertices.
+The owner repairs source-segment observation without changing runtime, stock,
+seed or the25m return rule. Complete rental/return qualification is pending.
 
 Frozen `3a55e522` (source `90822cd3`) also passes the affected
 [classic Courier regression](rust-native-courier-observer.md#shared-mission-regression-after-tour-integration-1-december)
@@ -108,7 +108,31 @@ fails cold readiness before advancing Game or reaching contact. Blanket capture
 of restore neighbors prevents genuine 150m Source placement support from loading.
 The owner separates ordinary World readiness from required sealed physics
 capture; no search radius, source predicate, solver or budget is relaxed.
-The failure remains recorded and no live R1 acceptance is claimed.
+The failure remains recorded; the later corrected bounded result follows below.
+
+Actual [winter paint](rust-native-paint.md#connected-native-qualification-1-december)
+passes at `1796149659503-27864`, frozen `61fe6d4d`/source `f1a83fdf`: five
+reviewed views, genuine winter BARE1/tag7 boxes,5 Eye draws/0 fallback and the
+zero-collision streamed walking/Physical/settings/save/fresh/GPU route. Commands
+run about19.7×; audio/performance and full visuals remain separate.
+
+The corrected [bounded R1 lifecycle](rust-native-rapier-r1-live.md#bounded-connected-r1-qualification-1-december)
+passes at `1796150774359-7008`, frozen `a5a20c71`/source `fec4db82`: genuine
+mapped row906 contact, ordinary reverse-clear, natural sleep, pause, GPU owner
+retention and Source save/load standing reconstruction. Eight selected views
+were reviewed. The bin translates about2.16m and remains mostly upright; the
+Hatch still has custom Physical authority. One Home physics chunk/two props,
+64MiB Scene reservation and actual cache charges remain bounded. Commands run
+about11.9×. Both startup and earlier contact/rest failures stay preserved.
+Fine-facade coexistence, additional physics producers, generic contact consumers,
+interpolation and Rapier driving remain open; this does not close R1 or a stage.
+
+The same frozen `a5a20c71` passes the ordinary
+[remaining facade-finish route](rust-native-facade-finish.md#connected-native-qualification-1-december)
+at `1796151236950-15580`, with five reviewed views, genuine barred glass, GPU
+recreation and zero-collision streamed Physical/settings/save/fresh lifecycle.
+Commands run about18.7×. Infill is present but not separately close-viewed;
+precast/balcony glass are absent from this route and remain visually unqualified.
 
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`

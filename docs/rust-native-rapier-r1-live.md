@@ -235,5 +235,32 @@ bounded natural rest/sleep. Reverse steps/displacement are reported. Existing
 simulation proxy-contact, so a failed rest retains useful diagnostics. No
 sleep, impulse, pose, velocity, clock or geometry command is introduced.
 
-Facade coexistence remains parked on a separate unfinished private branch until
-the contact/support/save/GPU lifecycle is actually qualified by Root.
+## Bounded connected R1 qualification, 1 December
+
+Root receipt `rust-playable-route/1796150774359-7008` passes on immutable
+`a5a20c71` (source `fec4db82`). The genuine mapped row906 accepts contact at
+3.673849611m/s. The observer reverses the actual Hatch105 ordinary fixed steps,
+1.12972m, then observes natural sleep with zero linear/angular velocity and
+`proxy_contact:false`. The model translates about2.16m and remains upright with
+a small tilt; this is not evidence of a dramatic tumble. Row905 stays fixed.
+
+Game/Rapier fixed boundaries agree. Pause freezes both owners and Progress;
+GPU recreation retains the same CPU Scene, pose and sleeping body. Actual
+Source save/menu load reconstructs standing mapped rows in a new epoch and
+resets transient physics counters, without inventing Rapier save fields. Eight
+selected TPV/pedestrian Eye/normal overhead/lifecycle images were reviewed.
+The before-contact Eye shows the complete bin; the resting Eye partly occludes
+its base behind the car. Coarse world geometry remains a presentation limit.
+
+The receipt admits one actual Home chunk, two mapped props and one sleeping
+detached body, with33,213,472B shape reservation inside the64MiB Scene bound.
+The checked cache CPU including temporary charges is271,959,133B; reviewed
+milestones retain no pending/captured jobs. The silent correctness run advances
+114.5 simulated seconds in9.602 command-wall seconds, about11.9×, with1/60s
+physics. This is not a frame-time, audio or general performance qualification.
+
+Both earlier failed receipts remain unchanged. Fine-facade coexistence resumes
+as a separate slice. Structured/TIN physics producers, required-neighbor capture
+upgrades, interpolation, generic contact/damage/spill/audio consumers, reciprocal
+car response and Rapier driving R2 remain required work. This bounded profile
+does not close R1, a stage, browser or release acceptance.

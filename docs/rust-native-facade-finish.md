@@ -61,3 +61,21 @@ Focused checks cover Naga validation, unchanged shader resource bindings, all
 and shared Render Wasm. Root owns game/GPU execution and inspection for readable
 glass, normals, seams, missing/fallback draws and recovery. No cross-backend pixel
 identity, performance or full facade/visual release qualification is implied.
+
+## Connected native qualification, 1 December
+
+Root receipt `rust-playable-route/1796151236950-15580` passes on immutable
+`a5a20c71` (source `fec4db82`), R1 compiled but unrequested. Five selected TPV,
+actual pedestrian Eye, normal overhead, recreated and resumed views were reviewed.
+The genuine layer55 grille pane at7.479833m is visible with its retained bars and
+dark glass. The32 material chunks use40 inline CPU bytes and no new GPU buffer/
+texture payload; actual readiness survives GPU recreation and fresh resume.
+Normal overhead retains the coarse geometry. Source heading/position restoration
+and the full walking/Physical2_1→2_2/return/settings/save/fresh route pass with
+zero collisions and clean child cleanup.
+
+The silent fixed-step observer advances212.383 simulated seconds in11.382 command
+seconds, about18.7×. This is correctness throughput, not FPS/audio acceptance.
+The actual route contains grille glass and infill only; infill is not separately
+close-viewed. No precast or balcony-glass visual acceptance, complete lighting,
+full facade parity or stage closure is claimed.

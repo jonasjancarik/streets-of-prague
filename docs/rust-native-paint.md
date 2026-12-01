@@ -69,3 +69,24 @@ SHA and returned season/cover/BARE plus heading/position receipt. GPU recovery
 must retain actual inputs and material draws. Root still reviews visible winter
 box paint, normals, seams, missing/fallback draws and ordinary pictures; no
 pixel-identity, new performance or release qualification is implied.
+
+## Connected native qualification, 1 December
+
+Root receipt `rust-playable-route/1796149659503-27864` passes on immutable
+`61fe6d4d` (source `f1a83fdf`), R1 compiled but unrequested. Actual Progress
+season_day334, leaf0 and cover0 produce BARE1. The real tag7 flower-box target
+at5.61m has17,520 tagged triangles in tile2_1. Five selected TPV/pedestrian Eye/
+normal overhead/GPU recreation/resume views were reviewed: winter boxes retain
+their geometry and use Source earth colour rather than summer green/flowers.
+
+The frame reports76 material chunks,40 inline CPU bytes and no additional GPU
+buffer/texture payload. Eye draws5 paint groups with0 fallback; normal100m
+overhead excludes fine material draws. Actual season/weather input and retained
+resources agree across GPU recreation/resume. Heading and player position are
+restored before the ordinary walking/Physical2_1→2_2/return/settings/save/fresh
+route, which passes with zero collisions and two clean exits.
+
+The silent fixed-step check advances212.383 simulated seconds in10.788 command
+seconds, about19.7×. This measures correctness-command throughput, not FPS,
+audible quality or complete visual/stage acceptance. The independent failed R1
+contact/rest receipt on this same binary remains failed and preserved.
