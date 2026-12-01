@@ -19,6 +19,27 @@ money, identity, boarding/jobs and logical Source-format saves stay compatible.
 Collider readiness/retirement and GPU recovery require their own evidence.
 No Rapier performance or browser-readiness gain is claimed.
 
+The native pedestrian Courier now completes an actual Zborovská → Vítězná walk
+in frozen `601f468f` (source `427e2d01`), receipt `1796138805422-45432`: ordinary
+sender/recipient E exchanges, visible parcel, exact174 Kč, compatible foot save,
+menu/fresh reload, GPU recreation and ordinary R without reward replay. Eight
+selected views were reviewed; simple-person/coarse-world presentation and close
+camera framing remain explicit limits. Fixed-step commands run about11.8×;
+this is correctness evidence, not audio/frame-time qualification. See the
+[pedestrian observer](rust-native-foot-courier-observer.md#first-connected-lifecycle-1-december).
+The same frozen executable passes classic Courier `1796138842967-6084` for
+444 Kč and traffic-only Taxi `1796138935492-33276` for135 Kč, including their
+save/menu/fresh/GPU lifecycles; eight selected views each were reviewed. Classic
+pickup records758 collisions, so its successful reward/lifecycle regression
+does not qualify clean driving. Earlier frozen receipts and failures remain.
+
+The [approved execution update](rust-parallel-work.md#execution-update-1-december-end-to-end-feature-ownership)
+assigns complete playable slices, with focused batched validation. The gameplay
+lane now owns a real-data Sightseeing Tour, the R1 owner closes authentic kerb
+and terrain-clipping inputs before collider readiness, and an independent content
+lane preflights metro entrance markers. Their preparation does not establish
+installed gameplay, physics or metro rides.
+
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
 | R1: streamed colliders and loose bodies | Preparation underway; optional pinned dependency fetched, no native adapter installed | Real Prague surfaces/layers and prop contact, stable IDs, bounded cooking/install/retirement, sleeping support, pause/load and GPU continuity |

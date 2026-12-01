@@ -1,5 +1,38 @@
 # Pedestrian Courier practical observer
 
+## First connected lifecycle, 1 December
+
+Frozen native `601f468f42073e03f80df68d347d265d755af233a9a65df6443757b05d970ac3`
+(source `427e2d01`) passes receipt `1796138805422-45432`. The unchanged genuine
+Praha foot save produces Zborovská → Vítězná, with actual returned distance
+134.0704m. Ordinary J and the single briefing lead to real walking directions,
+sender E, the visible back parcel, recipient E and exactly 174 Kč. Money10174,
+Courier done1/earned174/failed0, couriers+4 and taxis−2 survive Source F5,
+menu/fresh reload and GPU recreation. Both owned processes exit0. Separate
+ordinary R clears handoff ownership without replaying the reward.
+
+Eight selected TPV, pedestrian Eye, normal-overhead, parcel and lifecycle images
+were reviewed. These establish visible contacts, parcel and readable prompts in
+the existing simple-person/coarse-world presentation; they do not qualify full
+avatar/facade fidelity or per-ID GPU pixels. The Eye contact frames look downward
+and the lifecycle chase frames retract close to the avatar, so broader camera
+and appearance acceptance remains open. This successful route does not establish
+every cancellation or pause edge.
+
+The fixed-step commands cover38.58 simulated seconds in3.28 command-wall seconds
+(about11.8×); startup, screenshots and filesystem work are outside that ratio.
+The solver remains the interim custom Physical baseline. Audio, frame times,
+Rapier and platform/stage release gates are not qualified by this run.
+
+The same immutable executable also passes affected classic Courier receipt
+`1796138842967-6084` (exact444 Kč, bag putdown/take, original Hatch return,
+pause, F5/menu/fresh/GPU) and traffic-only Taxi receipt `1796138935492-33276`
+(exact135 Kč and its owned-body/save/GPU lifecycle). Eight selected views from
+each were reviewed. Classic pickup records758 collisions; this is not clean
+autonomous driving evidence. Both checks retain their failed historical receipts
+and do not alter the previous qualified binaries. Classic commands cover494.6s
+in57.25s (8.6×), Taxi352.28s in22.14s (15.9×). Each has two clean process exits.
+
 This opt-in extends the existing owned-child runner without a second process,
 movement or mission owner:
 

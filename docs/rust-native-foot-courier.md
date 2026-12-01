@@ -119,7 +119,7 @@ support after actual random draws is a partial-effect Invalid error, avoiding a
 silent retry/reroll. These are NativeKnown support/collision checks, not a claim
 of complete Source effective-ground/fence/country parity.
 
-## Connected runtime, awaiting ordinary-play qualification
+## Connected runtime
 
 Main now uses the full foot-aware host in all three mission update/action paths,
 including the before-contact hook and CPU fallback. A single shared frame also
@@ -144,7 +144,11 @@ assembled regression proves repeated missing graph requests consume no RNG,
 leave Core unfaulted and do not manufacture E receipts; later genuine requests
 remain usable. Existing classic Courier and Taxi receipt regressions, strict
 native all-target Clippy and shared App/Render Wasm checks pass. The release
-build and first live sender/recipient exchange remain unqualified at this point.
+build and first live sender/recipient exchange were pending at that CPU checkpoint.
+The later frozen `601f468f` now passes the actual sender/recipient E route and
+exact174 Kč reward, Source F5/menu/fresh reload, GPU recovery and ordinary R
+without replay. See the [bounded live receipt](rust-native-foot-courier-observer.md#first-connected-lifecycle-1-december)
+for reviewed appearance, acceleration and remaining acceptance limits.
 
 The current custom Physical solver remains the interim baseline under the new
 Rapier R1/R2 decision. This gameplay/ownership integration adds no replacement

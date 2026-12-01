@@ -1,5 +1,48 @@
 # Rust parallel implementation
 
+## Execution update, 1 December: end-to-end feature ownership
+
+The user approved this workflow to shorten integration time. One feature owner
+delivers the gameplay/runtime behavior, necessary UI/presentation adapters,
+practical observer and a concrete proposed application-wiring patch. The
+integration owner retains shared-contract/application authority, reviews and
+merges that patch, and runs serialized device acceptance. Main should not
+routinely implement the missing final half of every contribution. Shared
+foundations may need specialists; a small feature should not automatically be
+split across three dependent lanes.
+
+Before coding, do a short actual-data/integration preflight: verify real map,
+route and asset inputs, identify the live consumers, and name the ordinary-control
+demo. Coordinate changed interfaces before dependent edits. Each owner keeps a
+short ordered follow-on queue within its agreed files/contracts, returning small
+runnable commits while continuing a ready independent task. Avoid a speculative
+universal framework or expanding reference corpora for their own sake.
+
+During development, run focused affected checks. At integration, build a compatible
+batch once and run its meaningful combined smoke/regressions. Reuse unchanged
+lane evidence; repeat when merges, failures or remaining concerns justify it.
+Keep strong data/save, money/rule, event-order, collision-integrity, crash,
+ownership/cancellation and resource-bound checks. Broad platform/device,
+long-session and performance qualification belong to their completion checkpoints.
+Frozen binaries remain immutable; GPU/performance runs remain serialized.
+
+Preserve content and observable gameplay, including rewards, deadlines,
+interactions, progression and Source-format saves. Useful internal modernization
+is allowed. Internal/RNG ordering remains exact when it affects those outcomes,
+deterministic scenarios or data/rule invariants; incidental helper/callback
+identity is not a reason to grow a corpus indefinitely. Document intentional
+differences. Rapier is the separately authorized physics modernization: R1
+world colliders/loose bodies first, R2 driving later, one authority per body,
+Physical only. The custom solver is an interim usable baseline.
+
+The current assignments follow this shape: integration qualifies pedestrian
+Courier; the gameplay owner preflights the next independent activity; one R1
+owner takes the returned collision collector through builder/native/streaming/
+pose consumers and a practical observer; the content lane preflights an
+independent visible family. Native TPV leads and browser gates remain separate.
+Claude CLI Opus high remains the requested additional worker where authorized
+and available; existing explicit approval-review restrictions are not bypassed.
+
 The user authorized parallel worktrees on 2026-11-29 after updating plan 042.
 Stages 5–9 are completion milestones. Stage 4 and all unverified release gates
 remain open; starting a lane does not mark its stage complete.
