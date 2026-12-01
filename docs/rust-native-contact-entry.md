@@ -187,3 +187,16 @@ The auto seed itself has only 47.51 m of southern map room. Passing its input ch
 therefore does not promise a reachable initial target or successful contact. The
 new receipt records start mode, original clock/geography/hash and bounded initial
 candidate refusal reasons. No live retry is performed by the implementation lane.
+### Occupied-seed attempt: bounded refusal
+
+The single occupied-seed run is preserved as failed in local receipt
+`1796103856715-29488`, executable SHA-256
+`42f4bcff1f10c66a16ffc5b87073d2f2997f507a04c0e30d62e8cc106a14aaf2`.
+It used the unchanged `65bb9d68…173928` auto and clock above. The only initial
+supported Sedan, full ID `1:1`, was 218.644 m behind the controlled heading and
+275.451 m away, outside the 160 m approach bound. Its actual three-second point
+was `(-181.7023,-317.5866)`. Selection refused before a target was pinned.
+The receipt records exactly one completed 1/60 s step, zero readiness yields,
+2.0553 ms of command time and observed owned-child cleanup. No candidate was
+replaced, no seed/restart/reroll followed, and no contact/capture acceptance is
+claimed. These command numbers are correctness diagnostics, not frame-rate data.
