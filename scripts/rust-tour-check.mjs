@@ -61,15 +61,31 @@ export function payout(s,before,plan,ratios){assert.equal(ratios.length,2);asser
     taxis:normalize(before.projection.taxis+3),couriers:normalize(before.projection.couriers-1.5),pubs:before.projection.pubs,money:before.money+paid};
   assertPersisted(s,expected);assert(s.taxi_mission.progress.dirty);return{paid,ratios,expected};
 }
-function station(s,way,i){const a=way.points[i-1],b=way.points[i],c=s.game.car,dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((c.x-a[0])*dx+(c.y-a[1])*dy)/(dx*dx+dy*dy)));return way.stations[i-1]+t*(way.stations[i]-way.stations[i-1]);}
+// Follow only the same authored polyline's local6m lookahead. Junction curves
+// can contain a tiny backwards cusp; a single segment's t may never reach .98
+// even while ordinary pursuit is moving along the following source segments.
+// This advances external driver bookkeeping, never a body or Source job gate.
+export function routeProgress(s,way,segment){
+  assert(Number.isInteger(segment)&&segment>0&&segment<way.points.length);
+  const c=s.game.car,frontier=way.stations[segment]+6;let best=null,fallback;
+  for(let i=segment,n=0;i<way.points.length&&way.stations[i-1]<=frontier&&n<64;i++,n++){
+    const a=way.points[i-1],b=way.points[i],dx=b[0]-a[0],dy=b[1]-a[1],den=dx*dx+dy*dy;if(den===0)continue;
+    const t=Math.max(0,Math.min(1,((c.x-a[0])*dx+(c.y-a[1])*dy)/den));
+    const station=way.stations[i-1]+t*(way.stations[i]-way.stations[i-1]),cross_track=Math.hypot(c.x-a[0]-dx*t,c.y-a[1]-dy*t);
+    const at={segment:i,station,cross_track,corridor:cross_track<=7};fallback??=at;
+    if(i>segment&&station>frontier)continue;
+    if(at.corridor&&(!best||cross_track<best.cross_track||cross_track===best.cross_track&&station>=best.station))best=at;
+  }
+  assert(best||fallback,'actual Tour path has no nonzero local segment');return best??fallback;
+}
 async function driveLeg({call,step,mark,recordRoute,onStep},{stage,run,approach=null}){
-  let s=await call({op:'status'}),m=mission(s),way,segment=1,direction=0,stopping=false,steps=0,queries=0,best=0,stalled=0;
+  let s=await call({op:'status'}),m=mission(s),way,cursor,segment=1,direction=0,stopping=false,steps=0,queries=0,best=0,stalled=0;
   const body=originalHatch(s),until=Date.now()+180000,rows=[],wait={polls:0,steps:0,wall_ms:0};
   const complete=()=>{m=mission(s);return m.state!=='on'||m.run!==run||m.step!==stage;};
   const goal=()=>{const p=mission(s).target;assert(p?.length===2&&p.every(finite),'actual current step.at absent');return p;};
   const guard=()=>{assert(Date.now()<until&&steps<36000,'bounded Tour ordinary approach exhausted');assert.equal(originalHatch(s),body);assert(!s.game.paused);assert(!complete(),'actual Tour ended before requested step');};
   async function advance(input,count){const before=s;s=await step(input,count);steps+=count;onStep(before,s,count);}
-  while(!complete()){
+  try{while(!complete()){
     guard();const p=goal(),d=gap(s,p),pass=stage>=2&&stage<=4,precision=d<(pass?110:200);
     if(approach!==null&&d<=approach){for(let n=0;n<240&&speed(s)>.1&&!complete();n++)await advance({handbrake:true},1);break;}
     if(d<(pass?89:stage===1?8:13)){await advance({handbrake:true},1);continue;}
@@ -85,18 +101,20 @@ async function driveLeg({call,step,mark,recordRoute,onStep},{stage,run,approach=
       if(routeReadiness(s,goal())==='pending'){way=undefined;continue;}
       way=usableWay(s,target,approach!==null?approach-2:pass?88:stage===1?7:11);segment=1;
       const chosen=routeDirection(s,way.points),c=s.game.car,along=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);
-      stopping=(direction!==0&&chosen!==direction&&speed(s)>.1)||chosen*along<-.1;direction=chosen;best=station(s,way,segment);stalled=0;
+      stopping=(direction!==0&&chosen!==direction&&speed(s)>.1)||chosen*along<-.1;direction=chosen;cursor=routeProgress(s,way,segment);segment=cursor.segment;best=cursor.station;stalled=0;
     }
     assert(segment<way.points.length,`actual road endpoint remains outside Source step (${gap(s,goal())}m); no off-road waypoint`);
     if(stopping){await advance({handbrake:true},1);stopping=speed(s)>.1;continue;}
+    cursor=routeProgress(s,way,segment);segment=cursor.segment;
     const control=routeControl(s,segment,way.points,direction,d<30&&!pass);
     if(control.reached){segment++;continue;}
     const count=cruiseStepCount(s,way.points[segment],control.input,precision?1:6);
-    await advance(control.input,count);const at=station(s,way,segment);
+    await advance(control.input,count);cursor=routeProgress(s,way,segment);segment=cursor.segment;const at=cursor.station;
     if(at>best+.1){best=at;stalled=0;}else stalled+=count;
-    assert(stalled<600,'ordinary Tour Physical approach obstructed');
+    assert(stalled<600,`ordinary Tour Physical approach obstructed: ${JSON.stringify({segment,best,stalled,cursor,point:[s.game.car.x,s.game.car.y],speed:speed(s)})}`);
   }
   mark(`tour-step-${stage}-route`,s);return{stage,approach,point:[s.game.car.x,s.game.car.y],steps,queries,wait,directions:rows};
+  }finally{mark(`tour-step-${stage}-route-diagnostics`,{...s,courier_route:{stage,run,segment,best,stalled,cursor,steps,queries,last_way:way?{...routeSummary(way),points:way.points,stations:way.stations}:null}}); }
 }
 export async function observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}){
   const ref=await reference(index);assert.equal(ref.sights.length,13,'this first ordinary Tour profile requires real full Praha');
@@ -140,4 +158,13 @@ export async function selfTest(){const m={state:'idle',id:null,plan:null,cargo:n
   assertSaved({money:11050,jobs:{done:{tour:1},failed:0,earned:1050},rep:{taxis:3,couriers:-1}},proof.expected);
   const bad=structuredClone(s);bad.taxi_mission.progress.couriers=-2;assert.throws(()=>assertPersisted(bad,proof.expected));
   const ref=await reference({bbox_wgs84:[14.2244,49.9419,14.7068,50.1774]});assert.equal(ref.sights.length,13);
+  // Actual matched105-point Rudolfinum route from failed1796143276763-19344,
+  // source stations199.735..209.116. Pure observer query; no actor injection.
+  const points=[[-3600.8419339853,3127.861022550239],[-3600.810246047495,3128.41682915581],[-3600.931003146533,3128.4721899821475],[-3601.2042052824127,3128.027105029253],[-3600.66,3129.11],[-3597.5342014681833,3135.3251658453137]];
+  const stations=[0];for(let i=1;i<points.length;i++)stations.push(stations[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+  const way={points,stations},at=p=>({game:{car:{x:p[0],y:p[1]}}});
+  const next=routeProgress(at(points[4]),way,3);assert.equal(next.segment,5);assert.equal(next.station,stations[4]);
+  const outside=routeProgress(at([-3570,3129]),way,3);assert.equal(outside.segment,3);assert.equal(outside.corridor,false,'distant/parallel lane must not advance cursor');
+  const final=routeProgress(at(points.at(-1)),way,points.length-1);assert.equal(final.segment,points.length-1,'final endpoint is still ordinary pursuit/Source territory');
+  const tooFar=routeProgress(at([-3586.67587887842,3160.5220634492985]),way,3);assert.equal(tooFar.segment,3,'cannot jump34m from a stale cusp cursor');
 }

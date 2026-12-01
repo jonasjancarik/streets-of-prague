@@ -117,6 +117,28 @@ their nearest actual raw drive segments are about 18.99m, 60.16m and 40.31m away
 That is useful input evidence for the 90m Source pass radius, not proof of a
 connected live road journey, visible landmark fidelity or completed Tour.
 
+## First live observer failure
+
+Receipt `docs/evidence/rust-tour-smoke/1796143276763-19344` on frozen binary
+`c8ad6b6f` remains failed. The genuine tourist pickup and first two sights passed;
+the observer then reported obstruction while driving toward Rudolfinum, at
+`[-3586.67587887842,3160.52206344930]`, speed2.879m/s, damage0, no mission fault or
+missing terrain. A CPU reconstruction from its actual ready metadata matched the
+last reply's436.022754197684m/105points/11edges exactly. Its junction curve contains
+a sub-metre backwards cusp near station200m, stranding the old current-segment
+projection while six-metre pursuit continued onto the following real segments.
+
+The script now projects only forward on that same authored route within its
+existing6m lookahead and7m intermediate corridor (at most64 local segments).
+It advances external driver bookkeeping through such local cusps, never creates
+a waypoint, jumps to a distant parallel road, moves a body or alters a Source
+target. The final endpoint remains with ordinary pursuit, and the actual90m pass,
+pickup/return predicates,600-step true-stall guard, route/deadline limits and all
+money/save assertions remain intact. Failure diagnostics now retain the last
+cursor and actual path/stations in the existing bounded trace. Focused Node
+checks cover this actual cusp, outside-corridor refusal and final-end behavior;
+the same frozen binary still needs the actual rerun.
+
 ## Checked planning leaf
 
 Integration `ae649370` includes two focused Core and three World checks from the
