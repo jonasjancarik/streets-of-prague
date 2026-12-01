@@ -40,6 +40,9 @@ pub struct PreparedTile {
     pub sound: Result<crate::sound_surface::PreparedTile, String>,
     pub wires: Result<Arc<crate::native_wires::Receipt>, crate::native_wires::Error>,
     pub bins: Result<Option<Arc<crate::native_bins::Receipt>>, String>,
+    /// Opt-in source collision IR beside World. Unrequested is Ok(None); missing
+    /// or unsupported producers are errors, never an empty physics scene.
+    pub physics: Result<Option<Arc<crate::physics_source::Prepared>>, String>,
     /// Shared map-wide owner survives optional per-tile receipt failure.
     pub bin_catalogue: Option<Arc<crate::native_bins::Catalogue>>,
     /// Shared map-wide evidence is counted once by the owning host.
@@ -295,6 +298,19 @@ impl TileBytes {
         catalogue: Option<Arc<crate::native_bins::Catalogue>>,
         cancelled: impl Fn() -> bool,
     ) -> Result<PreparedTile> {
+        self.build_with_sources_and_coverage_and_bins_and_physics(
+            index, sources, coverage, catalogue, false, cancelled,
+        )
+    }
+    pub fn build_with_sources_and_coverage_and_bins_and_physics(
+        self,
+        index: Arc<MapIndex>,
+        sources: Option<Arc<crate::tile_sources::TileSources>>,
+        coverage: &[crate::native_wires::Coverage],
+        catalogue: Option<Arc<crate::native_bins::Catalogue>>,
+        capture_physics: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PreparedTile> {
         ensure!(!cancelled(), "tile preparation cancelled");
         let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
@@ -304,6 +320,46 @@ impl TileBytes {
             .context("metadata budget overflow")?;
         checked_bytes([metadata_budget])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let mut capture = (|| -> Result<_> {
+            if !capture_physics {
+                return Ok(None);
+            }
+            // These are mandatory effective kerb inputs. serde defaults must not
+            // certify a missing road/area object as a positive empty producer.
+            #[derive(serde::Deserialize)]
+            struct Required {
+                #[serde(rename = "roads")]
+                _roads: serde::de::IgnoredAny,
+                #[serde(rename = "areas")]
+                _areas: serde::de::IgnoredAny,
+            }
+            let _: Required = serde_json::from_slice(&decoded_metadata)
+                .context("physics requires actual roads and areas inputs")?;
+            ensure!(
+                self.tin.is_none() && tile.structures.is_empty(),
+                "physics source TIN/structure capture is not implemented"
+            );
+            ensure!(
+                tile.r#box[2] - tile.r#box[0] <= 250. && tile.r#box[3] - tile.r#box[1] <= 250.,
+                "R1 captured tile dimensions"
+            );
+            Ok(Some(
+                crate::physics_source::Collector::new(
+                    index.clone(),
+                    self.id,
+                    source_digest,
+                    tile.r#box,
+                    crate::physics_source::Limits {
+                        bytes: 32 * 1024 * 1024,
+                        vertices: 262_144,
+                        triangles: 262_144,
+                        ..Default::default()
+                    },
+                )?
+                .with_cancellation(&cancelled),
+            ))
+        })()
+        .map_err(|e| format!("{e:#}"));
         let parking = tile
             .prepare_parking_inputs(Arc::clone(&index), &decoded_metadata)
             .map_err(|e| format!("{e:#}"));
@@ -389,6 +445,9 @@ impl TileBytes {
         let mut facade_error = self.facades.as_ref().err().cloned();
         if let Some(counts) = &tile.ipr {
             let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
+            if let Ok(Some(c)) = &mut capture {
+                c.pristine_ipr(&bytes, counts)?;
+            }
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr(&ipr, &bytes)?;
             building_triangles = ipr.vertices.len() / 3;
@@ -409,8 +468,9 @@ impl TileBytes {
                         &format!("{key}.ipr.bin{suffix}"),
                         self.ipr.as_ref().context("facade IPR input missing")?,
                     )?;
-                    if index.tin.as_ref().is_some_and(|tin|
-                        tin.tiles.contains(&format!("{}_{}", self.id.0, self.id.1))) {
+                    if index.tin.as_ref().is_some_and(|tin| {
+                        tin.tiles.contains(&format!("{}_{}", self.id.0, self.id.1))
+                    }) {
                         prepared.check_input(
                             &format!("{key}.tin.bin.gz"),
                             self.tin.as_ref().context("facade TIN input missing")?,
@@ -432,21 +492,32 @@ impl TileBytes {
         } else if matches!(&self.facades, Ok(Some(_))) {
             facade_error = Some("facade cache supplied for a tile without IPR".into());
         }
-        let mut world = World::streamed_tile_with_surfaces(
-            index,
-            Tile {
-                metadata: tile,
-                grid,
-            },
-            mesh,
-            terrain_triangles,
-            building_triangles,
-            crate::bounded::TileSurfaces {
-                tin,
-                levels,
-                roofs: Some(roofs),
-            },
-        )?;
+        if tile.ipr.is_none()
+            && let Ok(Some(c)) = &mut capture
+        {
+            c.absent(crate::physics_source::Kind::Building)?;
+        }
+        let tile = Tile {
+            metadata: tile,
+            grid,
+        };
+        let surfaces = crate::bounded::TileSurfaces {
+            tin,
+            levels,
+            roofs: Some(roofs),
+        };
+        let mut world = if let Ok(Some(c)) = &mut capture {
+            World::streamed_tile_with_capture(index, tile, mesh, building_triangles, surfaces, c)?
+        } else {
+            World::streamed_tile_with_surfaces(
+                index,
+                tile,
+                mesh,
+                terrain_triangles,
+                building_triangles,
+                surfaces,
+            )?
+        };
         world.install_carriageway(carriageway);
         let chunks = crate::chunks::partition(&world.mesh, 64.)?;
         world.mesh = Mesh::default();
@@ -478,6 +549,24 @@ impl TileBytes {
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
         let world = Arc::new(world);
+        let physics = match capture {
+            Ok(Some(c)) => c
+                .finish(world.clone())
+                .map(|p| Some(Arc::new(p)))
+                .map_err(|e| format!("{e}")),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let cpu_budget_bytes = checked_bytes([
+            cpu_budget_bytes,
+            physics.as_ref().map_or_else(
+                |e| e.capacity(),
+                |p| {
+                    p.as_ref()
+                        .map_or(0, |p| p.retained_bytes() + 2 * std::mem::size_of::<usize>())
+                },
+            ),
+        ])?;
         let wires = crate::native_wires::prepare(
             Arc::clone(&world),
             &decoded_metadata,
@@ -536,6 +625,7 @@ impl TileBytes {
             sound,
             wires,
             bins,
+            physics,
             bin_catalogue,
             source_context: sources,
             cpu_budget_bytes,

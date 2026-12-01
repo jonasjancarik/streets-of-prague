@@ -1,5 +1,24 @@
 use super::*;
 use crate::{HeightGrid, Mesh, TileMetadata, bounded::Tile};
+#[test]
+fn actual_clipped_ujezd_edge_bounds_use_the_index_extent() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now");
+    let index =
+        Arc::new(MapIndex::decode(&std::fs::read(path.join("index.json")).unwrap()).unwrap());
+    let row = index.tiles.iter().find(|t| t[0] == index.cols - 1).unwrap();
+    let id = TileId(row[0], row[1]);
+    let raw = std::fs::read(path.join(format!("tiles/{}_{}.json", id.0, id.1))).unwrap();
+    let meta = TileMetadata::decode(&raw, &index, id.0, id.1).unwrap();
+    assert!(meta.r#box[2] - meta.r#box[0] < index.tile);
+    Collector::new(index.clone(), id, [1; 32], meta.r#box, Limits::default()).unwrap();
+    let mut false_full = meta.r#box;
+    false_full[2] = false_full[0] + index.tile;
+    assert!(matches!(
+        Collector::new(index, id, [1; 32], false_full, Limits::default()),
+        Err(Error::Invalid(_))
+    ));
+}
 fn world() -> Arc<World> {
     let index=Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[20,20],"origin":[0,0],"tile":20,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":3,"step":10}}"#).unwrap());
     let metadata =

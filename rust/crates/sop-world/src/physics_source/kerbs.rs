@@ -1,0 +1,345 @@
+//! Cold ground.ts kerbs()/kerbStones inputs and f64 faces. Actual groups and
+//! height-provider readiness are caller-owned; this never reads World.mesh.
+use crate::{TileMetadata, bounded::Polygon, kerb_height::Raster, kerb_raster};
+use std::{mem::size_of, sync::Arc};
+const MAX_LINES: usize = 16384;
+const MAX_POINTS: usize = 262144;
+const MAX_FACES: usize = 1_048_576;
+#[derive(Debug)]
+pub enum Error {
+    Raster(kerb_raster::Error),
+    Limit,
+    Invalid,
+    Height,
+    Cancelled,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "kerb producer {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+pub struct Line {
+    pub points: Vec<[f64; 2]>,
+    pub right: bool,
+}
+pub struct Prepared {
+    pub raster: Option<Arc<Raster>>,
+    pub lines: Vec<Line>,
+    pub mask_work: u64,
+    pub raster_work: u64,
+}
+impl Prepared {
+    /// Source tiles.ts recipe. Required roads/areas presence and effective data
+    /// selection must be checked before passing this actual decoded tile.
+    pub fn prepare(tile: &TileMetadata, cancelled: impl Fn() -> bool) -> Result<Self, Error> {
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let r = |name: &str| tile.roads.get(name).map_or(&[][..], Vec::as_slice);
+        let a = |name: &str| tile.areas.get(name).map_or(&[][..], Vec::as_slice);
+        if tile.structures.len() > 4096 {
+            return Err(Error::Limit);
+        }
+        let structures = tile
+            .structures
+            .iter()
+            .map(|s| s.polys.as_slice())
+            .collect::<Vec<_>>();
+        let raster = kerb_raster::prepare_recipe(
+            kerb_raster::Recipe {
+                box_: tile.r#box,
+                road: r("road"),
+                sett: r("sett"),
+                areas_parking: a("parking"),
+                trambed: r("trambed"),
+                structures: &structures,
+                road_bridge: r("bridge"),
+                area_bridge: a("bridge"),
+            },
+            Default::default(),
+        )
+        .map_err(Error::Raster)?;
+        let raster_work = raster.as_ref().map_or(0, |p| p.work);
+        let raster = raster.map(|p| Arc::new(p.raster));
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let union = r("road")
+            .iter()
+            .chain(r("sett"))
+            .chain(a("parking"))
+            .chain(r("trambed"))
+            .chain(r("bridge"))
+            .chain(a("bridge"));
+        let mask =
+            kerb_raster::edge_mask(tile.r#box, union, Default::default()).map_err(Error::Raster)?;
+        let [x0, y0, x1, y1] = tile.r#box;
+        let carriage = |x: f64, y: f64| {
+            let i = ((x - x0) * 2. + 1.).floor();
+            let j = ((y - y0) * 2. + 1.).floor();
+            i < 1.
+                || j < 1.
+                || i >= mask.width as f64 - 1.
+                || j >= mask.height as f64 - 1.
+                || mask.cells[j as usize * mask.width + i as usize] > 127
+        };
+        let cut = |a: [f64; 2], b: [f64; 2]| {
+            [(0, x0), (0, x1), (1, y0), (1, y1)]
+                .into_iter()
+                .any(|(axis, v)| (a[axis] - v).abs() < 0.05 && (b[axis] - v).abs() < 0.05)
+        };
+        let plain = |a: [f64; 2], b: [f64; 2]| {
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let len = dx.hypot(dy);
+            if len == 0. || cut(a, b) {
+                return true;
+            }
+            let mx = (a[0] + b[0]) / 2.;
+            let my = (a[1] + b[1]) / 2.;
+            let nx = -dy / len * 0.6;
+            let ny = dx / len * 0.6;
+            carriage(mx + nx, my + ny) == carriage(mx - nx, my - ny)
+        };
+        let mut lines = Vec::new();
+        let mut points = 0usize;
+        let mut keep = |cur: &mut Vec<[f64; 2]>| -> Result<(), Error> {
+            if cur.len() > 1 {
+                if lines.len() == MAX_LINES {
+                    return Err(Error::Limit);
+                }
+                let [a, b] = [cur[0], cur[1]];
+                let dx = b[0] - a[0];
+                let dy = b[1] - a[1];
+                let len = dx.hypot(dy);
+                let len = if len == 0. { 1. } else { len };
+                let right = carriage(
+                    (a[0] + b[0]) / 2. - dy / len * 0.6,
+                    (a[1] + b[1]) / 2. + dx / len * 0.6,
+                );
+                lines.try_reserve(1).map_err(|_| Error::Limit)?;
+                lines.push(Line {
+                    points: std::mem::take(cur),
+                    right,
+                });
+            } else {
+                cur.clear();
+            }
+            Ok(())
+        };
+        for polygon in r("road")
+            .iter()
+            .chain(r("sett"))
+            .chain(a("parking"))
+            .chain(r("trambed"))
+        {
+            for ring in polygon {
+                let mut cur = Vec::new();
+                for i in 0..ring.len() {
+                    if cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let a = ring[i];
+                    let b = ring[(i + 1) % ring.len()];
+                    if plain(a, b) {
+                        keep(&mut cur)?;
+                        continue;
+                    }
+                    let added = if cur.is_empty() { 2 } else { 1 };
+                    points = points.checked_add(added).ok_or(Error::Limit)?;
+                    if points > MAX_POINTS {
+                        return Err(Error::Limit);
+                    }
+                    cur.try_reserve_exact(added).map_err(|_| Error::Limit)?;
+                    if cur.is_empty() {
+                        cur.push(a);
+                    }
+                    cur.push(b);
+                }
+                keep(&mut cur)?;
+            }
+        }
+        Ok(Self {
+            raster,
+            lines,
+            mask_work: mask.work,
+            raster_work,
+        })
+    }
+    pub fn owned_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.lines.capacity() * size_of::<Line>()
+            + self
+                .lines
+                .iter()
+                .map(|l| l.points.capacity() * 16)
+                .sum::<usize>()
+    }
+    pub fn shared_raster_bytes(&self) -> usize {
+        self.raster.as_ref().map_or(0, |r| r.retained_bytes())
+    }
+    /// Actual kerbStones vertical faces, before Source Float32Array conversion.
+    /// Top ribbons go through the SAME terrain/step draper as other source bands.
+    pub fn faces(
+        &self,
+        height: impl FnMut(f64, f64) -> Result<f64, Error>,
+        mut emit: impl FnMut([[f64; 3]; 3]) -> Result<(), Error>,
+    ) -> Result<usize, Error> {
+        self.faces_with_normal(height, |t, _| emit(t))
+    }
+    pub fn faces_with_normal(
+        &self,
+        mut height: impl FnMut(f64, f64) -> Result<f64, Error>,
+        mut emit: impl FnMut([[f64; 3]; 3], [f64; 3]) -> Result<(), Error>,
+    ) -> Result<usize, Error> {
+        let Some(raster) = &self.raster else {
+            return Ok(0);
+        };
+        let mut faces = 0usize;
+        for line in &self.lines {
+            for pair in line.points.windows(2) {
+                let [a, b] = [pair[0], pair[1]];
+                let dx = b[0] - a[0];
+                let dy = b[1] - a[1];
+                let len = dx.hypot(dy);
+                if len < 1e-6 {
+                    continue;
+                }
+                let n = (len / 4.).ceil().max(1.) as usize;
+                if n > MAX_FACES / 4 {
+                    return Err(Error::Limit);
+                }
+                for i in 0..n {
+                    let p = [
+                        a[0] + dx * (i as f64 / n as f64),
+                        a[1] + dy * (i as f64 / n as f64),
+                    ];
+                    let q = [
+                        a[0] + dx * ((i + 1) as f64 / n as f64),
+                        a[1] + dy * ((i + 1) as f64 / n as f64),
+                    ];
+                    let dp = raster
+                        .street_depth(p[0], p[1])
+                        .map_err(|_| Error::Invalid)?
+                        * crate::kerb_height::KERB_HEIGHT;
+                    let dq = raster
+                        .street_depth(q[0], q[1])
+                        .map_err(|_| Error::Invalid)?
+                        * crate::kerb_height::KERB_HEIGHT;
+                    if dp < 0.005 && dq < 0.005 {
+                        continue;
+                    }
+                    let hp = height(p[0], p[1])?;
+                    let hq = height(q[0], q[1])?;
+                    if !hp.is_finite() || !hq.is_finite() {
+                        return Err(Error::Height);
+                    }
+                    let vertices = [
+                        [p[0], p[1], hp - dp],
+                        [q[0], q[1], hq - dq],
+                        [q[0], q[1], hq],
+                        [p[0], p[1], hp],
+                    ];
+                    for front in [true, false] {
+                        for indices in if front != line.right {
+                            [[0, 1, 2], [0, 2, 3]]
+                        } else {
+                            [[0, 2, 1], [0, 3, 2]]
+                        } {
+                            if faces == MAX_FACES {
+                                return Err(Error::Limit);
+                            }
+                            let out = if line.right { -1. } else { 1. };
+                            let normal = if front {
+                                [dy / len * out, -dx / len * out, 0.]
+                            } else {
+                                [0., 0., 1.]
+                            };
+                            emit(indices.map(|i| vertices[i]), normal)?;
+                            faces += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(faces)
+    }
+    /// Source surfaceRibbon's two offset polylines, with original point order.
+    /// The caller performs the actual ground subdivision/height/priority clip.
+    pub fn top(
+        &self,
+        mut emit: impl FnMut([[f64; 2]; 3]) -> Result<(), Error>,
+    ) -> Result<usize, Error> {
+        let mut faces = 0;
+        for line in self
+            .lines
+            .iter()
+            .filter(|l| l.right)
+            .chain(self.lines.iter().filter(|l| !l.right))
+        {
+            let (from, to) = if line.right { (0., 0.3) } else { (-0.3, 0.) };
+            let inside = sop_core::network::offset_line(&line.points, from);
+            let outside = sop_core::network::offset_line(&line.points, to);
+            for i in 1..line.points.len() {
+                if faces + 2 > MAX_FACES {
+                    return Err(Error::Limit);
+                }
+                emit([inside[i - 1], outside[i - 1], inside[i]])?;
+                emit([outside[i - 1], outside[i], inside[i]])?;
+                faces += 2;
+            }
+        }
+        Ok(faces)
+    }
+}
+/// Original input polygons in Source union order, for the terrain-priority cut.
+pub fn low(tile: &TileMetadata) -> impl Iterator<Item = &Polygon> {
+    let r = |name: &str| tile.roads.get(name).map_or(&[][..], Vec::as_slice);
+    let a = tile.areas.get("parking").map_or(&[][..], Vec::as_slice);
+    r("road")
+        .iter()
+        .chain(r("sett"))
+        .chain(a)
+        .chain(r("trambed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_2_1_kerb_inputs_and_missing_height_are_explicit() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now");
+        let index =
+            crate::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
+        let tile = TileMetadata::decode(
+            &std::fs::read(root.join("tiles/2_1.json")).unwrap(),
+            &index,
+            2,
+            1,
+        )
+        .unwrap();
+        let prepared = Prepared::prepare(&tile, || false).unwrap();
+        assert!(prepared.raster.is_some() && !prepared.lines.is_empty());
+        assert!(prepared.lines.iter().all(|l| l.points.len() > 1));
+        assert!(matches!(
+            prepared.faces(|_, _| Err(Error::Height), |_| Ok(())),
+            Err(Error::Height)
+        ));
+        assert!(matches!(
+            Prepared::prepare(&tile, || true),
+            Err(Error::Cancelled)
+        ));
+        let mut tops = 0;
+        let count = prepared
+            .top(|p| {
+                assert!(p.iter().flatten().all(|v| v.is_finite()));
+                tops += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(count, tops);
+        assert!(count > 0);
+    }
+}

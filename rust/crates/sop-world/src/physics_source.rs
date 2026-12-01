@@ -2,6 +2,9 @@
 //! Producers emit unlifted f64 [east,north,height-relative-to-map-reference].
 use crate::{IprCounts, MapIndex, bounded::World, streaming::TileId};
 use std::{mem::size_of, sync::Arc};
+#[cfg(test)]
+mod build_tests;
+pub mod kerbs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -299,8 +302,10 @@ impl<'a> Collector<'a> {
             || !index.reference().is_finite()
             || (expected[0] - bounds[0]).abs() > 1e-4
             || (expected[1] - bounds[1]).abs() > 1e-4
-            || (bounds[2] - bounds[0] - index.tile).abs() > 1e-4
-            || (bounds[3] - bounds[1] - index.tile).abs() > 1e-4
+            || (bounds[2] - (expected[0] + index.tile).min(index.size[0] - index.origin[0])).abs()
+                > 1e-4
+            || (bounds[3] - (expected[1] + index.tile).min(index.size[1] - index.origin[1])).abs()
+                > 1e-4
         {
             return Err(Error::Invalid("map/tile bounds"));
         }
@@ -339,6 +344,9 @@ impl<'a> Collector<'a> {
     pub fn with_cancellation(mut self, cancelled: &'a dyn Fn() -> bool) -> Self {
         self.cancelled = Some(cancelled);
         self
+    }
+    pub(crate) fn cancellation(&self) -> Option<&'a dyn Fn() -> bool> {
+        self.cancelled
     }
     fn check(&self) -> Result<()> {
         if let Some(e) = self.error {

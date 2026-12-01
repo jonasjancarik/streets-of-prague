@@ -114,6 +114,7 @@ fn tile(index: Arc<MapIndex>, id: TileId, connected: bool) -> PreparedTile {
     };
     PreparedTile {
         bins: Ok(None),
+        physics: Ok(None),
         bin_catalogue: None,
         world: Arc::new(
             World::streamed_tile(

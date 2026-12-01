@@ -6,6 +6,7 @@ use std::sync::Arc;
 fn point(p: [f64; 2], h: f64) -> [f32; 3] {
     sop_core::render_position(p[0], p[1], h)
 }
+mod physics;
 pub type Polygon = Vec<Vec<[f64; 2]>>;
 #[derive(Debug, Deserialize)]
 pub struct Building {
@@ -65,6 +66,7 @@ pub struct World {
     water: Vec<crate::water_surface::WaterSurface>,
     carriageway: Option<crate::carriageway::Mask>,
     carriageway_error: Option<String>,
+    kerbs: Option<Arc<crate::kerb_height::Raster>>,
 }
 pub fn in_ring(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
     if ring.len() < 3 {
@@ -109,6 +111,7 @@ impl World {
             bounds,
             true,
             TileSurfaces::default(),
+            None,
         )
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
@@ -172,8 +175,32 @@ impl World {
             bounds,
             false,
             surfaces,
+            None,
         )
     }
+    /// Opt-in R1 build: source f64 collider faces beside coherent kerb support.
+    pub(crate) fn streamed_tile_with_capture(
+        index: Arc<MapIndex>,
+        tile: Tile,
+        mesh: Mesh,
+        building_triangles: usize,
+        surfaces: TileSurfaces,
+        capture: &mut crate::physics_source::Collector<'_>,
+    ) -> Result<Self> {
+        let bounds = tile.metadata.r#box;
+        Self::build(
+            index,
+            vec![tile],
+            mesh,
+            (0, building_triangles),
+            bounds,
+            false,
+            surfaces,
+            Some(capture),
+        )
+    }
+    // Keep source owners explicit at the one cold builder boundary.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         index: Arc<MapIndex>,
         tiles: Vec<Tile>,
@@ -182,6 +209,7 @@ impl World {
         bounds: [f64; 4],
         perimeter: bool,
         surfaces: TileSurfaces,
+        mut capture: Option<&mut crate::physics_source::Collector<'_>>,
     ) -> Result<Self> {
         ensure!(
             bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
@@ -254,6 +282,23 @@ impl World {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
+        let source_kerbs = if capture.is_some() {
+            ensure!(
+                !perimeter && surfaces.tin.is_none() && tiles[0].metadata.structures.is_empty(),
+                "R1 source capture requires implemented lattice/no-structure producers"
+            );
+            Some(crate::physics_source::kerbs::Prepared::prepare(
+                &tiles[0].metadata,
+                || {
+                    capture
+                        .as_deref()
+                        .and_then(crate::physics_source::Collector::cancellation)
+                        .is_some_and(|f| f())
+                },
+            )?)
+        } else {
+            None
+        };
         let mut world = Self {
             index,
             tiles,
@@ -276,6 +321,7 @@ impl World {
             water,
             carriageway: None,
             carriageway_error: None,
+            kerbs: source_kerbs.as_ref().and_then(|k| k.raster.clone()),
         };
         let mut buildings = if perimeter {
             None
@@ -287,7 +333,34 @@ impl World {
         // depth-writing earth/road meshes instead remove their covered surface.
         // Use the final rendered tread AND nose triangles; no flight bounds or
         // collision/support heights are changed. Structural faces enter later.
-        let stairs = if perimeter {
+        let mut stair_coverage = Vec::new();
+        let stairs = if let Some(c) = capture.as_deref_mut() {
+            let prepared = crate::surveyed_stairs::prepare_with_source(
+                &world.tiles[0].metadata.flights,
+                world.index.reference(),
+                |x, y| Ok(world.capture_base_on(x, y, None)),
+                |t, n| {
+                    c.triangle(
+                        crate::physics_source::Kind::SurveyedStair,
+                        crate::physics_source::Provenance::SurveyedStair,
+                        0,
+                        crate::physics_source::Role::Solid,
+                        t,
+                    )?;
+                    if n == [0., 0., 1.] {
+                        ensure!(stair_coverage.len() < 4096, "R1 stair footprint limit");
+                        physics::push(&mut stair_coverage, t)?;
+                    }
+                    Ok(())
+                },
+            )?;
+            if world.tiles[0].metadata.flights.is_empty() {
+                c.absent(crate::physics_source::Kind::SurveyedStair)?;
+            } else {
+                c.complete(crate::physics_source::Kind::SurveyedStair)?;
+            }
+            prepared
+        } else if perimeter {
             crate::surveyed_stairs::Prepared::default()
         } else {
             crate::surveyed_stairs::prepare(
@@ -308,8 +381,16 @@ impl World {
         } else {
             None
         };
+        let mut captured_ground =
+            if let (Some(c), Some(k)) = (capture.as_deref_mut(), source_kerbs.as_ref()) {
+                Some(world.capture_ground(c, k, &stair_coverage, &mut cut_index)?)
+            } else {
+                None
+            };
         if !perimeter {
-            let mut terrain = if let Some(tin) = &world.tin {
+            let mut terrain = if let Some(g) = captured_ground.as_mut() {
+                std::mem::take(&mut g.terrain)
+            } else if let Some(tin) = &world.tin {
                 tin.mesh(world.index.reference())
             } else {
                 world.lattice_mesh(&mut cut_index)?
@@ -320,7 +401,9 @@ impl World {
             for vertex in &mut terrain.vertices {
                 vertex.normal = [0., 1., 0.];
             }
-            terrain = stair_ground.replace(terrain)?;
+            if captured_ground.is_none() {
+                terrain = stair_ground.replace(terrain)?;
+            }
             world.terrain_triangles = terrain.vertices.len() / 3;
             world.mesh.append(terrain);
         }
@@ -415,8 +498,32 @@ impl World {
                     if !perimeter && i < tile.metadata.walls.len() {
                         continue;
                     }
-                    let z = world.ground(a[0], a[1]);
-                    let k = world.ground(b[0], b[1]);
+                    let at = |p: [f64; 2]| {
+                        if capture.is_some() {
+                            world.capture_height(p[0], p[1])
+                        } else {
+                            world.ground(p[0], p[1])
+                        }
+                    };
+                    let z = at(a);
+                    let k = at(b);
+                    if let Some(c) = capture.as_deref_mut() {
+                        let source = [
+                            [a[0], a[1], z],
+                            [b[0], b[1], k],
+                            [b[0], b[1], k + h],
+                            [a[0], a[1], z + h],
+                        ];
+                        for ids in [[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]] {
+                            c.triangle(
+                                crate::physics_source::Kind::Barrier,
+                                crate::physics_source::Provenance::Barrier,
+                                0,
+                                crate::physics_source::Role::Solid,
+                                ids.map(|i| source[i]),
+                            )?;
+                        }
+                    }
                     let ps = [point(a, z), point(b, k), point(b, k + h), point(a, z + h)];
                     let c = [0.23, 0.24, 0.21];
                     for indices in [[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]] {
@@ -432,9 +539,37 @@ impl World {
         }
         if !perimeter {
             for tile in &world.tiles {
-                let walls =
-                    crate::steps::garden_walls(&tile.metadata.walls, |x, y| world.ground(x, y))?;
+                let walls = crate::steps::garden_walls_with_source(
+                    &tile.metadata.walls,
+                    |x, y| {
+                        if source_kerbs.is_some() {
+                            world.capture_height(x, y)
+                        } else {
+                            world.ground(x, y)
+                        }
+                    },
+                    &mut |t| {
+                        if let Some(c) = capture.as_deref_mut() {
+                            c.triangle(
+                                crate::physics_source::Kind::Barrier,
+                                crate::physics_source::Provenance::Barrier,
+                                0,
+                                crate::physics_source::Role::Solid,
+                                t,
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )?;
                 buildings.as_mut().unwrap().append(walls);
+            }
+        }
+        if let Some(c) = capture.as_deref_mut() {
+            if world.tiles[0].metadata.walls.is_empty() && world.tiles[0].metadata.fences.is_empty()
+            {
+                c.absent(crate::physics_source::Kind::Barrier)?;
+            } else {
+                c.complete(crate::physics_source::Kind::Barrier)?;
             }
         }
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
@@ -452,7 +587,12 @@ impl World {
                 }
             }
         }
-        let mut mesh = Mesh::default();
+        if captured_ground.is_some() {
+            surfaces.clear();
+        }
+        let mut mesh = captured_ground
+            .as_mut()
+            .map_or_else(Mesh::default, |g| std::mem::take(&mut g.road));
         for (p, color, lift) in surfaces {
             let mut coords = Vec::new();
             let mut holes = Vec::new();
@@ -482,7 +622,7 @@ impl World {
                 }
             }
         }
-        if !perimeter {
+        if !perimeter && captured_ground.is_none() {
             for vertex in &mut mesh.vertices {
                 vertex.normal = [0., 1., 0.];
             }
@@ -491,12 +631,27 @@ impl World {
         drop(stair_ground);
         world.surface_triangles = mesh.vertices.len() / 3;
         world.mesh.vertices.extend(mesh.vertices);
+        if let Some(g) = captured_ground {
+            world.surface_triangles += g.kerb.vertices.len() / 3;
+            world.mesh.append(g.kerb);
+        }
         if !perimeter {
-            world.add_steps()?;
+            world.add_steps(capture.as_deref_mut())?;
             let bores = world.tunnel_index()?;
             world.mesh = crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?;
             world.add_bridges()?;
             world.add_tunnels()?;
+            if let Some(c) = capture {
+                for kind in [
+                    crate::physics_source::Kind::BridgeDeck,
+                    crate::physics_source::Kind::BridgeWall,
+                    crate::physics_source::Kind::TunnelFloor,
+                    crate::physics_source::Kind::TunnelWall,
+                    crate::physics_source::Kind::TunnelRoof,
+                ] {
+                    c.absent(kind)?;
+                }
+            }
             world.mesh.append(buildings.unwrap());
             // The source draws the surveyed treads over the underlying ground
             // sampler. Keep the same real native sampler used by gameplay; the
@@ -552,10 +707,27 @@ impl World {
     fn surface_triangle(
         &self,
         mesh: &mut Mesh,
-        mut p: [[f64; 2]; 3],
+        p: [[f64; 2]; 3],
         color: [f32; 3],
         lift: f64,
         cut_index: &mut Option<crate::terrain_cut::Index>,
+    ) -> Result<()> {
+        self.surface_source(p, lift, cut_index, &mut |t| {
+            ensure!(
+                mesh.vertices.len() + 3
+                    <= crate::MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
+                "terrain mesh exceeds byte budget"
+            );
+            mesh.triangle(t.map(|p| point([p[0], p[1]], p[2])), color);
+            Ok(())
+        })
+    }
+    fn surface_source(
+        &self,
+        mut p: [[f64; 2]; 3],
+        lift: f64,
+        cut_index: &mut Option<crate::terrain_cut::Index>,
+        emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         if cross(p[0], p[1], p[2]) < 0. {
             p.swap(1, 2);
@@ -610,22 +782,18 @@ impl World {
                                 + cross(cell[0], q, cell[2]) * hs[1]
                                 + cross(cell[0], cell[1], q) * hs[2])
                                 / area;
-                            sop_core::render_position(q[0], q[1], h + lift)
+                            [q[0], q[1], h + lift]
                         };
                         for n in 1..poly.len() - 1 {
                             if cross(poly[0], poly[n], poly[n + 1]) > 1e-9 {
                                 if self.perimeter {
-                                    mesh.triangle(
-                                        [at(poly[0]), at(poly[n]), at(poly[n + 1])],
-                                        color,
-                                    );
+                                    emit([at(poly[0]), at(poly[n]), at(poly[n + 1])])?;
                                 } else {
-                                    self.drape(
-                                        mesh,
+                                    self.drape_source(
                                         [poly[0], poly[n], poly[n + 1]],
-                                        color,
                                         lift,
                                         cut_index,
+                                        emit,
                                     )?;
                                 }
                             }
@@ -639,6 +807,22 @@ impl World {
     fn lattice_mesh(&self, cut_index: &mut Option<crate::terrain_cut::Index>) -> Result<Mesh> {
         let mut mesh = Mesh::default();
         let color = [crate::linear(145), crate::linear(158), crate::linear(122)];
+        self.lattice_source(cut_index, &mut |t| {
+            ensure!(
+                mesh.vertices.len() + 3
+                    <= crate::MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
+                "terrain mesh exceeds byte budget"
+            );
+            mesh.triangle(t.map(|p| point([p[0], p[1]], p[2])), color);
+            Ok(())
+        })?;
+        Ok(mesh)
+    }
+    fn lattice_source(
+        &self,
+        cut_index: &mut Option<crate::terrain_cut::Index>,
+        emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Result<()> {
         for tile in &self.tiles {
             let b = tile.metadata.r#box;
             let g = &tile.grid;
@@ -651,20 +835,19 @@ impl World {
                     }
                     let u = (x + g.step).min(b[2]);
                     let v = (y + g.step).min(b[3]);
-                    self.drape(&mut mesh, [[x, y], [u, y], [x, v]], color, 0., cut_index)?;
-                    self.drape(&mut mesh, [[u, y], [u, v], [x, v]], color, 0., cut_index)?;
+                    self.drape_source([[x, y], [u, y], [x, v]], 0., cut_index, emit)?;
+                    self.drape_source([[u, y], [u, v], [x, v]], 0., cut_index, emit)?;
                 }
             }
         }
-        Ok(mesh)
+        Ok(())
     }
-    fn drape(
+    fn drape_source(
         &self,
-        mesh: &mut Mesh,
         triangle: [[f64; 2]; 3],
-        color: [f32; 3],
         lift: f64,
         cut_index: &mut Option<crate::terrain_cut::Index>,
+        emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         let t = &self.tiles[0].metadata;
         let sides = crate::steps::Sides::new(
@@ -684,23 +867,22 @@ impl World {
             vec![(None, triangle)]
         };
         ensure!(
-            mesh.vertices.len().saturating_add(pieces.len() * 3)
-                <= crate::MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
+            pieces.len() <= crate::MAX_ASSET_BYTES / 72,
             "terrain mesh exceeds byte budget"
         );
         for (side, tri) in pieces {
             let positions = tri.map(|p| {
                 let h = crate::steps::edge_height(
-                    |x, y, s| self.ground_on(x, y, s),
+                    |x, y, s| self.base_ground_on(x, y, s),
                     t.r#box,
                     2.,
                     p[0],
                     p[1],
                     side,
                 );
-                point(p, h + lift)
+                [p[0], p[1], h + lift]
             });
-            mesh.triangle(positions, color);
+            emit(positions)?;
         }
         Ok(())
     }
@@ -721,6 +903,13 @@ impl World {
     /// Explicit terrain-side sampling keeps opposite banks/terraces distinct at
     /// their shared outline. This precedes the road/structure height wrappers.
     pub fn ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
+        let h = self.base_ground_on(x, y, side);
+        h - self
+            .kerbs
+            .as_ref()
+            .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
+    }
+    fn base_ground_on(&self, x: f64, y: f64, side: Option<u8>) -> f64 {
         if self.perimeter {
             return self.raw_ground_on(x, y, side);
         }
@@ -762,7 +951,10 @@ impl World {
             })
             .unwrap_or(0.)
     }
-    fn add_steps(&mut self) -> Result<()> {
+    fn add_steps(
+        &mut self,
+        mut capture: Option<&mut crate::physics_source::Collector<'_>>,
+    ) -> Result<()> {
         let doors = self.door_lines();
         for tile in &self.tiles {
             let metadata = &tile.metadata;
@@ -771,20 +963,33 @@ impl World {
                 continue;
             };
             let bounds = metadata.r#box;
-            let raw = |x, y, side| self.ground_on(x, y, side);
+            let raw = |x, y, side| self.base_ground_on(x, y, side);
             let edges = crate::steps::edges(
                 &sides,
                 |x, y, s| raw(x, y, Some(s)),
                 bounds,
                 &crate::roads::crossers(tile),
             )?;
-            let mut walls = crate::steps::walls(
+            let mut source = |t| -> Result<()> {
+                if let Some(c) = capture.as_deref_mut() {
+                    c.triangle(
+                        crate::physics_source::Kind::StepWall,
+                        crate::physics_source::Provenance::StepWall,
+                        0,
+                        crate::physics_source::Role::Solid,
+                        t,
+                    )?;
+                }
+                Ok(())
+            };
+            let mut walls = crate::steps::walls_with_source(
                 &sides,
                 |x, y, s| crate::steps::edge_height(raw, bounds, 2., x, y, Some(s)),
                 bounds,
                 |x, y, ux, uy| self.door_height(&doors, x, y, ux, uy),
+                &mut source,
             )?;
-            let parapets = crate::steps::parapets(&edges)?;
+            let parapets = crate::steps::parapets_with_source(&edges, &mut source)?;
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
             crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
                 [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.]
@@ -800,6 +1005,16 @@ impl World {
                     },
                 });
                 self.mesh.append(walls.door_fills);
+            }
+        }
+        if let Some(c) = capture {
+            let m = &self.tiles[0].metadata;
+            if m.terraces.as_ref().is_some_and(|v| !v.is_empty())
+                || m.areas.get("water").is_some_and(|v| !v.is_empty())
+            {
+                c.complete(crate::physics_source::Kind::StepWall)?;
+            } else {
+                c.absent(crate::physics_source::Kind::StepWall)?;
             }
         }
         Ok(())
@@ -1118,6 +1333,7 @@ impl World {
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.cells.capacity(),
+            self.kerbs.as_ref().map_or(0, |k| k.retained_bytes()),
             self.carriageway_bytes(),
             self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),
             self.levels

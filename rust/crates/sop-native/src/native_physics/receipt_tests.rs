@@ -1,4 +1,48 @@
 // Explicit primitive World fixture; no Prague producer completeness claim.
+#[test]
+fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
+    use sop_world::{AssetSource, tile_job::TileBytes};
+    use std::{
+        future::Future,
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+            sop_world::validate_path(p)?;
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+    }
+    fn ready<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            Poll::Pending => panic!("fixture file source is immediate"),
+        }
+    }
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index =
+        Arc::new(MapIndex::decode(&std::fs::read(files.0.join("index.json")).unwrap()).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(2, 1)))
+        .unwrap()
+        .build_with_sources_and_coverage_and_bins_and_physics(index, None, &[], None, true, || {
+            false
+        })
+        .unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+    assert_eq!(cooked.stats().triangles, source.stats().triangles);
+    assert_eq!(
+        cooked.stats().degenerate_triangles,
+        source.stats().degenerate_triangles
+    );
+    assert_eq!(cooked.stats().layers, 7);
+    assert_eq!(cooked.colliders.len(), 7);
+    assert!(Arc::ptr_eq(&cooked.world, &tile.world));
+    eprintln!("actual 2_1 cooked {:?}", cooked.stats());
+}
 fn primitive_source() -> sop_world::physics_source::Prepared {
     use sop_world::{
         HeightGrid, Mesh, TileMetadata,

@@ -434,6 +434,7 @@ mod tests {
         }
         PreparedTile {
             bins: Ok(None),
+            physics: Ok(None),
             bin_catalogue: None,
             world: Arc::new(world),
             source_digest: [0; 32],

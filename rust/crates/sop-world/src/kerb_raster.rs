@@ -225,6 +225,7 @@ struct Picture {
     box_: [f64; 4],
     res: f64,
     pad: f64,
+    pixel_pad: f64,
     dimensions: [usize; 2],
 }
 fn covered<'a>(
@@ -237,6 +238,7 @@ fn covered<'a>(
         box_,
         res,
         pad,
+        pixel_pad,
         dimensions: [w, h],
     } = picture;
     b.take(count.points)?;
@@ -246,7 +248,14 @@ fn covered<'a>(
         for r in p {
             let mut ring = b.reserve::<canvas_lines::Point>(r.len())?;
             for &point in r {
-                ring.push(transform(box_, res, pad, point));
+                ring.push(if pixel_pad == 0. {
+                    transform(box_, res, pad, point)
+                } else {
+                    [
+                        ((point[0] - box_[0]) * res + pixel_pad) as f32,
+                        ((point[1] - box_[1]) * res + pixel_pad) as f32,
+                    ]
+                });
             }
             poly.push(ring);
         }
@@ -297,6 +306,51 @@ fn covered<'a>(
         *v = if *v > 127 { 255 } else { 0 };
     }
     Ok(cells)
+}
+pub(crate) struct EdgeMask {
+    pub cells: Vec<u8>,
+    pub width: usize,
+    pub height: usize,
+    pub work: u64,
+}
+/// ground.ts kerbs(): same qualified opaque-white/transparent-alpha threshold,
+/// but Source uses two cells/metre and adds ONE PIXEL after multiplication.
+/// The existing kerbDrop picture arithmetic above remains unchanged.
+pub(crate) fn edge_mask<'a>(
+    box_: [f64; 4],
+    polygons: impl Iterator<Item = &'a Polygon> + Clone,
+    limits: Limits,
+) -> Result<EdgeMask, Error> {
+    let mut budget = Budget::new(limits)?;
+    let [base_w, base_h] = dim(box_, 2., 0., limits)?;
+    let width = base_w.checked_add(2).ok_or(Error::Limit)?;
+    let height = base_h.checked_add(2).ok_or(Error::Limit)?;
+    if width > limits.dimension
+        || height > limits.dimension
+        || width.checked_mul(height).is_none_or(|n| n > limits.cells)
+    {
+        return Err(Error::Limit);
+    }
+    let mut all = Count::default();
+    let count = inspect(polygons.clone(), box_, 2., 0., &mut all, &mut budget)?;
+    let cells = covered(
+        polygons,
+        count,
+        Picture {
+            box_,
+            res: 2.,
+            pad: 0.,
+            pixel_pad: 1.,
+            dimensions: [width, height],
+        },
+        &mut budget,
+    )?;
+    Ok(EdgeMask {
+        cells,
+        width,
+        height,
+        work: budget.work,
+    })
 }
 fn white(cells: &[u8], b: &mut Budget) -> Result<bool, Error> {
     b.take(cells.len())?;
@@ -452,6 +506,7 @@ fn prepare_inner<'a>(
             box_,
             res: 4.,
             pad: 0.,
+            pixel_pad: 0.,
             dimensions: low_dim,
         },
         &mut b,
@@ -469,6 +524,7 @@ fn prepare_inner<'a>(
                 box_,
                 res: 1.,
                 pad: 9.,
+                pixel_pad: 0.,
                 dimensions: join_dim,
             },
             &mut b,

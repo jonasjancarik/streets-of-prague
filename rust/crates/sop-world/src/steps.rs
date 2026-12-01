@@ -267,7 +267,15 @@ pub fn stamp(
     }
     Ok(())
 }
-fn quad(mesh: &mut Mesh, ps: [[f64; 3]; 4], normal: [f64; 3], color: [f32; 3]) -> Result<()> {
+fn quad(
+    mesh: &mut Mesh,
+    ps: [[f64; 3]; 4],
+    normal: [f64; 3],
+    color: [f32; 3],
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<()> {
+    emit([ps[0], ps[1], ps[2]])?;
+    emit([ps[0], ps[2], ps[3]])?;
     ensure!(
         mesh.vertices.len() + 6 <= crate::MAX_ASSET_BYTES * 4 / std::mem::size_of::<Vertex>(),
         "step mesh exceeds byte budget"
@@ -284,6 +292,12 @@ fn quad(mesh: &mut Mesh, ps: [[f64; 3]; 4], normal: [f64; 3], color: [f32; 3]) -
     Ok(())
 }
 pub fn parapets(edges: &[Edge]) -> Result<Mesh> {
+    parapets_with_source(edges, &mut |_| Ok(()))
+}
+pub(crate) fn parapets_with_source(
+    edges: &[Edge],
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<Mesh> {
     let mut mesh = Mesh::default();
     // parapetArrays shares wallMesh's material, unlike the retaining faces.
     let color = [crate::linear(203), crate::linear(189), crate::linear(159)];
@@ -302,18 +316,21 @@ pub fn parapets(edges: &[Edge]) -> Result<Mesh> {
             [p(a, a0), p(b, b0), p(b, b1), p(a, a1)],
             [-e.nx, -e.ny, 0.],
             color,
+            emit,
         )?;
         quad(
             &mut mesh,
             [p(bi, b0), p(ai, a0), p(ai, a1), p(bi, b1)],
             [e.nx, e.ny, 0.],
             color,
+            emit,
         )?;
         quad(
             &mut mesh,
             [p(a, a1), p(b, b1), p(bi, b1), p(ai, a1)],
             [0., 0., 1.],
             color,
+            emit,
         )?;
         let len = (b[0] - a[0]).hypot(b[1] - a[1]);
         let len = if len == 0. { 1. } else { len };
@@ -325,6 +342,7 @@ pub fn parapets(edges: &[Edge]) -> Result<Mesh> {
                 [p(ai, a0), p(a, a0), p(a, a1), p(ai, a1)],
                 [-tx, -ty, 0.],
                 color,
+                emit,
             )?;
         }
         if e.last {
@@ -333,6 +351,7 @@ pub fn parapets(edges: &[Edge]) -> Result<Mesh> {
                 [p(b, b0), p(bi, b0), p(bi, b1), p(b, b1)],
                 [tx, ty, 0.],
                 color,
+                emit,
             )?;
         }
     }
@@ -346,6 +365,13 @@ pub fn parapets(edges: &[Edge]) -> Result<Mesh> {
 pub fn garden_walls(
     walls: &[crate::bounded::Barrier],
     height: impl Fn(f64, f64) -> f64,
+) -> Result<Mesh> {
+    garden_walls_with_source(walls, height, &mut |_| Ok(()))
+}
+pub(crate) fn garden_walls_with_source(
+    walls: &[crate::bounded::Barrier],
+    height: impl Fn(f64, f64) -> f64,
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<Mesh> {
     let mut mesh = Mesh::default();
     let color = [crate::linear(203), crate::linear(189), crate::linear(159)];
@@ -386,18 +412,21 @@ pub fn garden_walls(
                 [at(r1, 0.), at(r2, 0.), at(r2, h), at(r1, h)],
                 [nx / hw, ny / hw, 0.],
                 color,
+                emit,
             )?;
             quad(
                 &mut mesh,
                 [at(l2, 0.), at(l1, 0.), at(l1, h), at(l2, h)],
                 [-nx / hw, -ny / hw, 0.],
                 color,
+                emit,
             )?;
             quad(
                 &mut mesh,
                 [at(r1, h), at(r2, h), at(l2, h), at(l1, h)],
                 [0., 0., 1.],
                 color,
+                emit,
             )?;
         }
     }
@@ -468,6 +497,15 @@ pub fn walls(
     height: impl Fn(f64, f64, u8) -> f64,
     bounds: [f64; 4],
     door: impl Fn(f64, f64, f64, f64) -> f64,
+) -> Result<Walls> {
+    walls_with_source(sides, height, bounds, door, &mut |_| Ok(()))
+}
+pub(crate) fn walls_with_source(
+    sides: &Sides<'_>,
+    height: impl Fn(f64, f64, u8) -> f64,
+    bounds: [f64; 4],
+    door: impl Fn(f64, f64, f64, f64) -> f64,
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 ) -> Result<Walls> {
     let mut out = Walls {
         faces: Mesh::default(),
@@ -541,7 +579,7 @@ pub fn walls(
                             } else {
                                 [at(p, pd), at(r, rd), at(r, r0), at(p, p0)]
                             };
-                            quad(&mut out.door_fills, ps, normal, dark)?;
+                            quad(&mut out.door_fills, ps, normal, dark, &mut |_| Ok(()))?;
                         }
                         if p1 - p0 < 0.03 && r1 - r0 < 0.03 {
                             continue;
@@ -552,7 +590,7 @@ pub fn walls(
                     } else {
                         [at(p, p0), at(r, r0), at(r, r1), at(p, p1)]
                     };
-                    quad(&mut out.faces, ps, normal, color)?;
+                    quad(&mut out.faces, ps, normal, color, emit)?;
                 }
             }
         }

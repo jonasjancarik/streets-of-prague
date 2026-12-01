@@ -36,7 +36,13 @@ impl Arrays {
             track_coord: vector(if track { vertices } else { 0 })?,
         })
     }
-    fn face(&mut self, p: &[[f64; 3]], n: [f64; 3], stone: Option<(usize, [f64; 2], [f64; 2])>) {
+    fn face(
+        &mut self,
+        p: &[[f64; 3]],
+        n: [f64; 3],
+        stone: Option<(usize, [f64; 2], [f64; 2])>,
+        emit: &mut impl FnMut([[f64; 3]; 3], [f64; 3]) -> Result<()>,
+    ) -> Result<()> {
         let offset = self.position.len() as u32;
         for &[x, h, y] in p {
             self.position.push([x as f32, h as f32, -y as f32]);
@@ -57,12 +63,11 @@ impl Arrays {
         ];
         let flip = cross[0] * n[0] + cross[1] * n[1] - cross[2] * n[2] < 0.;
         for k in 1..p.len() - 1 {
-            self.index.extend(if flip {
-                [offset, offset + k as u32 + 1, offset + k as u32]
-            } else {
-                [offset, offset + k as u32, offset + k as u32 + 1]
-            });
+            let ids = if flip { [0, k + 1, k] } else { [0, k, k + 1] };
+            emit(ids.map(|i| [p[i][0], p[i][2], p[i][1]]), [n[0], n[2], n[1]])?;
+            self.index.extend(ids.map(|i| offset + i as u32));
         }
+        Ok(())
     }
     pub fn mesh(&self, color: [u8; 3]) -> Result<crate::Mesh> {
         ensure!(
@@ -95,7 +100,27 @@ impl Arrays {
 pub fn prepare(
     flights: &[Flight],
     reference: f64,
+    height: impl FnMut(f64, f64) -> Result<f64>,
+) -> Result<Prepared> {
+    prepare_inner(flights, reference, height, |_, _| Ok(()), BYTES)
+}
+/// Cold source triangle visitor before Float32 output, sharing every authored
+/// face and final winding decision with the ordinary renderer path. The caller
+/// must charge retained visitor output separately; errors abort the candidate.
+pub(crate) fn prepare_with_source(
+    flights: &[Flight],
+    reference: f64,
+    height: impl FnMut(f64, f64) -> Result<f64>,
+    emit: impl FnMut([[f64; 3]; 3], [f64; 3]) -> Result<()>,
+) -> Result<Prepared> {
+    prepare_inner(flights, reference, height, emit, 32 * 1024 * 1024)
+}
+fn prepare_inner(
+    flights: &[Flight],
+    reference: f64,
     mut height: impl FnMut(f64, f64) -> Result<f64>,
+    mut emit: impl FnMut([[f64; 3]; 3], [f64; 3]) -> Result<()>,
+    byte_limit: usize,
 ) -> Result<Prepared> {
     ensure!(
         reference.is_finite() && reference.abs() <= 1e6 && flights.len() <= 4096,
@@ -141,12 +166,12 @@ pub fn prepare(
         + points * 512
         + treads * 64;
     ensure!(
-        peak <= BYTES && vertices <= 4_000_000 && indices <= 12_000_000,
+        peak <= byte_limit && vertices <= 4_000_000 && indices <= 12_000_000,
         "stair byte budget"
     );
     // Each output has the combined upper bound. Charge both reservations.
     ensure!(
-        peak + vertices * 28 + indices * 4 <= BYTES,
+        peak + vertices * 28 + indices * 4 <= byte_limit,
         "stair output capacity budget"
     );
     let mut out = Prepared {
@@ -230,7 +255,7 @@ pub fn prepare(
             );
             for t in tri.as_chunks::<3>().0 {
                 let p = [t[0], t[1], t[2]].map(|v| [ring[v][0], top, ring[v][1]]);
-                out.body.face(&p, [0., 1., 0.], stone);
+                out.body.face(&p, [0., 1., 0.], stone, &mut emit)?;
             }
             let mut bottom = vector(ring.len())?;
             for &[x, y] in ring {
@@ -259,7 +284,8 @@ pub fn prepare(
                     ],
                     n,
                     stone,
-                );
+                    &mut emit,
+                )?;
             }
         }
         for nose in &flight.n {
@@ -291,7 +317,8 @@ pub fn prepare(
                     ],
                     [0., 1., 0.],
                     None,
-                );
+                    &mut emit,
+                )?;
             }
         }
     }

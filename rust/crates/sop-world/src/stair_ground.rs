@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 mod index;
+mod source_f64;
 #[derive(Clone, Copy)]
 /// Hard preparation caps. Vertex counts apply to each replacement mesh; bytes
 /// and work are shared across all replacements made with this mask.

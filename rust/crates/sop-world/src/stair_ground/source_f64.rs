@@ -1,0 +1,306 @@
+//! Pre-Float32 adapter to the SAME retained-span arrangement and footprint index.
+//! Source triangles use [east,north,height]; this never converts through Mesh.
+use super::*;
+
+#[derive(Clone, Copy)]
+struct SourceVertex([f64; 3]);
+impl ClipVertex for SourceVertex {
+    fn point(self) -> [f64; 2] {
+        [self.0[0], self.0[1]]
+    }
+    fn between(self, other: Self, t: f64) -> Self {
+        Self(std::array::from_fn(|i| {
+            self.0[i] + (other.0[i] - self.0[i]) * t
+        }))
+    }
+}
+impl Mask {
+    /// Actual triangulated coverage, including holes already resolved by the
+    /// producer. Projected degenerate triangles cover no ground. This adapter
+    /// shares the existing mask/arrangement limits and cancellation policy.
+    pub(crate) fn source_triangles(
+        triangles: impl IntoIterator<Item = [[f64; 3]; 3]>,
+        limits: Limits,
+        cancel: Option<&dyn Fn() -> bool>,
+    ) -> Result<Self> {
+        let mut out = Self::controlled(&Prepared::default(), limits, None)?;
+        for tri in triangles {
+            ensure!(!cancel.is_some_and(|f| f()), "source footprint cancelled");
+            checked(out.budget.take(32))?;
+            ensure!(
+                tri.iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() <= 1e6),
+                "source footprint coordinates"
+            );
+            let p = tri.map(|p| [p[0], p[1]]);
+            let area = crate::bounded::cross(p[0], p[1], p[2]);
+            if area.abs() <= 1e-14 {
+                continue;
+            }
+            let bounds = [
+                p.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+                p.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+                p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
+                p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
+            ];
+            let edges = std::array::from_fn(|i| {
+                let a = p[i];
+                let z = p[(i + 1) % 3];
+                let d = [z[0] - a[0], z[1] - a[1]];
+                let l = d[0].hypot(d[1]);
+                Edge {
+                    a,
+                    n: [-d[1] / l, d[0] / l],
+                }
+            });
+            let need = out.footprints.len() + 1;
+            reserve(
+                &mut out.footprints,
+                need,
+                limits.footprints,
+                &mut out.budget,
+            )?;
+            out.footprints.push(Footprint {
+                p,
+                bounds,
+                edges,
+                sign: area.signum(),
+            });
+        }
+        out.index = index::Index::prepare(&out.footprints, limits.footprints, &mut out.budget)?;
+        Ok(out)
+    }
+    /// Remove the union, with original f64 interpolation and winding. Scratch is
+    /// allocated once per cold batch and shared across all triangles. Output is
+    /// emitted only to an unpublished caller-owned candidate.
+    #[cfg(test)]
+    pub(crate) fn clip_source(
+        &mut self,
+        input: &[[[f64; 3]; 3]],
+        emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Result<()> {
+        self.clip_source_cancellable(input, None, emit)
+    }
+    pub(crate) fn clip_source_cancellable(
+        &mut self,
+        input: &[[[f64; 3]; 3]],
+        cancel: Option<&dyn Fn() -> bool>,
+        mut emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(
+            input.len() <= self.limits.input_vertices / 3,
+            "source clip input budget"
+        );
+        let input_bytes = size_of_val(input) + 3 * size_of::<Vec<usize>>();
+        checked(self.budget.add(input_bytes))?;
+        let mut nearby = Vec::new();
+        let mut candidates = Vec::<&Footprint>::new();
+        let mut planes = Vec::<&Edge>::new();
+        let mut output_vertices = 0usize;
+        for &tri in input {
+            ensure!(!cancel.is_some_and(|f| f()), "source clip cancelled");
+            checked(self.budget.take(32))?;
+            ensure!(
+                tri.iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() <= 1e6),
+                "nonfinite source clip input"
+            );
+            let original = tri.map(SourceVertex);
+            let p = original.map(ClipVertex::point);
+            let signed = crate::bounded::cross(p[0], p[1], p[2]);
+            let bounds = [
+                p.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+                p.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+                p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
+                p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
+            ];
+            candidates.clear();
+            planes.clear();
+            if signed.abs() > 1e-14 {
+                self.index.query(
+                    &self.footprints,
+                    bounds,
+                    &mut nearby,
+                    self.limits.footprints,
+                    &mut self.budget,
+                )?;
+                for &id in &nearby {
+                    checked(self.budget.take(19))?;
+                    let m = &self.footprints[id];
+                    if !m.overlaps(p, signed.signum()) {
+                        continue;
+                    }
+                    let need = candidates.len() + 1;
+                    reserve(
+                        &mut candidates,
+                        need,
+                        self.limits.footprints,
+                        &mut self.budget,
+                    )?;
+                    candidates.push(m);
+                    for e in &m.edges {
+                        let ds = p.map(|p| e.distance(p));
+                        if ds.into_iter().fold(f64::INFINITY, f64::min) < -1e-7
+                            && ds.into_iter().fold(f64::NEG_INFINITY, f64::max) > 1e-7
+                        {
+                            let need = planes.len() + 1;
+                            reserve(
+                                &mut planes,
+                                need,
+                                self.limits.footprints * 3,
+                                &mut self.budget,
+                            )?;
+                            planes.push(e);
+                        }
+                    }
+                }
+            }
+            let mut output = |t: [SourceVertex; 3], b: &mut Budget| -> Result<()> {
+                checked(b.take(9))?;
+                output_vertices = output_vertices
+                    .checked_add(3)
+                    .context("source clip output overflow")?;
+                ensure!(
+                    output_vertices <= self.limits.output_vertices,
+                    "source clip output budget"
+                );
+                emit(t.map(|v| v.0))
+            };
+            if candidates.is_empty() {
+                output(original, &mut self.budget)?;
+                continue;
+            }
+            let parts = checked(arrangement::arrange_retained_in(
+                original,
+                &planes,
+                &mut self.budget,
+            ))?;
+            for part in parts.parts() {
+                checked(self.budget.take(part.len()))?;
+                let mid = [
+                    part.iter().map(|v| v.point()[0]).sum::<f64>() / part.len() as f64,
+                    part.iter().map(|v| v.point()[1]).sum::<f64>() / part.len() as f64,
+                ];
+                let mut covered = false;
+                for m in &candidates {
+                    checked(self.budget.take(4))?;
+                    if m.contains(mid) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if covered {
+                    continue;
+                }
+                for i in 1..part.len() - 1 {
+                    let t = [part[0], part[i], part[i + 1]];
+                    if crate::bounded::cross(t[0].point(), t[1].point(), t[2].point()).abs() > 1e-14
+                    {
+                        output(t, &mut self.budget)?;
+                    }
+                }
+            }
+            let retired = parts.retained_bytes();
+            drop(parts);
+            self.budget.release(retired);
+        }
+        let scratch = nearby.capacity() * size_of::<usize>()
+            + candidates.capacity() * size_of::<&Footprint>()
+            + planes.capacity() * size_of::<&Edge>();
+        drop(nearby);
+        drop(candidates);
+        drop(planes);
+        self.budget.release(scratch + input_bytes);
+        checked(self.budget.check_cancel())?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn source_union_preserves_heights_winding_and_sub_float32_coordinates() -> Result<()> {
+        let offset = 80.600000001;
+        let at = |x: f64, y: f64| [offset + x, y, 2. * x + 3. * y + 0.000000001];
+        // Two overlapping coverage triangles; a point outside both must survive.
+        let cover = [
+            [at(1., 0.), at(2., 0.), at(1., 1.)],
+            [at(1., 0.), at(2., 0.), at(2., 1.)],
+        ];
+        let mut mask = Mask::source_triangles(cover, Limits::default(), None)?;
+        let source = [at(0., 0.), at(3., 0.), at(0., 3.)];
+        let mut result = Vec::new();
+        mask.clip_source(&[source], |t| {
+            result.push(t);
+            Ok(())
+        })?;
+        assert!(result.len() > 1);
+        assert!(
+            result
+                .iter()
+                .flatten()
+                .any(|p| p[0].to_bits() == offset.to_bits())
+        );
+        for t in result {
+            assert!(
+                crate::bounded::cross([t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]])
+                    > 0.
+            );
+            for p in t {
+                assert!((p[2] - (2. * (p[0] - offset) + 3. * p[1] + 0.000000001)).abs() < 1e-12);
+            }
+            let m = [
+                t.iter().map(|p| p[0]).sum::<f64>() / 3.,
+                t.iter().map(|p| p[1]).sum::<f64>() / 3.,
+            ];
+            assert!(!mask.contains(m));
+        }
+        Ok(())
+    }
+    #[test]
+    fn source_hole_and_cancellation_remain_explicit() -> Result<()> {
+        // Four strips form a square ring, leaving its actual central hole.
+        let mut cover = Vec::new();
+        for [x, y, w, h] in [
+            [0., 0., 3., 1.],
+            [0., 2., 3., 1.],
+            [0., 1., 1., 1.],
+            [2., 1., 1., 1.],
+        ] {
+            let p = [
+                [x, y, 0.],
+                [x + w, y, 0.],
+                [x + w, y + h, 0.],
+                [x, y + h, 0.],
+            ];
+            cover.extend([[p[0], p[1], p[2]], [p[0], p[2], p[3]]]);
+        }
+        let mut mask = Mask::source_triangles(cover.clone(), Limits::default(), None)?;
+        let input = [
+            [[0., 0., 7.], [3., 0., 7.], [0., 3., 7.]],
+            [[3., 0., 7.], [3., 3., 7.], [0., 3., 7.]],
+        ];
+        let mut area = 0.;
+        mask.clip_source(&input, |t| {
+            area +=
+                crate::bounded::cross([t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]])
+                    / 2.;
+            Ok(())
+        })?;
+        assert!((area - 1.).abs() < 1e-12);
+        let mut emitted = false;
+        assert!(
+            mask.clip_source_cancellable(&input, Some(&|| true), |_| {
+                emitted = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!emitted);
+        assert!(Mask::source_triangles(cover, Limits::default(), Some(&|| true)).is_err());
+        Ok(())
+    }
+}
