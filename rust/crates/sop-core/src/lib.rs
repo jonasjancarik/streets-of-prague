@@ -14,6 +14,7 @@ pub mod footfall;
 pub mod health;
 pub mod interaction;
 pub mod money;
+pub mod metro_trip;
 pub mod network;
 pub mod physical;
 pub mod play;
