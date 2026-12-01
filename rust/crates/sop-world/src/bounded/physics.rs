@@ -417,6 +417,10 @@ impl World {
         self.grades.sample(
             &tile.metadata.magistrala,
             || {
+                if let Some(tin)=&self.tin
+                    && let Some(height)=tin.sample(x,y,side,self.index.reference()) {
+                    return height;
+                }
                 self.terrain_samplers.first().map_or(f64::NAN, |s| {
                     s.sample(
                         &tile.grid,
@@ -511,10 +515,16 @@ impl World {
         )
         .context("R1 terrain coverage")?;
         let mut input = Vec::new();
-        self.lattice_source(cut, &mut |t| {
+        let mut terrain_source=|t| {
             ensure!(!cancelled(), "R1 lattice cancelled");
             push(&mut input, t)
-        })?;
+        };
+        if let Some(tin)=&self.tin {
+            tin.terrain_source(self.index.reference(),&mut terrain_source)?;
+        } else {
+            self.lattice_source(cut,&mut terrain_source)?;
+        }
+        let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {
             terrain: Mesh::default(),
             road: Mesh::default(),
@@ -522,7 +532,7 @@ impl World {
         };
         terrain_mask
             .clip_source_cancellable(&input, cancel, |t| {
-                c.triangle(Kind::Terrain, Provenance::TerrainLattice, 0, Role::Solid, t)?;
+                c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;
                 render(
                     &mut out.terrain,
                     t,

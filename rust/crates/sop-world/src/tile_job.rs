@@ -368,10 +368,7 @@ impl TileBytes {
             }
             let _: Required = serde_json::from_slice(&decoded_metadata)
                 .context("physics requires actual roads and areas inputs")?;
-            ensure!(
-                self.tin.is_none(),
-                "physics source TIN capture is not implemented"
-            );
+            drop(physics_budget::tin(self.tin.as_deref(),&tile,&index)?);
             // Validate actual structure kind and aggregate grids before either
             // decoder or mask construction. This is not a terrain substitute.
             drop(physics_budget::levels(
@@ -452,12 +449,31 @@ impl TileBytes {
             .as_ref()
             .map_or_else(|e| e.capacity(), crate::navigation::Input::retained_bytes);
         let grid = HeightGrid::decode(&unpack(&self.heights)?, &index.terrain, index.reference())?;
-        let tin = self
-            .tin
-            .as_ref()
-            .map(|bytes| crate::tin::File::decode(&unpack(bytes)?, tile.r#box)?.build())
-            .transpose()?;
         let source_capture = matches!(&capture, Ok(Some(_)));
+        let captured_input = if source_capture {
+            checked_bytes([
+                metadata_budget,decoded_metadata.capacity(),navigation_bytes,parking_bytes,sound_bytes,
+                carriageway.as_ref().map_or_else(|e|e.capacity(),crate::carriageway::Mask::retained_bytes),
+                self.metadata.capacity(),self.heights.capacity(),
+                self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),
+                self.levels.as_ref().map_or(0,Vec::capacity),
+                grid.heights.capacity()*8,grid.labels.as_ref().map_or(0,Vec::capacity),
+                capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+                64*1024,
+            ])?
+        }else{0};
+        let tin = if source_capture {
+            physics_budget::tin(self.tin.as_deref(),&tile,&index)?
+                .map(|raw| {
+                    let peak=checked_bytes([captured_input,raw.capacity(),physics_budget::TIN_BUILD_BYTES,self.facade_staging_bytes])?;
+                    ensure!(peak<=physics_budget::WORKER_BYTES,"R1 actual TIN build phase budget");
+                    #[cfg(test)]
+                    eprintln!("R1 TIN build phase={peak}/{} raw={} includes encoded facade={}",physics_budget::WORKER_BYTES,raw.capacity(),self.facade_staging_bytes);
+                    crate::tin::File::decode(&raw,tile.r#box)?.build_captured(&cancelled)
+                }).transpose()?
+        } else {
+            self.tin.as_ref().map(|bytes|crate::tin::File::decode(&unpack(bytes)?,tile.r#box)?.build()).transpose()?
+        };
         let captured_levels = if source_capture {
             physics_budget::levels(self.levels.as_deref(), &tile, &index)?
         } else {
@@ -491,6 +507,14 @@ impl TileBytes {
             .transpose()?
             .unwrap_or_default();
         drop(captured_levels);
+        if source_capture {
+            let input=checked_bytes([captured_input,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),
+                levels.iter().map(crate::levels::Level::retained_bytes).sum()])?;
+            ensure!(input<=physics_budget::INPUT_BYTES,"R1 retained terrain/level input category");
+            #[cfg(test)]
+            eprintln!("R1 retained input category={input}/{} includes encoded facade={}",
+                physics_budget::INPUT_BYTES,self.facade_staging_bytes);
+        }
         // The world builder keeps survey buildings separate from earth cuts.
         // Terrain is built there from the retained TIN/lattice, before any bore.
         let mut mesh = Mesh::default();
@@ -656,6 +680,7 @@ impl TileBytes {
                 self.heights.capacity(),
                 self.ipr.as_ref().map_or(0, Vec::capacity),
                 self.levels.as_ref().map_or(0, Vec::capacity),
+                self.tin.as_ref().map_or(0, Vec::capacity),
                 facades
                     .as_ref()
                     .map_or(0, |f| f.retained_bytes() + std::mem::size_of_val(f)),

@@ -1,5 +1,75 @@
 // CPU source cooking and owner checks. Primitive fixtures below are explicit.
 #[test]
+fn actual_praha_tin_capture_cooks_without_native_map_admission() {
+    use sop_world::{AssetSource, tile_job::TileBytes};
+    use std::{
+        future::Future,
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+        async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+    }
+    fn ready<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            Poll::Pending => panic!("immediate actual source"),
+        }
+    }
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 61)))
+        .unwrap()
+        .build_r1(index.clone(), Some(context), None, || false)
+        .unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+    assert_eq!(cooked.stats().triangles, source.stats().triangles);
+    assert!(Arc::ptr_eq(&cooked.world, &tile.world));
+    assert!(cooked.stats().shape_reservation_bytes <= 63 * 1024 * 1024);
+    eprintln!("actualPraha52_61 cooked {:?}", cooked.stats());
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        index,
+        assets,
+        Limits {
+            shape_bytes: 63 * 1024 * 1024,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(52, 61),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene.install(1, ticket, cooked).unwrap();
+    assert!(scene.matches_source(ticket, source));
+    assert_eq!(scene.status().chunks, 1);
+    assert_eq!(scene.status().props, 0);
+    assert_eq!(scene.steps(), 0);
+    // No State/Home/Catalogue/native activation or gameplay/GPU claim.
+}
+#[test]
 fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     use sop_world::{AssetSource, tile_job::TileBytes};
     use std::{

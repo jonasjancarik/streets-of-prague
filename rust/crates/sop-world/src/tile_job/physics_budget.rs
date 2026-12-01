@@ -11,6 +11,10 @@ const HEIGHTS: usize = 1024 * 1024;
 // sixteen actual levels; decoded grids <=512KiB and their 0.5m masks <=4MiB.
 const LEVEL_SAMPLES: usize = 65_536;
 pub const RETAINED_BYTES: usize = 96 * 1024 * 1024;
+/// Same input/metadata category in the existing336MiB capture recipe.
+pub(super) const INPUT_BYTES: usize = 48 * 1024 * 1024;
+/// Bounded TIN triangulation completes before IPR/World output construction.
+pub(super) const TIN_BUILD_BYTES: usize = 32 * 1024 * 1024;
 /// Logical phase bounds, not allocator/RSS measurements. `persistent` includes
 /// actual encoded facade/index Vec capacities until those Vecs are dropped.
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +96,27 @@ fn decoded(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     ensure!(out.len() <= limit, "R1 decoded input limit");
     Ok(out)
 }
+pub(super) fn tin(
+    bytes: Option<&[u8]>,
+    tile: &TileMetadata,
+    index: &MapIndex,
+) -> Result<Option<Vec<u8>>> {
+    let declared = index
+        .tin
+        .as_ref()
+        .is_some_and(|t| t.tiles.contains(&format!("{}_{}", tile.i, tile.j)));
+    ensure!(
+        declared == bytes.is_some(),
+        "R1 declared TIN input missing or unexpected"
+    );
+    bytes
+        .map(|bytes| {
+            let raw = decoded(bytes, 1024 * 1024)?;
+            crate::tin::File::capture_preflight(&raw)?;
+            Ok(raw)
+        })
+        .transpose()
+}
 pub(super) fn levels(
     bytes: Option<&[u8]>,
     tile: &TileMetadata,
@@ -150,17 +175,18 @@ impl TileBytes {
             336 * 1024 * 1024 + self.facade_staging_bytes <= WORKER_BYTES,
             "R1 live facade staging exceeds capture phase budget"
         );
-        ensure!(self.tin.is_none(), "R1 TIN producer unavailable");
         ensure!(
             self.metadata.capacity()
                 + self.heights.capacity()
                 + self.ipr.as_ref().map_or(0, Vec::capacity)
                 + self.levels.as_ref().map_or(0, Vec::capacity)
+                + self.tin.as_ref().map_or(0, Vec::capacity)
                 <= 3 * READ_BYTES,
             "R1 aggregate encoded inputs"
         );
         let metadata = decoded(&self.metadata, METADATA)?;
         let tile = TileMetadata::decode(&metadata, &index, self.id.0, self.id.1)?;
+        drop(tin(self.tin.as_deref(), &tile, &index)?);
         drop(levels(self.levels.as_deref(), &tile, &index)?);
         ensure!(
             tile.ipr
@@ -213,6 +239,8 @@ impl TileBytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[path = "tin_tests.rs"]
+    mod tin_tests;
     #[test]
     fn actual_bridge_level_inputs_are_bounded_and_missing_is_not_absence() {
         let root =

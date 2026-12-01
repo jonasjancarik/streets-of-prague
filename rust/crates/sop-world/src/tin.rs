@@ -4,6 +4,7 @@ use crate::{MAX_ASSET_BYTES, Mesh};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+mod capture;
 mod constrain;
 mod source_sampler;
 pub use source_sampler::{QueryError, SourceLimits, SourceSampler};
@@ -143,7 +144,11 @@ impl File {
         }
         Ok(Self { r#box, xy, h, segs })
     }
-    pub fn build(mut self) -> Result<Tin> {
+    pub fn build(self) -> Result<Tin> {
+        self.build_inner(None)
+    }
+    fn build_inner(mut self, mut budget: Option<&mut capture::Budget<'_>>) -> Result<Tin> {
+        let mut heights = self.h.iter().map(Vec::len).sum::<usize>();
         ensure!(
             self.xy.len() == self.h.len() && self.xy.len() >= 3,
             "invalid TIN point arrays"
@@ -166,6 +171,15 @@ impl File {
         // Source Delaunator chooses which duplicate point owns the triangles.
         // Keep those IDs and the source failure semantics for dropped endpoints;
         // merging their constraints can change a wall's side by several metres.
+        if budget.is_some() {
+            capture::take(
+                &mut budget,
+                self.xy
+                    .len()
+                    .checked_mul(self.xy.len())
+                    .context("TIN input work overflow")?,
+            )?;
+        }
         let initial = delaunay::triangulate(
             &self
                 .xy
@@ -176,6 +190,7 @@ impl File {
         let mut cdt = constrain::Constraints::new(initial, self.xy.clone())?;
         let mut bins = BTreeMap::<(i32, i32), Vec<usize>>::new();
         for (i, p) in self.xy.iter().enumerate() {
+            capture::take(&mut budget, 1)?;
             bins.entry(((p[0] / 2.).floor() as i32, (p[1] / 2.).floor() as i32))
                 .or_default()
                 .push(i);
@@ -184,6 +199,7 @@ impl File {
         let mut segs = Vec::new();
         let (mut kept, mut lost) = (0, 0);
         for [a0, b0, l, r] in &self.segs {
+            capture::take(&mut budget, 1)?;
             let (a0, b0, l, r) = (*a0, *b0, *l as u8, *r as u8);
             let a = self.xy[a0 as usize];
             let b = self.xy[b0 as usize];
@@ -197,8 +213,10 @@ impl File {
                     for i in
                         (a[0].min(b[0]) / 2.).floor() as i32..=(a[0].max(b[0]) / 2.).floor() as i32
                     {
+                        capture::take(&mut budget, 1)?;
                         if let Some(ids) = bins.get(&(i, j)) {
                             for &v in ids {
+                                capture::take(&mut budget, 1)?;
                                 if v == a0 as usize || v == b0 as usize {
                                     continue;
                                 }
@@ -219,7 +237,12 @@ impl File {
             chain.extend(on.into_iter().map(|(_, v)| v));
             chain.push(b0);
             for pair in chain.windows(2) {
+                capture::take(&mut budget, 1)?;
                 let (a, b) = (pair[0], pair[1]);
+                ensure!(
+                    budget.is_none() || segs.len() < 32768,
+                    "R1 TIN split segment limit"
+                );
                 segs.push([a, b, l as u32, r as u32]);
                 for v in [a, b] {
                     if v == a0 || v == b0 {
@@ -238,6 +261,11 @@ impl File {
                             .find(|&&(s, _)| s == side)
                             .map(|&(_, h)| h);
                         if let (Some(ha), Some(hb)) = (ha, hb) {
+                            ensure!(
+                                budget.is_none() || heights < 65536,
+                                "R1 TIN side-height growth limit"
+                            );
+                            heights += 1;
                             let p = self.xy[v as usize];
                             let u = ((p[0] - self.xy[a0 as usize][0]) * dx
                                 + (p[1] - self.xy[a0 as usize][1]) * dy)
@@ -246,7 +274,14 @@ impl File {
                         }
                     }
                 }
-                if cdt.constrain(a as usize, b as usize).is_ok() {
+                if let Some(b) = budget.as_ref() {
+                    cdt.limit_work(b.remaining());
+                }
+                let before = cdt.work();
+                let result = cdt.constrain(a as usize, b as usize);
+                capture::take(&mut budget, (cdt.work() - before) as usize)?;
+                ensure!(!cdt.exhausted(), "R1 TIN constraint work limit");
+                if result.is_ok() {
                     kept += 1;
                 } else {
                     lost += 1;
@@ -268,6 +303,7 @@ impl File {
         let mut edges = BTreeMap::new();
         let has = |v: u32, s: u8| self.h[v as usize].iter().any(|&(label, _)| label == s);
         for (t, tri) in triangles.iter().enumerate() {
+            capture::take(&mut budget, 3)?;
             let mut label = None;
             for k in 0..3 {
                 let (a, b, c) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
@@ -301,11 +337,13 @@ impl File {
         }
         // Fill all directed edges, including those skipped by an early label match.
         for (t, tri) in triangles.iter().enumerate() {
+            capture::take(&mut budget, 3)?;
             for k in 0..3 {
                 edges.insert((tri[k], tri[(k + 1) % 3]), t);
             }
         }
         while let Some(t) = queue.pop_front() {
+            capture::take(&mut budget, 3)?;
             let tri = triangles[t];
             for k in 0..3 {
                 let a = tri[k];
@@ -322,6 +360,7 @@ impl File {
             }
         }
         for (t, tri) in triangles.iter().enumerate() {
+            capture::take(&mut budget, 1)?;
             if labels[t].is_none() {
                 labels[t] = Some(
                     self.h[tri[0] as usize]
@@ -335,6 +374,7 @@ impl File {
         // TinMesh uses Float32 per-side heights after any interpolated boundary splits.
         for h in &mut self.h {
             for (_, h) in h {
+                capture::take(&mut budget, 1)?;
                 *h = *h as f32 as f64;
             }
         }
@@ -358,9 +398,16 @@ impl File {
             );
             let count = (x1 as i64 - x0 as i64 + 1) * (y1 as i64 - y0 as i64 + 1);
             ensure!(
-                count <= 1_000_000 && refs.saturating_add(count as usize) <= 8_000_000,
+                count <= 1_000_000
+                    && refs.saturating_add(count as usize)
+                        <= if budget.is_some() {
+                            capture::CAPTURE_REFERENCES
+                        } else {
+                            8_000_000
+                        },
                 "TIN lookup exceeds cell budget"
             );
+            capture::take(&mut budget, count as usize)?;
             refs += count as usize;
             for y in y0..=y1 {
                 for x in x0..=x1 {
@@ -385,9 +432,16 @@ impl File {
             ];
             let count = (hi[0] as i64 - lo[0] as i64 + 1) * (hi[1] as i64 - lo[1] as i64 + 1);
             ensure!(
-                count <= 1_000_000 && refs.saturating_add(count as usize) <= 8_000_000,
+                count <= 1_000_000
+                    && refs.saturating_add(count as usize)
+                        <= if budget.is_some() {
+                            capture::CAPTURE_REFERENCES
+                        } else {
+                            8_000_000
+                        },
                 "TIN step lookup exceeds cell budget"
             );
+            capture::take(&mut budget, count as usize)?;
             refs += count as usize;
             for y in lo[1].max(0)..=hi[1] {
                 for x in lo[0].max(0)..=hi[0] {
@@ -435,6 +489,27 @@ impl Tin {
         color: [f32; 3],
         lift: f64,
         reference: f64,
+    ) -> Result<()> {
+        self.surface_source(subject, lift, reference, &mut |triangle| {
+            ensure!(
+                mesh.vertices.len() + 3
+                    <= MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
+                "TIN surface geometry exceeds byte budget"
+            );
+            mesh.triangle(
+                triangle.map(|p| sop_core::render_position(p[0], p[1], p[2])),
+                color,
+            );
+            Ok(())
+        })
+    }
+    /// Same plane intersection and source order before any Float32 projection.
+    pub(crate) fn surface_source(
+        &self,
+        subject: [[f64; 2]; 3],
+        lift: f64,
+        reference: f64,
+        emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         use crate::bounded::{clip, cross};
         ensure!(
@@ -515,7 +590,7 @@ impl Tin {
                     + cross(p[0], q, p[2]) * hs[1]
                     + cross(p[0], p[1], q) * hs[2])
                     / area;
-                sop_core::render_position(q[0], q[1], h + lift)
+                [q[0], q[1], h + lift]
             };
             if (1..polygon.len() - 1)
                 .map(|n| cross(polygon[0], polygon[n], polygon[n + 1]))
@@ -526,12 +601,7 @@ impl Tin {
             }
             for n in 1..polygon.len() - 1 {
                 if cross(polygon[0], polygon[n], polygon[n + 1]) > 1e-9 {
-                    ensure!(
-                        mesh.vertices.len() + 3
-                            <= MAX_ASSET_BYTES * 4 / std::mem::size_of::<crate::Vertex>(),
-                        "TIN surface geometry exceeds byte budget"
-                    );
-                    mesh.triangle([at(polygon[0]), at(polygon[n]), at(polygon[n + 1])], color);
+                    emit([at(polygon[0]), at(polygon[n]), at(polygon[n + 1])])?;
                 }
             }
         }
@@ -668,21 +738,14 @@ impl Tin {
     }
     pub fn mesh(&self, reference: f64) -> Mesh {
         let mut mesh = Mesh::default();
-        for (tri, &label) in self.triangles.iter().zip(&self.labels) {
-            let mut points = tri.map(|v| {
-                let p = self.file.xy[v as usize];
-                sop_core::render_position(
-                    self.file.r#box[0] + p[0],
-                    self.file.r#box[1] + p[1],
-                    self.height(v, label, label) - reference,
-                )
-            });
-            points.swap(1, 2);
+        self.terrain_source(reference, &mut |points| {
             mesh.triangle(
-                points,
+                points.map(|p| sop_core::render_position(p[0], p[1], p[2])),
                 [crate::linear(145), crate::linear(158), crate::linear(122)],
             );
-        }
+            Ok(())
+        })
+        .expect("TIN mesh requires a finite source reference");
         mesh
     }
     pub fn constraint_edges(&self) -> BTreeSet<(u32, u32)> {

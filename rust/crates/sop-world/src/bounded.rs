@@ -311,11 +311,10 @@ impl World {
         let source_kerbs = if capture.is_some() {
             ensure!(
                 !perimeter
-                    && surfaces.tin.is_none()
                     && surfaces.levels.len() == tiles[0].metadata.structures.len()
                     && tiles[0].metadata.structures.iter()
                         .all(|s| s.kind == crate::levels::Kind::Bridge),
-                "R1 source capture requires implemented lattice/bridge producers"
+                "R1 source capture requires implemented terrain/bridge producers"
             );
             Some(crate::physics_source::kerbs::Prepared::prepare(
                 &tiles[0].metadata,
@@ -830,6 +829,9 @@ impl World {
         cut_index: &mut Option<crate::terrain_cut::Index>,
         emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
+        if let Some(tin)=&self.tin {
+            return tin.surface_source(p,lift,self.index.reference(),emit);
+        }
         if cross(p[0], p[1], p[2]) < 0. {
             p.swap(1, 2);
         }

@@ -69,9 +69,9 @@ impl TileBytes {
             &format!("{key}.ipr.bin{suffix}"),
             self.ipr.as_ref().context("facade IPR input missing")?,
         )?;
-        // Capture currently refuses TIN before this boundary. Do not remove
-        // that producer gate or substitute a lattice for declared source TIN.
-        ensure!(self.tin.is_none(), "R1 facade TIN producer unavailable");
+        if world.index.tin.as_ref().is_some_and(|t|t.tiles.contains(&format!("{}_{}",tile.i,tile.j))) {
+            prepared.check_input(&format!("{key}.tin.bin.gz"),self.tin.as_deref().context("R1 facade actual TIN input missing")?)?;
+        }
         let mut replacement = span.copy(&world.mesh)?;
         let chunks = prepared.apply_families(&mut replacement)?;
         ensure!(

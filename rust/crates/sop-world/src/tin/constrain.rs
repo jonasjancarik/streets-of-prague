@@ -19,6 +19,9 @@ pub struct Constraints {
     vertex: Vec<usize>,
     flips: Vec<bool>,
     constrained: Vec<bool>,
+    remaining: Option<u64>,
+    work: u64,
+    exhausted: bool,
 }
 impl Constraints {
     pub fn new(mesh: Triangulation, points: Vec<[f64; 2]>) -> Result<Self> {
@@ -31,6 +34,9 @@ impl Constraints {
             vertex: vec![EMPTY; points.len()],
             flips: vec![false; n],
             constrained: vec![false; n],
+            remaining: None,
+            work: 0,
+            exhausted: false,
             points,
             mesh,
         };
@@ -40,6 +46,26 @@ impl Constraints {
             }
         }
         Ok(out)
+    }
+    pub fn limit_work(&mut self, remaining: u64) {
+        self.remaining = Some(remaining);
+    }
+    pub fn work(&self) -> u64 {
+        self.work
+    }
+    pub fn exhausted(&self) -> bool {
+        self.exhausted
+    }
+    fn take(&mut self) -> Result<()> {
+        if let Some(remaining) = &mut self.remaining {
+            if *remaining == 0 {
+                self.exhausted = true;
+                anyhow::bail!("TIN constraint work exhausted");
+            }
+            *remaining -= 1;
+            self.work += 1;
+        }
+        Ok(())
     }
     fn coord(&self, i: usize) -> robust::Coord<f64> {
         let p = self.points[i];
@@ -77,6 +103,7 @@ impl Constraints {
         let mut adjacent = self.mesh.halfedges[incoming];
         let mut guard = 0;
         while adjacent != EMPTY && adjacent != start {
+            self.take()?;
             guard += 1;
             ensure!(
                 guard <= self.mesh.triangles.len(),
@@ -170,6 +197,7 @@ impl Constraints {
         let mut e = start;
         let mut guard = 0;
         loop {
+            self.take()?;
             guard += 1;
             ensure!(
                 guard <= self.mesh.triangles.len(),
@@ -200,6 +228,7 @@ impl Constraints {
         let mut rescan = EMPTY;
         guard = 0;
         while e != EMPTY {
+            self.take()?;
             guard += 1;
             ensure!(
                 guard <= self.mesh.triangles.len() * 64,
@@ -273,6 +302,7 @@ impl Constraints {
         loop {
             let mut flipped = 0;
             for e in 0..self.flips.len() {
+                self.take()?;
                 if self.flips[e] {
                     self.flips[e] = false;
                     let adj = self.mesh.halfedges[e];
