@@ -23,13 +23,14 @@ pub struct Resume {
     four_wheel: Option<Box<super::four_wheel::Restored>>,
     dents: Option<Box<sop_core::damage::DentState>>,
     season_day: Option<f64>,
+    mission_seed: Result<super::mission::Seed, super::mission::Unavailable>,
 }
 impl Resume {
-    /// Worker-only optional mission admission. Failure leaves this source save
-    /// readable/restorable; the host disables missions without coercing counters.
+    /// Prepared on the worker. Failure leaves this source save restorable;
+    /// this getter does no JSON work on the event thread.
     #[allow(dead_code, reason = "Live mission seed preparation is host wiring")]
     pub fn mission_seed(&self) -> Result<super::mission::Seed, super::mission::Unavailable> {
-        super::mission::Seed::read(&self.data)
+        self.mission_seed
     }
     pub fn read(root: &Path, slot: &str, index: &MapIndex) -> Result<Self> {
         Self::read_optional(root, slot, index)?.context("save slot is absent")
@@ -87,6 +88,7 @@ impl Resume {
         } else {
             None
         };
+        let mission_seed = super::mission::Seed::read(&data);
         Ok(Self {
             data,
             plan,
@@ -97,6 +99,7 @@ impl Resume {
             four_wheel,
             dents,
             season_day,
+            mission_seed,
         })
     }
     #[allow(dead_code, reason = "Host selects opt-in owned-cycle load separately")]
