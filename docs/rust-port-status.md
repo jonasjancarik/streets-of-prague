@@ -155,6 +155,22 @@ not performance acceptance. Real2_2 bridge/level producers and atomic neighbor
 capture upgrades are next, with actual Scene/candidate budget preflight; full
 R1 and Rapier driving remain open.
 
+The [complete-Praha Windows preview](rust-windows-portable.md#qualified-complete-praha-preview-1-december)
+now passes real ZIP-extracted launchers and fresh save resume at
+`1796155532526-47864`, immutable `27f37168`/source `167b34e7`. All original
+14,595 tiles/54,061 data files are delivered in the554MB ZIP; four facade tiles
+are detailed. Three clean processes, zero collisions and five reviewed views
+qualify the chosen ordinary local lifecycle. The old full-city resume failure
+is retained; complete geometry/long-route, audio/performance and release gates
+remain separate. This replaces the small-map delivery limitation, not the full
+engine/parity acceptance gates.
+
+Complete existing-car Fetch runtime/UI/save wiring is integrated in the next
+compatible `0a0cd0d0` candidate. Its first ordinary scenario at
+`1796155699740-44456` fails an outgoing walking-route obstruction after actual
+drive/exit; the owner is diagnosing the pinned route. No Fetch completion or
+reward/lifecycle acceptance is claimed by component tests.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and

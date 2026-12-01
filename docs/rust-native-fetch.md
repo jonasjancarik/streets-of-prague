@@ -116,3 +116,13 @@ the actual world-space camera lens, plus top/third-person views for review.
 CPU carriers exercise the actual owner/timed GetIn/cargo/Wallet/save/scope path,
 Source timer behavior while spawn-unready, malformed unowned counter preservation
 and bounded cached EN/CS UI. Live visual qualification remains Root-owned.
+
+## First connected attempt, 1 December
+
+Root receipt `rust-fetch-smoke/1796155699740-44456` on immutable `0a0cd0d0`
+(source `4142f0a4`) fails the outgoing `fetch-mark-existing-hatch` walking
+observer after actual offer/brief/driving/timed exit. The real walking route
+reports obstruction before complete Fetch delivery; no reward/lifecycle or visual
+qualification is claimed. The pinned quote, source routes, actor/body states and
+failure are preserved. The gameplay owner diagnoses that same ordinary scenario;
+no reroll, new car, target, time or rule relaxation is authorized by this result.

@@ -879,3 +879,43 @@ position selector is used by loading and live installation, so an accepted save
 chooses its genuine saved target instead of the launcher's new-game default.
 Actual CLI/startup checks and a new immutable executable/package repeat are
 required before full-city launcher acceptance.
+
+## Qualified complete-Praha preview, 1 December
+
+The current full-city development ZIP is
+`.codex-attachments/portable-praha-20261201-27f3/Streets of Prague (native 27f3) & Praha.zip`:
+553,598,824 bytes, SHA-256
+`f87cfe4c159a394701aef25dd28b2e7692805cb7c2b9ed5d875f9a76906e0191`.
+It carries immutable `27f37168`, source
+`167b34e75047a845251e45cce0b467b7d2ce919a`, with the streamed save-first start
+correction. Two actual startup/CLI checks and strict native all-target feature
+Clippy pass; the release build passes. Shared App/Render Wasm is reused from
+unchanged shared code. Cargo manifests/lock and selected features are unchanged,
+so the matching a5 feature-aware notice bundle remains valid collection input.
+
+All54,061 original map files /14,595 tiles are included, without filtering. Four
+authentic fine-facade tiles, near traffic and formed Sedan/Coupe inputs are
+retained; all other facades remain coarse. The complete54,662-file payload is
+1,263,789,300 bytes; manifest SHA-256 is
+`57e2c525eddbb27ab72742dd176a6b4c505b3fa43521e44d88c1a8336caddbf9`.
+The chosen real Zborovská start is map-local
+`[-4191.708683119387,2248.0276864637276]`; verified launchers pass it as the
+new-game default, while a genuine save takes precedence on resume.
+
+Fresh ZIP-extraction receipt `rust-portable-smoke/1796155532526-47864` passes
+the actual launchers with package/Windows-only PATH: cold walking, timed Hatch
+entry, Physical drive/brake, manual save, fresh launcher resume with saved
+position/clock/money/health/season, then city-life traffic/civilian startup.
+All three owned processes exit0 with zero collisions; all five selected TPV/
+normal-overhead/lifecycle views were reviewed. Dark evening/local-lighting and
+broader presentation limits remain. The silent check advances11.617 simulated
+seconds in0.303 command seconds, about38.4×; startup/captures/full package
+verification are excluded, and this is not FPS/audio acceptance.
+
+This qualifies complete-data delivery and that ordinary local launcher lifecycle,
+not every city's geometry, a long cross-district drive or whole-port parity.
+Driving is interim custom Physical; Rapier is compiled but not requested by the
+launchers. Fetch and the shade renderer are later integration work and are not
+qualified by this ZIP. Twenty missing-installed-text findings, corresponding
+source, signing, clean-machine/platform and full release gates stay open. The
+earlier smaller qualified ZIPs and both failed full-city attempts remain intact.
