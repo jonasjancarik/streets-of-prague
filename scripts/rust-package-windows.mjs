@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { lockChecksums } from './rust-windows-notices.mjs';
+import { lockChecksums, checkedFeatureProof, collectionCommand } from './rust-windows-notices.mjs';
 
 // /2 supports prepared runtime inputs and optional notices; /1 still verifies.
 const SCHEMA = 'sop-windows-portable-preview/2';
@@ -165,8 +165,11 @@ export function dependencyNoticesIdentity(files) {
   const raw = map.get('notices-manifest.json'), index = map.get('INDEX.txt'), lock = map.get('Cargo.lock');
   if (!raw || !index || !lock) fail('dependency notices require manifest, INDEX.txt and captured Cargo.lock');
   const m = JSON.parse(raw.toString('utf8'));
-  noticeKeys(m, ['schema','target','root_package','collection','cargo_lock_sha256','metadata_sha256','third_party_crates','workspace_packages','missing_licenses','totals','release_gaps']);
-  if (m.schema !== NOTICE_SCHEMA || m.target !== NOTICE_TARGET || m.root_package !== 'sop-native' || m.collection !== NOTICE_COLLECTION) fail('dependency notices target/collection provenance differs');
+  const featured=m.schema==='sop-windows-dependency-notices/2';
+  noticeKeys(m, ['schema','target','root_package','collection','cargo_lock_sha256','metadata_sha256','third_party_crates','workspace_packages','missing_licenses','totals','release_gaps',...(featured?['feature_proof']:[])]);
+  const selection=featured?checkedFeatureProof(m.feature_proof):null;
+  if ((!featured&&m.schema !== NOTICE_SCHEMA) || m.target !== NOTICE_TARGET || m.root_package !== 'sop-native'
+    || m.collection !== (featured?collectionCommand(selection):NOTICE_COLLECTION)) fail('dependency notices target/collection provenance differs');
   if (!hex64(m.metadata_sha256) || m.cargo_lock_sha256 !== sha256(lock)) fail('dependency notices Cargo.lock provenance differs');
   const locked = lockChecksums(lock), seen = new Set(), expected = new Set(['notices-manifest.json','INDEX.txt','Cargo.lock']);
   if (!Array.isArray(m.third_party_crates) || m.third_party_crates.length > 1024 || !Array.isArray(m.workspace_packages) || m.workspace_packages.length > 1024) fail('dependency notices package cap');
@@ -207,7 +210,9 @@ export function dependencyNoticesIdentity(files) {
       ...c.texts.map(t=>`  ${t.path}`),...c.diagnostics.map(d=>`  REVIEW: ${d}`),''])].join('\n')+'\n';
   if (index.toString('utf8')!==rendered) fail('dependency INDEX.txt differs from inventory');
   if (map.size!==expected.size || [...map.keys()].some(path=>!expected.has(path))) fail('extra/missing dependency notice entry');
-  return {directory:NOTICES,schema:NOTICE_SCHEMA,target:NOTICE_TARGET,rootPackage:'sop-native',
+  if(featured&&!m.workspace_packages.some(c=>c.name==='sop-native'&&c.version===m.feature_proof.package.version)) fail('feature proof workspace root differs');
+  return {directory:NOTICES,schema:m.schema,target:NOTICE_TARGET,rootPackage:'sop-native',
+    ...(featured?{featureProof:m.feature_proof}:{}),
     manifestSha256:sha256(raw),indexSha256:sha256(index),cargoLockSha256:sha256(lock),metadataSha256:m.metadata_sha256,
     files:map.size,registryCrates:m.third_party_crates.length,workspacePackages:m.workspace_packages.length,
     copiedFiles:count,copiedBytes:bytes,missingLicenses:missing,releaseGaps:m.release_gaps};

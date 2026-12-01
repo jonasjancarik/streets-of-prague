@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closure, LIMITS, lockChecksums, planNotices, writeNotices } from './rust-windows-notices.mjs';
+import { parseFeatureSelection } from './cargo-feature-selection.mjs';
+import { dependencyNoticesIdentity } from './rust-package-windows.mjs';
 
 const registry = 'registry+https://github.com/rust-lang/crates.io-index';
 const hash = 'a'.repeat(64);
@@ -105,4 +107,34 @@ test('bounded file and metadata admission, case collisions and copied private pa
   const lock = Buffer.concat([f.lock, Buffer.from(`\n[[package]]\nname = "Ordinary"\nversion = "1.0.0"\nsource = "${registry}"\nchecksum = "${hash}"\n`)]);
   assert.throws(() => planNotices(Buffer.from(JSON.stringify(f.metadata)), lock, f.workspace), /collision/);
   assert.throws(() => planNotices(Buffer.alloc(LIMITS.metadata + 1), f.lock, f.workspace), /Metadata byte cap/);
+});
+
+test('feature metadata drives a versioned notice closure and package proof; stale/tampered provenance refuses', t => {
+  const f=fixture(t),root=f.metadata.packages.find(p=>p.name==='sop-native');
+  const node=f.metadata.resolve.nodes.find(n=>n.id===root.id);
+  root.features={default:[],extra:['dep:other-platform']};node.features=['default','extra'];
+  const extra=f.metadata.packages.find(p=>p.name==='other-platform');
+  node.deps.push({pkg:extra.id,dep_kinds:[{kind:null,target:null}]});
+  const selected=parseFeatureSelection(['--features=extra'],'sop-native');
+  const plan=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,selected);
+  assert.equal(plan.manifest.schema,'sop-windows-dependency-notices/2');
+  assert(plan.manifest.collection.endsWith('--features sop-native/extra'));
+  assert.deepEqual(plan.manifest.feature_proof.activatedFeatures,['default','extra']);
+  assert(plan.manifest.third_party_crates.some(p=>p.name==='other-platform'));
+  const files=()=>[...plan.files.map(f=>({rel:f.path,bytes:f.data})),
+    {rel:'INDEX.txt',bytes:Buffer.from(plan.index+'\n')},{rel:'Cargo.lock',bytes:f.lock},
+    {rel:'notices-manifest.json',bytes:Buffer.from(JSON.stringify(plan.manifest))}];
+  assert.deepEqual(dependencyNoticesIdentity(files()).featureProof,plan.manifest.feature_proof);
+  const proof=structuredClone(plan.manifest.feature_proof);
+  plan.manifest.feature_proof.activatedFeatures=['default'];
+  assert.throws(()=>dependencyNoticesIdentity(files()),/Requested feature absent/);
+  plan.manifest.feature_proof=proof;plan.manifest.collection+=' --all-features';
+  assert.throws(()=>dependencyNoticesIdentity(files()),/target\/collection/);
+  plan.manifest.collection=plan.manifest.collection.replace(' --all-features','');
+  plan.manifest.feature_proof.package.version='2.0.0';
+  assert.throws(()=>dependencyNoticesIdentity(files()),/workspace root differs/);
+  node.features=['default'];
+  assert.throws(()=>planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,selected),/not activated/);
+  const legacy=f.plan();assert.equal(legacy.manifest.schema,'sop-windows-dependency-notices/1');
+  assert(!('feature_proof' in legacy.manifest),'old schema remains unchanged');
 });

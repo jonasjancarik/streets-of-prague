@@ -146,3 +146,35 @@ also need a matching feature-aware dependency inventory; the present playable
 Existing package safety regressions pass 19 checks, with 7 optional cases skipped.
 The initial restricted run failed only while creating three Windows junction
 fixtures; the permitted rerun passes without weakening path/link guards.
+
+## Feature-aware inventory, 1 December
+
+The authorized Claude Opus high worker returned a bounded, public-schema helper
+for Cargo feature selection and metadata confirmation, with synthetic inputs
+only. Root integrates its caller into the real offline generator and package
+verifier. The original default `/1` inventory format remains readable and its
+frozen bundles are unchanged. Explicit selection uses `/2`, recording normalized
+root feature arguments and the actual resolved root activation from Cargo.
+
+```powershell
+node scripts/rust-windows-notices.mjs --out .codex-attachments/NEW_NOTICES --features=rapier-physics
+```
+
+Only bounded named root features, `--no-default-features` and `--all-features`
+are accepted. Explicit names are namespaced to sop-native for workspace Cargo
+resolution. Missing/ambiguous roots, unactivated requested features and malformed
+selection refuse before output. Package import validates the versioned fields,
+canonical selection/collection, root version, activated names, actual notice
+bytes, captured lock and index. No private metadata paths are exported. This
+records collection provenance, not proof of the executable's linked contents;
+the packaging owner must still choose the inventory matching its build recipe.
+
+The actual `rapier-physics` graph for immutable a5a20c71 produces296 registry
+crates, five workspace packages,18,370 scanned entries and523 selected texts /
+2,581,764 bytes. Twenty missing-installed-text findings remain explicit. GilRs
+original project texts are separately supplied by the pinned manual supplement;
+that does not rewrite the inventory's finding. Original failed junction-fixture
+output is retained; the permitted focused run passes33 checks with7 optional
+cases skipped, including feature closure, stale selection and package-proof
+tampering. Broad licence/source, linked-binary, toolchain and release gates stay
+open.

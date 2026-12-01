@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseFeatureSelection, confirmFeatureSelection } from './cargo-feature-selection.mjs';
 
 export const TARGET = 'x86_64-pc-windows-gnullvm';
 const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index';
@@ -124,9 +125,36 @@ const GAPS = [
   'Compiler, Rust sysroot, linker/runtime redistributables and PE/system-DLL dependency qualification remain separate.',
 ];
 
-export function planNotices(metadataBytes, lockBytes, workspaceRoot) {
+export const collectionCommand = selection => 'cargo metadata --format-version 1 --locked --offline --filter-platform '
+  + TARGET + (selection ? selection.cargoArgs.map(a => ` ${a}`).join('') : '');
+
+// Revalidate the public proof at package import without exporting private Cargo
+// metadata paths. Actual metadata confirmation happens below before collection.
+export function checkedFeatureProof(proof) {
+  const keys=(v,k)=>check(v && typeof v==='object' && !Array.isArray(v)
+    && Object.keys(v).sort().join('|')===k.sort().join('|'),'Feature proof fields differ');
+  keys(proof,['package','selection','activatedFeatures']);
+  keys(proof.package,['name','version']);
+  check(proof.package.name==='sop-native' && typeof proof.package.version==='string'
+    && /^[0-9A-Za-z.+-]{1,64}$/.test(proof.package.version),'Feature proof package differs');
+  const s=proof.selection;keys(s,['package','features','noDefaultFeatures','allFeatures','cargoArgs']);
+  check(Array.isArray(s.features)&&s.features.length<=16&&typeof s.noDefaultFeatures==='boolean'
+    &&typeof s.allFeatures==='boolean','Invalid feature proof selection');
+  const parsed=parseFeatureSelection([...(s.features.length?[`--features=${s.features.join(',')}`]:[]),
+    ...(s.noDefaultFeatures?['--no-default-features']:[]),...(s.allFeatures?['--all-features']:[])],'sop-native');
+  check(JSON.stringify(parsed)===JSON.stringify(s),'Feature proof selection differs');
+  const a=proof.activatedFeatures;
+  check(Array.isArray(a)&&a.length<=256&&a.every(n=>typeof n==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(n))
+    &&JSON.stringify([...new Set(a)].sort())===JSON.stringify(a),'Invalid activated features');
+  check(s.features.every(n=>a.includes(n)),'Requested feature absent from proof');
+  return parsed;
+}
+
+export function planNotices(metadataBytes, lockBytes, workspaceRoot, selection = null) {
   check(metadataBytes.length <= LIMITS.metadata, 'Metadata byte cap');
   const metadata = JSON.parse(metadataBytes.toString('utf8').replace(/^\uFEFF/, ''));
+  const featureProof=selection ? confirmFeatureSelection(metadata,'sop-native',selection) : null;
+  if(featureProof)checkedFeatureProof(featureProof);
   const checksums = lockChecksums(lockBytes), workspace = new Set(metadata.workspace_members);
   const files = [], crates = [], local = [], destinations = new Set();
   const sourceRoots = [realpathSync(workspaceRoot)];
@@ -164,8 +192,9 @@ export function planNotices(metadataBytes, lockBytes, workspaceRoot) {
       diagnostics: [...(!texts.length ? ['No selected licence/notice text found in installed crate'] : []),
         ...(!pkg.license ? ['No declared licence expression'] : [])] });
   }
-  const manifest = { schema: 'sop-windows-dependency-notices/1', target: TARGET, root_package: 'sop-native',
-    collection: 'cargo metadata --format-version 1 --locked --offline --filter-platform ' + TARGET,
+  const manifest = { schema: featureProof ? 'sop-windows-dependency-notices/2' : 'sop-windows-dependency-notices/1', target: TARGET, root_package: 'sop-native',
+    collection: collectionCommand(featureProof?.selection),
+    ...(featureProof ? {feature_proof:featureProof} : {}),
     cargo_lock_sha256: sha(lockBytes), metadata_sha256: sha(metadataBytes),
     third_party_crates: crates, workspace_packages: local,
     missing_licenses: crates.filter(c => !c.texts.length).map(c => `${c.name}@${c.version}`),
@@ -197,19 +226,20 @@ export function writeNotices(plan, output) {
   return plan.manifest.totals;
 }
 
-export function collectMetadata(repo) {
+export function collectMetadata(repo, selection = null) {
   check(process.platform === 'win32', 'This audited collection profile requires a Windows build host');
   return execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', join(repo, 'scripts', 'rust.ps1'),
-    'metadata', '--format-version', '1', '--locked', '--offline', '--filter-platform', TARGET],
+    'metadata', '--format-version', '1', '--locked', '--offline', '--filter-platform', TARGET,...(selection?.cargoArgs??[])],
   { cwd: repo, windowsHide: true, timeout: 60000, maxBuffer: LIMITS.metadata, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    check(process.argv.length === 4 && process.argv[2] === '--out', 'Usage: node scripts/rust-windows-notices.mjs --out NEW_DIRECTORY');
+    check(process.argv.length >= 4 && process.argv[2] === '--out', 'Usage: node scripts/rust-windows-notices.mjs --out NEW_DIRECTORY [--features=A,B] [--no-default-features | --all-features]');
     const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-    const metadata = collectMetadata(repo), lock = regular(join(repo, 'rust', 'Cargo.lock'), LIMITS.lock);
-    const plan = planNotices(metadata, lock, join(repo, 'rust'));
+    const args=process.argv.slice(4),selection=args.length ? parseFeatureSelection(args,'sop-native') : null;
+    const metadata = collectMetadata(repo,selection), lock = regular(join(repo, 'rust', 'Cargo.lock'), LIMITS.lock);
+    const plan = planNotices(metadata, lock, join(repo, 'rust'),selection);
     console.log(JSON.stringify(writeNotices(plan, process.argv[3])));
     if (plan.manifest.missing_licenses.length) console.log(`REVIEW: ${plan.manifest.missing_licenses.length} crates have no selected text; see notices-manifest.json`);
   } catch (error) {
