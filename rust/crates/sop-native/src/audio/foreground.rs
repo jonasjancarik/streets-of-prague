@@ -1271,6 +1271,15 @@ mod tests {
             38.,
         );
     }
+    #[test]
+    fn actual_default_taxi_uses_source_petrol_controls_without_a_device() {
+        actual_engine_pcm(
+            sop_core::vehicle::FourWheelClass::Taxi,
+            sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME,
+            EngineKind::Petrol,
+            43.,
+        );
+    }
     fn actual_engine_pcm(
         class: sop_core::vehicle::FourWheelClass,
         name: &str,

@@ -117,6 +117,7 @@ pub fn prepare<G: Ground, H: Ground>(
                 | FourWheelClass::Estate
                 | FourWheelClass::Coupe
                 | FourWheelClass::Pickup
+                | FourWheelClass::Taxi
         ),
         "owned four-wheel class is not admitted"
     );

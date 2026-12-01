@@ -353,6 +353,9 @@ fn supported_four_wheel(c: &Car) -> bool {
                 sop_core::vehicle::FourWheelClass::Pickup => {
                     p.variant.as_ref().is_some_and(|v| v.id == "v8")
                 }
+                sop_core::vehicle::FourWheelClass::Taxi => p.variant.as_ref().is_some_and(|v| {
+                    v.id == "taxi" && v.name == sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME
+                }),
                 _ => false,
             }
     })
@@ -458,6 +461,16 @@ mod tests {
             );
         }
         assert!(!supported_four_wheel(&Car::new(0., 0., 0.)));
+        for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Taxi) {
+            let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
+                && p.variant.as_ref().is_some_and(|v| {
+                    v.id == "taxi" && v.name == sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME
+                });
+            assert_eq!(
+                supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
+                allowed
+            );
+        }
         let vans: Vec<_> = vehicle::profiles()
             .filter(|p| p.class == FourWheelClass::Van)
             .collect();

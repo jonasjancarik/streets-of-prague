@@ -1,0 +1,30 @@
+{
+  "source": "actual Car constructor + setVariant, shipped cars.glb/figures.glb CPU preparation, no renderer/device",
+  "sha256": "51814db2120f636339c6bee408e4dc0afc82e4d31021f4c18c007157170f4d5b",
+  "cases": [
+    {
+      "requested": "#123456",
+      "paint": "#e9c62f",
+      "model": "Schade|Avanta|1.5 T",
+      "id": "taxi",
+      "ram_undefined": true,
+      "draws": 2
+    },
+    {
+      "requested": "#E9C62F",
+      "paint": "#e9c62f",
+      "model": "Schade|Avanta|1.5 T",
+      "id": "taxi",
+      "ram_undefined": true,
+      "draws": 2
+    },
+    {
+      "requested": "\ud800",
+      "paint": "#e9c62f",
+      "model": "Schade|Avanta|1.5 T",
+      "id": "taxi",
+      "ram_undefined": true,
+      "draws": 2
+    }
+  ]
+}

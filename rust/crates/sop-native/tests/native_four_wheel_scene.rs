@@ -142,7 +142,11 @@ fn source_for(
         saves::four_wheel::Descriptor {
             key: 9,
             class,
-            paint: "#12AbEF",
+            paint: if class == FourWheelClass::Taxi {
+                sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT
+            } else {
+                "#12AbEF"
+            },
         },
     )
     .unwrap()
@@ -162,6 +166,14 @@ fn source_for(
         ])
         .unwrap(),
     );
+    let raw = if class == FourWheelClass::Taxi {
+        Arc::new(
+            raw.patched([SavePatch::from_raw(&["car", "paint"], r#""\ud800""#)])
+                .unwrap(),
+        )
+    } else {
+        raw
+    };
     let mut store = FileStorage::open(&root).unwrap();
     store
         .set_item(
@@ -218,6 +230,14 @@ fn actual_named_coupe_owns_one_lease_matching_cabin_and_original_hatch_before_ex
 fn actual_named_pickup_owns_one_lease_matching_cabin_and_original_hatch_before_exact_auto() {
     actual_cold_scene(FourWheelClass::Pickup, Some("Prairie|Rancher|5.0 V8"));
 }
+#[test]
+#[ignore = "requires actual Prague assets and SOP_NEAR_TRAFFIC_CACHE; CPU only"]
+fn actual_named_taxi_owns_source_yellow_lease_cabin_and_exact_selected_auto() {
+    actual_cold_scene(
+        FourWheelClass::Taxi,
+        Some(sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME),
+    );
+}
 fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     let a = assets();
     let (root, raw, old_auto) = source_for(class, variant);
@@ -271,6 +291,28 @@ fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     let packet = c.bodies.city_four_wheel.as_ref().unwrap();
     assert_eq!(packet.id, c.city_id);
     assert_eq!(packet.class, class);
+    if class == FourWheelClass::Taxi {
+        assert_eq!(
+            c.player.city_paint(),
+            Some(sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT)
+        );
+        let expected = sop_render::hatch::HatchAppearance::from_hex(
+            sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT,
+            0,
+        )
+        .unwrap()
+        .linear;
+        assert_eq!(&packet.paint[..3], &expected);
+        assert_eq!(
+            c.prepared
+                .data
+                .field_raw(&["car", "paint"])
+                .unwrap()
+                .unwrap()
+                .get(),
+            r#""\ud800""#
+        );
+    }
     assert_eq!(packet.lamps & 15, 7);
     assert_eq!(
         c.player.phase(),

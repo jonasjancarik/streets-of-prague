@@ -181,7 +181,11 @@ fn transitions_other_bodies_invalid_cabins_and_nonrigid_poses_refuse() {
         Error::Inactive
     );
     g.view = View::Eye;
-    for class in [FourWheelClass::Van, FourWheelClass::Sedan] {
+    for class in [
+        FourWheelClass::Van,
+        FourWheelClass::Sedan,
+        FourWheelClass::Taxi,
+    ] {
         g.car = Car::from_profile(profile(class, None).unwrap(), 12., 34., 0.).unwrap();
         assert_eq!(
             frame(&g, Cabin::Hatch(hatch()), body()).unwrap_err(),

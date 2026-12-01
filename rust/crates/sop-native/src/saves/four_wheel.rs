@@ -11,6 +11,7 @@ use sop_core::{
     driving::Car,
     play::Game,
     support::Support,
+    traffic::CityVehicle,
     vehicle::{self, BodyStyle, FourWheelClass, Profile},
 };
 pub struct Descriptor<'a> {
@@ -35,7 +36,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("van" | "suv" | "estate" | "coupe" | "pickup")
+            Some("van" | "suv" | "estate" | "coupe" | "pickup" | "taxi")
         ),
         "captured ordinary type mismatch"
     );
@@ -59,6 +60,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 | FourWheelClass::Estate
                 | FourWheelClass::Coupe
                 | FourWheelClass::Pickup
+                | FourWheelClass::Taxi
         ),
         "owned four-wheel class is not prepared"
     );
@@ -72,6 +74,10 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
                 FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
                 FourWheelClass::Pickup => p.variant.as_ref().is_some_and(|v| v.id == "v8"),
+                FourWheelClass::Taxi => p
+                    .variant
+                    .as_ref()
+                    .is_some_and(|v| v.id == "taxi" && v.name == CityVehicle::PLAYER_TAXI_NAME),
                 _ => false,
             },
         "saved four-wheel engine/body is not prepared"
@@ -86,6 +92,12 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
     ensure!(
         sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
         "actual four-wheel profile differs from source catalogue"
+    );
+    ensure!(
+        car.four_wheel()
+            .is_none_or(|c| c.class != FourWheelClass::Taxi)
+            || paint == CityVehicle::PLAYER_TAXI_PAINT,
+        "actual Taxi owner paint must be source canonical yellow"
     );
     ensure!(
         car.courier.is_none(),
@@ -115,6 +127,31 @@ pub(super) fn read(
     let Some(candidate) = &plan.car else {
         return Ok(None);
     };
+    // Source ignores requested Taxi paint. Decode only type/variant here, so an
+    // opaque UTF16 saved paint does not prevent preparing the canonical body.
+    // The authoritative document and exact selected-load auto stay unchanged.
+    if data.field_raw(&["car", "type"])?.is_some_and(|raw| {
+        serde_json::from_str::<String>(raw.get()).is_ok_and(|value| value == "taxi")
+    }) {
+        ensure!(
+            data.field_raw(&["car", "box"])?.is_none(),
+            "saved Taxi box is not prepared; original retained"
+        );
+        let name = data.field_value(&["car", "variant"])?;
+        let name = name.as_ref().and_then(|v| v.as_str());
+        let p = profile(FourWheelClass::Taxi, name)?;
+        let mut car = Car::from_profile(p, target[0], target[1], plan.car_heading)
+            .context("saved Taxi pose is invalid")?;
+        car.damage = candidate.damage;
+        car.restore_dents(super::damage::read(data)?)
+            .map_err(|e| anyhow::anyhow!("saved Taxi dents: {e:?}"))?;
+        qualify(&car, CityVehicle::PLAYER_TAXI_PAINT)?;
+        return Ok(Some(Restored {
+            car,
+            support: Support::default(),
+            paint: CityVehicle::PLAYER_TAXI_PAINT.into(),
+        }));
+    }
     let Some(desc) = &candidate.descriptor else {
         return Ok(None);
     };
@@ -143,6 +180,30 @@ pub(super) fn read(
         support: Support::default(),
         paint: desc.paint.clone(),
     }))
+}
+/// Called only for a matching actual captured car lifetime. Keep the generic
+/// adapter's descriptor checks intact: normalize ONLY the ignored source Taxi
+/// paint after exact baseline+qualified actual Taxi type/variant checks.
+pub(super) fn taxi_capture_baseline(
+    data: &SaveData,
+    descriptor: sop_app::persistence::live::QualifiedCarDescriptor<'_>,
+) -> Result<SaveData> {
+    ensure!(
+        descriptor.type_key == "taxi"
+            && descriptor.paint == CityVehicle::PLAYER_TAXI_PAINT
+            && descriptor.model == Some(CityVehicle::PLAYER_TAXI_NAME),
+        "actual Taxi descriptor is not qualified"
+    );
+    ensure!(
+        data.field_value(&["car", "type"])? == Some(serde_json::json!("taxi"))
+            && data.field_value(&["car", "variant"])?
+                == Some(serde_json::json!(CityVehicle::PLAYER_TAXI_NAME)),
+        "Taxi normalization cannot repair a foreign baseline descriptor"
+    );
+    Ok(data.patched([SavePatch::set(
+        &["car", "paint"],
+        serde_json::json!(CityVehicle::PLAYER_TAXI_PAINT),
+    )])?)
 }
 impl Session {
     /// Actual driving role controls capture: during timed entry the source saves
@@ -189,6 +250,9 @@ impl Session {
 #[cfg(test)]
 #[path = "four_wheel/named_tests.rs"]
 mod named_tests;
+#[cfg(test)]
+#[path = "four_wheel/taxi_tests.rs"]
+mod taxi_tests;
 #[cfg(test)]
 #[path = "four_wheel/tests.rs"]
 mod tests;

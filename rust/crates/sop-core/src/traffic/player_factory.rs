@@ -4,6 +4,10 @@ use super::*;
 use crate::vehicle::{self, BodyStyle};
 
 impl CityVehicle {
+    /// Exact first owned Taxi profile; source TYPES.taxi forces this paint even
+    /// when a saved/requested colour differs. Other Taxi variants remain gated.
+    pub const PLAYER_TAXI_NAME: &'static str = "Schade|Avanta|1.5 T";
+    pub const PLAYER_TAXI_PAINT: &'static str = "#e9c62f";
     /// Source-restored player or completed ordinary contact-release cabin. Proof
     /// stays private in the linear owner through entry/exit; no setter exists.
     pub fn has_empty_cabin(&self) -> bool {
@@ -30,6 +34,10 @@ impl CityVehicle {
                 FourWheelClass::Estate => c.variant.as_ref().is_some_and(|v| v.id == "estate"),
                 FourWheelClass::Coupe => c.variant.as_ref().is_some_and(|v| v.id == "flat6"),
                 FourWheelClass::Pickup => c.variant.as_ref().is_some_and(|v| v.id == "v8"),
+                FourWheelClass::Taxi => c
+                    .variant
+                    .as_ref()
+                    .is_some_and(|v| v.id == "taxi" && v.name == Self::PLAYER_TAXI_NAME),
                 _ => false,
             }
         {
@@ -90,6 +98,10 @@ impl CityVehicle {
         if paint.len() != 7
             || paint.as_bytes()[0] != b'#'
             || !paint.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+            || (car
+                .four_wheel()
+                .is_some_and(|c| c.class == FourWheelClass::Taxi)
+                && paint != Self::PLAYER_TAXI_PAINT)
         {
             return Err(NetworkError::Invalid(
                 "unsupported restored four-wheel paint",
@@ -266,11 +278,55 @@ mod tests {
                     FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
                     FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
                     FourWheelClass::Pickup => p.variant.as_ref().is_some_and(|v| v.id == "v8"),
+                    FourWheelClass::Taxi => p
+                        .variant
+                        .as_ref()
+                        .is_some_and(|v| v.id == "taxi" && v.name == CityVehicle::PLAYER_TAXI_NAME),
                     _ => false,
                 };
             let c = Car::from_profile(p, 0., 0., 0.).unwrap();
             assert_eq!(CityVehicle::supported_player_four_wheel(&c), allowed);
         }
+    }
+    #[test]
+    fn exact_taxi_restored_owner_requires_source_yellow_before_budget_or_identity() {
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 1).unwrap();
+        let before = budget.usage().bytes;
+        let p =
+            vehicle::profile(FourWheelClass::Taxi, Some(CityVehicle::PLAYER_TAXI_NAME)).unwrap();
+        let c = Car::from_profile(p, 1., 2., 0.4).unwrap();
+        assert!(CityVehicle::supported_player_four_wheel(&c));
+        assert!(
+            CityVehicle::from_restored_four_wheel(
+                &budget,
+                &ids,
+                c.clone(),
+                Support::default(),
+                "#123456"
+            )
+            .is_err()
+        );
+        assert_eq!(ids.available(), 1);
+        assert_eq!(budget.usage().bytes, before);
+        let v = CityVehicle::from_restored_four_wheel(
+            &budget,
+            &ids,
+            c,
+            Support::default(),
+            CityVehicle::PLAYER_TAXI_PAINT,
+        )
+        .unwrap();
+        assert!(v.has_empty_cabin());
+        let id = v.id();
+        let (c, s, owner) = v.into_parts();
+        let v = owner.join(c, s);
+        assert_eq!(v.id(), id);
+        assert_eq!(v.paint(), CityVehicle::PLAYER_TAXI_PAINT);
+        assert!(v.has_empty_cabin());
+        drop(v);
+        assert_eq!(ids.available(), 1);
+        assert_eq!(budget.usage().bytes, before);
     }
     #[test]
     fn detached_actual_traffic_sedan_never_becomes_a_vacant_cabin() {
