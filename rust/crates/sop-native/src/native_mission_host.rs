@@ -100,6 +100,27 @@ pub fn observe(
     Ok(())
 }
 
+/// Ordinary body/presentation reset, NOT a saved-progress import. Call source
+/// Stop through run()/observe first, while all original actor owners exist.
+/// Both leaves are preflighted before mutation; no wallet/event is replayed.
+#[allow(dead_code, reason = "Application reset call sites are wired by the integration owner")]
+pub fn rebind_after_stop(
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+    epoch: u64,
+    next_epoch: u64,
+) -> Result<(), Error> {
+    runtime
+        .preflight_rebind_after_stop(epoch, next_epoch)
+        .map_err(Error::Mission)?;
+    let prepared = progress.prepare_rebind(runtime).map_err(Error::Progress)?;
+    let scope = runtime
+        .rebind_after_stop(epoch, next_epoch)
+        .map_err(Error::Mission)?;
+    prepared.commit(scope);
+    Ok(())
+}
+
 pub fn run<G: Ground, B: HostBodies>(
     action: Action,
     runtime: &mut NativeMissionRuntime,

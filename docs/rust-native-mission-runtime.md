@@ -49,6 +49,24 @@ old Crowd and runtime. Stale epochs and foreign acknowledgements refuse before
 mutation. Normal give-up calls source Flee/time-zero cleanup on the real waiter;
 it releases only the reserved future identity and does not add a failure.
 
+An ordinary body/presentation reset is **not** a saved-progress import. Before
+resetting the Game or retiring its real actor owners, run source `Stop` and
+observe/ack its receipt. At the synchronous scene-epoch commit call
+`native_mission_host::rebind_after_stop(&mut runtime, &mut projection,
+old_epoch, next_epoch)`. It preflights stopped scheduler/passenger/dialog state,
+no outstanding output, exact old scope/sequence and actual current counters
+before changing either owner. It then binds the same projection to a new Scope
+at sequence zero. It preserves current earned/done/failed, Standing, cumulative
+dirty save paths and the same scheduler's asked-in/repeat clocks; it never reads
+a saved Seed or calls Wallet. Even an idle non-Taxi city-life runtime must follow
+this boundary when the host increments its epoch. Actual load/import continues
+to use `replace_progress_after_stop` plus its exact imported Seed instead.
+
+If stop/receipt/projection preflight refuses, retain the old scene and epoch.
+Do not reset first or silently recreate the runtime from the last saved baseline.
+Existing completion HUD notes keep the last genuine stopped frame until the
+next actual update; the stopped job has no target or cargo to resurrect.
+
 ## Status and bounds
 
 `status()` allocates only when explicitly requested. It returns:

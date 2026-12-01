@@ -7,11 +7,20 @@ mod native_crowd;
 #[path = "../src/native_mission_dialog.rs"]
 mod native_mission_dialog;
 #[allow(dead_code)]
+#[path = "../src/native_mission_host.rs"]
+mod native_mission_host;
+#[allow(dead_code)]
 #[path = "../src/native_mission_hud.rs"]
 mod native_mission_hud;
 #[allow(dead_code)]
 #[path = "../src/native_mission_passenger.rs"]
 mod native_mission_passenger;
+#[allow(dead_code)]
+#[path = "../src/native_mission_progress.rs"]
+mod native_mission_progress;
+#[allow(dead_code)]
+#[path = "../src/native_mission_ready.rs"]
+mod native_mission_ready;
 #[allow(dead_code)]
 #[path = "../src/native_mission_runtime.rs"]
 mod native_mission_runtime;
@@ -24,6 +33,9 @@ mod native_motion_bridge;
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+#[allow(dead_code)]
+#[path = "../src/saves.rs"]
+mod saves;
 use native_mission_passenger::{ActualCar, RenderReady};
 use native_mission_runtime::{CargoLookup, Context, NativeMissionRuntime, RuntimeEvent};
 use native_motion::Key;
@@ -147,6 +159,12 @@ fn run_physical_pipeline(missing_cargo: bool) {
     };
     let mut wallet = Wallet::default();
     let mut runtime = NativeMissionRuntime::new(7, Progress::default(), Lang::En).unwrap();
+    let mut projection =
+        native_mission_progress::State::new(saves::mission::Seed::fresh(), runtime.scope().clone());
+    let mut events = |runtime: &mut NativeMissionRuntime| {
+        projection.observe(&runtime.receipt().unwrap()).unwrap();
+        crate::events(runtime)
+    };
     let mut call = |runtime: &mut NativeMissionRuntime,
                     crowd: &mut native_crowd::NativeCrowd,
                     game: &Game,
@@ -407,6 +425,80 @@ fn run_physical_pipeline(missing_cargo: bool) {
     assert_eq!(crowd.poses().len(), 1);
     assert!(!runtime.status()["passenger"]["reserved"].as_bool().unwrap());
     assert!(lookup.calls > 0);
+    // Same live earned counters/Standing/dirty save ownership survive an
+    // ordinary reset. No imported baseline or second Wallet award is used.
+    let mut c = Context {
+        epoch: 7,
+        ground: &world,
+        graph: &graph,
+        crowd: &mut crowd,
+        me: [game.car.x, game.car.y],
+        car: Some(ActualCar {
+            key,
+            car: &game.car,
+        }),
+        vehicle: Some(Vehicle::Taxi),
+        busy: false,
+        allowed: true,
+        wardrobe: Wardrobe::default(),
+        random: &mut random,
+        render: &mut ready,
+        protected_ejections: Ok(0),
+        places: &places,
+        cargo: &mut lookup,
+    };
+    runtime.stop(&mut c).unwrap();
+    events(&mut runtime);
+    drop(events);
+    let before = projection
+        .capture()
+        .expect("actual completed fare is still dirty");
+    let before_standing = projection.standing();
+    let old_scope = runtime.scope().clone();
+    native_mission_host::rebind_after_stop(&mut runtime, &mut projection, 7, 8).unwrap();
+    assert_eq!(runtime.epoch(), 8);
+    assert_eq!(runtime.sequence(), 0);
+    assert_eq!(projection.status().sequence, 0);
+    assert!(!old_scope.same(runtime.scope()));
+    assert_eq!(
+        format!("{before:?}"),
+        format!("{:?}", projection.capture().unwrap())
+    );
+    assert_eq!(projection.progress().earned, paid);
+    assert_eq!(projection.standing(), before_standing);
+    assert_eq!(wallet.balance, 10000. + paid);
+    // A genuine completion note remains renderable before the next new-epoch
+    // frame. Stop clears its target without inventing a new sampled position.
+    assert!(runtime.rows().is_ok());
+    assert!(runtime.target().is_none());
+    assert!(runtime.acknowledge(&old_scope, 1).is_err());
+    c.epoch = 8;
+    for _ in 0..239 {
+        runtime.update(1. / 60., &mut c, &mut wallet).unwrap();
+        native_mission_host::observe(&mut runtime, &mut projection).unwrap();
+        assert_eq!(
+            runtime.snapshot().state,
+            State::Idle,
+            "source repeat4 timer was reset or replaced by fresh auto2.5"
+        );
+    }
+    for _ in 0..3 {
+        runtime.update(1. / 60., &mut c, &mut wallet).unwrap();
+        native_mission_host::observe(&mut runtime, &mut projection).unwrap();
+    }
+    assert_eq!(runtime.snapshot().state, State::Offer);
+    assert_eq!(projection.progress().done, 1.);
+    assert_eq!(projection.progress().earned, paid);
+    assert_eq!(projection.standing().of(saves::mission::Faction::Taxis), 4.);
+    assert_eq!(
+        projection.standing().of(saves::mission::Faction::Couriers),
+        -2.
+    );
+    assert_eq!(
+        wallet.balance,
+        10000. + paid,
+        "scope rotation replayed a source award"
+    );
 }
 
 #[test]

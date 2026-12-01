@@ -112,6 +112,46 @@ fn real_sealed_runtime_receipts_are_once_only_contiguous_and_scene_bound() {
         Ok(Observed::Applied)
     );
     assert!(fresh.capture().is_none());
+    let active_scope = runtime.scope().clone();
+    let before = runtime.sequence();
+    assert!(matches!(
+        crate::native_mission_host::rebind_after_stop(&mut runtime, &mut fresh, 2, 3),
+        Err(crate::native_mission_host::Error::Mission(
+            core::Error::Unready(_)
+        ))
+    ));
+    assert!(runtime.scope().same(&active_scope));
+    assert_eq!(runtime.sequence(), before);
+    runtime.acknowledge(&active_scope, before).unwrap();
+    // The advertised idle-Hatch reset failure: changing only the host epoch
+    // refuses the next actual frame, even when there is no Taxi/job/passenger.
+    c.epoch = 3;
+    assert_eq!(
+        runtime.update(0., &mut c, &mut Wallet::default()),
+        Err(core::Error::Invalid("stale mission scene epoch"))
+    );
+    assert!(runtime.receipt().is_none());
+    let mut stale_projection = State::new(seed, active_scope.clone());
+    assert!(matches!(
+        crate::native_mission_host::rebind_after_stop(&mut runtime, &mut stale_projection, 2, 3),
+        Err(crate::native_mission_host::Error::Progress(Error::Gap))
+    ));
+    assert!(matches!(
+        crate::native_mission_host::rebind_after_stop(&mut runtime, &mut foreign, 2, 3),
+        Err(crate::native_mission_host::Error::Progress(Error::Foreign))
+    ));
+    assert!(crate::native_mission_host::rebind_after_stop(&mut runtime, &mut fresh, 2, 2).is_err());
+    assert!(runtime.scope().same(&active_scope));
+    crate::native_mission_host::rebind_after_stop(&mut runtime, &mut fresh, 2, 3).unwrap();
+    assert_eq!(runtime.epoch(), 3);
+    assert_eq!(runtime.sequence(), 0);
+    assert_eq!(fresh.status().sequence, 0);
+    assert!(fresh.capture().is_none());
+    assert!(!runtime.scope().same(&active_scope));
+    runtime.update(0., &mut c, &mut Wallet::default()).unwrap();
+    crate::native_mission_host::observe(&mut runtime, &mut fresh).unwrap();
+    assert_eq!(fresh.status().sequence, 1);
+    assert!(runtime.receipt().is_none());
 }
 fn source_data() -> persistence::SaveData {
     let f: serde_json::Value =

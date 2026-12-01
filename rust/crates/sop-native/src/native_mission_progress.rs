@@ -1,7 +1,7 @@
 //! Exactly-once projection of the real native mission runtime into source saves.
 //! No Wallet, gameplay, clock, JSON or file effects occur here.
 use super::{
-    native_mission_runtime::{Receipt, Scope},
+    native_mission_runtime::{NativeMissionRuntime, Receipt, Scope},
     saves::mission::{Capture, Changed, Faction, Seed, Standing},
 };
 use sop_core::taxi_mission::{Event, Progress};
@@ -49,9 +49,19 @@ pub struct State {
     standing: Standing,
     changed: Changed,
 }
+/// A checked mutable projection borrow prevents changes between validation and
+/// the same synchronous runtime rotation. Dropping it refuses without mutation.
+pub(crate) struct Rebind<'a>(&'a mut State);
+impl Rebind<'_> {
+    pub(crate) fn commit(self, scope: Scope) {
+        self.0.scope = scope;
+        self.0.sequence = 0;
+    }
+}
 impl State {
     /// Bind the worker-prepared imported/fresh projection to the actual Runtime
-    /// scope before its first mutation. Scope rotation requires a fresh seed.
+    /// scope before its first mutation. Imported progress requires a fresh seed;
+    /// an ordinary reset rebinds this owner and retains all cumulative changes.
     pub fn new(seed: Seed, scope: Scope) -> Self {
         Self {
             scope,
@@ -83,6 +93,30 @@ impl State {
     /// Newer changes therefore survive an older in-flight write or failed write.
     pub fn capture(&self) -> Option<Capture> {
         Capture::observed(self.progress, self.standing, self.changed)
+    }
+    pub(crate) fn prepare_rebind(
+        &mut self,
+        runtime: &NativeMissionRuntime,
+    ) -> Result<Rebind<'_>, Error> {
+        if !self.scope.same(runtime.scope()) {
+            return Err(Error::Foreign);
+        }
+        if self.sequence < runtime.sequence() {
+            return Err(Error::Gap);
+        }
+        if self.sequence > runtime.sequence() {
+            return Err(Error::Stale);
+        }
+        let current = runtime.progress();
+        if [
+            self.progress.done,
+            self.progress.failed,
+            self.progress.earned,
+        ] != [current.done, current.failed, current.earned]
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(Rebind(self))
     }
     pub fn observe(&mut self, receipt: &Receipt<'_>) -> Result<Observed, Error> {
         if !self.scope.same(receipt.scope()) {

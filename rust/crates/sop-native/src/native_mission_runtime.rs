@@ -497,6 +497,45 @@ impl NativeMissionRuntime {
         self.dialog.set_language(lang);
         Ok(())
     }
+    /// Validate a presentation/body epoch change without importing saved data.
+    /// The caller must complete source stop and observe/ack its last receipt.
+    pub(crate) fn preflight_rebind_after_stop(
+        &self,
+        epoch: u64,
+        next_epoch: u64,
+    ) -> Result<(), Error> {
+        self.check(epoch)?;
+        if next_epoch <= epoch
+            || self.snapshot().state != State::Idle
+            || self.passenger.reserved()
+            || self.dialog.active()
+        {
+            return Err(Error::Invalid(
+                "mission epoch rebind requires complete source stop",
+            ));
+        }
+        Ok(())
+    }
+    /// Host coordinates this with the existing progress projection. Unlike an
+    /// import, it never replaces counters or the source scheduler/auto clocks.
+    pub(crate) fn rebind_after_stop(
+        &mut self,
+        epoch: u64,
+        next_epoch: u64,
+    ) -> Result<Scope, Error> {
+        self.preflight_rebind_after_stop(epoch, next_epoch)?;
+        let scope = Scope(Arc::new(()));
+        self.epoch = next_epoch;
+        self.scope = scope.clone();
+        self.sequence = 0;
+        self.last_error = None;
+        self.run = None;
+        self.prepared = None;
+        // Source stop has already cleared the target. Keep its actual sampled
+        // view for an existing completion note until the next real frame; no
+        // new player position or timer is invented at the reset boundary.
+        Ok(scope)
+    }
     /// Source stop+import on the same controller preserves askedIn/next clocks.
     /// New saved progress belongs to a fresh sealed projection scope, receipt0.
     pub fn replace_progress_after_stop(
