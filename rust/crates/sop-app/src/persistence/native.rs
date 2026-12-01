@@ -38,6 +38,27 @@ impl FileStorage {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    /// Publish a complete new value without replacing any existing key. This
+    /// intentionally refuses filesystems without hard-link support; a racy
+    /// read-then-set or partially visible create-new write is not a fallback.
+    pub fn insert_item(&mut self, key: &str, value: &str) -> io::Result<()> {
+        if value.len() > self.max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "save exceeds configured storage byte limit",
+            ));
+        }
+        let target = self.path(key);
+        let mut staged = Staged::new(&self.root)?;
+        let file = staged.file.as_mut().unwrap();
+        file.write_all(value.as_bytes())?;
+        file.sync_all()?;
+        drop(staged.file.take());
+        fs::hard_link(&staged.path, target)?;
+        // The target is now committed. Staged::drop removes only our temporary
+        // link, never the canonical value. Cleanup failure cannot undo success.
+        Ok(())
+    }
     fn path(&self, key: &str) -> PathBuf {
         let mut name = String::with_capacity(8 + key.len() * 2);
         name.push_str("kv-");

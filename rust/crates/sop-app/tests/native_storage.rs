@@ -53,6 +53,52 @@ fn baseline() -> persistence::SaveData {
     persistence::decode(c["raw"].as_str().unwrap()).unwrap()
 }
 #[test]
+fn insert_publishes_once_without_overwrite_or_partial_slot_and_cleans_staging() {
+    let sandbox = Sandbox::new();
+    let mut store = FileStorage::open(&sandbox.path).unwrap();
+    store.set_item("save:auto", "last good auto").unwrap();
+    let key = "save:hand:123";
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let results = std::thread::scope(|scope| {
+        let jobs = ["first", "second"].map(|text| {
+            let barrier = barrier.clone();
+            let root = &sandbox.path;
+            scope.spawn(move || {
+                let mut store = FileStorage::open(root).unwrap();
+                barrier.wait();
+                store.insert_item(key, text).map(|()| text)
+            })
+        });
+        jobs.map(|job| job.join().unwrap())
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let winner = *results.iter().find_map(|r| r.as_ref().ok()).unwrap();
+    assert_eq!(store.get_item(key).unwrap().as_deref(), Some(winner));
+    assert!(results.iter().any(|r| {
+        r.as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists)
+    }));
+    let mut small = FileStorage::open_with_limit(&sandbox.path, 2).unwrap();
+    assert_eq!(
+        small
+            .insert_item("save:hand:124", "too large")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::FileTooLarge
+    );
+    assert!(store.get_item("save:hand:124").unwrap().is_none());
+    assert_eq!(
+        store.get_item("save:auto").unwrap().as_deref(),
+        Some("last good auto")
+    );
+    assert!(fs::read_dir(&sandbox.path).unwrap().all(|e| {
+        !e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".save-")
+    }));
+}
+#[test]
 fn real_native_files_round_trip_keys_overwrite_and_preserve_unreadable_slots() {
     let sandbox = Sandbox::new();
     let mut store = FileStorage::open(&sandbox.path).unwrap();

@@ -42,6 +42,15 @@ impl Resume {
                 anyhow::bail!("save is unreadable or unsupported; original retained")
             }
         };
+        Self::from_data(data, index).map(Some)
+    }
+    /// Worker-only preparation of already decoded source data. Used by explicit
+    /// file import without staging a canonical slot or touching auto/live state.
+    pub fn from_data(data: Arc<SaveData>, index: &MapIndex) -> Result<Self> {
+        ensure!(
+            data.matches_area(&index.area),
+            "save belongs to another map area; original retained"
+        );
         let plan = persistence::live::prepare_restore(&data, index)?;
         let remembered_station = super::radio::read(&data)?;
         let season_day = data
@@ -72,7 +81,7 @@ impl Resume {
         } else {
             None
         };
-        Ok(Some(Self {
+        Ok(Self {
             data,
             plan,
             target,
@@ -82,7 +91,7 @@ impl Resume {
             four_wheel,
             dents,
             season_day,
-        }))
+        })
     }
     #[allow(dead_code, reason = "Host selects opt-in owned-cycle load separately")]
     pub fn is_cycle(&self) -> bool {
