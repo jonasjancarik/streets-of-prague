@@ -9,15 +9,19 @@ impl CityVehicle {
     pub fn has_empty_cabin(&self) -> bool {
         matches!(self.cabin, CabinProvenance::RestoredPlayer) && self.car.four_wheel().is_some()
     }
-    /// Exact profile admission shared by live ownership and cold restore. None
-    /// is an explicit NativeProfile, not a naturally generated source Sedan.
+    /// Exact profile admission shared by live ownership and cold restore. Sedan
+    /// None is an explicit NativeProfile; Van None is its genuine source base
+    /// (the source has no VARIANTS.van). Neither admits an unknown named variant.
     pub fn supported_player_four_wheel(car: &Car) -> bool {
         let Some(c) = car.four_wheel() else {
             return false;
         };
-        if c.class != FourWheelClass::Sedan
-            || c.body_style != BodyStyle::Default
-            || c.variant.as_ref().is_some_and(|v| v.id != "sedan")
+        if c.body_style != BodyStyle::Default
+            || !match c.class {
+                FourWheelClass::Sedan => c.variant.as_ref().is_none_or(|v| v.id == "sedan"),
+                FourWheelClass::Van => c.variant.is_none(),
+                _ => false,
+            }
         {
             return false;
         }
@@ -51,7 +55,9 @@ impl CityVehicle {
             || car.rider.is_some()
             || car.rider_seed.is_some()
             || car.courier.is_some()
-            || car.damage_state().is_none_or(|d| d.ram())
+            || car
+                .damage_state()
+                .is_none_or(|d| d.ram() || !d.blows().is_empty())
             || [
                 car.vx,
                 car.vy,
@@ -154,6 +160,103 @@ mod tests {
         drop(joined);
         assert_eq!(ids.available(), 1);
         assert_eq!(budget.usage().bytes, before);
+    }
+    #[test]
+    fn genuine_base_van_profile_and_vacancy_retain_one_lease() {
+        let profiles: Vec<_> = vehicle::profiles()
+            .filter(|p| p.class == FourWheelClass::Van)
+            .collect();
+        // Actual source VARIANTS has no van entry. Do not invent a named model.
+        assert_eq!(profiles.len(), 1);
+        assert!(profiles[0].variant.is_none());
+        assert!(vehicle::profile(FourWheelClass::Van, Some("Schade|Avanta|1.4 T")).is_none());
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 1).unwrap();
+        let before = budget.usage().bytes;
+        let mut c = Car::from_profile(profiles.into_iter().next().unwrap(), 1., 2., 0.4).unwrap();
+        c.damage = 0.25;
+        let shape = c.interaction_geometry.clone();
+        let v =
+            CityVehicle::from_restored_four_wheel(&budget, &ids, c, Support::default(), "#aBc012")
+                .unwrap();
+        let id = v.id();
+        assert!(v.has_empty_cabin());
+        let (car, support, owner) = v.into_parts();
+        assert_eq!(car.four_wheel().unwrap().class, FourWheelClass::Van);
+        assert!(car.four_wheel().unwrap().variant.is_none());
+        assert_eq!(car.interaction_geometry.doors, shape.doors);
+        assert_eq!(car.damage, 0.25);
+        let v = owner.join(car, support);
+        assert_eq!(v.id(), id);
+        assert!(v.has_empty_cabin());
+        assert_eq!(ids.available(), 0);
+        drop(v);
+        assert_eq!(ids.available(), 1);
+        assert_eq!(budget.usage().bytes, before);
+    }
+    #[test]
+    fn corrupted_van_geometry_and_cold_dents_refuse_before_identity_or_budget() {
+        let budget = GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 1).unwrap();
+        let before = budget.usage().bytes;
+        for dent in [false, true] {
+            let mut c = Car::from_profile(
+                vehicle::profile(FourWheelClass::Van, None).unwrap(),
+                0.,
+                0.,
+                0.,
+            )
+            .unwrap();
+            if dent {
+                c.restore_dents(
+                    crate::damage::DentState::from_saved(
+                        Some(&[crate::damage::Blow {
+                            x: 1.,
+                            y: 0.,
+                            z: 0.6,
+                            dx: -1.,
+                            dy: 0.,
+                            dz: 0.,
+                            depth: 0.03,
+                            r: 0.35,
+                            landed: false,
+                        }]),
+                        0,
+                        false,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+                assert!(
+                    CityVehicle::supported_player_four_wheel(&c),
+                    "live faithful save profile remains supported"
+                );
+            } else {
+                c.interaction_geometry.doors[0].front += 0.01;
+            }
+            assert!(
+                CityVehicle::from_restored_four_wheel(
+                    &budget,
+                    &ids,
+                    c,
+                    Support::default(),
+                    "#123456"
+                )
+                .is_err()
+            );
+            assert_eq!(ids.available(), 1);
+            assert_eq!(budget.usage().bytes, before);
+        }
+        for p in vehicle::profiles() {
+            let allowed = p.body_style == BodyStyle::Default
+                && match p.class {
+                    FourWheelClass::Sedan => p.variant.as_ref().is_none_or(|v| v.id == "sedan"),
+                    FourWheelClass::Van => p.variant.is_none(),
+                    _ => false,
+                };
+            let c = Car::from_profile(p, 0., 0., 0.).unwrap();
+            assert_eq!(CityVehicle::supported_player_four_wheel(&c), allowed);
+        }
     }
     #[test]
     fn detached_actual_traffic_sedan_never_becomes_a_vacant_cabin() {
