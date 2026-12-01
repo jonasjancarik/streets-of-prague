@@ -42,6 +42,15 @@ struct Pending {
     point: [f64; 2],
     depart: Option<[f64; 2]>,
 }
+#[derive(Clone, Copy, serde::Serialize)]
+struct SourceRelease {
+    run: u64,
+    person: CityActorId,
+    exists: bool,
+    state: Option<State>,
+    time: Option<f64>,
+    point: Option<[f64; 2]>,
+}
 pub struct NativeMissionPassenger {
     token: Option<MissionToken>,
     run: Option<u64>,
@@ -54,6 +63,7 @@ pub struct NativeMissionPassenger {
     hold: Option<&'static str>,
     spawned: usize,
     retired: usize,
+    last_release: Option<SourceRelease>,
 }
 impl Default for NativeMissionPassenger {
     fn default() -> Self {
@@ -80,6 +90,7 @@ impl NativeMissionPassenger {
             hold: None,
             spawned: 0,
             retired: 0,
+            last_release: None,
         }
     }
     /// Call LAST in actual accept preflight. protected_ejections is the host's
@@ -104,6 +115,9 @@ impl NativeMissionPassenger {
                 _ => net(e),
             },
         )?);
+        self.spawned = 0;
+        self.retired = 0;
+        self.last_release = None;
         Ok(())
     }
     fn token(&self) -> Result<&MissionToken, Error> {
@@ -121,6 +135,9 @@ impl NativeMissionPassenger {
     }
     pub fn fault(&self) -> Option<Error> {
         self.fault
+    }
+    pub fn reserved(&self) -> bool {
+        self.token.is_some()
     }
     /// Actual source step.at. The scheduler/host must suppress this during its
     /// briefing/offer/idle states, whose source steps have no world target.
@@ -445,9 +462,23 @@ impl NativeMissionPassenger {
             }
         }
         if step == PassengerStep::Pickup && self.pickup.is_some() {
+            let id = self.pickup.expect("source pickup reference");
             c.crowd
                 .release_waiting_mission(self.token()?)
                 .map_err(net)?;
+            let actual = c
+                .crowd
+                .contact_people()
+                .find(|(key, _, _)| *key == id)
+                .map(|(_, p, _)| (p.state, p.time, [p.x, p.y]));
+            self.last_release = Some(SourceRelease {
+                run,
+                person: id,
+                exists: actual.is_some(),
+                state: actual.map(|v| v.0),
+                time: actual.map(|v| v.1),
+                point: actual.map(|v| v.2),
+            });
             self.pickup = None;
         }
         Ok(())
@@ -461,7 +492,13 @@ impl NativeMissionPassenger {
         if let Some(t) = &self.token {
             crowd.finish_mission(t).map_err(net)?
         }
+        let last_release = self.last_release;
+        let spawned = self.spawned;
+        let retired = self.retired;
         *self = Self::new();
+        self.last_release = last_release;
+        self.spawned = spawned;
+        self.retired = retired;
         Ok(())
     }
     pub fn reset_epoch(&mut self, crowd: &mut NativeCrowd) -> Result<(), Error> {
@@ -472,6 +509,6 @@ impl NativeMissionPassenger {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_source_mission_passenger","reserved":self.token.is_some(),"run":self.run,"pickup_person":self.pickup,"stand":self.stand,"boarding":self.boarding,"pending":self.pending.map(|p|p.point),"hold":self.hold,"spawned":self.spawned,"retired":self.retired,"work":self.last_work,"fault":self.fault.map(|e|e.to_string()),"logical_bytes":std::mem::size_of::<Self>()})
+        serde_json::json!({"profile":"native_known_source_mission_passenger","reserved":self.token.is_some(),"run":self.run,"pickup_person":self.pickup,"stand":self.stand,"boarding":self.boarding,"pending":self.pending.map(|p|p.point),"hold":self.hold,"spawned":self.spawned,"retired":self.retired,"last_release":self.last_release,"work":self.last_work,"fault":self.fault.map(|e|e.to_string()),"logical_bytes":std::mem::size_of::<Self>()})
     }
 }

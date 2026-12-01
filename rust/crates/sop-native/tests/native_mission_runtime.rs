@@ -1,0 +1,628 @@
+// Actual scheduler/UI/Physical/Flee/Wallet pipeline on explicit toy native
+// ground. No native admission, real map/asset readiness or GPU claim.
+#[allow(dead_code)]
+#[path = "../src/native_crowd.rs"]
+mod native_crowd;
+#[allow(dead_code)]
+#[path = "../src/native_mission_dialog.rs"]
+mod native_mission_dialog;
+#[allow(dead_code)]
+#[path = "../src/native_mission_hud.rs"]
+mod native_mission_hud;
+#[allow(dead_code)]
+#[path = "../src/native_mission_passenger.rs"]
+mod native_mission_passenger;
+#[allow(dead_code)]
+#[path = "../src/native_mission_runtime.rs"]
+mod native_mission_runtime;
+#[allow(dead_code)]
+#[path = "../src/native_motion.rs"]
+mod native_motion;
+#[allow(dead_code)]
+#[path = "../src/native_motion_bridge.rs"]
+mod native_motion_bridge;
+#[allow(dead_code)]
+#[path = "../src/native_traffic.rs"]
+mod native_traffic;
+use native_mission_passenger::{ActualCar, RenderReady};
+use native_mission_runtime::{CargoLookup, Context, NativeMissionRuntime, RuntimeEvent};
+use native_motion::Key;
+use sop_app::persistence::preferences::Lang;
+use sop_core::{
+    city_identity::CityIds,
+    crowd::{Person, Wardrobe},
+    driving::{Car, Controls},
+    money::Wallet,
+    network::{RawStreetEdge, WalkGraph},
+    play::{Game, Ground},
+    random::SessionRandom,
+    taxi_mission::{self as tm, Error, Place, Places, Progress, State, Vehicle},
+    vehicle::{self, FourWheelClass},
+};
+use std::sync::Arc;
+struct World;
+impl Ground for World {
+    fn height(&self, _: f64, _: f64) -> f64 {
+        0.
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        false
+    }
+}
+struct Ready(bool);
+impl RenderReady for Ready {
+    fn preflight(&mut self) -> Result<(), Error> {
+        if self.0 {
+            Ok(())
+        } else {
+            Err(Error::Unready("explicit test figure bank unavailable"))
+        }
+    }
+    fn person(&mut self, _: &Person) -> bool {
+        self.0
+    }
+}
+struct Lookup {
+    known: Key,
+    missing: bool,
+    calls: usize,
+}
+impl CargoLookup for Lookup {
+    fn burnt(&mut self, key: Key) -> Result<bool, Error> {
+        self.calls += 1;
+        if !self.missing && key == self.known {
+            Ok(false)
+        } else {
+            Err(Error::Unready("actual cargo body unavailable"))
+        }
+    }
+}
+fn setup() -> (WalkGraph, sop_core::network::WalkBatch) {
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/crowd.json")).unwrap();
+    let raw: Vec<RawStreetEdge> =
+        serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap();
+    let mut g = WalkGraph::default();
+    let b = g.add_batch(raw).unwrap();
+    (g, b)
+}
+fn places() -> Arc<Places> {
+    Places::new(vec![
+        Place {
+            name: "CPU pickup".into(),
+            x: 120.,
+            y: 0.,
+        },
+        Place {
+            name: "CPU dropoff".into(),
+            x: 600.,
+            y: 0.,
+        },
+    ])
+    .unwrap()
+}
+fn events(r: &mut NativeMissionRuntime) -> Vec<RuntimeEvent> {
+    let receipt = r.receipt().expect("one actual call receipt");
+    let scope = receipt.scope().clone();
+    let sequence = receipt.sequence();
+    let events = receipt.events().to_vec();
+    r.acknowledge(&scope, sequence).unwrap();
+    events
+}
+
+#[test]
+fn normal_controls_two_line_dialog_actual_flee_cargo_reward_and_receipt_order() {
+    run_physical_pipeline(false);
+}
+#[test]
+fn missing_real_cargo_is_a_fused_error_with_owned_receipt_and_no_fake_reward() {
+    run_physical_pipeline(true);
+}
+fn run_physical_pipeline(missing_cargo: bool) {
+    let (graph, _batch) = setup();
+    let ids = CityIds::new(graph.budget(), 32).unwrap();
+    let body_lease = ids.allocate().unwrap();
+    let key = Key::City(body_lease.id());
+    let mut crowd =
+        native_crowd::NativeCrowd::new_with_capacity(&graph, ids.clone(), 0, 8).unwrap();
+    crowd.sync_graph(&graph, 1).unwrap();
+    let mut game = Game::default();
+    game.driving = true;
+    game.car = Car::from_profile(
+        vehicle::profile(FourWheelClass::Taxi, Some("Schade|Avanta|1.5 T")).unwrap(),
+        0.,
+        0.,
+        0.,
+    )
+    .unwrap();
+    let world = World;
+    let places = places();
+    let mut ready = Ready(true);
+    let mut rng = SessionRandom::default();
+    let mut random = || rng.draw();
+    let mut lookup = Lookup {
+        known: key,
+        missing: false,
+        calls: 0,
+    };
+    let mut wallet = Wallet::default();
+    let mut runtime = NativeMissionRuntime::new(7, Progress::default(), Lang::En).unwrap();
+    let mut call = |runtime: &mut NativeMissionRuntime,
+                    crowd: &mut native_crowd::NativeCrowd,
+                    game: &Game,
+                    dt: f64,
+                    wallet: &mut Wallet| {
+        runtime.update(
+            dt,
+            &mut Context {
+                epoch: 7,
+                ground: &world,
+                graph: &graph,
+                crowd,
+                me: [game.car.x, game.car.y],
+                car: Some(ActualCar {
+                    key,
+                    car: &game.car,
+                }),
+                vehicle: Some(Vehicle::Taxi),
+                busy: runtime.dialog_active(),
+                allowed: true,
+                wardrobe: Wardrobe::default(),
+                random: &mut random,
+                render: &mut ready,
+                protected_ejections: Ok(0),
+                places: &places,
+                cargo: &mut lookup,
+            },
+            wallet,
+        )
+    };
+    for _ in 0..151 {
+        call(&mut runtime, &mut crowd, &game, 1. / 60., &mut wallet).unwrap();
+        events(&mut runtime);
+    }
+    assert_eq!(runtime.snapshot().state, State::Offer);
+    assert!(
+        runtime
+            .rows()
+            .unwrap()
+            .iter()
+            .any(|r| r.contains("CPU pickup"))
+    );
+    // End closure borrow before an ordinary key (same actual frame inputs).
+    drop(call);
+    runtime
+        .key(
+            tm::Key::J,
+            &mut Context {
+                epoch: 7,
+                ground: &world,
+                graph: &graph,
+                crowd: &mut crowd,
+                me: [game.car.x, game.car.y],
+                car: Some(ActualCar {
+                    key,
+                    car: &game.car,
+                }),
+                vehicle: Some(Vehicle::Taxi),
+                busy: false,
+                allowed: true,
+                wardrobe: Wardrobe::default(),
+                random: &mut random,
+                render: &mut ready,
+                protected_ejections: Ok(0),
+                places: &places,
+                cargo: &mut lookup,
+            },
+        )
+        .unwrap();
+    events(&mut runtime);
+    assert!(runtime.dialog_active());
+    assert!(runtime.current_line().unwrap().text.contains("got one"));
+    assert_eq!(runtime.status()["state"], "on");
+    assert_eq!(runtime.status()["run"], 1);
+    assert_eq!(runtime.status()["plan"]["from"]["name"], "CPU pickup");
+    assert_eq!(runtime.status()["current_line"]["who"], "driver");
+    // Runtime dialog does not pause the game. Existing Physical controls still
+    // advance its genuine body while non-advancing conversation input is consumed.
+    for _ in 0..30 {
+        game.tick(
+            &world,
+            Controls {
+                throttle: 0.3,
+                ..Default::default()
+            },
+            1. / 60.,
+        );
+        runtime
+            .update(
+                1. / 60.,
+                &mut Context {
+                    epoch: 7,
+                    ground: &world,
+                    graph: &graph,
+                    crowd: &mut crowd,
+                    me: [game.car.x, game.car.y],
+                    car: Some(ActualCar {
+                        key,
+                        car: &game.car,
+                    }),
+                    vehicle: Some(Vehicle::Taxi),
+                    busy: true,
+                    allowed: true,
+                    wardrobe: Wardrobe::default(),
+                    random: &mut random,
+                    render: &mut ready,
+                    protected_ejections: Ok(0),
+                    places: &places,
+                    cargo: &mut lookup,
+                },
+                &mut wallet,
+            )
+            .unwrap();
+        events(&mut runtime);
+    }
+    assert!(game.car.x > 0.);
+    assert_eq!(runtime.snapshot().step, Some(0));
+    assert!(crowd.poses().is_empty());
+    runtime
+        .handle_dialog(7, native_mission_dialog::Key::Other)
+        .unwrap();
+    assert!(events(&mut runtime).is_empty());
+    assert_eq!(runtime.dialog_rows()[0], "Taxi dispatch");
+    runtime
+        .handle_dialog(7, native_mission_dialog::Key::E)
+        .unwrap();
+    events(&mut runtime);
+    assert!(runtime.dialog_active());
+    runtime
+        .handle_dialog(7, native_mission_dialog::Key::Enter)
+        .unwrap();
+    events(&mut runtime);
+    assert!(!runtime.dialog_active());
+    let mut saw_person = false;
+    let mut boarded = false;
+    let mut rewarded = None;
+    let mut source_events = Vec::new();
+    for _ in 0..9000 {
+        let target = if boarded {
+            runtime.plan().map(|p| p.to().x).unwrap_or(600.)
+        } else {
+            runtime.plan().unwrap().from().x - 6.
+        };
+        let remaining = target - game.car.x;
+        let desired = if remaining > 8. {
+            6.
+        } else {
+            (remaining.max(0.) * 0.55).min(6.)
+        };
+        let speed = game.car.vx;
+        game.tick(
+            &world,
+            Controls {
+                throttle: ((desired - speed) * 0.4).clamp(-1., 1.),
+                handbrake: remaining < 0.7,
+                ..Default::default()
+            },
+            1. / 60.,
+        );
+        if !crowd.poses().is_empty() {
+            saw_person = true;
+            crowd
+                .test_advance_existing_flee(&graph, &world, 1. / 60.)
+                .unwrap();
+        }
+        lookup.missing = missing_cargo && boarded;
+        let mut c = Context {
+            epoch: 7,
+            ground: &world,
+            graph: &graph,
+            crowd: &mut crowd,
+            me: [game.car.x, game.car.y],
+            car: Some(ActualCar {
+                key,
+                car: &game.car,
+            }),
+            vehicle: Some(Vehicle::Taxi),
+            busy: false,
+            allowed: true,
+            wardrobe: Wardrobe::default(),
+            random: &mut random,
+            render: &mut ready,
+            protected_ejections: Ok(0),
+            places: &places,
+            cargo: &mut lookup,
+        };
+        let result = runtime.update(1. / 60., &mut c, &mut wallet);
+        if missing_cargo && boarded {
+            assert!(matches!(
+                result,
+                Err(Error::Unready("actual cargo body unavailable"))
+            ));
+            assert!(runtime.fault().is_some());
+            assert_eq!(runtime.status()["fault"]["kind"], "unready");
+            assert!(events(&mut runtime).is_empty());
+            let sequence = runtime.sequence();
+            assert_eq!(
+                runtime.update(1. / 60., &mut c, &mut wallet),
+                Err(Error::Faulted)
+            );
+            assert_eq!(runtime.sequence(), sequence);
+            assert!(runtime.receipt().is_none());
+            assert_eq!(runtime.progress().done, 0.);
+            assert_eq!(runtime.progress().earned, 0.);
+            assert_eq!(wallet.balance, 10000.);
+            return;
+        }
+        result.unwrap();
+        let e = events(&mut runtime);
+        for event in &e {
+            match event {
+                RuntimeEvent::Core(tm::Event::Cargo(Some(actual))) => {
+                    assert_eq!(*actual, key);
+                    boarded = true
+                }
+                RuntimeEvent::Core(tm::Event::Done { paid, .. }) => rewarded = Some(*paid),
+                RuntimeEvent::Core(tm::Event::Failed(why)) => {
+                    panic!("ordinary physical/Flee job failed: {why:?}")
+                }
+                _ => {}
+            }
+        }
+        source_events.extend(e);
+        if rewarded.is_some() {
+            break;
+        }
+    }
+    assert!(saw_person && boarded);
+    let paid = rewarded.expect("bounded actual drive/pickup/dropoff");
+    assert_eq!(wallet.balance, 10000. + paid);
+    assert_eq!(runtime.progress().done, 1.);
+    assert_eq!(runtime.progress().earned, paid);
+    let cargo = source_events
+        .iter()
+        .position(|e| matches!(e, RuntimeEvent::Core(tm::Event::Cargo(None))))
+        .unwrap();
+    let earn = source_events
+        .iter()
+        .position(|e| matches!(e, RuntimeEvent::Earn { .. }))
+        .unwrap();
+    let done = source_events
+        .iter()
+        .position(|e| matches!(e, RuntimeEvent::Core(tm::Event::Done { .. })))
+        .unwrap();
+    assert!(cargo < earn && earn < done);
+    if let RuntimeEvent::Earn {
+        progress_before,
+        balance,
+        ..
+    } = source_events[earn]
+    {
+        assert_eq!(progress_before.done, 0.);
+        assert_eq!(progress_before.earned, 0.);
+        assert_eq!(balance, wallet.balance)
+    } else {
+        unreachable!()
+    }
+    assert_eq!(crowd.poses().len(), 1);
+    assert!(!runtime.status()["passenger"]["reserved"].as_bool().unwrap());
+    assert!(lookup.calls > 0);
+}
+
+#[test]
+fn missing_preflight_stale_epoch_output_backpressure_and_stopped_scope_rotation() {
+    let (graph, _batch) = setup();
+    let ids = CityIds::new(graph.budget(), 16).unwrap();
+    let lease = ids.allocate().unwrap();
+    let key = Key::City(lease.id());
+    let mut crowd =
+        native_crowd::NativeCrowd::new_with_capacity(&graph, ids.clone(), 0, 8).unwrap();
+    crowd.sync_graph(&graph, 1).unwrap();
+    let body = Car::from_profile(
+        vehicle::profile(FourWheelClass::Taxi, Some("Schade|Avanta|1.5 T")).unwrap(),
+        0.,
+        0.,
+        0.,
+    )
+    .unwrap();
+    let world = World;
+    let places = places();
+    let mut rng = SessionRandom::default();
+    let mut random = || rng.draw();
+    let mut ready = Ready(false);
+    let mut lookup = Lookup {
+        known: key,
+        missing: false,
+        calls: 0,
+    };
+    let mut runtime = NativeMissionRuntime::new(2, Progress::default(), Lang::En).unwrap();
+    let mut c = Context {
+        epoch: 2,
+        ground: &world,
+        graph: &graph,
+        crowd: &mut crowd,
+        me: [0., 0.],
+        car: Some(ActualCar { key, car: &body }),
+        vehicle: Some(Vehicle::Taxi),
+        busy: false,
+        allowed: true,
+        wardrobe: Wardrobe::default(),
+        random: &mut random,
+        render: &mut ready,
+        protected_ejections: Ok(0),
+        places: &places,
+        cargo: &mut lookup,
+    };
+    runtime.key(tm::Key::J, &mut c).unwrap();
+    let receipt = runtime.receipt().unwrap();
+    assert_eq!(receipt.sequence(), 1);
+    let oldscope = receipt.scope().clone();
+    assert!(matches!(
+        runtime.key(tm::Key::J, &mut c),
+        Err(Error::Unready(_))
+    ));
+    assert_eq!(runtime.sequence(), 1);
+    events(&mut runtime);
+    assert!(matches!(
+        runtime.key(tm::Key::J, &mut c),
+        Err(Error::Unready(_))
+    ));
+    assert!(runtime.fault().is_none());
+    events(&mut runtime);
+    assert_eq!(ids.available(), 15);
+    assert!(!runtime.dialog_active());
+    c.epoch = 1;
+    assert!(runtime.update(0., &mut c, &mut Wallet::default()).is_err());
+    assert!(runtime.receipt().is_none());
+    assert_eq!(runtime.sequence(), 2);
+    c.epoch = 2;
+    runtime.stop(&mut c).unwrap();
+    events(&mut runtime);
+    runtime
+        .replace_progress_after_stop(
+            2,
+            3,
+            Progress {
+                done: 4.,
+                failed: 2.,
+                earned: 88.,
+            },
+        )
+        .unwrap();
+    assert_eq!(runtime.sequence(), 0);
+    assert!(!runtime.scope().same(&oldscope));
+    assert_eq!(runtime.progress().done, 4.);
+    assert!(runtime.acknowledge(&oldscope, 1).is_err());
+}
+
+#[test]
+fn give_up_keeps_real_waiter_flee_zero_and_releases_only_future_slot() {
+    let (graph, _batch) = setup();
+    let ids = CityIds::new(graph.budget(), 16).unwrap();
+    let lease = ids.allocate().unwrap();
+    let key = Key::City(lease.id());
+    let mut crowd =
+        native_crowd::NativeCrowd::new_with_capacity(&graph, ids.clone(), 0, 8).unwrap();
+    crowd.sync_graph(&graph, 1).unwrap();
+    let body = Car::from_profile(
+        vehicle::profile(FourWheelClass::Taxi, Some("Schade|Avanta|1.5 T")).unwrap(),
+        30.,
+        0.,
+        0.,
+    )
+    .unwrap();
+    let world = World;
+    let places = places();
+    let mut rng = SessionRandom::default();
+    let mut random = || rng.draw();
+    let mut ready = Ready(true);
+    let mut lookup = Lookup {
+        known: key,
+        missing: false,
+        calls: 0,
+    };
+    let mut runtime = NativeMissionRuntime::new(4, Progress::default(), Lang::En).unwrap();
+    let mut c = Context {
+        epoch: 4,
+        ground: &world,
+        graph: &graph,
+        crowd: &mut crowd,
+        me: [body.x, body.y],
+        car: Some(ActualCar { key, car: &body }),
+        vehicle: Some(Vehicle::Taxi),
+        busy: false,
+        allowed: true,
+        wardrobe: Wardrobe::default(),
+        random: &mut random,
+        render: &mut ready,
+        protected_ejections: Ok(0),
+        places: &places,
+        cargo: &mut lookup,
+    };
+    runtime.key(tm::Key::J, &mut c).unwrap();
+    events(&mut runtime);
+    runtime.key(tm::Key::J, &mut c).unwrap();
+    assert!(
+        runtime.abandon_epoch(4, c.crowd).is_err(),
+        "owned output must be consumed before teardown"
+    );
+    events(&mut runtime);
+    // A non-dialog J is consumed without replaying Started from the preceding
+    // Core call; the Source conversation itself still needs two advances.
+    runtime.key(tm::Key::J, &mut c).unwrap();
+    assert!(events(&mut runtime).is_empty());
+    for key in [
+        native_mission_dialog::Key::E,
+        native_mission_dialog::Key::Enter,
+    ] {
+        runtime.handle_dialog(4, key).unwrap();
+        assert!(events(&mut runtime).is_empty());
+    }
+    let mut wallet = Wallet::default();
+    runtime.update(1. / 60., &mut c, &mut wallet).unwrap();
+    events(&mut runtime);
+    runtime.update(1. / 60., &mut c, &mut wallet).unwrap();
+    events(&mut runtime);
+    let id = c
+        .crowd
+        .poses()
+        .first()
+        .expect("actual source spawnAt waiter")
+        .id;
+    let appearance = c
+        .crowd
+        .contact_people()
+        .find(|(k, _, _)| *k == id)
+        .unwrap()
+        .1
+        .appearance;
+    assert_eq!(runtime.status()["passenger"]["spawned"], 1);
+    runtime.key(tm::Key::J, &mut c).unwrap();
+    assert!(
+        events(&mut runtime)
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::Core(tm::Event::GiveUpWarning)))
+    );
+    runtime.key(tm::Key::J, &mut c).unwrap();
+    let e = events(&mut runtime);
+    assert!(
+        e.iter()
+            .any(|e| matches!(e, RuntimeEvent::Core(tm::Event::GaveUp)))
+    );
+    assert!(!e.iter().any(|e| matches!(
+        e,
+        RuntimeEvent::Earn { .. }
+            | RuntimeEvent::Core(tm::Event::Done { .. } | tm::Event::Failed(_))
+    )));
+    let p = c
+        .crowd
+        .contact_people()
+        .find(|(k, _, _)| *k == id)
+        .unwrap()
+        .1;
+    assert_eq!(p.appearance, appearance);
+    assert_eq!(p.state, sop_core::crowd::State::Flee);
+    assert_eq!(p.time, 0.);
+    assert_eq!(c.crowd.poses().len(), 1);
+    assert_eq!(
+        ids.available(),
+        14,
+        "body plus original waiting actor remain leased"
+    );
+    assert_eq!(runtime.progress().done, 0.);
+    assert_eq!(runtime.progress().failed, 0.);
+    assert_eq!(wallet.balance, 10000.);
+    let s = runtime.status();
+    assert_eq!(s["state"], "idle");
+    assert!(s["run"].is_null());
+    assert_eq!(s["passenger"]["reserved"], false);
+    assert!(s["passenger"]["pickup_person"].is_null());
+    assert_eq!(s["passenger"]["retired"], 0);
+    assert_eq!(
+        s["passenger"]["last_release"]["person"],
+        serde_json::to_value(id).unwrap()
+    );
+    assert_eq!(s["passenger"]["last_release"]["state"], "flee");
+    assert_eq!(s["passenger"]["last_release"]["time"], 0.);
+    assert_eq!(s["passenger"]["last_release"]["exists"], true);
+}
