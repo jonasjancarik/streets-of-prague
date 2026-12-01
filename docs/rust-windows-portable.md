@@ -6,6 +6,8 @@ folder and opens `play.cmd`; no Cargo, Node, Python or server is needed to play.
 `play-city-life.cmd` additionally enables the current traffic, civilian and cycle
 preview. Physical is the only handling mode. This is an internal preview packaging
 checkpoint, not a platform release or a claim that the full port is complete.
+Optional [prepared inputs](#optional-prepared-inputs) add source facades and the
+near-car bank; without them the package is an explicit base preview.
 
 Both launchers use relative packaged paths and create a writable `profile` beside
 the executable. Saves, settings and `last-run.log` stay there. Existing profiles
@@ -27,6 +29,8 @@ node scripts/rust-package-windows.mjs build `
   --public 'C:/path/to/streets-of-prague/public' `
   --data 'C:/path/to/streets-of-prague/public/data/ujezd_now' `
   --out 'C:/preview/Streets of Prague (preview) & 1' --zip
+# optional, before --out:
+#   --facade-cache 'C:/path/to/facade-route-cache' --near-traffic-cache 'C:/path/to/near-traffic-v1.bin'
 
 node scripts/rust-package-windows.mjs verify 'C:/preview/Streets of Prague (preview) & 1'
 node scripts/rust-package-windows.mjs imports 'C:/path/to/already-built/sop-native.exe'
@@ -56,7 +60,9 @@ its SHA-256 is the actual binary identity. There is no native `--version` comman
 
 [Runtime asset groups](../scripts/rust-windows-runtime-assets.json) were audited
 against `sop-app::mvp`, native startup/audio/ambience/tram/crash/crowd readers and
-the world tile readers at `3c94eff2`. The package contains source models and their
+the world tile readers at `3c94eff2`, and re-audited at `abe08591` (no new
+unconditional reads; the five facade material textures are read only with
+`--facade-cache` and `--source-atmosphere`). The package contains source models and their
 embedded textures, the foreground/NPC Rocketbox model/clip/action banks, tunnel
 textures, cloud bank and the actual recording banks. Procedural cycle parts and
 shader/lookup programs are compiled into the executable. Jiff's Prague timezone
@@ -67,9 +73,46 @@ map-wide evidence. Its format 2 index must have 1–4,096 distinct tile IDs. Clo
 checks require every tile's metadata/height payload, declared IPR, TIN and level
 payloads, plus the real footfall density files. The check verifies presence and
 identity; it does not replace the game's GLB/audio/terrain decoding or readiness.
-These launchers do not offer facade/near-traffic/stop-sign caches, external
-departures data, services or other unqualified command profiles. Extra manually
-supplied command-line flags are outside the packaged profile's closure contract.
+The launchers do not offer stop-sign caches, external departures data, services
+or other unqualified command profiles. Extra manually supplied command-line flags
+are outside the packaged profile's closure contract.
+
+## Optional prepared inputs
+
+Two runtime preparations generated from public inputs may be supplied explicitly.
+Nothing is discovered from a developer cache; omit both for a base preview, which
+the package README, manifest gaps and launcher text state plainly.
+
+| Packager option | Packaged as | Native option | Launchers |
+| --- | --- | --- | --- |
+| `--facade-cache <dir>` | `assets/native/facades/tiles/<i>_<j>.facades.bin` | `--facade-cache` | both |
+| `--near-traffic-cache <file>` | `assets/native/near-traffic-v1.bin` | `--near-traffic-cache` | `play-city-life.cmd` |
+
+Launchers pass them as package-relative quoted paths after `pushd`, only when
+packaged; `--near-traffic-cache` needs `--traffic`, so `play.cmd` never gets it.
+Prepared facades also ship `street-plaster`, `shop-displays`, `reflections`,
+`facades` and `facades-mask` WebPs, read by the native stone/display/window path.
+
+Before any output exists, each input is read whole and checked the way the
+native readers check it, against the map and `public/cars.glb` being packaged:
+
+- Facade directory: only `tiles/<i>_<j>.facades.bin` for tiles in the index; any
+  other entry, link or forbidden name refuses. Each file needs `SOPFACA1` v1,
+  length/reserved fields, payload SHA-256, map area/build/size/origin/bbox/IPR
+  reference, tile and box, IPR triangle count and decoded IPR SHA-256, and every
+  recorded `input_hashes` file (index, own tile and its neighbours) must be the
+  packaged byte. Group records must close exactly at end of file.
+- Near-car bank: `SOPNEAR1` v1 with 8 classes, whole and payload SHA-256,
+  `sop-near-traffic-v1` source stage, the five source pins, the eight classes in
+  source order with bounded ordered spans, and `cars_sha256` equal to the
+  packaged `cars.glb`.
+
+Metadata with host paths refuses. The manifest records each preparation's
+identity; `verify` re-derives it from the packaged files. These are CPU format and
+identity checks; the game still decodes the geometry, and GPU presentation is
+qualified separately. Prepared facades cover only the tiles supplied; other tiles
+keep coarse buildings. A fresh profile is created by the game on first run; a
+user's own compatible save uses the game's ordinary admission.
 
 Enumeration streams directory entries and admits at most 20,000 entries per input
 tree, depth 8, 20,000 output files, 512 MiB per file and 4 GiB total packaged payload.
@@ -150,6 +193,22 @@ TPV/overhead/Eye captures are recorded; the eye view was reviewed. This muted
 correctness run completes347 fixed steps with no readiness retries. The immutable
 portable artifact above is unchanged and still needs rebuilding for this fix.
 
+## Current preview (binary 59cb…)
+
+Packager `e6e59267` built a schema `/2` package from the frozen executable
+`59cb7f01f4f73bf5030f7316454cb3a9c8576505fc66eebaff2d11ded44d7a0a`
+(33,004,032 bytes; claimed source `abe08591`, unverified), the public Ujezd map
+(25 tiles, index `d908d74d…7052`) and both prepared inputs: facades for tiles
+`2_1` and `2_2`, and the near-car bank `c9288e58…21fd9` tied to `cars.glb`
+`516f7d0a…b6d7`. It holds 179 payload files, 130,292,227 bytes, plus the manifest
+(`39250458…da59`). The ZIP is `e5272ada3530ce33fc9cc6257dbf71175221400c250e307994a59befba8e7df5`
+(35,608,072 bytes). A fresh `Expand-Archive` extraction to a folder containing
+spaces, parentheses and `&` verifies with identical files and manifest. The
+executable has 33 system imports, no delay imports, and the same developer
+source-location limitation as before. No game, GPU or launcher was run for it;
+that and the prepared facade/near-car presentation remain the integration owner's
+device smoke. The earlier 7258 artifact and its receipts above are unchanged.
+
 ## Local launcher smoke
 
 The integration owner can run the real extracted package, including paths with
@@ -175,7 +234,8 @@ fresh `docs/evidence/rust-portable-smoke/` receipts cover failures as well as
 success. Captures check actual draw records separately from full status. Package
 binary/manifest/claimed-source identity and observer script hashes are recorded;
 the shipped executable is not rebuilt or replaced with the current source binary.
-No external assets, caches, Place or spawn commands are supplied. This is local
+The observer supplies no external assets, caches, Place or spawn commands;
+packaged prepared inputs reach the game only through the launcher text. This is local
 preview QA, not release, signing or clean-machine qualification.
 
 `node scripts/rust-portable-smoke.mjs --self-test` only checks CPU quoting/port
