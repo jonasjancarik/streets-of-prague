@@ -222,3 +222,22 @@ require human visual review. Source F5, same-process menu load and fresh process
 resume must preserve money/geography while starting a fresh non-persisted book.
 No live result, clean-driving, audio-output or performance qualification is implied
 by the CPU self-test or checked harness alone.
+### First live observer refusal and bounded correction
+
+Receipt `1796150879967-33004` (frozen binary `a5a20c71`) genuinely rented the
+pinned Šlapeto Bike51:1 from `rekola6029`, with its real1Kč first charge and
+mounted captures. The observer then refused before any riding because it tested
+only route vertices. The actual110.03m DriveWay has four vertices, at measured
+stations0/23.96/94.94/110.03m. Its long second edge contains a valid off-station
+interval even though both endpoints lie in station zones.
+
+The corrected observer samples measured stations40..108m every2m (at most35
+samples), on that same source polyline. It retains all traversed vertices and
+cuts the final edge by interpolation, recording segment/t/station/point and the
+nearest genuine same-system rack. On this actual route station40m is40.20m from
+the nearest such rack. The runtime's strict25m return predicate and the
+observer's30m stopping margin remain unchanged. No seed, stock, actor, route query,
+goal, deadline, movement or rental rule is modified. Focused checks cover this
+actual long edge, a wholly station-covered route, and refusing to extrapolate
+past a short route. The failed live receipt remains preserved; this CPU correction
+requires an ordinary repeat on the same frozen binary.
