@@ -22,6 +22,42 @@ impl Drop for ParkedPerson {
     }
 }
 impl Crowd {
+    /// Source handParcel.tick holds the exact contact EVERY tick, including
+    /// sub-three-metre drift. Unlike pickUp.wait this always restores x/y.
+    /// Existing Crowd.update owns the following Flee movement and animation.
+    pub fn source_hand_parcel_hold(
+        &mut self,
+        id: CityActorId,
+        point: [f64; 2],
+        me: [f64; 2],
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if !point
+            .into_iter()
+            .chain(me)
+            .all(|v| v.is_finite() && v.abs() < 1e8)
+        {
+            return Err(Error::Invalid("source handParcel points"));
+        }
+        let p = &mut self
+            .people
+            .iter_mut()
+            .find(|p| p.id() == id)
+            .ok_or(Error::Invalid("source handParcel actor"))?
+            .data;
+        if p.state == State::Down {
+            return Err(Error::Invalid("holding down handParcel actor"));
+        }
+        [p.x, p.y] = point;
+        p.state = State::Flee;
+        p.time = 1.;
+        p.vx = 0.;
+        p.vy = 0.;
+        p.heading = (me[1] - p.y).atan2(me[0] - p.x);
+        Ok(())
+    }
     /// Frees the shared constructor staging slot for protected ejections while
     /// retaining this exact pending person/request elsewhere under native caps.
     pub fn park_pending(&mut self) -> Result<Option<ParkedPerson>, Error> {
@@ -241,6 +277,70 @@ mod parked_tests {
         ) -> Result<(), Error> {
             Ok(())
         }
+    }
+    #[test]
+    fn source_courier_look_and_exact_contact_hold_release_keep_the_real_actor() {
+        let f: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json"))
+                .unwrap();
+        let mut graph = WalkGraph::default();
+        let batch = graph
+            .add_batch(
+                serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap(),
+            )
+            .unwrap();
+        let mut crowd = Crowd::new(
+            &graph,
+            Limits {
+                people: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let ids = CityIds::new(graph.budget(), 8).unwrap();
+        let look = courier_look([0.5; 5], Wardrobe::default(), 0xdf921e).unwrap();
+        assert_eq!(look.hex, [0xdf921e, 0x23272e, 0xb9825f, 0x1a1a1a]);
+        assert!(look.sleeves);
+        assert!(courier_look([1.; 5], Wardrobe::default(), 0xdf921e).is_err());
+        assert!(courier_look([0.5; 5], Wardrobe::default(), 0x1000000).is_err());
+        crowd
+            .prepare_spawn_at(
+                &graph,
+                &Empty,
+                [0., 0.],
+                Some(crate::driving::cycle::RiderLook { look, seed: None }),
+                Wardrobe::default(),
+                &mut || 0.5,
+            )
+            .unwrap();
+        let id = crowd.admit(&ids, &mut |_| true).unwrap().unwrap();
+        crowd
+            .source_hand_parcel_hold(id, [0.1, 0.2], [1.1, 0.2])
+            .unwrap();
+        let p = crowd.people()[0].person();
+        assert_eq!(
+            (p.x, p.y, p.vx, p.vy, p.heading, p.state, p.time),
+            (0.1, 0.2, 0., 0., 0., State::Flee, 1.)
+        );
+        assert_eq!(p.appearance.look, look);
+        assert!(p.rider_seed.is_none());
+        crowd.source_passenger_release(id).unwrap();
+        assert_eq!(crowd.people()[0].id(), id);
+        assert_eq!(crowd.people()[0].person().time, 0.);
+        crowd.knock(id, [1., 0.], 0, &mut || 0.5).unwrap();
+        let before = [crowd.people()[0].person().x, crowd.people()[0].person().y];
+        assert!(
+            crowd
+                .source_hand_parcel_hold(id, [2., 3.], [1., 0.])
+                .is_err()
+        );
+        assert_eq!(
+            [crowd.people()[0].person().x, crowd.people()[0].person().y],
+            before
+        );
+        assert_eq!(crowd.people()[0].person().state, State::Down);
+        drop(crowd);
+        drop(graph.release(batch).unwrap());
     }
     #[test]
     fn parked_request_person_and_serial_are_same_owner_and_foreign_refusal_retains_receipt() {

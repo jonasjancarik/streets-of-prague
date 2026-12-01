@@ -848,3 +848,24 @@ pub(crate) fn look_from_samples(draws: [f64; 5], w: Wardrobe) -> Look {
         sleeves: coat || !bare,
     }
 }
+
+/// Source figures.courierLook: all FIVE original randomLook samples are
+/// consumed before the caller's spawnAt constructor, then jacket/pants/sleeves
+/// are overridden. It is not a new random stream or a rider appearance claim.
+pub fn courier_look(draws: [f64; 5], wardrobe: Wardrobe, colour: u32) -> Result<Look, Error> {
+    if draws
+        .into_iter()
+        .any(|v| !v.is_finite() || !(0. ..1.).contains(&v))
+        || [wardrobe.cold, wardrobe.warm]
+            .into_iter()
+            .any(|v| !v.is_finite() || !(0. ..=1.).contains(&v))
+        || colour > 0xffffff
+    {
+        return Err(Error::Invalid("source courier Look"));
+    }
+    let mut look = look_from_samples(draws, wardrobe);
+    look.hex[0] = colour;
+    look.hex[1] = 0x23272e;
+    look.sleeves = true;
+    Ok(look)
+}

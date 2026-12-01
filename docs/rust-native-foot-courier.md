@@ -34,6 +34,14 @@ recipe-specific one-line briefing, and sealed mission receipts. The existing
 classic Courier remains unchanged by the planner prerequisite. Actual native
 admission must not be enabled merely because this helper compiles.
 
+Core also provides `crowd::courier_look` over the five actual pre-constructor
+randomLook samples, and `Crowd::source_hand_parcel_hold` for the exact Source
+stationary/facing Flee intent. The latter restores the contact x/y every tick,
+including drift below the Taxi waiting helper's three-metre threshold. Release
+uses the existing `source_passenger_release`: time zero, same actor/lease, no
+retirement or resurrection of a Down person. These are shared actor operations;
+native reservations, presentation admission and E wiring remain required.
+
 The intended ordinary check uses a genuine same-map foot save, Eye view,
 J/accept/one-line briefing, actual walking directions to the sender, E pickup,
 the real connected neighbourhood walk and recipient E. It then verifies the
