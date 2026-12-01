@@ -21,14 +21,33 @@ red-stop/green-resume behavior or rendered heads by inference.
 Strict native all-target Clippy and the affected bounded local/HTTP asset-reader
 check pass. The first sandboxed HTTP fixture was denied by Windows socket access
 error 10013; the permitted loopback-only run passes without source changes.
-An actual device receipt for this wiring is still pending.
+
+Executable `0491d412f9bb0e58e589b4a02f1d2977b6f1faadcc6e268d59c9a4df9594d792`
+from native source `e61badf7` passes actual receipt
+`docs/evidence/rust-traffic-smoke/1796105234541-3388` with
+`--signals-check --fast --noon --crowd --seconds=10`. It loads all six junctions,
+13 car-edge records / 19 car heads and 18 walking-edge records / 25 pedestrian
+heads, with the actual raw input hash above. Eight real cars and one civilian
+advance; ten recorded controller samples exercise the provider, including
+non-green and finite stopping-distance decisions. Pause freezes the actual
+provider/traffic state and GPU recreation retains it. Nine captures were reviewed.
+The immutable Source reports 4,461 CPU bytes, its shared Arc footprint 4,477 bytes,
+and the native adapter 96 bytes; these are logical shared counts, not independent
+allocations to add for every consumer.
+
+The earlier run `1796105188399-25764` remains failed: its requested near-traffic
+assertion saw no near-detail draw during the ten-second window (nearest encounter
+73 m). Its actual table and queries were ready; the subsequent bounded provider
+check uses the ordinary traffic bank and does not qualify near-car detail.
+Neither run establishes a witnessed same-car red-stop/green-resume junction scene,
+rendered signal heads, audio, density or performance acceptance.
 
 ## Component boundary
 
-This checkpoint ports source `Signals.light` and `Signals.ahead` for the existing
-ordinary traffic controller. It does not install a native provider, draw signal
-heads, create posts or qualify a live junction. Main/NativeTraffic wiring and an
-ordinary red-stop/green-resume scene are the next integration gates.
+The initial component ports source `Signals.light` and `Signals.ahead` for the
+existing ordinary traffic controller. Its CPU evidence alone does not establish
+application wiring, drawn heads, posts or a live junction. The connected evidence
+above is separate; an ordinary red-stop/green-resume scene remains an integration gate.
 
 The host cold-decodes the actual map's `signals.json` with
 `sop_world::signals::Source::decode(index_arc, bytes, graph_budget)`. The successful

@@ -87,3 +87,20 @@ atomic import/auto behavior. Existing hard-link publication checks use the
 permitted CPU command on owned temporary paths. The actual retained cabin/seat
 history check passes across all four admitted classes; strict native all-target
 Clippy is clean. No game/device/GPU process is launched by these checks.
+
+## Connected native check, 1 December
+
+Executable `0491d412f9bb0e58e589b4a02f1d2977b6f1faadcc6e268d59c9a4df9594d792`
+passes `docs/evidence/rust-estate-smoke/1796105251592-30732` with
+`--vehicle=estate`, the genuine noon source seed and the qualified near-traffic
+cache. The selected profile is the actual Avanta Kombi. Ordinary timed exit,
+walking, entry cancellation, same-ID remount, Physical throttle/steering and wheel
+travel, pause, source save capture, menu/fresh reload and GPU recovery pass.
+All eleven TPV, actual pedestrian-eye and overhead captures were reviewed.
+Seated Eye deliberately retains the existing chase fallback for this class;
+this does not qualify an Estate cockpit or other profiles/body styles.
+
+The muted check completes 1,236 fixed steps / 18.6 unpaused simulation seconds
+with zero readiness retries, in 0.394 seconds of command processing. Two owned
+processes close cleanly. These are correctness counters, not FPS, normal-speed
+audio or a full vehicle/platform release result.

@@ -79,6 +79,17 @@ live baseline and old saves, explicit export, preview cancellation and clean qui
 feedback batching also passes (`1796103060487-22588`) while every simulation callback
 continues at 1/60 s. These muted accelerated runs do not qualify FPS or sound.
 
+The next native source `e61badf7` (binary `0491d412…d792`) also passes genuine
+[Estate ownership](rust-native-owned-estate.md#connected-native-check-1-december)
+and the connected [mapped signal provider](rust-native-signals.md#native-application-wiring-1-december).
+Estate receipt `1796105251592-30732` covers ordinary exit/remount, Physical driving,
+saves, fresh load and GPU recovery with eleven reviewed views. Traffic receipt
+`1796105234541-3388` exercises the actual source table and non-green stopping
+queries, civilian/traffic movement, pause and GPU recovery. Signal-head rendering
+and a witnessed red-stop/green-resume junction remain open; the earlier short
+near-detail encounter failure is preserved. These checks are muted correctness
+evidence, not audio or performance qualification.
+
 The [live traffic preview](rust-native-traffic.md) now connects ten actual source
 cars, shared eight-class instancing, individual terrain holds, pause and real GPU
 recovery. Live passing sound uses the actual shared audio output and preferences;
