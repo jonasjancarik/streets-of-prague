@@ -10,8 +10,9 @@ use crate::{
 use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 mod avoidance;
 mod ejection;
-mod paths;
 mod passenger;
+mod paths;
+pub use passenger::ParkedPerson;
 pub type Error = NetworkError;
 const MAX_PEOPLE: usize = 8;
 #[derive(Clone, Copy, Debug)]
@@ -265,6 +266,7 @@ pub struct Crowd {
     people: Vec<Civilian>,
     pending: Option<Person>,
     pending_spawn: Option<ejection::SpawnAt>,
+    pending_owner: Arc<std::sync::atomic::AtomicBool>,
     serial: u64,
     limits: Limits,
     sides: BTreeMap<u64, Sides>,
@@ -303,7 +305,7 @@ impl Crowd {
         }
         let allocation = graph
             .budget()
-            .reserve_owned(0, 32768 + limits.people * 4096 + limits.edges * 32)?;
+            .reserve_owned(0, 32768 + limits.people * 4096 + limits.edges * 32 + 64)?;
         let mut people = Vec::new();
         people
             .try_reserve_exact(limits.people)
@@ -316,6 +318,7 @@ impl Crowd {
             people,
             pending: None,
             pending_spawn: None,
+            pending_owner: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             serial: 0,
             limits,
             sides: BTreeMap::new(),
@@ -412,6 +415,7 @@ impl Crowd {
     }
     pub fn retained_bytes(&self) -> usize {
         32768
+            + 64
             + self.limits.edges * 32
             + self.limits.people * 4096
             + self.cache_bytes

@@ -1,7 +1,188 @@
 //! Only the actual missions.ts Object.assign intents. Existing Crowd.update is
 //! the sole Flee movement/collision/animation owner.
 use super::*;
+/// A constructed source person, not a second actor or a reroll request. The
+/// non-Clone receipt can return ONLY to the Crowd that executed its constructor.
+pub struct ParkedPerson {
+    owner: Arc<std::sync::atomic::AtomicBool>,
+    person: Option<Person>,
+    request: Option<ejection::SpawnAt>,
+    _allocation: OwnedAllocation,
+}
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+    use std::cell::Cell;
+    struct Empty;
+    impl Environment for Empty {
+        fn cell(&self, _: f64, _: f64) -> Result<u8, Error> {
+            Ok(0)
+        }
+        fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
+            Ok(false)
+        }
+        fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> {
+            Ok(None)
+        }
+        fn obstacles(
+            &self,
+            _: f64,
+            _: f64,
+            _: f64,
+            _: &mut dyn FnMut(Obstruction),
+        ) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn parked_request_person_and_serial_are_same_owner_and_foreign_refusal_retains_receipt() {
+        let f: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json"))
+                .unwrap();
+        let mut graph = WalkGraph::default();
+        let _batch = graph
+            .add_batch(
+                serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap(),
+            )
+            .unwrap();
+        let mut c = Crowd::new(
+            &graph,
+            Limits {
+                people: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut foreign = Crowd::new(
+            &graph,
+            Limits {
+                people: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let ids = CityIds::new(graph.budget(), 8).unwrap();
+        let foreign_ids = CityIds::new(graph.budget(), 8).unwrap();
+        let count = Cell::new(0);
+        let mut r = || {
+            count.set(count.get() + 1);
+            0.5
+        };
+        c.prepare_spawn_at(&graph, &Empty, [0., 0.], None, Wardrobe::default(), &mut r)
+            .unwrap();
+        let appearance = c.pending().unwrap().appearance;
+        let request = c.pending_spawn;
+        let before_park = graph.budget().usage().bytes;
+        let mut parked = c.park_pending().unwrap();
+        let retained_charge = graph.budget().usage().bytes - before_park;
+        assert!(retained_charge >= std::mem::size_of::<ParkedPerson>());
+        assert!(c.pending().is_none());
+        assert_eq!(c.serial, 1);
+        assert!(foreign.restore_parked(&mut parked).is_err());
+        assert!(parked.is_some());
+        assert!(foreign.pending().is_none());
+        c.prepare_spawn_at(&graph, &Empty, [4., 0.], None, Wardrobe::default(), &mut r)
+            .unwrap();
+        assert!(c.park_pending().is_err()); // one bounded external receipt; second stays staged
+        assert!(c.pending().is_some());
+        c.admit(&ids, &mut |_| true).unwrap();
+        let draws = count.get();
+        assert_eq!(c.serial, 2);
+        let before_restore = graph.budget().usage().bytes;
+        c.restore_parked(&mut parked).unwrap();
+        assert_eq!(
+            graph.budget().usage().bytes,
+            before_restore - retained_charge
+        );
+        assert!(parked.is_none());
+        assert_eq!(c.pending_spawn, request);
+        c.prepare_spawn_at(&graph, &Empty, [0., 0.], None, Wardrobe::default(), &mut r)
+            .unwrap();
+        assert_eq!(count.get(), draws);
+        assert_eq!(c.pending().unwrap().appearance, appearance);
+        assert_eq!(c.serial, 2);
+        let mut wrong = Some(foreign_ids.allocate().unwrap());
+        assert!(c.admit_reserved(&ids, &mut wrong, &mut |_| true).is_err());
+        assert!(wrong.is_some());
+        assert!(c.pending().is_some());
+        let mut right = Some(ids.allocate().unwrap());
+        let id = c
+            .admit_reserved(&ids, &mut right, &mut |_| true)
+            .unwrap()
+            .unwrap();
+        assert!(right.is_none());
+        assert_eq!(
+            c.people()
+                .iter()
+                .find(|p| p.id() == id)
+                .unwrap()
+                .person()
+                .appearance,
+            appearance
+        );
+    }
+}
+impl ParkedPerson {
+    pub fn person(&self) -> &Person {
+        self.person.as_ref().expect("owned parked person")
+    }
+}
+impl Drop for ParkedPerson {
+    fn drop(&mut self) {
+        self.owner
+            .store(false, std::sync::atomic::Ordering::Release)
+    }
+}
 impl Crowd {
+    /// Frees the shared constructor staging slot for protected ejections while
+    /// retaining this exact pending person/request elsewhere under native caps.
+    pub fn park_pending(&mut self) -> Result<Option<ParkedPerson>, Error> {
+        if self.pending.is_none() {
+            return Ok(None);
+        }
+        let allocation = self
+            .graph_budget
+            .reserve_owned(0, std::mem::size_of::<ParkedPerson>() + 64)?;
+        if self
+            .pending_owner
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return Err(Error::Limit("one parked person per Crowd"));
+        }
+        Ok(Some(ParkedPerson {
+            owner: self.pending_owner.clone(),
+            person: self.pending.take(),
+            request: self.pending_spawn.take(),
+            _allocation: allocation,
+        }))
+    }
+    /// Refusals leave the owned receipt intact, so a foreign or busy Crowd
+    /// cannot steal/lose the original constructor result.
+    pub fn restore_parked(&mut self, parked: &mut Option<ParkedPerson>) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        let p = parked
+            .as_ref()
+            .ok_or(Error::Invalid("missing parked person"))?;
+        if !Arc::ptr_eq(&p.owner, &self.pending_owner) {
+            return Err(Error::Invalid("foreign parked person"));
+        }
+        if self.pending.is_some() || self.people.len() >= self.limits.people {
+            return Err(Error::Limit("parked person staging capacity"));
+        }
+        let mut p = parked.take().expect("validated parked person");
+        self.pending = p.person.take();
+        self.pending_spawn = p.request.take();
+        Ok(())
+    }
     /// A native future-person lease is capacity, not a rendered actor. Refusal
     /// leaves it with its caller; never consumes a foreign allocator's identity.
     pub fn admit_reserved(
