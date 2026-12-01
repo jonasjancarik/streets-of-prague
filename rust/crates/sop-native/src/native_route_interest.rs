@@ -1,0 +1,206 @@
+//! Bounded metadata interest, separate from collision/render/movement readiness.
+//! One immutable Coverage per planner lifetime; replace the planner with the map.
+use sop_world::streaming::{Coverage, NearbyTiles, TileId};
+use std::mem::size_of;
+
+pub const MAX_TILES: usize = 128;
+pub const MAX_SAMPLES: usize = 1_025;
+pub const SAMPLE_SPACING: f64 = 125.;
+pub const RADIUS: f64 = 500.;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Interest {
+    pub epoch: u64,
+    pub from: [f64; 2],
+    pub goal: [f64; 2],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Error {
+    NonFinite,
+    OutsideCoverage,
+    SampleLimit,
+    TileLimit,
+    CoverageQuery,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "route metadata interest: {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Key {
+    epoch: u64,
+    from: TileId,
+    goal: TileId,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Status {
+    pub epoch: Option<u64>,
+    pub tiles: usize,
+    /// Samples visited during the last rebuild attempt (not per-frame work).
+    pub samples: usize,
+    /// Nearby queries during the last rebuild attempt.
+    pub queries: usize,
+    /// Lifetime rebuild attempts, including bounded refusals.
+    pub rebuilds: u64,
+    pub error: Option<Error>,
+    pub cpu_bytes: usize,
+}
+
+pub struct Planner {
+    key: Option<Key>,
+    wanted: [TileId; MAX_TILES],
+    len: usize,
+    staging: [TileId; MAX_TILES],
+    nearby: NearbyTiles,
+    samples: usize,
+    queries: usize,
+    rebuilds: u64,
+    error: Option<Error>,
+}
+impl Planner {
+    pub fn new() -> Result<Self, Error> {
+        Ok(Self {
+            key: None,
+            wanted: [TileId(0, 0); MAX_TILES],
+            len: 0,
+            staging: [TileId(0, 0); MAX_TILES],
+            nearby: NearbyTiles::new(MAX_TILES).map_err(|_| Error::CoverageQuery)?,
+            samples: 0,
+            queries: 0,
+            rebuilds: 0,
+            error: None,
+        })
+    }
+    pub fn tiles(&self) -> &[TileId] {
+        &self.wanted[..self.len]
+    }
+    pub fn epoch(&self) -> Option<u64> {
+        self.key.filter(|_| self.error.is_none()).map(|k| k.epoch)
+    }
+    pub fn status(&self) -> Status {
+        Status {
+            epoch: self.epoch(),
+            tiles: self.len,
+            samples: self.samples,
+            queries: self.queries,
+            rebuilds: self.rebuilds,
+            error: self.error,
+            cpu_bytes: size_of::<Self>() + self.nearby.retained_bytes() - size_of::<NearbyTiles>(),
+        }
+    }
+    /// True iff the published ordered wanted slice changed. A new accepted epoch
+    /// is visible via epoch() even when its tiles equal the previous slice.
+    /// Errors invalidate the old slice; a failed keyed attempt is cached too.
+    pub fn reconcile(
+        &mut self,
+        coverage: &Coverage,
+        interest: Option<Interest>,
+    ) -> Result<bool, Error> {
+        let Some(interest) = interest else {
+            let changed = self.len != 0;
+            self.key = None;
+            self.len = 0;
+            self.samples = 0;
+            self.queries = 0;
+            self.error = None;
+            return Ok(changed);
+        };
+        let key = (|| {
+            if !interest
+                .from
+                .iter()
+                .chain(&interest.goal)
+                .all(|p| p.is_finite())
+            {
+                return Err(Error::NonFinite);
+            }
+            Ok(Key {
+                epoch: interest.epoch,
+                from: coverage.at(interest.from).ok_or(Error::OutsideCoverage)?,
+                goal: coverage.at(interest.goal).ok_or(Error::OutsideCoverage)?,
+            })
+        })();
+        let key = match key {
+            Ok(key) => key,
+            Err(error) => {
+                self.key = None;
+                self.len = 0;
+                self.samples = 0;
+                self.queries = 0;
+                self.error = Some(error);
+                return Err(error);
+            }
+        };
+        if self.key == Some(key) {
+            return self.error.map_or(Ok(false), Err);
+        }
+        self.key = Some(key);
+        self.samples = 0;
+        self.queries = 0;
+        self.rebuilds = self.rebuilds.saturating_add(1);
+        match self.prepare(coverage, interest) {
+            Ok(len) => {
+                let changed = self.tiles() != &self.staging[..len];
+                std::mem::swap(&mut self.wanted, &mut self.staging);
+                self.len = len;
+                self.error = None;
+                Ok(changed)
+            }
+            Err(error) => {
+                self.len = 0;
+                self.error = Some(error);
+                Err(error)
+            }
+        }
+    }
+    fn prepare(&mut self, coverage: &Coverage, interest: Interest) -> Result<usize, Error> {
+        let dx = interest.goal[0] - interest.from[0];
+        let dy = interest.goal[1] - interest.from[1];
+        let distance = dx.hypot(dy);
+        if !distance.is_finite() {
+            return Err(Error::NonFinite);
+        }
+        let intervals = (distance / SAMPLE_SPACING).ceil();
+        if intervals > (MAX_SAMPLES - 1) as f64 {
+            return Err(Error::SampleLimit);
+        }
+        let intervals = intervals as usize;
+        let mut len = 0;
+        for i in 0..=intervals {
+            // Endpoints retain their exact actual coordinates, not rounded lerp.
+            let point = if i == 0 {
+                interest.from
+            } else if i == intervals {
+                interest.goal
+            } else {
+                let t = i as f64 / intervals as f64;
+                [interest.from[0] + dx * t, interest.from[1] + dy * t]
+            };
+            self.samples += 1;
+            coverage.at(point).ok_or(Error::OutsideCoverage)?;
+            self.queries += 1;
+            coverage
+                .around(point, RADIUS, &mut self.nearby)
+                .map_err(|_| Error::CoverageQuery)?;
+            // First occurrence wins: segment order, then source around order.
+            // Only 128 IDs can be compared; no map-wide scan or heap growth.
+            for &(_, tile) in self.nearby.entries() {
+                if self.staging[..len].contains(&tile) {
+                    continue;
+                }
+                if len == MAX_TILES {
+                    return Err(Error::TileLimit);
+                }
+                self.staging[len] = tile;
+                len += 1;
+            }
+        }
+        Ok(len)
+    }
+}
