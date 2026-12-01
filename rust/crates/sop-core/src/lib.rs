@@ -6,6 +6,7 @@ pub mod city_identity;
 pub mod clock;
 pub mod damage;
 pub mod driving;
+pub mod fetch_mission;
 pub mod flight;
 pub mod follow_camera;
 pub mod foot_courier;
