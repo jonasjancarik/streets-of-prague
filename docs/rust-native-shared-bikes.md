@@ -259,3 +259,22 @@ feedback remains near.292m/s through360 steps; neutral control reaches <.08m/s i
 217 steps. This is a control-rule check, not a certificate of that live terrain's
 exact slope. No native movement, pose, surface, clock, rental rule or threshold
 changes. Both failed device receipts remain preserved for the same-binary repeat.
+### Return-ride rollback and retained control evidence
+
+Receipt `1796151598891-45740` completed the real outbound ride, off-station E,
+same51:1 remount, and paused GPU reconstruction with its book/body/Wallet intact.
+Return controls then stalled while the Bike rolled backward near.29m/s, with
+zero collisions/damage. Remount had retained a real small backward velocity
+(~.0014m/s), but the desired return direction was forward. Source's low-speed
+rollback branch ignores pedalling drive while velocity is still negative, while
+nonzero throttle keeps slope gravity active.
+
+Ordinary driver feedback now applies neutral rear braking whenever real
+longitudinal velocity opposes its requested travel direction; pedalling resumes
+only after the source controller genuinely stops that rollback. This changes
+external input only. A focused check executes the actual Source controller from
+the small backward-remount case and verifies neutral control followed by genuine
+forward motion. Every ride now retains bounded initial/periodic control samples
+and a final source-polyline/cursor/input/velocity summary even when it fails,
+without weakening the600-step true-stall guard. No new runtime or movement owner,
+retarget, pose/speed mutation, deadline extension or rental predicate is added.

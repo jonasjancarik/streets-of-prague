@@ -39,6 +39,10 @@ export function bikeControl(s,way,segment){const c=s.game.car,p=way.points[segme
   const a=wrap(Math.atan2(dy,dx)-c.h),reverse=Math.cos(a)<0,travel=reverse?wrap(a-Math.PI):a;
   const desired=clamp(2*Math.sin(travel)/Math.max(d,2)*3.3)*(reverse?-1:1);
   const target=d<3?.65:1.15,along=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h),direction=reverse?-1:1;
+  // Source has a deliberate low-speed rollback regime: pedalling does not
+  // overcome a still-negative vf, but nonzero throttle enables slope gravity.
+  // Use real neutral braking before changing ordinary travel direction.
+  if(direction*along < -1e-9)return bikeStopControl();
   return{throttle:clamp((target-direction*along)*.65)*direction,steer:desired,handbrake:v>1.8};
 }
 // Source TwoWheel puts a foot down below.5m/s only with neutral throttle.
@@ -90,18 +94,23 @@ export async function observeSharedBikes(c,feed){
   assert(way,'actual local driving metadata unavailable; no invented route');
   assert(Math.hypot(way.points[0][0]-s.game.car.x,way.points[0][1]-s.game.car.y)<8,'actual road start is beyond bounded Bike access');
   const outbound=offStationPrefix(way,feed,system);
-  async function ride(route,label){let segment=1,steps=0,best=-Infinity,stalled=0;const start=Date.now();
+  async function ride(route,label){let segment=1,steps=0,best=-Infinity,stalled=0,input,cursor;const start=Date.now(),controls=[];
     s=await call({op:'status'});await call({op:'view',view:'third'});
-    while(Math.hypot(s.game.car.x-route.points.at(-1)[0],s.game.car.y-route.points.at(-1)[1])>1){
-      assert(steps<18000&&Date.now()-start<180000,'bounded ordinary Bike route exhausted');mounted(s,id);
-      const p=routeProgress(s,route,segment);segment=p.segment;
-      if(Math.hypot(s.game.car.x-route.points[segment][0],s.game.car.y-route.points[segment][1])<.9&&segment<route.points.length-1)segment++;
-      s=await step(bikeControl(s,route,segment),1);steps++;
-      const now=routeProgress(s,route,segment);segment=now.segment;
-      if(now.station>best+.08){best=now.station;stalled=0;}else stalled++;assert(stalled<600,'ordinary shared Bike route obstructed');
-    }
-    for(let n=0;n<360&&speed(s)>.08;n++)s=await step(bikeStopControl(),1);
-    assert(speed(s)<.1,'ordinary Bike did not stop');mark(label,s);return{steps,point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
+    function sample(){const c=s.game.car;assert(controls.length<192,'bounded Bike control diagnostics');controls.push({step:steps,segment,cursor,input,point:[c.x,c.y],heading:c.h,velocity:[c.vx,c.vy],forward:c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h),speed:speed(s),clock:s.progress.clock});}
+    try{
+      while(Math.hypot(s.game.car.x-route.points.at(-1)[0],s.game.car.y-route.points.at(-1)[1])>1){
+        assert(steps<18000&&Date.now()-start<180000,'bounded ordinary Bike route exhausted');mounted(s,id);
+        cursor=routeProgress(s,route,segment);segment=cursor.segment;
+        if(Math.hypot(s.game.car.x-route.points[segment][0],s.game.car.y-route.points[segment][1])<.9&&segment<route.points.length-1)segment++;
+        input=bikeControl(s,route,segment);if(steps<12||steps%120===0)sample();
+        s=await step(input,1);steps++;
+        cursor=routeProgress(s,route,segment);segment=cursor.segment;
+        if(cursor.station>best+.08){best=cursor.station;stalled=0;}else stalled++;
+        assert(stalled<600,'ordinary shared Bike route obstructed');
+      }
+      for(let n=0;n<360&&speed(s)>.08;n++)s=await step(bikeStopControl(),1);
+      assert(speed(s)<.1,'ordinary Bike did not stop');mark(label,s);return{steps,point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
+    }finally{sample();mark(label+'-control-summary',{...s,shared_bike_route:{label,steps,segment,best,stalled,cursor,input,route:{points:route.points,stations:route.stations},controls}});}
   }
   const out=await ride(outbound,'shared-bike-ordinary-offstation-ride');assert(nearestStation(feed,system,[s.game.car.x,s.game.car.y]).distance>25);
   s=await call({op:'interact'});assert(!s.game.driving);const parked=stock(s,id);assert.equal(parked.station_id,null);assert.equal(book(s).done.length,0);const retained=structuredClone(active(s,id));mark('shared-bike-offstation-leave',s);
@@ -137,6 +146,13 @@ async function sourceStopCheck(){
   }
   // Focused Source control-branch check, not an actual-world height claim.
   assert(stop(true).speed>.1,'fixture must retain the nonzero-throttle slope trap');const result=stop(false);assert(result.steps<360&&result.speed<.08,'neutral ordinary braking must permit Source foot-down stop');
+  // Actual remount can retain a small opposite vf. The external ordinary driver
+  // must first let the real controller stop it, rather than pedal indefinitely
+  // in Source's intentional downhill rollback branch.
+  const c={x:0,y:0,h:0,w:0,vx:-.0014,vy:0,braking:false,skidFront:0,skidBack:0,lean:0,pedaling:false},w=new TwoWheel(),way={points:[[0,0],[10,0]]};let neutral=0,pedalled=0;
+  for(let n=0;n<180;n++){const ctl=bikeControl({game:{car:c}},way,1);if(ctl.throttle===undefined)neutral++;else if(ctl.throttle>0)pedalled++;
+    assert.equal(w.step(c,spec,S,{steer:0,...ctl},ctl.throttle??0,1,.02,1/60),null);c.x+=c.vx/60;c.y+=c.vy/60;}
+  assert(neutral>0&&pedalled>0&&c.vx>.2,'actual Source rollback never transitioned through neutral to forward riding');
 }
 export async function selfTest(){await sourceStopCheck();const cost=await pricing();assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},0),1);assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},1.01),2);
   const row={id:{slot:3,generation:2},x:2,y:0,held:false,rented:false,station_id:'actual'},base={game:{walker:{x:0,y:0}},shared_bikes:{requested:true,source_ready:true,source_error:null,runtime:{profile:'native_known_source_shared_bikes',fault:null,return_error:null,bikes:[row],active:[],done:[]}}};
