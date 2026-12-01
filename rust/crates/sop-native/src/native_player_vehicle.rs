@@ -60,6 +60,7 @@ pub struct NativePlayerVehicle {
     city: Option<CityVehicleOwner>,
     phase: Option<ControlPhase>,
     self_look: Option<sop_core::crowd::Look>,
+    prepared_elapsed: Option<f64>,
     parked: Option<ParkedHatch>,
     return_slot: Option<ReturnReservation>,
     return_motion: ReturnMotionState,
@@ -151,7 +152,20 @@ impl NativePlayerVehicle {
         clippy::result_large_err,
         reason = "Cold transition refusal returns the actual linear body/lease without allocating"
     )]
+    #[cfg(test)]
     fn take_control_body(&mut self, game: &mut Game, vehicle: CityVehicle) -> Result<(), Rejected> {
+        self.take_control_body_for_phase(game, vehicle, ControlPhase::Seated)
+    }
+    #[allow(
+        clippy::result_large_err,
+        reason = "Refusal retains the real body and lease"
+    )]
+    fn take_control_body_for_phase(
+        &mut self,
+        game: &mut Game,
+        vehicle: CityVehicle,
+        phase: ControlPhase,
+    ) -> Result<(), Rejected> {
         let error = if self.city.is_some() || self.parked.is_some() {
             Some(Error::AlreadyControlled)
         } else if game.driving
@@ -180,8 +194,8 @@ impl NativePlayerVehicle {
         };
         self.parked = Some(original);
         self.city = Some(owner);
-        self.phase = Some(ControlPhase::Seated);
-        game.driving = true;
+        self.phase = Some(phase);
+        game.driving = phase == ControlPhase::Seated;
         game.car_held = false;
         Ok(())
     }
@@ -197,6 +211,19 @@ impl NativePlayerVehicle {
         transfer: ControlTransfer,
         motion: &NativeMotion,
     ) -> Result<(), RejectedControl> {
+        self.take_control_for_phase(game, transfer, motion, ControlPhase::Seated)
+    }
+    #[allow(
+        clippy::result_large_err,
+        reason = "Refusal retains actual body and slot"
+    )]
+    fn take_control_for_phase(
+        &mut self,
+        game: &mut Game,
+        transfer: ControlTransfer,
+        motion: &NativeMotion,
+        phase: ControlPhase,
+    ) -> Result<(), RejectedControl> {
         if motion.return_ready(transfer.reservation()).is_err()
             || transfer.vehicle().id() != transfer.reservation().id()
             || self.return_slot.is_some()
@@ -207,7 +234,7 @@ impl NativePlayerVehicle {
             });
         }
         let (vehicle, reservation, state) = transfer.into_parts();
-        match self.take_control_body(game, vehicle) {
+        match self.take_control_body_for_phase(game, vehicle, phase) {
             Ok(()) => {
                 self.return_slot = Some(reservation);
                 self.return_motion = state;
@@ -233,7 +260,23 @@ impl NativePlayerVehicle {
     /// publish it once to that reservation. No source dismount placement occurs
     /// here, and a refusal leaves both owners untouched.
     fn release_control_body(&mut self, game: &mut Game) -> Result<CityVehicle, Error> {
-        if self.city.is_none() || self.parked.is_none() || !game.driving || game.boarding.active() {
+        self.release_control_body_after(game, false)
+    }
+    fn release_control_body_after(
+        &mut self,
+        game: &mut Game,
+        completed: bool,
+    ) -> Result<CityVehicle, Error> {
+        let admitted = if completed {
+            !game.driving
+                && matches!(
+                    self.phase,
+                    Some(ControlPhase::Entering | ControlPhase::Exiting)
+                )
+        } else {
+            game.driving
+        };
+        if self.city.is_none() || self.parked.is_none() || !admitted || game.boarding.active() {
             return Err(Error::NotControlled);
         }
         if self
@@ -299,3 +342,9 @@ pub use seat::{ExitCause, MountAction, PlayerOutcome};
     reason = "Host installs actual ready city-cabin adoption separately"
 )]
 mod cabin;
+
+#[allow(
+    unused_imports,
+    reason = "Host installs cabin transition hooks separately"
+)]
+pub use cabin::{CabinAction, CabinProgress};

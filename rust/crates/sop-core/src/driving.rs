@@ -234,6 +234,16 @@ impl Car {
         }
         Ok(())
     }
+    /// Source leaveCar resets seat-owned controller references, preserving the
+    /// actual body, damage, velocities, wheel picture and settled host state.
+    pub fn leave_seat(&mut self) -> Result<(), body_contact::Error> {
+        body_contact::validate(self)?;
+        self.physical = None;
+        self.tree_escape = None;
+        self.rider = None;
+        self.courier = None;
+        Ok(())
+    }
     pub fn kind(&self) -> VehicleKind {
         match &self.chassis {
             Chassis::FourWheel(c) => VehicleKind::FourWheel(c.class),

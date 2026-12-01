@@ -34,11 +34,60 @@ Hatch cached pose, validates real target support/Physical readiness, and returns
 the entire transfer unchanged on refusal. Four-wheel render refresh does not run
 cycle lean/ride clocks, and four-wheel impacts cannot invoke cycle SELF ejection.
 
-Timed entering/exiting reconciliation and same-slot return order follow in the
-next small slice. Admission is not enabled by these CPU prerequisites alone. The planned
+Timed native entry/exit now calls the same Game.interact/Boarding implementation.
+Admission still requires actual presentation/save/Main integration. The planned
 ordinary scenario starts from a genuine source-compatible named Sedan save,
 quick cold seat, timed E exit, walking around it, timed E remount, a short Physical
 drive, save/menu restore and GPU recovery. Default-launch parked Sedan admission
 requires its actual parked producer. Existing source GetIn/interaction fixtures
 remain the transition oracle; unknown occupancy, lease/budget and cancellation
 checks protect this new host boundary.
+
+
+Host transition ABI:
+
+- `try_interact_loose_with_cabins(game,motion,traffic,world,bags,SELF,ready)`
+  extends the existing shared E selector. Its separate CabinAction leaves legacy
+  MountAction matches unchanged. The actual chosen body is tested; unknown
+  occupancy or missing resources never causes a skip/reroll to another vehicle.
+- `interact_owned_cabin(game,motion,world)` uses ordinary timed E, including
+  source walking-only cancellation and real immediate leave/fallOut when the
+  GetIn exit cannot run. ImmediateExit returns the existing owned PlayerOutcome;
+  the host applies Hurt then consumes after_hurt as with ordinary source exits.
+- Call `prepare_boarding_step(game,motion)` after real ready-step admission and
+  before the existing Game tick. Call `reconcile_boarding(game,motion)` directly
+  after E/tick, after draining that actual body's impact/audio notification and
+  before the loose/traffic phase. These hooks do not advance simulation clocks.
+
+Entering owns the real body but is not driving/player-car role. OutOpen/Rise
+keeps the same body and driving role until Core emits left. No fake driving=true
+is used to release a completed/cancelled transition. Original Hatch body/support
+and retained pose stay in its actual parked slot throughout. Physical is the
+only selectable handling; source loose coast remains an internal actor state.
+
+A temporarily hosted entry body retains its original loose index. The active
+pair pass merges it there, and the traffic bridge inserts its real frozen body
+there rather than appending a duplicate host object. Cancellation reinserts at
+that original index; a genuine completed exit appends, as source loose.push.
+One existing reserved return destination protects both outcomes. This remains
+bounded by the existing 1024 city / 1025 external-body limits; no per-step heap
+allocation or new actor is introduced by this ordering seam. The current native
+Motion owner removes loose bodies only through the single reserved player
+transfer; other shunts append, so the retained index cannot silently shift.
+
+Temporary world unavailability retains the actual owners and clocks; source
+phase/invalid-reservation failures refuse before a clean transfer or latch a
+fatal retained transfer after an impossible mid-commit failure. Root scene
+replacement must continue replacing Game+player+Motion+bridge as one prepared
+candidate. Dropping an old owner releases its actual lease and reservation;
+restoring creates a fresh lease, never persists a runtime CityActorId.
+
+
+The final timed Game tick may already advance the target before its left/cancel
+hook returns it to Motion. The private return state carries a one-step consumed
+receipt from prepare_boarding_step plus the actual changed Game.elapsed. Motion
+then preserves that actual updated body/velocity, refreshes its genuine pose,
+and skips only the duplicate coast in the same frame. The next real step coasts
+normally. This is not a streaming hold or a new clock, and does not zero motion.
+The focused regression keeps velocity nonzero through the actual timed exit,
+checks the same-frame body is unchanged and the next step moves it normally.

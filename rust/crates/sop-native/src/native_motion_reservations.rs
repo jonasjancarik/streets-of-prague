@@ -50,6 +50,8 @@ pub(crate) struct ReturnMotionState {
     pub transform: Option<Transform>,
     pub held: bool,
     pub active: bool,
+    pub source_index: Option<usize>,
+    pub already_advanced: bool,
 }
 impl ControlTransfer {
     pub fn vehicle(&self) -> &CityVehicle {
@@ -164,6 +166,8 @@ impl NativeMotion {
                 transform: v.transform,
                 held: v.held,
                 active: v.active,
+                source_index: Some(i),
+                already_advanced: false,
             },
         ))
     }
@@ -194,7 +198,36 @@ impl NativeMotion {
         reason = "Refusal retains body and reservation; no retry or silent retirement"
     )]
     pub fn return_controlled(&mut self, transfer: ControlTransfer) -> Result<(), RejectedTransfer> {
+        self.return_controlled_ordered(transfer, false)
+    }
+    #[allow(
+        clippy::result_large_err,
+        reason = "Cancellation retains exact body and lease on refusal"
+    )]
+    pub(crate) fn return_cancelled_entry(
+        &mut self,
+        transfer: ControlTransfer,
+    ) -> Result<(), RejectedTransfer> {
+        self.return_controlled_ordered(transfer, true)
+    }
+    #[allow(
+        clippy::result_large_err,
+        reason = "Ordered return retains actual transfer"
+    )]
+    fn return_controlled_ordered(
+        &mut self,
+        transfer: ControlTransfer,
+        original: bool,
+    ) -> Result<(), RejectedTransfer> {
         let result = self.return_ready(transfer.reservation()).and_then(|()| {
+            if original
+                && transfer
+                    .state
+                    .source_index
+                    .is_none_or(|i| i > self.loose.len())
+            {
+                return Err(Error::Sequence);
+            }
             if transfer.vehicle().id() != transfer.reservation().id() {
                 return Err(Error::Provider);
             }
@@ -204,16 +237,25 @@ impl NativeMotion {
             return Err(RejectedTransfer { error, transfer });
         }
         let (vehicle, reservation, state) = transfer.into_parts();
-        let id = vehicle.id();
-        let i = self.loose.len();
-        self.loose.push(LooseVehicle {
-            vehicle,
-            settled: state.settled,
-            held: false,
-            transform: state.transform,
-            active: false,
-        });
-        self.indices[id.slot() as usize] = Some(i);
+        let i = if original {
+            state.source_index.expect("preflight original insertion")
+        } else {
+            self.loose.len()
+        };
+        self.loose.insert(
+            i,
+            LooseVehicle {
+                vehicle,
+                settled: state.settled,
+                held: false,
+                transform: state.transform,
+                active: state.already_advanced && state.active,
+                already_advanced: state.already_advanced,
+            },
+        );
+        for (index, v) in self.loose.iter().enumerate().skip(i) {
+            self.indices[v.vehicle.id().slot() as usize] = Some(index)
+        }
         drop(reservation);
         Ok(())
     }

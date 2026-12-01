@@ -179,6 +179,7 @@ pub struct LooseVehicle {
     held: bool,
     transform: Option<Transform>,
     active: bool,
+    already_advanced: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoldReason {
@@ -471,12 +472,31 @@ impl NativeMotion {
         self.counters = Default::default();
         self.guarded = guarded;
         for v in &mut self.loose {
+            let game_active = v.active;
             v.active = false;
             // Invalid stored body state is an error, not a streaming hold.
             if let Err(e) = body_contact::validate(&v.vehicle.car) {
                 let e = Error::Contact(e);
                 self.fatal = Some(e);
                 return Err(e);
+            }
+            // The final shared Game boarding tick already advanced this same
+            // body. Consume its one-step receipt without a second coast clock.
+            if std::mem::take(&mut v.already_advanced) {
+                v.active = game_active;
+                v.held = false;
+                if v.active {
+                    self.active.push(v.vehicle.id());
+                }
+                v.transform =
+                    match presentation::car_transform(&v.vehicle.car, &v.vehicle.support, ground) {
+                        Ok(p) => Some(p),
+                        Err(_) => {
+                            self.fatal = Some(Error::MissingBody);
+                            return Err(Error::MissingBody);
+                        }
+                    };
+                continue;
             }
             if guarded && !native_car::ready(&v.vehicle.car, ground, dt) {
                 v.held = true;
@@ -816,6 +836,7 @@ impl NativeMotion {
                 held: false,
                 transform: None,
                 active: false,
+                already_advanced: false,
             });
             if actual != hit.actor {
                 return Err(Error::Provider);
@@ -894,17 +915,42 @@ impl NativeMotion {
     ) -> Result<(), Error> {
         let mut foreground_done = false;
         let keys = game.active_keys();
-        let host_count = keys.iter().flatten().count();
-        let count = self.active.len() + host_count;
+        let mut borrowed = None;
+        for &key in keys.iter().flatten() {
+            if let Some(position) = game.borrowed_loose_index(key) {
+                if borrowed.is_some() || position > self.loose.len() {
+                    return Err(Error::Provider);
+                }
+                borrowed = Some((key, position));
+            }
+        }
+        let host_count = keys
+            .iter()
+            .flatten()
+            .filter(|&&k| game.borrowed_loose_index(k).is_none())
+            .count();
+        let insert = borrowed.map(|(_, position)| {
+            self.active
+                .iter()
+                .take_while(|&&id| self.index(id).is_some_and(|i| i < position))
+                .count()
+        });
+        let count = self.active.len() + host_count + usize::from(borrowed.is_some());
         for index in 0..count {
             let a = if index < host_count {
                 keys.iter()
                     .flatten()
+                    .filter(|&&k| game.borrowed_loose_index(k).is_none())
                     .nth(index)
                     .copied()
                     .ok_or(Error::Provider)?
             } else {
-                Key::City(self.active[index - host_count])
+                let offset = index - host_count;
+                if insert == Some(offset) {
+                    borrowed.expect("admitted hosted loose member").0
+                } else {
+                    Key::City(self.active[offset - usize::from(insert.is_some_and(|i| offset > i))])
+                }
             };
             match a {
                 Key::Foreground => foreground_done = true,
@@ -1063,6 +1109,7 @@ impl NativeMotion {
                 held: false,
                 transform: None,
                 active: false,
+                already_advanced: false,
             });
             if actual != id {
                 return Err(Error::Provider);

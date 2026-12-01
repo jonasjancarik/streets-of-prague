@@ -153,11 +153,14 @@ impl NativePlayerVehicle {
         if self.city.is_none() {
             return Ok(None);
         }
-        if !game.driving || self.city_kind() != Some(game.car.kind()) {
+        if self.city_kind() != Some(game.car.kind()) {
             return Err(Error::InvalidGame);
         }
         if game.car.four_wheel().is_some() {
             return Ok(None);
+        }
+        if !game.driving {
+            return Err(Error::InvalidGame);
         }
         game.car.rider_seed = None;
         game.car
@@ -205,7 +208,10 @@ impl HostBodies for Bodies<'_> {
         [Some(Key::Foreground), self.player.city_id().map(Key::City)]
     }
     fn active_keys(&self) -> [Option<Key>; 2] {
-        let controlled = self.game.driving.then_some(self.controlled_key());
+        let controlled = (self.game.driving
+            || (self.player.phase == Some(ControlPhase::Entering)
+                && self.player.return_motion.active))
+            .then_some(self.controlled_key());
         let original = self
             .player
             .parked
@@ -217,6 +223,11 @@ impl HostBodies for Bodies<'_> {
                 .then_some(Key::Foreground)
                 .filter(|_| original && !self.held(Key::Foreground)),
         ]
+    }
+    fn borrowed_loose_index(&self, key: Key) -> Option<usize> {
+        (self.player.phase == Some(ControlPhase::Entering) && key == self.controlled_key())
+            .then_some(self.player.return_motion.source_index)
+            .flatten()
     }
     fn body(&self, key: Key) -> Option<Body<'_>> {
         let (car, support) = self.player.body(self.game, key)?;
@@ -275,7 +286,7 @@ impl HostBodies for Bodies<'_> {
         Ok(())
     }
     fn record_impact(&mut self, a: Key, b: Key, hit: f64) {
-        if a == self.controlled_key() || b == self.controlled_key() {
+        if self.controls(a) || self.controls(b) {
             self.game.last_impact = self.game.last_impact.max(hit);
             self.game.collisions = self.game.collisions.saturating_add(1);
         }

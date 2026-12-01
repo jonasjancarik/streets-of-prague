@@ -65,11 +65,7 @@ impl Car {
         if self.two_wheel().is_none() {
             return Err(Error::Invalid);
         }
-        super::body_contact::validate(self)?;
-        self.physical = None;
-        self.tree_escape = None;
-        self.rider = None;
-        self.courier = None;
+        self.leave_seat()?;
         Ok(())
     }
     pub fn clear_cycle_fall(&mut self) {

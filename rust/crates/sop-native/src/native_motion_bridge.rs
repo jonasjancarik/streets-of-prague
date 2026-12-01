@@ -261,6 +261,7 @@ impl NativeMotionBridge {
             random,
             &mut BodyReadiness::Legacy(ready),
             None,
+            None,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -290,6 +291,7 @@ impl NativeMotionBridge {
             random,
             &mut BodyReadiness::Vehicles(admission, ready),
             None,
+            None,
         )
     }
     #[allow(clippy::too_many_arguments, dead_code)]
@@ -310,22 +312,29 @@ impl NativeMotionBridge {
             return Err(Error::Ownership);
         }
         let mut values = [None; 2];
+        let mut borrowed = None;
         for (i, key) in host.keys().into_iter().flatten().enumerate() {
             let b = host.body(key).ok_or(Error::Ownership)?;
-            values[i] = Some(
-                ExternalBody::from_car(
-                    match key {
-                        Key::Foreground => BodyKey::Foreground,
-                        Key::City(id) => BodyKey::City(id),
-                    },
-                    b.car,
-                    b.support,
-                    host.active_keys().contains(&Some(key)),
-                    b.held,
-                    host.controls(key),
-                )
-                .map_err(Error::Traffic)?,
-            );
+            let value = ExternalBody::from_car(
+                match key {
+                    Key::Foreground => BodyKey::Foreground,
+                    Key::City(id) => BodyKey::City(id),
+                },
+                b.car,
+                b.support,
+                host.active_keys().contains(&Some(key)),
+                b.held,
+                host.controls(key),
+            )
+            .map_err(Error::Traffic)?;
+            if let Some(position) = host.borrowed_loose_index(key) {
+                if borrowed.is_some() || host.controls(key) {
+                    return Err(Error::Ownership);
+                }
+                borrowed = Some((position, value));
+            } else {
+                values[i] = Some(value)
+            }
         }
         let snapshot = native_traffic::HostSnapshot::from_values(values).map_err(Error::Traffic)?;
         self.step_traffic_impl(
@@ -338,6 +347,7 @@ impl NativeMotionBridge {
             random,
             &mut BodyReadiness::Vehicles(admission, ready),
             Some(&snapshot),
+            borrowed,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -352,6 +362,7 @@ impl NativeMotionBridge {
         random: &mut dyn FnMut() -> f64,
         ready: &mut BodyReadiness<'_>,
         hosts: Option<&native_traffic::HostSnapshot>,
+        borrowed: Option<(usize, ExternalBody)>,
     ) -> Result<Receipt, Error> {
         if let Some(e) = self.fault {
             return Err(e);
@@ -369,6 +380,12 @@ impl NativeMotionBridge {
                     ExternalBody::from_vehicle(v.vehicle(), v.active_this_step(), v.held())
                         .map_err(Error::Traffic)?,
                 );
+            }
+            if let Some((position, body)) = borrowed {
+                if self.external.len() == 1024 || position > self.external.len() {
+                    return Err(Error::Ownership);
+                }
+                self.external.insert(position, body);
             }
             let receipt = match ready {
                 BodyReadiness::Legacy(ready) => traffic.step_with_people(

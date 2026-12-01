@@ -118,3 +118,316 @@ fn cold_cabin_refusal_keeps_full_transfer_and_does_not_replace_original() {
     assert_eq!(motion.reserved_returns(), 0);
     assert_eq!(ids.available(), 8);
 }
+
+fn owned_sedan() -> (NativePlayerVehicle, Game, NativeMotion, CityIds) {
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 8).unwrap();
+    let vehicle = CityVehicle::from_restored_four_wheel(
+        &budget,
+        &ids,
+        sedan(),
+        Support::default(),
+        "#123456",
+    )
+    .unwrap();
+    let mut game = Game::default();
+    let mut player = NativePlayerVehicle::default();
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let motion = NativeMotion::new(Default::default()).unwrap();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    player
+        .adopt_restored_four_wheel(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)
+        .unwrap();
+    (player, game, motion, ids)
+}
+fn owner_tick(
+    player: &mut NativePlayerVehicle,
+    game: &mut Game,
+    motion: &mut NativeMotion,
+) -> native_player_vehicle::CabinProgress {
+    player.prepare_boarding_step(game, motion).unwrap();
+    game.tick_with_options(
+        &Flat,
+        Default::default(),
+        1. / 60.,
+        player.play_options(Default::default()),
+    );
+    player.reconcile_boarding(game, motion).unwrap()
+}
+#[test]
+fn actual_shared_timed_exit_remount_and_cancel_preserve_one_body_and_return_slot() {
+    use native_player_vehicle::{CabinAction, CabinProgress};
+    let (mut player, mut game, mut motion, ids) = owned_sedan();
+    let id = player.city_id().unwrap();
+    let original = serde_json::to_value(&player.parked().unwrap().car).unwrap();
+    assert!(
+        matches!(player.interact_owned_cabin(&mut game,&mut motion,&Flat).unwrap(),CabinAction::Progress(CabinProgress::Exiting(x)) if x==id)
+    );
+    assert_eq!(player.phase(), Some(ControlPhase::Exiting));
+    assert!(game.driving);
+    let paused = game.boarding.play;
+    game.paused = true;
+    assert_eq!(
+        owner_tick(&mut player, &mut game, &mut motion),
+        CabinProgress::None
+    );
+    assert_eq!(
+        serde_json::to_value(game.boarding.play).unwrap(),
+        serde_json::to_value(paused).unwrap()
+    );
+    game.paused = false;
+    for _ in 0..180 {
+        if matches!(owner_tick(&mut player,&mut game,&mut motion),CabinProgress::Returned{id:x,cancelled:false} if x==id)
+        {
+            break;
+        }
+    }
+    assert!(!game.driving);
+    assert!(player.city_id().is_none());
+    assert_eq!(motion.loose().len(), 1);
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    assert!(motion.loose()[0].vehicle().has_empty_cabin());
+    assert!(motion.loose()[0].vehicle().car.physical.is_none());
+    assert_eq!(serde_json::to_value(&game.car).unwrap(), original);
+    assert_eq!(motion.reserved_returns(), 0);
+    assert!(ids.is_live(id));
+    let graph = sop_core::network::DriveGraph::default();
+    let traffic =
+        native_traffic::NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    let action = player
+        .try_interact_loose_with_cabins(
+            &mut game,
+            &mut motion,
+            &traffic,
+            &Flat,
+            &[],
+            Look::SOURCE_SELF,
+            &mut |_| true,
+        )
+        .unwrap();
+    assert!(matches!(action,CabinAction::Progress(CabinProgress::Entering(x)) if x==id));
+    assert_eq!(player.phase(), Some(ControlPhase::Entering));
+    assert!(!game.driving);
+    assert_eq!(motion.reserved_returns(), 1);
+    assert!(motion.loose().is_empty());
+    assert!(!player.bodies(&mut game).controls(Key::City(id)));
+    assert!(
+        matches!(player.interact_owned_cabin(&mut game,&mut motion,&Flat).unwrap(),CabinAction::Progress(CabinProgress::Returned{id:x,cancelled:true}) if x==id)
+    );
+    assert_eq!(motion.loose()[0].vehicle().id(), id);
+    assert_eq!(motion.reserved_returns(), 0);
+    player
+        .try_interact_loose_with_cabins(
+            &mut game,
+            &mut motion,
+            &traffic,
+            &Flat,
+            &[],
+            Look::SOURCE_SELF,
+            &mut |_| true,
+        )
+        .unwrap();
+    for _ in 0..240 {
+        if owner_tick(&mut player, &mut game, &mut motion) == CabinProgress::Seated(id) {
+            break;
+        }
+    }
+    assert!(game.driving);
+    assert_eq!(player.phase(), Some(ControlPhase::Seated));
+    assert_eq!(player.controlled_key(), Key::City(id));
+    assert_eq!(ids.available(), 7);
+    assert_eq!(motion.reserved_returns(), 1);
+    assert!(motion.loose().is_empty());
+    assert_eq!(
+        serde_json::to_value(&player.parked().unwrap().car).unwrap(),
+        original
+    );
+}
+#[test]
+fn cancelled_middle_entry_restores_real_loose_order_without_a_new_lease() {
+    use native_player_vehicle::{CabinAction, CabinProgress};
+    let graph = sop_core::network::DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 8).unwrap();
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut order = Vec::new();
+    for x in [50., 0., 100.] {
+        let mut car = sedan();
+        car.x = x;
+        let v = CityVehicle::from_restored_four_wheel(
+            graph.budget(),
+            &ids,
+            car,
+            Support::default(),
+            "#123456",
+        )
+        .unwrap();
+        order.push(v.id());
+        let transfer = motion.reserve_control_return(v).unwrap();
+        motion.return_controlled(transfer).unwrap();
+    }
+    let mut game = Game::default();
+    let door = motion.loose()[1].vehicle().car.interaction_geometry.doors[0];
+    [game.walker.x, game.walker.y] = motion.loose()[1]
+        .vehicle()
+        .car
+        .interaction_vehicle()
+        .beside(door, 0.55);
+    let mut player = NativePlayerVehicle::default();
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let traffic =
+        native_traffic::NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    assert!(
+        matches!(player.try_interact_loose_with_cabins(&mut game,&mut motion,&traffic,&Flat,&[],Look::SOURCE_SELF,&mut|_|true).unwrap(),CabinAction::Progress(CabinProgress::Entering(id)) if id==order[1])
+    );
+    assert_eq!(
+        player
+            .bodies(&mut game)
+            .borrowed_loose_index(Key::City(order[1])),
+        Some(1)
+    );
+    player
+        .interact_owned_cabin(&mut game, &mut motion, &Flat)
+        .unwrap();
+    assert_eq!(
+        motion
+            .loose()
+            .iter()
+            .map(|v| v.vehicle().id())
+            .collect::<Vec<_>>(),
+        order
+    );
+    assert_eq!(ids.available(), 5);
+    assert!(!game.driving);
+    assert!(player.city_id().is_none());
+    assert_eq!(motion.reserved_returns(), 0);
+    assert_eq!(
+        player.reconcile_boarding(&mut game, &mut motion).unwrap(),
+        CabinProgress::None
+    );
+}
+
+#[test]
+fn entering_hosted_body_keeps_actual_active_pass_order() {
+    use std::cell::RefCell;
+    struct NoOtherActors(RefCell<Vec<[f64; 2]>>);
+    impl native_motion::TrafficAccess for NoOtherActors {
+        fn candidates(
+            &self,
+            p: [f64; 2],
+            _: f64,
+            _: &mut native_motion::Candidates,
+        ) -> Result<(), native_motion::Error> {
+            self.0.borrow_mut().push(p);
+            Ok(())
+        }
+        fn vehicle(&self, _: sop_core::city_identity::CityActorId) -> Option<&CityVehicle> {
+            None
+        }
+        fn vehicle_mut(
+            &mut self,
+            _: sop_core::city_identity::CityActorId,
+        ) -> Option<&mut CityVehicle> {
+            None
+        }
+        fn take_for_shunt(
+            &mut self,
+            _: sop_core::city_identity::CityActorId,
+        ) -> Option<CityVehicle> {
+            None
+        }
+    }
+    let graph = sop_core::network::DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 8).unwrap();
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut order = Vec::new();
+    for x in [50., 0., 100.] {
+        let mut car = sedan();
+        car.x = x;
+        let v = CityVehicle::from_restored_four_wheel(
+            graph.budget(),
+            &ids,
+            car,
+            Support::default(),
+            "#123456",
+        )
+        .unwrap();
+        order.push(v.id());
+        let t = motion.reserve_control_return(v).unwrap();
+        motion.return_controlled(t).unwrap();
+    }
+    let mut game = Game::default();
+    let c = &motion.loose()[1].vehicle().car;
+    [game.walker.x, game.walker.y] = c
+        .interaction_vehicle()
+        .beside(c.interaction_geometry.doors[0], 0.55);
+    let mut player = NativePlayerVehicle::default();
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let traffic =
+        native_traffic::NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    player
+        .try_interact_loose_with_cabins(
+            &mut game,
+            &mut motion,
+            &traffic,
+            &Flat,
+            &[],
+            Look::SOURCE_SELF,
+            &mut |_| true,
+        )
+        .unwrap();
+    owner_tick(&mut player, &mut game, &mut motion);
+    player.advance_parked(&mut game, &Flat, 1. / 60.).unwrap();
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    let mut other = NoOtherActors(RefCell::new(Vec::new()));
+    motion
+        .collide_owned_without_cycles(&mut player.bodies(&mut game), &mut other, &Flat)
+        .unwrap();
+    let actual = other.0.borrow();
+    assert_eq!(actual.len(), 4);
+    assert_eq!([actual[1][0], actual[2][0], actual[3][0]], [50., 0., 100.]);
+    assert_eq!(player.city_id(), Some(order[1]));
+    assert!(!game.driving);
+}
+
+#[test]
+fn real_final_boarding_tick_is_not_coasted_twice_after_same_frame_return() {
+    use native_player_vehicle::CabinProgress;
+    let (mut player, mut game, mut motion, _ids) = owned_sedan();
+    let id = player.city_id().unwrap();
+    player
+        .interact_owned_cabin(&mut game, &mut motion, &Flat)
+        .unwrap();
+    let mut returned = false;
+    for _ in 0..180 {
+        // A genuine body can receive velocity while its door sequence runs.
+        // Keep this CPU input nonzero so a second coast step is observable.
+        game.car.vx = 1.;
+        if matches!(owner_tick(&mut player,&mut game,&mut motion),CabinProgress::Returned{id:x,cancelled:false} if x==id)
+        {
+            returned = true;
+            break;
+        }
+    }
+    assert!(returned);
+    let before = serde_json::to_value(&motion.loose()[0].vehicle().car).unwrap();
+    assert!(motion.loose()[0].vehicle().car.vx > 0.);
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&motion.loose()[0].vehicle().car).unwrap(),
+        before,
+        "same frame advanced already-updated body twice"
+    );
+    motion.finish_frame_without_contacts().unwrap();
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    assert_ne!(
+        serde_json::to_value(&motion.loose()[0].vehicle().car).unwrap(),
+        before,
+        "next real loose step must resume coast"
+    );
+}

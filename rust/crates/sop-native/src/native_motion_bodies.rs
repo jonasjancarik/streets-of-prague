@@ -17,6 +17,10 @@ pub trait HostBodies {
         [Some(Key::Foreground), None]
     }
     fn active_keys(&self) -> [Option<Key>; 2];
+    /// A hosted timed-entry body is still a member of its original loose order.
+    fn borrowed_loose_index(&self, _key: Key) -> Option<usize> {
+        None
+    }
     fn body(&self, key: Key) -> Option<Body<'_>>;
     fn car_mut(&mut self, key: Key) -> Option<&mut Car>;
     fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)>;

@@ -78,13 +78,13 @@ fn exit_blocked(world: &impl Ground, support: &Support, p: [f64; 2]) -> Result<b
     }
     Ok(false)
 }
-struct ExitPlacement {
-    point: [f64; 2],
-    heading: f64,
-    support: Support,
-    car_support: Support,
+pub(super) struct ExitPlacement {
+    pub(super) point: [f64; 2],
+    pub(super) heading: f64,
+    pub(super) support: Support,
+    pub(super) car_support: Support,
 }
-fn prepare_exit(game: &Game, world: &impl Ground) -> Result<ExitPlacement, Error> {
+pub(super) fn prepare_exit(game: &Game, world: &impl Ground) -> Result<ExitPlacement, Error> {
     let c = &game.car;
     let car_support = tracked(c, &game.car_support, world)?;
     let mut support = game.walker_support.clone();
@@ -135,6 +135,78 @@ fn prepare_exit(game: &Game, world: &impl Ground) -> Result<ExitPlacement, Error
         car_support,
     })
 }
+pub(super) fn select_loose(
+    game: &Game,
+    motion: &NativeMotion,
+    traffic: &NativeTraffic,
+    world: &impl Ground,
+    bags: &[bags::Bag],
+) -> Result<Option<Key>, Error> {
+    if game.paused || game.driving || game.boarding.active() || game.walker.flight.is_some() {
+        return Ok(None);
+    }
+    let foot = foot_support(game, world)?;
+    if foot.level == Some(ROOFTOP) {
+        return Ok(None);
+    }
+    if motion.loose().len() + traffic.agents().len() > 1024 || bags.len() > 128 {
+        return Err(Error::InvalidGame);
+    }
+    let point = [game.walker.x, game.walker.y];
+    let mut best = None;
+    let mut best_d = f64::INFINITY;
+    let mut to_best = f64::INFINITY;
+    let mut inspect = |key: Key, c: &Car, s: &Support| -> Result<(), Error> {
+        body_contact::validate(c).map_err(|_| Error::InvalidGame)?;
+        if c.overturned() {
+            return Ok(());
+        }
+        let d = c.interaction_vehicle().gap(point);
+        if d > 1.8 {
+            return Ok(());
+        }
+        let support = tracked(c, s, world)?;
+        if body_contact::apart(foot.height, support.height) {
+            return Ok(());
+        }
+        if d < best_d {
+            best_d = d;
+            best = Some(key);
+            to_best = if c.two_wheel().is_some() {
+                distance(c.x - point[0], c.y - point[1])
+            } else {
+                d
+            };
+        }
+        Ok(())
+    };
+    // Exact gap first proves that an out-of-reach body cannot win or take
+    // priority over a reachable lying bag. Its unloaded support is irrelevant.
+    inspect(Key::Foreground, &game.car, &game.car_support)?;
+    for v in motion.loose() {
+        let v = v.vehicle();
+        inspect(Key::City(v.id()), &v.car, &v.support)?;
+    }
+    for a in traffic.agents() {
+        let v = a.vehicle();
+        inspect(Key::City(v.id()), &v.car, &v.support)?;
+    }
+    let mut near = 2.;
+    for b in bags {
+        let d = distance(b.x - point[0], b.y - point[1]);
+        if d < near {
+            near = d;
+        }
+    }
+    if near < 2. && (best.is_none() || best_d > 1.8 || near <= to_best) {
+        return Err(Error::BagInteractionRequired);
+    }
+    if best_d > 1.8 {
+        return Ok(None);
+    }
+    Ok(best)
+}
+
 impl NativePlayerVehicle {
     /// Actual ordinary-E ownership selection. The original hatch remains its
     /// first native loose member, followed by city loose insertion order then
@@ -150,68 +222,17 @@ impl NativePlayerVehicle {
         bags: &[bags::Bag],
         look: Look,
     ) -> Result<MountAction, Error> {
-        if game.paused || game.driving || game.boarding.active() || game.walker.flight.is_some() {
-            return Ok(MountAction::None);
-        }
-        let foot = foot_support(game, world)?;
-        if foot.level == Some(ROOFTOP) {
-            return Ok(MountAction::None);
-        }
-        if motion.loose().len() + traffic.agents().len() > 1024 || bags.len() > 128 {
-            return Err(Error::InvalidGame);
-        }
-        let point = [game.walker.x, game.walker.y];
-        let mut best = None;
-        let mut best_d = f64::INFINITY;
-        let mut to_best = f64::INFINITY;
-        let mut inspect = |key: Key, c: &Car, s: &Support| -> Result<(), Error> {
-            body_contact::validate(c).map_err(|_| Error::InvalidGame)?;
-            if c.overturned() {
-                return Ok(());
-            }
-            let d = c.interaction_vehicle().gap(point);
-            if d > 1.8 {
-                return Ok(());
-            }
-            let support = tracked(c, s, world)?;
-            if body_contact::apart(foot.height, support.height) {
-                return Ok(());
-            }
-            if d < best_d {
-                best_d = d;
-                best = Some(key);
-                to_best = if c.two_wheel().is_some() {
-                    distance(c.x - point[0], c.y - point[1])
-                } else {
-                    d
-                };
-            }
-            Ok(())
-        };
-        // Exact gap first proves that an out-of-reach body cannot win or take
-        // priority over a reachable lying bag. Its unloaded support is irrelevant.
-        inspect(Key::Foreground, &game.car, &game.car_support)?;
-        for v in motion.loose() {
-            let v = v.vehicle();
-            inspect(Key::City(v.id()), &v.car, &v.support)?;
-        }
-        for a in traffic.agents() {
-            let v = a.vehicle();
-            inspect(Key::City(v.id()), &v.car, &v.support)?;
-        }
-        let mut near = 2.;
-        for b in bags {
-            let d = distance(b.x - point[0], b.y - point[1]);
-            if d < near {
-                near = d;
-            }
-        }
-        if near < 2. && (best.is_none() || best_d > 1.8 || near <= to_best) {
-            return Err(Error::BagInteractionRequired);
-        }
-        if best_d > 1.8 {
-            return Ok(MountAction::None);
-        }
+        let best = select_loose(game, motion, traffic, world, bags)?;
+        self.mount_selected_cycle(game, motion, world, best, look)
+    }
+    pub(super) fn mount_selected_cycle(
+        &mut self,
+        game: &mut Game,
+        motion: &mut NativeMotion,
+        world: &impl Ground,
+        best: Option<Key>,
+        look: Look,
+    ) -> Result<MountAction, Error> {
         match best {
             Some(Key::Foreground) => Ok(MountAction::Hatch),
             Some(Key::City(id)) => {
