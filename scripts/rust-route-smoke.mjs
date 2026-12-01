@@ -20,7 +20,9 @@ const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
 const fast = process.argv.includes('--fast');
 const radioCheck = process.argv.includes('--radio-check');
+const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 assert(!(fast && radioCheck), 'live radio requires real output and wall time');
+assert(!(radioCheck && occupiedRestoreCheck), 'select one occupied restore scenario');
 const expectedSamples = Number(option('samples') ?? 4);
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out), 'fresh evidence only');
@@ -141,6 +143,24 @@ async function stop() {
 }
 const fixed=fixedStepper({call,validate:valid,fast});
 const steps=fixed.step;
+async function menuReload(label) {
+  await call({op:'pause_menu',action:'toggle'});
+  let s;
+  for(let i=0;i<5;i++) {
+    s=await call({op:'status'});
+    if(s.pause_menu.state.selected===2)break;
+    await call({op:'pause_menu',action:'down'});
+  }
+  await call({op:'pause_menu',action:'activate'});
+  const until=Date.now()+15000;
+  do { s=await call({op:'status'}); if(s.saved_games.operation==='Idle'&&s.saved_games.state.selected_slot==='hand:1')break; await sleep(30); } while(Date.now()<until);
+  assert.equal(s.saved_games.state.selected_slot,'hand:1');
+  await call({op:'saved_games',action:'activate'});
+  await call({op:'saved_games',action:'activate'});
+  s=await ready(label);
+  assert.equal(s.pause_menu.state.notice,'Loaded');
+  return s;
+}
 async function capture(name, view) {
   if (view) {
     await call({op: 'view', view});
@@ -260,7 +280,36 @@ try {
   }
   assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
   record('occupied-physical-hatch', s);
-  if (radioCheck) {
+  if (occupiedRestoreCheck) {
+    s=await saved('hand:1');
+    const file=slot=>join(profile,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
+    const raw=readFileSync(file('hand:1'),'utf8'),savedData=JSON.parse(raw);
+    const generation=s.graphics.generation;
+    function restored(s) {
+      assert(s.game.driving&&!s.game.boarding.play,'source restore did not quick-seat before stepping');
+      assert.equal(s.progress.clock,savedData.clock,'restore advanced saved time');
+      assert.equal(s.game.elapsed,0,'restore required hidden simulation steps');
+      assert.equal(s.game.car.class,'hatch');
+    }
+    s=await menuReload('occupied-menu-load');restored(s);
+    assert.equal(s.graphics.generation,generation,'menu restore recreated GPU');
+    assert.equal(readFileSync(file('auto'),'utf8'),raw,'menu restore rewrote source save');
+    await capture('quick-menu-third','third');record('quick-menu-seated',s);
+    await stop();
+    s=await start(['--resume','hand:1']);restored(s);
+    await capture('quick-process-top','overhead');record('quick-process-seated',s);
+    s=await call({op:'interact'});
+    assert(s.game.driving&&s.game.boarding.play?.kind==='out','ordinary E exit skipped source timing');
+    for(let i=0;i<360&&(s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
+    assert(!s.game.driving&&!s.game.boarding.play,'ordinary timed exit failed after quick restore');
+    await capture('quick-restored-pedestrian-eye','eye');
+    await stop();
+    writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
+      performance_qualified:false,audio_output_checked:!fast,fast_correctness:fast,
+      scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
+      binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
+    console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
+  } else if (radioCheck) {
     const result = await checkRadio({call,step:steps,shot:capture,mark:record,profile});
     s = result.state;
     const station = result.receipt.remembered_station;
@@ -282,38 +331,27 @@ try {
     assert.equal(JSON.parse(raw).car.radio, station, 'actual station write missing from occupied save');
     const context = s.audio_preferences.radio.context;
     const generation = s.graphics.generation;
-    await call({op:'pause_menu',action:'toggle'});
-    for(let i=0;i<5;i++) {
-      s=await call({op:'status'});
-      if(s.pause_menu.state.selected===2)break;
-      await call({op:'pause_menu',action:'down'});
-    }
-    await call({op:'pause_menu',action:'activate'});
-    const until=Date.now()+15000;
-    do { s=await call({op:'status'}); if(s.saved_games.operation==='Idle'&&s.saved_games.state.selected_slot==='hand:1')break; await sleep(30); } while(Date.now()<until);
-    assert.equal(s.saved_games.state.selected_slot,'hand:1');
-    await call({op:'saved_games',action:'activate'});
-    await call({op:'saved_games',action:'activate'});
-    s=await ready('radio-menu-load');
-    assert.equal(s.pause_menu.state.notice,'Loaded');
+    s=await menuReload('radio-menu-load');
     assert.equal(readFileSync(file('auto'),'utf8'),raw,'menu load changed the exact source document');
     assert.equal(s.graphics.generation,generation,'page-equivalent audio reload recreated the GPU');
     assert.notEqual(s.audio_preferences.radio.context,context,'menu load retained the old radio context');
-    for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
-    assert(s.game.driving&&!s.game.boarding.play);
+    assert(s.game.driving&&!s.game.boarding.play,'menu restore must source quick-seat before any simulation step');
+    assert.equal(s.progress.clock,JSON.parse(raw).clock,'menu restore advanced the saved clock');
+    assert(s.ambience.attached,'loaded Sound lost its immutable ambience bank');
+    // The scripted host has not submitted a producer frame yet. Observe quick
+    // seating/clock first, then let the actual audio frame bind its saved owner.
+    await radioPlaying('menu reload');
     assert.equal(s.audio_preferences.radio_car_station,station);
     assert.equal(s.audio_preferences.radio_station_index,station);
-    assert(s.ambience.attached,'loaded Sound lost its immutable ambience bank');
-    await radioPlaying('menu reload');
     record('radio-menu-reloaded',s);
     await capture('radio-menu-reloaded','third');
     await stop();
     s=await start(['--resume','hand:1']);
-    for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
-    assert(s.game.driving&&!s.game.boarding.play);
+    assert(s.game.driving&&!s.game.boarding.play,'fresh restore must source quick-seat before any simulation step');
+    assert.equal(s.progress.clock,JSON.parse(raw).clock,'fresh restore advanced the saved clock');
+    await radioPlaying('fresh process resume');
     assert.equal(s.audio_preferences.radio_car_station,station);
     assert.equal(s.audio_preferences.radio_station_index,station);
-    await radioPlaying('fresh process resume');
     await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,

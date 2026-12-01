@@ -80,7 +80,8 @@ clean-machine and release acceptance remain open. Its original Hatch restore
 uses the native timed-entry path; source resume uses quick seating, a remaining
 parity gap in that artifact that must not be hidden by its receipt. Current
 source now quick-seats Hatch restore through the shared interaction controller;
-save checks pass, with a rebuilt device receipt still pending.
+save checks and rebuilt native immediate menu/fresh seating, exact-clock and
+ordinary timed-exit device receipt pass. The old portable artifact stays versioned.
 
 The [native minimap](rust-native-minimap.md) now connects actual loaded roads and
 the occupied actor's heading, with cycle dismount/remount, streamed boundary,

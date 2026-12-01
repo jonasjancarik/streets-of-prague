@@ -141,8 +141,14 @@ not evidence that TypeScript requires an animated resume.
 
 Current source now uses the shared `Game::interact_quick` path for Hatch cold
 restore, without advancing simulation time or starting GetIn. All 19 native save
-checks and strict native all-target Clippy pass. The immutable preview above is
-unchanged; a new release build and device resume receipt are still required.
+checks and strict native all-target Clippy pass. Rebuilt native receipt
+`1796083382135-31900`, binary
+`4fa6d5b09be9e85fd1e6a6d232dea47909ef132df4a993364229862b2296bb59`,
+passes immediate menu and fresh-process seating at the exact saved clock with
+zero hidden simulation steps, then ordinary timed E exit and pedestrian Eye.
+TPV/overhead/Eye captures are recorded; the eye view was reviewed. This muted
+correctness run completes347 fixed steps with no readiness retries. The immutable
+portable artifact above is unchanged and still needs rebuilding for this fix.
 
 ## Local launcher smoke
 

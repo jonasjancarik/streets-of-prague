@@ -85,3 +85,11 @@ also passes the normal-timing wall receipt `1796082519779-26000`: actual mapped
 collision, recorded crash submission, callback progress, pause/no replay,
 ordinary exit and owned-process cleanup. Neither live check claims audible
 quality or frame performance.
+
+A later quick-Hatch-restore candidate (`4fa6d5b0…`) has no new full radio
+acceptance: receipt `1796083242906-45308` expected the new context's remembered
+owner before submitting its first producer frame (observer order corrected),
+and `1796083308693-14440` reached `NativeUnsupported` on the randomly selected
+Kiss media before reload. Both remain failed. Muted exact-clock quick-restore
+receipt `1796083382135-31900` qualifies that gameplay change separately; it
+does not convert those network/audio results into passes.
