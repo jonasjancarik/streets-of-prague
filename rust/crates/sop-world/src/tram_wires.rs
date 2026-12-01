@@ -325,6 +325,9 @@ pub fn landmark_solids(
 /// the ground (`onLevels.filter(l => l.level > 0)`) sorted by level, stable.
 pub trait Decks {
     fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     fn level(&self, deck: usize) -> i32;
     /// Source `l.grid.at(x, y)` is non-zero: the deck's own land mask.
     fn covers(&self, deck: usize, x: f64, y: f64) -> bool;
@@ -417,6 +420,12 @@ pub struct Counts {
     pub poles: u32,
     /// Span positions where no SLIDE offset had room for both ends.
     pub spans_without_room: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Preparation {
+    pub work: u64,
+    pub scratch_bytes: usize,
 }
 
 /// One tile's prepared wires: immutable, retained across GPU loss.
@@ -723,12 +732,13 @@ struct Builder<'a, T, G, C> {
     roads: &'a [Polygon],
     bounds: [f64; 4],
     work: u64,
+    work_limit: u64,
     out: PreparedWires,
 }
 impl<T: Fn(f64, f64) -> f64, G: Fn(f64, f64) -> f64, C: Fn() -> bool> Builder<'_, T, G, C> {
     fn charge(&mut self, n: u64) -> Result<(), Error> {
         self.work = self.work.saturating_add(n);
-        if self.work > MAX_WORK {
+        if self.work > self.work_limit {
             return Err(Error::Limit("work"));
         }
         Ok(())
@@ -986,6 +996,19 @@ pub fn prepare_with(
     terrain: impl Fn(f64, f64) -> f64,
     cancelled: impl Fn() -> bool,
 ) -> Result<PreparedWires, Error> {
+    prepare_with_work_limit(source, track, terrain, cancelled, MAX_WORK).map(|p| p.0)
+}
+/// Same source algorithm under a smaller host work envelope.
+pub fn prepare_with_work_limit(
+    source: &Source,
+    track: impl Fn(f64, f64) -> f64,
+    terrain: impl Fn(f64, f64) -> f64,
+    cancelled: impl Fn() -> bool,
+    work_limit: u64,
+) -> Result<(PreparedWires, Preparation), Error> {
+    if work_limit > MAX_WORK {
+        return Err(Error::Limit("host work"));
+    }
     source.validate()?;
     let mut b = Builder {
         track,
@@ -994,6 +1017,7 @@ pub fn prepare_with(
         roads: &source.roads,
         bounds: source.bounds,
         work: 0,
+        work_limit,
         out: PreparedWires::default(),
     };
     let rails = &source.tram;
@@ -1101,6 +1125,12 @@ pub fn prepare_with(
             along += len;
         }
     }
+    let preparation = Preparation {
+        work: b.work,
+        scratch_bytes: tracks.capacity() * std::mem::size_of::<Seg>()
+            + walls.capacity() * std::mem::size_of::<Seg>()
+            + placed.capacity() * std::mem::size_of::<Point>(),
+    };
     let mut out = b.out;
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
@@ -1122,7 +1152,7 @@ pub fn prepare_with(
     out.wires.shrink_to_fit();
     out.poles.shrink_to_fit();
     out.standing.shrink_to_fit();
-    Ok(out)
+    Ok((out, preparation))
 }
 
 /// sRGB hex to linear (three.js ColorManagement SRGBToLinear), as f32.

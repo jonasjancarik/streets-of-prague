@@ -322,6 +322,7 @@ mod tests {
         }
         PreparedTile {
             world: Arc::new(world),
+            source_digest: [0; 32],
             chunks: Vec::new(),
             facades: None,
             facade_chunks: Vec::new(),
@@ -332,6 +333,7 @@ mod tests {
             }),
             parking: Err("parking inputs absent from navigation fixture".into()),
             sound: Err("fixture has no effective source context".into()),
+            wires: Err(sop_world::native_wires::Error::UnreadySolids),
             source_context: None,
             cpu_budget_bytes: 1,
             encoded_bytes: 1,

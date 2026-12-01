@@ -880,6 +880,21 @@ impl World {
             self.index.reference(),
         )
     }
+    /// Actual declared native geometry/support inputs, without level-number
+    /// aliasing or inventing a terrain fallback for a missing deck.
+    pub(crate) fn declared_level(
+        &self,
+        index: usize,
+    ) -> Option<(&crate::levels::Level, &Structure)> {
+        Some((
+            self.levels.get(index)?,
+            self.tiles.first()?.metadata.structures.get(index)?,
+        ))
+    }
+    pub(crate) fn declared_level_sample(&self, index: usize, x: f64, y: f64) -> Option<f64> {
+        let (level, structure) = self.declared_level(index)?;
+        Some(self.unmasked_level_height(level, structure, x, y))
+    }
     fn add_bridges(&mut self) -> Result<()> {
         let tile = &self.tiles[0].metadata;
         let mut mesh = Mesh::default();

@@ -14,11 +14,18 @@ use serde::Deserialize;
 pub struct TileSources {
     known: bool,
     hus: Vec<Hus>,
+    solid: Vec<SolidLandmark>,
 }
+
 #[derive(Deserialize)]
 struct Landmark {
     name: String,
     tiles: Vec<String>,
+    polygons: Vec<Polygon>,
+    solid: Option<bool>,
+}
+struct SolidLandmark {
+    tiles: Vec<TileId>,
     polygons: Vec<Polygon>,
 }
 struct Hus {
@@ -35,6 +42,7 @@ impl TileSources {
             return Ok(Self {
                 known: true,
                 hus: Vec::new(),
+                solid: Vec::new(),
             });
         };
         ensure!(
@@ -70,37 +78,15 @@ impl TileSources {
             "landmark evidence exceeds record budget"
         );
         let mut hus = Vec::new();
+        let mut solid = Vec::new();
         for record in records {
             ensure!(
                 record.name.len() <= 4096 && record.tiles.len() <= 4096,
                 "landmark evidence exceeds text/reference budget"
             );
-            if record.name != "hus" {
+            if record.name != "hus" && record.solid != Some(true) {
                 continue;
             }
-            ensure!(hus.len() < 16, "Hus evidence exceeds record budget");
-            let ring = record
-                .polygons
-                .first()
-                .and_then(|p| p.first())
-                .filter(|r| !r.is_empty())
-                .ok_or_else(|| anyhow::anyhow!("Hus evidence has no outer ring"))?;
-            ensure!(
-                ring.len() <= 65536
-                    && ring
-                        .iter()
-                        .flatten()
-                        .all(|p| p.is_finite() && p.abs() <= 1e9),
-                "invalid Hus evidence ring"
-            );
-            // Actual geo.centroid sums first, then divides, in source order.
-            let mut center = [0., 0.];
-            for p in ring {
-                center[0] += p[0];
-                center[1] += p[1];
-            }
-            center[0] /= ring.len() as f64;
-            center[1] /= ring.len() as f64;
             let tiles = record
                 .tiles
                 .into_iter()
@@ -116,16 +102,90 @@ impl TileSources {
                     );
                     Ok(id)
                 })
-                .collect::<Result<_>>()?;
-            hus.push(Hus { tiles, center });
+                .collect::<Result<Vec<_>>>()?;
+            if record.name == "hus" {
+                ensure!(hus.len() < 16, "Hus evidence exceeds record budget");
+                let ring = record
+                    .polygons
+                    .first()
+                    .and_then(|p| p.first())
+                    .filter(|r| !r.is_empty())
+                    .ok_or_else(|| anyhow::anyhow!("Hus evidence has no outer ring"))?;
+                ensure!(
+                    ring.len() <= 65536
+                        && ring
+                            .iter()
+                            .flatten()
+                            .all(|v| v.is_finite() && v.abs() <= 1e9),
+                    "invalid Hus evidence ring"
+                );
+                let mut center = [0., 0.];
+                for p in ring {
+                    center[0] += p[0];
+                    center[1] += p[1];
+                }
+                center[0] /= ring.len() as f64;
+                center[1] /= ring.len() as f64;
+                hus.push(Hus {
+                    tiles: tiles.clone(),
+                    center,
+                });
+            }
+            if record.solid == Some(true) {
+                ensure!(
+                    record.polygons.len() <= 16384
+                        && record.polygons.iter().all(|p| !p.is_empty()
+                            && p.len() <= 16384
+                            && p.iter().all(|r| r.len() <= 65536
+                                && r.iter().flatten().all(|v| v.is_finite() && v.abs() <= 1e9))),
+                    "invalid solid landmark geometry"
+                );
+                solid.push(SolidLandmark {
+                    tiles,
+                    polygons: record.polygons,
+                });
+            }
         }
-        Ok(Self { known: true, hus })
+        let result = Self {
+            known: true,
+            hus,
+            solid,
+        };
+        ensure!(
+            result.retained_bytes() <= 16 * bytes.len() + std::mem::size_of::<Self>(),
+            "landmark retained capacity budget"
+        );
+        Ok(result)
+    }
+    pub(crate) fn wire_solids(&self, id: TileId) -> Result<impl Iterator<Item = &Polygon>> {
+        ensure!(self.known, "landmark solid manifest unavailable");
+        Ok(self
+            .solid
+            .iter()
+            .filter(move |s| s.tiles.contains(&id))
+            .flat_map(|s| &s.polygons))
     }
     pub fn known(&self) -> bool {
         self.known
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            + self.solid.capacity() * std::mem::size_of::<SolidLandmark>()
+            + self
+                .solid
+                .iter()
+                .map(|s| {
+                    s.tiles.capacity() * std::mem::size_of::<TileId>()
+                        + s.polygons.capacity() * std::mem::size_of::<Polygon>()
+                        + s.polygons
+                            .iter()
+                            .map(|p| {
+                                p.capacity() * std::mem::size_of::<Vec<[f64; 2]>>()
+                                    + p.iter().map(|r| r.capacity() * 16).sum::<usize>()
+                            })
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
             + self.hus.capacity() * std::mem::size_of::<Hus>()
             + self
                 .hus
@@ -159,5 +219,43 @@ impl TileSources {
                 hus_memorial: Override::CheckedNotAffected,
             },
         )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn existing_source_manifest_cases_keep_actual_solid_geometry_and_order() {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../tests/fixtures/tile-sources.json"))
+                .unwrap();
+        let mut selected = 0;
+        for case in fixture["cases"].as_array().unwrap() {
+            let manifest = (!case["landmarks"].is_null())
+                .then(|| serde_json::to_vec(&case["landmarks"]).unwrap());
+            let source = TileSources::decode(manifest.as_deref()).unwrap();
+            let key = case["key"].as_str().unwrap();
+            let (i, j) = key.split_once('_').unwrap();
+            let expected: Vec<Polygon> = case["landmarks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|l| {
+                    l["solid"] == true && l["tiles"].as_array().unwrap().iter().any(|k| k == key)
+                })
+                .flat_map(|l| l["polygons"].as_array().unwrap())
+                .map(|p| serde_json::from_value(p.clone()).unwrap())
+                .collect();
+            let actual: Vec<_> = source
+                .wire_solids(TileId(i.parse().unwrap(), j.parse().unwrap()))
+                .unwrap()
+                .cloned()
+                .collect();
+            assert_eq!(actual, expected);
+            selected += expected.len();
+        }
+        assert!(selected > 0);
+        assert!(TileSources::default().wire_solids(TileId(0, 0)).is_err());
     }
 }

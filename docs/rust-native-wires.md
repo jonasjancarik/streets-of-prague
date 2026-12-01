@@ -16,8 +16,9 @@ streaming and the renderer, then run the device scenario.
 | `rust/crates/sop-render/tests/tram_wires.rs` | Carrier: naga validation for all profiles; bank ownership, caps, retirement, culling, zero-allocation visit. |
 | `rust/tests/tram-wires-oracle.mjs` and `rust/tests/fixtures/tram-wires.json` | Runs the actual `src/wires.ts` under Node 24 on 16 real tile cases. |
 
-Neither module is declared in a `lib.rs` yet. Each carrier compiles its module with
-`#[path]`.
+The world module is exported, with `native_wires` providing the actual cold-worker
+adapter below. Renderer installation and live device qualification remain Root-owned.
+The original component carriers still use `#[path]` to preserve their checkpoint.
 
 ## What is preserved from the source
 
@@ -59,7 +60,7 @@ Neither module is declared in a `lib.rs` yet. Each carrier compiles its module w
     atmosphere profile
   - linear colours match three.js `Color` exactly (checked in the fixture)
 
-## CPU API (`sop_world::tram_wires` once exported)
+## CPU API (`sop_world::tram_wires`)
 
 ```rust
 let solids = tram_wires::landmark_solids(landmarks_json_or_none, i, j)?;   // tiles.ts marks
@@ -164,7 +165,8 @@ are recorded, and the test fails if the local data changes.
   Root must provide samplers proven equal to these, possibly `ground_height::Owned::sample`
   and `levels`/`World::raw_level_height`. This slice does not claim that equivalence. The
   oracle uses analytic heights.
-- **Landmark solids:** `TileSources` does not keep them yet.
+- **Landmark solids:** `TileSources` now retains actual solid polygons in source
+  manifest order under its existing caps and accounts their nested capacities.
 - **Shadows:** the source casts shadows from wires and poles. The native renderer has no
   shadow pass yet.
 - **Knocked-down poles:** posts, collision, the falling body and collapsing span ranges are
@@ -173,3 +175,72 @@ are recorded, and the test fails if the local data changes.
 - **Device scenario:** the native TPV walk and drive along the tracks at eye height and
   overhead, streaming retirement and GPU recovery belong to Root. No GPU, game or
   performance run was made here.
+
+## NativeKnown cold-worker checkpoint
+
+The new exported native_wires module consumes the actual World sampler used by
+native geometry/support, including its real TIN/terrain/grade composition and
+individual declared deck masks+grid/ramps/grades. It does NOT certify complete
+Source hAt parity (road-profile/surface/bridge-walk/kerb installation remains a
+separate native-world gap). Native heights already use the native map-reference
+coordinate frame; no extra reference offset or analytic replacement is added.
+
+PreparedTile now retains source_digest (fingerprint of exact original encoded
+metadata/height/IPR/TIN/levels) and wires: Result<Arc<native_wires::Receipt>,Error>.
+Receipt.geometry is the original PreparedWires packet, with actual tile/JSON
+fingerprint, NativeKnown profile, work count and owns_world identity check.
+Errors keep usable coarse geometry; missing source manifests and unsupported
+coverage are errors, never empty placements. Actual absent optional landmark
+manifest is certified only through existing TileSources::fetch/decode(None).
+
+Root's bounded follow-up worker seam:
+
+1. Capture actual current Cache Tickets and payloads, and construct at most8
+   native_wires::Coverage::from_prepared(ticket,payload) values. Each owns only
+   a temporary World Arc for the CPU job; account temporary_bytes until completion,
+   including retirement during that job. Require actual adjacent same-index owners.
+2. Call TileBytes::build_with_sources_and_coverage(index,sources,&coverage,cancelled).
+   Existing build/build_with_sources wrappers use empty coverage; the additive
+   build_with_sources_cancellable also retains that default.
+3. Validate returned receipt.neighbors() ticket+source_digest values against the
+   captured/current cache before publication, plus normal home ticket admission.
+   No ticket/revision is invented by preparation. Cancelled discards the whole job.
+4. Install geometry.wires/poles/bounds in the retained renderer bank under the home
+   ticket; retire/recover with that ticket and the CPU receipt. Missing wires do
+   not block the ordinary native collision/coarse tile.
+
+Coverage is closed only over real owned geometry domains, home first then actual
+neighbors. Unknown samples never reach World's outside-zero fallback. Declared
+decks retain source absent/empty/present deckRails semantics and stable positive
+level order. Neighbor Worlds are NOT kept in baked output: only bounded value
+provenance remains. Home World is already owned by PreparedTile.
+
+The first real2_2 cold attempt correctly refused a rosette sample at
+[-108.77318377796888,-24.50420747960711],0.323m west of its home box. Supplying the
+actual1_2 native World resolves this:900wire vertices,4956pole/rosette vertices,
+19standing poles,1,234,209charged work in the focused check. No rounding/clamp or
+zero-height substitute was added. The test verifies real pole ground heights,
+foreign neighbor refusal, genuine empty2_1, missing-manifest refusal, cancellation
+and that retiring the neighbor releases its World after baking.
+
+The existing100M host work envelope is partitioned between the kernel and native
+height/deck probes, after cold input work. Standalone400M remains unchanged for
+its original component entry points; it is not the host allowance. Scratch,
+output capacities, source copies, temporary pinned inputs and old/new staging
+are preflighted under the existing tile byte cap. No budget or geometry density
+is raised/reduced, and this introduces no per-frame preparation work. The original
+16tile source oracle is unchanged; native CPU checks are not device qualification.
+
+The optional retry may instead avoid rebuilding the coarse World entirely:
+TileBytes::prepare_wires_for_existing_world(&self,index,sources,&home_snapshot,
+&neighbor_snapshots,cancelled) accepts a minimal home Coverage captured from the
+actual home ticket/payload. It verifies all original encoded component fingerprints,
+tile/bounds and immutable index owner BEFORE sampling, then uses that exact home
+World Arc. No full PreparedTile/chunk clone or cache payload mutation occurs.
+The typed result is Arc<Receipt>; Root's bounded per-ticket fine sidebank can own
+it until retirement, validating home ownership, digest and captured neighbor
+provenance at publication. Temporary Coverage snapshots stay in the CPU job only. The baked receipt keeps
+only the same home World owner already present in its cache payload; neighbor
+Worlds are never retained by the output.
+The focused regression confirms equal geometry over the same original World and
+refuses changed encoded heights or a foreign map owner without any coarse loss.

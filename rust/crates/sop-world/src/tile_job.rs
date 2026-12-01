@@ -24,6 +24,7 @@ pub struct TileBytes {
 }
 pub struct PreparedTile {
     pub world: Arc<World>,
+    pub source_digest: [u8; 32],
     pub chunks: Vec<crate::chunks::Chunk>,
     /// Immutable CPU cache survives GPU loss; the host prepares GPU resources.
     pub facades: Option<Arc<crate::facade_route::PreparedTile>>,
@@ -37,6 +38,7 @@ pub struct PreparedTile {
     /// placement. A malformed receipt never changes collision/render decoding.
     pub parking: Result<crate::parking_inputs::Receipt, String>,
     pub sound: Result<crate::sound_surface::PreparedTile, String>,
+    pub wires: Result<Arc<crate::native_wires::Receipt>, crate::native_wires::Error>,
     /// Shared map-wide evidence is counted once by the owning host.
     pub source_context: Option<Arc<crate::tile_sources::TileSources>>,
     /// Conservative accounting includes a 16x metadata allowance for serde's
@@ -161,6 +163,95 @@ impl TileBytes {
         .await
         .map_err(|e: anyhow::Error| format!("{e:#}"));
     }
+    fn source_digest(&self) -> [u8; 32] {
+        let mut identity = [0u8; 161];
+        identity[0] = u8::from(self.ipr.is_some())
+            | u8::from(self.tin.is_some()) << 1
+            | u8::from(self.levels.is_some()) << 2;
+        for (slot, bytes) in identity[1..].as_chunks_mut::<32>().0.iter_mut().zip([
+            Some(self.metadata.as_slice()),
+            Some(self.heights.as_slice()),
+            self.ipr.as_deref(),
+            self.tin.as_deref(),
+            self.levels.as_deref(),
+        ]) {
+            if let Some(bytes) = bytes {
+                slot.copy_from_slice(&crate::asset_hash::sha256(bytes));
+            }
+        }
+        crate::asset_hash::sha256(&identity)
+    }
+    /// A bounded optional fine job over the EXISTING immutable native World.
+    /// Home/neighbor snapshots pin only source owners, never copy coarse chunks.
+    pub fn prepare_wires_for_existing_world(
+        &self,
+        index: Arc<MapIndex>,
+        sources: Option<Arc<crate::tile_sources::TileSources>>,
+        home: &crate::native_wires::Coverage,
+        coverage: &[crate::native_wires::Coverage],
+        cancelled: impl Fn() -> bool,
+    ) -> std::result::Result<Arc<crate::native_wires::Receipt>, crate::native_wires::Error> {
+        use crate::native_wires::Error;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let world = home.world();
+        let meta = &world
+            .tiles
+            .first()
+            .ok_or(Error::Invalid("home tile"))?
+            .metadata;
+        if !Arc::ptr_eq(&index, &world.index)
+            || self.id != home.provenance().ticket.tile
+            || self.id != TileId(meta.i, meta.j)
+        {
+            return Err(Error::Invalid("home tile/index identity"));
+        }
+        let encoded = checked_bytes([
+            self.metadata.capacity(),
+            self.heights.capacity(),
+            self.ipr.as_ref().map_or(0, Vec::capacity),
+            self.tin.as_ref().map_or(0, Vec::capacity),
+            self.levels.as_ref().map_or(0, Vec::capacity),
+            self.facade_staging_bytes,
+        ])
+        .map_err(|_| Error::Limit)?;
+        let decoded_bound = if self.metadata.starts_with(&[0x1f, 0x8b, 8]) {
+            crate::MAX_ASSET_BYTES
+        } else {
+            self.metadata.len()
+        };
+        checked_bytes([home.temporary_bytes(), encoded, decoded_bound])
+            .map_err(|_| Error::Limit)?;
+        let digest = self.source_digest();
+        if digest != home.provenance().source_digest {
+            return Err(Error::Invalid("home source digest"));
+        }
+        let raw = unpack(&self.metadata).map_err(|_| Error::Invalid("home metadata encoding"))?;
+        #[derive(serde::Deserialize)]
+        struct Identity {
+            i: u32,
+            j: u32,
+            r#box: [f64; 4],
+        }
+        let identity: Identity =
+            serde_json::from_slice(&raw).map_err(|_| Error::Invalid("home metadata"))?;
+        if TileId(identity.i, identity.j) != self.id || identity.r#box != meta.r#box {
+            return Err(Error::Invalid("home metadata identity"));
+        }
+        let staging = checked_bytes([home.temporary_bytes(), encoded, raw.capacity()])
+            .map_err(|_| Error::Limit)?;
+        crate::native_wires::prepare(
+            Arc::clone(world),
+            &raw,
+            sources.as_deref(),
+            staging,
+            coverage,
+            digest,
+            cancelled,
+        )
+        .map(Arc::new)
+    }
     pub fn build(self, index: Arc<MapIndex>) -> Result<PreparedTile> {
         self.build_with_sources(index, None)
     }
@@ -169,6 +260,25 @@ impl TileBytes {
         index: Arc<MapIndex>,
         sources: Option<Arc<crate::tile_sources::TileSources>>,
     ) -> Result<PreparedTile> {
+        self.build_with_sources_cancellable(index, sources, || false)
+    }
+    pub fn build_with_sources_cancellable(
+        self,
+        index: Arc<MapIndex>,
+        sources: Option<Arc<crate::tile_sources::TileSources>>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PreparedTile> {
+        self.build_with_sources_and_coverage(index, sources, &[], cancelled)
+    }
+    pub fn build_with_sources_and_coverage(
+        self,
+        index: Arc<MapIndex>,
+        sources: Option<Arc<crate::tile_sources::TileSources>>,
+        coverage: &[crate::native_wires::Coverage],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PreparedTile> {
+        ensure!(!cancelled(), "tile preparation cancelled");
+        let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
         let metadata_budget = decoded_metadata
             .len()
@@ -341,8 +451,31 @@ impl TileBytes {
                 .sum(),
             facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
         ])?;
+        ensure!(!cancelled(), "tile preparation cancelled");
+        let world = Arc::new(world);
+        let wires = crate::native_wires::prepare(
+            Arc::clone(&world),
+            &decoded_metadata,
+            sources.as_deref(),
+            cpu_budget_bytes,
+            coverage,
+            source_digest,
+            &cancelled,
+        );
+        if matches!(wires, Err(crate::native_wires::Error::Cancelled)) {
+            anyhow::bail!("tile preparation cancelled");
+        }
+        let wires = wires.map(Arc::new);
+        let cpu_budget_bytes = checked_bytes([
+            cpu_budget_bytes,
+            wires
+                .as_ref()
+                .map_or(0, |w| w.retained_bytes() + w.staging_bytes()),
+        ])?;
+        ensure!(!cancelled(), "tile preparation cancelled");
         Ok(PreparedTile {
-            world: Arc::new(world),
+            world,
+            source_digest,
             chunks,
             facades,
             facade_chunks,
@@ -350,6 +483,7 @@ impl TileBytes {
             navigation,
             parking,
             sound,
+            wires,
             source_context: sources,
             cpu_budget_bytes,
             encoded_bytes: self.encoded_bytes,
