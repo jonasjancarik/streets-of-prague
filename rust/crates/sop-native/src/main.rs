@@ -4939,7 +4939,9 @@ impl App {
             self.window.as_ref().unwrap().request_redraw();
             return;
         }
-        if self.metro_trip.active() && !self.pause_menu.is_open() {
+        // Keep the existing ordinary save and native pause-menu dispatch reachable.
+        // Escape remains Metro Back, while P opens the normal pause/menu.
+        if self.metro_trip.active() && !self.pause_menu.is_open() && !matches!(key,KeyCode::F5|KeyCode::KeyP) {
             if state==ElementState::Pressed && let Err(e)=self.metro_key(key,repeat){tracing::warn!(%e,"Metro input refused");}
             self.keys.clear();self.input=Default::default();if let Some(w)=&self.window{w.request_redraw();}return;
         }

@@ -142,7 +142,11 @@ traffic, Crowd and coherent Source atmosphere; there is no new gameplay flag.
 Ordinary E within the actual Source strict5m entrance range opens the panel.
 W/S or arrows select a ticket/station, A/D changes line, 1..4 buys the genuine
 ticket, E/Enter/Space confirms, and Escape returns to the street before a trip.
-Non-repeat E/Enter/Space skips an ongoing ride; repeat does not. The ordinary
+Non-repeat E/Enter/Space skips an ongoing ride; repeat does not. P reaches the
+existing native pause/menu handler in every Metro phase, and F5 reaches the
+existing ordinary request_save(None) path (non-repeat presses only, retaining
+all menu/restore/save-settled guards). Escape keeps Source Metro Back behavior,
+so it does not open the pause menu during Ride. The ordinary
 input dispatcher and additive scripted `Metro {key,repeat}` use that same handler.
 The unsupported without-ticket inspector route stays closed with a concise
 ticket requirement; it does not spend, invent inspection, or throw a fatal app
@@ -215,7 +219,9 @@ arrival receipt, ticket/money/Clock source saves, menu/fresh resume and two clea
 owned processes. It records source/data/binary hashes, exact fixed1/60 stepping,
 bounded route replies/control summaries and all failures. Metro host ticks during
 the hold are not claimed as physics steps or a frame-rate benchmark. Root owns
-the actual game/device run and top/pedestrian-Eye visual review.
+the actual game/device run and top/pedestrian-Eye visual review. Its scripted
+pause action is software coverage, not physical keyboard/gamepad proof; the
+actual F5/P dispatch has also been checked read-only through native_key.
 
 The CPU shader/layout check and strict Native/Render all-target checks pass.
 The actual-data observer preflight passes without starting a game/device. Paid

@@ -744,6 +744,14 @@ impl State {
                 );
             }
         }
+        self.rows.push(
+            if cs {
+                "P nabidka - F5 ulozit"
+            } else {
+                "P menu - F5 save"
+            }
+            .into(),
+        );
         ensure!(
             self.rows.len() <= 32 && self.rows.iter().all(|r| r.chars().count() <= 128),
             "Metro HUD bounds"
