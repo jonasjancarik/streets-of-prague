@@ -1,0 +1,125 @@
+// Focused mapped signal-head scene. Root runs the real child under GameLock.
+// CPU --self-test never reads an executable, takes a device lease or spawns.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import ts from 'typescript';
+import {command as send} from './rust-control.mjs';
+import {checkIn} from './game-lock.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
+import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
+import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
+const root=resolve(import.meta.dirname,'..');
+const START=[-185,-45],CAR=[-185.4,-42.2],PED=[-187,-18.5];
+const CAR_ID='1235949541>2100509959>0',PED_ID='2100509959>1235949541>0';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').update(b).digest('hex');
+const wrap=n=>Math.atan2(Math.sin(n),Math.cos(n));
+const file=(dir,slot)=>join(dir,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
+function read(path,max=16*1024*1024){const s=statSync(path);assert(s.isFile()&&s.size<=max,`bounded file: ${path}`);return readFileSync(path);}
+function json(path,data){const text=JSON.stringify(data,null,2);assert(Buffer.byteLength(text)<16*1024*1024,'evidence bound');writeFileSync(path,text);}
+function ring(p,points){let inside=false;for(let i=0,j=points.length-1;i<points.length;j=i++){const a=points[i],b=points[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;}
+const polygon=(p,rings)=>rings.reduce((inside,r)=>inside!==ring(p,r),false);
+
+export function auditSource(){
+  const paths=['public/data/ujezd_now/index.json','public/data/ujezd_now/signals.json','public/data/ujezd_now/tiles/1_2.json','src/signals.ts','src/car.ts'];
+  const bytes=paths.map(p=>read(join(root,p))),[index,data,tile]=bytes.slice(0,3).map(b=>JSON.parse(b));
+  assert.equal(index.area,'ujezd');assert.equal(index.tile,250);assert.deepEqual(tile.box,[-358.45,-56.12,-108.45,193.88]);
+  assert.deepEqual(data.edges[CAR_ID].slice(3),CAR);assert.deepEqual(data.walk[PED_ID].slice(2,4),PED);
+  assert.equal(data.walk[PED_ID].length,5);assert(!Object.hasOwn(tile,'solid'),'explicit solid field changed; re-audit instead of assuming clear');
+  const pavement=p=>(tile.roads.pavement??[]).some(poly=>polygon(p,poly));
+  const building=p=>tile.buildings.some(b=>(b.minh??0)<=.9&&polygon(p,b.rings));
+  const hatch=[START[0]-2,START[1]+5],hatchCorners=[[-.875,-1.95],[.875,-1.95],[-.875,1.95],[.875,1.95]].map(p=>[hatch[0]+p[0],hatch[1]+p[1]]);
+  assert(bytes[4].toString().includes('hatch: { L: 3.9, W: 1.75'),'actual starter Hatch dimensions changed');
+  // Outline proof only. Native World ready/finite/solid/camera remains mandatory.
+  for(const p of [START,hatch,...hatchCorners])assert(!building(p),'cold walker/Hatch footprint enters actual building outline');
+  assert(pavement(START)&&pavement(hatch),'actual starter centres left source pavement');
+  const path=[START,[-185,-40],[-187,-34],[-186.3,-21]],samples=[];
+  for(let i=1;i<path.length;i++)for(let j=0;j<=24;j++){const t=j/24,p=path[i].map((n,k)=>path[i-1][k]+(n-path[i-1][k])*t);assert(pavement(p)&&!building(p),'ordinary approach left actual pavement/clear outlines');samples.push(p);}
+  // Both ordinary north-facing and south-facing TPV retract rays, not a camera
+  // pose override. Actual camera collision/readiness is checked on the child.
+  for(const p of path)for(const d of [-1,1])for(let n=0;n<=10;n++)assert(!building([p[0],p[1]+d*n*.5]),'TPV look ray enters a source building outline');
+  const ast=ts.createSourceFile('signals.ts',bytes[3].toString(),ts.ScriptTarget.Latest,true);
+  const names=['GREEN','AMBER','RED','READY','AMBER_T','CLEAR','READY_T'];
+  const declarations=ast.statements.flatMap(s=>ts.isVariableStatement(s)?s.declarationList.declarations.filter(d=>names.includes(d.name.getText(ast))).map(d=>'const '+d.getText(ast)+';'):ts.isFunctionDeclaration(s)&&s.name?.text==='light'?[s.getText(ast).replace(/^export /,'')]:[]).join('\n');
+  const code=ts.transpileModule(declarations+'\nreturn {light,GREEN,AMBER,RED,READY};',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const oracle=new Function(code)();assert.equal(typeof oracle.light,'function');
+  const labels=new Map(['GREEN','AMBER','RED','READY'].map(n=>[oracle[n],n.toLowerCase()]));
+  const phase=(junction,phase,time)=>{const [g0,g1,offset]=data.junctions[junction];return labels.get(oracle.light({j:{g0,g1,offset},phase},time));};
+  const heads=[];
+  for(const [id,[stop,junction,p,...xy]]of Object.entries(data.edges)){assert(xy.length>0&&xy.length%2===0,'observer requires actual surveyed car poles');for(let i=0;i<xy.length;i+=2)heads.push({id,walk:false,point:xy.slice(i,i+2),junction,phase:p,ordinal:i/2,stop});}
+  for(const [id,row]of Object.entries(data.walk))for(let i=0;i<row.length;i+=5){const [junction,p,x,y]=row.slice(i,i+5);heads.push({id,walk:true,point:[x,y],junction,phase:p,ordinal:i/5});}
+  return{index,data,heads,phase,proof:{scope:'actual source outlines only; live Native World/support/camera qualification still required',files:Object.fromEntries(paths.map((p,i)=>[p,hash(bytes[i])])),tile:[1,2],walker:START,hatch,hatch_corners:hatchCorners,ordinary_path:path,sample_count:samples.length,targets:{car:{id:CAR_ID,point:CAR},pedestrian:{id:PED_ID,point:PED}},source_light_extraction_sha256:hash(code)}};
+}
+export function checkPacket(s,source,{capture=false,view}={}){
+  const h=s.signal_heads;assert(h?.source_ready&&h.gpu_ready,'authentic signal head model/GPU bank unavailable');
+  for(const k of ['source_error','gpu_error','view_error'])assert.equal(h[k],null,`${k}: ${h[k]}`);
+  assert(h.source_cpu_bytes>0&&h.gpu_bytes>0);assert(h.placement?.heads>0&&h.placement.drawn>0);
+  assert.equal(h.placement.pending_road,0);assert.equal(h.placement.pending_height,0,'mapped head height unready');
+  assert(Array.isArray(h.instances)&&h.instances.length>0&&h.instances.length<=800);
+  assert.equal(new Set(h.instances.map(p=>p.key)).size,h.instances.length,'duplicate live head key');
+  assert(s.traffic_signals?.ready&&!s.traffic_signals.pending&&s.traffic_signals.error===null);
+  assert.deepEqual(s.traffic_signals.source_hash,[...Buffer.from(source.proof.files['public/data/ujezd_now/signals.json'],'hex')]);
+  const clock=capture?s.progress.clock:h.render.time;assert(Number.isFinite(clock),'actual packet clock absent');
+  for(const p of h.instances){assert(Number.isSafeInteger(p.key)&&p.key>0,'unrepresentable render lifetime key');assert(p.root.length===4&&p.root.every(r=>r.length===4&&r.every(Number.isFinite)));
+    const matches=source.heads.filter(q=>q.walk===p.walk&&Math.hypot(q.point[0]-p.root[3][0],q.point[1]+p.root[3][2])<1e-5);
+    assert(matches.length>0,'packet contains an unauthored head position');assert(matches.some(q=>source.phase(q.junction,q.phase,clock)===p.phase),'packet differs from actual source light at its clock');}
+  for(const [walk,point]of [[false,CAR],[true,PED]])assert(h.instances.some(p=>p.walk===walk&&Math.hypot(p.root[3][0]-point[0],p.root[3][2]+point[1])<1e-5),'audited car/ped head missing from gathered source picture');
+  if(capture){const r=h.render,d=s.capture_draw;assert.equal(r.heads,h.instances.length);assert.equal(r.cars+r.walks,r.heads);assert.equal(r.walks,h.instances.filter(p=>p.walk).length);assert(r.cars>0&&r.walks>0);assert.equal(r.street,view!=='overhead');assert(Math.abs(r.time-s.progress.clock)<1e-8,'capture packet used another clock');
+    assert(d.signal_head_draws>0&&d.signal_head_instances>0&&d.signal_lamp_instances>0,'prepared mapped heads produced no actual draw');assert.equal(d.signal_head_instances,r.heads);assert.equal(d.signal_lamp_instances,3*r.cars+2*r.walks);assert.equal(d.signal_head_draws,1+2*Number(r.cars>0)+2*Number(r.walks>0));}
+  return h;
+}
+export function selfTest(){const source=auditSource();const clock=43200;const instances=source.heads.filter(q=>[CAR_ID,PED_ID].includes(q.id)).map((q,i)=>({key:(i+1)*131072,walk:q.walk,phase:source.phase(q.junction,q.phase,clock),root:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[q.point[0],7,-q.point[1],1]]}));
+  const s={progress:{clock},traffic_signals:{ready:true,pending:false,error:null,source_hash:[...Buffer.from(source.proof.files['public/data/ujezd_now/signals.json'],'hex')]},signal_heads:{source_ready:true,gpu_ready:true,source_error:null,gpu_error:null,view_error:null,source_cpu_bytes:1,gpu_bytes:1,placement:{heads:instances.length,drawn:instances.length,pending_road:0,pending_height:0},render:{heads:instances.length,cars:instances.filter(p=>!p.walk).length,walks:instances.filter(p=>p.walk).length,street:true,time:clock},instances},capture_draw:{signal_head_draws:5,signal_head_instances:instances.length,signal_lamp_instances:5}};
+  checkPacket(s,source,{capture:true,view:'eye'});assert.throws(()=>checkPacket({...s,capture_draw:{...s.capture_draw,signal_head_draws:0}},source,{capture:true,view:'eye'}));
+  const wrong=structuredClone(s);wrong.signal_heads.instances[0].phase='invented';assert.throws(()=>checkPacket(wrong,source));return source.proof;
+}
+
+async function main(){
+  const option=n=>process.argv.slice(2).find(a=>a.startsWith(`--${n}=`))?.slice(n.length+3);
+  assert(process.argv.slice(2).every(a=>/^--(?:binary|facade-cache)=/.test(a)),'only --binary/--facade-cache paths accepted');
+  const source=auditSource(),validator=await sourceValidator();
+  const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024));
+  const facade=option('facade-cache')?resolve(root,option('facade-cache')):null;if(facade)assert(statSync(facade).isDirectory());
+  const out=join(root,'docs/evidence/rust-signal-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});
+  const profile=join(out,'profile'),trace=[],captures=[],phases=[],runs=[];let active,last,noonSeed,error,passed=false,deadline,hardTimer,aborted=false;
+  const signals=['SIGINT','SIGTERM','SIGHUP'],before=new Map(signals.map(k=>[k,process.listeners(k)]));
+  const lease=await checkIn('bench','Exclusive mapped native signal-head walking/phase/GPU correctness (no timing)');
+  for(const sig of signals)for(const listener of process.listeners(sig))if(!before.get(sig).includes(listener))process.removeListener(sig,listener);
+  const interrupt=()=>{aborted=true;if(active&&!active.exited)active.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,interrupted:true,error:'Interrupted while waiting for exclusive device ownership; no child launched'});lease.out();process.exit(130);}};for(const sig of signals)process.on(sig,interrupt);
+  function bounded(){assert(!aborted,'observer interrupted');assert(Date.now()<deadline,'whole signal observer deadline');assert(!active?.overflow,'native log exceeded4MiB');}
+  async function within(p,ms,label){let t;try{return await Promise.race([p,new Promise((_,j)=>{t=setTimeout(()=>j(Error(label)),ms);})]);}finally{clearTimeout(t);}}
+  async function call(command){bounded();assert(active?.confirmed&&!active.exited,'only confirmed owned child may receive commands');const s=await send(command,active.port);if(s.game)last=s;return s;}
+  function valid(s){bounded();assert.equal(s.handling,'physical');assert(!s.game.driving&&!s.game.boarding.play);assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground));assert(Number.isFinite(s.game.walker_support.gz));assert(!s.camera_blocked&&s.follow_camera.error===null&&s.eye_camera.error===null);assert.equal(s.presentation_error,null);assert.equal(s.game.collisions,0);assert(!s.tile_errors?.length);return s;}
+  function mark(label,s=last){assert(trace.length<32);trace.push({label,run:active.number,frames:s.frames,game:s.game,clock:s.progress.clock,signal_heads:s.signal_heads,graphics:s.graphics});}
+  async function ready(label,generation=-1){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));for(const k of ['source_error','gpu_error','view_error'])assert(!s.signal_heads?.[k],JSON.stringify(s.signal_heads));if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy&&s.signal_heads?.gpu_ready&&s.signal_heads.placement?.drawn>0){valid(s);mark(label,s);return s;}await sleep(30);}throw Error(`native readiness timeout: ${label}`);}
+  const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
+  async function launch(resume){bounded();assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
+    const args=['--stream','--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--tile','1_2',`--at=${START.join(',')}`,'--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[]),...(resume?['--resume','hand:1']:[])];
+    const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=active={child,args,port,number:runs.length,confirmed:false,exited:false,log:''};runs.push(a);
+    a.done=new Promise(r=>{let failure;child.on('error',e=>{failure=String(e);a.exited=true;});child.on('exit',()=>a.exited=true);child.on('close',(code,signal)=>r(failure?{error:failure}:{code,signal}));});const append=b=>{if(a.log.length+b.length>4*1024*1024){a.overflow=true;child.kill();}else a.log+=b;};child.stdout.on('data',append);child.stderr.on('data',append);
+    const until=Date.now()+20000;while(Date.now()<until){assert(!a.exited,a.log);if(a.log.replace(/\x1b\[[0-9;]*m/g,'').split('\n').some(l=>l.includes('native test API listening')&&l.includes(String(port)))){a.confirmed=true;break;}await sleep(30);}assert(a.confirmed,'owned child did not confirm dynamic API port');return ready(resume?'noon-resumed':'cold-source-start');}
+  async function stop(){const a=active;await call({op:'shutdown'});const result=await within(a.done,20000,'normal source final-save shutdown timed out');assert.equal(result.code,0,a.log);assert(!/panicked|uncaptured GPU error/i.test(a.log));writeFileSync(join(out,`native-${a.number}.log`),a.log);active=null;}
+  async function face(point,pitch=0){await call({op:'view',view:'third'});const s=valid(await call({op:'status'})),w=s.game.walker;await call({op:'orbit',yaw:wrap(Math.atan2(point[1]-w.y,point[0]-w.x)-w.h),pitch});await step({},30);}
+  async function walk(point,label){await face(point);let s=valid(await call({op:'status'}));const before=s.game.distance_walked;for(let n=0;n<600&&Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])>.13;n+=3)s=await step({throttle:.65},3);assert(Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])<.2,`ordinary walk missed ${label}`);assert(s.game.distance_walked>before);await step({},12);mark(label);}
+  async function shot(label,view,settle=24){assert(captures.length<14);await call({op:'view',view});if(settle)await step({},settle);const status=valid(await call({op:'capture',path:join(out,`${label}.png`)})),record=JSON.parse(read(join(out,`${label}.json`),4*1024*1024)),s={...status,...record};assert.deepEqual(record.game,status.game);valid(s);checkPacket(s,source,{capture:true,view});assert.equal(s.capture_samples,4);assert(s.capture_draw.world_draws>0);const height=s.camera.eye[1]-s.ground;if(view==='eye')assert(height>.8&&height<2.4,'capture is not pedestrian eye height');if(view==='overhead')assert(Math.abs(s.camera.eye[1]-s.camera.target[1]-100)<1e-4,'overhead is not the ordinary100m view');assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,view,clock:s.progress.clock,camera:s.camera,signal_heads:s.signal_heads,draw:s.capture_draw});mark(label,s);return s;}
+  try{await lease.take();deadline=Date.now()+300000;hardTimer=setTimeout(()=>{if(active&&!active.exited)active.child.kill();},300000);
+    let s=await launch(false);assert(Math.hypot(s.game.walker.x-START[0],s.game.walker.y-START[1])<.001);assert(Math.hypot(s.game.car.x-(START[0]-2),s.game.car.y-(START[1]+5))<.001,'actual cold original Hatch anchor changed');assert(Number.isFinite(s.game.car_support.gz),'original Hatch support unavailable');
+    noonSeed=await seedNoonSave({out,profile,call,stop});const seedRaw=read(file(profile,'hand:1'));assert(validator.upgrade(JSON.parse(seedRaw)),'actual source rejects noon manual save');
+    s=await launch(true);assertNoonResume(s,noonSeed);mark('source-noon-qualified',s);
+    await walk([-185,-40],'ordinary-car-head-approach');await face(CAR,.12);await shot('car-third','third');await shot('car-eye','eye');await shot('junction-overhead','overhead');
+    await walk([-187,-34],'pavement-corner');await walk([-186.3,-21],'ordinary-pedestrian-head-approach');await face(PED,.4);await shot('pedestrian-eye','eye');await shot('pedestrian-third','third');
+    await face(CAR,.08);
+    const seen=new Set(),pedSeen=new Set();for(let i=0;i<112;i++){s=await step({},30);const phase=source.phase(0,0,s.progress.clock),pedestrian=source.phase(0,1,s.progress.clock)==='green'?'go':'stop';assert(phases.length<128);phases.push({clock:s.progress.clock,car:phase,pedestrian});pedSeen.add(pedestrian);if(!seen.has(phase)){seen.add(phase);await shot(`phase-${phase}`,'eye',0);}if(seen.size===4&&pedSeen.size===2&&i>=100)break;}
+    assert.deepEqual([...seen].sort(),['amber','green','ready','red']);assert.deepEqual([...pedSeen].sort(),['go','stop']);
+    s=await call({op:'pause',value:true});const frozen={game:s.game,progress:s.progress};s=await step({},120);assert.deepEqual({game:s.game,progress:s.progress},frozen,'pause advanced actual player/Clock');
+    s=await shot('paused-eye','eye');const retained={game:s.game,progress:s.progress,keys:s.signal_heads.instances.map(p=>p.key),source:s.traffic_signals.source_hash,cpu:s.signal_heads.source_cpu_bytes,gpu:s.signal_heads.gpu_bytes},generation=s.graphics.generation;
+    const destroy=await call({op:'gpu_destroy'});assert(destroy.destroy_requested);await ready('recreated-source-heads',generation);s=await shot('recreated-eye','eye');assert.equal(s.graphics.generation,generation+1);assert.deepEqual({game:s.game,progress:s.progress,keys:s.signal_heads.instances.map(p=>p.key),source:s.traffic_signals.source_hash,cpu:s.signal_heads.source_cpu_bytes,gpu:s.signal_heads.gpu_bytes},retained,'GPU recreation changed retained source head/player ownership');
+    await call({op:'pause',value:false});await step({},30);await shot('recreated-overhead','overhead');await stop();passed=true;
+  }catch(e){error=e;}finally{try{if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}try{await within(active.done,3000,'cleanup');}catch{}if(!active.exited){active.child.kill();try{await within(active.done,3000,'cleanup-kill');}catch{}}}clearTimeout(hardTimer);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace,phases});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'mapped source head geometry/phases, real short walking/eye/TPV/100m overview, pause and retained GPU recovery; aggregate draw, no per-ID raster proof or full traffic/post/shadow parity',binary,binary_sha256:binaryHash,facade_cache:facade,source:source.proof,source_save_validator_sha256:validator.sha256,noon_source_save_seed:noonSeed,fixed_steps:fixed.stats,trace,phases,captures,runs:runs.map(a=>({pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),error:error?.stack??null});}finally{for(const sig of signals)process.removeListener(sig,interrupt);lease.out();}}
+  if(error)throw error;assert(passed);console.log(`Passed mapped source signal observer; inspect captures: ${out}`);
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){console.log(JSON.stringify(selfTest(),null,2));console.log('Signal source/observer CPU checks passed; no executable/device accessed.');}else await main();}

@@ -1,0 +1,60 @@
+# Native mapped signal-head observer
+
+`scripts/rust-signal-smoke.mjs` is a focused integrated correctness observer.
+It does not build the binary or qualify signal artwork by pixel identity. Root
+runs the real scene under the same exclusive GameLock as other device checks:
+
+```powershell
+node scripts/rust-signal-smoke.mjs --self-test
+node --check scripts/rust-signal-smoke.mjs
+# After Root has frozen the intended integrated executable:
+node scripts/rust-signal-smoke.mjs --binary=ABSOLUTE_EXE --facade-cache=ABSOLUTE_CACHE_DIRECTORY
+```
+
+The optional facade cache is forwarded unchanged. No new signal runtime path,
+GPU mode, live actor injection, phase setting or model flag is introduced.
+
+The actual Újezd map supplies the target car head on
+`1235949541>2100509959>0` at `[-185.4,-42.2]`, and pedestrian head on
+`2100509959>1235949541>0` at `[-187,-18.5]`. Both are junction0; their authored
+phases differ. Source JSON/index/tile/source-code hashes are recorded.
+
+The cold child starts with `--tile1_2 --at=-185,-45`. The native original Hatch
+must actually be at `[-187,-40]`. CPU auditing checks the walker/Hatch centres,
+actual 3.9m×1.75m Hatch corners,75 pavement-route samples and ordinary TPV
+retraction-ray building outlines. This is **outline evidence only**; actual
+Native World readiness, finite support, solids, zero unintended collisions,
+Source avatar and camera checks remain live requirements. Unknown ground is
+never replaced with a constant reference floor.
+
+The child writes genuine manual `hand:1`, finishes all writes and exits. Existing
+`seedNoonSave` patches **only clock43200** in this newly owned evidence profile,
+then the actual `src/save.ts` reader validates the result. A new owned child
+resumes it. No user's profile is read or written, and no fabricated complete
+save document replaces real source capture.
+
+Ordinary fixed1/60 controls walk5m to the car-head inspection, then follow the
+short source pavement bend to `[-186.3,-21]` for a front-facing pedestrian lens view. No
+placement/warp command is used. Captures include TPV, actual pedestrian eye and
+the established100m overhead. They require real world and signal draws, both
+authored target heads in the gathered packet, correct camera-dependent LOD and
+actual Source phase at the capture's own shared clock. Aggregate submitted
+instances do not prove that each ID rasterized a visible pixel; pedestrian/TPV
+and overhead images still need human review.
+
+A bounded full junction cycle is stepped while muted at5Hz diagnostic rendering.
+The observer extracts the actual Source `light` function instead of inventing a
+color/phase model. It records all four car phases plus pedestrian go/stop and
+captures newly observed phase states. Previous draw status is not compared with
+newly advanced CPU time: strict phase/draw coherence uses actual capture metadata.
+
+Pause must freeze Game and Progress. Actual GPU destruction/recreation must keep
+Source provenance, head lifetime keys, retained resource sizes and frozen player
+state, then real head draws must resume in eye and overhead views. Each child has
+a dynamic confirmed API port, bounded logs, a whole-run deadline and owned
+shutdown/kill cleanup. Failure evidence remains in the fresh evidence directory.
+
+CPU syntax/source/observer checks pass without reading an executable, taking a
+device lease, building or launching a game/browser/GPU. The real integrated run
+and visual review remain pending until Root executes this observer. It makes no
+audio/FPS, full traffic, physical shared-post, knock, shadow, flare or mirror claim.
