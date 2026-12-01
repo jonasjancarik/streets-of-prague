@@ -82,7 +82,9 @@ body IDs, gameplay clock or save schema.
   Missing authoritative road/kerb inputs stay Missing; the existence of
   `World.mesh` or its raster is not proof those inputs are ready.
 
-Root owns these hook changes and native install/retirement. This leaf is not
+Under the approved end-to-end workflow, the R1 feature owner now delivers these
+hook changes, native install/retirement and a concrete proposed Main patch.
+Root reviews/merges and performs serialized device acceptance. This leaf is not
 evidence that those hooks or all map-wide collision inputs are installed.
 
 ## Bounds and focused evidence

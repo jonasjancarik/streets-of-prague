@@ -53,3 +53,14 @@ the existing Újezd named place selects Národní divadlo, Karlův most and Rudo
 their nearest actual raw drive segments are about 18.99m, 60.16m and 40.31m away.
 That is useful input evidence for the 90m Source pass radius, not proof of a
 connected live road journey, visible landmark fidelity or completed Tour.
+
+## Checked planning leaf
+
+Integration `ae649370` includes two focused Core and three World checks from the
+feature worktree, plus strict Core/World all-target Clippy. The integration owner
+also passes strict native all-target Clippy with the returned collision collector
+and existing Taxi/Courier code. These checks cover the actual ordered Praha
+catalogue, map filtering, strict thresholds/ties, genuine null and the Source
+rates/limits. They do not open live Tour admission. The same feature owner
+continues the scheduler, cached meeting point, native adapters, proposed Main
+wiring and ordinary-control observer; no connected Tour receipt exists yet.
