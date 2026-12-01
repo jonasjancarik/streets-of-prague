@@ -190,3 +190,12 @@ The script-only CPU checks need no native binary, scene or GPU:
 node --check scripts/rust-route-smoke.mjs
 node scripts/rust-route-smoke.mjs --self-test-bins
 ```
+
+The first device attempt at `rust-playable-route/1796101080748-23240` retains all
+five authentic bin captures but failed its return walk; it is not a completed
+route receipt. Its unchanged body heading and nonzero sideways velocity exposed
+an observer mistake: street `Game::on_foot_controls` makes steer a strafe axis.
+The corrected controller projects the target into real forward/back/strafe
+speeds, and uses ordinary orbit/look to turn the body while checking that it
+does not translate. The CPU check includes the actual failed return pose. No
+runtime, geometry, placement, save or original failure evidence was changed.

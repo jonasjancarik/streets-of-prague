@@ -186,9 +186,14 @@ function checkBinDraw(s,view,row,samples) {
   assert(d?.furniture_bin_draws>0&&d.furniture_bin_instances===f.visible,'capture did not submit the published bin instances');
 }
 function binWalkInput(w,target) {
-  const distance=Math.hypot(target[0]-w.x,target[1]-w.y);
-  const error=Math.atan2(Math.sin(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h),Math.cos(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h));
-  return {steer:Math.max(-1,Math.min(1,error*2)),throttle:Math.abs(error)<.6?Math.min(.65,distance*1.2):0};
+  // Game::on_foot_controls makes street WASD camera/body-relative strafing.
+  // Steer translates sideways; only ordinary look input turns the body.
+  const dx=target[0]-w.x,dy=target[1]-w.y,distance=Math.hypot(dx,dy);
+  if(distance===0)return {throttle:0,steer:0};
+  const speed=Math.min(1.8,distance*1.8),c=Math.cos(w.h),s=Math.sin(w.h);
+  const forward=(dx*c+dy*s)*speed/distance,side=(-dx*s+dy*c)*speed/distance;
+  // Actual Walker speeds: forward3.6, backward2 and strafe3 m/s.
+  return {throttle:forward/(forward>=0?3.6:2),steer:side/3};
 }
 function selfTestBins() {
   const ref=readBinReference();assert.deepEqual(ref.rows[1].point,[Math.fround(81.3),Math.fround(-214.2)]);
@@ -203,7 +208,15 @@ function selfTestBins() {
   s.capture_draw.furniture_bin_instances=1;assert.throws(()=>checkBinDraw(s,'eye',906,4));
   s.bins.gpu.frame={visible:29,rows:[1,2,3,4,5,6,7,8],street:true};
   s.capture_draw.furniture_bin_instances=29;checkBinDraw(s,'eye',906,4);
-  for(const h of [-Math.PI,-1,0,1,Math.PI]){const i=binWalkInput({x:0,y:0,h},[3,1]);assert(Math.abs(i.steer)<=1&&i.throttle>=0&&i.throttle<=.65);}
+  for(const h of [-Math.PI,-1,0,1,Math.PI])for(const target of [[3,1],[-3,1],[-3,-1],[0,0]]) {
+    const i=binWalkInput({x:0,y:0,h},target);assert(Math.abs(i.steer)<=1&&Math.abs(i.throttle)<=1);
+    const forward=i.throttle*(i.throttle>=0?3.6:2),side=i.steer*3;
+    const v=[Math.cos(h)*forward-Math.sin(h)*side,Math.sin(h)*forward+Math.cos(h)*side];
+    assert(Math.abs(v[0]*target[1]-v[1]*target[0])<1e-12,'street movement must point toward target at every body heading');
+    assert(v[0]*target[0]+v[1]*target[1]>=0,'return path must not strafe away from its real door');
+  }
+  const failed=binWalkInput({x:77.87111242242969,y:-210.40724201715093,h:.0713140001170923},[67.1185774154236,-211.16698911603342]);
+  assert(failed.throttle<-.89&&Math.abs(failed.steer)<.01,'actual failed return needs backward walking, not a tank-steering turn');
   console.log('Passed CPU bin source rows, Float32 ownership, real outline audit and draw/status observer checks; no game/GPU launched.');
 }
 function wireReady(s) {
@@ -443,6 +456,7 @@ function pursuit(s, segment, start) {
 
 async function walkBinsTo(target,label) {
   let s=valid(await call({op:'status'}));assert(!s.game.driving&&!s.game.boarding.play);
+  assert(['third','eye'].includes(s.game.view),'bin walk controller requires actual street input semantics');
   let best=Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1]),sinceProgress=0;
   for(let i=0;i<1200&&Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1])>.25;i++) {
     s=await steps({...binWalkInput(s.game.walker,target),handbrake:true});
@@ -456,12 +470,15 @@ async function walkBinsTo(target,label) {
 }
 async function turnBinsTo(target) {
   let s=valid(await call({op:'status'}));
-  for(let i=0;i<180;i++) {
-    const w=s.game.walker,error=wrap(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h);
-    if(Math.abs(error)<.01)return s;
-    s=await steps({steer:Math.max(-1,Math.min(1,error/(4.2/60))),handbrake:true});
-  }
-  assert.fail('bounded ordinary Walker turn did not face the authentic bin');
+  assert(!s.game.driving&&!s.game.boarding.play);
+  assert(['third','eye'].includes(s.game.view),'ordinary body-look turn requires a street view');
+  const w=s.game.walker,before=[w.x,w.y],error=wrap(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h);
+  await call({op:'orbit',yaw:error,pitch:0}); // Same street mouse-look/body-turn path.
+  s=await steps({handbrake:true},30);
+  assert(Math.hypot(s.game.walker.x-before[0],s.game.walker.y-before[1])<.03,'stationary look translated the Walker');
+  assert(Math.abs(wrap(Math.atan2(target[1]-s.game.walker.y,target[0]-s.game.walker.x)-s.game.walker.h))<.02,
+    'ordinary on-foot look did not face the authentic target');
+  return s;
 }
 async function inspectMappedBins(s) {
   const resources=binResources(s),walked=s.game.distance_walked;
