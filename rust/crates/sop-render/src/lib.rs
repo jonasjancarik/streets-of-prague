@@ -61,6 +61,7 @@ pub mod shop_signs;
 pub mod native_display;
 pub mod native_masonry;
 pub mod native_metals;
+pub mod native_paint;
 pub mod native_shop_signs;
 pub mod native_stone;
 pub mod native_windows;
@@ -117,6 +118,7 @@ pub struct Renderer {
     native_windows: Option<native_windows::ReadyNativeWindow>,
     native_masonry: Option<native_masonry::ReadyNativeMasonry>,
     native_metals: Option<native_metals::ReadyNativeMetals>,
+    native_paint: Option<native_paint::ReadyNativePaint>,
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
@@ -338,6 +340,7 @@ impl Renderer {
             native_windows: None,
             native_masonry: None,
             native_metals: None,
+            native_paint: None,
             native_shop_signs: None,
             city_cars: None,
             hatch_owner: std::sync::Arc::new(()),
@@ -1067,6 +1070,9 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::ShopSign {
                             stats.world_shop_sign_draws += 1;
                             stats.world_shop_sign_fallback_draws += 1;
+                        } else if chunk.family == sop_world::facade_route::FacadeFamily::Paint {
+                            stats.world_paint_draws += 1;
+                            stats.world_paint_fallback_draws += 1;
                         } else {
                             stats.world_atlas_draws += 1;
                             stats.world_atlas_fallback_draws += 1;

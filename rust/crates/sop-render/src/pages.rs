@@ -94,6 +94,14 @@ impl Renderer {
             .filter(|c| c.family == sop_world::facade_route::FacadeFamily::ShopSign)
             .count()
     }
+    pub fn world_paint_chunks(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .flat_map(|p| &p.stone)
+            .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Paint)
+            .count()
+    }
     pub fn world_metal_chunks(&self) -> usize {
         self.pages
             .values()
@@ -255,6 +263,15 @@ impl Renderer {
             anyhow::ensure!(
                 chunk.attributes.iter().all(|a| a.detail[2] == 13.),
                 "shop sign chunk contains unsupported surfaces"
+            );
+        }
+        if family == sop_world::facade_route::FacadeFamily::Paint {
+            anyhow::ensure!(
+                chunk
+                    .attributes
+                    .iter()
+                    .all(|a| matches!(a.detail[2], 11. | 12.)),
+                "paint chunk contains unsupported surfaces"
             );
         }
         if family == sop_world::facade_route::FacadeFamily::Metal {

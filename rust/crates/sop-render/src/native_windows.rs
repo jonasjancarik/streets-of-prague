@@ -35,6 +35,10 @@ impl NativeWindowFrame {
             stone,
         }
     }
+    pub(crate) fn with_bare(mut self, input: crate::native_paint::NativePaintInput) -> Self {
+        self.uniform.parameters[3] = input.bare();
+        self
+    }
     pub fn check(&self, camera: &CameraUniform, lighting: &LightingUniform) -> Result<()> {
         self.stone.check(camera, lighting)
     }

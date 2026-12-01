@@ -85,6 +85,24 @@ fn actual_directed_route_retains_every_masonry_primary_and_ticket_stream() {
                 .iter()
                 .all(|c| c.geometry.attributes.iter().all(|a| a.detail[2] == 13.))
         );
+        let paint = chunks
+            .iter()
+            .filter(|c| c.family == FacadeFamily::Paint)
+            .collect::<Vec<_>>();
+        let n = if key == "2_1" { 28075 } else { 24568 };
+        assert_eq!(
+            paint
+                .iter()
+                .map(|c| c.geometry.indices.len() / 3)
+                .sum::<usize>(),
+            n
+        );
+        assert!(paint.iter().all(|c| {
+            c.geometry
+                .attributes
+                .iter()
+                .all(|a| matches!(a.detail[2], 11. | 12.))
+        }));
         let typed = chunks
             .iter()
             .map(|c| c.geometry.indices.len() / 3)
