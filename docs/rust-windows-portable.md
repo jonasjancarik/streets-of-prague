@@ -459,8 +459,6 @@ That component check did not build or package a game. The existing **44d8 previe
 and its qualified launch receipt remain unchanged; notices are not retroactively
 claimed for it.
 
-## Connected 42f4 preview, 1 December
-
 ## Connected 0ba5 preview, 1 December
 
 The newer frozen executable
