@@ -1,0 +1,394 @@
+//! Cached text only. Caller supplies actual state; no clock, storage or effects.
+use sop_app::persistence::preferences::Lang;
+use sop_core::play::View;
+use std::fmt::{self, Write};
+pub const ROWS: usize = 8;
+pub const WIDTH: usize = 64;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Active,
+    Loading,
+    Hospital,
+    Paused,
+    Wasted,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Actor {
+    Foot,
+    Car,
+    Bike,
+    Moto,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audio {
+    Ready,
+    Muted,
+    Loading,
+    AwaitingGesture,
+    Unavailable,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Save {
+    Ready,
+    Disabled,
+    Resumed,
+    Saving,
+    Saved,
+    Failed,
+    Unavailable,
+}
+impl Save {
+    pub fn from_message(message: &str) -> Self {
+        match message {
+            "F5 SAVE" => Self::Ready,
+            "SAVING OFF" => Self::Disabled,
+            "RESUMED   F5 SAVE" => Self::Resumed,
+            "SAVING..." => Self::Saving,
+            "SAVED   F5 SAVE AGAIN" => Self::Saved,
+            "SAVE FAILED   F5 RETRY" => Self::Failed,
+            _ => Self::Unavailable,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Radio<'a> {
+    Unavailable { can_tune: bool },
+    Failed,
+    Off,
+    Station { name: &'a str, loading: bool },
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Input<'a> {
+    pub lang: Lang,
+    pub area: &'a str,
+    pub phase: Phase,
+    pub actor: Actor,
+    /// Actual walker flight.open; None means no actual flight.
+    pub flight: Option<bool>,
+    pub speed_kmh: f64,
+    pub enter_vehicle: bool,
+    pub streaming: bool,
+    pub view: View,
+    pub audio: Audio,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub rounded_money: f64,
+    pub hp: Option<f64>,
+    pub save: Save,
+    pub radio: Radio<'a>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Text<const N: usize> {
+    chars: [char; N],
+    len: usize,
+}
+impl<const N: usize> Text<N> {
+    fn new(s: &str) -> Self {
+        let mut result = Self {
+            chars: [' '; N],
+            len: 0,
+        };
+        let mut chars = s.chars().flat_map(char::to_uppercase);
+        for ch in chars.by_ref().take(N) {
+            result.chars[result.len] = if ch.is_control() { ' ' } else { ch };
+            result.len += 1;
+        }
+        if chars.next().is_some() && N > 0 {
+            result.chars[N - 1] = '.';
+        }
+        result
+    }
+}
+impl<const N: usize> fmt::Display for Text<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for ch in &self.chars[..self.len] {
+            f.write_char(*ch)?;
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Number(u64);
+impl Number {
+    fn new(n: f64) -> Self {
+        Self(
+            if n.is_finite() {
+                let n = n.round_ties_even();
+                if n == 0. { 0. } else { n }
+            } else {
+                f64::NAN
+            }
+            .to_bits(),
+        )
+    }
+}
+impl fmt::Display for Number {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let n = f64::from_bits(self.0);
+        if !n.is_finite() {
+            f.write_str("--")
+        } else if n.abs() >= 1e12 {
+            write!(f, "{n:.1e}")
+        } else {
+            write!(f, "{n:.0}")
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RadioKey {
+    Unavailable(bool),
+    Failed,
+    Off,
+    Station(Text<24>, bool),
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Key {
+    lang: Lang,
+    area: Text<32>,
+    phase: Phase,
+    actor: Actor,
+    flight: Option<bool>,
+    speed: Number,
+    enter_vehicle: bool,
+    streaming: bool,
+    view: View,
+    audio: Audio,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    money: Number,
+    hp: Option<Number>,
+    save: Save,
+    radio: RadioKey,
+}
+pub struct State {
+    key: Option<Key>,
+    lines: [String; ROWS],
+    revision: u64,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            key: None,
+            lines: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
+            revision: 0,
+        }
+    }
+}
+impl State {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn rows(&mut self, input: Input<'_>) -> &[String] {
+        let k = Key {
+            lang: input.lang,
+            area: Text::new(input.area),
+            phase: input.phase,
+            actor: input.actor,
+            flight: input.flight,
+            speed: Number::new(if input.actor == Actor::Foot {
+                0.
+            } else {
+                input.speed_kmh
+            }),
+            enter_vehicle: input.enter_vehicle,
+            streaming: input.streaming,
+            view: input.view,
+            audio: input.audio,
+            day: input.day,
+            hour: input.hour,
+            minute: input.minute,
+            money: Number::new(input.rounded_money),
+            hp: input.hp.map(Number::new),
+            save: input.save,
+            radio: match input.radio {
+                Radio::Unavailable { can_tune } => RadioKey::Unavailable(can_tune),
+                Radio::Failed => RadioKey::Failed,
+                Radio::Off => RadioKey::Off,
+                Radio::Station { name, loading } => RadioKey::Station(Text::new(name), loading),
+            },
+        };
+        if self.key == Some(k) {
+            return &self.lines;
+        }
+        self.key = Some(k);
+        self.revision = self.revision.saturating_add(1);
+        for line in &mut self.lines {
+            line.clear();
+        }
+        let cs = k.lang == Lang::Cs;
+        let t = |en, cz| if cs { cz } else { en };
+        let phase = match k.phase {
+            Phase::Loading => t("LOADING", "NAČÍTÁNÍ"),
+            Phase::Hospital => t("HOSPITAL", "NEMOCNICE"),
+            Phase::Paused => t("PAUSED", "POZASTAVENO"),
+            Phase::Wasted => t("WASTED", "ZABIT"),
+            Phase::Active if k.actor != Actor::Foot => t("PHYSICAL", "FYZIKÁLNÍ"),
+            Phase::Active if k.flight.is_some() => t("FLY", "LET"),
+            Phase::Active => t("WALK", "CHŮZE"),
+        };
+        write!(self.lines[0], "{} - {phase}", k.area).unwrap();
+        if k.actor != Actor::Foot {
+            write!(self.lines[0], "  {} KM/H", k.speed).unwrap();
+        }
+        self.lines[1].push_str(match k.flight {
+            Some(true) => t(
+                "W/S DIVE/FLARE   A/D TURN",
+                "W/S KLESAT/BRZDIT   A/D ZATÁČET",
+            ),
+            Some(false) => t(
+                "WASD AIR CONTROL   SPACE OPEN PARACHUTE",
+                "WASD ŘÍZENÍ VE VZDUCHU   SPACE OTEVŘÍT PADÁK",
+            ),
+            None => match k.actor {
+                Actor::Foot => t(
+                    "WASD MOVE   SHIFT RUN   SPACE JUMP",
+                    "WASD CHŮZE   SHIFT BĚH   SPACE SKOK",
+                ),
+                Actor::Bike => t(
+                    "W/S PEDAL   A/D STEER   SPACE BRAKE",
+                    "W/S ŠLAPAT   A/D ZATÁČET   SPACE BRZDA",
+                ),
+                Actor::Moto => t(
+                    "W/S THROTTLE   A/D STEER   SPACE BRAKE",
+                    "W/S PLYN   A/D ZATÁČET   SPACE BRZDA",
+                ),
+                Actor::Car => t(
+                    "W/S THROTTLE/BRAKE   A/D STEER   SPACE HANDBRAKE",
+                    "W/S PLYN/BRZDA   A/D ZATÁČET   SPACE RUČNÍ BRZDA",
+                ),
+            },
+        });
+        if k.flight.is_some() {
+            self.lines[2].push_str(t("P PAUSE   R RESET", "P PAUZA   R OBNOVIT"));
+        } else if matches!(k.actor, Actor::Bike | Actor::Moto) {
+            self.lines[2].push_str(t("E DISMOUNT   P PAUSE", "E SESEDNOUT   P PAUZA"));
+        } else {
+            let enter = if k.actor == Actor::Car {
+                t("EXIT CAR", "VYSTOUPIT")
+            } else if k.enter_vehicle {
+                t("ENTER VEHICLE", "NASTOUPIT")
+            } else {
+                t("ENTER CAR", "NASTOUPIT DO AUTA")
+            };
+            let tune = k.actor == Actor::Car && !matches!(k.radio, RadioKey::Unavailable(false));
+            write!(
+                self.lines[2],
+                "E {enter}   P {}   R {}",
+                t("PAUSE", "PAUZA"),
+                if tune {
+                    t("RADIO", "RÁDIO")
+                } else {
+                    t("RESET", "OBNOVIT")
+                }
+            )
+            .unwrap();
+        }
+        if k.streaming {
+            if k.actor != Actor::Foot {
+                self.lines[3].push_str(if k.actor == Actor::Bike {
+                    t("Q BELL   ", "Q ZVONEK   ")
+                } else {
+                    t("Q HORN   ", "Q KLAKSON   ")
+                });
+            }
+            self.lines[3].push_str(t("M SOUND   F10 AUDIO", "M ZVUK   F10 ZVUK"));
+            self.lines[3].push_str(match k.audio {
+                Audio::Ready => "",
+                Audio::Muted => t(" - MUTED", " - VYPNUTO"),
+                Audio::Loading => t(" - LOADING", " - NAČÍTÁNÍ"),
+                Audio::AwaitingGesture => t(" - CLICK TO START", " - KLIKNI PRO ZVUK"),
+                Audio::Unavailable => t(" - UNAVAILABLE", " - NEDOSTUPNÝ"),
+            });
+        } else {
+            self.lines[3].push_str(t(
+                "RIGHT MOUSE ORBIT   C CENTRE",
+                "PRAVÉ TLAČÍTKO MYŠI OTÁČET   C VYSTŘEDIT",
+            ));
+        }
+        for (i, (view, en, cz)) in [
+            (View::Third, "THIRD PERSON", "Z TŘETÍ OSOBY"),
+            (View::Overhead, "OVERHEAD", "SHORA"),
+            (View::Eye, "FIRST PERSON", "Z PRVNÍ OSOBY"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i > 0 {
+                self.lines[4].push_str("  ");
+            }
+            write!(
+                self.lines[4],
+                "{} {}{}{}",
+                i + 1,
+                if k.view == view { "[" } else { "" },
+                t(en, cz),
+                if k.view == view { "]" } else { "" }
+            )
+            .unwrap();
+        }
+        let days = if cs {
+            ["PO", "ÚT", "ST", "ČT", "PÁ", "SO", "NE"]
+        } else {
+            ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+        };
+        if let Some(day) = days
+            .get(k.day as usize)
+            .filter(|_| k.hour < 24 && k.minute < 60)
+        {
+            write!(self.lines[5], "{day} {:02}:{:02}", k.hour, k.minute).unwrap();
+        } else {
+            self.lines[5].push_str("-- --:--");
+        }
+        write!(self.lines[5], "   {} Kč", k.money).unwrap();
+        if let Some(hp) = k.hp {
+            write!(self.lines[5], "   {} {hp}%", t("HP", "ZDRAVÍ")).unwrap();
+        }
+        self.lines[6].push_str(match k.save {
+            Save::Ready => t("F5 SAVE", "F5 ULOŽIT"),
+            Save::Disabled => t("SAVING OFF", "UKLÁDÁNÍ VYPNUTÉ"),
+            Save::Resumed => t("RESUMED   F5 SAVE", "HRA NAČTENA   F5 ULOŽIT"),
+            Save::Saving => t("SAVING...", "UKLÁDÁNÍ..."),
+            Save::Saved => t("SAVED   F5 SAVE AGAIN", "ULOŽENO   F5 ZNOVU ULOŽIT"),
+            Save::Failed => t(
+                "SAVE FAILED   F5 RETRY",
+                "ULOŽENÍ SELHALO   F5 ZKUSIT ZNOVU",
+            ),
+            Save::Unavailable => t("SAVE STATUS UNAVAILABLE", "STAV ULOŽENÍ NEDOSTUPNÝ"),
+        });
+        if k.actor == Actor::Car {
+            match k.radio {
+                RadioKey::Unavailable(_) => {
+                    self.lines[7].push_str(t("RADIO UNAVAILABLE", "RÁDIO NEDOSTUPNÉ"))
+                }
+                RadioKey::Failed => {
+                    self.lines[7].push_str(t("RADIO FAILED   R NEXT", "RÁDIO SELHALO   R DALŠÍ"))
+                }
+                RadioKey::Off => {
+                    self.lines[7].push_str(t("RADIO OFF   R NEXT", "RÁDIO VYPNUTÉ   R DALŠÍ"))
+                }
+                RadioKey::Station(name, loading) => write!(
+                    self.lines[7],
+                    "{} {name}{}   SHIFT R {}",
+                    t("RADIO", "RÁDIO"),
+                    if loading {
+                        t(" LOADING", " NAČÍTÁNÍ")
+                    } else {
+                        ""
+                    },
+                    t("PREV", "PŘEDCHOZÍ")
+                )
+                .unwrap(),
+            }
+        }
+        for line in &mut self.lines {
+            if let Some((byte, _)) = line.char_indices().nth(WIDTH) {
+                let byte = line[..byte].char_indices().last().unwrap().0;
+                line.truncate(byte);
+                line.push('.');
+            }
+        }
+        &self.lines
+    }
+}

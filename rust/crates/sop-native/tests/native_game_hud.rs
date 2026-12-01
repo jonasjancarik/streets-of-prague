@@ -1,0 +1,177 @@
+#[path = "../src/native_game_hud.rs"]
+mod native_game_hud;
+use native_game_hud::*;
+use sop_app::persistence::preferences::Lang;
+use sop_core::play::View;
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+thread_local! { static ALLOCS:Cell<Option<usize>>=const{Cell::new(None)}; }
+struct Alloc;
+fn allocation() {
+    let _ = ALLOCS.try_with(|v| {
+        if let Some(n) = v.get() {
+            v.set(Some(n + 1));
+        }
+    });
+}
+unsafe impl GlobalAlloc for Alloc {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        allocation();
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        allocation();
+        unsafe { System.alloc_zeroed(l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        allocation();
+        unsafe { System.realloc(p, l, n) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) }
+    }
+}
+#[global_allocator]
+static ALLOC: Alloc = Alloc;
+fn input() -> Input<'static> {
+    Input {
+        lang: Lang::Cs,
+        area: "Újezd",
+        phase: Phase::Active,
+        actor: Actor::Foot,
+        flight: None,
+        speed_kmh: 0.,
+        enter_vehicle: true,
+        streaming: true,
+        view: View::Third,
+        audio: Audio::Ready,
+        day: 1,
+        hour: 12,
+        minute: 5,
+        rounded_money: 10000.,
+        hp: Some(95.),
+        save: Save::Ready,
+        radio: Radio::Unavailable { can_tune: false },
+    }
+}
+#[test]
+fn genuine_control_modes_do_not_offer_run_jump_radio_or_handbrake_to_wrong_actor() {
+    let mut hud = State::default();
+    let mut i = input();
+    let rows = hud.rows(i);
+    assert!(rows[1].contains("SHIFT BĚH"));
+    assert!(!rows[3].contains("Q "));
+    assert!(rows[4].contains("[Z TŘETÍ OSOBY]"));
+    i.actor = Actor::Car;
+    i.speed_kmh = 32.;
+    i.radio = Radio::Station {
+        name: "Evropa2",
+        loading: true,
+    };
+    let rows = hud.rows(i);
+    assert!(rows[0].contains("FYZIKÁLNÍ"));
+    assert!(rows[1].contains("RUČNÍ BRZDA"));
+    assert!(!rows[1].contains("BĚH"));
+    assert!(rows[7].contains("EVROPA2 NAČÍTÁNÍ"));
+    assert!(rows[2].ends_with("R RÁDIO"));
+    i.actor = Actor::Bike;
+    assert!(hud.rows(i)[1].contains("ŠLAPAT"));
+    assert!(hud.rows(i)[3].contains("Q ZVONEK"));
+    assert!(hud.rows(i)[7].is_empty());
+    i.actor = Actor::Moto;
+    assert!(hud.rows(i)[1].contains("PLYN"));
+    assert!(!hud.rows(i)[1].contains("RUČNÍ"));
+    i.actor = Actor::Foot;
+    i.flight = Some(false);
+    assert!(hud.rows(i)[1].contains("OTEVŘÍT PADÁK"));
+    assert!(!hud.rows(i)[2].contains("NASTOUPIT"));
+    i.flight = Some(true);
+    assert!(!hud.rows(i)[1].contains("OTEVŘÍT"));
+    i.lang = Lang::En;
+    i.view = View::Eye;
+    assert!(hud.rows(i)[4].contains("[FIRST PERSON]"));
+}
+#[test]
+fn source_save_receipts_localized_status_and_all_normal_hud_rows_fit_czech_glyphs() {
+    let mut hud = State::default();
+    let mut i = input();
+    for (message, save) in [
+        ("F5 SAVE", Save::Ready),
+        ("SAVING OFF", Save::Disabled),
+        ("RESUMED   F5 SAVE", Save::Resumed),
+        ("SAVING...", Save::Saving),
+        ("SAVED   F5 SAVE AGAIN", Save::Saved),
+        ("SAVE FAILED   F5 RETRY", Save::Failed),
+    ] {
+        assert_eq!(Save::from_message(message), save);
+        i.save = save;
+        for phase in [
+            Phase::Active,
+            Phase::Loading,
+            Phase::Hospital,
+            Phase::Paused,
+            Phase::Wasted,
+        ] {
+            i.phase = phase;
+            for audio in [
+                Audio::Ready,
+                Audio::Muted,
+                Audio::Loading,
+                Audio::AwaitingGesture,
+                Audio::Unavailable,
+            ] {
+                i.audio = audio;
+                assert!(hud.rows(i).iter().all(|row| {
+                    row.chars().count() <= WIDTH
+                        && row
+                            .chars()
+                            .all(|c| c.is_ascii() || "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž".contains(c))
+                }));
+            }
+        }
+    }
+    let source = include_str!("../../../../src/cs.ts");
+    assert!(source.contains("'Physical': 'Fyzikální'"));
+    assert!(source.contains("'Third person': 'Z třetí osoby'"));
+    i.actor = Actor::Car;
+    i.radio = Radio::Failed;
+    assert!(hud.rows(i)[7].contains("SELHALO"));
+    i.radio = Radio::Off;
+    assert!(hud.rows(i)[7].contains("VYPNUTÉ"));
+    assert_eq!(Save::from_message("private error/path"), Save::Unavailable);
+}
+#[test]
+fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
+    let mut hud = State::default();
+    let area = "Ž".repeat(500);
+    let station = "Á".repeat(1000);
+    let mut i = Input {
+        actor: Actor::Car,
+        speed_kmh: 31.01,
+        area: &area,
+        radio: Radio::Station {
+            name: &station,
+            loading: true,
+        },
+        ..input()
+    };
+    hud.rows(i);
+    let revision = hud.revision();
+    ALLOCS.with(|v| v.set(Some(0)));
+    for _ in 0..1000 {
+        i.speed_kmh = 31.1;
+        std::hint::black_box(hud.rows(i));
+    }
+    let allocations = ALLOCS.with(|v| v.replace(None).unwrap());
+    assert_eq!(allocations, 0);
+    assert_eq!(hud.revision(), revision);
+    assert_eq!(hud.rows(i).len(), ROWS);
+    assert!(hud.rows(i).iter().all(|s| s.chars().count() <= WIDTH));
+    i.rounded_money = f64::MAX;
+    i.hp = Some(f64::NAN);
+    i.day = 255;
+    assert!(hud.rows(i)[5].starts_with("-- --:--"));
+    assert!(!hud.rows(i)[5].contains("NaN"));
+}
