@@ -136,8 +136,9 @@ fn contact(
     Ok(None)
 }
 
+#[derive(Clone, Copy)]
 struct Start<'a> {
-    edge: &'a WalkEdge,
+    edge: &'a Arc<WalkEdge>,
     s: f64,
     d: f64,
 }
@@ -146,12 +147,15 @@ struct Start<'a> {
 /// removed by actual edge identity before stable projection sorting. The caller
 /// pins the same graph/revision through this synchronous operation. No graph,
 /// actor, clock or seed mutation occurs apart from the Host's actual RNG calls.
-pub fn plan<'a>(
+/// Complete deterministic Source candidate/access preparation, stopping exactly
+/// before its first RNG draw. The same borrowed graph and charged buffers stay
+/// pinned until one plan consumption or drop; no actor or clock is adopted.
+pub fn prepare<'a, 'n>(
     graph: &'a WalkGraph,
-    near: impl IntoIterator<Item = &'a Arc<WalkEdge>>,
+    near: impl IntoIterator<Item = &'n Arc<WalkEdge>>,
     me: Point,
     host: &mut impl Host,
-) -> Result<Option<Walk>, Error> {
+) -> Result<Option<Prepared<'a>>, Error> {
     if !me.into_iter().all(|v| v.is_finite() && v.abs() < 1e8) {
         return Err(Error::Invalid("foot courier origin"));
     }
@@ -227,85 +231,137 @@ pub fn plan<'a>(
             break;
         }
     }
-    let Some(start) = start else {
+    let Some(start) = start.copied() else {
         return Ok(None);
     };
-    let delivery_distance = 85. + random(host, &mut work)? * 55.;
-    let first_direction = random(host, &mut work)? < 0.5;
-    for attempt in 0..4 {
-        let mut edge = start.edge;
-        let mut s = start.s;
-        let mut forward = if attempt % 2 == 0 {
-            first_direction
-        } else {
-            !first_direction
-        };
-        let mut travelled = 0.;
-        let mut sender: Option<Place> = None;
-        let mut collected_at = 0.;
-        seen.clear();
-        while !seen.contains(&edge.serial().0) && travelled < 210. && seen.len() < 64 {
-            work.charge(seen.len() + 1)?;
-            seen.push(edge.serial().0);
-            let length = if forward { edge.path().length() - s } else { s };
-            let mut d = 2.;
-            while d < length - 1. {
-                work.charge(1)?;
-                let total = travelled + d;
-                if total < 12. || (sender.is_some() && total - collected_at < delivery_distance) {
+    Ok(Some(Prepared {
+        graph,
+        start: start.edge.clone(),
+        start_s: start.s,
+        _scratch,
+        output,
+        work,
+        choices,
+        seen,
+    }))
+}
+
+/// Non-Clone, single-consumption Source planning state. It contains only genuine
+/// borrowed graph data and bounded charged scratch/output, never selected actors.
+pub struct Prepared<'a> {
+    graph: &'a WalkGraph,
+    start: Arc<WalkEdge>,
+    start_s: f64,
+    _scratch: GraphMemory,
+    output: GraphMemory,
+    work: Work,
+    choices: Vec<(&'a WalkEdge, bool)>,
+    seen: Vec<u64>,
+}
+impl Prepared<'_> {
+    pub fn plan(self, host: &mut impl Host) -> Result<Option<Walk>, Error> {
+        let Self {
+            graph,
+            start,
+            start_s,
+            _scratch,
+            output,
+            mut work,
+            mut choices,
+            mut seen,
+        } = self;
+        let delivery_distance = 85. + random(host, &mut work)? * 55.;
+        let first_direction = random(host, &mut work)? < 0.5;
+        for attempt in 0..4 {
+            let mut edge = start.as_ref();
+            let mut s = start_s;
+            let mut forward = if attempt % 2 == 0 {
+                first_direction
+            } else {
+                !first_direction
+            };
+            let mut travelled = 0.;
+            let mut sender: Option<Place> = None;
+            let mut collected_at = 0.;
+            seen.clear();
+            while !seen.contains(&edge.serial().0) && travelled < 210. && seen.len() < 64 {
+                work.charge(seen.len() + 1)?;
+                seen.push(edge.serial().0);
+                let length = if forward { edge.path().length() - s } else { s };
+                let mut d = 2.;
+                while d < length - 1. {
+                    work.charge(1)?;
+                    let total = travelled + d;
+                    if total < 12. || (sender.is_some() && total - collected_at < delivery_distance)
+                    {
+                        d += 7.;
+                        continue;
+                    }
+                    if total > 200. || (sender.is_none() && total > 50.) {
+                        break;
+                    }
+                    if let Some(person) =
+                        contact(edge, s + if forward { d } else { -d }, host, &mut work)?
+                    {
+                        if let Some(from) = &sender {
+                            if distance(person.x - from.x, person.y - from.y) > 58. {
+                                return Ok(Some(Walk {
+                                    sender: sender.take().expect("selected sender"),
+                                    recipient: person,
+                                    distance: total - collected_at,
+                                    _memory: output,
+                                }));
+                            }
+                        } else {
+                            sender = Some(person);
+                            collected_at = total;
+                        }
+                    }
                     d += 7.;
-                    continue;
                 }
-                if total > 200. || (sender.is_none() && total > 50.) {
+                travelled += length;
+                choices.clear();
+                for (next, fwd) in graph.adjacent(if forward {
+                    &edge.raw().v
+                } else {
+                    &edge.raw().u
+                }) {
+                    work.charge(1 + seen.len() + next.raw().levels.as_ref().map_or(0, Vec::len))?;
+                    if !seen.contains(&next.serial().0) && ground(next) && next.path().length() > 1.
+                    {
+                        if choices.len() == MAX_NEAR {
+                            return Err(Error::Limit("foot courier adjacency"));
+                        }
+                        choices.push((next.as_ref(), *fwd));
+                    }
+                }
+                if choices.is_empty() || (sender.is_none() && travelled > 50.) {
                     break;
                 }
-                if let Some(person) =
-                    contact(edge, s + if forward { d } else { -d }, host, &mut work)?
-                {
-                    if let Some(from) = &sender {
-                        if distance(person.x - from.x, person.y - from.y) > 58. {
-                            return Ok(Some(Walk {
-                                sender: sender.take().expect("selected sender"),
-                                recipient: person,
-                                distance: total - collected_at,
-                                _memory: output,
-                            }));
-                        }
-                    } else {
-                        sender = Some(person);
-                        collected_at = total;
-                    }
+                work.charge(choices.len().saturating_mul(2))?;
+                if choices.iter().any(|(e, _)| e.side() == 0.) {
+                    choices.retain(|(e, _)| e.side() == 0.);
                 }
-                d += 7.;
+                let pick = (random(host, &mut work)? * choices.len() as f64).floor() as usize;
+                (edge, forward) = choices[pick];
+                s = if forward { 0. } else { edge.path().length() };
             }
-            travelled += length;
-            choices.clear();
-            for (next, fwd) in graph.adjacent(if forward {
-                &edge.raw().v
-            } else {
-                &edge.raw().u
-            }) {
-                work.charge(1 + seen.len() + next.raw().levels.as_ref().map_or(0, Vec::len))?;
-                if !seen.contains(&next.serial().0) && ground(next) && next.path().length() > 1. {
-                    if choices.len() == MAX_NEAR {
-                        return Err(Error::Limit("foot courier adjacency"));
-                    }
-                    choices.push((next.as_ref(), *fwd));
-                }
-            }
-            if choices.is_empty() || (sender.is_none() && travelled > 50.) {
-                break;
-            }
-            work.charge(choices.len().saturating_mul(2))?;
-            if choices.iter().any(|(e, _)| e.side() == 0.) {
-                choices.retain(|(e, _)| e.side() == 0.);
-            }
-            let pick = (random(host, &mut work)? * choices.len() as f64).floor() as usize;
-            (edge, forward) = choices[pick];
-            s = if forward { 0. } else { edge.path().length() };
         }
+        Ok(None)
     }
-    Ok(None)
+}
+
+/// Existing complete Source call, preserving deterministic/access/RNG ordering.
+pub fn plan<'a>(
+    graph: &'a WalkGraph,
+    near: impl IntoIterator<Item = &'a Arc<WalkEdge>>,
+    me: Point,
+    host: &mut impl Host,
+) -> Result<Option<Walk>, Error> {
+    match prepare(graph, near, me, host)? {
+        Some(prepared) => prepared.plan(host),
+        None => Ok(None),
+    }
 }
 
 #[cfg(test)]
@@ -362,7 +418,12 @@ mod tests {
         let e = &batch.edges()[0];
         let before = graph.budget().usage().bytes;
         let mut w = World::clear(vec![0., 0.]);
-        let walk = plan(&graph, [e, e], [100., 0.], &mut w).unwrap().unwrap();
+        let prepared = prepare(&graph, [e, e], [100., 0.], &mut w)
+            .unwrap()
+            .unwrap();
+        assert_eq!(w.used, 0, "pre-Core preparation cannot spend source RNG");
+        assert_eq!(w.checks.len(), 1, "actual start access is prepared once");
+        let walk = prepared.plan(&mut w).unwrap().unwrap();
         assert!(distance(walk.sender.x - 116., walk.sender.y + 0.25) < 1e-10);
         assert!(distance(walk.recipient.x - 207., walk.recipient.y + 0.25) < 1e-10);
         assert_eq!(walk.distance, 91.);
