@@ -2,6 +2,8 @@
 use crate::Renderer;
 use sop_world::{chunks::Chunk, streaming::Ticket};
 use wgpu::util::DeviceExt;
+mod replacement;
+pub use replacement::PreparedTileReplacement;
 pub(super) struct Page {
     pub chunks: Vec<GpuChunk>,
     pub stone: Vec<crate::native_stone::GpuStoneChunk>,
@@ -39,11 +41,15 @@ impl Page {
             + self.stone.iter().map(|c| c.bytes()).sum::<u64>()
     }
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        self.check_commit(normal_chunks, stone_chunks)?;
+        self.ready = true;
+        Ok(())
+    }
+    fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.ready && self.chunks.len() == normal_chunks && self.stone.len() == stone_chunks,
             "incomplete/already-committed normal+stone tile"
         );
-        self.ready = true;
         Ok(())
     }
 }

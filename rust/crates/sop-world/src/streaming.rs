@@ -9,7 +9,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 mod nearby;
+mod replacement;
 pub use nearby::NearbyTiles;
+pub use replacement::{Replacement, ReplacementCommit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct TileId(pub u32, pub u32);

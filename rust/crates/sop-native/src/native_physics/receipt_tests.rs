@@ -235,6 +235,19 @@ fn sealed_source_cooking_is_bounded_and_install_is_map_owned() {
     );
     let mut owner = Scene::new(1, source.index().clone(), assets, Limits::default()).unwrap();
     owner.expect(1, ticket).unwrap();
+    let prepared = owner
+        .prepare_install(
+            1,
+            ticket,
+            Cooked::prepare(&source, CookLimits::default(), || false).unwrap(),
+        )
+        .unwrap();
+    drop(prepared);
+    assert_eq!(
+        owner.status().chunks,
+        0,
+        "abandoned preflight must not install a collider"
+    );
     owner
         .install(
             1,

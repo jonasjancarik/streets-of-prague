@@ -70,6 +70,7 @@ pub mod native_shop_signs;
 pub mod native_stone;
 pub mod native_windows;
 mod pages;
+pub use pages::PreparedTileReplacement;
 pub mod tunnel_materials;
 use capabilities::{Capabilities, Profile};
 use diagnostics::{DrawStats, GpuSample, GpuTimer, SourceGpuSample, SourceGpuTimingStatus};

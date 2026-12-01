@@ -3,7 +3,8 @@
 //! Logical saves and GPU/device recovery do not serialize/recreate this owner.
 mod backend;
 mod cook;
-#[allow(unused_imports)] // Public CPU carrier error type also remains usable by independent cook callers.
+#[allow(unused_imports)]
+// Public CPU carrier error type also remains usable by independent cook callers.
 pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
 pub mod pins;
@@ -60,6 +61,20 @@ pub struct Cooked {
     /// Input/shape reservation, not a process-RSS or arbitrary scratch guarantee.
     shape_bytes: usize,
     stats: CookStats,
+}
+/// Exclusive checked publication. No simulation or other Scene mutation can
+/// invalidate map/ticket/shape preflight before this token is published.
+pub struct PreparedInstall<'a> {
+    scene: &'a mut Scene,
+    ticket: Ticket,
+    cooked: Cooked,
+    old: Option<usize>,
+}
+impl PreparedInstall<'_> {
+    pub fn publish(self) {
+        self.scene
+            .commit_install(self.ticket, self.cooked, self.old);
+    }
 }
 struct Chunk {
     ticket: Ticket,
@@ -317,6 +332,32 @@ impl Scene {
         Ok(())
     }
     pub fn install(&mut self, epoch: u64, ticket: Ticket, cooked: Cooked) -> Result<(), Error> {
+        self.prepare_install(epoch, ticket, cooked)?.publish();
+        Ok(())
+    }
+    pub fn prepare_install(
+        &mut self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: Cooked,
+    ) -> Result<PreparedInstall<'_>, Error> {
+        let old = self.check_install(epoch, ticket, &cooked)?;
+        Ok(PreparedInstall {
+            scene: self,
+            ticket,
+            cooked,
+            old,
+        })
+    }
+    pub fn can_install(&self, epoch: u64, ticket: Ticket, cooked: &Cooked) -> Result<(), Error> {
+        self.check_install(epoch, ticket, cooked).map(|_| ())
+    }
+    fn check_install(
+        &self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: &Cooked,
+    ) -> Result<Option<usize>, Error> {
         self.check_epoch(epoch)?;
         if !self.expected.contains(&ticket) || ticket.tile != cooked.tile {
             return Err(Error::StaleTicket);
@@ -357,6 +398,9 @@ impl Scene {
         {
             return Err(Error::Limit);
         }
+        Ok(old)
+    }
+    fn commit_install(&mut self, ticket: Ticket, cooked: Cooked, old: Option<usize>) {
         let mut colliders = Vec::with_capacity(cooked.colliders.len());
         for collider in cooked.colliders {
             colliders.push(self.backend.insert_static(collider));
@@ -376,7 +420,6 @@ impl Scene {
         } else {
             self.chunks.push(next);
         }
-        Ok(())
     }
     pub fn matches_source(
         &self,

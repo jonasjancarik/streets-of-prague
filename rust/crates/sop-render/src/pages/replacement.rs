@@ -1,0 +1,116 @@
+//! One synchronous retained-page handoff; no new buffers/pipelines or draws.
+use super::*;
+pub struct PreparedTileReplacement<'a> {
+    renderer: &'a mut Renderer,
+    old: Ticket,
+    next: Ticket,
+}
+fn tickets(old: Ticket, next: Ticket) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        old.tile == next.tile && next.generation > old.generation,
+        "foreign/stale tile replacement"
+    );
+    Ok(())
+}
+impl Renderer {
+    pub fn check_tile_replacement(
+        &self,
+        old: Ticket,
+        next: Ticket,
+        normal: usize,
+        facades: usize,
+    ) -> anyhow::Result<()> {
+        tickets(old, next)?;
+        anyhow::ensure!(
+            self.pages.get(&old).is_some_and(|p| p.ready),
+            "old tile page unavailable"
+        );
+        self.pages
+            .get(&next)
+            .ok_or_else(|| anyhow::anyhow!("replacement upload page missing"))?
+            .check_commit(normal, facades)
+    }
+    pub fn prepare_tile_replacement(
+        &mut self,
+        old: Ticket,
+        next: Ticket,
+        normal: usize,
+        facades: usize,
+    ) -> anyhow::Result<PreparedTileReplacement<'_>> {
+        self.check_tile_replacement(old, next, normal, facades)?;
+        Ok(PreparedTileReplacement {
+            renderer: self,
+            old,
+            next,
+        })
+    }
+}
+impl PreparedTileReplacement<'_> {
+    /// Exclusive borrow keeps readiness/count checks valid. Optional old-ticket
+    /// accounting/receipts must retire before constructing this token. The
+    /// cache/collider commits run adjacent, without presenting an interim frame.
+    pub fn publish(self) {
+        self.renderer
+            .pages
+            .get_mut(&self.next)
+            .expect("checked page")
+            .ready = true;
+        self.renderer.retire_tile(self.old);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::streaming::TileId;
+    #[test]
+    fn replacement_is_same_tile_new_generation_only() {
+        let old = Ticket {
+            tile: TileId(2, 2),
+            generation: 3,
+        };
+        assert!(
+            tickets(
+                old,
+                Ticket {
+                    generation: 4,
+                    ..old
+                }
+            )
+            .is_ok()
+        );
+        assert!(tickets(old, old).is_err());
+        assert!(
+            tickets(
+                old,
+                Ticket {
+                    generation: 2,
+                    ..old
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            tickets(
+                old,
+                Ticket {
+                    tile: TileId(2, 1),
+                    generation: 4
+                }
+            )
+            .is_err()
+        );
+        let page = Page {
+            chunks: Vec::new(),
+            stone: Vec::new(),
+            ready: false,
+        };
+        assert!(page.check_commit(0, 0).is_ok());
+        assert!(page.check_commit(0, 1).is_err());
+        assert!(page.check_commit(1, 0).is_err());
+        let ready = Page {
+            ready: true,
+            ..page
+        };
+        assert!(ready.check_commit(0, 0).is_err());
+    }
+}
