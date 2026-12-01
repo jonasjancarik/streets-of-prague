@@ -1,7 +1,7 @@
 // Existing playable-route Physical feedback, shared with read-only mission directions.
 // It returns ordinary input only; it has no runtime, movement, clock or I/O owner.
 const clamp=n=>Math.max(-1,Math.min(1,n));
-export function pursuit(s,segment,start,points,{wheelbase=2.42,radius=5.28,cruise=3.5,turnSpeed=2,arrival=3}={}){
+export function pursuit(s,segment,start,points,{wheelbase=2.42,radius=5.28,cruise=3.5,turnSpeed=2,arrival=3,earlyCornerBrake=false}={}){
   const c=s.game.car,a=segment?points[segment-1]:start,b=points[segment];
   const dx=b[0]-a[0],dy=b[1]-a[1],len2=dx*dx+dy*dy;
   const t=Math.max(0,Math.min(1,((c.x-a[0])*dx+(c.y-a[1])*dy)/len2));
@@ -16,7 +16,19 @@ export function pursuit(s,segment,start,points,{wheelbase=2.42,radius=5.28,cruis
   const error=Math.atan2(Math.sin(Math.atan2(at[1]-c.y,at[0]-c.x)-c.h),Math.cos(Math.atan2(at[1]-c.y,at[0]-c.x)-c.h));
   const curve=2*Math.sin(error)/Math.max(distance,3);
   const range=Math.min(Math.atan(wheelbase/radius),.065+Math.atan(wheelbase*12/(v*v+1)));
-  return {input:{throttle:clamp(((Math.abs(error)>.3?turnSpeed:cruise)-v)*.8),steer:clamp((Math.atan(wheelbase*curve)+.0027*v*v*curve)/range)}};
+  let target=Math.abs(error)>.3?turnSpeed:cruise;
+  if(earlyCornerBrake){
+    // Test-driver speed planning from the genuine next polyline segments. This
+    // changes only ordinary input, never runtime physics, speed or route points.
+    let ahead=Math.hypot(b[0]-(a[0]+dx*t),b[1]-(a[1]+dy*t));
+    const heading=Math.atan2(dy,dx),horizon=v*v/6+8;
+    for(let k=segment+1;k<points.length&&ahead<horizon;k++){
+      const p=points[k-1],q=points[k],angle=Math.atan2(q[1]-p[1],q[0]-p[0]);
+      if(Math.abs(Math.atan2(Math.sin(angle-heading),Math.cos(angle-heading)))>.2){target=Math.min(target,Math.sqrt(turnSpeed*turnSpeed+6*Math.max(0,ahead-2)));break;}
+      ahead+=Math.hypot(q[0]-p[0],q[1]-p[1]);
+    }
+  }
+  return {input:{throttle:clamp((target-v)*.8),steer:clamp((Math.atan(wheelbase*curve)+.0027*v*v*curve)/range)}};
 }
 export function cruiseStepCount(s,waypoint,input,limit){
   const c=s.game.car;

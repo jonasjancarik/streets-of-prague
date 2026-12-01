@@ -2,6 +2,7 @@
 // Used only by the owned-child rust-sedan-smoke runner; this module launches nothing.
 import assert from 'node:assert/strict';
 import {approachPickup,selfTest as routeSelfTest} from './rust-taxi-route-check.mjs';
+import {observeFullFare,projection,selfTest as fareSelfTest} from './rust-taxi-fare-check.mjs';
 const key=id=>`${id?.slot}:${id?.generation}`;
 const finite=(v,label)=>assert(Number.isFinite(v),`invalid actual mission ${label}`);
 export function mission(s){
@@ -58,7 +59,7 @@ export function releasedPerson(s,run,who){
   assert(['flee','rejoin','walk'].includes(retained[0].state),'released person did not remain ordinary Crowd');
   return release;
 }
-export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordRoute}){
+export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordRoute,fullFare=false}){
   async function command(action){
     const result=await call({op:'mission',action});
     assert.equal(result.mission_consumed,true,`ordinary mission ${action} refused: ${JSON.stringify(result.error??result.taxi_mission)}`);
@@ -66,7 +67,7 @@ export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordR
   }
   let s=await call({op:'status'}),m=mission(s);
   assert.equal(m.state,'idle');assert.equal(m.progress.done,0,'use actual first-time Taxi source progress; do not patch jobs');
-  const before={money:s.progress.money,progress:structuredClone(m.progress)},baselineIds=s.crowd.state.poses.map(p=>key(p.id));
+  const before={money:s.progress.money,progress:structuredClone(m.progress),...(fullFare?{projection:structuredClone(projection(s))}:{})},baselineIds=s.crowd.state.poses.map(p=>key(p.id));
   const unchanged=state=>{assert.equal(state.progress.money,before.money,'offer/cancel paid or charged money');assert.deepEqual(mission(state).progress,before.progress,'offer/cancel changed source job progress');};
   for(let n=0;n<240&&m.state!=='offer';n+=6){
     if(s.progress.clock-initialClock<=2.4)assert.equal(m.state,'idle','automatic offer arrived before the Source role timer');
@@ -93,6 +94,11 @@ export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordR
   s=await command('next');assert.equal(mission(s).dialog.active,false);
   // Source schedules pickup on its next ordinary update after the real dialog.
   s=await step({},1);assert.equal(mission(s).step,1);
+  if(fullFare){
+    const fare=await observeFullFare({call,step,shot,mark,mission,recordRoute},{before,run,plan:replacement,baselineIds,waitingPerson});
+    await call({op:'view',view:'third'});
+    return {...fare,auto_offer_elapsed:autoElapsed,first_plan:firstPlan,replacement_plan:replacement};
+  }
   const approach=await approachPickup({call,step,mark,mission,recordRoute});
   s=await call({op:'status'});
   let pendingRecorded=false;
@@ -118,6 +124,7 @@ export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordR
 }
 export function selfTest(){
   routeSelfTest();
+  fareSelfTest();
   // Observer DTO tests, not fabricated runtime/source callback evidence.
   const person={id:{slot:3,generation:2},appearance:{group:1,person:1,choice:1,look:{hex:[1,2,3,4],sleeves:false}},state:'flee',height:2,x:5,y:0,transform:{origin:[5,0,2]},held:false};
   const m={profile:'native_known_source_taxi_runtime',epoch:7,sequence:4,awaiting_receipt:false,state:'on',run:1,step:1,steps:3,cargo:null,progress:{done:0,failed:0,earned:0},plan:{from:{name:'A',x:5,y:0},to:{name:'B',x:10,y:0},pay:60,bonus:80,pickup_limit:90,dropoff_limit:120},dialog:{active:false},passenger:{profile:'native_known_source_mission_passenger',reserved:true,run:1,pickup_person:person.id,pending:null,hold:null,spawned:1,retired:0,stand:[5,0],fault:null},fault:null,last_error:null};
