@@ -19,6 +19,7 @@ pub mod random;
 pub mod rollover;
 pub mod routing;
 pub mod season;
+pub mod signals;
 pub mod support;
 pub mod timetables;
 pub mod traffic;
