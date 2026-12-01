@@ -5,6 +5,8 @@ pub(crate) const GPU_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const MAX_ROWS: usize = 32;
 pub(crate) const MAX_COLUMNS: usize = 128;
 const MAX_VERTICES: usize = GPU_BYTES as usize / size_of::<Vertex>();
+const ORIGIN: f32 = 10.;
+const SCALE: f32 = 2.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HudRejection {
@@ -21,6 +23,20 @@ pub struct HudStatus {
     pub rebuilds: u64,
     pub rejections: u64,
     pub last_rejection: Option<HudRejection>,
+}
+impl HudStatus {
+    /// Hit the actually published panel in the same physical pixel coordinates
+    /// as native pointer events. Empty/unpublished HUDs have no input surface.
+    pub fn contains_pixel(&self, x: f64, y: f64) -> bool {
+        self.vertices > 0
+            && self.rows > 0
+            && x.is_finite()
+            && y.is_finite()
+            && x >= f64::from(ORIGIN)
+            && y >= f64::from(ORIGIN)
+            && x < f64::from(ORIGIN) + (self.columns as f64 * 6. + 4.) * f64::from(SCALE)
+            && y < f64::from(ORIGIN) + (self.rows as f64 * 10. + 3.) * f64::from(SCALE)
+    }
 }
 struct Plan {
     columns: usize,
@@ -133,7 +149,7 @@ impl State {
 fn build(out: &mut Vec<Vertex>, lines: &[String], width: u32, height: u32, plan: &Plan) {
     debug_assert!(plan.vertices <= out.capacity());
     out.clear();
-    let scale = 2.;
+    let scale = SCALE;
     let mut quad = |x: f32, y: f32, w: f32, h: f32, color: [f32; 3]| {
         let p = |x: f32, y: f32| [2. * x / width as f32 - 1., 1. - 2. * y / height as f32, 0.];
         for pos in [
@@ -154,8 +170,8 @@ fn build(out: &mut Vec<Vertex>, lines: &[String], width: u32, height: u32, plan:
     };
     let chars = plan.columns;
     quad(
-        10.,
-        10.,
+        ORIGIN,
+        ORIGIN,
         (chars as f32 * 6. + 4.) * scale,
         (lines.len() as f32 * 10. + 3.) * scale,
         [0.012, 0.018, 0.024],

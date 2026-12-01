@@ -1,0 +1,173 @@
+//! Application wiring over genuine existing owners. No independent actor map,
+//! clock, RNG, movement, boarding or money implementation lives here.
+use crate::{
+    native_crowd::NativeCrowd,
+    native_mission_passenger::ActualCar,
+    native_mission_progress,
+    native_mission_ready::Pictures,
+    native_mission_runtime::{self as runtime, CargoLookup, NativeMissionRuntime},
+    native_motion::{HostBodies, Key, NativeMotion},
+    native_traffic::NativeTraffic,
+};
+use sop_core::{
+    crowd::Wardrobe,
+    money::Wallet,
+    network::WalkGraph,
+    play::Ground,
+    taxi_mission::{self as mission, Places},
+    vehicle::FourWheelClass,
+};
+use sop_render::Renderer;
+use sop_world::models::{Model, figure_parts::PreparedFigureParts};
+use std::{fmt, sync::Arc};
+
+pub enum Action {
+    Update(f64),
+    Key(mission::Key),
+    Stop,
+    Interrupted(bool),
+}
+pub struct Frame<'a, G, B> {
+    pub epoch: u64,
+    pub ground: &'a G,
+    pub graph: &'a WalkGraph,
+    pub crowd: &'a mut NativeCrowd,
+    pub bodies: &'a B,
+    pub traffic: &'a NativeTraffic,
+    pub motion: &'a NativeMotion,
+    pub model: &'a Model,
+    pub figures: &'a PreparedFigureParts,
+    pub renderer: Option<&'a Renderer>,
+    pub places: &'a Arc<Places>,
+    pub wardrobe: Wardrobe,
+    pub random: &'a mut dyn FnMut() -> f64,
+    pub busy: bool,
+    pub allowed: bool,
+}
+#[derive(Debug)]
+pub enum Error {
+    Mission(mission::Error),
+    Progress(native_mission_progress::Error),
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Mission(e) => write!(f, "mission host: {e}"),
+            Self::Progress(e) => write!(f, "mission progress: {e}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+struct Cargo<'a, B> {
+    bodies: &'a B,
+    traffic: &'a NativeTraffic,
+    motion: &'a NativeMotion,
+}
+impl<B: HostBodies> CargoLookup for Cargo<'_, B> {
+    fn burnt(&mut self, key: Key) -> Result<bool, mission::Error> {
+        let car = self
+            .bodies
+            .body(key)
+            .map(|body| body.car)
+            .or_else(|| match key {
+                Key::City(id) => self
+                    .traffic
+                    .vehicle(id)
+                    .or_else(|| self.motion.vehicle(id))
+                    .map(|v| &v.car),
+                Key::Foreground => None,
+            })
+            .ok_or(mission::Error::Unready("actual mission cargo body"))?;
+        Ok(car.burnt.unwrap_or(false))
+    }
+}
+
+/// Always project/ack a produced receipt, even if a Source callback failed after
+/// making real changes. A true preflight refusal produces nothing to acknowledge.
+pub fn observe(
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+) -> Result<(), Error> {
+    if let Some(receipt) = runtime.receipt() {
+        progress.observe(&receipt).map_err(Error::Progress)?;
+        let scope = receipt.scope().clone();
+        let sequence = receipt.sequence();
+        runtime
+            .acknowledge(&scope, sequence)
+            .map_err(Error::Mission)?;
+    }
+    Ok(())
+}
+
+pub fn run<G: Ground, B: HostBodies>(
+    action: Action,
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+    frame: Frame<'_, G, B>,
+    wallet: &mut Wallet,
+) -> Result<bool, Error> {
+    let game = frame.bodies.game();
+    let me = if game.driving {
+        [game.car.x, game.car.y]
+    } else {
+        [game.walker.x, game.walker.y]
+    };
+    let car = game.driving.then_some(ActualCar {
+        key: frame.bodies.controlled_key(),
+        car: &game.car,
+    });
+    let vehicle = game
+        .driving
+        .then(|| game.car.four_wheel())
+        .flatten()
+        .and_then(|c| (c.class == FourWheelClass::Taxi).then_some(mission::Vehicle::Taxi));
+    let protected_ejections = if frame.traffic.initialized()
+        && frame.traffic.fault().is_none()
+        && frame.motion.fatal().is_none()
+    {
+        frame
+            .traffic
+            .mounted_riders()
+            .checked_add(frame.motion.mounted_riders())
+            .ok_or(mission::Error::Limit("actual mounted NPC obligations"))
+    } else {
+        Err(mission::Error::Unready("actual mounted NPC owners"))
+    };
+    let busy = frame.busy || runtime.dialog_active();
+    let mut pictures = Pictures {
+        renderer: frame.renderer,
+        model: frame.model,
+        figures: frame.figures,
+    };
+    let mut cargo = Cargo {
+        bodies: frame.bodies,
+        traffic: frame.traffic,
+        motion: frame.motion,
+    };
+    let mut context = runtime::Context {
+        epoch: frame.epoch,
+        ground: frame.ground,
+        graph: frame.graph,
+        crowd: frame.crowd,
+        me,
+        car,
+        vehicle,
+        busy,
+        allowed: frame.allowed,
+        wardrobe: frame.wardrobe,
+        random: frame.random,
+        render: &mut pictures,
+        protected_ejections,
+        places: frame.places,
+        cargo: &mut cargo,
+    };
+    let result = match action {
+        Action::Update(dt) => runtime.update(dt, &mut context, wallet).map(|()| false),
+        Action::Key(key) => runtime.key(key, &mut context),
+        Action::Stop => runtime.stop(&mut context).map(|()| false),
+        Action::Interrupted(wasted) => runtime.interrupted(&mut context, wasted).map(|()| false),
+    };
+    observe(runtime, progress)?;
+    result.map_err(Error::Mission)
+}

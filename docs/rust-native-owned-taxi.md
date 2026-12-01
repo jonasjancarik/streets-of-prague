@@ -1,9 +1,9 @@
 # Exact owned Taxi prerequisite
 
-This is a checked CPU prerequisite, intentionally held off the integration
-branch until Root connects the actual mission consumers and load/input gates.
-It does not enable live Taxi admission, invent passengers or a meter, qualify
-native pictures/audio playback, or complete the Taxi/mission milestone.
+This checked CPU prerequisite is now integrated with the actual mission consumers
+and load/input gates; see [application integration](rust-native-taxi-integration.md).
+Live game pictures, audio playback and the complete fare milestone still require
+their real acceptance runs. The current downloadable preview predates this slice.
 
 The only new profile is actual Source `taxi`, `BodyStyle::Default`, variant
 `Schade|Avanta|1.5 T`, ID `taxi`. Null, every other Taxi variant, other engines and

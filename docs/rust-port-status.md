@@ -21,6 +21,15 @@ mission offers/briefing/input and job places. Startup now prepares the complete
 465-place Source catalogue from the real tram lines and named taxi places;
 live Taxi admission remains closed until its real consumers are connected.
 
+Those Taxi consumers are now [wired into the native application](rust-native-taxi-integration.md):
+actual controlled/cargo body lookup, all-Look passenger pictures, Source phone
+input/HUD, ordered receipt/progress capture, load rebinding and hospital failure.
+The exact Taxi is gated by these resources; the delivered `7e41` preview still
+predates it. All 71 affected checks pass with the required Windows filesystem
+permission, and strict native checks pass. The initial restricted run's two
+file-transfer write failures remain recorded. Live approach/spawn, complete fare,
+visual/audio and performance acceptance remain unproven; no stage is closed.
+
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
 are recorded per test; do not assume the Újezd and Praha builds have the same date.

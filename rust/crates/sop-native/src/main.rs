@@ -30,6 +30,16 @@ mod native_minimap;
 mod native_mission_passenger;
 #[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
 mod native_mission_ready;
+#[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
+mod native_mission_runtime;
+#[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
+mod native_mission_dialog;
+#[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
+mod native_mission_hud;
+#[allow(dead_code, reason = "Source mission progress retains explicit receipts")]
+mod native_mission_progress;
+#[allow(dead_code, reason = "Source mission host retains explicit transitions")]
+mod native_mission_host;
 mod native_motion;
 mod native_motion_bridge;
 mod native_near_traffic;
@@ -242,6 +252,7 @@ enum Event {
 }
 struct MenuCandidate {
     prepared: saves::load::Prepared,
+    mission_seed: Result<saves::mission::Seed,saves::mission::Unavailable>,
     poses: presentation::ForegroundPoses,
     player: native_player_vehicle::NativePlayerVehicle,
     traffic: Option<native_traffic::NativeTraffic>,
@@ -450,6 +461,10 @@ struct App {
     city_crowd: Option<native_crowd::NativeCrowd>,
     mission_places: Option<Arc<sop_core::taxi_mission::Places>>,
     mission_places_error: Option<String>,
+    missions: Option<native_mission_runtime::NativeMissionRuntime>,
+    mission_progress: Option<native_mission_progress::State>,
+    mission_unavailable: Option<String>,
+    mission_updated: bool,
     person_contacts: Option<native_person_contacts::NativePersonContacts>,
     person_crashes: u64,
     last_person_crash: Option<audio::CrashSubmission>,
@@ -691,6 +706,7 @@ impl App {
         }
     }
     fn interact_native(&mut self) -> Result<bool> {
+        let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         self.flush_controlled_return()?;
         if self.player_vehicle.city_id().is_some() && self.game.car.four_wheel().is_some() {
@@ -773,6 +789,8 @@ impl App {
                             .four_wheel()
                             .context("cabin profile absent")?
                             .class;
+                        anyhow::ensure!(class != sop_core::vehicle::FourWheelClass::Taxi || taxi_ready,
+                            "taxi jobs need prepared city-life resources");
                         let model = sop_core::presentation::car_transform(
                             &vehicle.car,
                             &vehicle.support,
@@ -1076,6 +1094,10 @@ impl App {
                     self.saved_games.set_language(language);
                     self.audio_settings.set_language(language);
                     self.transfer.set_language(language);
+                    if let Some(runtime)=&mut self.missions
+                        && let Err(error)=runtime.set_language(u64::from(self.scene_epoch),language) {
+                        tracing::warn!(%error,"phone language update unavailable");
+                    }
                     // Source language selection applies in memory even when
                     // its independent canonical preference cannot be written.
                     let receipt = match self.audio_preferences.profile_mode() {
@@ -1257,6 +1279,10 @@ impl App {
         resume: saves::restore::Resume,
         foot: [f64; 2],
     ) -> Result<()> {
+        let mission_seed = resume.mission_seed();
+        if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Taxi) {
+            self.require_taxi_missions(mission_seed)?;
+        }
         let mvp = self.mvp.as_ref().context("resume model not ready")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let mut game = Game::default();
@@ -1451,6 +1477,7 @@ impl App {
         let job = prepared.auto_job(self.options.save_dir.clone().context("saving is off")?);
         self.menu_candidate = Some(Box::new(MenuCandidate {
             prepared,
+            mission_seed,
             poses,
             player,
             traffic,
@@ -1507,8 +1534,12 @@ impl App {
                 return Ok(());
             }
         }
-        let candidate = self.menu_candidate.take().context("prepared load absent")?;
         anyhow::ensure!(!self.saves.busy(), "profile writer changed during load");
+        self.stop_missions_for_scene()?;
+        let candidate_seed=self.menu_candidate.as_ref().context("prepared load absent")?.mission_seed;
+        let candidate_epoch=self.menu_candidate.as_ref().unwrap().epoch;
+        self.install_mission_seed(candidate_seed,u64::from(candidate_epoch))?;
+        let candidate = self.menu_candidate.take().context("prepared load absent")?;
         let MenuCandidate {
             prepared,
             poses,
@@ -2209,7 +2240,16 @@ impl App {
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
+        self.mission_updated=false;
         self.update_city_traffic(dt)?;
+        // Optional city graph/bank waits do not stop the source job clock.
+        // Existing CPU owners can update an accepted job while new acceptance
+        // still requires actual GPU pictures through RenderReady.preflight.
+        if !self.mission_updated && self.missions.is_some() && self.mission_progress.is_some()
+            && self.city_crowd.is_some() && self.city_traffic.is_some() && self.city_motion.is_some() {
+            self.mission_action(native_mission_host::Action::Update(dt))?;
+            self.mission_updated=true;
+        }
         // A missing city graph/GPU bank may hold that phase, but cannot swallow
         // a real wall impact generated by the controlled actor's own tick.
         if self.player_vehicle.contact_throw_required(&self.game) {
@@ -2427,11 +2467,12 @@ impl App {
                     .map_err(|e| anyhow::anyhow!("native cycle traffic step: {e:?}"))?
             } else {
                 bridge
-                    .step_traffic_with_people(
+                    .step_traffic_owned_with_people(
                         graph,
                         &world,
                         traffic,
                         motion,
+                        &bodies,
                         &mut frame,
                         self.city_crowd.as_ref().map_or(&[], |c| c.pre_traffic()),
                         &mut random,
@@ -2500,6 +2541,25 @@ impl App {
             )?;
         }
         if initialized {
+            let figures = self.people_visuals.as_ref().map(|p|&p.assets.figures)
+                .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures));
+            if (!self.options.cycles || !receipt.updated)
+                && let (Some(runtime),Some(projection),Some(crowd),Some(places),Some(figures)) = (
+                self.missions.as_mut(), self.mission_progress.as_mut(), self.city_crowd.as_mut(),
+                self.mission_places.as_ref(), figures,
+            ) {
+                native_mission_host::run(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                    epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
+                    crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
+                    places, wardrobe, random:&mut random,
+                    busy:bodies.game().paused || self.menu_loading || self.pending_restore.is_some()
+                        || self.recovery.pending.is_some() || self.progress.health.dead()
+                        || self.audio_settings.is_open() || self.pause_menu.is_open() || self.transfer.is_open(),
+                    // JOBS.taxi has no minimum-standing requirement.
+                    allowed:true,
+                },&mut self.progress.wallet)?;
+                self.mission_updated=true;
+            }
             if self.options.cycles {
                 let crowd = self.city_crowd.as_mut().context("cycle Crowd absent")?;
                 let contacts = self
@@ -2511,7 +2571,7 @@ impl App {
                     .as_ref()
                     .context("cycle civilian source absent")?;
                 bridge
-                    .collide_owned_with_cycles(
+                    .collide_owned_with_cycles_after_bags(
                         motion,
                         traffic,
                         &mut bodies,
@@ -2524,6 +2584,26 @@ impl App {
                             random: &mut random,
                             ready: &mut |p| ambient.ready_person(p) || cycle_ready,
                         },
+                        |input,host,traffic,motion| {
+                            if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
+                                self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
+                            ) {
+                                native_mission_host::run(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                                    epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
+                                    crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
+                                    places, wardrobe, random:input.random,
+                                    busy:host.game().paused || self.menu_loading || self.pending_restore.is_some()
+                                        || self.recovery.pending.is_some() || self.progress.health.dead()
+                                        || self.audio_settings.is_open() || self.pause_menu.is_open() || self.transfer.is_open(),
+                                    allowed:true,
+                                },&mut self.progress.wallet).map_err(|error| {
+                                    tracing::error!(%error,"mission update before body contacts failed");
+                                    native_motion_bridge::Error::BeforeContacts
+                                })?;
+                                self.mission_updated=true;
+                            }
+                            Ok(())
+                        },
                     )
                     .map_err(|e| anyhow::anyhow!("native cycle contacts: {e:?}"))?;
                 if receipt.updated
@@ -2535,7 +2615,7 @@ impl App {
                 }
             } else {
                 bridge
-                    .collide(motion, traffic, bodies.game_mut(), &world)
+                    .collide_owned_without_cycles(motion, traffic, &mut bodies, &world)
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
             if receipt.updated {
@@ -2721,6 +2801,9 @@ impl App {
         {
             snapshot = snapshot.with_radio_station(self.car_key(), station)?;
         }
+        if let Some(capture) = self.mission_progress.as_ref().and_then(|p|p.capture()) {
+            snapshot = snapshot.with_mission_progress(capture)?;
+        }
         let job = self.saves.begin(mvp.world.index.clone(), snapshot, slot)?;
         let proxy = self.proxy.clone();
         self.runtime.spawn_blocking(move || {
@@ -2884,6 +2967,11 @@ impl App {
         let Some(target) = self.recovery.pending else {
             return;
         };
+        if self.missions.as_ref().is_some_and(|m|m.snapshot().state != sop_core::taxi_mission::State::Idle)
+            && let Err(error)=self.mission_action(native_mission_host::Action::Interrupted(true)) {
+            self.failure=Some(format!("mission hospital interruption: {error:#}"));
+            return;
+        }
         self.hospital_error = None;
         let available = self
             .streaming
@@ -3840,6 +3928,7 @@ impl App {
         record["crowd"] = self.crowd_status();
         record["extra_people"] = self.people_status();
         record["mission_places"] = self.mission_places_status();
+        record["taxi_mission"] = self.mission_status();
         record["near_traffic"] = self.near_traffic_status();
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
@@ -4153,7 +4242,7 @@ impl App {
             "ready":self.mission_places.is_some(), "error":self.mission_places_error,
             "places":self.mission_places.as_ref().map(|p|p.items().len()),
             "cpu_bytes":self.mission_places.as_ref().map(|p|p.retained_bytes()),
-            "taxi_admitted":false})
+            "taxi_runtime_available":self.missions.is_some() && self.mission_progress.is_some()})
     }
     fn people_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.crowd && !self.options.cycles,
@@ -4162,6 +4251,130 @@ impl App {
             "view_cpu_bytes":self.people_visuals.as_ref().map(|p|p.retained_bytes()),
             "gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready()),
             "render":self.gpu.as_ref().and_then(|g|g.renderer.simple_people_status())})
+    }
+    fn mission_ready(&self) -> bool {
+        let (Some(mvp), Some(gpu), Some(traffic), Some(_), Some(_), Some(runtime), Some(_)) = (
+            self.mvp.as_ref(), self.gpu.as_ref(), self.city_traffic.as_ref(), self.city_motion.as_ref(),
+            self.city_crowd.as_ref(), self.missions.as_ref(), self.mission_progress.as_ref(),
+        ) else { return false; };
+        let figures = self.people_visuals.as_ref().map(|p|&p.assets.figures)
+            .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures));
+        self.mission_places.is_some() && self.mission_unavailable.is_none()
+            && runtime.fault().is_none() && runtime.receipt().is_none()
+            && traffic.initialized() && gpu.renderer.simple_people_ready()
+            && figures.is_some_and(|p|p.owns(&mvp.avatar))
+    }
+    fn require_taxi_missions(&self, seed:Result<saves::mission::Seed,saves::mission::Unavailable>)->Result<()> {
+        anyhow::ensure!(self.options.stream && self.options.traffic && self.options.crowd,
+            "use city-life play to load a taxi with its jobs and pedestrians");
+        seed?;
+        anyhow::ensure!(self.mission_places.is_some(), "taxi job places are unavailable");
+        let mvp=self.mvp.as_ref().context("taxi world is preparing")?;
+        let gpu=self.gpu.as_ref().context("taxi passenger pictures are preparing")?;
+        let figures=self.people_visuals.as_ref().map(|p|&p.assets.figures)
+            .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures));
+        anyhow::ensure!(gpu.renderer.simple_people_ready() && figures.is_some_and(|p|p.owns(&mvp.avatar)),
+            "all taxi passenger appearances must be prepared before loading");
+        Ok(())
+    }
+    fn mission_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.stream && self.options.traffic && self.options.crowd,
+            "available":self.missions.is_some() && self.mission_progress.is_some(),
+            "ready":self.mission_ready(), "unavailable":self.mission_unavailable,
+            "runtime":self.missions.as_ref().map(|m|m.status()),
+            "progress":self.mission_progress.as_ref().map(|p|p.status())})
+    }
+    fn mission_action(&mut self, action:native_mission_host::Action) -> Result<bool> {
+        let mvp = self.mvp.as_ref().context("mission world is preparing")?;
+        let stream = self.streaming.as_ref().context("missions need streamed streets")?;
+        let gpu = self.gpu.as_ref();
+        let traffic = self.city_traffic.as_ref().context("mission traffic owner is preparing")?;
+        let (motion,_) = self.city_motion.as_ref().context("mission loose-body owner is preparing")?;
+        let crowd = self.city_crowd.as_mut().context("mission pedestrians are preparing")?;
+        let runtime = self.missions.as_mut().context("missions are unavailable for this profile")?;
+        let projection = self.mission_progress.as_mut().context("mission progress is unavailable")?;
+        let places = self.mission_places.as_ref().context("job places are preparing")?;
+        let figures = self.people_visuals.as_ref().map(|p|&p.assets.figures)
+            .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))
+            .context("all passenger appearances are preparing")?;
+        let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
+        let busy = self.game.paused || self.pending_restore.is_some() || self.menu_loading
+            || self.recovery.pending.is_some() || self.progress.health.dead()
+            || self.transfer.is_open() || self.audio_settings.is_open() || self.pause_menu.is_open();
+        let ground = GroundView::new(&mvp.world,Some(stream));
+        let bodies = self.player_vehicle.bodies(&mut self.game);
+        native_mission_host::run(action,runtime,projection,native_mission_host::Frame {
+            epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
+            crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
+            places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
+            random:&mut ||self.random.draw(), busy, allowed:true,
+        },&mut self.progress.wallet).map_err(Into::into)
+    }
+    fn key_controls(&mut self) {
+        self.input = Controls {
+            throttle:(self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp)) as u8 as f64
+                -(self.keys.contains(&KeyCode::KeyS) || self.keys.contains(&KeyCode::ArrowDown)) as u8 as f64,
+            steer:(self.keys.contains(&KeyCode::KeyA) || self.keys.contains(&KeyCode::ArrowLeft)) as u8 as f64
+                -(self.keys.contains(&KeyCode::KeyD) || self.keys.contains(&KeyCode::ArrowRight)) as u8 as f64,
+            handbrake:self.game.driving && self.keys.contains(&KeyCode::Space),
+            run:self.keys.contains(&KeyCode::ShiftLeft), jump:self.input.jump, ..Default::default()
+        };
+    }
+    fn mission_dialog_key(&mut self,key:native_mission_dialog::Key)->Result<bool> {
+        let runtime=self.missions.as_mut().context("missions are unavailable for this profile")?;
+        let projection=self.mission_progress.as_mut().context("mission progress is unavailable")?;
+        let result=runtime.handle_dialog(u64::from(self.scene_epoch),key);
+        native_mission_host::observe(runtime,projection)?;
+        result.map_err(Into::into)
+    }
+    fn mission_input(&mut self, action:sop_app::mvp::MissionAction) -> Result<bool> {
+        anyhow::ensure!(!self.game.paused && !self.suspended && !self.occluded
+            && !self.menu_loading && self.pending_restore.is_none() && !self.pause_menu.is_open()
+            && !self.audio_settings.is_open() && !self.transfer.is_open(), "job input is currently held");
+        if matches!(action,sop_app::mvp::MissionAction::Next) {
+            return self.mission_dialog_key(native_mission_dialog::Key::Enter);
+        }
+        // Other job definitions remain separate work; do not pretend that the
+        // Taxi-only scheduler supplies ordinary on-foot courier offers.
+        if self.missions.as_ref().is_some_and(|m|m.snapshot().state==sop_core::taxi_mission::State::Idle)
+            && !(self.game.driving && self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Taxi)) {
+            return Ok(false);
+        }
+        self.mission_action(native_mission_host::Action::Key(match action {
+            sop_app::mvp::MissionAction::Job=>sop_core::taxi_mission::Key::J,
+            sop_app::mvp::MissionAction::Another=>sop_core::taxi_mission::Key::K,
+            sop_app::mvp::MissionAction::Next=>unreachable!(),
+        }))
+    }
+    fn stop_missions_for_scene(&mut self) -> Result<()> {
+        if self.missions.as_ref().is_some_and(|m|m.snapshot().state != sop_core::taxi_mission::State::Idle || m.dialog_active()) {
+            self.mission_action(native_mission_host::Action::Stop)?;
+        }
+        Ok(())
+    }
+    fn install_mission_seed(&mut self, seed:Result<saves::mission::Seed,saves::mission::Unavailable>, epoch:u64)->Result<()> {
+        if !(self.options.stream && self.options.traffic && self.options.crowd) { return Ok(()); }
+        let seed=match seed {
+            Ok(seed)=>seed,
+            Err(error)=> {
+                self.missions=None;
+                self.mission_progress=None;
+                self.mission_unavailable=Some(error.to_string());
+                return Ok(());
+            }
+        };
+        let lang=self.pause_menu.status().language;
+        if let Some(runtime)=&mut self.missions {
+            runtime.replace_progress_after_stop(runtime.epoch(),epoch,seed.progress())?;
+            runtime.set_language(epoch,lang)?;
+            self.mission_progress=Some(native_mission_progress::State::new(seed,runtime.scope().clone()));
+        } else {
+            let runtime=native_mission_runtime::NativeMissionRuntime::new(epoch,seed.progress(),lang)?;
+            self.mission_progress=Some(native_mission_progress::State::new(seed,runtime.scope().clone()));
+            self.missions=Some(runtime);
+        }
+        self.mission_unavailable=None;
+        Ok(())
     }
     fn cycle_status(&self) -> serde_json::Value {
         let renderer = self.gpu.as_ref().map(|g| &g.renderer);
@@ -4672,9 +4885,20 @@ impl App {
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+        } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
+            gpu.renderer.hud(runtime.dialog_rows(),gpu.config.width,gpu.config.height);
         } else if !self.departures_hud.is_empty() {
             gpu.renderer
                 .hud(&self.departures_hud, gpu.config.width, gpu.config.height);
+        } else if let Some(runtime) = self.missions.as_mut().filter(|m| {
+            let s=m.snapshot();
+            !self.progress.health.dead() && self.recovery.pending.is_none()
+                && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
+        }) {
+            match runtime.rows() {
+                Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
+                Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
+            }
         } else {
             use native_game_hud::{Actor, Audio, Input, Phase, Radio, Save};
             let phase = if self
@@ -4929,6 +5153,7 @@ impl App {
         if value.get("game").is_some() {
             value["mission_places"] = self.mission_places_status();
             value["extra_people"] = self.people_status();
+            value["taxi_mission"] = self.mission_status();
             value["graphics"] = serde_json::json!({
                 "generation": self.generation,
                 "ready": self.gpu.is_some(),
@@ -5026,6 +5251,15 @@ impl App {
                 Ok(()) => serde_json::json!({"save":self.saves.status()}),
                 Err(error) => serde_json::json!({"error":format!("{error:#}")}),
             };
+        }
+        if let Command::Mission { action } = command {
+            let result=self.mission_input(action);
+            let mut status=self.execute_command(Command::Status,event_loop);
+            match result {
+                Ok(consumed)=>status["mission_consumed"]=serde_json::json!(consumed),
+                Err(error)=>status["error"]=serde_json::json!(format!("{error:#}")),
+            }
+            return status;
         }
         if self.player_vehicle.city_id().is_some()
             && matches!(
@@ -5363,6 +5597,7 @@ impl App {
             | Command::Shutdown
             | Command::Metrics
             | Command::Save { .. }
+            | Command::Mission { .. }
             | Command::GpuDestroy => {}
         }
         if let Some(error) = error {
@@ -5517,6 +5752,7 @@ impl ApplicationHandler<Event> for App {
                     let remembered = resume.remembered_station.source_value();
                     let mvp = self.mvp.as_ref().context("resume model not ready")?;
                     let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+                    let mission_seed=resume.mission_seed();
                     let data = resume.apply(&mut self.game, &mut self.progress, foot, &world)?;
                     self.reset_car_presentation()?;
                     self.radio_remembered = if had_car {
@@ -5526,6 +5762,7 @@ impl ApplicationHandler<Event> for App {
                     };
                     self.saves
                         .install_restored(data, had_car.then(|| self.car_key()))?;
+                    self.install_mission_seed(mission_seed,u64::from(self.scene_epoch))?;
                     self.game.paused = false;
                     self.input = Controls::default();
                     Ok(())
@@ -5907,6 +6144,17 @@ impl ApplicationHandler<Event> for App {
         }
         match event {
             WindowEvent::CloseRequested => self.request_exit(event_loop),
+            WindowEvent::MouseInput { state:ElementState::Released, button:MouseButton::Left, .. }
+                if self.missions.as_ref().is_some_and(|m|m.dialog_active())
+                    && !self.pause_menu.is_open() && !self.audio_settings.is_open()
+                    && !self.menu_loading && !self.game.paused => {
+                let hit=self.mouse_position.zip(self.gpu.as_ref()).is_some_and(|((x,y),gpu)|
+                    gpu.renderer.hud_status().is_some_and(|hud|hud.contains_pixel(x,y)));
+                if hit && let Err(error)=self.mission_dialog_key(native_mission_dialog::Key::Pointer) {
+                    tracing::warn!(%error,"phone pointer input unavailable");
+                }
+                self.window.as_ref().unwrap().request_redraw();
+            }
             WindowEvent::Resized(size) => {
                 let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
@@ -6070,6 +6318,26 @@ impl ApplicationHandler<Event> for App {
                         self.window.as_ref().unwrap().request_redraw();
                         return;
                     }
+                    if self.missions.as_ref().is_some_and(|m|m.dialog_active()) && !self.pause_menu.is_open() {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            let dialog_key=match key {
+                                KeyCode::KeyE=>native_mission_dialog::Key::E,
+                                KeyCode::Enter=>native_mission_dialog::Key::Enter,
+                                KeyCode::Space=>native_mission_dialog::Key::Space,
+                                _=>native_mission_dialog::Key::Other,
+                            };
+                            if let Err(error)=self.mission_dialog_key(dialog_key) {
+                                tracing::warn!(%error,"phone input unavailable");
+                            }
+                        }
+                        // Source phone talk permits locomotion. A new Space
+                        // press advances only the dialog, not jump/handbrake.
+                        if event.state == ElementState::Released { self.keys.remove(&key); }
+                        else if key != KeyCode::Space { self.keys.insert(key); }
+                        self.key_controls();
+                        self.window.as_ref().unwrap().request_redraw();
+                        return;
+                    }
                     if key == KeyCode::Escape || key == KeyCode::KeyP || self.pause_menu.is_open() {
                         if event.state == ElementState::Pressed && !event.repeat {
                             let action = match key {
@@ -6097,24 +6365,7 @@ impl ApplicationHandler<Event> for App {
                     } else {
                         self.keys.remove(&key);
                     }
-                    self.input = Controls {
-                        throttle: (self.keys.contains(&KeyCode::KeyW)
-                            || self.keys.contains(&KeyCode::ArrowUp))
-                            as u8 as f64
-                            - (self.keys.contains(&KeyCode::KeyS)
-                                || self.keys.contains(&KeyCode::ArrowDown))
-                                as u8 as f64,
-                        steer: (self.keys.contains(&KeyCode::KeyA)
-                            || self.keys.contains(&KeyCode::ArrowLeft))
-                            as u8 as f64
-                            - (self.keys.contains(&KeyCode::KeyD)
-                                || self.keys.contains(&KeyCode::ArrowRight))
-                                as u8 as f64,
-                        handbrake: self.game.driving && self.keys.contains(&KeyCode::Space),
-                        run: self.keys.contains(&KeyCode::ShiftLeft),
-                        jump: self.input.jump,
-                        ..Default::default()
-                    };
+                    self.key_controls();
                     if self.streaming.is_some()
                         && key == KeyCode::KeyQ
                         && event.state == ElementState::Released
@@ -6124,6 +6375,10 @@ impl ApplicationHandler<Event> for App {
                     }
                     if event.state == ElementState::Pressed && !event.repeat {
                         match key {
+                            KeyCode::KeyJ | KeyCode::KeyK => {
+                                let action=if key==KeyCode::KeyJ {sop_app::mvp::MissionAction::Job} else {sop_app::mvp::MissionAction::Another};
+                                if let Err(error)=self.mission_input(action) { tracing::warn!(%error,"job input unavailable"); }
+                            }
                             KeyCode::KeyQ => {
                                 if self.streaming.is_some() {
                                     self.audio_events
@@ -6328,7 +6583,7 @@ impl ApplicationHandler<Event> for App {
                         &mut self.game,
                         StreamView {
                             eye,
-                            activity_target: None,
+                            activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self
                                 .pending_restore
                                 .as_ref()
@@ -6686,6 +6941,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.failure.is_some() { event_loop.exit(); return; }
         if self.options.lifecycle_smoke
             && let Some(start) = self.started
         {
@@ -7186,6 +7442,10 @@ fn main() -> Result<()> {
         city_crowd: None,
         mission_places: None,
         mission_places_error: None,
+        missions: None,
+        mission_progress: None,
+        mission_unavailable: None,
+        mission_updated: false,
         person_contacts: None,
         person_crashes: 0,
         last_person_crash: None,
@@ -7236,6 +7496,13 @@ fn main() -> Result<()> {
     app.saved_games.set_language(language);
     app.audio_settings.set_language(language);
     app.transfer.set_language(language);
+    if app.options.stream && app.options.traffic && app.options.crowd {
+        let seed=saves::mission::Seed::fresh();
+        let runtime=native_mission_runtime::NativeMissionRuntime::new(u64::from(app.scene_epoch),seed.progress(),language)
+            .map_err(|e|anyhow::anyhow!("mission startup: {e}"))?;
+        app.mission_progress=Some(native_mission_progress::State::new(seed,runtime.scope().clone()));
+        app.missions=Some(runtime);
+    }
     event_loop.run_app(&mut app)?;
     if let Some(path) = &app.options.metrics_out {
         if let Some(gpu) = &app.gpu {

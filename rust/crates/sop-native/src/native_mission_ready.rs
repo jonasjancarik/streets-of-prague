@@ -6,13 +6,14 @@ use sop_render::Renderer;
 use sop_world::models::{Model, avatar::AvatarLook, figure_parts::PreparedFigureParts};
 
 pub struct Pictures<'a> {
-    pub renderer: &'a Renderer,
+    pub renderer: Option<&'a Renderer>,
     pub model: &'a Model,
     pub figures: &'a PreparedFigureParts,
 }
 impl RenderReady for Pictures<'_> {
     fn preflight(&mut self) -> Result<(), Error> {
-        if !self.renderer.simple_people_ready() || !self.figures.owns(self.model) {
+        if self.renderer.is_none_or(|r| !r.simple_people_ready()) || !self.figures.owns(self.model)
+        {
             return Err(Error::Unready("actual all-Look Crowd renderer"));
         }
         Ok(())

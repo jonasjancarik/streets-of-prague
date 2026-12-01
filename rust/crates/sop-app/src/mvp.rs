@@ -271,6 +271,10 @@ pub enum Command {
         #[serde(flatten)]
         action: SaveTransferAction,
     },
+    /// Same native J/K job actions and active phone-dialog Enter action.
+    Mission {
+        action: MissionAction,
+    },
     /// Same held/release input as the source foreground horn key.
     Horn {
         on: bool,
@@ -345,6 +349,13 @@ pub enum AudioSettingsAction {
     Right,
     Activate,
     Mute,
+}
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissionAction {
+    Job,
+    Another,
+    Next,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]

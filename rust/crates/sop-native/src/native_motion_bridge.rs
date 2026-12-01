@@ -527,6 +527,7 @@ impl NativeMotionBridge {
     }
     /// Call for the matching step_traffic receipt EVEN when updated=false.
     /// A Held receipt closes the loose phase without consulting an old hash.
+    #[allow(dead_code, reason = "Legacy single-foreground harnesses retain this wrapper")]
     pub fn collide(
         &mut self,
         motion: &mut NativeMotion,
