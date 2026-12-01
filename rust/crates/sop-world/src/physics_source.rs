@@ -1,0 +1,694 @@
+//! R1 authoritative geometry capture. No render-Mesh cooking or physics engine.
+//! Producers emit unlifted f64 [east,north,height-relative-to-map-reference].
+use crate::{IprCounts, MapIndex, bounded::World, streaming::TileId};
+use std::{mem::size_of, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(usize)]
+pub enum Kind {
+    Terrain,
+    Road,
+    Kerb,
+    StepWall,
+    SurveyedStair,
+    Building,
+    Barrier,
+    BridgeDeck,
+    BridgeWall,
+    TunnelFloor,
+    TunnelWall,
+    TunnelRoof,
+}
+impl Kind {
+    pub const ALL: [Self; 12] = [
+        Self::Terrain,
+        Self::Road,
+        Self::Kerb,
+        Self::StepWall,
+        Self::SurveyedStair,
+        Self::Building,
+        Self::Barrier,
+        Self::BridgeDeck,
+        Self::BridgeWall,
+        Self::TunnelFloor,
+        Self::TunnelWall,
+        Self::TunnelRoof,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provenance {
+    TerrainTin,
+    TerrainLattice,
+    RoadDrape,
+    Kerb,
+    StepWall,
+    SurveyedStair,
+    PristineIpr,
+    Barrier,
+    BridgeDeck,
+    BridgeWall,
+    TunnelFloor,
+    TunnelWall,
+    TunnelRoof,
+}
+impl Provenance {
+    fn kind(self) -> Kind {
+        match self {
+            Self::TerrainTin | Self::TerrainLattice => Kind::Terrain,
+            Self::RoadDrape => Kind::Road,
+            Self::Kerb => Kind::Kerb,
+            Self::StepWall => Kind::StepWall,
+            Self::SurveyedStair => Kind::SurveyedStair,
+            Self::PristineIpr => Kind::Building,
+            Self::Barrier => Kind::Barrier,
+            Self::BridgeDeck => Kind::BridgeDeck,
+            Self::BridgeWall => Kind::BridgeWall,
+            Self::TunnelFloor => Kind::TunnelFloor,
+            Self::TunnelWall => Kind::TunnelWall,
+            Self::TunnelRoof => Kind::TunnelRoof,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Solid,
+    /// NON-SOLID overlap only when the producer proves authoritative terrain/
+    /// support coverage. Structural road/support faces must remain Solid.
+    RoadOverlayTerrain,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Coverage {
+    Missing,
+    Complete,
+    SourceAbsent,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid(&'static str),
+    Limit(&'static str),
+    Missing(Kind),
+    Cancelled,
+    Identity,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Error {}
+type Result<T> = std::result::Result<T, Error>;
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub layers: usize,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub bytes: usize,
+    pub work: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            layers: 128,
+            vertices: 2_000_000,
+            triangles: 1_000_000,
+            bytes: 128 * 1024 * 1024,
+            work: 32_000_000,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Stats {
+    pub layers: usize,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub degenerate_triangles: usize,
+    pub overlap_triangles: usize,
+    pub retained_bytes: usize,
+    pub peak_bytes: usize,
+    pub work: usize,
+}
+pub struct Layer {
+    kind: Kind,
+    provenance: Provenance,
+    level: i32,
+    role: Role,
+    origin: [f64; 3],
+    positions: Vec<[f64; 3]>,
+    triangles: Vec<[u32; 3]>,
+    bounds: [[f64; 3]; 2],
+    degenerate: usize,
+}
+impl Layer {
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+    pub fn provenance(&self) -> Provenance {
+        self.provenance
+    }
+    pub fn level(&self) -> i32 {
+        self.level
+    }
+    pub fn role(&self) -> Role {
+        self.role
+    }
+    pub fn origin(&self) -> [f64; 3] {
+        self.origin
+    }
+    pub fn positions(&self) -> &[[f64; 3]] {
+        &self.positions
+    }
+    pub fn triangles(&self) -> &[[u32; 3]] {
+        &self.triangles
+    }
+    /// Local [east,north,height-relative] basis, not render or Rapier axes.
+    pub fn bounds(&self) -> [[f64; 3]; 2] {
+        self.bounds
+    }
+    pub fn degenerate_triangles(&self) -> usize {
+        self.degenerate
+    }
+    /// Heap only; inline Layer is counted once by the owning layer vector.
+    pub fn retained_bytes(&self) -> usize {
+        self.positions.capacity() * size_of::<[f64; 3]>()
+            + self.triangles.capacity() * size_of::<[u32; 3]>()
+    }
+}
+pub struct Prepared {
+    index: Arc<MapIndex>,
+    world: Arc<World>,
+    tile: TileId,
+    source_digest: [u8; 32],
+    bounds: [f64; 4],
+    layers: Vec<Layer>,
+    coverage: [Coverage; 12],
+    stats: Stats,
+}
+impl Prepared {
+    pub fn index(&self) -> &Arc<MapIndex> {
+        &self.index
+    }
+    pub fn world(&self) -> &Arc<World> {
+        &self.world
+    }
+    pub fn tile(&self) -> TileId {
+        self.tile
+    }
+    pub fn source_digest(&self) -> [u8; 32] {
+        self.source_digest
+    }
+    /// Covered map [min_east,min_north,max_east,max_north], not a claim that
+    /// individual source faces are clipped to that box.
+    pub fn bounds(&self) -> [f64; 4] {
+        self.bounds
+    }
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+    pub fn coverage(&self, kind: Kind) -> Coverage {
+        self.coverage[kind as usize]
+    }
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+    /// Owned IR only. Existing shared MapIndex/World allocations count separately.
+    pub fn retained_bytes(&self) -> usize {
+        self.stats.retained_bytes
+    }
+    pub fn check_world(
+        &self,
+        index: &Arc<MapIndex>,
+        world: &Arc<World>,
+        tile: TileId,
+        source_digest: [u8; 32],
+    ) -> Result<()> {
+        if !Arc::ptr_eq(index, &self.index)
+            || !Arc::ptr_eq(world, &self.world)
+            || tile != self.tile
+            || source_digest != self.source_digest
+        {
+            return Err(Error::Identity);
+        }
+        Ok(())
+    }
+}
+/// Worker-local collector. The optional borrowed callback never escapes into
+/// Prepared. Native holds Arc<Prepared> BESIDE World, never inside World.
+pub struct Collector<'a> {
+    index: Arc<MapIndex>,
+    tile: TileId,
+    source_digest: [u8; 32],
+    bounds: [f64; 4],
+    layers: Vec<Layer>,
+    coverage: [Coverage; 12],
+    limits: Limits,
+    vertices: usize,
+    triangles: usize,
+    owned: usize,
+    peak: usize,
+    work: usize,
+    error: Option<Error>,
+    cancelled: Option<&'a dyn Fn() -> bool>,
+    terrain_provenance: Provenance,
+    ipr_counts: Option<(u32, u32)>,
+}
+fn vector<T>(n: usize) -> Result<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)
+        .map_err(|_| Error::Limit("allocation"))?;
+    if v.capacity() != n {
+        return Err(Error::Limit("allocation capacity"));
+    }
+    Ok(v)
+}
+impl<'a> Collector<'a> {
+    pub fn new(
+        index: Arc<MapIndex>,
+        tile: TileId,
+        source_digest: [u8; 32],
+        bounds: [f64; 4],
+        limits: Limits,
+    ) -> Result<Self> {
+        let hard = Limits::default();
+        if limits.layers == 0
+            || limits.layers > hard.layers
+            || limits.vertices > hard.vertices
+            || limits.triangles > hard.triangles
+            || limits.bytes > hard.bytes
+            || limits.work > hard.work
+        {
+            return Err(Error::Limit("limits"));
+        }
+        if bounds.iter().any(|v| !v.is_finite() || v.abs() > 1e7)
+            || bounds[2] <= bounds[0]
+            || bounds[3] <= bounds[1]
+            || !index.tiles.iter().any(|t| t[0] == tile.0 && t[1] == tile.1)
+        {
+            return Err(Error::Invalid("tile bounds"));
+        }
+        let expected = [
+            tile.0 as f64 * index.tile - index.origin[0],
+            tile.1 as f64 * index.tile - index.origin[1],
+        ];
+        if !index.tile.is_finite()
+            || index.tile <= 0.
+            || index.origin.iter().any(|v| !v.is_finite())
+            || !index.reference().is_finite()
+            || (expected[0] - bounds[0]).abs() > 1e-4
+            || (expected[1] - bounds[1]).abs() > 1e-4
+            || (bounds[2] - bounds[0] - index.tile).abs() > 1e-4
+            || (bounds[3] - bounds[1] - index.tile).abs() > 1e-4
+        {
+            return Err(Error::Invalid("map/tile bounds"));
+        }
+        let owned = size_of::<Prepared>() + limits.layers * size_of::<Layer>();
+        if owned > limits.bytes {
+            return Err(Error::Limit("bytes"));
+        }
+        let terrain_provenance = if index
+            .tin
+            .as_ref()
+            .is_some_and(|t| t.tiles.contains(&format!("{}_{}", tile.0, tile.1)))
+        {
+            Provenance::TerrainTin
+        } else {
+            Provenance::TerrainLattice
+        };
+        Ok(Self {
+            index,
+            tile,
+            source_digest,
+            bounds,
+            layers: vector(limits.layers)?,
+            coverage: [Coverage::Missing; 12],
+            limits,
+            vertices: 0,
+            triangles: 0,
+            owned,
+            peak: owned,
+            work: 0,
+            error: None,
+            cancelled: None,
+            terrain_provenance,
+            ipr_counts: None,
+        })
+    }
+    pub fn with_cancellation(mut self, cancelled: &'a dyn Fn() -> bool) -> Self {
+        self.cancelled = Some(cancelled);
+        self
+    }
+    fn check(&self) -> Result<()> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
+        if self.cancelled.is_some_and(|f| f()) {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
+    }
+    fn take(&mut self, n: usize) -> Result<()> {
+        self.check()?;
+        if n > self.limits.work.saturating_sub(self.work) {
+            return Err(Error::Limit("work"));
+        }
+        self.work += n;
+        Ok(())
+    }
+    fn reject<T>(&mut self, result: Result<T>) -> Result<T> {
+        if let Err(e) = result {
+            self.error = Some(e);
+        }
+        result
+    }
+    fn grow<T>(
+        v: &mut Vec<T>,
+        needed: usize,
+        owned: &mut usize,
+        peak: &mut usize,
+        limit: usize,
+        cap: usize,
+    ) -> Result<()> {
+        if needed <= v.capacity() {
+            return Ok(());
+        }
+        let new = needed.max(v.capacity().saturating_mul(2)).min(cap);
+        if new < needed {
+            return Err(Error::Limit("geometry capacity"));
+        }
+        let bytes = new
+            .checked_mul(size_of::<T>())
+            .ok_or(Error::Limit("bytes"))?;
+        let overlap = owned.checked_add(bytes).ok_or(Error::Limit("bytes"))?;
+        if overlap > limit {
+            return Err(Error::Limit("bytes"));
+        }
+        *peak = (*peak).max(overlap);
+        let old = v.capacity() * size_of::<T>();
+        v.try_reserve_exact(new - v.len())
+            .map_err(|_| Error::Limit("allocation"))?;
+        if v.capacity() != new {
+            return Err(Error::Limit("allocation capacity"));
+        }
+        *owned = *owned - old + bytes;
+        Ok(())
+    }
+    pub fn triangle(
+        &mut self,
+        kind: Kind,
+        provenance: Provenance,
+        level: i32,
+        role: Role,
+        points: [[f64; 3]; 3],
+    ) -> Result<()> {
+        if kind == Kind::Building {
+            return self.reject(Err(Error::Invalid("use pristine IPR decoder")));
+        }
+        let result = self.triangle_inner(kind, provenance, level, role, points);
+        self.reject(result)
+    }
+    fn triangle_inner(
+        &mut self,
+        kind: Kind,
+        provenance: Provenance,
+        level: i32,
+        role: Role,
+        points: [[f64; 3]; 3],
+    ) -> Result<()> {
+        self.take(4 + self.layers.len())?;
+        if self.coverage[kind as usize] != Coverage::Missing
+            || provenance.kind() != kind
+            || role == Role::RoadOverlayTerrain && (kind != Kind::Road || level != 0)
+        {
+            return Err(Error::Invalid("layer provenance/state"));
+        }
+        if kind == Kind::Terrain && self.terrain_provenance != provenance {
+            return Err(Error::Invalid("declared terrain source"));
+        }
+        if kind == Kind::Terrain && level != 0 {
+            return Err(Error::Invalid("terrain level"));
+        }
+        if points.iter().any(|p| {
+            p.iter().any(|v| !v.is_finite())
+                || p[0].abs() > 1e7
+                || p[1].abs() > 1e7
+                || p[2].abs() > 1e6
+        }) {
+            return Err(Error::Invalid("source point"));
+        }
+        if self.vertices.saturating_add(3) > self.limits.vertices
+            || self.triangles == self.limits.triangles
+        {
+            return Err(Error::Limit("geometry"));
+        }
+        let slot = if let Some(i) = self.layers.iter().position(|l| {
+            l.kind == kind && l.provenance == provenance && l.level == level && l.role == role
+        }) {
+            i
+        } else {
+            if self.layers.len() == self.limits.layers {
+                return Err(Error::Limit("layers"));
+            }
+            let origin = [self.bounds[0], self.bounds[1], 0.];
+            self.layers.push(Layer {
+                kind,
+                provenance,
+                level,
+                role,
+                origin,
+                positions: Vec::new(),
+                triangles: Vec::new(),
+                bounds: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+                degenerate: 0,
+            });
+            self.layers.len() - 1
+        };
+        let layer = &mut self.layers[slot];
+        let vertices = layer.positions.len() + 3;
+        let triangles = layer.triangles.len() + 1;
+        Self::grow(
+            &mut layer.positions,
+            vertices,
+            &mut self.owned,
+            &mut self.peak,
+            self.limits.bytes,
+            self.limits.vertices,
+        )?;
+        Self::grow(
+            &mut layer.triangles,
+            triangles,
+            &mut self.owned,
+            &mut self.peak,
+            self.limits.bytes,
+            self.limits.triangles,
+        )?;
+        let offset = u32::try_from(layer.positions.len()).map_err(|_| Error::Limit("indices"))?;
+        let local = points.map(|p| [p[0] - layer.origin[0], p[1] - layer.origin[1], p[2]]);
+        let a = glam::DVec3::from_array(local[1]) - glam::DVec3::from_array(local[0]);
+        let b = glam::DVec3::from_array(local[2]) - glam::DVec3::from_array(local[0]);
+        if a.cross(b).length_squared() == 0. {
+            layer.degenerate += 1;
+        }
+        for p in local {
+            for (axis, v) in p.into_iter().enumerate() {
+                layer.bounds[0][axis] = layer.bounds[0][axis].min(v);
+                layer.bounds[1][axis] = layer.bounds[1][axis].max(v);
+            }
+            layer.positions.push(p);
+        }
+        layer.triangles.push([offset, offset + 1, offset + 2]);
+        self.vertices += 3;
+        self.triangles += 1;
+        Ok(())
+    }
+    /// Called only after the actual complete producer has finished this kind,
+    /// including genuine zero geometry. Terrain must have real support faces.
+    pub fn complete(&mut self, kind: Kind) -> Result<()> {
+        let result = (|| {
+            self.take(1)?;
+            if self.coverage[kind as usize] != Coverage::Missing {
+                return Err(Error::Invalid("coverage state"));
+            }
+            if kind == Kind::Terrain
+                && !self
+                    .layers
+                    .iter()
+                    .any(|l| l.kind == kind && l.triangles.len() > l.degenerate)
+            {
+                return Err(Error::Missing(kind));
+            }
+            self.coverage[kind as usize] = Coverage::Complete;
+            Ok(())
+        })();
+        self.reject(result)
+    }
+    /// Positively source-absent, never an unavailable/unprepared producer.
+    pub fn absent(&mut self, kind: Kind) -> Result<()> {
+        let result = (|| {
+            self.take(1)?;
+            if kind == Kind::Terrain
+                || self.coverage[kind as usize] != Coverage::Missing
+                || self.layers.iter().any(|l| l.kind == kind)
+            {
+                return Err(Error::Invalid("source absence"));
+            }
+            self.coverage[kind as usize] = Coverage::SourceAbsent;
+            Ok(())
+        })();
+        self.reject(result)
+    }
+    /// Actual uncompressed IPR bytes BEFORE facade.apply_families. Header,
+    /// lengths and metadata counts are checked; original winding is retained.
+    pub fn pristine_ipr(&mut self, bytes: &[u8], counts: &IprCounts) -> Result<()> {
+        let result = (|| {
+            self.take(1)?;
+            if bytes.len() < 8 || bytes.len() > crate::MAX_ASSET_BYTES {
+                return Err(Error::Invalid("IPR length"));
+            }
+            let n = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+            let buildings = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+            let colors = 8usize
+                .checked_add(n.checked_mul(18).ok_or(Error::Limit("IPR count"))?)
+                .and_then(|v| v.checked_add(3))
+                .ok_or(Error::Limit("IPR bytes"))?
+                & !3;
+            let legacy = colors
+                .checked_add(n.checked_mul(3).ok_or(Error::Limit("IPR colors"))?)
+                .ok_or(Error::Limit("IPR bytes"))?;
+            let extended = legacy.checked_add(n).ok_or(Error::Limit("IPR bytes"))?;
+            if n != counts.triangles as usize
+                || buildings != counts.buildings
+                || (bytes.len() != legacy && bytes.len() != extended)
+                || n == 0 && bytes.len() != 8
+            {
+                return Err(Error::Invalid("IPR header/payload"));
+            }
+            self.ipr_counts = Some((counts.triangles, counts.buildings));
+            if n == 0 {
+                return self.absent(Kind::Building);
+            }
+            for t in 0..n {
+                let points = std::array::from_fn(|v| {
+                    let at = 8 + t * 18 + v * 6;
+                    let word = |o| {
+                        f64::from(i16::from_le_bytes([bytes[at + o], bytes[at + o + 1]])) / 100.
+                    };
+                    [self.bounds[0] + word(0), self.bounds[1] + word(4), word(2)]
+                });
+                self.triangle_inner(
+                    Kind::Building,
+                    Provenance::PristineIpr,
+                    0,
+                    Role::Solid,
+                    points,
+                )?;
+            }
+            self.complete(Kind::Building)
+        })();
+        self.reject(result)
+    }
+    pub fn finish(mut self, world: Arc<World>) -> Result<Prepared> {
+        self.take(Kind::ALL.len() + self.layers.len())?;
+        if !Arc::ptr_eq(&self.index, &world.index)
+            || world.tiles.len() != 1
+            || TileId(world.tiles[0].metadata.i, world.tiles[0].metadata.j) != self.tile
+            || world.bounds != self.bounds
+            || world.tiles[0].metadata.r#box != self.bounds
+        {
+            return Err(Error::Identity);
+        }
+        for kind in Kind::ALL {
+            if self.coverage[kind as usize] == Coverage::Missing {
+                return Err(Error::Missing(kind));
+            }
+        }
+        let meta = &world.tiles[0].metadata;
+        self.take(meta.structures.len() + meta.roads.len())?;
+        for (i, s) in meta.structures.iter().enumerate() {
+            if world.declared_level(i).is_none() {
+                return Err(Error::Missing(if s.kind == crate::levels::Kind::Tunnel {
+                    Kind::TunnelFloor
+                } else {
+                    Kind::BridgeDeck
+                }));
+            }
+        }
+        match (&meta.ipr, self.ipr_counts) {
+            (Some(counts), Some((triangles, buildings)))
+                if counts.triangles == triangles && counts.buildings == buildings => {}
+            (None, None) if self.coverage[Kind::Building as usize] == Coverage::SourceAbsent => {}
+            _ => return Err(Error::Identity),
+        }
+        let road = meta.roads.values().any(|ps| !ps.is_empty());
+        let bridge = meta
+            .structures
+            .iter()
+            .any(|s| s.kind == crate::levels::Kind::Bridge);
+        let tunnel = meta
+            .structures
+            .iter()
+            .any(|s| s.kind == crate::levels::Kind::Tunnel);
+        for (kind, required) in [
+            (Kind::Road, road),
+            (Kind::Kerb, road),
+            (Kind::SurveyedStair, !meta.flights.is_empty()),
+            (
+                Kind::StepWall,
+                meta.terraces.as_ref().is_some_and(|v| !v.is_empty())
+                    || meta.areas.get("water").is_some_and(|v| !v.is_empty()),
+            ),
+            (
+                Kind::Barrier,
+                !meta.walls.is_empty() || !meta.fences.is_empty(),
+            ),
+            (Kind::BridgeDeck, bridge),
+            (Kind::BridgeWall, bridge),
+            (Kind::TunnelFloor, tunnel),
+            (Kind::TunnelWall, tunnel),
+            (Kind::TunnelRoof, tunnel),
+        ] {
+            if required && self.coverage[kind as usize] != Coverage::Complete {
+                return Err(Error::Missing(kind));
+            }
+        }
+        if self
+            .layers
+            .iter()
+            .any(|l| l.role == Role::RoadOverlayTerrain)
+            && self.coverage[Kind::Terrain as usize] != Coverage::Complete
+        {
+            return Err(Error::Missing(Kind::Terrain));
+        }
+        let stats = Stats {
+            layers: self.layers.len(),
+            vertices: self.vertices,
+            triangles: self.triangles,
+            degenerate_triangles: self.layers.iter().map(|l| l.degenerate).sum(),
+            overlap_triangles: self
+                .layers
+                .iter()
+                .filter(|l| l.role == Role::RoadOverlayTerrain)
+                .map(|l| l.triangles.len())
+                .sum(),
+            retained_bytes: self.owned,
+            peak_bytes: self.peak,
+            work: self.work,
+        };
+        Ok(Prepared {
+            index: self.index,
+            world,
+            tile: self.tile,
+            source_digest: self.source_digest,
+            bounds: self.bounds,
+            layers: self.layers,
+            coverage: self.coverage,
+            stats,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "physics_source/tests.rs"]
+mod tests;
