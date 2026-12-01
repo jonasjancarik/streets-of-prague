@@ -1,5 +1,13 @@
 # Native Source Taxi passenger provider
 
+Native streaming now has a separate optional activity target: a finite real
+mission position adds at most nine map interest samples covering the Source
+20 m stand search and support footprint. It does not consume an actor identity,
+change required player/camera tiles, replace save-restore demand, create tiles
+outside coverage, or hold the player for a remote job. Three affected streaming
+checks and strict native all-target Clippy pass. Main will supply the actual
+runtime demand when its mission host is connected; the current field is empty.
+
 The host can now resolve Source's optional transient `Car.burnt` property on the
 actual retained body, instead of inferring it from damage or treating a missing
 car as unburnt. Constructors leave it undefined; runtime body snapshots preserve

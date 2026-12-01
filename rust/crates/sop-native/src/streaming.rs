@@ -23,6 +23,9 @@ use winit::event_loop::EventLoopProxy;
 pub struct StreamView {
     pub eye: [f64; 2],
     pub load_target: Option<[f64; 2]>,
+    /// Optional real mission support interest, separate from actor identities
+    /// and the required destination of an in-progress save restore.
+    pub activity_target: Option<[f64; 2]>,
 }
 pub struct Streaming {
     pub cache: Cache<PreparedTile>,
@@ -308,7 +311,11 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
-        let StreamView { eye, load_target } = view;
+        let StreamView {
+            eye,
+            load_target,
+            activity_target,
+        } = view;
         if self
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
@@ -316,7 +323,11 @@ impl Streaming {
             let mut demand = actor_demands(
                 &self.coverage,
                 game,
-                StreamView { eye, load_target },
+                StreamView {
+                    eye,
+                    load_target,
+                    activity_target,
+                },
                 city,
                 options,
             )?;
@@ -709,7 +720,11 @@ fn actor_demands(
     city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
     options: sop_core::play::PlayOptions,
 ) -> Result<Vec<sop_world::streaming::Demand>> {
-    let StreamView { eye, load_target } = view;
+    let StreamView {
+        eye,
+        load_target,
+        activity_target,
+    } = view;
     let (p, v) = if game.driving {
         ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
     } else {
@@ -739,6 +754,25 @@ fn actor_demands(
     // for real destination collision/coarse data. No actor teleport yet.
     if let Some(target) = load_target {
         demand.extend(coverage.demand(target, target, target, 1)?);
+    }
+    if let Some(target) = activity_target {
+        anyhow::ensure!(
+            target.into_iter().all(f64::is_finite),
+            "invalid mission streaming point"
+        );
+        // Actual spawnAt standAt searches up to 20m. Cover that search and its
+        // support footprint without making the remote job hold the player.
+        for x in [-24., 0., 24.] {
+            for y in [-24., 0., 24.] {
+                if let Some(tile) = coverage.at([target[0] + x, target[1] + y]) {
+                    demand.push(sop_world::streaming::Demand {
+                        tile,
+                        priority: 1750,
+                        required: false,
+                    });
+                }
+            }
+        }
     }
     // Collision/coarse interest follows actual city actors too. Unknown
     // coordinates outside the declared map never become invented tiles.
@@ -1045,9 +1079,48 @@ mod tests {
         StreamView {
             eye: [50., 50.],
             load_target: None,
+            activity_target: None,
         }
     }
 
+    #[test]
+    fn mission_interest_is_optional_bounded_and_preserves_required_actor_tiles() {
+        let coverage = test_coverage(10, 1, 100.);
+        let mut game = Game::default();
+        game.walker.x = 50.;
+        game.walker.y = 50.;
+        game.car.x = 50.;
+        game.car.y = 50.;
+        let base = actor_demands(&coverage, &game, view(), [], local()).unwrap();
+        let mut mission = view();
+        mission.activity_target = Some([850., 50.]);
+        let actual = actor_demands(&coverage, &game, mission, [], local()).unwrap();
+        let required = |items: &[sop_world::streaming::Demand]| {
+            items
+                .iter()
+                .filter(|d| d.required)
+                .map(|d| d.tile)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(required(&actual), required(&base));
+        assert!(
+            actual
+                .iter()
+                .any(|d| d.tile == TileId(8, 0) && !d.required && d.priority == 1750)
+        );
+        assert!(actual.len() <= base.len() + 9);
+        let mut outside = view();
+        outside.activity_target = Some([10000., 10000.]);
+        assert_eq!(
+            actor_demands(&coverage, &game, outside, [], local())
+                .unwrap()
+                .len(),
+            base.len()
+        );
+        let mut invalid = view();
+        invalid.activity_target = Some([f64::NAN, 0.]);
+        assert!(actor_demands(&coverage, &game, invalid, [], local()).is_err());
+    }
     #[test]
     fn real_cache_holds_only_required_actor_and_keeps_optional_original_interest() {
         let coverage = test_coverage(7, 1, 100.);

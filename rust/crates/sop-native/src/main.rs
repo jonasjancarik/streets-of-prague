@@ -6328,6 +6328,7 @@ impl ApplicationHandler<Event> for App {
                         &mut self.game,
                         StreamView {
                             eye,
+                            activity_target: None,
                             load_target: self
                                 .pending_restore
                                 .as_ref()
