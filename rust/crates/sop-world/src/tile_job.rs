@@ -374,7 +374,11 @@ impl TileBytes {
             );
             // Validate actual structure kind and aggregate grids before either
             // decoder or mask construction. This is not a terrain substitute.
-            drop(physics_budget::levels(self.levels.as_deref(), &tile, &index)?);
+            drop(physics_budget::levels(
+                self.levels.as_deref(),
+                &tile,
+                &index,
+            )?);
             ensure!(
                 tile.r#box[2] - tile.r#box[0] <= 250. && tile.r#box[3] - tile.r#box[1] <= 250.,
                 "R1 captured tile dimensions"
@@ -392,7 +396,8 @@ impl TileBytes {
                         ..Default::default()
                     },
                 )?
-                .with_cancellation(&cancelled),
+                .with_cancellation(&cancelled)
+                .with_indexed_vertices()?,
             ))
         })()
         .map_err(|e| format!("{e:#}"));
@@ -467,7 +472,8 @@ impl TileBytes {
                 } else {
                     Some(unpack(bytes)?)
                 };
-                let decoded = captured_levels.as_deref()
+                let decoded = captured_levels
+                    .as_deref()
                     .or(ordinary.as_deref())
                     .context("required level bytes missing")?;
                 crate::levels::decode(
@@ -562,8 +568,8 @@ impl TileBytes {
             levels,
             roofs: Some(roofs),
         };
-        let (mut world, ipr_span) = if let Ok(Some(c)) = &mut capture {
-            let (world, span) = World::streamed_tile_with_capture(
+        let (mut world, ipr_span, render_parts) = if let Ok(Some(c)) = &mut capture {
+            let (world, span, parts) = World::streamed_tile_with_capture(
                 index,
                 tile,
                 mesh,
@@ -572,7 +578,7 @@ impl TileBytes {
                 c,
             )
             .with_context(|| format!("R1 World source capture at {:?}", c.observed_stats()))?;
-            (world, Some(span))
+            (world, Some(span), Some(parts))
         } else {
             (
                 World::streamed_tile_with_surfaces(
@@ -583,6 +589,7 @@ impl TileBytes {
                     building_triangles,
                     surfaces,
                 )?,
+                None,
                 None,
             )
         };
@@ -596,7 +603,13 @@ impl TileBytes {
                     span,
                     ipr,
                     captured_ipr.as_ref().map_or(0, Vec::capacity),
-                    metadata_budget + navigation_bytes + parking_bytes + sound_bytes,
+                    metadata_budget
+                        + navigation_bytes
+                        + parking_bytes
+                        + sound_bytes
+                        + render_parts
+                            .as_ref()
+                            .map_or(0, |parts| parts.retained_bytes()),
                     &cancelled,
                 );
                 match result {
@@ -614,7 +627,38 @@ impl TileBytes {
             self.facade_staging_bytes = 0;
         }
         drop(captured_ipr);
-        let chunks = crate::chunks::partition(&world.mesh, 64.)?;
+        let chunks = if let Some(parts) = render_parts {
+            // Actual live owners stay charged through final normal partition.
+            // No new blanket allowance: subtract them from the same384MiB.
+            let live = checked_bytes([
+                world.retained_bytes()?,
+                metadata_budget,
+                navigation_bytes,
+                parking_bytes,
+                sound_bytes,
+                capture
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .map_or(0, |c| c.observed_stats().retained_bytes),
+                self.metadata.capacity(),
+                self.heights.capacity(),
+                self.ipr.as_ref().map_or(0, Vec::capacity),
+                self.levels.as_ref().map_or(0, Vec::capacity),
+                facades
+                    .as_ref()
+                    .map_or(0, |f| f.retained_bytes() + std::mem::size_of_val(f)),
+                facade_chunks.iter().map(|f| f.retained_bytes()).sum(),
+                facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
+                64 * 1024,
+            ])?;
+            let budget = physics_budget::WORKER_BYTES
+                .checked_sub(live)
+                .context("R1 final partition persistent budget")?;
+            parts.finish(std::mem::take(&mut world.mesh), budget, facades.is_some())?
+        } else {
+            crate::chunks::partition(&world.mesh, 64.)?
+        };
         world.mesh = Mesh::default();
         let cpu_budget_bytes = checked_bytes([
             world.retained_bytes()?,

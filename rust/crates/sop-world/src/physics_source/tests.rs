@@ -1,6 +1,80 @@
 use super::*;
 use crate::{HeightGrid, Mesh, TileMetadata, bounded::Tile};
 #[test]
+fn exact_index_keeps_layer_bits_winding_and_raw_processing_bounds() {
+    let w = world();
+    let mut c = collector(&w, Limits::default())
+        .with_indexed_vertices()
+        .unwrap();
+    let base = [[0., 0., 2.5], [20., 0., 2.5], [0., 20., 2.5]];
+    let mut signed = base;
+    signed[0][0] = -0.;
+    let mut nearby = base;
+    nearby[0][2] = f64::from_bits(2.5f64.to_bits() + 1);
+    for tri in [base, base, signed, nearby] {
+        c.triangle(
+            Kind::Terrain,
+            Provenance::TerrainLattice,
+            0,
+            Role::Solid,
+            tri,
+        )
+        .unwrap();
+    }
+    c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, base)
+        .unwrap();
+    c.complete(Kind::Terrain).unwrap();
+    c.complete(Kind::Road).unwrap();
+    absent_rest(&mut c, &[Kind::Terrain, Kind::Road]);
+    let p = c.finish(w).unwrap();
+    assert_eq!(p.layers[0].positions.len(), 5);
+    assert_eq!(p.layers[1].positions.len(), 3);
+    assert_eq!(p.layers[0].triangles[0], p.layers[0].triangles[1]);
+    assert_ne!(p.layers[0].triangles[0][0], p.layers[0].triangles[2][0]);
+    assert_ne!(p.layers[0].triangles[0][0], p.layers[0].triangles[3][0]);
+    assert_eq!(p.stats.processed_corners, 15);
+    assert_eq!(p.stats.vertices, 8);
+    assert!(p.stats.indexed_vertices);
+}
+#[test]
+fn indexed_position_cap_does_not_remove_triangle_or_poison_guards() {
+    let w = world();
+    let mut c = collector(
+        &w,
+        Limits {
+            vertices: 3,
+            triangles: 2,
+            ..Limits::default()
+        },
+    )
+    .with_indexed_vertices()
+    .unwrap();
+    let tri = [[0., 0., 2.5], [20., 0., 2.5], [0., 20., 2.5]];
+    for _ in 0..2 {
+        c.triangle(
+            Kind::Terrain,
+            Provenance::TerrainLattice,
+            0,
+            Role::Solid,
+            tri,
+        )
+        .unwrap();
+    }
+    assert_eq!(c.observed_stats().vertices, 3);
+    assert_eq!(c.observed_stats().processed_corners, 6);
+    assert!(matches!(
+        c.triangle(
+            Kind::Terrain,
+            Provenance::TerrainLattice,
+            0,
+            Role::Solid,
+            tri
+        ),
+        Err(Error::Limit("geometry"))
+    ));
+    assert!(c.finish(w).is_err());
+}
+#[test]
 fn actual_clipped_ujezd_edge_bounds_use_the_index_extent() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now");

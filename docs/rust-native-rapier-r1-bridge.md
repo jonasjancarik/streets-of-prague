@@ -102,7 +102,7 @@ The next genuine refusal is **geometry count**, during an actual fence/barrier:
 The next triangle would exceed the unchanged 262,144-vertex input cap. The
 bridge has not yet been appended at this point. No partial tile/receipt/collider
 is published and 2_2 remains unavailable to R1. This is not a successful whole
-2_2 cook or a crossing qualification. Home2_1 still produces exactly its prior
+2_2 cook or a crossing qualification. Home 2_1 still produces exactly its prior
 248,886 vertices, 82,962 faces, 11,200,704 B IR and 20,088,068 B CPU tile.
 
 Checks: 77 existing/new World unit checks pass (two existing optional local
@@ -114,3 +114,83 @@ Next representation decision is required before neighbor upgrade: preserve every
 source face while exact-indexing repeated source vertices and sequencing normal
 chunk partition, inside the same IR/worker/tile/Scene caps. Until that is agreed
 and measured, the typed refusal is the result; no geometry is omitted to pass.
+## Exact indexed storage and complete CPU cook
+
+The approved storage follow-on addresses that refusal without removing source
+faces. `Collector::with_indexed_vertices` shares only bit-identical f64 positions
+within the SAME provenance/level/role layer. Signed zero, one-ULP differences,
+seams between layers, winding and authored degenerate triangles remain distinct.
+The 262,144 vertex unit now means **unique indexed positions**, whereas the old
+limit counted unindexed corners. This is an explicit representation/admission
+change, not a claim that the old count gate passed. The old refusal above and
+its checked commit remain historical evidence. Triangle cap 262,144, processed
+corner bound 786,432, source work 32M and all byte limits remain. A fixed 4 MiB
+lookup is charged inside the32 MiB source budget, included in peak, and actually
+dropped before the sealed receipt. Stats now expose the storage mode and raw
+processed corners (their extra 16 B also explains the diagnostic header change).
+
+Completed captured ground components use existing full-attribute Chunk indexing,
+including exact signed-zero bits, then release their raw Mesh. The default
+`chunks::partition` keeps its historical zero normalization. Only the private
+captured builder returns `(World, IprSpan, RenderParts)`: `World.mesh` there is
+remaining structures/IPR scratch, not a complete display world. Its ONLY caller,
+TileJob, charges the staged parts through authenticated fine-IPR replacement and
+finishes all parts plus remaining scratch into ONE immutable final ChunkArc.
+All public/default World builders still return their complete original Mesh.
+The native cooker never reads that Mesh; it consumes only the sealed source IR.
+Prepared triangle counters, source support, roles, materials, UVs and sidedness
+are preserved; no captured consumer can ignore a hidden partial-ground result.
+
+The first component partitions run after actual f64 clip/coverage/kerb-line
+scratch and its index are dropped. Their128 MiB transient bound reuses the two
+released32 MiB categories beside the original 64 MiB publication category:
+48 MiB input/metadata +64 MiB IR/growth +32 MiB stairs +64 MiB other Mesh owners
++128 MiB publication =336 MiB. Conservative640 B/rawcorner plus existing staged
+payload and chunk-record growth is checked before allocation. Final partition
+subtracts all live World/IR/index/encoded/metadata/facade/typed owners from the
+SAME 384 MiB worker permit. Retained normal parts remain bounded64 MiB, final tile
+96 MiB, Scene64 MiB including records, cache768 MiB, jobs2 and GPU512 MiB unchanged.
+These are logical buffers/reservations, not opaque backend heap or RSS claims.
+
+| Actual CPU result | Home 2_1 | Neighbor 2_2 |
+| --- | ---: | ---: |
+| Source layers | 7 | 9 |
+| Unique indexed positions | 65,855 | 76,909 |
+| Processed corners / triangles | 248,886 /82,962 | 314,625 /104,875 |
+| Authored degenerates | 16 | 629 |
+| Retained IR / peak including lookup | 3,827,920 /8,071,376 B | 4,184,272 /8,476,880 B |
+| Actual CPU tile, no fine cache | 12,826,164 B | 16,098,661 B |
+| Normal chunks: one-partition reference → component path | 106→106 | 109→109 |
+| Cook shape reservation | 24,427,984 B | 30,576,496 B |
+
+Both actual cooked tiles install together at 55,004,480 B shapes, below 63 MiB,
+leaving the existing 1 MiB owner-record allowance within 64 MiB. A real CPU step
+retains Home bin support and permits retiring the unneeded neighbor collider
+without evicting its still-owned World. This is not streamed crossing proof.
+Neighbor normal GPU payload is 5,702,060 B; no actual device/draw/performance run
+occurred. Chunk counts have zero delta; visibility-dependent draw counts are for
+Root's later real scenario.
+
+Tests observe every actual source triangle BEFORE lookup, then require exact
+expanded layer coordinates and source sequence AFTER indexing. Every captured
+render component is likewise checked against its expanded chunks for all 11
+attribute words, policy/role/material/sidedness, winding, duplicates and gaps.
+Actual 2_2 declared-level deck samples and lower kerb support agree; ordinary
+unrequested geometry remains on its original path. Focused negative cases cover
+signed zero, adjacent f64 values, separate layers, processing/triangle limits and
+poisoned refusal. Existing source fixtures are reused, with no new pixel corpus.
+
+The genuine compact 15-parent cache still passes with identical physical faces
+and support: final tile 56,983,934 B, normal GPU 4,217,356 B, typed GPU 18,138,296 B,
+all 77,618 primary facade triangles retained. This changes storage costs; it does
+not retroactively change the historical 106,586,526 B directed-cache refusal or
+qualify more fine content. Atomic resident-neighbor upgrade, source-owner pin
+transfer and an ordinary 2_1→2_2 crossing remain the next integration checkpoint.
+TIN/full Praha, tunnels, driving migration and full R1 remain open.
+Fine-IPR visual output retains its separate existing 3,000,000-normal-vertex
+plan cap and phase preflight; it never enters collider triangle statistics.
+Follow-on checks: 79 World unit checks pass (two existing optional local checks
+remain ignored), the genuine compact-cache check passes explicitly, real
+Home+neighbor cook/install/retirement passes, strict native all-target Clippy
+with rapier-physics passes, and app/render Wasm check passes. None is a live
+crossing, visual, GPU-recovery or performance acceptance for the new storage.

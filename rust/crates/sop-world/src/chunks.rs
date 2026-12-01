@@ -47,6 +47,14 @@ impl Chunk {
     }
 }
 pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
+    partition_inner(mesh, cell, true)
+}
+/// Captured component storage preserves every attribute bit, including signed
+/// zero. The public/default partition keeps its historical zero normalization.
+pub(crate) fn partition_exact(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
+    partition_inner(mesh, cell, false)
+}
+fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<Chunk>> {
     mesh.validate_materials()?;
     crate::render_roles::validate(&mesh.render_roles, mesh.vertices.len())?;
     ensure!(
@@ -169,7 +177,7 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
                         .chain(&v.uv)
                         .enumerate()
                     {
-                        key[i] = if *x == 0. { 0 } else { x.to_bits() };
+                        key[i] = if normalize_zero && *x == 0. { 0 } else { x.to_bits() };
                     }
                     let index = *lookup.entry(key).or_insert_with(|| {
                         let i = chunk.vertices.len() as u32;

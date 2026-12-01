@@ -94,7 +94,7 @@ fn actual_2_2_bridge_source_preserves_default_and_never_seals_partial_world() {
     ));
 }
 #[test]
-fn actual_2_2_whole_capture_preserves_typed_geometry_refusal() {
+fn actual_2_2_whole_capture_is_complete_with_exact_indexed_storage() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -104,16 +104,86 @@ fn actual_2_2_whole_capture_preserves_typed_geometry_refusal() {
         crate::streaming::TileId(2, 2),
     ))
     .unwrap()
-    .build_r1(index, None, None, || false);
-    let error = format!(
-        "{:#}",
-        full.err().expect("whole tile cannot be partially admitted")
+    .build_r1(index.clone(), None, None, || false)
+    .unwrap();
+    let source = full.physics.as_ref().unwrap().as_ref().unwrap();
+    eprintln!(
+        "actual2_2 whole {:?} tileCPU={} chunks={} GPU={}",
+        source.stats(),
+        full.cpu_budget_bytes,
+        full.chunks.len(),
+        full.chunks
+            .iter()
+            .map(crate::chunks::Chunk::bytes)
+            .sum::<usize>()
     );
-    eprintln!("actual2_2 bounded full capture refusal: {error}");
-    assert!(error.contains("Limit(\"geometry\")"));
-    assert!(error.contains("vertices: 262143") && error.contains("triangles: 87381"));
-    assert!(
-        !error.contains("coverage 26"),
-        "the mask construction work must remain bounded"
+    assert!(source.stats().indexed_vertices);
+    assert!(source.stats().vertices <= 262_144 && source.stats().triangles <= 262_144);
+    assert_eq!(
+        source.stats().processed_corners,
+        source.stats().triangles * 3
     );
+    for kind in crate::physics_source::Kind::ALL {
+        assert_ne!(
+            source.coverage(kind),
+            crate::physics_source::Coverage::Missing
+        );
+    }
+    for layer in source.layers() {
+        eprintln!(
+            "2_2 layer {:?} level={} v={} t={}",
+            layer.kind(),
+            layer.level(),
+            layer.positions().len(),
+            layer.triangles().len()
+        );
+        if matches!(layer.kind(), Kind::BridgeDeck | Kind::BridgeWall) {
+            assert_eq!(layer.level(), 1);
+        }
+        if layer.kind() == Kind::BridgeDeck {
+            let origin = layer.origin();
+            for &[x, y, h] in layer.positions() {
+                let expected = full
+                    .world
+                    .declared_level_sample(0, x + origin[0], y + origin[1])
+                    .unwrap();
+                assert!(
+                    (h + origin[2] - expected).abs() < 1e-8,
+                    "actual deck differs from declared-level support"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        source.coverage(Kind::BridgeDeck),
+        crate::physics_source::Coverage::Complete
+    );
+    assert_eq!(
+        source.coverage(Kind::BridgeWall),
+        crate::physics_source::Coverage::Complete
+    );
+    let ordinary = ready(TileBytes::fetch(
+        &files,
+        &index,
+        crate::streaming::TileId(2, 2),
+    ))
+    .unwrap()
+    .build(index)
+    .unwrap();
+    let kerbs =
+        crate::physics_source::kerbs::Prepared::prepare(&full.world.tiles[0].metadata, || false)
+            .unwrap();
+    for [x, y] in [
+        [-1., -50.],
+        [-1., 42.],
+        [-62., 40.],
+        [80., -25.],
+        [0., 125.],
+    ] {
+        let drop = kerbs
+            .raster
+            .as_ref()
+            .map_or(0., |r| r.drop_at(x, y).unwrap());
+        assert!(((ordinary.world.ground(x, y) - full.world.ground(x, y)) - drop).abs() < 1e-12);
+    }
 }

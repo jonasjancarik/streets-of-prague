@@ -120,6 +120,7 @@ impl World {
             TileSurfaces::default(),
             None,
             None,
+            None,
         )
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
@@ -185,9 +186,13 @@ impl World {
             surfaces,
             None,
             None,
+            None,
         )
     }
     /// Opt-in R1 build: source f64 collider faces beside coherent kerb support.
+    /// The returned World.mesh is remaining structural/IPR scratch, NOT the
+    /// complete display world. The sole TileJob consumer must finish RenderParts
+    /// with that scratch (after the authenticated IPR splice) into one ChunkArc.
     pub(crate) fn streamed_tile_with_capture(
         index: Arc<MapIndex>,
         tile: Tile,
@@ -195,10 +200,11 @@ impl World {
         building_triangles: usize,
         surfaces: TileSurfaces,
         capture: &mut crate::physics_source::Collector<'_>,
-    ) -> Result<(Self, IprSpan)> {
+    ) -> Result<(Self, IprSpan, physics::RenderParts)> {
         let bounds = tile.metadata.r#box;
         let pristine = IprSpan::pristine(&mesh)?;
         let mut span = None;
+        let mut render = physics::RenderParts::default();
         let world = Self::build(
             index,
             vec![tile],
@@ -209,8 +215,9 @@ impl World {
             surfaces,
             Some(capture),
             Some(&mut span),
+            Some(&mut render),
         )?;
-        Ok((world, pristine.at(span.context("captured IPR append span missing")?)))
+        Ok((world, pristine.at(span.context("captured IPR append span missing")?), render))
     }
     // Keep source owners explicit at the one cold builder boundary.
     #[allow(clippy::too_many_arguments)]
@@ -224,6 +231,7 @@ impl World {
         surfaces: TileSurfaces,
         mut capture: Option<&mut crate::physics_source::Collector<'_>>,
         ipr_span: Option<&mut Option<usize>>,
+        mut render_parts: Option<&mut physics::RenderParts>,
     ) -> Result<Self> {
         let captured = capture.is_some();
         ensure!(
@@ -406,6 +414,16 @@ impl World {
             } else {
                 None
             };
+        drop(stair_coverage);
+        let captured_kerbs = source_kerbs.is_some();
+        // World owns the raster Arc. The line/recipe scratch is not needed by
+        // any later source producer or support query.
+        drop(source_kerbs);
+        // No captured draping remains after this point. Release its retained
+        // clipping index before the component partition reuses that category.
+        if captured_ground.is_some() {
+            cut_index = None;
+        }
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
                 std::mem::take(&mut g.terrain)
@@ -425,7 +443,11 @@ impl World {
             }
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
-            physics::append(&mut world.mesh, terrain, captured)?;
+            if let Some(parts) = render_parts.as_deref_mut() {
+                parts.stage(terrain)?;
+            } else {
+                physics::append(&mut world.mesh, terrain, captured)?;
+            }
         }
         let mut polys = Vec::new();
         for tile in &world.tiles {
@@ -563,7 +585,7 @@ impl World {
                 let walls = crate::steps::garden_walls_with_source(
                     &tile.metadata.walls,
                     |x, y| {
-                        if source_kerbs.is_some() {
+                        if captured_kerbs {
                             world.capture_height(x, y)
                         } else {
                             world.ground(x, y)
@@ -654,14 +676,18 @@ impl World {
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
         world.surface_triangles = mesh.vertices.len() / 3;
         if captured {
-            physics::append(&mut world.mesh, mesh, true)?;
+            render_parts.as_deref_mut().context("captured render output missing")?.stage(mesh)?;
         } else {
             world.mesh.append(mesh);
         }
         if let Some(mut g) = captured_ground {
             crate::render_roles::mark(&mut g.kerb, crate::render_roles::Role::GroundKerb)?;
             world.surface_triangles += g.kerb.vertices.len() / 3;
-            physics::append(&mut world.mesh, g.kerb, captured)?;
+            if let Some(parts) = render_parts {
+                parts.stage(g.kerb)?;
+            } else {
+                physics::append(&mut world.mesh, g.kerb, captured)?;
+            }
         }
         if !perimeter {
             world.add_steps(capture.as_deref_mut())?;

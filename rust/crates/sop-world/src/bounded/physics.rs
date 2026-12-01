@@ -4,6 +4,8 @@
 use super::*;
 use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
 use crate::stair_ground::{Limits, Mask};
+mod render_parts;
+pub(crate) use render_parts::RenderParts;
 pub(super) const TRIANGLES: usize = 131_072;
 /// Authenticated render-only span from the actual pristine IPR append. This
 /// does not expose a path for recovering physical faces from a display mesh.

@@ -44,7 +44,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     let tile = ready(TileBytes::fetch(&files, &index, TileId(2, 1)))
         .unwrap()
         .build_with_sources_and_coverage_and_bins_and_physics(
-            index,
+            index.clone(),
             Some(context),
             &[],
             Some(catalogue.clone()),
@@ -63,6 +63,18 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     assert_eq!(cooked.colliders.len(), 7);
     assert!(Arc::ptr_eq(&cooked.world, &tile.world));
     eprintln!("actual 2_1 cooked {:?}", cooked.stats());
+    let neighbor = ready(TileBytes::fetch(&files, &index, TileId(2, 2)))
+        .unwrap()
+        .build_r1(index, None, None, || false)
+        .unwrap();
+    let neighbor_source = neighbor.physics.as_ref().unwrap().as_ref().unwrap();
+    let neighbor_cooked =
+        Cooked::prepare(neighbor_source, CookLimits::default(), || false).unwrap();
+    eprintln!(
+        "actual2_2 cooked {:?}; combinedShape={}",
+        neighbor_cooked.stats(),
+        cooked.stats().shape_reservation_bytes + neighbor_cooked.stats().shape_reservation_bytes
+    );
     let assets = Arc::new(
         bins::Assets::prepare(Arc::new(
             sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
@@ -73,7 +85,10 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
         1,
         tile.world.index.clone(),
         assets.clone(),
-        Limits::default(),
+        Limits {
+            shape_bytes: 63 * 1024 * 1024,
+            ..Limits::default()
+        },
     )
     .unwrap();
     let ticket = Ticket {
@@ -82,6 +97,12 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     };
     scene.expect(1, ticket).unwrap();
     scene.install(1, ticket, cooked).unwrap();
+    let next = Ticket {
+        tile: TileId(2, 2),
+        generation: 1,
+    };
+    scene.expect(1, next).unwrap();
+    scene.install(1, next, neighbor_cooked).unwrap();
     let receipt = tile.bins.as_ref().unwrap().as_ref().unwrap();
     for row in [905, 906] {
         scene
@@ -104,6 +125,13 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     scene.prepare_step(1, None).unwrap().run().unwrap();
     assert_eq!(scene.steps(), 1);
     assert!(scene.poses().iter().all(|p| !p.detached));
+    assert!(matches!(
+        scene.retire(1, ticket),
+        Err(Error::Pinned(TileId(2, 1)))
+    ));
+    scene.retire(1, next).unwrap();
+    assert!(!scene.matches_source(next, neighbor_source));
+    assert!(scene.matches_source(ticket, source));
 }
 // Explicit primitive World fixture; no Prague producer completeness claim.
 fn primitive_source() -> sop_world::physics_source::Prepared {

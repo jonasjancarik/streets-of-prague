@@ -5,6 +5,7 @@ use std::{mem::size_of, sync::Arc};
 #[cfg(test)]
 mod build_tests;
 pub mod kerbs;
+mod vertex_index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -125,6 +126,10 @@ impl Default for Limits {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Stats {
+    /// True only for exact-bit per-layer indexing. Vertex cap then counts
+    /// unique stored positions; triangle and processed-corner bounds remain.
+    pub indexed_vertices: bool,
+    pub processed_corners: usize,
     pub layers: usize,
     pub vertices: usize,
     pub triangles: usize,
@@ -257,6 +262,9 @@ pub struct Collector<'a> {
     cancelled: Option<&'a dyn Fn() -> bool>,
     terrain_provenance: Provenance,
     ipr_counts: Option<(u32, u32)>,
+    vertex_index: Option<vertex_index::Index>,
+    #[cfg(test)]
+    reference_faces: Vec<(usize, [[u64; 3]; 3])>,
 }
 fn vector<T>(n: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
@@ -339,11 +347,36 @@ impl<'a> Collector<'a> {
             cancelled: None,
             terrain_provenance,
             ipr_counts: None,
+            vertex_index: None,
+            #[cfg(test)]
+            reference_faces: Vec::new(),
         })
     }
     pub fn with_cancellation(mut self, cancelled: &'a dyn Fn() -> bool) -> Self {
         self.cancelled = Some(cancelled);
         self
+    }
+    /// Opt-in storage change before the first source face. The same geometry
+    /// limits apply to unique positions/triangles; all raw corners still pass
+    /// the work budget. Temporary lookup storage is charged and dropped at seal.
+    pub fn with_indexed_vertices(mut self) -> Result<Self> {
+        if self.triangles != 0 || self.vertex_index.is_some() {
+            return Err(Error::Invalid("vertex indexing must precede source faces"));
+        }
+        let bytes = vertex_index::Index::bytes(self.limits.vertices)?;
+        if self
+            .owned
+            .checked_add(bytes)
+            .is_none_or(|n| n > self.limits.bytes)
+        {
+            return Err(Error::Limit("vertex index bytes"));
+        }
+        self.take(bytes / 8)?;
+        let index = vertex_index::Index::new(self.limits.vertices)?;
+        self.owned += index.retained_bytes();
+        self.peak = self.peak.max(self.owned);
+        self.vertex_index = Some(index);
+        Ok(self)
     }
     pub(crate) fn cancellation(&self) -> Option<&'a dyn Fn() -> bool> {
         self.cancelled
@@ -446,7 +479,7 @@ impl<'a> Collector<'a> {
         }) {
             return Err(Error::Invalid("source point"));
         }
-        if self.vertices.saturating_add(3) > self.limits.vertices
+        if (self.vertex_index.is_none() && self.vertices.saturating_add(3) > self.limits.vertices)
             || self.triangles == self.limits.triangles
         {
             return Err(Error::Limit("geometry"));
@@ -474,16 +507,18 @@ impl<'a> Collector<'a> {
             self.layers.len() - 1
         };
         let layer = &mut self.layers[slot];
-        let vertices = layer.positions.len() + 3;
         let triangles = layer.triangles.len() + 1;
-        Self::grow(
-            &mut layer.positions,
-            vertices,
-            &mut self.owned,
-            &mut self.peak,
-            self.limits.bytes,
-            self.limits.vertices,
-        )?;
+        if self.vertex_index.is_none() {
+            let n = layer.positions.len() + 3;
+            Self::grow(
+                &mut layer.positions,
+                n,
+                &mut self.owned,
+                &mut self.peak,
+                self.limits.bytes,
+                self.limits.vertices,
+            )?;
+        }
         Self::grow(
             &mut layer.triangles,
             triangles,
@@ -492,8 +527,15 @@ impl<'a> Collector<'a> {
             self.limits.bytes,
             self.limits.triangles,
         )?;
-        let offset = u32::try_from(layer.positions.len()).map_err(|_| Error::Limit("indices"))?;
         let local = points.map(|p| [p[0] - layer.origin[0], p[1] - layer.origin[1], p[2]]);
+        // Test-only bounded observer records the actual input, before lookup.
+        // It is not retained/counted as a production Prepared allocation.
+        #[cfg(test)]
+        if self.vertex_index.is_some() {
+            assert!(self.reference_faces.len() < self.limits.triangles);
+            self.reference_faces
+                .push((slot, local.map(|p| p.map(f64::to_bits))));
+        }
         let a = glam::DVec3::from_array(local[1]) - glam::DVec3::from_array(local[0]);
         let b = glam::DVec3::from_array(local[2]) - glam::DVec3::from_array(local[0]);
         if a.cross(b).length_squared() == 0. {
@@ -504,10 +546,51 @@ impl<'a> Collector<'a> {
                 layer.bounds[0][axis] = layer.bounds[0][axis].min(v);
                 layer.bounds[1][axis] = layer.bounds[1][axis].max(v);
             }
-            layer.positions.push(p);
         }
-        layer.triangles.push([offset, offset + 1, offset + 2]);
-        self.vertices += 3;
+        let mut ids = [0; 3];
+        for (corner, p) in local.into_iter().enumerate() {
+            let found = self
+                .vertex_index
+                .as_ref()
+                .map(|index| {
+                    index.find(
+                        slot,
+                        p.map(f64::to_bits),
+                        &self.layers,
+                        self.limits.work - self.work,
+                    )
+                })
+                .transpose()?;
+            if let Some((_, Some(id), probes)) = found {
+                self.take(probes)?;
+                ids[corner] = id;
+                continue;
+            }
+            if let Some((_, _, probes)) = found {
+                self.take(probes)?;
+            }
+            if self.vertices == self.limits.vertices {
+                return Err(Error::Limit("geometry"));
+            }
+            let layer = &mut self.layers[slot];
+            let n = layer.positions.len();
+            Self::grow(
+                &mut layer.positions,
+                n + 1,
+                &mut self.owned,
+                &mut self.peak,
+                self.limits.bytes,
+                self.limits.vertices,
+            )?;
+            let id = u32::try_from(n).map_err(|_| Error::Limit("indices"))?;
+            layer.positions.push(p);
+            self.vertices += 1;
+            if let Some((at, _, _)) = found {
+                self.vertex_index.as_mut().unwrap().insert(at, slot, id);
+            }
+            ids[corner] = id;
+        }
+        self.layers[slot].triangles.push(ids);
         self.triangles += 1;
         Ok(())
     }
@@ -601,6 +684,8 @@ impl<'a> Collector<'a> {
     /// installable receipt; `finish` still validates every required producer.
     pub fn observed_stats(&self) -> Stats {
         Stats {
+            indexed_vertices: self.vertex_index.is_some(),
+            processed_corners: self.triangles * 3,
             layers: self.layers.len(),
             vertices: self.vertices,
             triangles: self.triangles,
@@ -688,7 +773,31 @@ impl<'a> Collector<'a> {
         {
             return Err(Error::Missing(Kind::Terrain));
         }
-        let stats = self.observed_stats();
+        let mut stats = self.observed_stats();
+        #[cfg(test)]
+        if self.vertex_index.is_some() {
+            for (slot, layer) in self.layers.iter().enumerate() {
+                let expected = self
+                    .reference_faces
+                    .iter()
+                    .filter(|(s, _)| *s == slot)
+                    .map(|(_, t)| *t);
+                let actual = layer
+                    .triangles
+                    .iter()
+                    .map(|t| t.map(|i| layer.positions[i as usize].map(f64::to_bits)));
+                assert!(
+                    expected.eq(actual),
+                    "expanded actual source faces/sequence changed in {:?}",
+                    layer.kind
+                );
+            }
+        }
+        if let Some(index) = self.vertex_index.take() {
+            self.owned -= index.retained_bytes();
+            drop(index);
+            stats.retained_bytes = self.owned;
+        }
         Ok(Prepared {
             index: self.index,
             world,
