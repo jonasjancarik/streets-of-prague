@@ -1,0 +1,74 @@
+# Native shared-bike rentals
+
+Source authority is `src/bikeshare.ts`, `src/pricing.ts` and the three genuine
+`src/main.ts` billing sites: ordinary E rent (1549–1554), ordinary leave
+(1347–1349), and the half-second life branch (3047–3094). The life branch charges,
+stocks and checks abandonment, in that order, after body contacts and before
+traffic refill. There is no independent per-frame billing timer.
+
+This feature reuses actual bike dynamics, Source SELF/Look/cranks, ordinary E,
+CityVehicle leases, loose ownership and operator tints. Physical remains the only
+handling selection. No new movement/contact solver or police dependency exists;
+the existing driving solver remains interim under required Rapier R1/R2.
+
+## Logical prerequisite
+
+Core `pricing::rental_cost` uses actual begun-interval GBFS rules, strict later
+segment boundaries, cap segments and JavaScript rounding. An absent plan costs
+zero exactly as Source; malformed plans are unavailable, never repaired.
+`bike_share::Rentals` retains actual key/generation and Source Map insertion order,
+weekly elapsed time, partially paid amounts, station return and genuine
+abandonment receipts. The sealed, non-Clone rent preflight binds book identity,
+version, key, share fields and actual clock. It preallocates both future return
+strings and completion capacity before any spend. Refused/stale/foreign
+preflights do not spend. The book creates no actor or movement and does not by
+itself enable native stocking or rentals.
+
+Logical records are bounded at1024, with station IDs at256 UTF-8 bytes. Native
+catalogue and retained book storage must be charged to the existing shared graph
+budget; these caps do not increase that budget. Per-life billing borrows tariff
+data and performs no plan clones or allocations. Actual successful returns move
+their reserved strings/record slots without allocating.
+
+## Scene and save rules
+
+Source `SaveData` captures car type/paint/damage and ordinary game progress, but
+not `share`, current rentals, station stock or the completed-rental list.
+`saves.load` writes the exact selected auto and reloads the page; `restart` disables
+the outgoing autosave. Thus native successful whole-scene replacement discards
+the old transient book/stock after the candidate commits, without an invented
+final charge/fee, then uses the imported actual Wallet and a fresh book. Failed
+candidates preserve the old book, body and Wallet unchanged. Fresh source restore
+of a saved bike is an ordinary unshared bike, not a fabricated rental.
+
+In-place Source `teleportTo` does not clear BikeShare. A presentation-only epoch
+or GPU transition must retain/rebind the same logical book; genuine later body
+removal, burn or more-than300m parked abandonment still requires an authenticated
+actual-body witness. A missing lookup alone is not proof of abandonment.
+Existing native cycle saves already admit valid operator `#RRGGBB` paints; no
+colour-policy expansion is required.
+
+## Actual input and ordinary demo
+
+The unchanged genuine Praha foot seed is
+`docs/evidence/rust-map-seed/1796120036036-47364/profile`,
+`hand:1796120040582`, SHA256
+`8669bda791f2321684fd23f93b99e3a5c8713a56fb8e50d11e6ed8c81cd469bd`.
+It projects to `[-4191.7086831194,2248.0276864637]`, clock126837, money10000.
+The actual `public/data/praha_now/bikes.json` is194,401 bytes, SHA256
+`7928ac638862cda7ed06bda4405ac643141c7c340f02add5f3ac5d96a6ea3c6a`.
+It has2 systems/3191 stations. Source's300m initial scope contains28 rows and78
+stock attempts before actual clearance, not a one-bike test population.
+
+Nearest: Šlapeto `rekola1368`, Petřínská x Zborovská, `[-4188,2218.9]`,
+29.36m from the seed. Same-system `rekola6013`, Zborovská x Vítězná I,
+`[-4193.6,2376.4]`, is about158m farther north. These are source catalogue anchors,
+not invented final bike positions; actual stock placement still needs real
+walk-near/free/road/footprint inputs.
+
+Proposed practical flow: ordinary WalkRoute to the actual stocked bike, E rental
+and real first interval, short normal ride, E off-station with the rental retained,
+same-ID remount, then ordinary return within strict25m of the same system and
+exact Wallet/banner receipt. Complete the rental before the F5/menu/fresh/GPU
+lifecycle check. Never inject an actor, alter coordinates/clock, reroll stock or
+replace a refused target. Device and performance qualification remain separate.
