@@ -179,3 +179,27 @@ node --check scripts/rust-taxi-fare-check.mjs
 They cover actual existing source constructor/save acceptance plus observer
 lease, delayed submission, route readiness, early corner braking, real-reward
 arithmetic and projection checks. They do not execute or qualify a completed fare.
+
+## Additive Courier counter compatibility
+
+Receipt `1796132098054-13612` on `6f08869b` reaches the actual 135 Kč fare payout,
+then the old observer rejects the new additive `courier_done: 0` field because it
+deep-compares the entire runtime progress object to the older three-field shape.
+That receipt remains failed; no product state or save schema was changed to suit it.
+
+The observer now checks the same owned Taxi done/failed/earned fields individually.
+When the pre-fare runtime/projection exposes Courier progress, it retains that
+baseline and separately requires the same value after payout, F5, menu/fresh
+reload and GPU recovery. Runtime and projection must agree; changed, lost or
+partially advertised Courier counters fail. A numeric counter must also survive
+the Source save. Only an absent, never-completed zero counter uses Source's
+missing-key default; a present null/string/different number is not excused as zero.
+An explicitly unavailable/null native counter stays unavailable and is not turned
+into a new owned save field. Older binaries without the additive capability retain
+the previous observer path. Other unowned additive fields do not invalidate an
+otherwise correct three-field Taxi projection.
+
+Focused CPU self-tests cover the old schema, available zero/nonzero Courier counts,
+unavailable counters, Source zero omission and real counter/owned-Taxi mutations.
+The aggregate Sedan observer self-test also passes. These checks launch no game or
+GPU; the failed live receipt is not relabelled as a new passing run.

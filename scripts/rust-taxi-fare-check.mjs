@@ -5,10 +5,25 @@ const key=id=>`${id?.slot}:${id?.generation}`;
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const distance=(s,p)=>Math.hypot(s.game.car.x-p[0],s.game.car.y-p[1]);
 const normalized=n=>Math.max(-100,Math.min(100,Math.floor(n+.5)));
+const has=(value,name)=>Object.hasOwn(value??{},name);
+function courierBaseline(before){
+  const runtime=has(before.progress,'courier_done'),projected=has(before.projection,'courier_done');
+  assert.equal(runtime,projected,'incomplete Courier counter capability in the baseline');
+  if(!runtime)return{}; // Older binaries expose only the original Taxi fields.
+  const value=before.progress.courier_done;
+  assert(value===null||Number.isFinite(value)&&value>=0,'invalid baseline Courier counter');
+  assert.equal(before.projection.courier_done,value,'baseline Courier counter disagrees with projection');
+  return{courier_done:value};
+}
 export function projection(s){
   const p=s.taxi_mission?.progress,m=s.taxi_mission?.runtime;
   for(const name of ['done','failed','earned','taxis','couriers','pubs'])assert(Number.isFinite(p?.[name]),`actual mission projection ${name} missing`);
   assert.equal(p.sequence,m.sequence,'mission projection did not consume the actual receipt');
+  if(has(p,'courier_done')||has(m.progress,'courier_done')){
+    assert(has(p,'courier_done')&&has(m.progress,'courier_done'),'incomplete Courier counter capability');
+    assert(p.courier_done===null||Number.isFinite(p.courier_done)&&p.courier_done>=0,'invalid projected Courier counter');
+    assert.equal(p.courier_done,m.progress.courier_done,'Courier counter projection disagrees with runtime');
+  }
   return p;
 }
 export function cargoBody(s){
@@ -19,13 +34,24 @@ export function cargoBody(s){
 export function assertPersisted(s,expected){
   const p=projection(s),m=s.taxi_mission.runtime;
   for(const name of ['done','failed','earned','taxis','couriers','pubs'])assert.equal(p[name],expected[name],`fare projection ${name} changed/lost`);
-  assert.deepEqual(m.progress,{done:expected.done,failed:expected.failed,earned:expected.earned});
+  for(const name of ['done','failed','earned'])assert.equal(m.progress[name],expected[name],`runtime fare ${name} changed/lost`);
+  if(has(expected,'courier_done')){
+    assert(has(p,'courier_done')&&has(m.progress,'courier_done'),'Courier counter capability was lost after the fare');
+    assert.equal(p.courier_done,expected.courier_done,'Taxi fare changed the Courier counter');
+    assert.equal(m.progress.courier_done,expected.courier_done,'runtime Taxi fare changed the Courier counter');
+  }
   assert.equal(s.progress.money,expected.money,'actual fare wallet lost/replayed');
 }
 export function assertSaved(data,expected){
   assert.equal(data.money,expected.money);
   assert.equal(data.jobs.done.taxi,expected.done);assert.equal(data.jobs.failed,expected.failed);assert.equal(data.jobs.earned,expected.earned);
   assert.equal(data.rep.taxis,expected.taxis);assert.equal(data.rep.couriers,expected.couriers);
+  if(Number.isFinite(expected.courier_done)){
+    // Source treats a missing, never-completed family as zero. A present null,
+    // string or changed number is not excused as that absent-key default.
+    const saved=has(data.jobs.done,'courier')?data.jobs.done.courier:0;
+    assert.equal(saved,expected.courier_done,'source save changed/lost the Courier counter');
+  }
 }
 export function payout(s,before,plan,ratios){
   const m=s.taxi_mission.runtime,p=projection(s),paid=m.progress.earned-before.progress.earned;
@@ -36,7 +62,7 @@ export function payout(s,before,plan,ratios){
   assert(ratios.length===2&&ratios.every(v=>Number.isFinite(v)&&v>=0&&v<=1),'both real timed step boundaries required');
   const sourcePaid=Math.floor(plan.pay+plan.bonus*((ratios[0]+ratios[1])/2)+.5);
   assert.equal(paid,sourcePaid,'payout differs from actual Source remaining-time bonus');
-  const expected={done:before.progress.done+1,failed:before.progress.failed,earned:before.progress.earned+paid,
+  const expected={...courierBaseline(before),done:before.progress.done+1,failed:before.progress.failed,earned:before.progress.earned+paid,
     taxis:normalized(before.projection.taxis+4),couriers:normalized(before.projection.couriers-2),pubs:before.projection.pubs,money:before.money+paid};
   assertPersisted(s,expected);assert(p.dirty,'real completion was not marked for source save');
   return {paid,source_bonus_ratios:ratios,expected};
@@ -111,4 +137,29 @@ export function selfTest(){
   assert.throws(()=>payout(s,before,{pay:60,bonus:80},[1,1]));
   const cargo=structuredClone(s);cargo.taxi_mission.runtime.cargo={City:{slot:4,generation:2}};cargoBody(cargo);
   cargo.taxi_mission.runtime.cargo.City.generation=3;assert.throws(()=>cargoBody(cargo));
+  // Current additive schema: a Taxi fare must leave the owned Courier count
+  // untouched across runtime, projection and raw Source save/reload checks.
+  for(const count of [0,5]){
+    const current=structuredClone(s),baseline=structuredClone(before);
+    baseline.progress.courier_done=baseline.projection.courier_done=count;
+    current.taxi_mission.progress.courier_done=current.taxi_mission.runtime.progress.courier_done=count;
+    current.taxi_mission.runtime.progress.future_counter=99; // Unowned additive field is allowed.
+    const proof=payout(current,baseline,{pay:60,bonus:80},[.75,.75]);
+    const saved={money:220,jobs:{done:{taxi:1,...(count?{courier:count}:{})},failed:0,earned:120},rep:{taxis:100,couriers:-100}};
+    assertSaved(saved,proof.expected);
+    const changed=structuredClone(current);
+    changed.taxi_mission.progress.courier_done=changed.taxi_mission.runtime.progress.courier_done=count+1;
+    assert.throws(()=>assertPersisted(changed,proof.expected));
+    const wrongSave=structuredClone(saved);wrongSave.jobs.done.courier=count+1;
+    assert.throws(()=>assertSaved(wrongSave,proof.expected));
+    wrongSave.jobs.done.courier=null;assert.throws(()=>assertSaved(wrongSave,proof.expected));
+    const lost=structuredClone(current);delete lost.taxi_mission.runtime.progress.courier_done;
+    assert.throws(()=>assertPersisted(lost,proof.expected));
+    const wrongTaxi=structuredClone(current);wrongTaxi.taxi_mission.runtime.progress.failed++;
+    assert.throws(()=>assertPersisted(wrongTaxi,proof.expected));
+  }
+  const unowned=structuredClone(s),unownedBefore=structuredClone(before);
+  unownedBefore.progress.courier_done=unownedBefore.projection.courier_done=null;
+  unowned.taxi_mission.progress.courier_done=unowned.taxi_mission.runtime.progress.courier_done=null;
+  assert.equal(payout(unowned,unownedBefore,{pay:60,bonus:80},[.75,.75]).expected.courier_done,null);
 }
