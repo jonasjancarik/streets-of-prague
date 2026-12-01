@@ -142,7 +142,7 @@ fn candidates(
         point,
         tile,
     })?;
-    let count = near.drive_shared().count();
+    let count = near.drive_shared().take(MAX_CANDIDATES + 1).count();
     if count > MAX_CANDIDATES || count > navigation.drive.budget().limits().candidates {
         return Err(error(
             revision,

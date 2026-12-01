@@ -1,6 +1,7 @@
 // Practical source-control checkpoint, not a fare-completion or visual-actor proof.
 // Used only by the owned-child rust-sedan-smoke runner; this module launches nothing.
 import assert from 'node:assert/strict';
+import {approachPickup,selfTest as routeSelfTest} from './rust-taxi-route-check.mjs';
 const key=id=>`${id?.slot}:${id?.generation}`;
 const finite=(v,label)=>assert(Number.isFinite(v),`invalid actual mission ${label}`);
 export function mission(s){
@@ -56,7 +57,7 @@ export function releasedPerson(s,run,who){
   assert(['flee','rejoin','walk'].includes(retained[0].state),'released person did not remain ordinary Crowd');
   return release;
 }
-export async function observeTaxiOffer({call,step,shot,mark,initialClock}){
+export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordRoute}){
   async function command(action){
     const result=await call({op:'mission',action});
     assert.equal(result.mission_consumed,true,`ordinary mission ${action} refused: ${JSON.stringify(result.error??result.taxi_mission)}`);
@@ -89,6 +90,10 @@ export async function observeTaxiOffer({call,step,shot,mark,initialClock}){
   s=await shot('taxi-briefing-line2','third',{preserveView:true});m=mission(s);
   assert(s.progress.clock>secondClock&&!s.game.paused);assert(m.dialog.active&&m.dialog.line===2&&m.current_line.text===secondText);
   s=await command('next');assert.equal(mission(s).dialog.active,false);
+  // Source schedules pickup on its next ordinary update after the real dialog.
+  s=await step({},1);assert.equal(mission(s).step,1);
+  const approach=await approachPickup({call,step,mark,mission,recordRoute});
+  s=await call({op:'status'});
   let pendingRecorded=false;
   for(let n=0;n<1200&&!mission(s).passenger.pickup_person;n+=6){
     s=await step({},6);m=mission(s);assert.equal(m.state,'on','real pickup failed before waiting actor');
@@ -108,9 +113,10 @@ export async function observeTaxiOffer({call,step,shot,mark,initialClock}){
   s=await step({},6);releasedPerson(s,run,who);unchanged(s);
   // Restore the caller's street-view invariant before its ordinary timed E path.
   s=await call({op:'view',view:'third'});
-  return {scope:'autooffer-K-J-two-briefing-advances-genuine-waiting-person-source-giveup',auto_offer_elapsed:autoElapsed,first_plan:firstPlan,replacement_plan:replacement,run,person:who,source_release:release,before,after:{money:s.progress.money,progress:mission(s).progress},full_fare_completed:false,actual_passenger_pixels_reviewed:false};
+  return {scope:'autooffer-K-J-two-briefing-advances-ordinary-route-approach-genuine-waiting-person-source-giveup',auto_offer_elapsed:autoElapsed,first_plan:firstPlan,replacement_plan:replacement,run,approach,person:who,source_release:release,before,after:{money:s.progress.money,progress:mission(s).progress},full_fare_completed:false,actual_passenger_pixels_reviewed:false};
 }
 export function selfTest(){
+  routeSelfTest();
   // Observer DTO tests, not fabricated runtime/source callback evidence.
   const person={id:{slot:3,generation:2},appearance:{group:1,person:1,choice:1,look:{hex:[1,2,3,4],sleeves:false}},state:'flee',height:2,x:5,y:0,transform:{origin:[5,0,2]},held:false};
   const m={profile:'native_known_source_taxi_runtime',epoch:7,sequence:4,awaiting_receipt:false,state:'on',run:1,step:1,steps:3,cargo:null,progress:{done:0,failed:0,earned:0},plan:{from:{name:'A',x:5,y:0},to:{name:'B',x:10,y:0},pay:60,bonus:80,pickup_limit:90,dropoff_limit:120},dialog:{active:false},passenger:{profile:'native_known_source_mission_passenger',reserved:true,run:1,pickup_person:person.id,pending:null,hold:null,spawned:1,retired:0,stand:[5,0],fault:null},fault:null,last_error:null};

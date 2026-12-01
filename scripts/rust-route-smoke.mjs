@@ -15,6 +15,7 @@ import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
+import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
@@ -449,12 +450,7 @@ function controlBatchOption(args) {
   assert(/^[1-6]$/.test(value),'--fast-control-batch must be an integer1..6');
   return Number(value);
 }
-function cruiseStepCount(s,waypoint,input,limit) {
-  const c=s.game.car;
-  if(!s.game.driving||s.game.paused||s.game.boarding?.play||Math.hypot(c.x-waypoint[0],c.y-waypoint[1])<4
-    ||Math.abs(input.steer)>.25||Object.keys(input).some(k=>k!=='throttle'&&k!=='steer'))return 1;
-  return limit;
-}
+
 async function selfTestControlBatch() {
   assert.equal(controlBatchOption([]),1);
   assert.equal(controlBatchOption(['--fast']),1);
@@ -482,27 +478,7 @@ async function selfTestControlBatch() {
   console.log('Cruise batching parser/controller/readiness CPU checks passed (no game/device).');
 }
 
-function pursuit(s, segment, start, points=route) {
-  const c = s.game.car, a = segment ? points[segment - 1] : start, b = points[segment];
-  const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
-  const t = Math.max(0, Math.min(1, ((c.x - a[0]) * dx + (c.y - a[1]) * dy) / len2));
-  if (t > .98 && Math.hypot(c.x - b[0], c.y - b[1]) < (segment === points.length - 1 ? 3 : 7))
-    return {reached: true};
-  let left = 6, at = [a[0] + dx * t, a[1] + dy * t];
-  for (let k = segment; k < points.length; k++) {
-    const end = points[k], d = Math.hypot(end[0] - at[0], end[1] - at[1]);
-    if (d >= left) { at = [at[0] + (end[0] - at[0]) * left / d, at[1] + (end[1] - at[1]) * left / d]; break; }
-    left -= d; at = end;
-  }
-  const v = Math.hypot(c.vx,c.vy), distance = Math.hypot(at[0] - c.x, at[1] - c.y);
-  const error = Math.atan2(Math.sin(Math.atan2(at[1] - c.y, at[0] - c.x) - c.h),
-    Math.cos(Math.atan2(at[1] - c.y, at[0] - c.x) - c.h));
-  const curve = 2 * Math.sin(error) / Math.max(distance, 3);
-  const range = Math.min(Math.atan(2.42 / 5.28), .065 + Math.atan(2.42 * 12 / (v * v + 1)));
-  const clamp = n => Math.max(-1, Math.min(1, n));
-  return {input: {throttle: clamp(((Math.abs(error) > .3 ? 2 : 3.5) - v) * .8),
-    steer: clamp((Math.atan(2.42 * curve) + .0027 * v * v * curve) / range)}};
-}
+function pursuit(s,segment,start,points=route){return drivePursuit(s,segment,start,points);}
 
 async function walkBinsTo(target,label) {
   let s=valid(await call({op:'status'}));assert(!s.game.driving&&!s.game.boarding.play);
@@ -812,7 +788,7 @@ try {
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
-    binary, binary_sha256: binaryHash, route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
+    binary, binary_sha256: binaryHash, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));

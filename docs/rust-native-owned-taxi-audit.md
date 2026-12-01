@@ -119,6 +119,26 @@ different plan: its actual sequence and reset20-second offer prove handling whil
 both source plans are retained. The wrapper is exactly `taxi_mission.runtime`;
 there are no guessed field aliases or fake completion commands.
 
+After the second briefing the observer requests actual current graph directions
+through `{op:"drive_route",x,y}` and drives ordinary Physical controls toward the
+recorded pickup. It requires `reached:true`, matching navigation revision, aligned
+Source points/stations/levels and endpoint gap at most90m. Partial routes,
+out-of-map goals and no-route remain explicit refusals. Missing receipts get a
+bounded stopped wait while ordinary source time continues; querying itself has no
+streaming, clock or actor mutation. No alternate place or offer is chosen to make
+the observer pass.
+
+The shared playable-route pursuit retains its old Hatch defaults. This Taxi path
+uses the actual serialized axles/radius, 6m/s cruise and 2m/s turn targets, with at
+most6 real1/60 steps per cruise feedback update. It brakes once within100m and
+requires the stopped car to remain inside the unchanged Source110m spawn range.
+It caps wall time at120s, completed approach steps at12,000, query attempts at256
+and actual route snapshots at8; each <=2MiB route is a separate hashed evidence
+file. Continuous progress along the real polyline detects a blocked approach.
+Traffic, Source timeout and real support holds are retained, not worked around.
+This corrects the earlier stationary observer: Source pickup places are120–450m
+away, so stationary waiting could not open the110m actor visibility gate.
+
 The bounded next stage waits for a genuine Pickup person after support/appearance
 readiness, retaining actual pending/hold diagnostics. It checks the real reserved
 run, new full City ID, original Look, Source stand/floor and independent simple
@@ -134,14 +154,20 @@ same lease/Look. Later Rejoin/Walk is valid source progression. Spawned1/retired
 wallet and done/failed/earned checks refuse a false payment, retirement or failure.
 The ordinary E/save/menu/fresh/GPU lifecycle then continues on the same runner.
 
-This checkpoint does not drive to the customer, approach/board them, transfer
-cargo, spawn the dropoff actor, pay a fare, or qualify mission completion. Those
-need a later genuine Physical road-following scenario using the recorded actual
-plan/stand, with no warp or invented passenger action. The existing receipt keeps
+This checkpoint drives into the real pickup visibility region, then stops short
+of boarding. It does not collect cargo, spawn the dropoff actor, pay a fare or
+qualify mission completion. Those need the next genuine Physical approach using
+the recorded actual stand, with no warp or invented passenger action. After the
+approach its pedestrian eye review uses the actual ordinary exit/backoff point;
+it avoids the old optional global-south offset, which is not safe on an arbitrary
+route. All timed E/cancel/remount, short drive, saves and GPU recovery remain.
+The existing receipt keeps
 `taxi_mission_qualified:false`, records the narrower checkpoint and hashes its
 helper. `--self-test` includes only focused DTO/error/identity/release-witness
 observer tests plus the existing actual source constructor/save checks; it does
-not execute a game, GPU, build or fabricated native mission.
+not execute a game, GPU, build or fabricated native mission. The directions helper
+and shared driving-control hashes are also retained. See
+[the route seam and bounds](rust-native-mission-directions.md).
 
 ## Connected cold job places, 1 December
 
