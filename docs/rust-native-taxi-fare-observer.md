@@ -9,13 +9,17 @@ changed by this script slice. Its CPU self-test launches no game or GPU.
 Example for Root's exclusive device run after the real mission consumers load:
 
 ```powershell
-node scripts/rust-sedan-smoke.mjs --vehicle=taxi --taxi-fare-check --data=public/data/praha_now --seed-profile=docs/evidence/rust-traffic-smoke/1796071307065-18068/profile --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin --binary=rust/target/release/sop-native.exe
+node scripts/rust-sedan-smoke.mjs --vehicle=taxi --taxi-fare-check --data=public/data/praha_now --seed-profile=docs/evidence/rust-map-seed/1796120036036-47364/profile --seed-slot=hand:1796120040582 --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin --binary=.codex-attachments/qualified-binaries/f9ca9ccc/sop-native.exe
 ```
 
 Supply the actual existing near-bank cache path and current binary. `--data=DIR`
 defaults to the existing Újezd data. The seed retains its genuine latitude,
 longitude, job fields and clock; only the existing derived car/heading fields
-change. Its geography is checked against the original Újezd reference projection,
+change. The seed must belong to the selected map: a genuine fresh native manual
+save can establish that map's baseline at the same geographic site. Imported
+saves are not renamed to bypass map identity. The original Újezd scenario retains
+its noon guard; broader-map saves retain their actual valid Source week clock.
+Its geography is checked against the original Újezd reference projection,
 then projected into the selected actual map. Index/lines/signals byte hashes, a
 composite manifest hash, map version, projection and initial local point are
 recorded. This is not a hash of every tile payload. Cross-map use of the Újezd
@@ -73,6 +77,23 @@ earlier first offer also ended2.64m beyond that map's south extent. Actual broad
 prepared map data may provide a completing ordinary plan; this script does not
 change those source places or hide outside-map failures. A safe sensor-validated
 curb route remains a separate possible follow-up if an actual stop requires it.
+
+## First broader-map attempt
+
+`1796119821988-17956` preserves the native refusal of an Újezd save on Praha.
+Root then created an actual fresh Praha game at the same latitude/longitude and
+saved through the ordinary native writer: `rust-map-seed/1796120036036-47364`.
+Source accepts that unmodified foot save; it retains its actual Tuesday clock,
+zero jobs and reputation, and prepares 613 real places and 25 local collision
+tiles. The owned process exits 0. No imported area, coordinates or clock changed.
+
+The next actual attempt `rust-taxi-smoke/1796120231619-44000` on the frozen
+`f9ca9ccc` executable (source `6324c995`) drives to and picks up a genuine waiter.
+Source retires its full person identity once and cargo becomes the actual
+controlled Taxi key. Delivery remains pending: the route query requests graph
+receipts beyond render residency and exhausts its bounded retries while stopped.
+There is no payout or completed fare. This is a navigation-loading integration
+blocker, not evidence that missing graph coverage is an empty road network.
 
 Focused CPU commands:
 

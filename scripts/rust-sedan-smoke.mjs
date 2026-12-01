@@ -29,10 +29,11 @@ const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,v){const text=JSON.stringify(v,null,2);assert(Buffer.byteLength(text)<16*1024*1024);writeFileSync(p,text);}
-export function deriveSeed(seed,vehicle='sedan'){
+export function deriveSeed(seed,vehicle='sedan',area='ujezd'){
   assert(Object.hasOwn(SOURCE_NAMES,vehicle),'unsupported owned vehicle');
-  assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null,'supply a genuine on-foot seed');
-  assert.equal(seed.clock,43200,'supply genuine noon seed; no clock patch');
+  assert.equal(seed.v,2);assert.equal(seed.area,area,'supply a genuine save from the selected map');assert.equal(seed.car,null,'supply a genuine on-foot seed');
+  if(area==='ujezd')assert.equal(seed.clock,43200,'supply genuine noon seed; no clock patch');
+  else assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800,'genuine Source week clock required');
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
   const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:'#12AbEF',variant:SOURCE_NAMES[vehicle],damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
   if(vehicle!=='sedan')delete result.car.ram;
@@ -186,18 +187,18 @@ async function main(){
   assert(process.argv.slice(2).every(a=>a==='--formed-check'||a==='--cockpit-check'||a==='--taxi-mission-check'||a==='--taxi-fare-check'||/^--(?:seed-profile|seed-slot|near-traffic-cache|facade-cache|binary|vehicle|data)=/.test(a)),'unsupported argument; fixed fast correctness only');
   assert(option('seed-profile')&&option('near-traffic-cache'),'--seed-profile=DIR and --near-traffic-cache=FILE required');
   const seedProfile=resolve(root,option('seed-profile')),seedSlot=option('seed-slot')??'hand:1';assert(/^hand:\d+$/.test(seedSlot));
-  const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seedHash=hash(seedRaw),seed=JSON.parse(seedRaw),derived=deriveSeed(seed,vehicle);
-  if(taxiMissionCheck)assert.equal(seed.jobs.done.taxi??0,0,'first-time briefing requires genuine zero Taxi completions; no source progress patch');
-  const validator=await sourceValidator();assert(validator.upgrade(derived));
   const data=resolve(root,option('data')??'public/data/ujezd_now');
   const indexRaw=read(join(data,'index.json'),4*1024*1024),index=JSON.parse(indexRaw);
+  const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seedHash=hash(seedRaw),seed=JSON.parse(seedRaw),derived=deriveSeed(seed,vehicle,index.area);
+  if(taxiMissionCheck)assert.equal(seed.jobs.done.taxi??0,0,'first-time briefing requires genuine zero Taxi completions; no source progress patch');
+  const validator=await sourceValidator();assert(validator.upgrade(derived));
   const dataInputs=Object.fromEntries(['index.json','lines.json','signals.json'].map(name=>{const bytes=name==='index.json'?indexRaw:read(join(data,name),4*1024*1024);return[name,{bytes:bytes.length,sha256:hash(bytes)}];}));
   const referenceRaw=read(join(root,'public/data/ujezd_now/index.json'),4*1024*1024),reference=JSON.parse(referenceRaw);
   const project=i=>`+proj=tmerc +lat_0=${(i.bbox_wgs84[1]+i.bbox_wgs84[3])/2} +lon_0=${(i.bbox_wgs84[0]+i.bbox_wgs84[2])/2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
   const projection=project(index);
   const local=d=>proj4('EPSG:4326',projection,[d.lon,d.lat]),initial=local(seed);
   const original=proj4('EPSG:4326',project(reference),[seed.lon,seed.lat]);
-  assert(Math.hypot(original[0]-2.7,original[1]+184)<.003,'supply known-safe actual geographic noon Újezd foot seed; selected map does not change it');
+  assert(Math.hypot(original[0]-2.7,original[1]+184)<.003,'supply known-safe actual geographic Újezd foot seed; selected map does not change it');
   assert(!option('facade-cache')||index.area==='ujezd','do not use the Újezd facade cache for another actual map');
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024));
   const near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
