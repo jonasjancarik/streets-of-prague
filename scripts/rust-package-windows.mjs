@@ -5,7 +5,7 @@
 // anything. See docs/rust-windows-portable.md.
 //
 //   node scripts/rust-package-windows.mjs build --binary <exe> --public <dir> --data <map dir> --out <new dir>
-//        [--source-commit <sha>] [--zip]
+//        [--source-commit <sha>] [--zip] [--start=EAST,NORTH]
 //        [--facade-cache <dir of tiles/<i>_<j>.facades.bin>] [--near-traffic-cache <near-traffic-v1.bin>]
 //        [--formed-sedan-cache <formed-sedan-v1.bin>] (requires near traffic; auto-discovered sibling)
 //        [--formed-coupe-cache <formed-coupe-v1.bin>] (requires near traffic; auto-discovered sibling)
@@ -25,15 +25,18 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { lockChecksums, checkedFeatureProof, collectionCommand } from './rust-windows-notices.mjs';
 
-// /2 supports prepared runtime inputs and optional notices; /1 still verifies.
-const SCHEMA = 'sop-windows-portable-preview/2';
-const SCHEMAS = new Set(['sop-windows-portable-preview/1', SCHEMA]);
+// /3 records optional map-local launch position; prior previews still verify.
+const SCHEMA = 'sop-windows-portable-preview/3';
+const SCHEMAS = new Set(['sop-windows-portable-preview/1','sop-windows-portable-preview/2', SCHEMA]);
+const preparedSchema = schema => schema !== 'sop-windows-portable-preview/1' && SCHEMAS.has(schema);
 const MANIFEST = 'package-manifest.json';
 const RUNTIME_ASSETS = 'runtime-assets.json';
 const BINARY = 'sop-native.exe';
 const PROFILE = 'profile';
 const LIMITS = {
-  files: 20000, // per enumerated tree
+  // Measured full Praha:54,061 files. Keep finite bounds for both full input
+  // trees and the complete output, including notices/assets. No map filtering.
+  files: 65536,
   depth: 8,
   fileBytes: 512 * 1024 * 1024,
   totalBytes: 4 * 1024 * 1024 * 1024,
@@ -660,10 +663,10 @@ export function importProblems(info) {
 /** Every file the native readers request for each tile listed in index.json. */
 export function dataClosure(index, readTile) {
   if (!index || index.format !== 2 || !Array.isArray(index.tiles)) fail('map index.json is not format 2 with a tile list');
-  if (index.tiles.length === 0 || index.tiles.length > 4096) fail('map index tile count outside 1..4096');
+  if (index.tiles.length === 0 || index.tiles.length > 16384) fail('map index tile count outside 1..16384');
   const suffix = index.gzip ? '.gz' : '';
   for (const list of [index.tin?.tiles??[],index.terrain?.structures??[]]) {
-    if (!Array.isArray(list)||list.length>4096||list.some(id=>typeof id!=='string'||!/^\d{1,10}_\d{1,10}$/.test(id))) fail('map optional tile manifest budget/identity');
+    if (!Array.isArray(list)||list.length>16384||list.some(id=>typeof id!=='string'||!/^\d{1,10}_\d{1,10}$/.test(id))) fail('map optional tile manifest budget/identity');
   }
   const tin = new Set(index.tin?.tiles ?? []);
   const levels = new Set(index.terrain?.structures ?? []);
@@ -685,15 +688,35 @@ export function dataClosure(index, readTile) {
 
 // ---------------------------------------------------------------- launchers
 
+/** Same map-local coverage convention as native Coverage::at. This proves only
+ * indexed coverage, not collision/placement readiness, which the game owns. */
+export function launchStart(index,value) {
+  const at=typeof value==='string'?value.split(',').map(n=>{
+    if(!/^-?(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,16})?$/.test(n))fail('invalid --start coordinate');return Number(n);
+  }):value;
+  if(!Array.isArray(at)||at.length!==2||at.some(n=>typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e7))fail('invalid --start coordinate pair');
+  if(!Array.isArray(index.origin)||!Array.isArray(index.size)||index.origin.length!==2||index.size.length!==2
+    ||[...index.origin,...index.size,index.tile].some(n=>typeof n!=='number'||!Number.isFinite(n))
+    ||index.tile<=0||index.size.some(n=>n<=0))fail('map lacks finite start coverage');
+  if(at.some((n,a)=>n < -index.origin[a]||n >= index.size[a]-index.origin[a]))fail('start outside map extent');
+  const tile=at.map((n,a)=>Math.floor((n+index.origin[a])/index.tile));
+  if(!index.tiles.some(t=>t[0]===tile[0]&&t[1]===tile[1]))fail('start has no indexed map tile');
+  return {at:[...at],tile};
+}
+
 /** Batch launcher: relative paths after pushd, so spaces, parentheses and & in the
  * folder name never reach a parenthesised block or an unquoted argument. */
-export function launcherText(launcher, area, prepared = []) {
+export function launcherText(launcher, area, prepared = [], start = null) {
   const flags = new Set(Object.values(PREPARATION_KINDS).map((k) => k.flag).filter(Boolean));
   for (const p of prepared) {
     if (!flags.has(p.flag) || !/^assets\/native\/[a-z0-9][a-z0-9.-]{0,63}$/.test(p.target)) fail(`unsafe prepared launcher input ${p.flag} ${p.target}`);
   }
   const args = [...launcher.args, ...prepared.flatMap((p) => [p.flag, `"${p.target.replaceAll('/', '\\')}"`]),
     '--assets', '"public"', '--data', `"public\\data\\${area}"`, '--save-dir', `"${PROFILE}"`];
+  if(start!==null){
+    if(!Array.isArray(start)||start.length!==2||start.some(n=>typeof n!=='number'||!Number.isFinite(n)||Math.abs(n)>1e7))fail('invalid launcher start');
+    args.push(`--at=${start.join(',')}`);
+  }
   for (const a of launcher.args) if (!/^--[a-z-]+$/.test(a)) fail(`launcher argument is not a plain flag: ${a}`);
   if (!/^[a-z0-9_-]+$/.test(area)) fail(`unsafe map directory name: ${area}`);
   return [
@@ -749,7 +772,7 @@ function readmeText(spec, index, launchers, preparations, dependency = null) {
     '==========================================',
     '',
     'An unfinished preview of the native (Rust/wgpu) port: third-person walking and',
-    'Physical driving on the streamed Ujezd map. Not a release; many features of the',
+    `Physical driving on the streamed ${index.area} map. Not a release; many features of the`,
     'browser game are not in it yet. It has not been validated on other machines.',
     '',
     'Run: extract the WHOLE folder somewhere writable, then double-click',
@@ -887,6 +910,8 @@ export function build(opts) {
   for (const rel of [...spec.dataRequired.files, ...dataClosure(index, readTile)]) {
     if (!dataSet.has(rel)) missing.push(`data/${rel}`);
   }
+  const start=opts.start==null?null:launchStart(index,opts.start);
+  if(index.area!=='ujezd'&&!start)fail('non-Ujezd maps require explicit --start=EAST,NORTH; no guessed initial position');
 
   // Prepared inputs are read whole and checked against the map/public files
   // that are packaged with them, before any output exists.
@@ -953,7 +978,7 @@ export function build(opts) {
   for (const l of licenceFiles) add(l.to,'licence',l.from);
   for (const f of dependency?.files??[]) add(`${NOTICES}/${f.rel}`,'dependency-notice',null,f.bytes,f.rel==='Cargo.lock'?'rust/Cargo.lock':`dependency-notices/${f.rel}`);
   add(RUNTIME_ASSETS,'spec',null,readRegular(specPath));
-  for (const l of launchers) add(l.file,'launcher',null,Buffer.from(launcherText(l,area,launcherPrepared(spec,l,included))));
+  for (const l of launchers) add(l.file,'launcher',null,Buffer.from(launcherText(l,area,launcherPrepared(spec,l,included),start?.at??null)));
   add('README-PREVIEW.txt','readme',null,Buffer.from(readmeText(spec,index,launchers,preparations,dependency)));
   if (names.has(MANIFEST)) fail('reserved manifest filename');
   mkdirSync(out);
@@ -997,6 +1022,7 @@ export function build(opts) {
       indexSha256: sha256(indexBytes),
       files: dataFiles.length,
       bytes: dataFiles.reduce((n, f) => n + f.bytes, 0),
+      ...(start?{start}:{}),
     },
     preparations,
     ...(dependency ? {dependencyNotices:dependency.identity} : {}),
@@ -1046,7 +1072,8 @@ export function verify(dir) {
   const manifest = JSON.parse(manifestRaw.toString('utf8'));
   if (/\b[A-Za-z]:[\\/]/.test(manifestRaw.toString('utf8'))||!sourcePathAudit(manifestRaw).clean) fail('absolute host path in package manifest');
   if (!SCHEMAS.has(manifest.schema)) fail(`unknown package schema: ${manifest.schema}`);
-  if (manifest.preparations != null && (manifest.schema !== SCHEMA || !Array.isArray(manifest.preparations) || manifest.preparations.length > 8)) fail('invalid manifest preparation list');
+  if (manifest.preparations != null && (!preparedSchema(manifest.schema) || !Array.isArray(manifest.preparations) || manifest.preparations.length > 8)) fail('invalid manifest preparation list');
+  if(manifest.data?.start!=null&&manifest.schema!==SCHEMA)fail('start position requires package schema3');
   if (manifest.preview !== true) problems.push('manifest does not mark the package as a preview');
   if (!Array.isArray(manifest.files)||manifest.files.length<1||manifest.files.length>LIMITS.files) fail('manifest file-count budget');
   if (manifest.binary?.sourceCommit != null&&!/^[0-9a-f]{40}$/i.test(manifest.binary.sourceCommit)) fail('invalid claimed source commit');
@@ -1086,7 +1113,7 @@ export function verify(dir) {
   const read = (rel) => readRegular(join(root, ...rel.split('/')), 64 << 20);
   const noticeRows=[...listed.values()].filter(f=>f.role==='dependency-notice'||f.path.startsWith(`${NOTICES}/`));
   if (manifest.dependencyNotices != null) {
-    if (manifest.schema!==SCHEMA || manifest.dependencyNotices.directory!==NOTICES) fail('invalid dependency notice manifest directory/schema');
+    if (!preparedSchema(manifest.schema) || manifest.dependencyNotices.directory!==NOTICES) fail('invalid dependency notice manifest directory/schema');
     const dirs=[], actualRows=walk(join(root,NOTICES),{onDirectory:r=>dirs.push(r)});
     if (actualRows.length>8195 || actualRows.reduce((n,f)=>n+f.bytes,0)>(44<<20)) fail('packaged dependency notice cap');
     const files=actualRows.map(f=>({rel:f.rel,bytes:readRegular(f.path,['notices-manifest.json','INDEX.txt','Cargo.lock'].includes(f.rel)?4<<20:1<<20)}));
@@ -1135,6 +1162,10 @@ export function verify(dir) {
     if (!has(indexRel)) problems.push(`missing ${indexRel}`);
     else {
       const indexBytes = read(indexRel);
+      if(manifest.data.start!=null){
+        const checked=launchStart(JSON.parse(indexBytes),manifest.data.start.at);
+        if(!sameJson(checked,manifest.data.start))fail('start tile/coordinates differ from indexed map');
+      }
       if (sha256(indexBytes) !== manifest.data.indexSha256) problems.push('map index identity differs from manifest');
       const index = JSON.parse(indexBytes.toString('utf8'));
       // Re-derive each preparation's identity from the packaged files themselves.
@@ -1168,7 +1199,7 @@ export function verify(dir) {
       continue;
     }
     // Offered flags must match the shipped launcher text and have every asset group.
-    if (read(l.file).toString('utf8') !== launcherText(l, area, launcherPrepared(spec, l, included))) problems.push(`launcher ${l.file} differs from its declared arguments`);
+    if (read(l.file).toString('utf8') !== launcherText(l, area, launcherPrepared(spec, l, included),manifest.data.start?.at??null)) problems.push(`launcher ${l.file} differs from its declared arguments`);
     for (const g of l.groups) {
       for (const f of spec.groups[g]?.files ?? [`<unknown group ${g}>`]) if (!has(`public/${f}`)) problems.push(`launcher ${l.file} needs public/${f} (${g})`);
     }
@@ -1199,6 +1230,7 @@ function parse(argv) {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;
+    else if (a.startsWith('--start=')) { if(opts.start!=null)fail('duplicate --start');opts.start=a.slice('--start='.length);if(!opts.start)fail('--start needs a value'); }
     else if (a.startsWith('--dependency-notices=')) { opts.dependencyNotices=a.slice('--dependency-notices='.length); if(!opts.dependencyNotices)fail('--dependency-notices needs a value'); }
     else if (a.startsWith('--formed-coupe-cache=')) { opts.formedCoupeCache=a.slice('--formed-coupe-cache='.length); if(!opts.formedCoupeCache)fail('--formed-coupe-cache needs a value'); }
     else if (a === '--strict-source-paths') opts.strictSourcePaths = true;

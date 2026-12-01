@@ -52,11 +52,14 @@ unqualified. None of these muted correctness checks qualifies audio/performance.
 
 The gameplay owner has integrated actual shared-bike stocking/rental/return,
 its pricing, deferred genuine population phase and bounded real catalogue.
-The first live receipt `rust-shared-bike-smoke/1796150879967-33004` rents the
-pinned real Šlapeto Bike51:1 for1Kč, then fails an observer waypoint predicate:
-the actual road's long segment has an off-station interval between vertices.
-The owner repairs source-segment observation without changing runtime, stock,
-seed or the25m return rule. Complete rental/return qualification is pending.
+The bounded [shared-bike rental](rust-native-shared-bikes.md#connected-native-qualification-1-december)
+now passes at `1796152261369-47052` on immutable `a5a20c71`: pinned real
+Šlapeto51:1, ordinary ride/off-station leave/same-lease remount/return,107.05s,
+exact2Kč/9998 saved wallet, pause/GPU/menu/fresh lifecycle and zero collisions.
+Eight selected views were reviewed, including corrected full-bike pedestrian
+framing. Three original observer failures and the first gameplay-pass receipt's
+failed close framing remain preserved. Generic rider stance/coarse world and
+broader transport/release acceptance stay open; commands run about3.5×.
 
 Frozen `3a55e522` (source `90822cd3`) also passes the affected
 [classic Courier regression](rust-native-courier-observer.md#shared-mission-regression-after-tour-integration-1-december)

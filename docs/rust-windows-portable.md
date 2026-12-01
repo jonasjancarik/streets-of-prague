@@ -73,7 +73,7 @@ shader/lookup programs are compiled into the executable. Jiff's Prague timezone
 database is bundled by its existing `tzdb-bundle-always` feature.
 
 The selected public map directory is copied byte for byte, including its optional
-map-wide evidence. Its format 2 index must have 1–4,096 distinct tile IDs. Closure
+map-wide evidence. Its format 2 index must have 1–16,384 distinct tile IDs. Closure
 checks require every tile's metadata/height payload, declared IPR, TIN and level
 payloads, plus the real footfall density files and map-side `lines.json`. The
 streamed city-life mission worker reads that last file through `--data`, then
@@ -121,8 +121,8 @@ qualified separately. Prepared facades cover only the tiles supplied; other tile
 keep coarse buildings. A fresh profile is created by the game on first run; a
 user's own compatible save uses the game's ordinary admission.
 
-Enumeration streams directory entries and admits at most 20,000 entries per input
-tree, depth 8, 20,000 output files, 512 MiB per file and 4 GiB total packaged payload.
+Enumeration streams directory entries and admits at most65,536 entries per input
+tree, depth8,65,536 output files,512MiB per file and4GiB total packaged payload.
 Runtime-spec lists and manifest input are separately bounded. Whole-file reads,
 JSON parsing and PE/string diagnostics have transient memory overhead; these are
 CPU tooling limits, not an allocator/RSS bound or a runtime performance result.
@@ -818,3 +818,29 @@ as resolved or complete compliance. The same small25-tile Újezd/two-facade scop
 full-city packaging/start-position work and source/signing/clean-machine/platform
 release gaps remain. Complete shared-bike return qualification is pending on
 separate genuine Praha inputs; this archive does not establish that lifecycle.
+
+## Full-city packaging bounds and initial position
+
+New packages use schema3, with65,536 directory entries/output files and16,384
+distinct map tiles. The measured complete Praha directory has54,061 files and
+14,595 tiles; its14,586 declared TINs exceed the older optional-manifest bound
+too. These are explicit finite offline-tool bounds, with unchanged512MiB/file,
+4GiB total,32MiB manifest, depth8, complete-data closure and link/privacy guards.
+No input map is filtered and no native streaming/render/physics budget changes.
+Existing schema1/2 previews still verify; the older failed bound remains history.
+
+Non-Újezd packages require `--start=EAST,NORTH`, in the actual map's local units.
+The pair must be finite, inside the real half-open map extent and in an indexed
+tile, using the same origin/tile convention as native `Coverage::at`. The
+manifest records both coordinates and tile; verify derives them again from the
+copied index and compares the generated launchers. The launcher emits one safe
+numeric `--at=...` argument before user overrides. Native owns actual support,
+collision/placement and save-resume admission; indexed coverage alone proves none
+of those runtime gates. The README names the selected map rather than Újezd.
+
+Focused checks cover a5,000-tile closure, the16,384 tile frontier, finite/map/tile
+refusal, explicit-start launcher/manifest disagreement and existing safety cases.
+The affected package suite passes21 checks with7 optional cases skipped. Its first
+run failed only an old expected schema2 string, corrected to the intentional new
+schema3. Actual frozen564d/a5 schema2 preview folders independently still verify.
+Full-city package assembly and ordinary launch qualification are separate work.

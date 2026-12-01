@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
-  sourcePathAudit, verify, walk,
+  sourcePathAudit, verify, walk, launchStart,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -158,6 +158,32 @@ test('map closure follows the native tile readers', () => {
     'tiles/2_1.json', 'tiles/2_1.height.bin.gz', 'tiles/2_1.tin.bin.gz',
   ]);
   assert.throws(() => dataClosure({ format: 1, tiles: [] }, () => null), /format 2/);
+});
+
+test('full-city closure remains bounded and start uses exact indexed coverage',()=>{
+  const index={format:2,tiles:Array.from({length:5000},(_,i)=>[i,0]),tin:{tiles:['4999_0']},tile:250,origin:[100,100],size:[1250000,250]};
+  const rows=dataClosure(index,()=>({ipr:null}));assert.equal(rows.length,10001);
+  assert(rows.includes('tiles/4999_0.tin.bin.gz'));
+  assert.deepEqual(launchStart(index,'-50.5,20.25'),{at:[-50.5,20.25],tile:[0,0]});
+  for(const v of ['NaN,0','0,Infinity','0,0,1','0&x,0','0,0\n',[],[NaN,0],[1e8,0]])assert.throws(()=>launchStart(index,v),/start/);
+  assert.throws(()=>launchStart(index,[-100.01,0]),/extent/);
+  assert.throws(()=>launchStart({...index,tiles:[[1,0]]},[0,0]),/indexed/);
+  assert.throws(()=>dataClosure({...index,tiles:Array.from({length:16385},(_,i)=>[i,0])},()=>null),/tile count/);
+});
+
+test('versioned launcher start is rederived from copied map and cannot be changed in the manifest alone',{skip:!windows},()=>{
+  const f=fixture(),index=JSON.parse(readFileSync(join(f.data,'index.json')));
+  Object.assign(index,{origin:[0,0],size:[250,500],tile:250});
+  put(join(f.data,'index.json'),JSON.stringify(index));
+  const out=join(f.out,'Indexed map launch & 1');build({...f.opts,out,start:'5,5'});
+  assert.equal(verify(out).ok,true);
+  assert(readFileSync(join(out,'play.cmd'),'utf8').includes('--at=5,5'));
+  const path=join(out,'package-manifest.json'),m=JSON.parse(readFileSync(path));
+  assert.equal(m.schema,'sop-windows-portable-preview/3');
+  assert.deepEqual(m.data.start,{at:[5,5],tile:[0,0]});
+  m.data.start={at:[5,255],tile:[0,1]};writeFileSync(path,JSON.stringify(m));
+  assert.throws(()=>verify(out),/launcher .* differs/);
+  const refused=join(f.out,'Out of map');assert.throws(()=>build({...f.opts,out:refused,start:'-1,5'}),/extent/);assert(!existsSync(refused));
 });
 
 test('launchers only use plain flags and safe map names', () => {
@@ -384,7 +410,7 @@ test('packages explicit prepared facades and near cars with package-relative lau
   assert.deepEqual(result.preparations.map((p) => p.name), ['facades', 'nearTraffic']);
   assert.deepEqual(result.preparations[0].tiles, ['0_0']);
   const manifest = JSON.parse(readFileSync(join(out, 'package-manifest.json'), 'utf8'));
-  assert.equal(manifest.schema, 'sop-windows-portable-preview/2');
+  assert.equal(manifest.schema, 'sop-windows-portable-preview/3');
   assert.ok(!JSON.stringify(manifest).includes(f.root), 'no source cache path in the manifest');
   const roles = Object.fromEntries(manifest.files.map((x) => [x.path, x.role]));
   assert.equal(roles['assets/native/facades/tiles/0_0.facades.bin'], 'prepared');

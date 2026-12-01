@@ -278,6 +278,41 @@ forward motion. Every ride now retains bounded initial/periodic control samples
 and a final source-polyline/cursor/input/velocity summary even when it fails,
 without weakening the600-step true-stall guard. No new runtime or movement owner,
 retarget, pose/speed mutation, deadline extension or rental predicate is added.
+
+## Connected native qualification, 1 December
+
+Immutable `a5a20c71` (source `fec4db82`) first completes the real rental at
+`rust-shared-bike-smoke/1796151845219-25456`: actual51:1, off-station leave,
+same-lease remount, pause/GPU retention, genuine return, exact2Kč and9998 saved
+wallet, menu/fresh reload, zero collisions and two clean exits. Its two close
+Eye pictures aim above the bicycle: the observer mixed absolute body height
+with relative eye height. This passing gameplay receipt does not qualify those
+close views. The three earlier failed observer receipts remain unchanged.
+
+The observer now settles the actual pedestrian camera, derives aim from world
+body/camera positions, backs away through ordinary walking controls to frame the
+whole bicycle and checks target projection against the actual FOV. It retraces
+the walked line into ordinary E reach before remount; no pose, lens height or
+runtime camera policy changes. Fresh logical-save views remain separate from
+transient rental identity.
+
+The same binary and unchanged genuine seed pass the corrected repeat
+`rust-shared-bike-smoke/1796152261369-47052`. The actual Šlapeto51:1 rents at
+rekola6029, follows the real road to an off-station point, keeps its original
+lease across leave/remount and GPU recreation, then returns to the real rack.
+Source begun-interval billing charges2Kč for107.05s, leaving9998, with no damage
+or collision. The compatible foot save has `car:null` and no invented rental/
+share/done fields; menu and fresh-process reload retain money and reconstruct
+the actual Source scene. Both owned processes exit0.
+
+Eight selected TPV/Eye/normal-overhead/lifecycle views were reviewed; the mounted
+overhead image is byte-identical to the already reviewed first passing receipt.
+Both corrected close views now show the complete genuine operator-coloured bike.
+Generic rider stance, coarse facades, shadows and wider bike presentation remain
+limits; this does not close all transport or a stage. The silent correctness
+check advances128.95 simulated seconds in36.453 command seconds, about3.5×,
+with1/60s physics. Audio, hardware and performance/release qualification stay
+separate.
 ### Correct gameplay receipt and pedestrian Eye framing
 
 Receipt `1796151845219-25456` on the same frozen `a5a20c71` binary passed the
