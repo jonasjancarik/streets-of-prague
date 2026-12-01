@@ -1,0 +1,454 @@
+{
+  "decoded_bytes": 266474,
+  "decoded_sha256": "836664c4539799700f343ff8ae9f9aa601ca6f0b3f69883338b5fc2e9e1344b5",
+  "encoded_bytes": 30231,
+  "encoded_sha256": "7d6b313869baff0404675027becf51462c90555159804821ab1de1722a0b5427",
+  "format": "sop-signal-heads-v1",
+  "three_revision": "187",
+  "source_hashes": {
+    "src/signals.ts": "bf5f36e4a13f3add4ec1d42cc83ab7b82ca0ab693774af2444827c28af98409a",
+    "src/signalOptics.ts": "fbce1a72ea20e49a18d222d41ccdc7fb5f39742404ea6e08edd74394dad16690",
+    "src/wear.ts": "2b8c46c8983cb94b38d49f1fcaf12e88fa4579c9afd9f3b3587a585ed206c1b3",
+    "src/lamps.ts": "f0780940a738b076ac9ac1ff902c824b5c9d01c74276ccbee167a2a940047ee0"
+  },
+  "generator_sha256": "f60157e9137c2edaaa756a6d0d94a22a2018c9c081c0052c28f79d99777a3807",
+  "three_utils_sha256": "7bda2a8ba836b2bcf67cb938d4b9e1bb5d1b1bc616817103ed858c0b58296ce7",
+  "palette_on": [
+    [
+      0.015996293361446288,
+      1,
+      0.24620132669705552
+    ],
+    [
+      1,
+      0.4232676699760063,
+      0
+    ],
+    [
+      1,
+      0.01764195448412081,
+      0.0069954101845983935
+    ]
+  ],
+  "palette_off": [
+    [
+      0.0036765073221525194,
+      0.010329823026364548,
+      0.006048833020386069
+    ],
+    [
+      0.011612245176281512,
+      0.007499032040460618,
+      0.0030352698352941175
+    ],
+    [
+      0.012983032338510335,
+      0.0036765073221525194,
+      0.0030352698352941175
+    ]
+  ],
+  "parts": [
+    {
+      "name": "Pole",
+      "vertex_offset": 0,
+      "vertex_count": 40,
+      "index_offset": 0,
+      "index_count": 72,
+      "material": 0,
+      "bounds": [
+        [
+          -0.06928203254938126,
+          4.7683716530855236e-8,
+          -0.07999999821186066
+        ],
+        [
+          0.06928203254938126,
+          3.0999999046325684,
+          0.07999999821186066
+        ]
+      ],
+      "groups": [
+        {
+          "start": 0,
+          "count": 36,
+          "material_index": 0
+        },
+        {
+          "start": 36,
+          "count": 18,
+          "material_index": 1
+        },
+        {
+          "start": 54,
+          "count": 18,
+          "material_index": 2
+        }
+      ]
+    },
+    {
+      "name": "OverviewCarHead",
+      "vertex_offset": 40,
+      "vertex_count": 144,
+      "index_offset": 72,
+      "index_count": 216,
+      "material": 1,
+      "bounds": [
+        [
+          -0.3100000023841858,
+          1.9700000286102295,
+          -0.054999999701976776
+        ],
+        [
+          0.3100000023841858,
+          3.129999876022339,
+          0.5099999904632568
+        ]
+      ],
+      "groups": []
+    },
+    {
+      "name": "OverviewCarLens",
+      "vertex_offset": 184,
+      "vertex_count": 77,
+      "index_offset": 288,
+      "index_count": 300,
+      "material": 2,
+      "bounds": [
+        [
+          -0.10499999672174454,
+          -0.10499999672174454,
+          0.15011125802993774
+        ],
+        [
+          0.10499999672174454,
+          0.10499999672174454,
+          0.3098887503147125
+        ]
+      ],
+      "groups": []
+    },
+    {
+      "name": "OverviewPedHead",
+      "vertex_offset": 261,
+      "vertex_count": 48,
+      "index_offset": 588,
+      "index_count": 72,
+      "material": 1,
+      "bounds": [
+        [
+          -0.20000000298023224,
+          1.9299999475479126,
+          -0.03999999910593033
+        ],
+        [
+          0.20000000298023224,
+          2.6700000762939453,
+          0.20000000298023224
+        ]
+      ],
+      "groups": []
+    },
+    {
+      "name": "OverviewPedLens",
+      "vertex_offset": 309,
+      "vertex_count": 24,
+      "index_offset": 660,
+      "index_count": 36,
+      "material": 3,
+      "bounds": [
+        [
+          -0.10999999940395355,
+          -0.10999999940395355,
+          0.19500000774860382
+        ],
+        [
+          0.10999999940395355,
+          0.10999999940395355,
+          0.22499999403953552
+        ]
+      ],
+      "groups": [
+        {
+          "start": 0,
+          "count": 6,
+          "material_index": 0
+        },
+        {
+          "start": 6,
+          "count": 6,
+          "material_index": 1
+        },
+        {
+          "start": 12,
+          "count": 6,
+          "material_index": 2
+        },
+        {
+          "start": 18,
+          "count": 6,
+          "material_index": 3
+        },
+        {
+          "start": 24,
+          "count": 6,
+          "material_index": 4
+        },
+        {
+          "start": 30,
+          "count": 6,
+          "material_index": 5
+        }
+      ]
+    },
+    {
+      "name": "StreetCarHead",
+      "vertex_offset": 333,
+      "vertex_count": 582,
+      "index_offset": 696,
+      "index_count": 2520,
+      "material": 1,
+      "bounds": [
+        [
+          -0.25,
+          2.0325000286102295,
+          -0.03849999979138374
+        ],
+        [
+          0.25,
+          3.067499876022339,
+          0.45500001311302185
+        ]
+      ],
+      "groups": []
+    },
+    {
+      "name": "StreetCarLens",
+      "vertex_offset": 915,
+      "vertex_count": 26,
+      "index_offset": 3216,
+      "index_count": 72,
+      "material": 4,
+      "bounds": [
+        [
+          -0.10599999874830246,
+          -0.10599999874830246,
+          0.25999999046325684
+        ],
+        [
+          0.10599999874830246,
+          0.10599999874830246,
+          0.25999999046325684
+        ]
+      ],
+      "groups": []
+    },
+    {
+      "name": "StreetPedHead",
+      "vertex_offset": 941,
+      "vertex_count": 404,
+      "index_offset": 3288,
+      "index_count": 1704,
+      "material": 1,
+      "bounds": [
+        [
+          -0.1850000023841858,
+          1.9500000476837158,
+          -0.03849999979138374
+        ],
+        [
+          0.1850000023841858,
+          2.6500000953674316,
+          0.3440000116825104
+        ]
+      ],
+      "groups": []
+    },
+    {
+      "name": "StreetPedLens",
+      "vertex_offset": 1345,
+      "vertex_count": 26,
+      "index_offset": 4992,
+      "index_count": 72,
+      "material": 5,
+      "bounds": [
+        [
+          -0.10199999809265137,
+          -0.10199999809265137,
+          0.21899999678134918
+        ],
+        [
+          0.10199999809265137,
+          0.10199999809265137,
+          0.21899999678134918
+        ]
+      ],
+      "groups": []
+    }
+  ],
+  "materials": [
+    {
+      "role": "PoleLambert",
+      "model": "Lambert",
+      "color": [
+        0.3005437944049895,
+        0.3231432091022285,
+        0.31854677811435356
+      ],
+      "opacity": 1,
+      "transparent": false,
+      "side": 0,
+      "depth_test": true,
+      "depth_write": true,
+      "tone_mapped": true,
+      "wear": {
+        "foot": 0.8,
+        "grime": 0.85,
+        "streaks": 0.6,
+        "dust": 0,
+        "mottle": 0.2,
+        "world": true,
+        "glass": false,
+        "heightAttr": false
+      },
+      "atlas": null,
+      "hook": "LampLit"
+    },
+    {
+      "role": "HeadLambert",
+      "model": "Lambert",
+      "color": [
+        0.01680737574872402,
+        0.018500220124016652,
+        0.013702083043526807
+      ],
+      "opacity": 1,
+      "transparent": false,
+      "side": 0,
+      "depth_test": true,
+      "depth_write": true,
+      "tone_mapped": true,
+      "wear": {
+        "foot": 0,
+        "grime": 0,
+        "streaks": 0.3,
+        "dust": 0.4,
+        "mottle": 0.1,
+        "world": true,
+        "glass": false,
+        "heightAttr": false
+      },
+      "atlas": null,
+      "hook": "LampLit"
+    },
+    {
+      "role": "CarBasic",
+      "model": "Basic",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "opacity": 1,
+      "transparent": false,
+      "side": 0,
+      "depth_test": true,
+      "depth_write": true,
+      "tone_mapped": true,
+      "wear": null,
+      "atlas": null,
+      "hook": null
+    },
+    {
+      "role": "PedestrianBasic",
+      "model": "Basic",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "opacity": 1,
+      "transparent": false,
+      "side": 0,
+      "depth_test": true,
+      "depth_write": true,
+      "tone_mapped": true,
+      "wear": null,
+      "atlas": null,
+      "hook": null
+    },
+    {
+      "role": "CarBasic",
+      "model": "Basic",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "opacity": 1,
+      "transparent": false,
+      "side": 0,
+      "depth_test": true,
+      "depth_write": true,
+      "tone_mapped": true,
+      "wear": null,
+      "atlas": "Car",
+      "hook": null
+    },
+    {
+      "role": "PedestrianBasic",
+      "model": "Basic",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "opacity": 1,
+      "transparent": false,
+      "side": 0,
+      "depth_test": true,
+      "depth_write": true,
+      "tone_mapped": true,
+      "wear": null,
+      "atlas": "Pedestrian",
+      "hook": "PedestrianColumns"
+    }
+  ],
+  "atlases": [
+    {
+      "name": "Car",
+      "offset": 0,
+      "width": 128,
+      "height": 128,
+      "bytes": 65536,
+      "color_space": "",
+      "mag_filter": 1006,
+      "min_filter": 1008,
+      "generate_mipmaps": true,
+      "flip_y": false,
+      "wrap_s": 1001,
+      "wrap_t": 1001,
+      "format": 1023,
+      "data_type": 1009,
+      "unpack_alignment": 1,
+      "premultiply_alpha": false
+    },
+    {
+      "name": "Pedestrian",
+      "offset": 65536,
+      "width": 256,
+      "height": 128,
+      "bytes": 131072,
+      "color_space": "",
+      "mag_filter": 1006,
+      "min_filter": 1008,
+      "generate_mipmaps": true,
+      "flip_y": false,
+      "wrap_s": 1001,
+      "wrap_t": 1001,
+      "format": 1023,
+      "data_type": 1009,
+      "unpack_alignment": 1,
+      "premultiply_alpha": false
+    }
+  ]
+}
