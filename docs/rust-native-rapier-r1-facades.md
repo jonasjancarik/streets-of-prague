@@ -124,3 +124,33 @@ CPU result. This bounded profile does not close R1: actual structured/TIN
 producers, held atomic neighbor capture upgrades/retirement, contact consumers,
 interpolation and later Rapier driving remain required. Next producer preflight
 is genuine2_2 bridge/level geometry before any northbound crossing claim.
+
+## Indexed directed-cache qualification, 1 December
+
+The later exact indexed/staged producer admits the unchanged larger24-group
+artifact on immutable `f2bfed07` (source `08e5195d`), receipt
+`rust-playable-route/1796157157182-40552`. Nine selected cold TPV, actual facade
+Eye/overhead, bin Eye/rest TPV/overhead, recreated TPV and Source-loaded TPV
+images were reviewed. Fine facades, ground and the actual mapped bin remain
+visible together; far/coarse scenery and local-lighting limitations remain.
+
+All155,200 primary triangles/57 parent IDs survive. The genuine cache SHA is
+`3d5c5c2fd3b8a80355ab684c6abff708f7883806dc9ae07b6fc97eb269e9fc3d`.
+The actual base tile is99,325,422B, below96MiB by1,337,874B, with44,104,212B
+facade ownership and206 typed chunks/36,066,960B typed GPU payload. Capture
+plan385,871,590B stays below384MiB. Optional contact shade adds a separately
+charged2,621,648B, so the inclusive101,947,070B is explicitly above96MiB;
+the base proof does not certify the auxiliary aggregate. Global cache charging
+remains bounded. Ordinary neighboring base tiles have a different admission
+profile; this does not assert every resident fits the R1 base limit.
+
+The same row906 accepts3.674545092m/s contact, then105 ordinary reverse steps
+clear1.12982m. Natural sleep, pause, CPU physics retention through GPU recovery
+and Source-load standing reconstruction/new epoch pass. One owned process exits
+cleanly. Fixed stepping advances115.433 simulated seconds in10.216 command
+seconds, about11.3×; no audio/frame-time or dramatic-tumble claim.
+
+The original unindexed106,586,526B refusal remains historical failed evidence.
+Exact source indexing/storage changed admission; no budget or source content was
+relaxed. Actual held neighbor upgrades/independent collider retirement, TIN,
+tunnels, broader contacts/interpolation and mandatory R2 driving remain open.

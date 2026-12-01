@@ -181,6 +181,28 @@ explicit clean-driving limitation. Spawned fallback is still unavailable and
 the actual deadline keeps running. Commands run about5.3×; this bounded reuse
 profile does not close full Fetch or a stage, and the original failure remains.
 
+The newer [indexed directed R1/facade profile](rust-native-rapier-r1-facades.md#indexed-directed-cache-qualification-1-december)
+passes at `1796157157182-40552` on immutable `f2bfed07`/source `08e5195d`.
+All155,200 primary triangles/24 groups survive inside the96MiB base proof;
+optional shade is separately charged and makes the inclusive resident larger.
+Nine selected views, real contact/reverse-clear/sleep, GPU retention and Source
+standing reconstruction were reviewed. Commands run about11.3×. The original
+unindexed refusal remains; live atomic neighbor admission and full R1/R2 remain open.
+
+Actual [Home facade contact shade](rust-native-foot-shade.md#connected-native-qualification-1-december)
+also passes the streamed Physical/settings/GPU/save/fresh route at
+`1796157298658-24068` on that same frozen binary. Five Eye/TPV/overhead/lifecycle
+views were reviewed. Home publishes40,065 vertices/801,300B GPU; normal overhead
+excludes it. Neighbor2_2 refuses optional shade at a preparation limit and remains
+unready. Commands run about22.4×; no whole-route shade, audio or FPS claim.
+
+The same frozen binary passes [native overhead zoom](rust-native-gamepad.md#native-zoom-qualification-1-december)
+at960×640 (`1796157589178-35836`) and1280×800 (`1796157616546-42888`), with five
+reviewed50/100/400m/restored/returned-Eye views each and ordinary Physical/save
+lifecycles. Legitimate neutral car coast and signed-zero observer failures remain
+preserved. Hardware, zoom-specific live GPU recovery, full Source camera behavior
+and far/ultrawide/world artifacts remain open; commands run about18.5–20.8×.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and
@@ -192,7 +214,7 @@ predate this controller change.
 
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
-| R1: streamed colliders and loose bodies | Complete opt-in capture/cook/support/fixed-step/Main host integrated; first cold restore fails before Scene admission, readiness correction underway | Actual prop contact, install/retirement and sleeping support, lifecycle/GPU continuity, fine-facade coexistence, TIN and structure producers |
+| R1: streamed colliders and loose bodies | Bounded Home contact/sleep, GPU retention, Source reconstruction and larger fine-facade profile qualified; real2_2 indexed bridge producer prepared | Live held atomic neighbor replacement/independent retirement, sleeping support across traversal, TIN/tunnels, broader contacts and interpolation |
 | R2: Rapier-owned driving | Planned after R1; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
 
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)

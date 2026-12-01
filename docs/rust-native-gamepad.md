@@ -191,3 +191,34 @@ actual 18/60 elapsed/source seconds, and records the real coast without freezing
 or resetting a body. Captures also advance ordinary fixed ticks, so the final
 lifecycle check preserves identities and walker position rather than requiring
 all neutral loose-car coordinates to equal their earlier value.
+
+## Native zoom qualification, 1 December
+
+The corrected observer passes on the same immutable `f2bfed07`/source `08e5195d`
+at `rust-playable-route/1796157589178-35836` (960×640) and
+`rust-playable-route/1796157616546-42888` (1280×800). Five selected normal100m,
+close50m, far400m, restored100m and returned genuine pedestrian-eye images were
+reviewed from each run. Zoom changes actual projection coverage, restores the
+normal frame and leaves the street cameras intact. At far400m, existing coarse
+world/ground-edge artifacts remain visible; this is input/camera qualification,
+not acceptance of every exposed world builder.
+
+Wheel commands preserve instantaneous actors/time exactly. Real pad ticks advance
+18/60s and retain identity, wallet, walker and neutral controls while recording
+the parked car's legitimate2.43mm coast. The intermediate failed receipt
+`1796157545057-43452` rejects IEEE signed zero as non-neutral; the script-only
+fix accepts both0 and-0 while retaining nonzero-control/ownership refusals.
+The earlier coast failure stays preserved too. The sandbox-blocked attempt
+`1796157534854-1816` never acquired the external game lock; the permitted retry
+uses the ordinary shared lock, without changing its location or bypassing it.
+
+The actual software pad check also covers menu/focus latches, foot movement/jump,
+pedals, handbrake and disconnect release. Both ordinary streamed Physical routes,
+settings and save/fresh resume pass. No device-loss flag was used in these two
+zoom runs; this slice's live GPU recovery remains unqualified. Existing software
+path checks and all frozen executable evidence remain distinct from hardware.
+
+Each route advances212.167 simulated seconds in10.181/11.496 command seconds,
+about20.8×/18.5×; physics stays fixed1/60s. Those command timings exclude startup
+and captures and establish no FPS/audio gain. Full Source height/lead/easing,
+physical devices and far/ultrawide availability remain open.

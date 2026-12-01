@@ -185,3 +185,29 @@ preparation: 166 authored faces, 253 native subfaces, 40,065 output vertices,
 3,789,397 work units, 5,493,496-byte preparation allowance, 6,309,738-byte genuine
 World/chunk pins, no collapsed or quantized skipped cells. That is a separate
 profile from the R1 figures above, not a basis to claim device equivalence.
+
+## Connected native qualification, 1 December
+
+Receipt `rust-playable-route/1796157298658-24068` passes on immutable
+`f2bfed07` (source `08e5195d`). Five selected actual shade Eye/TPV/normal
+overhead, GPU-recreated TPV and fresh-resumed TPV images were reviewed. The
+authored wall-foot band follows the visible paving; no missing ground or visible
+shade seam appears in these views. Normal overhead excludes the shade. This
+does not qualify the still-plain ground materials or local lighting/shadows.
+
+Actual ordinary Home2_1 publishes 253 subfaces/40,065 vertices, 2,621,648B CPU
+and 801,300B GPU. Its base126,437,762B plus shade is129,059,410B; that is
+inclusive cache accounting, not a96MiB whole-resident claim. The actual global
+CPU charge428,927,561B stays inside the unchanged768MiB budget. No authored
+source data, ground geometry or collision IR was changed.
+
+The neighboring2_2 optional shade explicitly refuses `preparation: Limit`.
+That tile remains unready and submits no shade. The observer targets the whole
+genuine Home tile; its success is not whole-route/full-city shade coverage.
+The refusal and source/observer hashes remain in the receipt for diagnosis.
+
+Ordinary walking, timed entry/exit, streamed Physical2_1→2_2 return,
+pause/settings, GPU recovery and save/fresh resume pass. Every physics step
+remains1/60s: the receipt records12,990 completed steps and216
+simulated seconds in9.658 command seconds, about22.4×. Capture/setup time is
+excluded; this muted correctness run qualifies neither audio nor frame times.
