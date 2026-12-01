@@ -167,6 +167,15 @@ Both panels retain 48 Unicode scalars per row. The focused CPU checks retain exa
 slot/action delivery, unavailable gates, pause restoration and cached reuse in
 both languages. Actual integrated picture/device acceptance is recorded separately.
 
+The ordinary paused `L` language action is connected in `4a660f3f` and verified by
+route receipt `1796094594226-40316`, binary `374e37e5…51abb`. It changes English to
+Czech without advancing gameplay, stores only the canonical `lang` string, formats
+the catalog using that same current language and retains Czech after process
+reload. The actual choice, gameplay and saved-menu captures were reviewed at
+960×640. Disabled/unwritable profiles retain the selected language for the run
+with an explicit receipt; focused file-refusal tests cover unchanged saves and
+unrelated sound preferences. This is not complete product localization.
+
 The owned night run `docs/evidence/rust-traffic-smoke/1796063820726-12324`
 used binary SHA-256
 `52e87cd4e7b02871a9345e5fe070c9f8bbfe19b174db5dfa877995a5721c6049`.

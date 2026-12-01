@@ -83,3 +83,23 @@ mirrors, photo mode, other vehicle cabins and full source camera parity are not
 qualified by this helper. Root must review TPV, actual cockpit/driver-eye and normal
 overhead through ordinary entry, driving/look, exit and GPU recovery before calling
 the view installed and visually accepted.
+
+## Installed native checkpoint, 1 December
+
+Binary `374e37e5a73e2f36e3bba71b9eb8426d79420b7225f26a1ea2f55a7322a51abb`
+from `4a660f3f` passes actual original-Hatch route receipt `1796094594226-40316`
+and owned-Sedan receipt `1796094825071-25472`. Source-local anchors, actual
+body/camera association, SELF/own-glass masks, ordinary E transitions, return to
+TPV/overhead, exact saves/reload and GPU recovery pass. Cockpit, pedestrian,
+normal-overhead and ordinary downward-look captures were reviewed. These are
+muted fixed-step correctness checks, not audio/FPS or complete-interior acceptance.
+
+The fixed source VR seat point reveals authored interior constraints: the Sedan
+wheel rim and visor occlude much of its gauge panel even on a downward glance;
+its instrument texture is upright and connected. The Hatch's inner headliner is
+only about 47 mm above that source eye. Actual geometry/ray checks confirm these
+are present surfaces, not missing draws or flipped normals. A common forward lean
+would reduce Hatch clearance and put Sedan gauges beyond the current look framing;
+none was added. Per-body interior refinement and full instrument readability stay
+open, along with mirrors, VR head tracking and other cabins. Source geometry and
+the source VR anchor remain intact.

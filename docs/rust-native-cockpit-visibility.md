@@ -44,3 +44,10 @@ free staging, rejected updates preserving published poses, clear-to-zero,
 actual controlled-ID/seated/near rejection, both WGSL profiles and ABI limits.
 Actual dashboard/TPV/top, E transitions and recreation are host-owned device
 acceptance, pending this renderer slice.
+
+The integrated `374e37e5…51abb` device checks now pass those masks for the actual
+Hatch and Sedan: route `1796094594226-40316` and Sedan `1796094825071-25472`.
+Rendered cockpit, TPV, overhead and pedestrian captures show no stale mask after
+exit/view changes; source-compatible saves and actual GPU recreation pass. This
+closes this mask integration check, not the remaining interior/model/VR scope
+described in the camera notes.

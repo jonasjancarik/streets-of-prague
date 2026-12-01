@@ -596,7 +596,7 @@ impl App {
                 ready.basic() && ready.detailed && r.hatch_active() && r.detailed_avatar_active()
             })
     }
-    fn sedan_resources_ready(&self) -> bool {
+    fn four_wheel_resources_ready(&self) -> bool {
         !self.initializing
             && self
                 .gpu
@@ -624,7 +624,7 @@ impl App {
                     .as_ref()
                     .is_none_or(|gpu| gpu.near_traffic_error.is_none())
             {
-                !self.sedan_resources_ready()
+                !self.four_wheel_resources_ready()
             } else {
                 false
             }
@@ -1419,7 +1419,7 @@ impl App {
             .as_ref()
             .is_some_and(|c| c.controlled_view.id().is_some())
         {
-            if !self.sedan_resources_ready() {
+            if !self.four_wheel_resources_ready() {
                 return Ok(());
             }
         } else if self
