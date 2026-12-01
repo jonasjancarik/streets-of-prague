@@ -28,6 +28,8 @@ mod native_follow;
 mod native_four_wheel_scene;
 mod native_game_hud;
 mod native_minimap;
+mod native_metro;
+mod native_metro_main;
 mod native_navigation_io;
 mod native_route_interest;
 #[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
@@ -235,6 +237,7 @@ enum Event {
         Option<Result<Box<native_departures_io::Loaded>, String>>,
         Option<Result<Arc<native_bin_assets::Prepared>, String>>,
         Option<Result<Arc<sop_world::models::signal_heads::PreparedSignalHeads>, String>>,
+        Option<Result<Arc<native_metro::Prepared>, String>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -245,6 +248,7 @@ enum Event {
     NavigationMetadata(Box<navigation::MetadataFinished>),
     NavigationMetadataFailed(navigation::MetadataKey, String),
     SignalsReady(native_signals_io::Completed),
+    MetroPrint(native_metro::Completion),
     MissionPlacesReady(Result<Arc<sop_core::taxi_mission::Places>, String>),
     MissionSightsReady(Result<Arc<sop_core::taxi_mission::Places>,String>),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
@@ -319,6 +323,7 @@ struct Gpu {
     formed_coupe_error: Option<String>,
     bin_error: Option<String>,
     signal_head_error: Option<String>,
+    metro_error: Option<String>,
     traffic_driver_error: Option<String>,
 }
 impl Gpu {
@@ -476,6 +481,8 @@ struct App {
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
+    metro: Option<native_metro::State>,
+    metro_error: Option<String>,
     signal_head_source_error: Option<String>,
     signal_head_view_error: Option<String>,
     signal_head_placement: Option<native_signal_placement::State>,
@@ -1667,6 +1674,9 @@ impl App {
         }
         self.cycle_error = None;
         self.departures.reset_scene();
+        if let Some(metro) = &mut self.metro
+            && let Err(error) = metro.reset_scene()
+        { self.metro_error = Some(format!("{error:#}")); }
         if let Some(stream) = &mut self.streaming {
             stream.cancel_navigation();
         }
@@ -3306,6 +3316,7 @@ impl App {
         let formed_coupe_source = self.formed_coupe_source.clone();
         let bin_source = self.bin_source.clone();
         let signal_head_source = self.signal_head_source.clone();
+        let metro_source = self.metro.as_ref().and_then(|m| m.source().cloned());
         let traffic_driver_source = self.traffic_driver_source.clone();
         let stop_sign_source = self.stop_sign_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
@@ -3590,6 +3601,7 @@ impl App {
                 let mut traffic_driver_error=None;
                 let mut bin_error=None;
                 let mut signal_head_error=None;
+                let mut metro_error = None;
                 if let Some(source)=near_traffic_source {
                     match renderer.prepare_near_city_cars(&source).await
                         .and_then(|ready|renderer.install_near_city_cars(ready,&source)) {
@@ -3650,6 +3662,14 @@ impl App {
                         Err(error) => signal_head_error = Some(format!("{error:#}")),
                     }
                 }
+                if let Some(source) = metro_source {
+                    match renderer.prepare_metro_markers(&source).await
+                        .and_then(|ready| renderer.install_metro_markers(ready, &source))
+                    {
+                        Ok(()) => {},
+                        Err(error) => metro_error = Some(format!("{error:#}")),
+                    }
+                }
                 if immediate {
                     anyhow::ensure!(
                         surface
@@ -3689,6 +3709,7 @@ impl App {
                     formed_coupe_error,
                     bin_error,
                     signal_head_error,
+                    metro_error,
                     traffic_driver_error,
                 })
             }
@@ -3880,6 +3901,7 @@ impl App {
     fn capture(&mut self, path: &Path) -> Result<()> {
         self.update_bins()?;
         self.update_signal_heads()?;
+        self.update_metro_markers()?;
         let dimensions = self
             .gpu
             .as_ref()
@@ -4073,6 +4095,7 @@ impl App {
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["traffic_signals"] = self.traffic_signals.status();
         record["signal_heads"] = self.signal_heads_status();
+        record["metro_markers"] = self.metro_status();
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["crowd"] = self.crowd_status();
         record["extra_people"] = self.people_status();
@@ -5543,6 +5566,9 @@ impl App {
             .update_signal_heads()
             .err()
             .map(|error| format!("{error:#}"));
+        if let Err(error) = self.update_metro_markers() {
+            self.metro_error = Some(format!("{error:#}"));
+        }
     }
     fn refresh_people_view(&mut self) -> Result<()> {
         let (Some(view), Some(mvp), Some(gpu)) = (
@@ -5752,6 +5778,7 @@ impl App {
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["traffic_signals"] = self.traffic_signals.status();
             value["signal_heads"] = self.signal_heads_status();
+            value["metro_markers"] = self.metro_status();
             value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
             value["crowd"] = self.crowd_status();
             value["near_traffic"] = self.near_traffic_status();
@@ -6536,6 +6563,12 @@ impl ApplicationHandler<Event> for App {
                 self.ambience.attach(self.sound.as_mut());
             }
             Event::MissionSightsReady(result)=>{match result {Ok(sights)=>self.mission_sights=Some(sights),Err(error)=>self.mission_sights_error=Some(error)}}
+            Event::MetroPrint(completed) => {
+                if let Some(metro) = &mut self.metro
+                    && let Err(error) = metro.complete(completed)
+                { self.metro_error = Some(format!("{error:#}")); }
+                if let Some(window) = &self.window { window.request_redraw(); }
+            }
             Event::MissionPlacesReady(result) => {
                 match result {
                     Ok(places) => self.mission_places = Some(places),
@@ -6559,7 +6592,15 @@ impl ApplicationHandler<Event> for App {
                 departures,
                 bin_source,
                 signal_head_source,
+                metro_source,
             ) => {
+                if let Some(result) = metro_source {
+                    match result {
+                        Ok(source) => self.metro = Some(native_metro::State::new(source)),
+                        Err(error) => self.metro_error = Some(error),
+                    }
+                }
+
                 if let Some(source) = signal_head_source {
                     match source {
                         Ok(source) => self.signal_head_source = Some(source),
@@ -6816,6 +6857,7 @@ impl ApplicationHandler<Event> for App {
                         .as_ref()
                         .map_or(0, ReadySourceTarget::texture_bytes),
                 );
+                if let Some(metro) = &mut self.metro { metro.gpu_reset(); }
                 self.gpu = Some(gpu);
                 if let Err(error) = self.maybe_commit_menu_load() {
                     self.menu_load_failed(saves::load::Kind::Unsupported, error);
@@ -7722,6 +7764,10 @@ fn main() -> Result<()> {
                 } else {
                     (sop_app::mvp::load(&assets, &model_assets).await?, None)
                 };
+                let metro_source = if streamed {
+                    Some(native_metro_main::prepare(&assets, mvp.world.index.clone()).await
+                        .map_err(|e| format!("{e:#}")))
+                } else { None };
                 let signal_head_source = streamed.then(|| {
                     sop_world::models::signal_heads::PreparedSignalHeads::prepare()
                         .map(Arc::new)
@@ -7830,6 +7876,7 @@ fn main() -> Result<()> {
                     departures,
                     bin_source,
                     signal_head_source,
+                    metro_source,
                 ))
             }
         }
@@ -7960,6 +8007,8 @@ fn main() -> Result<()> {
         bin_source_error: None,
         bin_view_error: None,
         signal_head_source: None,
+        metro: None,
+        metro_error: None,
         signal_head_source_error: None,
         signal_head_view_error: None,
         signal_head_placement: None,
