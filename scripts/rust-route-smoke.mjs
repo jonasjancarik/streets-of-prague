@@ -14,6 +14,7 @@ import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
+import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 
@@ -30,6 +31,8 @@ const fastControlBatch = controlBatchOption(process.argv.slice(2));
 const cruiseStats={limit:fastControlBatch,control_updates:0,physics_steps:0,rpc_requests:0,simulated_seconds:0,requested_counts:Array(7).fill(0)};
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
 const radioCheck = process.argv.includes('--radio-check');
+const firstPersonCheck = process.argv.includes('--first-person-check');
+let firstPersonReceipt;
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 const wireCheck = process.argv.includes('--wire-check');
 const cockpitCheck = process.argv.includes('--cockpit-check');
@@ -40,6 +43,8 @@ const seedProfile = option('seed-profile');
 assert(!menuLang || menuLang === 'cs', 'this observer supports a canonical Czech menu preference');
 assert(!(fast && radioCheck), 'live radio requires real output and wall time');
 assert(!(radioCheck && occupiedRestoreCheck), 'select one occupied restore scenario');
+assert(!firstPersonCheck||(!radioCheck&&!occupiedRestoreCheck),
+  '--first-person-check uses the complete walking/driving route');
 assert(!binsCheck || (seedProfile && !radioCheck && !occupiedRestoreCheck),
   '--bins-check requires a genuine noon --seed-profile and the complete route branch');
 const binReference = binsCheck ? readBinReference() : null;
@@ -76,7 +81,7 @@ function record(label, s = last) {
       car: [s.game.car.x, s.game.car.y, s.game.car.h], speed: speed(s),
       collisions: s.game.collisions, walked: s.game.distance_walked, driven: s.game.distance_driven},
     ground: {ready: s.ground_ready, blocked: s.blocked, height: s.ground},
-    follow: s.follow_camera, settings: s.audio_settings, audio: {device: s.audio.device,
+    follow: s.follow_camera, settings: s.audio_settings, first_person:firstPersonCheck?s.first_person_settings:undefined, audio: {device: s.audio.device,
       on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
     preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material, wires: s.wires, cockpit:s.cockpit,
     bins: binsCheck ? s.bins : undefined,
@@ -720,6 +725,11 @@ try {
   s = await steps({}, 60); record('returned-and-exited', s);
   await capture('return-third', 'third');
 
+  if(firstPersonCheck) {
+    const checked=await checkFirstPerson({call,step:steps,shot:capture,mark:record,profile,deviceLoss});
+    s=checked.state;firstPersonReceipt=checked.receipt;
+  }
+
   const engineBefore = s.audio_preferences.volumes[0];
   assert(engineBefore >= .05, 'fresh default engine setting cannot decrease by five percent');
   s = await call({op: 'audio_settings', action: 'toggle'}); // Same action as F10, not an independent settings path.
@@ -756,14 +766,22 @@ try {
   const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
   const savedData = JSON.parse(readFileSync(savePath, 'utf8'));
   assert.equal(savedData.v, 2); assert.equal(savedData.car, null);
-  if(binsCheck) {
-    const resources=binResources(s),generation=s.graphics.generation;
+  if(binsCheck||firstPersonCheck) {
+    const resources=binsCheck?binResources(s):null,generation=s.graphics.generation;
     s=await menuReload('bin-world-retained-menu-load');
-    assert.deepEqual(binResources(s),resources,'menu load changed real map/model/GPU bin owners or budgets');
+    if(binsCheck)assert.deepEqual(binResources(s),resources,'menu load changed real map/model/GPU bin owners or budgets');
     assert.equal(s.graphics.generation,generation,'menu load recreated the GPU');
     assert.equal(s.progress.clock,savedData.clock,'menu load advanced the source saved clock');
     assert(Math.hypot(s.game.walker.x-foot[0],s.game.walker.y-foot[1])<.001,'menu load changed saved on-foot geography');
-    await capture('menu-reloaded-bin-world','third');progress=s.progress;
+    if(firstPersonCheck) {
+      retainedFirstPerson(s,firstPersonReceipt,profile);
+      progress=s.progress; // The manual slot retains this exact restored Source clock.
+      const eye=await capture('first-person-menu-reloaded','eye');
+      assert.equal(eye.camera.fov,firstPersonReceipt.fov);
+      s=await call({op:'status'});
+    } else {
+      await capture('menu-reloaded-bin-world','third');progress=s.progress;
+    }
   }
   await stop();
 
@@ -774,6 +792,13 @@ try {
   assert.equal(s.game.walker.h, Math.PI / 2);
   for (const field of ['clock', 'money', 'health', 'season']) assert.equal(s.progress[field], progress[field], `resume ${field}`);
   assert(Math.abs(s.audio_preferences.volumes[0] - engineAfter) < 1e-12, 'live Engine edit did not survive process reload');
+  if(firstPersonCheck) {
+    retainedFirstPerson(s,firstPersonReceipt,profile);
+    const eye=await capture('first-person-process-reloaded','eye');
+    assert.equal(eye.camera.fov,firstPersonReceipt.fov);
+    s=await call({op:'status'});
+    record('f11-fresh-process-retained',s);
+  }
   if(audioRangeCheck) {
     s=await call({op:'audio_settings',action:'toggle'});
     await call({op:'audio_settings',action:'down'});
@@ -789,6 +814,7 @@ try {
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
+    first_person_check:firstPersonReceipt,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));

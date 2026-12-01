@@ -68,3 +68,23 @@ capture expose the actual preference values and storage receipt. Strict native
 all-target Clippy and shared App/Render Wasm checks pass. The release executable
 and integrated settings/reload route still require their device run; no OS mouse
 injection, audio or performance qualification is claimed here.
+
+## Playable-route observer
+
+Root may run the existing owned-child route with:
+
+```powershell
+node scripts/rust-route-smoke.mjs --fast --first-person-check --device-loss --binary=ABSOLUTE_QUALIFIED_EXE --facade-cache=ABSOLUTE_CACHE
+```
+
+`--first-person-check` adds installed F11 actions after the ordinary timed Hatch
+exit. It checks both range endpoints and real step sizes, held gameplay/audio
+clock, actual on-foot Eye FOV, unchanged Third/overhead lenses, prior-pause
+ownership, and the canonical profile file. It leaves FOV 60 / sensitivity 125 for
+the existing F5/manual-slot, same-process menu load and fresh-process resume
+checks. With `--device-loss`, it also recreates the GPU while F11 owns pause.
+Capture receipts include the actual settings and camera, and the result records
+the persisted preference object. Real operating-system mouse input is explicitly
+not injected or qualified; scripted absolute orbit retains its existing meaning.
+This observer has only been syntax/CPU checked in the leaf worktree. Root owns
+the serialized game run and normal-size English/Czech readability review.
