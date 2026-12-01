@@ -56,7 +56,9 @@ pub mod display_textures;
 pub mod facade_atlas;
 mod facade_tables;
 pub mod grade;
+pub mod masonry_mask;
 pub mod native_display;
+pub mod native_masonry;
 pub mod native_stone;
 pub mod native_windows;
 mod pages;
@@ -110,6 +112,7 @@ pub struct Renderer {
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
     native_windows: Option<native_windows::ReadyNativeWindow>,
+    native_masonry: Option<native_masonry::ReadyNativeMasonry>,
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
@@ -328,6 +331,7 @@ impl Renderer {
             native_stone: None,
             native_display: None,
             native_windows: None,
+            native_masonry: None,
             city_cars: None,
             hatch_owner: std::sync::Arc::new(()),
             camera,
@@ -892,6 +896,7 @@ impl Renderer {
             + self.retained_lighting_texture_bytes()
             + self.retained_atmosphere_texture_bytes()
             + self.retained_native_stone_texture_bytes()
+            + self.retained_native_masonry_texture_bytes()
             + self.retained_native_display_texture_bytes()
             + self.retained_native_window_texture_bytes()
             + self.retained_near_city_car_texture_bytes()
@@ -1045,6 +1050,9 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Display {
                             stats.world_display_draws += 1;
                             stats.world_display_fallback_draws += 1;
+                        } else if chunk.family == sop_world::facade_route::FacadeFamily::Masonry {
+                            stats.world_masonry_draws += 1;
+                            stats.world_masonry_fallback_draws += 1;
                         } else {
                             stats.world_atlas_draws += 1;
                             stats.world_atlas_fallback_draws += 1;

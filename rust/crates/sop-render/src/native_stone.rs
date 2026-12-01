@@ -439,6 +439,9 @@ impl ReadyNativeStone {
     pub(crate) fn plaster_view(&self) -> wgpu::TextureView {
         self._plaster.texture().create_view(&Default::default())
     }
+    pub(crate) fn material_frame_binding(&self) -> wgpu::BindingResource<'_> {
+        self.frame.as_entire_binding()
+    }
     pub(crate) fn bind_transform<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         pass.set_bind_group(2, &self.transform, &[]);
     }

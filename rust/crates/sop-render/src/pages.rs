@@ -86,6 +86,14 @@ impl Renderer {
             })
             .sum()
     }
+    pub fn world_masonry_chunks(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .flat_map(|p| &p.stone)
+            .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Masonry)
+            .count()
+    }
     pub fn world_atlas_chunks(&self) -> usize {
         self.pages
             .values()
@@ -225,6 +233,12 @@ impl Renderer {
             anyhow::ensure!(
                 chunk.attributes.iter().all(|a| a.detail[2] == 9.),
                 "display chunk contains non-display surfaces"
+            );
+        }
+        if family == sop_world::facade_route::FacadeFamily::Masonry {
+            anyhow::ensure!(
+                chunk.attributes.iter().all(|a| a.detail[2] == 0.),
+                "masonry chunk contains unsupported surfaces"
             );
         }
         if family == sop_world::facade_route::FacadeFamily::Atlas {

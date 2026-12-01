@@ -1,0 +1,35 @@
+// Source streetWallColor kind0 specialization. Existing native_windows helpers
+// supply literal facadeModules/tables/vertex, not a second geometry producer.
+@group(1) @binding(11) var masonry_mask:texture_2d<f32>;
+@group(1) @binding(12) var masonry_mask_sampler:sampler;
+fn facade_mask(layer:f32,u:f32,v:f32)->vec4<f32>{return textureSample(masonry_mask,masonry_mask_sampler,vec2(modulo(layer,6.)+clamp(u,.016,.984),floor(layer/6.)+clamp(v,.009,.991))/vec2(6.,24.));}
+fn masonry_hash12(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q=q+vec3(dot(q,q.yzx+vec3(33.33)));return fract((q.x+q.y)*q.z);}
+fn masonry_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{let qy=p.y/size.y;let qx=p.x/size.x+step(1.,modulo(floor(qy),2.))*.5;let q=vec2(qx,qy);let f=fract(q);let e=min(f,vec2(1.)-f)*size;return vec2(min(e.x,e.y),masonry_hash12(floor(q)));}
+@fragment fn fs_masonry(input:Output)->@location(0) vec4<f32>{
+ cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);let info=input.detail;let layer=floor(info.x+.5);
+ let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);let width=length(abs(dx.xy)+abs(dy.xy));
+ var wall=module_at(input,f,b,dx,dy);let stone=input.color.rgb*.79;let bay=f.z/b;
+ if(layer>=0.&&floor(f.w)!=3.){
+  let mw=min(f_street_width(u32(layer)),bay);let raw_u=(fract(f.x/bay)-.5)*bay/mw+.5;
+  let st=storey(f);let ground=f.y<st.x;let v=1.-fract(select((f.y-st.x)/st.y,clamp(f.y/st.x,0.,.999),ground));
+  let local=facade_mask(layer,raw_u,v).r*(1.-smoothstep(.47,.506,abs(raw_u-.5)));
+  let seed=modulo(floor(fract(f.w)*32768.),997.);let look=look_of(f);let comp=composition(f);
+  let residential=f.w<2.&&comp>=5.;let datum=select(f_wall(u32(look*4.+floor(pick(seed,0.,3.)*4.))),f_elevation(u32(look*10.+8.)),residential);
+  let row=facade_mask(select(layer,datum,ground),.5,v).g*1.25+.25;var pier=stone*row;
+  if(look==8.&&comp<6.){
+   let size=select(vec2(.92,.44),vec2(.25,.075),modulo(comp,2.)==0.);let block=masonry_blocks(f.xy,size);
+   let joint=1.-smoothstep(.001,width*.55+.006,block.x);let finish=(block.y-.5)*.15-joint*.25;
+   let visible=1.-smoothstep(size.y*.2,size.y*.7,width);pier=pier*(1.+finish*visible);
+  }
+  wall=mix(pier,wall,local);
+ }
+ if(frame.parameters.y>.5){wall=mix(wall,grime(wall,f,width),mix(.90,.40,smoothstep(.2,1.6,f.y)));}
+ let sample=scan(f,info);wall=wall*((sample.r-.5)*.52+1.);wall=wall*(info.y*mix(1.,.84,frame.parameters.x));
+ let n=normalize(input.geometry_normal);let slope=(sample.gb-vec2(.5))*.41;let tangent=vec3(n.z,0.,-n.x);
+ let perturbed=normalize((n+tangent*slope.x)+cross(tangent,n)*slope.y);let nv=normalize((transforms.view*vec4(transforms.relief_normal*perturbed,0.)).xyz);let nw=normalize((vec4(nv,0.)*transforms.view).xyz);
+ let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
+ let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
+ let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(wall*vec3(.3183098861837907));
+ let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4(direct+indirect,1.),vec4(0.));
+ if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
+}

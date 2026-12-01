@@ -197,7 +197,7 @@ fn cache_applies_visibility_after_roofs_and_keeps_cpu_owner() {
 }
 #[test]
 fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
-    for (kind, typed) in [(9., true), (5., true), (1., true), (7., false)] {
+    for (kind, typed) in [(0., true), (9., true), (5., true), (1., true), (7., false)] {
         let (i, s) = inputs();
         let mut caches = Memory::default();
         caches
@@ -219,7 +219,9 @@ fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
             let c = &t.facade_chunks[0];
             assert_eq!(
                 c.family,
-                if kind == 9. {
+                if kind == 0. {
+                    sop_world::facade_route::FacadeFamily::Masonry
+                } else if kind == 9. {
                     sop_world::facade_route::FacadeFamily::Display
                 } else {
                     sop_world::facade_route::FacadeFamily::Atlas
@@ -238,7 +240,7 @@ fn flat_primary_fallback_keeps_genuine_street_range_through_merge() {
     let mut caches = Memory::default();
     caches
         .files
-        .insert("tiles/0_0.facades.bin".into(), cache(&s, 0.));
+        .insert("tiles/0_0.facades.bin".into(), cache(&s, 7.));
     let mut b = bytes(&s, &i);
     immediate(b.fetch_facades(&caches, &s));
     let t = b.build(i).unwrap();

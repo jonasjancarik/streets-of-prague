@@ -112,6 +112,7 @@ pub(crate) fn entries() -> Vec<wgpu::BindGroupLayoutEntry> {
     e
 }
 pub(crate) struct ReadyNativeWindow {
+    pub(crate) token: Arc<()>,
     owner: Arc<()>,
     shared: Arc<()>,
     stone: Arc<()>,
@@ -310,6 +311,7 @@ impl ReadyNativeWindow {
             "source window preparation {validation:?} {oom:?}"
         );
         Ok(Self {
+            token: Arc::new(()),
             owner: owner.clone(),
             shared: shared.clone(),
             stone: stone.token.clone(),
@@ -341,6 +343,15 @@ impl ReadyNativeWindow {
     }
     pub(crate) fn upload(&self, queue: &wgpu::Queue, frame: &NativeWindowFrame) {
         queue.write_buffer(&self.frame, 0, frame.uniform_bytes());
+    }
+    pub(crate) fn masonry_atlas(&self) -> wgpu::TextureView {
+        self._texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+    }
+    pub(crate) fn masonry_tables(&self) -> wgpu::BindingResource<'_> {
+        self._tables.as_entire_binding()
     }
     pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
         pass.set_pipeline(&self.pipeline);

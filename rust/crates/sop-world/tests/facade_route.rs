@@ -123,6 +123,27 @@ fn every_primary_kind_has_one_visible_fine_path() {
         let fallback = (mesh.vertices.len() - 6) / 3;
         assert_eq!(stone + fallback, 1);
         assert_eq!(stone, usize::from((2..=4).contains(&kind)));
+        let mut complete = Mesh {
+            vertices: vec![v; 6],
+            ..Mesh::default()
+        };
+        let families = p.apply_families(&mut complete).unwrap();
+        let typed = families
+            .iter()
+            .map(|c| c.geometry.indices.len() / 3)
+            .sum::<usize>();
+        assert_eq!(
+            typed + (complete.vertices.len() - 6) / 3,
+            1,
+            "every source primary exactly once"
+        );
+        assert_eq!(
+            families
+                .iter()
+                .filter(|c| c.family == facade_route::FacadeFamily::Masonry)
+                .count(),
+            usize::from(kind == 0)
+        );
     }
 }
 #[test]
