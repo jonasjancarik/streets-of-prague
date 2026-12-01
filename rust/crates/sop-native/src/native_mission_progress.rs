@@ -1,0 +1,161 @@
+//! Exactly-once projection of the real native mission runtime into source saves.
+//! No Wallet, gameplay, clock, JSON or file effects occur here.
+use super::{
+    native_mission_runtime::{Receipt, Scope},
+    saves::mission::{Capture, Changed, Faction, Seed, Standing},
+};
+use sop_core::taxi_mission::{Event, Progress};
+use std::fmt;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Foreign,
+    Stale,
+    Gap,
+    Invalid,
+    Limit,
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Foreign => "mission receipt belongs to a different source scene",
+            Self::Stale => "mission receipt is older than the observed state",
+            Self::Gap => "mission receipts must be observed in order",
+            Self::Invalid => "mission receipt does not match the owned source progress",
+            Self::Limit => "mission receipt exceeds the bounded native contract",
+        })
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observed {
+    Applied,
+    Duplicate,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Status {
+    pub sequence: u64,
+    pub dirty: bool,
+    pub done: f64,
+    pub failed: f64,
+    pub earned: f64,
+    pub taxis: f64,
+    pub couriers: f64,
+    pub pubs: f64,
+}
+pub struct State {
+    scope: Scope,
+    sequence: u64,
+    progress: Progress,
+    standing: Standing,
+    changed: Changed,
+}
+impl State {
+    /// Bind the worker-prepared imported/fresh projection to the actual Runtime
+    /// scope before its first mutation. Scope rotation requires a fresh seed.
+    pub fn new(seed: Seed, scope: Scope) -> Self {
+        Self {
+            scope,
+            sequence: 0,
+            progress: seed.progress(),
+            standing: seed.standing(),
+            changed: Changed::default(),
+        }
+    }
+    pub fn progress(&self) -> Progress {
+        self.progress
+    }
+    pub fn standing(&self) -> Standing {
+        self.standing
+    }
+    pub fn status(&self) -> Status {
+        Status {
+            sequence: self.sequence,
+            dirty: self.changed.any(),
+            done: self.progress.done,
+            failed: self.progress.failed,
+            earned: self.progress.earned,
+            taxis: self.standing.of(Faction::Taxis),
+            couriers: self.standing.of(Faction::Couriers),
+            pubs: self.standing.of(Faction::Pubs),
+        }
+    }
+    /// Copy scalar dirty ownership, never clear it on an asynchronous save ack.
+    /// Newer changes therefore survive an older in-flight write or failed write.
+    pub fn capture(&self) -> Option<Capture> {
+        Capture::observed(self.progress, self.standing, self.changed)
+    }
+    pub fn observe(&mut self, receipt: &Receipt<'_>) -> Result<Observed, Error> {
+        if !self.scope.same(receipt.scope()) {
+            return Err(Error::Foreign);
+        }
+        self.observe_events(
+            receipt.sequence(),
+            receipt.progress(),
+            receipt.core_events(),
+        )
+    }
+    fn observe_events<'a, K: 'a>(
+        &mut self,
+        sequence: u64,
+        after: Progress,
+        events: impl IntoIterator<Item = &'a Event<K>>,
+    ) -> Result<Observed, Error> {
+        if sequence == 0 {
+            return Err(Error::Invalid);
+        }
+        if sequence == self.sequence {
+            return Ok(Observed::Duplicate);
+        }
+        if sequence < self.sequence {
+            return Err(Error::Stale);
+        }
+        if sequence != self.sequence.checked_add(1).ok_or(Error::Limit)? {
+            return Err(Error::Gap);
+        }
+        let mut progress = self.progress;
+        let mut standing = self.standing;
+        let mut changed = self.changed;
+        for (i, event) in events.into_iter().enumerate() {
+            if i >= 32 {
+                return Err(Error::Limit);
+            }
+            match *event {
+                Event::Failed(_) => {
+                    progress.failed += 1.;
+                    changed.failed = true;
+                }
+                Event::Done { paid, taxi_rep } => {
+                    if !paid.is_finite() || paid < 0. || taxi_rep != 4. {
+                        return Err(Error::Invalid);
+                    }
+                    progress.done += 1.;
+                    progress.earned += paid;
+                    standing.taxi_done(taxi_rep);
+                    changed.done = true;
+                    changed.earned = true;
+                    changed.standing = true;
+                }
+                // GaveUp/NoWork do not increment failed; Earn/Wallet mutations
+                // belong to Core/runtime and Banner* duplicates are not awards.
+                _ => {}
+            }
+        }
+        if [after.done, after.failed, after.earned]
+            .into_iter()
+            .any(|n| !n.is_finite() || n < 0.)
+            || progress.done != after.done
+            || progress.failed != after.failed
+            || progress.earned != after.earned
+        {
+            return Err(Error::Invalid);
+        }
+        self.progress = progress;
+        self.standing = standing;
+        self.changed = changed;
+        self.sequence = sequence;
+        Ok(Observed::Applied)
+    }
+}
+#[cfg(test)]
+#[path = "native_mission_progress/tests.rs"]
+mod tests;

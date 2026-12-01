@@ -9,8 +9,9 @@ remain separate. It does not award money or run a second mission controller.
 `saves::mission::Seed::fresh()` is the source initial `done: {}, failed: 0,
 earned: 0` plus no assigned faction values. `Seed::read(&SaveData)` is worker-only
 and reads individual ASCII-owned paths, without decoding opaque job/faction
-siblings into UTF-8/serde values. `Resume::mission_seed()` is a convenience;
-ordinary Resume preparation never invokes it as a save-admission gate.
+siblings into UTF-8/serde values. `Resume::mission_seed()` copies the optional
+result cached by Root's restore worker; it performs no event-thread JSON work.
+Ordinary Resume preparation never uses it as a save-admission gate.
 `Session::source_data()` borrows the actual authoritative Arc so a host can
 retain it for worker-only projection. No frame JSON or IO is needed.
 
@@ -50,6 +51,39 @@ retried. Scene replacement reseeds from the exact selected raw document rather
 than transplanting old mission changes. No active mission/passenger is saved,
 matching source page-restart semantics.
 
+## Runtime receipt connection
+
+`native_mission_progress::State::new(seed, runtime.scope().clone())` binds the
+exact cold projection to the real runtime's private Arc scope before mutation.
+`observe(&receipt)` consumes the sealed value from `runtime.receipt()`: same last sequence
+returns `Duplicate`, while a foreign scope, older sequence, gap or inconsistent
+terminal counters refuses without changing the projection. Fresh scopes begin
+at sequence one. `replace_progress_after_stop` rotates the runtime scope and
+resets its sequence; replace the projection with a fresh seed too. An old scope
+can never authorize imported progress merely because numeric scene IDs match.
+
+Observe every existing receipt, including one returned after a runtime error
+that happened after actual source effects. A true preflight refusal with no
+receipt needs no acknowledgement. After successful observation, acknowledge the
+runtime's exact scope/sequence before its next mutation. Do not ignore a gap or
+reseed from guessed counter values to hide a lost terminal event.
+
+Only real terminal `Failed` increments failed; `Done` increments taxi count and
+earnings and applies the source Standing gain/rival change. Banner records are
+not second outcomes, and Earn instrumentation is not a second payment. The
+derived counters must equal the actual final Core progress before publication.
+No wallet reference, award, timer, RNG, JSON or IO exists in this hot owner. It
+scans at most the runtime's 32 bounded records and retains only scalar progress,
+standing, a dirty mask, the scope Arc and last sequence.
+
+`capture()` returns `None` until a genuine terminal change, then a cumulative
+Copy receipt for `Snapshot::with_mission_progress`. Main must take it from the
+actual scene's projection and retire the old projection/runtime together when
+the exact selected document commits. An older asynchronous save acknowledgement
+never clears this ownership. Reading/importing a new document is not a reason to
+apply a retired scene's capture to it. `status()`, `progress()` and `standing()`
+are read-only scalar getters; no Main or shared command changes belong here.
+
 ## Focused evidence
 
 Four new CPU save checks pass, covering the real FileStorage path, malformed owned
@@ -78,3 +112,24 @@ $a=@('test','-p','sop-native','--test','native_save_transfer','--locked','--offl
 No device/GPU, new network, gameplay or performance run was made here. Live
 mission admission requires the real sealed runtime receipt owner and matching
 fresh scene, and Root owns that connection.
+
+The subsequent receipt-owner carrier passes three focused checks and strict
+Clippy against the real `NativeMissionRuntime` (checked prerequisite 2901068b).
+They exercise actual sealed inactive-stop receipts, duplicate/gap/foreign-scope
+refusal and real stop/import scope rotation with all actor/world/render/cargo
+providers explicitly unavailable. No fake live readiness or public receipt
+constructor is introduced. A separate counter-fold boundary reuses the existing
+recorded source payout of 169 Kč, verifies no second wallet award, and applies
+older/newer cumulative captures to an opaque document. It is not a new native
+passenger/actor acceptance claim. Invalid folds never publish partial state.
+
+```powershell
+$a=@('test','-p','sop-native','--test','native_mission_progress','native_mission_progress::tests','--locked','--offline','--','--test-threads=2')
+& ./scripts/rust.ps1 @a
+$a=@('clippy','-p','sop-native','--test','native_mission_progress','--locked','--offline','--','-D','warnings')
+& ./scripts/rust.ps1 @a
+```
+
+Local logs: `.codex-attachments/mission-progress-state-{tests,clippy}.log`.
+Main must wire the typed owner and actual source busy/stop/load precedence;
+this leaf does not make live Taxi admission ready by itself.

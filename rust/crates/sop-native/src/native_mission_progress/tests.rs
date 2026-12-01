@@ -1,0 +1,272 @@
+use super::*;
+use crate::{
+    native_crowd::NativeCrowd,
+    native_mission_passenger::RenderReady,
+    native_mission_runtime::{CargoLookup, Context, NativeMissionRuntime},
+    native_motion::Key,
+};
+use sop_app::persistence::preferences::Lang;
+use sop_app::persistence::{self, SavePatch};
+use sop_core::{
+    city_identity::CityIds,
+    crowd::{Person, Wardrobe},
+    money::Wallet,
+    network::WalkGraph,
+    play::Ground,
+    taxi_mission::{self as core, Failure, Places},
+};
+struct MissingGround;
+impl Ground for MissingGround {
+    fn ready(&self, _: f64, _: f64) -> bool {
+        false
+    }
+    fn height(&self, _: f64, _: f64) -> f64 {
+        panic!("inactive source stop must not invent ground")
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        panic!("inactive source stop must not query collision")
+    }
+}
+struct MissingRender;
+impl RenderReady for MissingRender {
+    fn preflight(&mut self) -> Result<(), core::Error> {
+        Err(core::Error::Unready(
+            "no actor render provider in idle receipt fixture",
+        ))
+    }
+    fn person(&mut self, _: &Person) -> bool {
+        false
+    }
+}
+struct MissingCargo;
+impl CargoLookup for MissingCargo {
+    fn burnt(&mut self, _: Key) -> Result<bool, core::Error> {
+        Err(core::Error::Unready(
+            "no actual car in idle receipt fixture",
+        ))
+    }
+}
+#[test]
+fn real_sealed_runtime_receipts_are_once_only_contiguous_and_scene_bound() {
+    let seed = Seed::fresh();
+    let mut runtime = NativeMissionRuntime::new(1, seed.progress(), Lang::En).unwrap();
+    let scope = runtime.scope().clone();
+    let mut state = State::new(seed, scope.clone());
+    let graph = WalkGraph::default();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut crowd = NativeCrowd::new_with_capacity(&graph, ids, 0, 1).unwrap();
+    let places = Places::new(Vec::new()).unwrap();
+    let mut random = || panic!("inactive stop does not draw source RNG");
+    let mut render = MissingRender;
+    let mut cargo = MissingCargo;
+    let mut c = Context {
+        epoch: 1,
+        ground: &MissingGround,
+        graph: &graph,
+        crowd: &mut crowd,
+        me: [0., 0.],
+        car: None,
+        vehicle: None,
+        busy: true,
+        allowed: false,
+        wardrobe: Wardrobe::default(),
+        random: &mut random,
+        render: &mut render,
+        protected_ejections: Err(core::Error::Unready("no active actor owners")),
+        places: &places,
+        cargo: &mut cargo,
+    };
+    runtime.stop(&mut c).unwrap();
+    let receipt = runtime.receipt().unwrap();
+    assert_eq!(state.observe(&receipt), Ok(Observed::Applied));
+    assert_eq!(state.observe(&receipt), Ok(Observed::Duplicate));
+    assert!(state.capture().is_none());
+    assert_eq!(state.status().sequence, 1);
+    let other = NativeMissionRuntime::new(1, seed.progress(), Lang::En).unwrap();
+    let mut foreign = State::new(seed, other.scope().clone());
+    assert_eq!(foreign.observe(&receipt), Err(Error::Foreign));
+    assert_eq!(foreign.status().sequence, 0);
+    runtime.acknowledge(&scope, 1).unwrap();
+    // Dropping/acknowledging a genuine receipt without observing it is a gap,
+    // not permission to normalize or discard source progress.
+    runtime.stop(&mut c).unwrap();
+    runtime.acknowledge(&scope, 2).unwrap();
+    runtime.stop(&mut c).unwrap();
+    assert_eq!(state.observe(&runtime.receipt().unwrap()), Err(Error::Gap));
+    assert_eq!(state.status().sequence, 1);
+    runtime.acknowledge(&scope, 3).unwrap();
+    runtime
+        .replace_progress_after_stop(1, 2, seed.progress())
+        .unwrap();
+    assert!(!scope.same(runtime.scope()));
+    assert_eq!(runtime.sequence(), 0);
+    c.epoch = 2;
+    runtime.stop(&mut c).unwrap();
+    assert_eq!(
+        state.observe(&runtime.receipt().unwrap()),
+        Err(Error::Foreign)
+    );
+    let mut fresh = State::new(seed, runtime.scope().clone());
+    assert_eq!(
+        fresh.observe(&runtime.receipt().unwrap()),
+        Ok(Observed::Applied)
+    );
+    assert!(fresh.capture().is_none());
+}
+fn source_data() -> persistence::SaveData {
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../../tests/fixtures/fresh-save.json"))
+            .unwrap();
+    persistence::decode(f["cases"][0]["expected_raw"].as_str().unwrap()).unwrap().patched([
+        SavePatch::from_raw(&["jobs"],r#"{"done":{"taxi":0,"other":17,"\ud800":{"raw":"\udfff"}},"failed":2,"earned":200,"opaque":"\ud800"}"#),
+        SavePatch::from_raw(&["rep"],r#"{"taxis":99.6,"couriers":0.5,"pubs":40.49,"\ud800":{"raw":"\udfff"}}"#),
+    ]).unwrap()
+}
+#[test]
+fn actual_source_payout_counter_and_standing_projection_do_not_repeat_or_lose_newer_dirty_paths() {
+    let data = source_data();
+    let seed = Seed::read(&data).unwrap();
+    let runtime = NativeMissionRuntime::new(7, seed.progress(), Lang::Cs).unwrap();
+    let mut state = State::new(seed, runtime.scope().clone());
+    let source: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/taxi-mission.json"
+    ))
+    .unwrap();
+    let row = source["trace"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["action"]["label"] == "dropoff/reward")
+        .unwrap();
+    let paid = row["earned"].as_f64().unwrap();
+    assert_eq!(paid, 169.);
+    let wallet = Wallet::default();
+    let balance = wallet.balance;
+    let next = Progress {
+        done: 1.,
+        failed: 2.,
+        earned: 200. + paid,
+    };
+    // Counter-fold unit boundary uses the EXISTING recorded source outcome;
+    // it does not manufacture a public sealed Runtime receipt or actor.
+    let events = [
+        Event::<Key>::Cargo(None),
+        Event::BannerDone { paid },
+        Event::Done { paid, taxi_rep: 4. },
+    ];
+    assert_eq!(
+        state.observe_events(1, next, events.iter()),
+        Ok(Observed::Applied)
+    );
+    assert_eq!(
+        wallet.balance, balance,
+        "this bridge never awards money a second time"
+    );
+    assert_eq!(state.standing().of(Faction::Taxis), 100.);
+    assert_eq!(state.standing().of(Faction::Couriers), -1.);
+    let older = state.capture().unwrap();
+    assert_eq!(
+        state.observe_events(1, next, events.iter()),
+        Ok(Observed::Duplicate)
+    );
+    assert_eq!(state.standing().of(Faction::Couriers), -1.);
+    let after = Progress { failed: 3., ..next };
+    state
+        .observe_events(2, after, [Event::<Key>::Failed(Failure::Timeout)].iter())
+        .unwrap();
+    state
+        .observe_events(3, after, [Event::<Key>::GaveUp].iter())
+        .unwrap();
+    let newer = state.capture().unwrap();
+    let older_saved = older.patch(data.clone()).unwrap();
+    // An older write succeeds while the controller has advanced. The next
+    // capture remains cumulative and installs the newer failed count as well.
+    let saved = newer.patch(older_saved).unwrap();
+    let reloaded = Seed::read(&saved).unwrap();
+    assert_eq!(reloaded.progress().done, 1.);
+    assert_eq!(reloaded.progress().failed, 3.);
+    assert_eq!(reloaded.progress().earned, 369.);
+    for path in [
+        &["jobs", "done", "other"][..],
+        &["jobs", "opaque"][..],
+        &["rep", "pubs"][..],
+    ] {
+        assert_eq!(
+            saved.field_raw(path).unwrap().unwrap().get(),
+            data.field_raw(path).unwrap().unwrap().get()
+        );
+    }
+    assert!(
+        saved
+            .field_raw(&["rep"])
+            .unwrap()
+            .unwrap()
+            .get()
+            .contains(r#""\ud800":{"raw":"\udfff"}"#)
+    );
+    assert_eq!(state.progress().failed, 3.);
+    assert!(state.status().dirty);
+    assert_eq!(state.status().done, 1.);
+    assert_eq!(state.status().earned, 369.);
+    assert_eq!(state.status().taxis, 100.);
+    assert_eq!(state.status().couriers, -1.);
+    assert_eq!(state.status().pubs, 40.);
+}
+#[test]
+fn invalid_or_reordered_folds_preserve_all_owned_state_before_any_save_capture() {
+    let seed = Seed::fresh();
+    let runtime = NativeMissionRuntime::new(1, seed.progress(), Lang::En).unwrap();
+    let mut state = State::new(seed, runtime.scope().clone());
+    assert_eq!(
+        state.observe_events::<Key>(
+            1,
+            Progress {
+                done: 1.,
+                failed: 0.,
+                earned: 4.
+            },
+            [].iter()
+        ),
+        Err(Error::Invalid)
+    );
+    assert!(state.capture().is_none());
+    assert_eq!(state.status().sequence, 0);
+    assert_eq!(
+        state.observe_events(
+            1,
+            seed.progress(),
+            [Event::<Key>::Done {
+                paid: f64::NAN,
+                taxi_rep: 4.
+            }]
+            .iter()
+        ),
+        Err(Error::Invalid)
+    );
+    state
+        .observe_events(1, seed.progress(), [Event::<Key>::NoWork].iter())
+        .unwrap();
+    state
+        .observe_events(2, seed.progress(), [Event::<Key>::GaveUp].iter())
+        .unwrap();
+    assert!(state.capture().is_none());
+    assert_eq!(
+        state.observe_events::<Key>(1, seed.progress(), [].iter()),
+        Err(Error::Stale)
+    );
+    assert_eq!(
+        state.observe_events::<Key>(4, seed.progress(), [].iter()),
+        Err(Error::Gap)
+    );
+    assert_eq!(
+        state.observe_events::<Key>(0, seed.progress(), [].iter()),
+        Err(Error::Invalid)
+    );
+    let events = [Event::<Key>::NoWork; 33];
+    assert_eq!(
+        state.observe_events(3, seed.progress(), events.iter()),
+        Err(Error::Limit)
+    );
+    assert_eq!(state.status().sequence, 2);
+    assert!(state.capture().is_none());
+}
