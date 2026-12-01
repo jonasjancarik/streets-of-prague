@@ -12,11 +12,31 @@ export function photoFrame(s){const p=s.photo;assert(p?.active&&p.profile==='nat
   close(s.camera.fov,38);close(s.camera.near,1);close(s.camera.eye[1]-s.camera.target[1],p.picture.height);return p;}
 export function sameFile(actual,expected){const a=statSync(actual,{bigint:true}),b=statSync(expected,{bigint:true});assert(a.isFile()&&b.isFile(),'Photo export is not an actual regular file');assert.deepEqual([a.dev,a.ino],[b.dev,b.ino],'Photo export receipt points to a different actual file');}
 export function pngExtent(bytes){assert(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));assert.equal(bytes.toString('ascii',12,16),'IHDR');return[bytes.readUInt32BE(16),bytes.readUInt32BE(20)];}
+// A view command can precede the window's focus/visibility events. Observe the
+// real admission result; never send a Photo retry, focus override or game tick.
+export async function waitPhotoEntry(call, initial, wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+  const before=owned(initial),clock=initial.progress.clock,epoch=initial.pause_menu?.scene_epoch,generation=initial.graphics?.generation;
+  let s=initial;
+  for(let polls=0;polls<=160;polls++){
+    assert.equal(s.game.view,'overhead');assert.equal(s.game.paused,false,'Photo entry requires the unchanged unpaused game');
+    assert(!s.photo.active&&!s.restoring&&!s.exit_pending,'Photo entry owner changed while waiting');
+    assert.deepEqual(owned(s),before,'Photo admission wait advanced actual gameplay');
+    assert.equal(s.progress.clock,clock,'Photo admission wait advanced Source time');
+    assert.equal(s.pause_menu?.scene_epoch,epoch,'Photo admission wait replaced the scene');
+    assert.equal(s.graphics?.generation,generation,'Photo admission wait replaced the GPU owner');
+    assert(!s.graphics?.last_fault&&!s.graphics?.observed_lost,'Photo admission wait encountered device loss');
+    assert(!s.presentation_error,'Photo admission wait encountered a presentation failure');
+    if(s.photo.available)return {state:s,polls};
+    if(polls===160)break;
+    await wait(50);s=await call({op:'status'});
+  }
+  assert.fail('Photo admission remained unavailable after 160 status polls; preserve the real focus/visibility/modal/readiness guard');
+}
 export async function observePhoto({call,capture,record,out,ready}){
   let s=await call({op:'view',view:'third'});
   await assert.rejects(call({op:'photo',action:'toggle'}),/Photo requires actual ready overhead view/);
   s=await call({op:'status'});assert(!s.photo.active&&s.game.view==='third','Source Photo refusal changed actual view/owner');
-  s=await call({op:'view',view:'overhead'});assert(s.photo.available&&!s.game.paused);
+  s=await call({op:'view',view:'overhead'});const entry=await waitPhotoEntry(call,s);s=entry.state;record('source-photo-admission-ready',s);
   const before=owned(s),minute=Math.floor((s.progress.clock%86400)/60)*60,day=Math.floor(s.progress.clock/86400),factor=s.overhead_zoom.factor;
   s=await call({op:'photo',action:'toggle'});photoFrame(s);assert.deepEqual(owned(s),before,'Photo entry changed actual gameplay');
   const clock=s.progress.clock;
@@ -48,7 +68,7 @@ export async function observePhoto({call,capture,record,out,ready}){
   s=await call({op:'pause',value:true});s=await call({op:'photo',action:'toggle'});photoFrame(s);s=await call({op:'photo',action:'back'});assert(s.game.paused,'Photo failed to restore prior pause');
   await call({op:'pause',value:false});await capture('photo-restored-normal-overhead','overhead');await capture('photo-returned-pedestrian-eye','eye');
   s=await call({op:'view',view:'third'});record('source-photo-controls-clean-export-and-restore',s);
-  return{profile:'native_source_photo',export:exported,source_time_restore:'HH:mm minute precision',
+  return{profile:'native_source_photo',entry_status_polls:entry.polls,export:exported,source_time_restore:'HH:mm minute precision',
     controls:'installed C/bar/pointer/wheel path via ordinary input adapters',hardware_dialog_qualified:false,
     view_unchanged:true,gameplay_held:true,figures_life_size:false,detail_threshold:35,sky_threshold:25,
     coverage:'unchanged radius2; no full Source free-camera coverage claim',visual_review_required:true};

@@ -137,3 +137,18 @@ FPS/audio. This closes the bounded fresh-foot Photo control/UI/export slice.
 Physical dialog/keyboard, far-camera coverage and the documented active-rental
 minute-rewind edge remain open. The same binary's separately requested R1 early
 GPU-recovery failure is distinct evidence, not concealed by this default-path pass.
+
+The combined Photo/paving route attempt `1796162293886-6412` on frozen
+`2a3230ba` stopped before Photo entry: overhead was unpaused, all20 wanted
+tiles were coarse-ready and no jobs remained, but actual Photo admission was
+false. This guard has no paving-upload dependency. SourceScene and the published
+modal/restore/recovery conditions were ready; the receipt did not expose the
+remaining real window focus/occlusion/suspension flags, so their precise failing
+condition is unproved. Preserve this failed attempt, without a Photo visual claim.
+
+The observer now allows at most160 status-only polls at50ms intervals for actual
+published admission. It sends no simulation ticks, focus override or Photo action
+retry, and requires unchanged actors, Source time, scene and GPU owner throughout.
+Persistent unavailability still fails. The returned receipt records the poll
+count; future persistent failures need actual window-guard diagnostics rather
+than relaxing production admission. CPU checks: `node --test scripts/rust-photo-check.test.mjs`.
