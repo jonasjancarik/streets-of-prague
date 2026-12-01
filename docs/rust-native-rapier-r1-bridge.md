@@ -62,3 +62,55 @@ retirement of unneeded collider chunks. Old World/chunk owners stay charged
 until replacement is ready; required unsealed support holds before the 8 m
 footprint. Home sleeping-bin support remains pinned. TIN/full Praha is subsequent
 required work, not an alternative flat-terrain path.
+
+## Whole-tile producer attempt and retained refusal
+
+The next source-only attempt accepts authenticated, non-TIN Bridge level inputs
+and captures the deck, fascia and rails at their actual declared positive level.
+Tunnel producers remain unsupported. Missing, unexpected, oversized or malformed
+level bytes refuse before decoding/cooking. Aggregate level samples are bounded
+to 65,536, at most sixteen real levels; this means at most 512 KiB grid values
+plus 4 MiB of half-metre masks. The decoded byte buffer is at most 128 KiB and is
+actually dropped before geometry capture. These fit inside the existing 48 MiB
+input/metadata and 32 MiB clipping/raster categories; no worker allowance changes.
+
+The lower Source kerb recipe includes the real bridge inputs. `roads.bridge`
+remains lower visual-shadow metadata, excluded from level-zero road solids and
+terrain subtraction. The actual level slab is the bridge's collision surface;
+cosmetic `H+.12` deck paint is not fabricated as support. The default unrequested
+builder still has its original geometry, fallback and render roles.
+
+The first whole-tile attempt reached the existing 100M clip-work limit while
+rebuilding later-road/kerb/stair footprint indices at pavement-asphalt polygon26
+(prior work 98,876,142). Conservative AABB exclusion now avoids constructing
+unrelated footprints for each actual input component. Bounds include touching
+and the existing 1e-7 clipping tolerance, and all scan work stays charged. The
+actual three asphalt-pavement input cases retain exactly the same 6,133 f64
+output faces, heights, winding and sequence as the full contributor-mask
+reference, removing 2,509,992 irrelevant counted operations in those cases.
+This is a cold work diagnostic, not an FPS result.
+
+The next genuine refusal is **geometry count**, during an actual fence/barrier:
+
+| State at refusal | Result |
+| --- | ---: |
+| Captured layers | 6 |
+| Vertices / faces | 262,143 / 87,381 |
+| IR retained / growth peak | 10,517,952 / 11,102,400 B |
+| Collector work | 658,254 |
+
+The next triangle would exceed the unchanged 262,144-vertex input cap. The
+bridge has not yet been appended at this point. No partial tile/receipt/collider
+is published and 2_2 remains unavailable to R1. This is not a successful whole
+2_2 cook or a crossing qualification. Home2_1 still produces exactly its prior
+248,886 vertices, 82,962 faces, 11,200,704 B IR and 20,088,068 B CPU tile.
+
+Checks: 77 existing/new World unit checks pass (two existing optional local
+asset checks remain ignored), native all-target Clippy with `rapier-physics`
+passes, and app/render Wasm check passes. The partial bridge-only MissingTerrain
+regression remains. No game, GPU, performance or additional numerical corpus ran.
+
+Next representation decision is required before neighbor upgrade: preserve every
+source face while exact-indexing repeated source vertices and sequencing normal
+chunk partition, inside the same IR/worker/tile/Scene caps. Until that is agreed
+and measured, the typed refusal is the result; no geometry is omitted to pass.

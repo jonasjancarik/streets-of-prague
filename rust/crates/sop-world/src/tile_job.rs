@@ -369,9 +369,12 @@ impl TileBytes {
             let _: Required = serde_json::from_slice(&decoded_metadata)
                 .context("physics requires actual roads and areas inputs")?;
             ensure!(
-                self.tin.is_none() && tile.structures.is_empty(),
-                "physics source TIN/structure capture is not implemented"
+                self.tin.is_none(),
+                "physics source TIN capture is not implemented"
             );
+            // Validate actual structure kind and aggregate grids before either
+            // decoder or mask construction. This is not a terrain substitute.
+            drop(physics_budget::levels(self.levels.as_deref(), &tile, &index)?);
             ensure!(
                 tile.r#box[2] - tile.r#box[0] <= 250. && tile.r#box[3] - tile.r#box[1] <= 250.,
                 "R1 captured tile dimensions"
@@ -449,12 +452,26 @@ impl TileBytes {
             .as_ref()
             .map(|bytes| crate::tin::File::decode(&unpack(bytes)?, tile.r#box)?.build())
             .transpose()?;
+        let source_capture = matches!(&capture, Ok(Some(_)));
+        let captured_levels = if source_capture {
+            physics_budget::levels(self.levels.as_deref(), &tile, &index)?
+        } else {
+            None
+        };
         let levels = self
             .levels
             .as_ref()
             .map(|bytes| {
+                let ordinary = if source_capture {
+                    None
+                } else {
+                    Some(unpack(bytes)?)
+                };
+                let decoded = captured_levels.as_deref()
+                    .or(ordinary.as_deref())
+                    .context("required level bytes missing")?;
                 crate::levels::decode(
-                    &unpack(bytes)?,
+                    decoded,
                     &index.terrain,
                     tile.structures.len(),
                     index.reference(),
@@ -467,6 +484,7 @@ impl TileBytes {
             })
             .transpose()?
             .unwrap_or_default();
+        drop(captured_levels);
         // The world builder keeps survey buildings separate from earth cuts.
         // Terrain is built there from the retained TIN/lattice, before any bore.
         let mut mesh = Mesh::default();
@@ -552,7 +570,8 @@ impl TileBytes {
                 building_triangles,
                 surfaces,
                 c,
-            )?;
+            )
+            .with_context(|| format!("R1 World source capture at {:?}", c.observed_stats()))?;
             (world, Some(span))
         } else {
             (

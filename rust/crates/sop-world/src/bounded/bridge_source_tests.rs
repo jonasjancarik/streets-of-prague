@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     task::{Context as TaskContext, Poll, Waker},
 };
-struct Files(PathBuf);
+pub(super) struct Files(pub(super) PathBuf);
 impl AssetSource for Files {
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
         crate::validate_path(path)?;
@@ -21,7 +21,7 @@ impl AssetSource for Files {
         Ok(std::fs::read(file)?)
     }
 }
-fn ready<F: Future>(f: F) -> F::Output {
+pub(super) fn ready<F: Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
     match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())) {
         Poll::Ready(v) => v,
@@ -92,14 +92,28 @@ fn actual_2_2_bridge_source_preserves_default_and_never_seals_partial_world() {
         capture.finish(world),
         Err(Error::Missing(Kind::Terrain))
     ));
-    // The full tile must still refuse until every actual producer is sealed.
-    let full = ready(TileBytes::fetch(&files, &index, tile))
-        .unwrap()
-        .build_r1(index, None, None, || false);
+}
+#[test]
+fn actual_2_2_whole_capture_preserves_typed_geometry_refusal() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let full = ready(TileBytes::fetch(
+        &files,
+        &index,
+        crate::streaming::TileId(2, 2),
+    ))
+    .unwrap()
+    .build_r1(index, None, None, || false);
+    let error = format!(
+        "{:#}",
+        full.err().expect("whole tile cannot be partially admitted")
+    );
+    eprintln!("actual2_2 bounded full capture refusal: {error}");
+    assert!(error.contains("Limit(\"geometry\")"));
+    assert!(error.contains("vertices: 262143") && error.contains("triangles: 87381"));
     assert!(
-        full.err()
-            .unwrap()
-            .to_string()
-            .contains("TIN/structure producer unavailable")
+        !error.contains("coverage 26"),
+        "the mask construction work must remain bounded"
     );
 }

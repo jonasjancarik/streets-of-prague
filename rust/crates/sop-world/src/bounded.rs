@@ -299,8 +299,12 @@ impl World {
             .collect::<Result<Vec<_>>>()?;
         let source_kerbs = if capture.is_some() {
             ensure!(
-                !perimeter && surfaces.tin.is_none() && tiles[0].metadata.structures.is_empty(),
-                "R1 source capture requires implemented lattice/no-structure producers"
+                !perimeter
+                    && surfaces.tin.is_none()
+                    && surfaces.levels.len() == tiles[0].metadata.structures.len()
+                    && tiles[0].metadata.structures.iter()
+                        .all(|s| s.kind == crate::levels::Kind::Bridge),
+                "R1 source capture requires implemented lattice/bridge producers"
             );
             Some(crate::physics_source::kerbs::Prepared::prepare(
                 &tiles[0].metadata,
@@ -537,7 +541,8 @@ impl World {
                                 0,
                                 crate::physics_source::Role::Solid,
                                 ids.map(|i| source[i]),
-                            )?;
+                            )
+                            .context("R1 actual fence/barrier source")?;
                         }
                     }
                     let ps = [point(a, z), point(b, k), point(b, k + h), point(a, z + h)];
@@ -572,7 +577,8 @@ impl World {
                                 0,
                                 crate::physics_source::Role::Solid,
                                 t,
-                            )?;
+                            )
+                            .context("R1 actual garden-wall source")?;
                         }
                         Ok(())
                     },
@@ -661,12 +667,34 @@ impl World {
             world.add_steps(capture.as_deref_mut())?;
             let bores = world.tunnel_index()?;
             world.mesh = crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?;
-            world.add_bridges()?;
-            world.add_tunnels()?;
-            if let Some(c) = capture {
+            if let Some(c) = capture.as_deref_mut() {
+                let mesh = world.bridge_mesh_with_source(&mut |level, part, triangle| {
+                    use crate::physics_source::{Kind, Provenance, Role};
+                    let (kind, provenance) = match part {
+                        crate::bridges::Part::Deck => (Kind::BridgeDeck, Provenance::BridgeDeck),
+                        crate::bridges::Part::Wall => (Kind::BridgeWall, Provenance::BridgeWall),
+                    };
+                    c.triangle(kind, provenance, level, Role::Solid, triangle)?;
+                    Ok(())
+                })?;
+                world.structure_triangles = mesh.vertices.len() / 3;
+                physics::append(&mut world.mesh, mesh, true)?;
                 for kind in [
                     crate::physics_source::Kind::BridgeDeck,
                     crate::physics_source::Kind::BridgeWall,
+                ] {
+                    if world.tiles[0].metadata.structures.is_empty() {
+                        c.absent(kind)?;
+                    } else {
+                        c.complete(kind)?;
+                    }
+                }
+            } else {
+                world.add_bridges()?;
+            }
+            world.add_tunnels()?;
+            if let Some(c) = capture {
+                for kind in [
                     crate::physics_source::Kind::TunnelFloor,
                     crate::physics_source::Kind::TunnelWall,
                     crate::physics_source::Kind::TunnelRoof,

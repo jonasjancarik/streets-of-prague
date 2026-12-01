@@ -322,28 +322,62 @@ fn coverage<'a>(
     extra: &[[[f64; 3]; 3]],
     cancel: Option<&dyn Fn() -> bool>,
     work: u64,
-) -> Result<Mask> {
+    bounds: Option<[f64; 4]>,
+) -> Result<(Mask, u64)> {
+    let mut scans = 0u64;
+    let mut relevant = |points: &mut dyn Iterator<Item = [f64; 2]>| -> Result<bool> {
+        let mut b = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for p in points {
+            scans = scans.checked_add(8).context("R1 coverage scan overflow")?;
+            ensure!(scans <= work, "R1 coverage scan work limit");
+            ensure!(p.iter().all(|v| v.is_finite()), "R1 coverage coordinate");
+            b = [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ];
+        }
+        // Inclusive AABB rejection only: retain touching bounds and preserve
+        // the original order of every possible contributor to the same union.
+        Ok(bounds.is_none_or(|a| {
+            !(a[2] + 1e-7 < b[0] || a[3] + 1e-7 < b[1] || a[0] - 1e-7 > b[2] || a[1] - 1e-7 > b[3])
+        }))
+    };
     let mut triangles = Vec::new();
     for p in polys {
         ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
+        if !relevant(&mut p.iter().flatten().copied())? {
+            continue;
+        }
         polygon(p, &mut |t| {
             ensure!(triangles.len() < 4096, "R1 coverage footprint limit");
             push(&mut triangles, t.map(|p| [p[0], p[1], 0.]))
         })?;
     }
     for &t in extra {
+        ensure!(!cancel.is_some_and(|f| f()), "R1 coverage cancelled");
+        if !relevant(&mut t.into_iter().map(|p| [p[0], p[1]]))? {
+            continue;
+        }
         ensure!(triangles.len() < 4096, "R1 coverage footprint limit");
         push(&mut triangles, t)?;
     }
-    Mask::source_triangles(
+    let mask = Mask::source_triangles(
         triangles,
         Limits {
             bytes: 8 * 1024 * 1024,
-            work,
+            work: work - scans,
             ..Limits::default()
         },
         cancel,
-    )
+    )?;
+    Ok((mask, scans))
 }
 fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: bool) -> Result<()> {
     let cap = 16 * 1024 * 1024 / std::mem::size_of::<crate::Vertex>();
@@ -428,11 +462,15 @@ impl World {
             "trambed",
         ];
         ensure!(
-            tile.roads
-                .iter()
-                .all(|(name, p)| p.is_empty() || ORDER[1..].contains(&name.as_str())),
+            tile.roads.iter().all(|(name, p)| p.is_empty()
+                || ORDER[1..].contains(&name.as_str())
+                || (name == "bridge" && !tile.structures.is_empty())),
             "R1 unimplemented road family"
         );
+        // Source lower.layers uses R.bridge only as a visual shadow input.
+        // Its actual physical deck comes from the declared level slab, while
+        // the lower terrain remains present beneath it. Never add it to ORDER
+        // or terrain_mask as a level-zero road/cut.
         let mut ordered = Vec::new();
         ordered.try_reserve_exact(
             tile.roads.values().map(Vec::len).sum::<usize>()
@@ -461,12 +499,14 @@ impl World {
             ensure!(upper.len() < 4096, "R1 upper footprint limit");
             push(&mut upper, t)?;
         }
-        let mut terrain_mask = coverage(
+        let (mut terrain_mask, scans) = coverage(
             ordered.iter().map(|(_, p)| *p),
             &upper,
             cancel,
             100_000_000 - work,
-        )?;
+            None,
+        )
+        .context("R1 terrain coverage")?;
         let mut input = Vec::new();
         self.lattice_source(cut, &mut |t| {
             ensure!(!cancelled(), "R1 lattice cancelled");
@@ -477,26 +517,22 @@ impl World {
             road: Mesh::default(),
             kerb: Mesh::default(),
         };
-        terrain_mask.clip_source_cancellable(&input, cancel, |t| {
-            c.triangle(Kind::Terrain, Provenance::TerrainLattice, 0, Role::Solid, t)?;
-            render(
-                &mut out.terrain,
-                t,
-                [crate::linear(145), crate::linear(158), crate::linear(122)],
-                true,
-            )
-        })?;
+        terrain_mask
+            .clip_source_cancellable(&input, cancel, |t| {
+                c.triangle(Kind::Terrain, Provenance::TerrainLattice, 0, Role::Solid, t)?;
+                render(
+                    &mut out.terrain,
+                    t,
+                    [crate::linear(145), crate::linear(158), crate::linear(122)],
+                    true,
+                )
+            })
+            .context("R1 terrain subtraction")?;
         c.complete(Kind::Terrain)?;
-        work += terrain_mask.work();
+        work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
         for (i, (name, p)) in ordered.iter().enumerate() {
-            let mut mask = coverage(
-                ordered[i + 1..].iter().map(|(_, p)| *p),
-                &upper,
-                cancel,
-                100_000_000 - work,
-            )?;
             let mut input = Vec::new();
             polygon(p, &mut |t| {
                 self.surface_source(t, 0., cut, &mut |mut t| {
@@ -514,6 +550,30 @@ impl World {
                     push(&mut input, t)
                 })
             })?;
+            let mut bounds = [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for p in input.iter().flatten() {
+                work += 8;
+                ensure!(work <= 100_000_000, "R1 road input bounds work");
+                bounds = [
+                    bounds[0].min(p[0]),
+                    bounds[1].min(p[1]),
+                    bounds[2].max(p[0]),
+                    bounds[3].max(p[1]),
+                ];
+            }
+            let (mut mask, scans) = coverage(
+                ordered[i + 1..].iter().map(|(_, p)| *p),
+                &upper,
+                cancel,
+                100_000_000 - work,
+                Some(bounds),
+            )
+            .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
             let color = match *name {
                 "road" => [0.13, 0.145, 0.16],
                 "sett" => [0.23, 0.24, 0.25],
@@ -521,13 +581,16 @@ impl World {
                 _ => [0.30, 0.29, 0.26],
             };
             mask.clip_source_cancellable(&input, cancel, |t| {
-                c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)?;
+                c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
+                    .with_context(|| format!("R1 actual road {name} polygon {i}"))?;
                 render(&mut out.road, t, color, true)
-            })?;
-            work += mask.work();
+            })
+            .with_context(|| format!("R1 {name} subtraction {i}"))?;
+            work += scans + mask.work();
         }
         c.complete(Kind::Road)?;
-        let mut stair_mask = coverage(std::iter::empty(), stairs, cancel, 100_000_000 - work)?;
+        let (mut stair_mask, scans) =
+            coverage(std::iter::empty(), stairs, cancel, 100_000_000 - work, None)?;
         let mut input = Vec::new();
         for t in tops {
             self.surface_source(t.map(|p| [p[0], p[1]]), 0., cut, &mut |t| {
@@ -539,6 +602,8 @@ impl World {
             c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;
             render(&mut out.kerb, t, granite, true)
         })?;
+        work += scans + stair_mask.work();
+        ensure!(work <= 100_000_000, "R1 aggregate ground work");
         // Authored two-sided vertical faces are retained, not welded or moved.
         k.faces_with_normal(
             |x, y| {
@@ -560,5 +625,78 @@ impl World {
         )?;
         c.complete(Kind::Kerb)?;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::super::bridge_source_tests::{Files, ready};
+    use super::*;
+    use crate::{AssetSource, tile_job::TileBytes};
+    #[test]
+    fn actual_2_2_mask_exclusion_preserves_source_faces_and_order() {
+        let files = Files(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/data/ujezd_now"),
+        );
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let plain = ready(TileBytes::fetch(
+            &files,
+            &index,
+            crate::streaming::TileId(2, 2),
+        ))
+        .unwrap()
+        .build(index)
+        .unwrap();
+        let world = &plain.world;
+        let meta = &world.tiles[0].metadata;
+        let mut saved = 0;
+        let mut retained_faces = 0;
+        for p in &meta.roads["pavement_asphalt"] {
+            let mut input = Vec::new();
+            polygon(p, &mut |t| {
+                world.surface_source(t, 0., &mut None, &mut |t| push(&mut input, t))
+            })
+            .unwrap();
+            let mut bounds = [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for p in input.iter().flatten() {
+                bounds = [
+                    bounds[0].min(p[0]),
+                    bounds[1].min(p[1]),
+                    bounds[2].max(p[0]),
+                    bounds[3].max(p[1]),
+                ];
+            }
+            let contributors = || {
+                meta.roads
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != "bridge")
+                    .flat_map(|(_, ps)| ps)
+                    .filter(|q| !std::ptr::eq(*q, p))
+            };
+            let (mut reference, _) =
+                coverage(contributors(), &[], None, 100_000_000, None).unwrap();
+            let (mut bounded, _) =
+                coverage(contributors(), &[], None, 100_000_000, Some(bounds)).unwrap();
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            reference.clip_source(&input, |t| push(&mut a, t)).unwrap();
+            bounded.clip_source(&input, |t| push(&mut b, t)).unwrap();
+            assert_eq!(
+                a, b,
+                "same actual f64 positions, heights, winding and sequence"
+            );
+            retained_faces += b.len();
+            saved += reference.work().saturating_sub(bounded.work());
+        }
+        assert!(retained_faces > 0 && saved > 0);
+        eprintln!(
+            "actual2_2 bounded mask: retainedfaces={retained_faces}, removed irrelevant work={saved}"
+        );
     }
 }

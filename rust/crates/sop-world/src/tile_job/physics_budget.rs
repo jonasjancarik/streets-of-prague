@@ -7,6 +7,9 @@ pub const READ_BYTES: usize = 2 * 1024 * 1024;
 const METADATA: usize = 256 * 1024;
 const IPR: usize = 1024 * 1024;
 const HEIGHTS: usize = 1024 * 1024;
+// Shares the existing bounded lattice reservation. At n=63 this admits at most
+// sixteen actual levels; decoded grids <=512KiB and their 0.5m masks <=4MiB.
+const LEVEL_SAMPLES: usize = 65_536;
 pub const RETAINED_BYTES: usize = 96 * 1024 * 1024;
 /// Logical phase bounds, not allocator/RSS measurements. `persistent` includes
 /// actual encoded facade/index Vec capacities until those Vecs are dropped.
@@ -89,6 +92,40 @@ fn decoded(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     ensure!(out.len() <= limit, "R1 decoded input limit");
     Ok(out)
 }
+pub(super) fn levels(
+    bytes: Option<&[u8]>,
+    tile: &TileMetadata,
+    index: &MapIndex,
+) -> Result<Option<Vec<u8>>> {
+    ensure!(
+        tile.structures
+            .iter()
+            .all(|s| s.kind == crate::levels::Kind::Bridge && s.level > 0),
+        "R1 tunnel/invalid bridge producer unavailable"
+    );
+    let count = tile.structures.len();
+    ensure!(
+        bytes.is_some() == (count > 0),
+        "R1 declared level input missing or unexpected"
+    );
+    let samples = index
+        .terrain
+        .n
+        .checked_mul(index.terrain.n)
+        .and_then(|n| n.checked_mul(count))
+        .context("R1 level sample overflow")?;
+    ensure!(
+        count <= 16 && samples <= LEVEL_SAMPLES,
+        "R1 aggregate level allocation limit"
+    );
+    bytes
+        .map(|b| {
+            let out = decoded(b, LEVEL_SAMPLES * 2)?;
+            ensure!(out.len() == samples * 2, "R1 level lattice length");
+            Ok(out)
+        })
+        .transpose()
+}
 impl TileBytes {
     /// Dedicated native qualification path. Facade phases run only after
     /// genuine source capture, under the SAME384MiB worker permit.
@@ -113,19 +150,18 @@ impl TileBytes {
             336 * 1024 * 1024 + self.facade_staging_bytes <= WORKER_BYTES,
             "R1 live facade staging exceeds capture phase budget"
         );
-        ensure!(
-            self.tin.is_none() && self.levels.is_none(),
-            "R1 TIN/structure producer unavailable"
-        );
+        ensure!(self.tin.is_none(), "R1 TIN producer unavailable");
         ensure!(
             self.metadata.capacity()
                 + self.heights.capacity()
                 + self.ipr.as_ref().map_or(0, Vec::capacity)
+                + self.levels.as_ref().map_or(0, Vec::capacity)
                 <= 3 * READ_BYTES,
             "R1 aggregate encoded inputs"
         );
         let metadata = decoded(&self.metadata, METADATA)?;
         let tile = TileMetadata::decode(&metadata, &index, self.id.0, self.id.1)?;
+        drop(levels(self.levels.as_deref(), &tile, &index)?);
         ensure!(
             tile.ipr
                 .as_ref()
@@ -177,6 +213,47 @@ impl TileBytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_bridge_level_inputs_are_bounded_and_missing_is_not_absence() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now");
+        let mut index = MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
+        let mut tile = TileMetadata::decode(
+            &std::fs::read(root.join("tiles/2_2.json")).unwrap(),
+            &index,
+            2,
+            2,
+        )
+        .unwrap();
+        let encoded = std::fs::read(root.join("tiles/2_2.levels.bin.gz")).unwrap();
+        assert_eq!(
+            levels(Some(&encoded), &tile, &index)
+                .unwrap()
+                .unwrap()
+                .len(),
+            63 * 63 * 2
+        );
+        assert!(levels(None, &tile, &index).is_err());
+        assert!(levels(Some(&[]), &tile, &index).is_err());
+        index.terrain.n = 1024;
+        assert!(
+            levels(Some(&encoded), &tile, &index)
+                .unwrap_err()
+                .to_string()
+                .contains("allocation limit")
+        );
+        index.terrain.n = 63;
+        tile.structures[0].kind = crate::levels::Kind::Tunnel;
+        assert!(
+            levels(Some(&encoded), &tile, &index)
+                .unwrap_err()
+                .to_string()
+                .contains("tunnel")
+        );
+        tile.structures.clear();
+        assert!(levels(Some(&encoded), &tile, &index).is_err());
+        assert!(levels(None, &tile, &index).unwrap().is_none());
+    }
     #[test]
     fn preparation_decompression_is_bounded_before_source_decoding() {
         use std::io::Write;
