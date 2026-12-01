@@ -28,6 +28,8 @@ export function parcelState(s,on,{requireInteraction=true}={}){
 }
 export function idleFootState(s){
   assert.equal(s.taxi_mission?.runtime?.handoff,null,'idle owner retained an active handoff');
+  assert.equal(s.taxi_mission.runtime.handoff_owner?.reserved,false,'idle handoff reservation retained or unavailable');
+  assert.equal(s.taxi_mission.runtime.handoff_owner.pending,null,'idle handoff preparation retained');
   parcelState(s,false,{requireInteraction:false});
 }
 function foot(s){assert(!s.game.driving&&!s.game.boarding.play&&s.game.walker.flight==null,'pedestrian Courier lost actual foot control');}
@@ -150,8 +152,9 @@ export async function selfTest(){
   const fallback=structuredClone(s);fallback.taxi_mission.runtime.plan.recipe='classic';assert.throws(()=>pedestrianPlan(fallback),/genuine classic fallback/);
   const parcel={cycles:{carried_bag:{carried:null,parcel:true,back:PARCEL,interaction_ready:true}}};parcelState(parcel,true);
   assert.throws(()=>parcelState({...parcel,cycles:{carried_bag:{...parcel.cycles.carried_bag,carried:PARCEL}}},true));
-  const idle={taxi_mission:{runtime:{handoff:null}},cycles:{carried_bag:{carried:null,parcel:false,back:null,interaction_ready:false}}};idleFootState(idle);assert.throws(()=>parcelState(idle,false));
+  const idle={taxi_mission:{runtime:{handoff:null,handoff_owner:{reserved:false,pending:null}}},cycles:{carried_bag:{carried:null,parcel:false,back:null,interaction_ready:false}}};idleFootState(idle);assert.throws(()=>parcelState(idle,false));
   assert.throws(()=>idleFootState({...idle,taxi_mission:{runtime:{handoff:{person:null}}}}));
+  for(const owner of [{reserved:true,pending:null},{reserved:false,pending:[true,[0,0]]},{reserved:false,pending:false}])assert.throws(()=>idleFootState({...idle,taxi_mission:{runtime:{handoff:null,handoff_owner:owner}}}));
   const who={id:{slot:4,generation:1},state:'flee',held:false,height:0,x:20,y:0,appearance:{group:1,person:1,choice:1,look:{hex:[0xdf921e,0x23272e,0xe3b99a,0x3a2618],sleeves:true}}};
   const frame={...structuredClone(s),game:{driving:false,boarding:{play:null},walker:{flight:null}},crowd:{state:{fault:null,poses:[who]}}};
   frame.taxi_mission.runtime={...frame.taxi_mission.runtime,state:'on',handoff:{pickup:true,person:who.id,target:[20,0],label:'Take parcel',near:true,exchanged:false,hold:null}};

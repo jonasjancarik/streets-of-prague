@@ -78,6 +78,8 @@ After saved/fresh reward proof, ordinary on-foot R is separate from GPU recovery
 The observer expects a new runtime/projection epoch, preserved reward, no active
 handoff/parcel and a real next ordinary tick without replay/fault. Position/view
 are allowed to reset naturally; R does not prepare or reposition the delivery.
+Idle owner checks also require `runtime.handoff_owner.reserved:false` and
+`pending:null`, retaining the distinction from a false-valued placeholder.
 
 Evidence is written to `docs/evidence/rust-foot-courier-smoke`. Existing query,
 path, actor and session bounds remain. Planning readiness adds at most eight
