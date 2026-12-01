@@ -146,10 +146,17 @@ impl Default for State {
     }
 }
 impl State {
-    pub fn play(&mut self, prepared: Prepared) -> Result<Lease, Error> {
+    /// Validate cold publication capacity before a host reserves actor resources.
+    /// This does not consume Prepared, a lease, generation or active dialog.
+    pub fn preflight_play(&self) -> Result<(), Error> {
         if self.active() {
             return Err(Error::Busy);
         }
+        self.generation.checked_add(1).ok_or(Error::Limit)?;
+        Ok(())
+    }
+    pub fn play(&mut self, prepared: Prepared) -> Result<Lease, Error> {
+        self.preflight_play()?;
         if prepared.run == 0 {
             return Err(Error::Invalid);
         }
@@ -234,6 +241,20 @@ impl State {
             line: self.active().then_some(self.line + 1),
             portrait_ready: false,
         }
+    }
+}
+#[cfg(test)]
+mod preflight_tests {
+    use super::*;
+    #[test]
+    fn exhausted_dialog_context_refuses_before_publication() {
+        let s = State {
+            generation: u64::MAX,
+            ..Default::default()
+        };
+        assert_eq!(s.preflight_play(), Err(Error::Limit));
+        assert_eq!(s.generation, u64::MAX);
+        assert!(!s.active());
     }
 }
 fn footer(lang: Lang, more: bool) -> &'static str {
