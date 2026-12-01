@@ -283,6 +283,7 @@ struct Gpu {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     near_traffic_error: Option<String>,
     formed_sedan_error: Option<String>,
+    formed_coupe_error: Option<String>,
     bin_error: Option<String>,
     signal_head_error: Option<String>,
     traffic_driver_error: Option<String>,
@@ -3050,6 +3051,7 @@ impl App {
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
         let formed_sedan_source = self.formed_sedan_source.clone();
+        let formed_coupe_source = self.formed_coupe_source.clone();
         let bin_source = self.bin_source.clone();
         let signal_head_source = self.signal_head_source.clone();
         let traffic_driver_source = self.traffic_driver_source.clone();
@@ -3326,6 +3328,7 @@ impl App {
                 }
                 let mut near_traffic_error=None;
                 let mut formed_sedan_error=None;
+                let mut formed_coupe_error=None;
                 let mut traffic_driver_error=None;
                 let mut bin_error=None;
                 let mut signal_head_error=None;
@@ -3359,6 +3362,19 @@ impl App {
                         Err(error) => {
                             formed_sedan_error=Some(format!("{error:#}"));
                             tracing::warn!(%error,"formed Sedan unavailable; retaining prepared source body");
+                        }
+                    }
+                }
+                if source_lighting && renderer.near_city_cars_ready()
+                    && let Some(source) = formed_coupe_source
+                {
+                    match renderer.prepare_formed_coupe(&source).await
+                        .and_then(|ready| renderer.install_formed_coupe(source, ready))
+                    {
+                        Ok(()) => {},
+                        Err(error) => {
+                            formed_coupe_error=Some(format!("{error:#}"));
+                            tracing::warn!(%error,"formed Coupe unavailable; retaining prepared source body");
                         }
                     }
                 }
@@ -3412,6 +3428,7 @@ impl App {
                     facade_atlas_source,
                     near_traffic_error,
                     formed_sedan_error,
+                    formed_coupe_error,
                     bin_error,
                     signal_head_error,
                     traffic_driver_error,
@@ -4076,7 +4093,13 @@ impl App {
             "prepared_cpu_bytes":self.near_traffic_source.as_ref().map(|p|p.retained_bytes()),
             "formed_coupe":{"cache_error":self.formed_coupe_error,
                 "prepared_cpu_bytes":self.formed_coupe_source.as_ref().map(|source|source.retained_bytes()),
-                "ready":false},
+                "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.formed_coupe_ready()),
+                "owns_source":self.gpu.as_ref().zip(self.formed_coupe_source.as_ref()).is_some_and(|(g,s)|g.renderer.formed_coupe_owns(s)),
+                "instances":self.gpu.as_ref().map(|g|g.renderer.formed_coupe_instance_count()),
+                "status":self.gpu.as_ref().and_then(|g|g.renderer.formed_coupe_status()),
+                "gpu_error":self.gpu.as_ref().and_then(|g|g.formed_coupe_error.as_deref()),
+                "gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_coupe_bytes()),
+                "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_coupe_cpu_bytes())},
             "formed_sedan":{"cache_error":self.formed_sedan_error,
                 "prepared_cpu_bytes":self.formed_sedan_source.as_ref().map(|p|p.retained_bytes()),
                 "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.formed_sedan_ready()),
