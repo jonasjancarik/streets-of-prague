@@ -132,3 +132,35 @@ records connected implementation; release-build and ordinary-control Courier
 route, bag appearance and reload/GPU checks are still pending. Source pedestrian
 Eye exchanges, unprompted Courier offers, other job definitions, portraits and
 broader stage/release acceptance remain open.
+
+## First live Source completion
+
+Frozen `6f08869b` (source `eff23cb8`) completes the real Újezd → Anděl Courier
+in `docs/evidence/rust-courier-smoke/1796131443006-42996`. Ordinary walking,
+Hatch entry, briefing, pickup, orange put-down/pickup/remount, road driving and
+the pedestrian delivery reach the unchanged Source 12 m condition. The actual
+spare ratios 0.1847368421 / 0.3575107296 pay exactly 454 Kč: money 10,454,
+Courier done 1, earned 454, failed 0, couriers +4, taxis −2 and pubs unchanged.
+The parcel clears before payout. No passenger or imaginary recipient is created
+for this genuine classic recipe.
+
+Delivery TPV, real pedestrian Eye and normal overhead were reviewed. The real
+walking graph offers a 206 m path; the mission reaches its own arrival radius
+before traversing that whole route, so this is not a full-path walking claim.
+The overall receipt remains failed on the subsequent return to the Hatch:
+the static path to the opposite front door crosses the real parked body.
+Source E can handle actual door selection/approach from its interaction region;
+the observer's exact-door requirement is being removed. Manual save, menu/fresh
+reload and GPU recovery remain pending for this completed job. The single owned
+process exits cleanly; no full lifecycle, stage, audio or FPS acceptance follows.
+
+Repeat `1796131901070-20184` completes delivery for 449 Kč and also returns to
+the original Hatch through ordinary E. F5 writes a Source-valid save containing
+money 10,449, Courier done 1, earned 449 and the exact faction changes. The
+subsequent menu load restores those values at the saved clock and new scene
+epoch. The observer then rejects `ready:false`: job admission also requires the
+traffic owner to have received its first ordinary tick after load. Persistence
+verification must check the actual owned runtime/projection independently of
+that admission gate. This receipt remains failed; fresh launch and GPU recovery
+are still pending. Its orange back TPV, full ground Eye and delivery pedestrian
+Eye were reviewed. The one process exits with code zero.
