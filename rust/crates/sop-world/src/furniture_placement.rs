@@ -3,7 +3,9 @@
 pub use crate::{bounded::Polygon, raster::Geo};
 mod placement;
 mod zones;
-pub use placement::{Height, Input, Line, Passage, Source, Walk, Zones, prepare_enabled};
+pub use placement::{
+    Height, Input, Line, Passage, Source, Walk, Zones, prepare_enabled, prepare_mapped_only,
+};
 pub use zones::{CompleteInput, PreparedZones, ZoneError, prepare_complete_enabled, prepare_zones};
 pub const KINDS: usize = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +191,28 @@ pub struct Output {
     pub spots: Vec<Spot>,
     pub matrices: [Vec<[f32; 16]>; KINDS],
     pub work: u64,
+}
+/// Explicit mapped-only stage: never proof that inferred furniture/tree zones exist.
+pub struct MappedOutput(Output, usize);
+impl MappedOutput {
+    pub fn spots(&self) -> &[Spot] {
+        &self.0.spots
+    }
+    pub fn matrices(&self) -> &[Vec<[f32; 16]>; KINDS] {
+        &self.0.matrices
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.0.retained_bytes()
+    }
+    pub fn validate_native_data(&self) -> Result<(), Error> {
+        self.0.validate_native_data()
+    }
+    pub fn work(&self) -> u64 {
+        self.0.work
+    }
+    pub fn preparation_bytes(&self) -> usize {
+        self.1
+    }
 }
 impl Output {
     pub fn retained_bytes(&self) -> usize {

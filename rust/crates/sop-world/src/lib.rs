@@ -26,6 +26,7 @@ pub mod landmark_roofs;
 pub mod levels;
 pub mod models;
 pub mod navigation;
+pub mod native_bins;
 pub mod native_wires;
 pub mod parking_inputs;
 pub mod placement;

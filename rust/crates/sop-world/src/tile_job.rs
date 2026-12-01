@@ -39,12 +39,20 @@ pub struct PreparedTile {
     pub parking: Result<crate::parking_inputs::Receipt, String>,
     pub sound: Result<crate::sound_surface::PreparedTile, String>,
     pub wires: Result<Arc<crate::native_wires::Receipt>, crate::native_wires::Error>,
+    pub bins: Result<Option<Arc<crate::native_bins::Receipt>>, String>,
+    /// Shared map-wide owner survives optional per-tile receipt failure.
+    pub bin_catalogue: Option<Arc<crate::native_bins::Catalogue>>,
     /// Shared map-wide evidence is counted once by the owning host.
     pub source_context: Option<Arc<crate::tile_sources::TileSources>>,
     /// Conservative accounting includes a 16x metadata allowance for serde's
     /// pointer-rich arrays/maps. GPU copies and shared index are separate costs.
     pub cpu_budget_bytes: usize,
     pub encoded_bytes: usize,
+}
+impl PreparedTile {
+    pub fn bin_catalogue(&self) -> Option<&Arc<crate::native_bins::Catalogue>> {
+        self.bin_catalogue.as_ref()
+    }
 }
 impl TileBytes {
     pub async fn fetch(source: &impl AssetSource, index: &MapIndex, id: TileId) -> Result<Self> {
@@ -277,6 +285,16 @@ impl TileBytes {
         coverage: &[crate::native_wires::Coverage],
         cancelled: impl Fn() -> bool,
     ) -> Result<PreparedTile> {
+        self.build_with_sources_and_coverage_and_bins(index, sources, coverage, None, cancelled)
+    }
+    pub fn build_with_sources_and_coverage_and_bins(
+        self,
+        index: Arc<MapIndex>,
+        sources: Option<Arc<crate::tile_sources::TileSources>>,
+        coverage: &[crate::native_wires::Coverage],
+        catalogue: Option<Arc<crate::native_bins::Catalogue>>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<PreparedTile> {
         ensure!(!cancelled(), "tile preparation cancelled");
         let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
@@ -473,6 +491,32 @@ impl TileBytes {
                 .map_or(0, |w| w.retained_bytes() + w.staging_bytes()),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
+        let bin_catalogue = catalogue.clone();
+        let bins = match catalogue {
+            Some(c) => crate::native_bins::prepare(
+                Arc::clone(&world),
+                &decoded_metadata,
+                sources.as_deref(),
+                c,
+                source_digest,
+                &cancelled,
+            )
+            .map(|r| Some(Arc::new(r)))
+            .map_err(|e| format!("{e:#}")),
+            None => Ok(None),
+        };
+        ensure!(!cancelled(), "tile preparation cancelled");
+        let cpu_budget_bytes = checked_bytes([
+            cpu_budget_bytes,
+            bins.as_ref().map_or_else(
+                |e| e.capacity(),
+                |r| {
+                    r.as_ref().map_or(0, |r| {
+                        r.retained_bytes() + r.staging_bytes() + 2 * std::mem::size_of::<usize>()
+                    })
+                },
+            ),
+        ])?;
         Ok(PreparedTile {
             world,
             source_digest,
@@ -484,6 +528,8 @@ impl TileBytes {
             parking,
             sound,
             wires,
+            bins,
+            bin_catalogue,
             source_context: sources,
             cpu_budget_bytes,
             encoded_bytes: self.encoded_bytes,

@@ -321,6 +321,8 @@ mod tests {
             walk.pts.clear();
         }
         PreparedTile {
+            bins: Ok(None),
+            bin_catalogue: None,
             world: Arc::new(world),
             source_digest: [0; 32],
             chunks: Vec::new(),

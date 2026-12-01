@@ -831,6 +831,106 @@ pub fn prepare_enabled(
     })
 }
 
+/// Original mappedSpots followed by furnitureMatrices, without inference/grates.
+/// Roads are exactly road+sett+dirt vector polygons; buildings are effective
+/// full rings with holes selected by the same tile owner as the height provider.
+pub fn prepare_mapped_only(
+    rows: &[[f32; 4]],
+    buildings: &[Building],
+    roads: &[Polygon],
+    height: &mut impl Height,
+    limits: Limits,
+) -> Result<super::MappedOutput, Error> {
+    let mut b = Budget::new(limits)?;
+    if rows.len() > limits.mapped {
+        return Err(Error::Limit);
+    }
+    let mut count = Count::default();
+    count.polys(roads, &mut b)?;
+    for building in buildings {
+        count.polys(std::slice::from_ref(&building.rings), &mut b)?;
+    }
+    b.bytes(std::mem::size_of_val(rows))?;
+    for row in rows {
+        b.take(1)?;
+        mapped_kind(row[0])?;
+        if row.iter().any(|v| !v.is_finite() || v.abs() > 1e6) {
+            return Err(Error::Invalid);
+        }
+    }
+    let on_road = Polys::new(roads.iter(), &mut b)?;
+    let spots = mapped(rows, buildings, &on_road, height, &mut b)?;
+    let matrices = pack(&spots, &mut b)?;
+    Ok(super::MappedOutput(
+        Output {
+            spots,
+            matrices,
+            work: b.work,
+        },
+        b.bytes,
+    ))
+}
+
+#[cfg(test)]
+mod mapped_stage_tests {
+    use super::*;
+    #[test]
+    fn holes_roads_duplicates_height_order_and_failure_are_preserved() {
+        let outer = vec![[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+        let hole = vec![[2., 2.], [4., 2.], [4., 4.], [2., 4.]];
+        let buildings = [Building {
+            rings: vec![outer, hole],
+        }];
+        let roads = [vec![vec![[-3., 0.], [-1., 0.], [-1., 2.], [-3., 2.]]]];
+        let rows = [
+            [1., 1., 1., 0.],
+            [1., -2., 1., 0.],
+            [1., 3., 3., 0.],
+            [1., 3., 3., 0.],
+        ];
+        let mut queries = Vec::new();
+        let out = prepare_mapped_only(
+            &rows,
+            &buildings,
+            &roads,
+            &mut |x, y| {
+                queries.push([x, y]);
+                Ok(7.)
+            },
+            Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(queries, [[3., 3.], [3., 3.]]);
+        assert_eq!(out.spots().len(), 2);
+        assert_eq!(out.matrices()[Kind::Bin as usize].len(), 2);
+        assert_eq!(out.matrices()[1][0][13], 6.96f32);
+        out.validate_native_data().unwrap();
+        assert!(
+            prepare_mapped_only(
+                &rows,
+                &buildings,
+                &roads,
+                &mut |_, _| Err(Error::Unready),
+                Limits::default()
+            )
+            .is_err()
+        );
+        assert!(
+            prepare_mapped_only(
+                &rows,
+                &buildings,
+                &roads,
+                &mut |_, _| Ok(7.),
+                Limits {
+                    bytes: 1,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+    }
+}
+
 #[cfg(test)]
 mod source_components {
     use super::*;
