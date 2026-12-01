@@ -44,6 +44,7 @@ fn input() -> Input<'static> {
         flight: None,
         speed_kmh: 0.,
         enter_vehicle: true,
+        jobs_available: false,
         streaming: true,
         view: View::Third,
         audio: Audio::Ready,
@@ -174,4 +175,47 @@ fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
     i.day = 255;
     assert!(hud.rows(i)[5].starts_with("-- --:--"));
     assert!(!hud.rows(i)[5].contains("NaN"));
+}
+
+#[test]
+fn actual_jobs_readiness_changes_only_save_hint_and_invalidates_the_cache() {
+    let mut hud = State::default();
+    for (lang, suffix) in [(Lang::En, "   J JOBS"), (Lang::Cs, "   J ZAKÁZKY")] {
+        for save in [
+            Save::Ready,
+            Save::Disabled,
+            Save::Resumed,
+            Save::Saving,
+            Save::Saved,
+            Save::Failed,
+            Save::Unavailable,
+        ] {
+            let mut i = Input {
+                lang,
+                save,
+                ..input()
+            };
+            let original = hud.rows(i).to_vec();
+            let before = hud.revision();
+            i.jobs_available = true;
+            ALLOCS.with(|v| v.set(Some(0)));
+            let rows = hud.rows(i);
+            let allocations = ALLOCS.with(|v| v.replace(None).unwrap());
+            assert_eq!(allocations, 0, "even dirty hint updates use retained rows");
+            assert_eq!(rows.len(), ROWS);
+            assert_eq!(rows[6], format!("{}{suffix}", original[6]));
+            for n in 0..ROWS {
+                assert!(rows[n].chars().count() <= WIDTH);
+                if n != 6 {
+                    assert_eq!(rows[n], original[n], "critical keys/layout changed");
+                }
+            }
+            assert_eq!(hud.revision(), before + 1);
+            hud.rows(i);
+            assert_eq!(hud.revision(), before + 1, "same readiness rebuilt HUD");
+            i.jobs_available = false;
+            assert_eq!(hud.rows(i), original, "unavailable must preserve old rows");
+            assert_eq!(hud.revision(), before + 2);
+        }
+    }
 }

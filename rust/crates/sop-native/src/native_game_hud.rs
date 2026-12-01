@@ -67,6 +67,8 @@ pub struct Input<'a> {
     pub flight: Option<bool>,
     pub speed_kmh: f64,
     pub enter_vehicle: bool,
+    /// Actual host readiness for ordinary J jobs. False preserves the base HUD.
+    pub jobs_available: bool,
     pub streaming: bool,
     pub view: View,
     pub audio: Audio,
@@ -151,6 +153,7 @@ struct Key {
     flight: Option<bool>,
     speed: Number,
     enter_vehicle: bool,
+    jobs_available: bool,
     streaming: bool,
     view: View,
     audio: Audio,
@@ -193,6 +196,7 @@ impl State {
                 input.speed_kmh
             }),
             enter_vehicle: input.enter_vehicle,
+            jobs_available: input.jobs_available,
             streaming: input.streaming,
             view: input.view,
             audio: input.audio,
@@ -357,6 +361,9 @@ impl State {
             ),
             Save::Unavailable => t("SAVE STATUS UNAVAILABLE", "STAV ULOŽENÍ NEDOSTUPNÝ"),
         });
+        if k.jobs_available {
+            self.lines[6].push_str(t("   J JOBS", "   J ZAKÁZKY"));
+        }
         if k.actor == Actor::Car {
             match k.radio {
                 RadioKey::Unavailable(_) => {

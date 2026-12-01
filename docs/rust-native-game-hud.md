@@ -50,6 +50,7 @@ let rows = self.game_hud.rows(native_game_hud::Input {
     flight: g.walker.flight.map(|f| f.open),
     speed_kmh: g.car.speed() * 3.6,
     enter_vehicle: self.options.cycles,
+    jobs_available: false, // Host supplies true only for its actual ready J consumer.
     streaming: self.streaming.is_some(),
     view: g.view, audio,
     day: clock.day() as u8,
@@ -72,6 +73,16 @@ AwaitingGesture, Unavailable), without starting a context. `radio` maps actual l
 native gate/failed station/station ID/loading-static/off. Missing owner is
 Unavailable{can_tune:false}; a native-gated existing owner has can_tune:true.
 Foot/cycle radio rows remain empty. No station/default is invented.
+
+`jobs_available` is an explicit host fact and part of the retained text cache key.
+When true, the existing save row appends `J JOBS` (English) or `J ZAKÁZKY`
+(Czech), preserving every existing save/control key and all other rows. False
+preserves the base HUD exactly. The host must derive readiness from its actual
+classic Courier/Taxi consumer; this text helper does not infer a job from an
+actor, start a mission or advertise unavailable families. Eight rows, 64 scalar
+columns and the existing physical row advance are unchanged. Focused checks
+cover all save states/languages, both readiness transitions, cache reuse, exact
+unavailable-row preservation and zero allocations on the dirty hint update.
 
 The exact current `saves.message` mapping is F5 SAVE → Ready; SAVING OFF →
 Disabled; RESUMED plus F5 SAVE → Resumed; SAVING... → Saving; SAVED plus F5 SAVE
