@@ -844,3 +844,22 @@ The affected package suite passes21 checks with7 optional cases skipped. Its fir
 run failed only an old expected schema2 string, corrected to the intentional new
 schema3. Actual frozen564d/a5 schema2 preview folders independently still verify.
 Full-city package assembly and ordinary launch qualification are separate work.
+
+After exercising a package, `archive <package-directory>` first verifies its
+immutable payload, then creates a fresh sibling ZIP while explicitly excluding
+the writable `profile` directory. Existing ZIPs are never replaced and the local
+profile is never deleted. This avoids recopying the complete city just to obtain
+a clean archive. The archive fixture checks the actual tar entry list excludes
+the private test save;22 affected package checks pass,7 optional cases skipped.
+
+The first full-Praha folder assembles/verifies54,662 packaged files /
+1,263,660,276 bytes, including all54,061 map files and four authentic prepared
+facade tiles. Initial optional-input admission refuses the cache's development
+`route-manifest.json`; separate staging copies only the four authenticated tile
+files without modifying source cache or weakening its guard. The first launcher
+receipt `rust-portable-smoke/1796152899813-30344` then fails the observer's old
+hardcoded Újezd spawn assertion after reaching the declared Praha start. It is
+not a completed launcher result. The observer now derives expected walker and
+constructor-Hatch positions from the already verified manifest; ordinary motion,
+collision, saves and other predicates remain unchanged. Archive extraction and
+the same ordinary lifecycle are still pending.

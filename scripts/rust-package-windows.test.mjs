@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
-  sourcePathAudit, verify, walk, launchStart,
+  sourcePathAudit, verify, walk, launchStart, archive,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -184,6 +184,17 @@ test('versioned launcher start is rederived from copied map and cannot be change
   m.data.start={at:[5,255],tile:[0,1]};writeFileSync(path,JSON.stringify(m));
   assert.throws(()=>verify(out),/launcher .* differs/);
   const refused=join(f.out,'Out of map');assert.throws(()=>build({...f.opts,out:refused,start:'-1,5'}),/extent/);assert(!existsSync(refused));
+});
+
+test('verified archive excludes exercised local profile and refuses existing ZIP',{skip:!windows},()=>{
+  const f=fixture(),out=join(f.out,'Archive (tested) & 1');build({...f.opts,out});
+  put(join(out,'profile','private-save.json'),'PRIVATE NOT FOR DISTRIBUTION');
+  const result=archive(out);assert(result.zip.sha256.match(/^[a-f0-9]{64}$/));
+  const tar=join(system32,'tar.exe'),listing=spawnSync(tar,['-t','-f',result.zip.path],{encoding:'utf8',windowsHide:true});
+  assert.equal(listing.status,0,listing.stderr);assert(!listing.stdout.includes('profile/'));assert(!listing.stdout.includes('private-save'));
+  assert(listing.stdout.includes('package-manifest.json')&&listing.stdout.includes('sop-native.exe'));
+  assert.throws(()=>archive(out),/zip already exists/);
+  assert.equal(readFileSync(join(out,'profile','private-save.json'),'utf8'),'PRIVATE NOT FOR DISTRIBUTION');
 });
 
 test('launchers only use plain flags and safe map names', () => {

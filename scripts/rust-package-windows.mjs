@@ -12,6 +12,7 @@
 //        [--dependency-notices <offline-generator-bundle>]
 //        [--strict-source-paths] (production hygiene; developer previews report it)
 //   node scripts/rust-package-windows.mjs verify <package dir>
+//   node scripts/rust-package-windows.mjs archive <package dir> (fresh sibling ZIP; excludes writable profile)
 //   node scripts/rust-package-windows.mjs imports <exe>
 
 import {
@@ -1058,8 +1059,16 @@ function zip(out) {
     if (e.code !== 'ENOENT') throw e;
   }
   const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-  execFileSync(tar, ['-a', '-c', '-f', target, '-C', dirname(out), '--', basename(out)], { stdio: 'inherit', timeout: 600000 });
+  // Every shipped input named profile/profiles is already forbidden. Exclude
+  // the writable local profile even when archiving a previously exercised build.
+  execFileSync(tar, ['-a', '-c', '-f', target, '-C', dirname(out), '--exclude', PROFILE, '--', basename(out)], { stdio: 'inherit', timeout: 600000 });
   return { path: target, sha256: sha256(readRegular(target, 2 ** 31 - 1)) };
+}
+
+export function archive(input){
+  const out=realInput(input,'package directory');
+  const checked=verify(out);
+  return{...checked,zip:zip(out)};
 }
 
 // ------------------------------------------------------------------ verify
@@ -1250,8 +1259,9 @@ if (isMain) {
     let result;
     if (command === 'build') result = build(opts);
     else if (command === 'verify') result = verify(opts._[0] ?? fail('verify <package dir>'));
+    else if (command === 'archive') result = archive(opts._[0] ?? fail('archive <package dir>'));
     else if (command === 'imports') result = peInfo(readRegular(realInput(opts._[0] ?? fail('imports <exe>'), 'binary')));
-    else fail('usage: rust-package-windows.mjs build|verify|imports (see docs/rust-windows-portable.md)');
+    else fail('usage: rust-package-windows.mjs build|verify|archive|imports (see docs/rust-windows-portable.md)');
     console.log(JSON.stringify(result, null, 2));
   } catch (e) {
     console.error(e instanceof PackageError ? `rust-package-windows: ${e.message}` : e);

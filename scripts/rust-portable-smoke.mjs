@@ -56,7 +56,15 @@ export function resumeNeedsBoarding(s){
   assert.equal(s.game.boarding.play?.kind,'in','preview resume requires occupied hatch or native entry');
   return true;
 }
+export function expectedInitialPositions(manifest){
+  const at=manifest.data?.start?.at;
+  if(at!==undefined){assert(Array.isArray(at)&&at.length===2&&at.every(Number.isFinite));return{walker:at,car:[at[0]-2,at[1]+5]};}
+  return{walker:[2.7,-184],car:[1,-179]};
+}
 export function selfTest(){
+  assert.deepEqual(expectedInitialPositions({data:{start:{at:[-4191,2248]}}}),{walker:[-4191,2248],car:[-4193,2253]});
+  assert.deepEqual(expectedInitialPositions({}),{walker:[2.7,-184],car:[1,-179]});
+  assert.throws(()=>expectedInitialPositions({data:{start:{at:[NaN,0]}}}));
   const p='C:\\preview & 3\\Streets of Prague (preview) & 3';
   const args=launcherArguments(p,'play.cmd',34567,'hand:1796070000000');
   assert.deepEqual(args.slice(0,3),['/d','/s','/c']);
@@ -165,8 +173,9 @@ export async function main(argv){
     for(const s of ['SIGINT','SIGTERM','SIGHUP']){process.removeAllListeners(s);process.on(s,signal);}
     deadline=Date.now()+600000;timer=setTimeout(()=>{aborted='whole portable smoke deadline';killTree(active);},600000);
     let s=await start('play.cmd');assert(!s.game.driving&&!s.game.paused);
-    assert(Math.hypot(s.game.walker.x-2.7,s.game.walker.y+184)<.01,'unsupported package default foot spawn');
-    assert(Math.hypot(s.game.car.x-1,s.game.car.y+179)<.01,'unsupported package original hatch');
+    const expected=expectedInitialPositions(manifest);
+    assert(Math.hypot(s.game.walker.x-expected.walker[0],s.game.walker.y-expected.walker[1])<.01,'package foot spawn differs from actual declared start');
+    assert(Math.hypot(s.game.car.x-expected.car[0],s.game.car.y-expected.car[1])<.01,'package original hatch differs from native constructor at declared start');
     await capture('cold-third','third');s=await step({throttle:1},45);assert(s.game.distance_walked>1);mark('walked-to-hatch',s);
     s=await call({op:'interact'});assert(s.game.boarding.play,'ordinary E must use timed hatch boarding');
     for(let n=0;n<360&&(!s.game.driving||s.game.boarding.play);n++)s=await step();
