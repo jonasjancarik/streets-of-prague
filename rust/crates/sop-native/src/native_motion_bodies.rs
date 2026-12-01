@@ -17,7 +17,8 @@ pub trait HostBodies {
         [Some(Key::Foreground), None]
     }
     fn active_keys(&self) -> [Option<Key>; 2];
-    /// A hosted timed-entry body is still a member of its original loose order.
+    /// Hosted entry remains in loose order; hosted exit rejoins at GetIn.left,
+    /// before the remaining OutRise animation releases its actual target.
     fn borrowed_loose_index(&self, _key: Key) -> Option<usize> {
         None
     }

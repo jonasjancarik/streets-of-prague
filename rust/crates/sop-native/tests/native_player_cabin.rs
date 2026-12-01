@@ -431,3 +431,212 @@ fn real_final_boarding_tick_is_not_coasted_twice_after_same_frame_return() {
         "next real loose step must resume coast"
     );
 }
+
+#[test]
+fn actual_left_joins_loose_during_rise_before_later_same_lease_shunts() {
+    use native_motion::{Candidates, Error, StandingCircles, StandingTrafficAccess, TrafficAccess};
+    use sop_core::{
+        city_identity::CityActorId,
+        network::DriveGraph,
+        traffic::{SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficLimits},
+    };
+    struct Cars(Traffic);
+    impl TrafficAccess for Cars {
+        fn candidates(&self, p: [f64; 2], r: f64, out: &mut Candidates) -> Result<(), Error> {
+            for a in self.0.agents() {
+                let v = a.vehicle();
+                if (v.car.x - p[0]).hypot(v.car.y - p[1]) < r {
+                    out.push(Key::City(v.id()))?;
+                }
+            }
+            Ok(())
+        }
+        fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle> {
+            self.0
+                .agents()
+                .iter()
+                .map(|a| a.vehicle())
+                .find(|v| v.id() == id)
+        }
+        fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle> {
+            self.0.vehicle_mut(id)
+        }
+        fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
+            self.0.detach(id)
+        }
+    }
+    impl StandingTrafficAccess for Cars {
+        fn traffic_actors(&self, out: &mut Candidates) -> Result<(), Error> {
+            for a in self.0.agents() {
+                out.push(Key::City(a.vehicle().id()))?;
+            }
+            Ok(())
+        }
+        fn resting_circles(
+            &self,
+            _: [f64; 2],
+            _: f64,
+            _: &mut StandingCircles,
+        ) -> Result<(), Error> {
+            assert!(self.0.agents().is_empty());
+            Ok(())
+        }
+    }
+    let mut graph = DriveGraph::default();
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+    let _batch = graph
+        .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+        .unwrap();
+    let ids = CityIds::new(graph.budget(), 8).unwrap();
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut before = Vec::new();
+    for x in [50., 100.] {
+        let mut c = sedan();
+        c.x = x;
+        let mut v = CityVehicle::from_restored_four_wheel(
+            graph.budget(),
+            &ids,
+            c,
+            Support::default(),
+            "#123456",
+        )
+        .unwrap();
+        v.car.vx = 8.;
+        v.support.track(&Flat, x, 0.);
+        before.push(v.id());
+        let t = motion.reserve_control_return(v).unwrap();
+        motion.return_controlled(t).unwrap();
+    }
+    let v = CityVehicle::from_restored_four_wheel(
+        graph.budget(),
+        &ids,
+        sedan(),
+        Support::default(),
+        "#123456",
+    )
+    .unwrap();
+    let target = v.id();
+    let mut game = Game::default();
+    game.car.x = -100.;
+    let mut player = NativePlayerVehicle::default();
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let transfer = motion.reserve_control_return(v).unwrap();
+    player
+        .adopt_restored_four_wheel(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)
+        .unwrap();
+    player
+        .interact_owned_cabin(&mut game, &mut motion, &Flat)
+        .unwrap();
+    assert!(game.driving);
+    assert_eq!(
+        player
+            .bodies(&mut game)
+            .borrowed_loose_index(Key::City(target)),
+        None
+    );
+    for _ in 0..30 {
+        owner_tick(&mut player, &mut game, &mut motion);
+        if !game.driving {
+            break;
+        }
+    }
+    assert!(!game.driving && game.boarding.active());
+    assert_eq!(player.phase(), Some(ControlPhase::Exiting));
+    assert_eq!(
+        player
+            .bodies(&mut game)
+            .borrowed_loose_index(Key::City(target)),
+        Some(2)
+    );
+    assert!(!player.bodies(&mut game).controls(Key::City(target)));
+    let play = serde_json::to_value(game.boarding.play).unwrap();
+    game.paused = true;
+    owner_tick(&mut player, &mut game, &mut motion);
+    assert_eq!(serde_json::to_value(game.boarding.play).unwrap(), play);
+    game.paused = false;
+    // Real source Traffic-owned hatch leases append after LEFT during Rise.
+    let mut traffic = Traffic::new(
+        &graph,
+        ids.clone(),
+        TrafficLimits {
+            agents: 8,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let sampler = SpawnSampler::new(
+        &graph,
+        vec![graph.edges()[0].clone()],
+        SpawnKind::Explicit("hatch".into()),
+    )
+    .unwrap();
+    let mut after = Vec::new();
+    for x in [53.3, 103.3] {
+        let SpawnOutcome::Spawned(id) = traffic
+            .spawn(
+                &graph,
+                &sampler,
+                &mut || if x < 100. { 0.25 } else { 0.75 },
+                &mut |_, _, _| true,
+                &mut |_| true,
+            )
+            .unwrap()
+        else {
+            panic!("actual source hatch spawn refused")
+        };
+        let v = traffic.vehicle_mut(id).unwrap();
+        v.car.x = x;
+        v.car.y = 0.;
+        v.car.h = 0.;
+        v.car.vx = 0.;
+        v.car.vy = 0.;
+        v.support.track(&Flat, x, 0.);
+        after.push(id);
+    }
+    let mut cars = Cars(traffic);
+    motion
+        .advance_loose_guarded(&Flat, 1. / 60., false)
+        .unwrap();
+    motion
+        .collide_owned_without_cycles(&mut player.bodies(&mut game), &mut cars, &Flat)
+        .unwrap();
+    motion
+        .collide_standing_owned_without_cycles(&mut player.bodies(&mut game), &mut cars, &Flat)
+        .unwrap();
+    assert!(cars.0.agents().is_empty());
+    assert_eq!(
+        motion
+            .events()
+            .iter()
+            .filter(|e| e.detached.is_some())
+            .count(),
+        2
+    );
+    assert_eq!(
+        player
+            .bodies(&mut game)
+            .borrowed_loose_index(Key::City(target)),
+        Some(2)
+    );
+    for _ in 0..180 {
+        if matches!(owner_tick(&mut player,&mut game,&mut motion),native_player_vehicle::CabinProgress::Returned{id,cancelled:false} if id==target)
+        {
+            break;
+        }
+    }
+    assert!(!game.boarding.active());
+    assert!(player.city_id().is_none());
+    let expected = [before[0], before[1], target, after[0], after[1]];
+    assert_eq!(
+        motion
+            .loose()
+            .iter()
+            .map(|v| v.vehicle().id())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for id in expected {
+        assert!(ids.is_live(id));
+    }
+}

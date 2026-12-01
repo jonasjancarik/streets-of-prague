@@ -239,7 +239,10 @@ impl HostBodies for Bodies<'_> {
     }
     fn active_keys(&self) -> [Option<Key>; 2] {
         let controlled = (self.game.driving
-            || (self.player.phase == Some(ControlPhase::Entering)
+            || (matches!(
+                self.player.phase,
+                Some(ControlPhase::Entering | ControlPhase::Exiting)
+            ) && !self.game.driving
                 && self.player.return_motion.active))
             .then_some(self.controlled_key());
         let original = self
@@ -255,9 +258,13 @@ impl HostBodies for Bodies<'_> {
         ]
     }
     fn borrowed_loose_index(&self, key: Key) -> Option<usize> {
-        (self.player.phase == Some(ControlPhase::Entering) && key == self.controlled_key())
-            .then_some(self.player.return_motion.source_index)
-            .flatten()
+        (matches!(
+            self.player.phase,
+            Some(ControlPhase::Entering | ControlPhase::Exiting)
+        ) && !self.game.driving
+            && key == self.controlled_key())
+        .then_some(self.player.return_motion.source_index)
+        .flatten()
     }
     fn body(&self, key: Key) -> Option<Body<'_>> {
         let (car, support) = self.player.body(self.game, key)?;

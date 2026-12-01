@@ -130,6 +130,18 @@ impl NativePlayerVehicle {
         if game.car.two_wheel().is_some() || game.paused {
             return Ok(CabinProgress::None);
         }
+        // Source leaveCar pushes the same body to loose at GetIn.left, while
+        // OutRise still owns its animation target. Capture that source position
+        // now; cars appended during Rise must remain after this hosted body.
+        if self.phase == Some(ControlPhase::Exiting)
+            && !game.driving
+            && self.return_motion.source_index.is_none()
+        {
+            motion
+                .return_ready(self.return_slot.as_ref().ok_or(Error::Reservation)?)
+                .map_err(Error::Motion)?;
+            self.return_motion.source_index = Some(motion.loose().len());
+        }
         match self.phase {
             Some(ControlPhase::Entering) if game.driving && !game.boarding.active() => {
                 self.phase = Some(ControlPhase::Seated);
@@ -171,11 +183,10 @@ impl NativePlayerVehicle {
         }
         let permit = self.return_slot.as_ref().ok_or(Error::Reservation)?;
         motion.return_ready(permit).map_err(Error::Motion)?;
-        if cancelled
-            && self
-                .return_motion
-                .source_index
-                .is_none_or(|i| i > motion.loose().len())
+        if self
+            .return_motion
+            .source_index
+            .is_none_or(|i| i > motion.loose().len())
         {
             return Err(Error::Reservation);
         }
@@ -193,7 +204,7 @@ impl NativePlayerVehicle {
         let result = if cancelled {
             motion.return_cancelled_entry(transfer)
         } else {
-            motion.return_controlled(transfer)
+            motion.return_borrowed_loose(transfer)
         };
         if let Err(r) = result {
             let error = Error::Motion(r.error);
@@ -294,6 +305,9 @@ impl NativePlayerVehicle {
                 game.boarding.play,
                 Some(sop_core::boarding::Play::Out { .. })
             ) {
+                if self.phase != Some(ControlPhase::Exiting) {
+                    self.return_motion.source_index = None;
+                }
                 self.phase = Some(ControlPhase::Exiting);
                 return Ok(CabinAction::Progress(CabinProgress::Exiting(
                     self.city_id().unwrap(),

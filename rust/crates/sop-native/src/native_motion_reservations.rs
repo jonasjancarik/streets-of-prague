@@ -212,6 +212,16 @@ impl NativeMotion {
     }
     #[allow(
         clippy::result_large_err,
+        reason = "Timed left retains its actual body and source insertion position"
+    )]
+    pub(crate) fn return_borrowed_loose(
+        &mut self,
+        transfer: ControlTransfer,
+    ) -> Result<(), RejectedTransfer> {
+        self.return_controlled_ordered(transfer, true)
+    }
+    #[allow(
+        clippy::result_large_err,
         reason = "Ordered return retains actual transfer"
     )]
     fn return_controlled_ordered(
