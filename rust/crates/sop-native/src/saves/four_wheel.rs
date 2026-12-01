@@ -1,4 +1,4 @@
-//! Source save fields for the bounded actual controlled Sedan/Van profiles. Native
+//! Source save fields for the bounded actual controlled Sedan/Van/SUV profiles. Native
 //! ownership/readiness/visible vacancy are separate from save-data acceptance.
 #![allow(dead_code, reason = "Owned Sedan host integration lands separately")]
 use super::{NativeCar, Session, Snapshot};
@@ -23,29 +23,38 @@ pub struct Restored {
     pub support: Support,
     pub paint: String,
 }
-/// Source base Van has no armoured body and its c.ram is undefined. Preserve
+/// Source base Van and named ordinary SUV have undefined c.ram. Preserve
 /// actual damage/blows and all opaque siblings while matching JSON omission.
-pub(super) fn van_optionals(data: SaveData) -> Result<SaveData> {
+pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
     let raw = data
         .field_raw(&["car"])?
-        .context("captured Van car is absent")?;
+        .context("captured ordinary car is absent")?;
     let car = RawObject::parse(&raw)?;
     ensure!(
-        data.field_value(&["car", "type"])? == Some(serde_json::json!("van")),
-        "captured Van type mismatch"
+        matches!(
+            data.field_value(&["car", "type"])?
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .as_deref(),
+            Some("van" | "suv")
+        ),
+        "captured ordinary type mismatch"
     );
     ensure!(
         car.get("ram").is_none_or(|v| v.get() == "false"),
-        "captured Van ram is unsupported"
+        "captured ordinary ram is unsupported"
     );
     let car = car.without("ram")?;
     Ok(data.patched([SavePatch::from_raw(&["car"], car.get())])?)
 }
 /// No constructor RNG is invented. Sedan None is the existing explicit native
 /// base profile. Van None is its genuine source base (no VARIANTS.van exists).
+/// SUV accepts only the seven actual named id=suv catalogue records.
 pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
     ensure!(
-        matches!(class, FourWheelClass::Sedan | FourWheelClass::Van),
+        matches!(
+            class,
+            FourWheelClass::Sedan | FourWheelClass::Van | FourWheelClass::Suv
+        ),
         "owned four-wheel class is not prepared"
     );
     let p = vehicle::profile(class, name).context("saved four-wheel variant is not prepared")?;
@@ -54,6 +63,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
             && match class {
                 FourWheelClass::Sedan => p.variant.as_ref().is_none_or(|v| v.id == "sedan"),
                 FourWheelClass::Van => p.variant.is_none(),
+                FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
                 _ => false,
             },
         "saved four-wheel engine/body is not prepared"
@@ -103,6 +113,7 @@ pub(super) fn read(
     let class = match desc.type_key.as_str() {
         "sedan" => FourWheelClass::Sedan,
         "van" => FourWheelClass::Van,
+        "suv" => FourWheelClass::Suv,
         _ => return Ok(None),
     };
     ensure!(
@@ -163,6 +174,9 @@ impl Session {
         })
     }
 }
+#[cfg(test)]
+#[path = "four_wheel/suv_tests.rs"]
+mod suv_tests;
 #[cfg(test)]
 #[path = "four_wheel/tests.rs"]
 mod tests;

@@ -293,8 +293,8 @@ impl WriteJob {
     fn capture(&self) -> Result<SaveData> {
         let data = self.capture_fields()?;
         let car = self.snapshot.car.as_ref();
-        let data = if car.is_some_and(|c| c.type_key == "van") {
-            four_wheel::van_optionals(data)?
+        let data = if car.is_some_and(|c| matches!(c.type_key, "van" | "suv")) {
+            four_wheel::source_optionals(data)?
         } else {
             data
         };

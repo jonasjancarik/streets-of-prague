@@ -341,6 +341,9 @@ fn supported_four_wheel(c: &Car) -> bool {
                 }
                 // TYPES.van has no VARIANTS entry: its genuine source identity is None.
                 sop_core::vehicle::FourWheelClass::Van => p.variant.is_none(),
+                sop_core::vehicle::FourWheelClass::Suv => {
+                    p.variant.as_ref().is_some_and(|v| v.id == "suv")
+                }
                 _ => false,
             }
     })
@@ -413,6 +416,14 @@ mod tests {
             Some("Schade|Avanta|1.9 D")
         )));
         assert!(!supported_four_wheel(&car(FourWheelClass::Suv, None)));
+        for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Suv) {
+            let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
+                && p.variant.as_ref().is_some_and(|v| v.id == "suv");
+            assert_eq!(
+                supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
+                allowed
+            );
+        }
         assert!(!supported_four_wheel(&Car::new(0., 0., 0.)));
         let vans: Vec<_> = vehicle::profiles()
             .filter(|p| p.class == FourWheelClass::Van)

@@ -168,6 +168,18 @@ fn actual_base_van_uses_same_timed_exit_cancel_remount_and_physical_controller()
         .unwrap(),
     );
 }
+#[test]
+fn actual_named_suv_uses_same_timed_exit_cancel_remount_and_physical_controller() {
+    timed_exit_remount_cancel(
+        Car::from_profile(
+            vehicle::profile(FourWheelClass::Suv, Some("Schade|Vexa|1.5 T")).unwrap(),
+            1.,
+            -179.,
+            0.7,
+        )
+        .unwrap(),
+    );
+}
 fn timed_exit_remount_cancel(car: Car) {
     use native_player_vehicle::{CabinAction, CabinProgress};
     let expected_class = car.four_wheel().unwrap().class;

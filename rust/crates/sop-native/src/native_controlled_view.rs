@@ -192,14 +192,22 @@ mod tests {
     #[test]
     #[ignore = "requires existing actual source near-traffic cache; CPU planning only, no device claim"]
     fn actual_motion_epoch_identity_and_pending_return_plan_are_explicit() {
-        for class in [FourWheelClass::Sedan, FourWheelClass::Van] {
+        for class in [
+            FourWheelClass::Sedan,
+            FourWheelClass::Van,
+            FourWheelClass::Suv,
+        ] {
             actual_motion_for_class(class);
         }
     }
     fn actual_motion_for_class(class: FourWheelClass) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let cache =
-            std::fs::read(root.join(".codex-attachments/cache/near-traffic-v1.bin")).unwrap();
+        let cache = std::fs::read(
+            std::env::var_os("SOP_NEAR_TRAFFIC_CACHE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| root.join(".codex-attachments/cache/near-traffic-v1.bin")),
+        )
+        .unwrap();
         let source = PreparedNearTraffic::decode(
             &cache,
             &std::fs::read(root.join("public/cars.glb")).unwrap(),
@@ -332,7 +340,7 @@ mod tests {
                 .picture(
                     &source,
                     ControlledFourWheel {
-                        class: FourWheelClass::Suv,
+                        class: FourWheelClass::Hatch,
                         ..body
                     },
                     camera,

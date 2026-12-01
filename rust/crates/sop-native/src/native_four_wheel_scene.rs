@@ -109,7 +109,10 @@ pub fn prepare<G: Ground, H: Ground>(
         .owned_four_wheel_class()
         .context("owned four-wheel scene requires its prepared source save")?;
     ensure!(
-        matches!(requested_class, FourWheelClass::Sedan | FourWheelClass::Van),
+        matches!(
+            requested_class,
+            FourWheelClass::Sedan | FourWheelClass::Van | FourWheelClass::Suv
+        ),
         "owned four-wheel class is not admitted"
     );
     resume.qualify(&input.mvp.car_paint)?;
