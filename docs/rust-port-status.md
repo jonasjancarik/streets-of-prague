@@ -6,7 +6,7 @@ user's scope change; do not add Arcade/Street modes from the older Stage 5 wordi
 This ledger records implementation and acceptance separately. Pending rows are
 required work, not optional follow-ups or claims of completion.
 
-The downloadable 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
+The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),
 including readable matching front/rear registration plates. Ordinary-control
 Coupe lifecycle `1796111608423-16188` and affected Sedan/cockpit lifecycle
@@ -44,6 +44,31 @@ without paying or altering progress. All 16 captures were reviewed; the distant
 cohort view does not qualify nearby passenger appearance. Both processes exit
 cleanly. Complete fare, nearby appearance, audio and performance remain open;
 earlier observer failures are preserved with their causes and corrections.
+
+The delivered [Windows preview](rust-windows-portable.md#frozen-db256-taxi-offer-preview-1-december)
+now packages that frozen `db256` offer/cancel build. Fresh extracted-launcher
+receipt `1796120103290-41556` passes ordinary play and local save/fresh resume:
+three clean processes, all five captures reviewed. Its small Újezd map and
+outside-map offers are explicit; it predates the following marker and fare work.
+
+The next `f9ca9ccc` build (source `6324c995`) connects and visibly qualifies the
+[real mission target on the minimap](rust-native-minimap.md#connected-mission-goal-1-december),
+including clearing it after give-up and retaining CPU ownership across GPU loss.
+Its first broader-Praha fare picks up a genuine passenger, then exposes missing
+long-route metadata. The map-identity refusal and pending-delivery failures remain
+recorded; a genuine fresh Praha save establishes the proper same-area baseline.
+
+Native `954814d0…34b776` (source `c8717a0b`) now passes the first complete
+[ordinary-control Taxi fare](rust-native-taxi-fare-observer.md#first-live-completed-fare)
+at `1796122692833-12668`. Metadata-only navigation shares actual World graph
+ownership and the existing 128MiB budget, preparing streets independently of
+far terrain/render residency. The 2.312 km pickup/delivery journey has zero
+player collisions/damage, produces a genuine drop-off person, pays exactly
+135 Kč, and retains money/counters/reputation through F5, menu/fresh reload and
+GPU recreation. Both processes exit cleanly; all 17 captures were reviewed.
+The drop-off actor is clear in TPV; its eye view is clipped and broad-map facades
+remain coarse. Other job families, presentation/audio, real-time performance,
+platform acceptance and full Stages 4–10/B1 remain open. No stage is closed.
 
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
