@@ -11,6 +11,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
+mod rigid;
+pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 65536;
 const MAX_BINS: usize = 1024;

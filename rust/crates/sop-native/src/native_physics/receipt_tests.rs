@@ -1,4 +1,4 @@
-// Explicit primitive World fixture; no Prague producer completeness claim.
+// CPU source cooking and owner checks. Primitive fixtures below are explicit.
 #[test]
 fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     use sop_world::{AssetSource, tile_job::TileBytes};
@@ -13,6 +13,13 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
             sop_world::validate_path(p)?;
             Ok(std::fs::read(self.0.join(p))?)
         }
+        async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
     }
     fn ready<F: Future>(f: F) -> F::Output {
         let mut f = std::pin::pin!(f);
@@ -25,11 +32,25 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let index =
         Arc::new(MapIndex::decode(&std::fs::read(files.0.join("index.json")).unwrap()).unwrap());
+    let catalogue = Arc::new(
+        sop_world::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, TileId(2, 1)))
         .unwrap()
-        .build_with_sources_and_coverage_and_bins_and_physics(index, None, &[], None, true, || {
-            false
-        })
+        .build_with_sources_and_coverage_and_bins_and_physics(
+            index,
+            Some(context),
+            &[],
+            Some(catalogue.clone()),
+            true,
+            || false,
+        )
         .unwrap();
     let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
     let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
@@ -42,7 +63,49 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     assert_eq!(cooked.colliders.len(), 7);
     assert!(Arc::ptr_eq(&cooked.world, &tile.world));
     eprintln!("actual 2_1 cooked {:?}", cooked.stats());
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        tile.world.index.clone(),
+        assets.clone(),
+        Limits::default(),
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(2, 1),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene.install(1, ticket, cooked).unwrap();
+    let receipt = tile.bins.as_ref().unwrap().as_ref().unwrap();
+    for row in [905, 906] {
+        scene
+            .add_bin(
+                1,
+                bins::Seed::from_receipt(receipt.clone(), row, &assets).unwrap(),
+            )
+            .unwrap();
+    }
+    scene
+        .with_render_poses(|poses| {
+            assert_eq!(poses.len(), 2);
+            assert!(
+                poses
+                    .iter()
+                    .all(|p| Arc::ptr_eq(p.source().catalogue(), &catalogue))
+            );
+        })
+        .unwrap();
+    scene.prepare_step(1, None).unwrap().run().unwrap();
+    assert_eq!(scene.steps(), 1);
+    assert!(scene.poses().iter().all(|p| !p.detached));
 }
+// Explicit primitive World fixture; no Prague producer completeness claim.
 fn primitive_source() -> sop_world::physics_source::Prepared {
     use sop_world::{
         HeightGrid, Mesh, TileMetadata,

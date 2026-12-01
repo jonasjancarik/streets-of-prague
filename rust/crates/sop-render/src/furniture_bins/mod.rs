@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use sop_core::Camera;
 use sop_world::{
     models::{ModelIdentity, furniture_bins::PreparedBins},
-    native_bins::{Catalogue, Receipt},
+    native_bins::{Catalogue, MAX_RIGID_BINS, Receipt, RigidPose},
     streaming::Ticket,
 };
 use std::{mem::size_of, sync::Arc};
@@ -34,6 +34,8 @@ pub struct Status {
     pub tiles: usize,
     pub street: bool,
     pub rows: [u32; 8],
+    pub rigid_candidates: usize,
+    pub rigid_visible: usize,
 }
 struct Pin {
     ticket: Ticket,
@@ -45,6 +47,7 @@ struct Frame {
     ids: Vec<u32>,
     next: Vec<[[f32; 4]; 4]>,
     catalogue: Option<Arc<Catalogue>>,
+    next_catalogue: Option<Arc<Catalogue>>,
     status: Status,
     camera: Option<CameraUniform>,
     options: Option<[f32; 4]>,
@@ -57,6 +60,7 @@ impl Frame {
             ids: Vec::with_capacity(MAX_CANDIDATES),
             next: Vec::with_capacity(MAX_INSTANCES),
             catalogue: None,
+            next_catalogue: None,
             status: Status::default(),
             camera: None,
             options: None,
@@ -67,6 +71,7 @@ impl Frame {
         self.next_pins.clear();
         self.next.clear();
         self.ids.clear();
+        self.next_catalogue = None;
         self.status = Status::default();
         self.camera = None;
     }
@@ -95,6 +100,18 @@ impl Frame {
                 && m.x_axis.dot(m.z_axis).abs() < 0.001,
             "bin source unscaled T*Ry required"
         );
+        self.push_visible(row, model, m, bounds, clip, status)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn push_visible(
+        &mut self,
+        row: u32,
+        model: [[f32; 4]; 4],
+        m: glam::Mat4,
+        bounds: [[f32; 3]; 2],
+        clip: glam::Mat4,
+        status: &mut Status,
+    ) -> Result<()> {
         self.ids.push(row);
         status.candidates += 1;
         if !crate::city_cars::visible(bounds, clip * m) {
@@ -109,6 +126,36 @@ impl Frame {
         status.visible += 1;
         Ok(())
     }
+    fn push_rigid(
+        &mut self,
+        pose: RigidPose<'_>,
+        bounds: [[f32; 3]; 2],
+        clip: glam::Mat4,
+        status: &mut Status,
+    ) -> Result<()> {
+        ensure!(self.ids.len() < MAX_CANDIDATES, "bin candidate cap");
+        let model = pose.model().map(|p| p.map(|v| v as f32));
+        let m = crate::city_cycles::affine(model)?;
+        let axes = [
+            m.x_axis.truncate(),
+            m.y_axis.truncate(),
+            m.z_axis.truncate(),
+        ];
+        ensure!(
+            axes.iter().all(|v| (v.length_squared() - 1.).abs() < 0.001)
+                && axes[0].dot(axes[1]).abs() < 0.001
+                && axes[1].dot(axes[2]).abs() < 0.001
+                && axes[0].dot(axes[2]).abs() < 0.001
+                && (m.determinant() - 1.).abs() < 0.001,
+            "bin packed rigid rotation required"
+        );
+        let before = status.visible;
+        self.push_visible(pose.source().row(), model, m, bounds, clip, status)?;
+        status.rigid_candidates += 1;
+        status.rigid_visible += status.visible - before;
+        Ok(())
+    }
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // A complete cold-validated view/receipt transaction.
     fn prepare<'a>(
         &mut self,
@@ -120,6 +167,39 @@ impl Frame {
         tiles: impl IntoIterator<Item = TileView<'a>>,
         page: impl Fn(Ticket) -> bool,
     ) -> Result<(CameraUniform, Status, [f32; 4])> {
+        self.prepare_with_rigid(camera, aspect, street, wear, bounds, tiles, page, &[])
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_with_rigid<'a>(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        bounds: [[f32; 3]; 2],
+        tiles: impl IntoIterator<Item = TileView<'a>>,
+        page: impl Fn(Ticket) -> bool,
+        rigid: &[RigidPose<'_>],
+    ) -> Result<(CameraUniform, Status, [f32; 4])> {
+        ensure!(rigid.len() <= MAX_RIGID_BINS, "bin rigid override cap");
+        for (i, p) in rigid.iter().enumerate() {
+            ensure!(
+                !rigid[..i]
+                    .iter()
+                    .any(|old| old.source().row() == p.source().row()),
+                "duplicate rigid bin row"
+            );
+            if let Some(owner) = self
+                .catalogue
+                .as_ref()
+                .or_else(|| rigid.first().map(|p| p.source().catalogue()))
+            {
+                ensure!(
+                    Arc::ptr_eq(owner, p.source().catalogue()),
+                    "rigid bin foreign catalogue"
+                );
+            }
+        }
         ensure!(
             wear.is_finite() && (0. ..=1.).contains(&wear),
             "bin actual source WEAR invalid"
@@ -130,6 +210,7 @@ impl Frame {
         self.next.clear();
         self.next_pins.clear();
         self.ids.clear();
+        self.next_catalogue = None;
         let mut status = Status {
             street,
             ..Default::default()
@@ -151,10 +232,19 @@ impl Frame {
                 .catalogue
                 .as_ref()
                 .or_else(|| self.next_pins.first().map(|p| p.receipt.catalogue()))
+                .or_else(|| rigid.first().map(|p| p.source().catalogue()))
             {
                 ensure!(Arc::ptr_eq(old, c), "bin foreign map/catalogue owner");
             }
             for i in t.receipt.instances() {
+                if let Some(p) = rigid.iter().find(|p| p.source().row() == i.row) {
+                    ensure!(
+                        p.source().home() == t.receipt.tile()
+                            && p.source().source_digest() == t.receipt.source_digest(),
+                        "rigid bin changed home source"
+                    );
+                    continue;
+                }
                 self.push(i.row, bytemuck::cast(i.matrix), bounds, clip, &mut status)?;
             }
             self.next_pins.push(Pin {
@@ -163,18 +253,29 @@ impl Frame {
             });
             status.tiles += 1;
         }
+        for &p in rigid {
+            self.push_rigid(p, bounds, clip, &mut status)?;
+        }
         self.ids.sort_unstable();
         ensure!(
             self.ids.windows(2).all(|p| p[0] != p[1]),
             "duplicate source bin row"
         );
+        if self.catalogue.is_none() {
+            self.next_catalogue = self
+                .next_pins
+                .first()
+                .map(|p| p.receipt.catalogue())
+                .or_else(|| rigid.first().map(|p| p.source().catalogue()))
+                .cloned();
+        }
         Ok((camera, status, [wear, f32::from(street), 0., 0.]))
     }
     fn publish(&mut self, camera: CameraUniform, status: Status, options: [f32; 4]) {
         std::mem::swap(&mut self.pins, &mut self.next_pins);
         self.next_pins.clear();
         if self.catalogue.is_none() {
-            self.catalogue = self.pins.first().map(|p| Arc::clone(p.receipt.catalogue()));
+            self.catalogue = self.next_catalogue.take();
         }
         self.camera = Some(camera);
         self.status = status;
@@ -331,13 +432,25 @@ impl Renderer {
         wear: f32,
         tiles: impl IntoIterator<Item = TileView<'a>>,
     ) -> Result<Status> {
+        self.update_furniture_bins_with_rigid(camera, aspect, street, wear, tiles, &[])
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_furniture_bins_with_rigid<'a>(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        tiles: impl IntoIterator<Item = TileView<'a>>,
+        rigid: &[RigidPose<'_>],
+    ) -> Result<Status> {
         self.furniture_bins
             .as_ref()
             .context("bin kit unprepared")?
             .check(self)?;
         let bank = self.furniture_bins.as_mut().unwrap();
         let pages = &self.pages;
-        let (camera, status, options) = bank.frame.prepare(
+        let (camera, status, options) = bank.frame.prepare_with_rigid(
             camera,
             aspect,
             street,
@@ -345,6 +458,7 @@ impl Renderer {
             bank.bounds[usize::from(!street)],
             tiles,
             |t| pages.get(&t).is_some_and(|p| p.ready),
+            rigid,
         )?;
         self.device_loss.check_owner(&self.lighting_owner)?;
         if !bank.frame.next.is_empty() {

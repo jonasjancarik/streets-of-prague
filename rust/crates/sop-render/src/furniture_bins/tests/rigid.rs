@@ -1,0 +1,157 @@
+use super::*;
+use sop_world::{
+    AssetSource, MapIndex, native_bins::RigidSource, streaming::TileId, tile_job::TileBytes,
+    tile_sources::TileSources,
+};
+use std::{
+    future::Future,
+    path::PathBuf,
+    task::{Context, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        Poll::Pending => panic!("fixture file source is immediate"),
+    }
+}
+fn receipt() -> Arc<Receipt> {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let catalogue = Arc::new(
+        Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let p = ready(TileBytes::fetch(&files, &index, TileId(2, 1)))
+        .unwrap()
+        .build_with_sources_and_coverage_and_bins(
+            index,
+            Some(sources),
+            &[],
+            Some(catalogue),
+            || false,
+        )
+        .unwrap();
+    p.bins.unwrap().unwrap()
+}
+#[test]
+fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_page() {
+    let r = receipt();
+    assert!(
+        RigidSource::from_receipt(&r, 826).is_err(),
+        "rejected mapped spawn row must stay rejected"
+    );
+    let world = Arc::downgrade(r.world());
+    let count = Arc::strong_count(r.world());
+    let source = RigidSource::from_receipt(&r, 905).unwrap();
+    assert_eq!(
+        Arc::strong_count(r.world()),
+        count,
+        "rigid proof must not retain old World"
+    );
+    let item = r.instances().iter().find(|i| i.row == 905).unwrap();
+    let standing = glam::DMat4::from_cols_array(&item.matrix.map(f64::from));
+    // A CPU-only rigid tilt exercises the real placement owner and projection;
+    // this matrix is not a claimed Rapier trajectory or gameplay contact.
+    let tilted = standing * glam::DMat4::from_rotation_z(0.65);
+    let pose = source.pose(tilted.to_cols_array_2d()).unwrap();
+    let at = standing.w_axis.truncate().to_array();
+    let c = Camera {
+        eye: [at[0], at[1] + 2., at[2] + 8.],
+        target: [at[0], at[1] + 0.4, at[2]],
+        ..camera()
+    };
+    let mut f = Frame::new();
+    let (cam, status, options) = f
+        .prepare_with_rigid(
+            c,
+            1.5,
+            true,
+            1.,
+            BOUNDS,
+            [TileView {
+                ticket: Ticket {
+                    tile: r.tile(),
+                    generation: 1,
+                },
+                receipt: &r,
+            }],
+            |_| true,
+            &[pose],
+        )
+        .unwrap();
+    assert_eq!(status.candidates, 2);
+    assert_eq!((status.rigid_candidates, status.rigid_visible), (1, 1));
+    assert_eq!(f.ids, [905, 906]);
+    assert!(
+        f.next
+            .contains(&tilted.to_cols_array_2d().map(|p| p.map(|v| v as f32)))
+    );
+    f.publish(cam, status, options);
+    let previous = f.status;
+    assert!(
+        f.prepare_with_rigid(c, 1.5, true, 1., BOUNDS, [], |_| false, &[pose, pose])
+            .is_err()
+    );
+    assert_eq!(f.status.visible, previous.visible);
+    assert!(
+        f.prepare_with_rigid(
+            c,
+            1.5,
+            true,
+            1.,
+            BOUNDS,
+            [],
+            |_| false,
+            &[pose; MAX_RIGID_BINS + 1]
+        )
+        .is_err()
+    );
+    let foreign = receipt();
+    let foreign_source = RigidSource::from_receipt(&foreign, 905).unwrap();
+    let foreign_pose = foreign_source.pose(tilted.to_cols_array_2d()).unwrap();
+    assert!(
+        f.prepare_with_rigid(c, 1.5, true, 1., BOUNDS, [], |_| false, &[foreign_pose])
+            .is_err()
+    );
+    assert_eq!(f.status.visible, previous.visible);
+    let retained = f.bytes();
+    crate::city_cars::tests::ALLOCS.set(Some(0));
+    for _ in 0..16 {
+        let (cam, status, options) = f
+            .prepare_with_rigid(c, 1.5, true, 1., BOUNDS, [], |_| false, &[pose])
+            .unwrap();
+        assert_eq!(
+            (status.candidates, status.visible, status.rigid_visible),
+            (1, 1, 1)
+        );
+        f.publish(cam, status, options);
+    }
+    assert_eq!(crate::city_cars::tests::ALLOCS.take(), Some(0));
+    assert_eq!(f.bytes(), retained);
+    drop(r);
+    assert!(
+        world.upgrade().is_none(),
+        "detached draw must not keep retired home World/IR alive"
+    );
+    assert_eq!(OWNED_GPU_BYTES, 1_642_836);
+}

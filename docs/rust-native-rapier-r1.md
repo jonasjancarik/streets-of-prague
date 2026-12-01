@@ -6,6 +6,28 @@ The necessary producer, streaming, renderer and Main consumers are being connect
 in the same feature lane. Physical remains the only handling mode; driving's
 existing custom solver is the interim authority until R2 migrates it.
 
+## Retained bin pose consumer
+
+`native_bins::RigidSource::from_receipt(&Receipt, row)` is a cold proof of an
+eligible mapped bin. It retains catalogue identity, home tile and source digest,
+but no old home World/IR. `pose(f64_matrix)` accepts only a finite proper unscaled
+rigid transform. Scene props keep this proof and expose `with_render_poses` as a
+bounded stack packet (32 slots), without frame allocation or Arc cloning.
+
+`Renderer::update_furniture_bins_with_rigid(camera, aspect, street, wear, tiles,
+&poses)` replaces each matching standing row once. A detached row can remain
+visible after its home render page retires. Foreign catalogue, changed home
+digest, duplicate override or capacity failure rejects before GPU writes and
+leaves the previous published frame unchanged. The old update uses an empty
+override. The existing 1024-instance buffer, shader, source LOD, lighting and draw
+are reused; the bank adds only rigid candidate/visible diagnostics. Native Scene
+epoch/ticket checks remain required before passing this borrowed packet.
+
+NativeBinAssets cold-wraps its one actual model in Arc; renderer and physics share
+that ModelIdentity and payload. The owning assets count the Arc allocation once,
+while physics reports shared source bytes separately. This child consumer does
+not itself install the Native Main/streaming owner or qualify live contacts.
+
 ## Dependency and space
 
 Root owns Cargo/lock admission: `rapier3d-f64 = =0.36.1`, defaults disabled,

@@ -73,6 +73,7 @@ struct Prop {
     digest: [u8; 32],
     body: Body,
     detached: bool,
+    source: sop_world::native_bins::RigidSource,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Pose {
@@ -376,6 +377,8 @@ impl Scene {
         {
             return Err(Error::Support(receipt.tile()));
         }
+        let source = sop_world::native_bins::RigidSource::from_receipt(receipt, seed.row())
+            .map_err(|_| Error::ForeignSource)?;
         self.prepare_pins(Some(seed.centre()), None)?;
         let body = self
             .backend
@@ -387,6 +390,7 @@ impl Scene {
             digest: receipt.source_digest(),
             body,
             detached: false,
+            source,
         });
         self.refresh_poses()?;
         Ok(())
@@ -509,6 +513,28 @@ impl Scene {
     }
     pub fn poses(&self) -> &[Pose] {
         &self.poses
+    }
+    /// Stack-bounded borrowed producer proofs, with no self-reference, frame
+    /// allocation or Arc clone. The whole packet validates before the consumer.
+    pub fn with_render_poses<T>(
+        &self,
+        consume: impl FnOnce(&[sop_world::native_bins::RigidPose<'_>]) -> T,
+    ) -> Result<T, Error> {
+        if self.props.len() != self.poses.len() || self.props.len() > 32 {
+            return Err(Error::Backend);
+        }
+        if self.props.is_empty() {
+            return Ok(consume(&[]));
+        }
+        let first = self.props[0]
+            .source
+            .pose(self.poses[0].model)
+            .map_err(|_| Error::Backend)?;
+        let mut output = [first; 32];
+        for ((p, pose), slot) in self.props.iter().zip(&self.poses).zip(&mut output) {
+            *slot = p.source.pose(pose.model).map_err(|_| Error::Backend)?;
+        }
+        Ok(consume(&output[..self.props.len()]))
     }
     pub fn knocks(&self) -> &[Knock] {
         &self.knocks

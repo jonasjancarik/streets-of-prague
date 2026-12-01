@@ -1,4 +1,5 @@
 use super::*;
+mod rigid;
 
 fn camera() -> Camera {
     Camera {
