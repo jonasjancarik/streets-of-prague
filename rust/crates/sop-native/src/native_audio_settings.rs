@@ -4,7 +4,7 @@ use crate::{
     audio,
     native_audio_preferences::{Persistence, ProfileMode, Receipt, RuntimeOutcome},
 };
-use sop_app::persistence::preferences::{AudioPrefs, Bus, PreferenceEdit};
+use sop_app::persistence::preferences::{AudioPrefs, Bus, Lang, PreferenceEdit};
 use std::fmt::Write;
 const ROWS: usize = 14;
 const WIDTH: usize = 48;
@@ -17,6 +17,12 @@ const VOLUME_BUSES: [Bus; 6] = [
     Bus::Traffic,
     Bus::Horns,
 ];
+// Source assigns Math.round(volume*100) to its min0/max200/step5 range.
+// Snap the display/control position, never normalize preferences during a read.
+fn slider_percent(value: f64) -> u8 {
+    let percent = sop_core::money::js_round(value.clamp(0., 2.) * 100.);
+    (sop_core::money::js_round(percent / 5.) * 5.).clamp(0., 200.) as u8
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Up,
@@ -75,6 +81,7 @@ struct DisplayKey {
     radio_volume: u8,
 }
 pub struct Panel {
+    lang: Lang,
     open: bool,
     previous_pause: bool,
     selected: u8,
@@ -86,6 +93,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            lang: Lang::En,
             open: false,
             previous_pause: false,
             selected: 0,
@@ -97,6 +105,13 @@ impl Default for Panel {
     }
 }
 impl Panel {
+    #[allow(dead_code, reason = "Host applies the same cached pause-menu language")]
+    pub fn set_language(&mut self, lang: Lang) {
+        if self.lang != lang {
+            self.lang = lang;
+            self.cache = None;
+        }
+    }
     /// Only call true for an attached real radio owner. Failed station/network
     /// availability still permits these working controls to recover the owner.
     #[allow(dead_code, reason = "Live radio host wiring is integration-owned")]
@@ -193,13 +208,13 @@ impl Panel {
                         if key == Key::Activate {
                             return Action::Consumed;
                         }
-                        let old = prefs.volume(Bus::Radio);
-                        let next =
-                            (old + if key == Key::Right { 0.05 } else { -0.05 }).clamp(0., 1.);
+                        let old = slider_percent(prefs.volume(Bus::Radio));
+                        let next = (i16::from(old) + if key == Key::Right { 5 } else { -5 })
+                            .clamp(0, 200) as u8;
                         if old == next {
                             Action::Consumed
                         } else {
-                            Action::Edit(PreferenceEdit::Volume(Bus::Radio, next))
+                            Action::Edit(PreferenceEdit::Volume(Bus::Radio, f64::from(next) / 100.))
                         }
                     }
                     i => {
@@ -207,13 +222,13 @@ impl Panel {
                             return Action::Consumed;
                         }
                         let bus = VOLUME_BUSES[usize::from(i - 1)];
-                        let old = prefs.volume(bus);
-                        let next =
-                            (old + if key == Key::Right { 0.05 } else { -0.05 }).clamp(0., 1.);
+                        let old = slider_percent(prefs.volume(bus));
+                        let next = (i16::from(old) + if key == Key::Right { 5 } else { -5 })
+                            .clamp(0, 200) as u8;
                         if old == next {
                             Action::Consumed
                         } else {
-                            Action::Edit(PreferenceEdit::Volume(bus, next))
+                            Action::Edit(PreferenceEdit::Volume(bus, f64::from(next) / 100.))
                         }
                     }
                 }
@@ -236,7 +251,7 @@ impl Panel {
             selected: self.selected,
             on: s.prefs.on,
             effective: s.effective_on,
-            volumes: VOLUME_BUSES.map(|b| (s.prefs.volume(b) * 100.).round() as u8),
+            volumes: VOLUME_BUSES.map(|b| slider_percent(s.prefs.volume(b))),
             anc: s.prefs.anc,
             output: match s.output {
                 Output::Ready => 0,
@@ -254,7 +269,7 @@ impl Panel {
             }),
             radio_available: self.radio_available,
             radio_on: s.prefs.radio_on,
-            radio_volume: (s.prefs.volume(Bus::Radio) * 100.).round() as u8,
+            radio_volume: slider_percent(s.prefs.volume(Bus::Radio)),
         };
         if self.cache == Some(key) {
             return &self.lines;
@@ -264,8 +279,9 @@ impl Panel {
         for line in &mut self.lines {
             line.clear();
         }
-        self.lines[0].push_str("SOUND SETTINGS - GAME PAUSED");
-        self.lines[1].push_str(if key.output == 3 {
+        let t = |en| text(self.lang, en);
+        self.lines[0].push_str(t("SOUND SETTINGS - GAME PAUSED"));
+        self.lines[1].push_str(t(if key.output == 3 {
             "COULD NOT START SOUND"
         } else if key.on && !key.effective {
             "SOUND MUTED FOR THIS RUN"
@@ -278,20 +294,22 @@ impl Panel {
                 Output::Loading => "SOUND IS LOADING",
                 Output::Error => unreachable!(),
             }
-        });
+        }));
         if key.output == 3 {
-            self.lines[2].push_str("TURN SOUND ON AND PRESS A KEY TO RETRY");
+            self.lines[2].push_str(t("TURN SOUND ON AND PRESS A KEY TO RETRY"));
         } else if key.apply_failed {
-            self.lines[2].push_str("COULD NOT APPLY SOUND CHANGE");
+            self.lines[2].push_str(t("COULD NOT APPLY SOUND CHANGE"));
         }
         let first = usize::from(key.selected).saturating_sub(7);
         if key.radio_available && self.lines[2].is_empty() {
             write!(
                 self.lines[2],
-                "{}-{} OF {} SETTINGS",
+                "{}-{} {} {} {}",
                 first + 1,
                 (first + 8).min(10),
-                10
+                t("OF"),
+                10,
+                t("SETTINGS")
             )
             .unwrap();
         }
@@ -320,30 +338,145 @@ impl Panel {
             } else {
                 "   "
             });
-            write!(line, "{label:<19} ").unwrap();
+            write!(line, "{:<19} ", t(label)).unwrap();
             match index {
-                0 => line.push_str(if key.on { "ON" } else { "OFF" }),
-                7 => line.push_str(if key.anc { "ON" } else { "OFF" }),
-                8 => line.push_str(if key.radio_on { "ON" } else { "OFF" }),
-                9 => write!(line, "{:3} / 100", key.radio_volume).unwrap(),
-                i => write!(line, "{:3} / 100", key.volumes[i - 1]).unwrap(),
+                0 => line.push_str(t(if key.on { "ON" } else { "OFF" })),
+                7 => line.push_str(t(if key.anc { "ON" } else { "OFF" })),
+                8 => line.push_str(t(if key.radio_on { "ON" } else { "OFF" })),
+                9 => write!(line, "{:3} %", key.radio_volume).unwrap(),
+                i => write!(line, "{:3} %", key.volumes[i - 1]).unwrap(),
             };
         }
-        self.lines[11].push_str(match key.save {
+        self.lines[11].push_str(t(match key.save {
             Save::Automatic => "SETTINGS SAVE AUTOMATICALLY",
             Save::Stored => "CHANGES SAVED",
             Save::SessionOnly => "CHANGES LAST THIS SESSION",
             Save::Failed => "COULD NOT SAVE SETTINGS",
-        });
-        self.lines[12].push_str("UP DOWN SELECT - LEFT RIGHT CHANGE");
-        self.lines[13].push_str("ENTER TOGGLE - F10 OR ESC CLOSE");
-        debug_assert!(self.lines.iter().all(|l| l.len() <= WIDTH));
+        }));
+        self.lines[12].push_str(t("UP DOWN SELECT - LEFT RIGHT CHANGE"));
+        self.lines[13].push_str(t("ENTER TOGGLE - F10 OR ESC CLOSE"));
+        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
+    }
+}
+fn text(lang: Lang, en: &str) -> &str {
+    if lang == Lang::En {
+        return en;
+    }
+    match en {
+        "SOUND SETTINGS - GAME PAUSED" => "Nastavení zvuku - hra pozastavena",
+        "SOUND" => "Zvuk",
+        "ENGINE" => "Motor",
+        "TYRES" => "Pneumatiky",
+        "CITY" => "Město a ptáci",
+        "WEATHER" => "Déšť a vítr",
+        "TRAFFIC" => "Doprava kolem vás",
+        "HORNS" => "Klaksony a sirény",
+        "NOISE CANCELLATION" => "Potlačení hluku",
+        "CAR RADIO" => "Rádio v autě",
+        "RADIO VOLUME" => "Hlasitost rádia",
+        "ON" => "Zapnuto",
+        "OFF" => "Vypnuto",
+        "OF" => "z",
+        "SETTINGS" => "nastavení",
+        "COULD NOT START SOUND" => "Zvuk se nepodařilo spustit",
+        "SOUND MUTED FOR THIS RUN" => "Zvuk je pro tuto hru ztlumený",
+        "SOUND OFF" => "Zvuk vypnutý",
+        "SOUND OUTPUT READY" => "Zvuk je připravený",
+        "PRESS A KEY TO START SOUND" => "Stiskni klávesu pro spuštění zvuku",
+        "SOUND IS LOADING" => "Zvuk se načítá",
+        "TURN SOUND ON AND PRESS A KEY TO RETRY" => "Zapni zvuk a stiskni klávesu pro další pokus",
+        "COULD NOT APPLY SOUND CHANGE" => "Změnu zvuku se nepodařilo použít",
+        "SETTINGS SAVE AUTOMATICALLY" => "Nastavení se ukládá automaticky",
+        "CHANGES SAVED" => "Změny uloženy",
+        "CHANGES LAST THIS SESSION" => "Změny platí jen pro tuto hru",
+        "COULD NOT SAVE SETTINGS" => "Nastavení se nepodařilo uložit",
+        "UP DOWN SELECT - LEFT RIGHT CHANGE" => "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA",
+        "ENTER TOGGLE - F10 OR ESC CLOSE" => "ENTER PŘEPNOUT - F10 NEBO ESC ZAVŘÍT",
+        _ => en,
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_two_hundred_percent_range_and_czech_rows_keep_real_control_identity() {
+        let mut p = Panel::default();
+        let mut prefs = prefs();
+        p.toggle(true);
+        p.set_language(Lang::Cs);
+        p.set_radio_available(true);
+        p.input(Key::Down, &prefs);
+        prefs.volumes[Bus::Engine as usize] = 1.5;
+        assert!(
+            matches!(p.input(Key::Right,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Engine,v)) if (v-1.55).abs()<1e-12)
+        );
+        prefs.volumes[Bus::Engine as usize] = 2.;
+        assert!(matches!(p.input(Key::Right, &prefs), Action::Consumed));
+        prefs.volumes[Bus::Engine as usize] = 1.234;
+        assert!(
+            p.rows(snapshot(&prefs))
+                .iter()
+                .any(|r| r.contains("Motor") && r.contains("125 %"))
+        );
+        assert_eq!(
+            prefs.volume(Bus::Engine),
+            1.234,
+            "render normalized the saved value"
+        );
+        assert!(
+            matches!(p.input(Key::Right,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Engine,v)) if v==1.30)
+        );
+        prefs.volumes[Bus::Engine as usize] = 2.;
+        assert!(
+            p.rows(snapshot(&prefs))
+                .iter()
+                .any(|r| r.contains("Motor") && r.contains("200 %"))
+        );
+        for _ in 0..8 {
+            p.input(Key::Down, &prefs);
+        }
+        assert_eq!(p.selection(), 9);
+        prefs.volumes[Bus::Radio as usize] = 1.5;
+        assert!(
+            matches!(p.input(Key::Right,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Radio,v)) if (v-1.55).abs()<1e-12)
+        );
+        let rows = p.rows(snapshot(&prefs));
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("Hlasitost rádia") && r.contains("150 %"))
+        );
+        assert!(rows.iter().all(|r| {
+            r.chars().count() <= WIDTH
+                && r.chars()
+                    .all(|c| c.is_ascii() || "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž".contains(c))
+        }));
+        let revision = p.revision();
+        p.set_language(Lang::Cs);
+        p.rows(snapshot(&prefs));
+        assert_eq!(p.revision(), revision);
+        let failed = Receipt {
+            persistence: Persistence::Failed,
+            runtime: RuntimeOutcome::Parameter(audio::MixSubmit::Full),
+            context: sop_app::sound::ContextRequest::None,
+            host_sync_required: false,
+        };
+        assert_eq!(
+            p.rows(Snapshot {
+                last: Some(failed),
+                profile: ProfileMode::Ready,
+                ..snapshot(&prefs)
+            })[11],
+            "Nastavení se nepodařilo uložit"
+        );
+        p.set_language(Lang::En);
+        assert_eq!(p.selection(), 9);
+        assert_eq!(p.close(), Some(true));
+        let cs = include_str!("../../../../src/cs.ts");
+        assert!(cs.contains("'Noise cancelling': 'Potlačení hluku'"));
+        let source = include_str!("../../../../src/settings.ts");
+        assert!(source.contains("slider.max = '200'; slider.step = '5'"));
+    }
     #[test]
     fn actual_radio_capability_adds_working_scroll_rows_and_keeps_engine_first() {
         let prefs = prefs();
@@ -436,7 +569,9 @@ mod tests {
         assert!(
             matches!(p.input(Key::Left,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Engine,v)) if (v-0.95).abs()<1e-12)
         );
-        assert!(matches!(p.input(Key::Right, &prefs), Action::Consumed));
+        assert!(
+            matches!(p.input(Key::Right,&prefs),Action::Edit(PreferenceEdit::Volume(Bus::Engine,v)) if (v-1.05).abs()<1e-12)
+        );
         assert!(matches!(p.input(Key::Activate, &prefs), Action::Consumed));
         for bus in [
             Bus::Tyres,
@@ -479,7 +614,7 @@ mod tests {
         assert!(p.rows(s).iter().all(|l| {
             l.len() <= WIDTH
                 && l.bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b" -/.:".contains(&b))
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b" -/.:%".contains(&b))
         }));
         assert_eq!(p.rows(s)[11], "CHANGES LAST THIS SESSION");
         let failed = Receipt {
@@ -550,16 +685,24 @@ mod tests {
         };
         let mut session = Session::load(Some(&root), false, context());
         let mut clock = SourceContextClock::new(session.audio().on);
+        let (sound, _voice) = audio::traffic_test_support::context();
+        session.attach(&sound, session.initial_mix()).unwrap();
+        let clock_before = (clock.on(), clock.running());
         let mut panel = Panel::default();
         panel.toggle(false);
         panel.input(Key::Down, session.audio());
         let before = session.audio().volume(Bus::Engine);
-        let Action::Edit(edit) = panel.input(Key::Left, session.audio()) else {
+        let Action::Edit(edit) = panel.input(Key::Right, session.audio()) else {
             panic!("expected volume edit")
         };
-        let receipt = session.apply(edit, &mut clock, None).unwrap();
+        let receipt = session.apply(edit, &mut clock, Some(&sound)).unwrap();
         assert_eq!(receipt.persistence, Persistence::Stored);
-        assert_eq!(receipt.runtime, RuntimeOutcome::NotAttached);
+        assert_eq!(
+            receipt.runtime,
+            RuntimeOutcome::Parameter(audio::MixSubmit::Queued)
+        );
+        assert_eq!(receipt.context, sop_app::sound::ContextRequest::None);
+        assert_eq!((clock.on(), clock.running()), clock_before);
         let rows = panel.rows(Snapshot {
             prefs: session.audio(),
             effective_on: session.effective_on(),
@@ -577,13 +720,16 @@ mod tests {
             };
             assert!(matches!(edit,PreferenceEdit::Volume(b,_) if b==bus));
             assert_eq!(
-                session.apply(edit, &mut clock, None).unwrap().persistence,
+                session
+                    .apply(edit, &mut clock, Some(&sound))
+                    .unwrap()
+                    .persistence,
                 Persistence::Stored
             );
             panel.input(Key::Down, session.audio());
         }
         let reloaded = Session::load(Some(&root), false, context());
-        assert!((reloaded.audio().volume(Bus::Engine) - (before - 0.05).max(0.)).abs() < 1e-12);
+        assert!((reloaded.audio().volume(Bus::Engine) - (before + 0.05).min(2.)).abs() < 1e-12);
         assert_eq!(reloaded.audio().volume(Bus::Traffic), 0.95);
         assert_eq!(reloaded.audio().volume(Bus::Horns), 0.95);
         let mut transient = Session::load(None, false, context());
