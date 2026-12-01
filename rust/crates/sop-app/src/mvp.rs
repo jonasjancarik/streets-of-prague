@@ -104,6 +104,17 @@ pub async fn load_streamed_with_facades<D: AssetSource, A: AssetSource, C: Asset
     at: [f64; 2],
     facades: Option<&C>,
 ) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
+    load_streamed_with_facades_and_bins(data, assets, at, facades, false).await
+}
+/// Native mapped furniture shares this exact index and world preparation.
+/// Optional source failures retain their diagnostic without blocking coarse ground.
+pub async fn load_streamed_with_facades_and_bins<D: AssetSource, A: AssetSource, C: AssetSource>(
+    data: &D,
+    assets: &A,
+    at: [f64; 2],
+    facades: Option<&C>,
+    prepare_bins: bool,
+) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
     let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
@@ -120,7 +131,33 @@ pub async fn load_streamed_with_facades<D: AssetSource, A: AssetSource, C: Asset
     if let Some(cache) = facades {
         bytes.fetch_facades(cache, data).await;
     }
-    let tile = bytes.build_with_sources(index, Some(Arc::new(sources)))?;
+    let catalogue = if prepare_bins {
+        Some(
+            async {
+                let mapped = data.read("street-furniture.json").await?;
+                let survey = data.read("lamps.bin.gz").await?;
+                sop_world::native_bins::Catalogue::decode(index.clone(), &mapped, &survey)
+                    .map(Arc::new)
+            }
+            .await
+            .map_err(|error| format!("mapped bin catalogue: {error:#}")),
+        )
+    } else {
+        None
+    };
+    let mut tile = bytes.build_with_sources_and_coverage_and_bins(
+        index,
+        Some(Arc::new(sources)),
+        &[],
+        catalogue
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .cloned(),
+        || false,
+    )?;
+    if let Some(Err(error)) = catalogue {
+        tile.bins = Err(error);
+    }
     let mut avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
     avatar
         .prepare_actions()

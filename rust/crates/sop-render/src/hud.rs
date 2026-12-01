@@ -290,9 +290,11 @@ mod tests {
         assert_ne!(glyph('%').body, [0; 7]);
         let cases = [
             (
-                vec![(0u8..=127)
-                    .map(|c| if c == b'%' { ' ' } else { char::from(c) })
-                    .collect::<String>()],
+                vec![
+                    (0u8..=127)
+                        .map(|c| if c == b'%' { ' ' } else { char::from(c) })
+                        .collect::<String>(),
+                ],
                 5772,
                 [
                     182, 130, 241, 214, 172, 20, 44, 166, 14, 93, 107, 4, 100, 128, 143, 237, 90,

@@ -1,5 +1,16 @@
 # Mapped bins: cold source data and geometry
 
+Native streamed startup now uses the catalogue-aware loader with its existing
+index owner. It reads the two actual source map-wide inputs once, retains catalogue
+errors separately from coarse-world readiness, and carries the same catalogue to
+later tile workers. The old shared loader API requests no furniture and retains its
+previous behavior. Each tile charges its own receipt bytes; native Cache holds one
+RAII CPU reservation for the shared catalogue across residency changes. Status and
+capture metadata expose actual prepared rows/errors. GPU state is explicitly null
+until the retained render bank is connected; CPU receipt readiness alone does not
+qualify a visible bin. Required ground and the existing standing-wire readiness
+remain independently available.
+
 This checkpoint prepares one actual street-furniture family, kind 1. It is not
 inferred furniture, solid stamping, knock-loose behavior, shadows or GPU-ready
 material admission. The original source includes an explicit survey-readiness

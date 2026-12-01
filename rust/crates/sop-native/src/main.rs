@@ -3767,6 +3767,7 @@ impl App {
             record["tile_sound"] = stream.sound_status();
             record["facades"] = stream.facade_status();
             record["wires"] = self.wires_status();
+            record["bins"] = self.bins_status();
             record["tiles"] = stream.cache.counts().coarse_ready.into();
             record["world_triangles"] = r.world_triangles().into();
         }
@@ -3898,6 +3899,9 @@ impl App {
                 .and_then(|g| g.renderer.native_wire_status())
         );
         status
+    }
+    fn bins_status(&self) -> serde_json::Value {
+        serde_json::json!({"cpu":self.streaming.as_ref().map(Streaming::bin_status),"gpu":null})
     }
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
@@ -4695,6 +4699,7 @@ impl App {
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["wires"] = self.wires_status();
+            value["bins"] = self.bins_status();
             value["game_hud"] = self.game_hud_status();
             value["cockpit"] = self.cockpit_status();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -6554,11 +6559,12 @@ fn main() -> Result<()> {
                 };
                 let start = resume.as_ref().map_or(start, |r| r.target);
                 let (mvp, seed) = if streamed {
-                    let (mvp, seed) = sop_app::mvp::load_streamed_with_facades(
+                    let (mvp, seed) = sop_app::mvp::load_streamed_with_facades_and_bins(
                         &assets,
                         &model_assets,
                         start,
                         facade_cache.as_ref(),
+                        true,
                     )
                     .await?;
                     (mvp, Some(Box::new(seed)))
@@ -6824,6 +6830,7 @@ fn main() -> Result<()> {
             metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
             metadata["tile_sound"] = stream.sound_status();
             metadata["wires"] = app.wires_status();
+            metadata["bins"] = app.bins_status();
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
         metadata["detailed_avatar"] = detailed_avatar;

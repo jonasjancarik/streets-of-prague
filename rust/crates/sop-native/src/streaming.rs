@@ -35,6 +35,9 @@ pub struct Streaming {
     last_demand: Option<Instant>,
     ready: bool,
     sources: Option<Arc<sop_world::tile_sources::TileSources>>,
+    bin_catalogue: Option<Arc<sop_world::native_bins::Catalogue>>,
+    bin_catalogue_error: Option<String>,
+    _bin_catalogue_charge: Option<sop_world::streaming::TemporaryCpu>,
     joined: u64,
     wires: crate::native_stream_wires::State,
     wire_revision: u64,
@@ -158,6 +161,35 @@ impl Streaming {
         }
         serde_json::json!({"requested":self.facades.is_some(),"tiles":tiles,"errors":errors})
     }
+    pub fn bin_status(&self) -> serde_json::Value {
+        let mut rows = Vec::new();
+        let mut bytes = 0;
+        let mut instances = 0;
+        for resident in self.cache.residents() {
+            let Some(tile) = &resident.payload else {
+                continue;
+            };
+            match &tile.bins {
+                Ok(Some(receipt)) => {
+                    bytes += receipt.retained_bytes();
+                    instances += receipt.instances().len();
+                    rows.push(serde_json::json!({"ticket":resident.ticket,"ready":true,
+                        "rows":receipt.instances().iter().map(|instance|instance.row).collect::<Vec<_>>(),
+                        "bytes":receipt.retained_bytes()}));
+                }
+                Err(error) => rows.push(
+                    serde_json::json!({"ticket":resident.ticket,"ready":false,"error":error}),
+                ),
+                Ok(None) => {}
+            }
+        }
+        serde_json::json!({"profile":"mapped_bins_only",
+            "requested":self.bin_catalogue.is_some()||self.bin_catalogue_error.is_some(),
+            "catalogue_error":self.bin_catalogue_error,
+            "catalogue_bytes":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.retained_bytes()),
+            "catalogue_rows":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.mapped_bins()),
+            "retained_tile_bytes":bytes,"instances":instances,"tiles":rows})
+    }
     pub fn new(
         seed: PreparedTile,
         location: &str,
@@ -166,6 +198,11 @@ impl Streaming {
     ) -> Result<Self> {
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
+        let bin_catalogue = seed.bin_catalogue().cloned();
+        let bin_catalogue_error = bin_catalogue
+            .is_none()
+            .then(|| seed.bins.as_ref().err().cloned())
+            .flatten();
         let coverage = Coverage::new(&index);
         let mut cache = Cache::new(Budget {
             tiles: 49,
@@ -173,6 +210,16 @@ impl Streaming {
             cpu_bytes: 768 * 1024 * 1024,
             gpu_bytes: 512 * 1024 * 1024,
         })?;
+        let bin_catalogue_charge = bin_catalogue
+            .as_ref()
+            .map(|catalogue| {
+                cache
+                    .reserve_temporary_cpu(catalogue.retained_bytes())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("shared mapped-bin catalogue exceeds tile CPU budget")
+                    })
+            })
+            .transpose()?;
         let tile = &seed.world.tiles[0].metadata;
         cache.reconcile([sop_world::streaming::Demand {
             tile: sop_world::streaming::TileId(tile.i, tile.j),
@@ -209,6 +256,9 @@ impl Streaming {
             last_demand: None,
             ready: false,
             sources,
+            bin_catalogue,
+            bin_catalogue_error,
+            _bin_catalogue_charge: bin_catalogue_charge,
             joined: 1,
             wires,
             wire_revision: 1,
@@ -307,6 +357,7 @@ impl Streaming {
             let index = self.index.clone();
             let proxy = proxy.clone();
             let sources = self.sources.clone();
+            let bin_catalogue = self.bin_catalogue.clone();
             let facades = self.facades.clone();
             runtime.spawn(async move {
                 let result = async {
@@ -317,7 +368,13 @@ impl Streaming {
                     let trace = source.trace.clone();
                     tokio::task::spawn_blocking(move || {
                         let begin = Instant::now();
-                        let result = bytes.build_with_sources(index, sources);
+                        let result = bytes.build_with_sources_and_coverage_and_bins(
+                            index,
+                            sources,
+                            &[],
+                            bin_catalogue,
+                            || false,
+                        );
                         trace.span(
                             format!("tile_build_{}_{}", ticket.tile.0, ticket.tile.1),
                             begin,
