@@ -29,6 +29,43 @@ export function pick(s){const b=book(s),w=s.game.walker;
   candidates.sort((a,b)=>Math.hypot(a.x-w.x,a.y-w.y)-Math.hypot(b.x-w.x,b.y-w.y));return structuredClone(candidates[0]);
 }
 export function stock(s,id){const rows=book(s).bikes.filter(p=>key(p.id)===key(id));assert.equal(rows.length,1,'pinned source stock retired or duplicated');assert(!rows[0].held,'pinned stock support unavailable');return rows[0];}
+export function bikeEyeAim(s,p){
+  assert(s.game.view==='eye'&&!s.game.driving,'switch to actual pedestrian Eye before deriving its lens');
+  const w=s.game.walker,e=s.camera?.eye;assert(e?.length===3&&e.every(Number.isFinite)&&Number.isFinite(p.height));
+  const dx=p.x-w.x,dy=p.y-w.y,d=Math.hypot(dx,dy),ahead=(e[0]-w.x)*Math.cos(w.h)+(-e[2]-w.y)*Math.sin(w.h);
+  assert(Number.isFinite(ahead)&&Math.abs(ahead)<=1&&d-ahead>.15,'actual pedestrian lens/target needs ordinary review space');
+  return{yaw:wrap(Math.atan2(dy,dx)-w.h),pitch:Math.max(-.95,Math.min(.3,Math.atan2(p.height+.7-e[1],d-ahead)))};
+}
+export function bikeEyeProjection(s,p){
+  assert(s.game.view==='eye'&&!s.game.driving);const c=s.camera,e=c.eye,f=c.target.map((v,i)=>v-e[i]),L=Math.hypot(...f);assert(L>0);for(let i=0;i<3;i++)f[i]/=L;
+  const r=[-f[2],0,f[0]],R=Math.hypot(...r);assert(R>0);for(let i=0;i<3;i++)r[i]/=R;
+  const u=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]],v=[p.x-e[0],p.height+.7-e[1],-p.y-e[2]];
+  const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0),z=dot(v,f),vertical=Math.atan2(dot(v,u),z),horizontal=Math.atan2(dot(v,r),z),half=c.fov*Math.PI/360;
+  assert(z>c.near&&Math.abs(vertical)<half,'actual Bike center is outside captured Eye vertical field');
+  // The concrete observer uses960x640; keep its actual horizontal FOV explicit.
+  assert(Math.abs(horizontal)<Math.atan(Math.tan(half)*1.5),'actual Bike center is outside captured Eye horizontal field');
+  const eyeAbove=s.camera.eye[1]-s.ground-s.game.walker.z-s.game.walker.perch;
+  assert(eyeAbove>1.1&&eyeAbove<2.2,'review did not retain actual pedestrian eye height');return{target:[p.x,p.height+.7,-p.y],vertical,horizontal,eye_above_support:eyeAbove};
+}
+export async function reviewBike({call,step,shot,mark},id,label,{returnForInteraction=true}={}){
+  let s=await call({op:'view',view:'eye'});s=await step({},24);let p=stock(s,id);assert(!s.game.driving&&!s.game.boarding.play);
+  const from=[s.game.walker.x,s.game.walker.y],dx=p.x-from[0],dy=p.y-from[1];
+  await call({op:'orbit',yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:0});s=await step({},12);
+  let back=0,forward=0,best=0,stalled=0;
+  while(Math.hypot(p.x-s.game.walker.x,p.y-s.game.walker.y)<3){
+    assert(back<360&&stalled<120,'ordinary Eye backstep obstructed');const before=Math.hypot(p.x-s.game.walker.x,p.y-s.game.walker.y);
+    s=await step({throttle:-.4},1);back++;p=stock(s,id);const d=Math.hypot(p.x-s.game.walker.x,p.y-s.game.walker.y);
+    if(d>best+.02){best=d;stalled=0;}else stalled++;assert(d>=before-.1,'ordinary backstep moved toward Bike');
+  }
+  s=await step({},12);p=stock(s,id);const aim=bikeEyeAim(s,p);s=await shot(label,'eye',aim);p=stock(s,id);const projection=bikeEyeProjection(s,p),picture={from,review:[s.game.walker.x,s.game.walker.y],back_steps:back,id,aim,projection};mark(label+'-actual-world-lens',s);
+  if(returnForInteraction){
+    // Retrace the just-walked clear line with ordinary input, no pose mutation.
+    await call({op:'orbit',yaw:wrap(Math.atan2(p.y-s.game.walker.y,p.x-s.game.walker.x)-s.game.walker.h),pitch:0});
+    while(Math.hypot(p.x-s.game.walker.x,p.y-s.game.walker.y)>1.45){assert(forward<360,'ordinary return from Eye review obstructed');s=await step({throttle:.4},1);forward++;p=stock(s,id);}
+    s=await step({},12);assert(Math.hypot(p.x-s.game.walker.x,p.y-s.game.walker.y)<1.8,'actual review did not return to Source E reach');
+  }
+  return{...picture,forward_steps:forward};
+}
 export async function pricing(){const source=readFileSync(new URL('../src/pricing.ts',import.meta.url),'utf8');
   const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
   return(await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)).rentalCost;
@@ -114,8 +151,7 @@ export async function observeSharedBikes(c,feed){
   }
   const out=await ride(outbound,'shared-bike-ordinary-offstation-ride');assert(nearestStation(feed,system,[s.game.car.x,s.game.car.y]).distance>25);
   s=await call({op:'interact'});assert(!s.game.driving);const parked=stock(s,id);assert.equal(parked.station_id,null);assert.equal(book(s).done.length,0);const retained=structuredClone(active(s,id));mark('shared-bike-offstation-leave',s);
-  const w=s.game.walker,lens=s.eye_camera,dx=parked.x-w.x,dy=parked.y-w.y;assert(lens&&Math.hypot(dx,dy)<1.8);
-  await shot('shared-bike-offstation-pedestrian-eye','eye',{yaw:wrap(Math.atan2(dy,dx)-w.h),pitch:Math.max(-.8,Math.min(.1,Math.atan2(parked.height+.7-lens.height,Math.hypot(dx,dy))))});
+  const offstationReview=await reviewBike(c,id,'shared-bike-offstation-pedestrian-eye');
   s=await call({op:'interact'});mounted(s,id);assert.equal(active(s,id).since,retained.since);assert(active(s,id).seconds>=retained.seconds&&active(s,id).paid>=retained.paid);mark('shared-bike-same-lease-remount',s);
   s=await recover(s,id);mounted(s,id);
   // Reverse the ACTUAL traversed source road, at ordinary low-speed controls.
@@ -126,9 +162,8 @@ export async function observeSharedBikes(c,feed){
   const before=structuredClone(active(s,id));s=await call({op:'interact'});assert(!s.game.driving);assert(!book(s).active.some(r=>key(r.key)===key(id)));assert.equal(book(s).done.length,1);
   const done=book(s).done[0],returned=stock(s,id);assert(done.to&&returned.station_id===done.to&&done.from===selected.station_id);assert(done.seconds>=before.seconds&&done.paid>=before.paid);
   assert.equal(done.paid,cost(feed.systems[system].plans[0],done.seconds/60));assert.equal(s.progress.money,money-done.paid);mark('shared-bike-source-return-wallet',s);
-  const rw=s.game.walker,rl=s.eye_camera,rdx=returned.x-rw.x,rdy=returned.y-rw.y;
-  assert(rl&&Math.hypot(rdx,rdy)<1.8);await shot('shared-bike-return-pedestrian-eye','eye',{yaw:wrap(Math.atan2(rdy,rdx)-rw.h),pitch:Math.max(-.8,Math.min(.1,Math.atan2(returned.height+.7-rl.height,Math.hypot(rdx,rdy))))});await shot('shared-bike-return-top','overhead');
-  return{completed:true,initial,approach,outbound:out,return:back,source_path_points:outbound.points.length,source_path_cut:outbound.cut,system,id,done:structuredClone(done),expected_money:money-done.paid,source_interval_cost:done.paid};
+  const returnReview=await reviewBike(c,id,'shared-bike-return-pedestrian-eye',{returnForInteraction:false});await shot('shared-bike-return-top','overhead');
+  return{completed:true,initial,approach,offstation_review:offstationReview,return_review:returnReview,outbound:out,return:back,source_path_points:outbound.points.length,source_path_cut:outbound.cut,system,id,done:structuredClone(done),expected_money:money-done.paid,source_interval_cost:done.paid};
 }
 async function sourceStopCheck(){
   // Execute actual source modules, without importing car.ts's model/render path.
@@ -155,6 +190,13 @@ async function sourceStopCheck(){
   assert(neutral>0&&pedalled>0&&c.vx>.2,'actual Source rollback never transitioned through neutral to forward riding');
 }
 export async function selfTest(){await sourceStopCheck();const cost=await pricing();assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},0),1);assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},1.01),2);
+  // Actual high-world-ground receipt: old relative-height subtraction aimed up.
+  const eye={game:{view:'eye',driving:false,walker:{x:-4193.379583925849,y:2170.7528359716566,h:.8786244468020872,z:0,perch:0}},ground:12.264481973804834,camera:{eye:[-4193.1881880723095,13.864481973804834,-2170.983850332476]}};
+  const bike={x:-4192.702226970582,y:2171.569845146713,height:12.120409069707392},aim=bikeEyeAim(eye,bike);assert(aim.pitch<-.7,'high world ground must not turn a below-eye Bike into an up-look');
+  const lifted=structuredClone(eye);lifted.camera.eye[1]+=100;assert(Math.abs(bikeEyeAim(lifted,{...bike,height:bike.height+100}).pitch-aim.pitch)<1e-12,'absolute ground translation changed framing');
+  const framed=structuredClone(eye);const yaw=framed.game.walker.h+aim.yaw,cp=Math.cos(aim.pitch);framed.camera={...framed.camera,fov:55,near:.2,target:[framed.camera.eye[0]+Math.cos(yaw)*cp,framed.camera.eye[1]+Math.sin(aim.pitch),framed.camera.eye[2]-Math.sin(yaw)*cp]};bikeEyeProjection(framed,bike);
+  const sky=structuredClone(framed);sky.camera.target[1]=sky.camera.eye[1]+1;assert.throws(()=>bikeEyeProjection(sky,bike),/vertical field/);
+  assert.throws(()=>bikeEyeAim({...eye,game:{...eye.game,view:'overhead'}},bike),/switch to actual/);
   const row={id:{slot:3,generation:2},x:2,y:0,held:false,rented:false,station_id:'actual'},base={game:{walker:{x:0,y:0}},shared_bikes:{requested:true,source_ready:true,source_error:null,runtime:{profile:'native_known_source_shared_bikes',fault:null,return_error:null,bikes:[row],active:[],done:[]}}};
   assert.deepEqual(pick(base),row);assert.throws(()=>pick({...base,shared_bikes:{...base.shared_bikes,runtime:{...base.shared_bikes.runtime,bikes:[{...row,held:true}]}}}));
   assert.throws(()=>book({...base,shared_bikes:{...base.shared_bikes,runtime:{...base.shared_bikes.runtime,bikes:[row,row]}}}));

@@ -278,3 +278,27 @@ forward motion. Every ride now retains bounded initial/periodic control samples
 and a final source-polyline/cursor/input/velocity summary even when it fails,
 without weakening the600-step true-stall guard. No new runtime or movement owner,
 retarget, pose/speed mutation, deadline extension or rental predicate is added.
+### Correct gameplay receipt and pedestrian Eye framing
+
+Receipt `1796151845219-25456` on the same frozen `a5a20c71` binary passed the
+ordinary rental/return, active pause/GPU, Source F5/menu/fresh lifecycle with
+2Kč paid,9998Kč retained and zero collisions. Root's mounted TPV/top review showed
+the actual bikes. This preserves a gameplay correctness result, not a passed
+close-Eye visual result: off-station/return Eye had aimed above the Bike because
+the observer subtracted relative controller eye height from absolute world Y.
+
+The corrected close-review helper switches to pedestrian Eye and settles it
+before reading the actual camera. Target Y uses the same retained loose-body
+base (`height`)+.7m; pitch subtracts actual world `camera.eye[1]` and accounts for
+its genuine ahead offset. It faces the actual bike, uses ordinary backward
+walking to approximately3m for side-view framing, captures, then retraces that
+walked line into actual E reach when remount is required. No game/avatar/camera
+height or model is changed. The capture must contain the Bike target center
+inside its actual FOV at real pedestrian support height. The fresh Eye remains
+the existing narrow Source-foot/save view, without another stock target.
+
+Focused checks bind the actual12.1204m body/13.8645m Eye example to a downward
+pitch, verify invariance under a common100m world-height translation, reject an
+up-looking camera that misses the target, and refuse a non-Eye lens. Preserve the
+passing correctness receipt separately; the corrected close framing requires
+Root's same-binary full repeat and image review.
