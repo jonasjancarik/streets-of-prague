@@ -120,6 +120,7 @@ pub(crate) struct ReadyNativeWindow {
     samples: u32,
     frame: wgpu::Buffer,
     material: wgpu::BindGroup,
+    material_layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     _texture: wgpu::Texture,
     _tables: wgpu::Buffer,
@@ -319,6 +320,7 @@ impl ReadyNativeWindow {
             samples: stone.sample_count(),
             frame,
             material,
+            material_layout,
             pipeline,
             _texture: atlas,
             _tables: tables,
@@ -353,10 +355,20 @@ impl ReadyNativeWindow {
     pub(crate) fn masonry_tables(&self) -> wgpu::BindingResource<'_> {
         self._tables.as_entire_binding()
     }
-    pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
-        pass.set_pipeline(&self.pipeline);
+    pub(crate) fn material_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.material_layout
+    }
+    pub(crate) fn bind_material<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stone: &'a ReadyNativeStone,
+    ) {
         pass.set_bind_group(1, &self.material, &[]);
         stone.bind_transform(pass);
+    }
+    pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
+        pass.set_pipeline(&self.pipeline);
+        self.bind_material(pass, stone);
     }
 }
 

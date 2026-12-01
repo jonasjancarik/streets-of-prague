@@ -59,6 +59,7 @@ pub mod grade;
 pub mod masonry_mask;
 pub mod native_display;
 pub mod native_masonry;
+pub mod native_metals;
 pub mod native_stone;
 pub mod native_windows;
 mod pages;
@@ -113,6 +114,7 @@ pub struct Renderer {
     native_display: Option<native_display::ReadyNativeDisplay>,
     native_windows: Option<native_windows::ReadyNativeWindow>,
     native_masonry: Option<native_masonry::ReadyNativeMasonry>,
+    native_metals: Option<native_metals::ReadyNativeMetals>,
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
@@ -332,6 +334,7 @@ impl Renderer {
             native_display: None,
             native_windows: None,
             native_masonry: None,
+            native_metals: None,
             city_cars: None,
             hatch_owner: std::sync::Arc::new(()),
             camera,
@@ -1053,6 +1056,9 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Masonry {
                             stats.world_masonry_draws += 1;
                             stats.world_masonry_fallback_draws += 1;
+                        } else if chunk.family == sop_world::facade_route::FacadeFamily::Metal {
+                            stats.world_metal_draws += 1;
+                            stats.world_metal_fallback_draws += 1;
                         } else {
                             stats.world_atlas_draws += 1;
                             stats.world_atlas_fallback_draws += 1;

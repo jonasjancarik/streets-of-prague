@@ -50,6 +50,24 @@ fn actual_directed_route_retains_every_masonry_primary_and_ticket_stream() {
             assert!(c.geometry.attributes.iter().all(|a| a.detail[2] == 0.));
             assert!(c.geometry.visibility.street_only);
         }
+        let metal = chunks
+            .iter()
+            .filter(|c| c.family == FacadeFamily::Metal)
+            .collect::<Vec<_>>();
+        let expected_metal = if key == "2_1" { 12353 } else { 16284 };
+        assert_eq!(
+            metal
+                .iter()
+                .map(|c| c.geometry.indices.len() / 3)
+                .sum::<usize>(),
+            expected_metal
+        );
+        assert!(metal.iter().all(|c| {
+            c.geometry
+                .attributes
+                .iter()
+                .all(|a| matches!(a.detail[2], 6. | 8. | 15.))
+        }));
         let typed = chunks
             .iter()
             .map(|c| c.geometry.indices.len() / 3)

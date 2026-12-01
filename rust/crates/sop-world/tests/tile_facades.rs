@@ -197,7 +197,16 @@ fn cache_applies_visibility_after_roofs_and_keeps_cpu_owner() {
 }
 #[test]
 fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
-    for (kind, typed) in [(0., true), (9., true), (5., true), (1., true), (7., false)] {
+    for (kind, typed) in [
+        (0., true),
+        (6., true),
+        (8., true),
+        (15., true),
+        (9., true),
+        (5., true),
+        (1., true),
+        (7., false),
+    ] {
         let (i, s) = inputs();
         let mut caches = Memory::default();
         caches
@@ -221,6 +230,8 @@ fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
                 c.family,
                 if kind == 0. {
                     sop_world::facade_route::FacadeFamily::Masonry
+                } else if kind == 6. || kind == 8. || kind == 15. {
+                    sop_world::facade_route::FacadeFamily::Metal
                 } else if kind == 9. {
                     sop_world::facade_route::FacadeFamily::Display
                 } else {

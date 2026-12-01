@@ -140,6 +140,13 @@ fn every_primary_kind_has_one_visible_fine_path() {
         assert_eq!(
             families
                 .iter()
+                .filter(|c| c.family == facade_route::FacadeFamily::Metal)
+                .count(),
+            usize::from(matches!(kind, 6 | 8 | 15))
+        );
+        assert_eq!(
+            families
+                .iter()
                 .filter(|c| c.family == facade_route::FacadeFamily::Masonry)
                 .count(),
             usize::from(kind == 0)

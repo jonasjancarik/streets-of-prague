@@ -1,4 +1,4 @@
-//! Static source masonry0, display9 and atlas1/5. No guessed UVs/material tags.
+//! Static source masonry0, display9, atlas1/5 and metal6/8/15. No guessed UVs/tags.
 use super::*;
 pub(super) fn partition(
     source: &building_stone::CompleteFacade,
@@ -8,6 +8,7 @@ pub(super) fn partition(
         FacadeFamily::Display => kind == 9.,
         FacadeFamily::Atlas => kind == 1. || kind == 5.,
         FacadeFamily::Masonry => kind == 0.,
+        FacadeFamily::Metal => kind == 6. || kind == 8. || kind == 15.,
         FacadeFamily::Stone => false,
     };
     let f = source.input();

@@ -21,6 +21,7 @@ pub enum FacadeFamily {
     Display,
     Atlas,
     Masonry,
+    Metal,
 }
 /// Both streams and the FlatLit fallback travel under one tile ticket.
 pub struct FacadeChunk {
@@ -109,7 +110,7 @@ impl PreparedTile {
             .map(|c| c.geometry)
             .collect())
     }
-    /// Complete live primary wall: masonry0, stone2..4, display9 and atlas1/5 get typed streams;
+    /// Complete live primary wall: masonry0, stone2..4, display9, atlas1/5 and metal6/8/15 get typed streams;
     /// remaining kinds retain ordinary fine FlatLit geometry. Every typed
     /// stream also keeps its44/index fallback. Cache v1 stays unchanged.
     pub fn apply_families(&self, coarse: &mut Mesh) -> Result<Vec<FacadeChunk>> {
@@ -144,7 +145,8 @@ impl PreparedTile {
                     .iter()
                     .enumerate()
                     .filter(|(k, _)| {
-                        !(2..=4).contains(k) && !(displays && matches!(*k, 0 | 1 | 5 | 9))
+                        !(2..=4).contains(k)
+                            && !(displays && matches!(*k, 0 | 1 | 5 | 6 | 8 | 9 | 15))
                     })
                     .map(|(_, n)| n * 3)
                     .sum::<usize>(),
@@ -174,7 +176,9 @@ impl PreparedTile {
             let f = g.facade.complete().input();
             for t in 0..f.position.len() / 9 {
                 let kind = f.detail[t * 12 + 2] as usize;
-                if (2..=4).contains(&kind) || (displays && matches!(kind, 0 | 1 | 5 | 9)) {
+                if (2..=4).contains(&kind)
+                    || (displays && matches!(kind, 0 | 1 | 5 | 6 | 8 | 9 | 15))
+                {
                     continue;
                 }
                 for v in t * 3..t * 3 + 3 {
@@ -195,6 +199,14 @@ impl PreparedTile {
                     }),
             );
             if displays {
+                chunks.extend(
+                    display::partition(g.facade.complete(), FacadeFamily::Metal)?
+                        .into_iter()
+                        .map(|geometry| FacadeChunk {
+                            family: FacadeFamily::Metal,
+                            geometry,
+                        }),
+                );
                 chunks.extend(
                     display::partition(g.facade.complete(), FacadeFamily::Masonry)?
                         .into_iter()
