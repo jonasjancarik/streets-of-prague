@@ -25,6 +25,12 @@ pub mod load;
 pub mod radio;
 #[path = "saves/restore.rs"]
 pub mod restore;
+#[path = "saves/transfer.rs"]
+#[allow(
+    dead_code,
+    reason = "Explicit file-transfer host wiring is integration-owner work"
+)]
+pub mod transfer;
 
 pub struct Session {
     root: Option<PathBuf>,
