@@ -145,6 +145,16 @@ project texts and a matching feature-aware notice bundle. Rapier is compiled
 but unrequested by these default launchers. Small-map/full-city delivery,
 twenty missing-installed-text findings and other release gates remain explicit.
 
+The [bounded R1/fine-facade combination](rust-native-rapier-r1-facades.md#connected-native-qualification-1-december)
+also passes at `1796153070336-47224`, immutable `32fb8739`/source `50aed251`:
+actual selected facade draws, unchanged mapped-bin contact/sleep, pause/GPU owner
+retention and Source-load standing reconstruction, with nine reviewed views.
+The original compact15-group cache fits64,245,182B; the larger directed cache
+retains its typed96MiB refusal. Commands run about9.3×; this is correctness,
+not performance acceptance. Real2_2 bridge/level producers and atomic neighbor
+capture upgrades are next, with actual Scene/candidate budget preflight; full
+R1 and Rapier driving remain open.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and

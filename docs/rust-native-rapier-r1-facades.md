@@ -89,3 +89,38 @@ CPU probe (local cache intentionally not committed): set
 `cargo test -p sop-world --lib actual_authentic_cache -- --ignored --nocapture`.
 To reproduce the directed refusal, use its directory and set
 `SOP_R1_EXPECT_RETAINED_REFUSAL=1`; unset that variable for the compact success.
+
+## Connected native qualification, 1 December
+
+Root receipt `rust-playable-route/1796153070336-47224` passes on immutable
+`32fb8739` (source `50aed251`), with the original compact artifact unchanged.
+Nine selected cold TPV, actual facade Eye/normal overhead, bin Eye/rest TPV/
+overhead, GPU recreation and Source-load images were reviewed. Genuine selected
+fine facades coexist with the same mapped bins and collision owner; unselected
+buildings stay coarse. Actual facade Eye submits34 masonry,34 stone,34 atlas,
+14 display,29 metal,28 paint,21 finish and11 shop-sign draws, all0 fallback.
+Normal overhead submits0 for these fine families.
+
+The actual Home retains15 groups/31 selected parent IDs,77,618 primary triangles,
+22,013,484B immutable facade data and64,245,182B total tile charge. Reviewed
+streaming charges reach372,144,429B CPU and93,254,836B GPU, within unchanged
+budgets. Optional neighboring preparation/uploads converge separately; the
+recreated paused view is a progressive coarse-stage picture, not evidence that
+every neighboring fine upload completes immediately. Home ownership/ticket/
+bytes survive GPU recreation and same-map Source load; later loaded readiness
+has20 of20 resident tiles ready and actual fine material draws.
+
+Mapped row906 accepts the genuine3.674545092m/s contact, detaches once, then
+the Hatch reverses105 ordinary steps/1.12982m clear. Natural sleep reports zero
+linear/angular velocity and no proxy contact. It stays mostly upright; no
+dramatic-tumble claim. Pause retains Game/Progress/physics, GPU recovery retains
+the CPU body, and Source load reconstructs standing rows/new epoch without
+invented physics save fields. One owned process exits cleanly.
+
+The silent check advances115.433 simulated seconds in12.470 command seconds,
+about9.3×, with1/60s physics; it qualifies neither frame times nor audio. The
+larger directed cache still refuses106,586,526B >96MiB, preserved as a typed
+CPU result. This bounded profile does not close R1: actual structured/TIN
+producers, held atomic neighbor capture upgrades/retirement, contact consumers,
+interpolation and later Rapier driving remain required. Next producer preflight
+is genuine2_2 bridge/level geometry before any northbound crossing claim.
