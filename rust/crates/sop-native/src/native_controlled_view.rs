@@ -192,6 +192,11 @@ mod tests {
     #[test]
     #[ignore = "requires existing actual source near-traffic cache; CPU planning only, no device claim"]
     fn actual_motion_epoch_identity_and_pending_return_plan_are_explicit() {
+        for class in [FourWheelClass::Sedan, FourWheelClass::Van] {
+            actual_motion_for_class(class);
+        }
+    }
+    fn actual_motion_for_class(class: FourWheelClass) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let cache =
             std::fs::read(root.join(".codex-attachments/cache/near-traffic-v1.bin")).unwrap();
@@ -200,10 +205,14 @@ mod tests {
             &std::fs::read(root.join("public/cars.glb")).unwrap(),
         )
         .unwrap();
+        let seats = sop_world::models::avatar::AvatarDriverSeats::prepare(
+            &std::fs::read(root.join("public/car-drivers.glb")).unwrap(),
+        )
+        .unwrap();
         let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 8).unwrap();
         let lease = ids.allocate().unwrap();
         let other = ids.allocate().unwrap();
-        let motion = || ControlledMotion::new(&source, lease.id(), FourWheelClass::Sedan).unwrap();
+        let motion = || ControlledMotion::new(&source, lease.id(), class).unwrap();
         let mut state = State::default();
         assert!(state.can_adopt(0).is_err());
         state.adopt(1, motion()).unwrap();
@@ -212,7 +221,7 @@ mod tests {
         assert_eq!(state.status(), before);
         let body = ControlledFourWheel {
             id: lease.id(),
-            class: FourWheelClass::Sedan,
+            class,
             transform: Transform {
                 origin: [1., -8., 0.],
                 axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
@@ -251,6 +260,13 @@ mod tests {
             fov: 60.,
             near: 0.1,
         };
+        sop_render::near_city_cars::player::preflight_seat(
+            &source,
+            &seats,
+            class,
+            body.transform.render_matrix_f64(),
+        )
+        .unwrap();
         assert_eq!(state.change(1, Some(body), None).unwrap(), Change::Body);
         state
             .picture(
@@ -265,6 +281,49 @@ mod tests {
                 },
             )
             .unwrap();
+        let view = NearView {
+            street: true,
+            reach: 30.,
+            cockpit: None,
+        };
+        let packet = state.packet().unwrap();
+        let layout = &source.get(class).unwrap().cabin_layout;
+        let expected = seats
+            .put_at(
+                [layout[9] - 0.14, layout[3] + 0.205, -layout[10], layout[5]],
+                packet.registration().unwrap(),
+                false,
+                body.transform.render_matrix_f64(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            packet.seat(&source, &seats).unwrap().unwrap().seat,
+            expected
+        );
+        if class == FourWheelClass::Van {
+            let sedan = &source.get(FourWheelClass::Sedan).unwrap().cabin_layout;
+            assert_ne!(layout[3], sedan[3]);
+            assert_ne!(layout[5], sedan[5]);
+            // Van is genuine preformed detail, never a formed-Sedan cockpit.
+            assert!(
+                state
+                    .picture(
+                        &source,
+                        body,
+                        camera,
+                        1.5,
+                        NearView {
+                            cockpit: Some(lease.id()),
+                            ..view
+                        }
+                    )
+                    .is_err()
+            );
+        }
+        for _ in 0..32 {
+            state.picture(&source, body, camera, 1.5, view).unwrap();
+        }
         let plate = state.packet().unwrap().registration();
         assert!(plate.is_some());
         let current = state.status();

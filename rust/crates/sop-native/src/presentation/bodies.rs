@@ -45,7 +45,7 @@ impl ControlledAppearance {
             rider.look
         } else {
             ensure!(
-                supported_sedan(&game.car),
+                supported_four_wheel(&game.car),
                 "controlled four-wheel body unsupported"
             );
             let profile = game.car.four_wheel().unwrap();
@@ -53,10 +53,10 @@ impl ControlledAppearance {
                 profile.class,
                 profile.variant.as_ref().map(|v| v.name.as_str()),
             )
-            .context("actual Sedan variant absent from source catalogue")?;
+            .context("actual controlled variant absent from source catalogue")?;
             ensure!(
                 actual.variant == profile.variant,
-                "actual Sedan variant identity mismatch"
+                "actual controlled variant identity mismatch"
             );
             // Car SELF continues its original foreground controller/wardrobe.
             owner
@@ -111,7 +111,7 @@ impl<'a> BodyContext<'a> {
         if let Some(id) = owner.city_id() {
             ensure!(
                 owner.city_kind() == Some(game.car.kind())
-                    && (game.car.two_wheel().is_some() || supported_sedan(&game.car)),
+                    && (game.car.two_wheel().is_some() || supported_four_wheel(&game.car)),
                 "unsupported controlled body role"
             );
             let a = appearance.context("cold SELF appearance absent")?;
@@ -182,7 +182,7 @@ impl<'a> BodyContext<'a> {
         )
         .map_err(|e| anyhow::anyhow!("explicit foreground pose: {e:?}"))?;
         let c = &self.game.car;
-        if supported_sedan(c) {
+        if supported_four_wheel(c) {
             let role = match self.game.boarding.play {
                 Some(sop_core::boarding::Play::In { .. }) => ControlledRole::Entering,
                 Some(sop_core::boarding::Play::Out { .. }) => ControlledRole::Exiting,
@@ -196,7 +196,7 @@ impl<'a> BodyContext<'a> {
                 cycle: None,
                 city_four_wheel: Some(ControlledFourWheel {
                     id,
-                    class: sop_core::vehicle::FourWheelClass::Sedan,
+                    class: c.four_wheel().unwrap().class,
                     transform: active,
                     paint: self.appearance.unwrap().paint,
                     position: [c.x, c.y],
@@ -332,11 +332,17 @@ pub struct BodyFrame {
     pub cycle: Option<MountedSelf>,
     pub city_four_wheel: Option<ControlledFourWheel>,
 }
-fn supported_sedan(c: &Car) -> bool {
+fn supported_four_wheel(c: &Car) -> bool {
     c.four_wheel().is_some_and(|p| {
-        p.class == sop_core::vehicle::FourWheelClass::Sedan
-            && p.body_style == sop_core::vehicle::BodyStyle::Default
-            && p.variant.as_ref().is_none_or(|v| v.id == "sedan")
+        p.body_style == sop_core::vehicle::BodyStyle::Default
+            && match p.class {
+                sop_core::vehicle::FourWheelClass::Sedan => {
+                    p.variant.as_ref().is_none_or(|v| v.id == "sedan")
+                }
+                // TYPES.van has no VARIANTS entry: its genuine source identity is None.
+                sop_core::vehicle::FourWheelClass::Van => p.variant.is_none(),
+                _ => false,
+            }
     })
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -385,4 +391,36 @@ pub struct VisualInput<'a> {
     pub camera: sop_core::Camera,
     pub dt: f64,
     pub bodies: &'a BodyFrame,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::vehicle::{self, FourWheelClass};
+    #[test]
+    fn source_scope_keeps_actual_base_van_and_existing_sedan_variants() {
+        let car = |class, name| {
+            Car::from_profile(vehicle::profile(class, name).unwrap(), 0., 0., 0.).unwrap()
+        };
+        assert!(supported_four_wheel(&car(FourWheelClass::Van, None)));
+        assert!(supported_four_wheel(&car(
+            FourWheelClass::Sedan,
+            Some("Schade|Avanta|1.4 T")
+        )));
+        assert!(supported_four_wheel(&car(FourWheelClass::Sedan, None)));
+        assert!(!supported_four_wheel(&car(
+            FourWheelClass::Sedan,
+            Some("Schade|Avanta|1.9 D")
+        )));
+        assert!(!supported_four_wheel(&car(FourWheelClass::Suv, None)));
+        assert!(!supported_four_wheel(&Car::new(0., 0., 0.)));
+        let vans: Vec<_> = vehicle::profiles()
+            .filter(|p| p.class == FourWheelClass::Van)
+            .collect();
+        assert_eq!(vans.len(), 1);
+        assert!(
+            vans[0].variant.is_none(),
+            "source Van has no VARIANTS entry"
+        );
+    }
 }

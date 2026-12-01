@@ -1,10 +1,11 @@
-# Controlled city Sedan presentation
+# Controlled city Sedan and Van presentation
 
 This is the bounded NativeProfile using the genuine source pre-formed
 `bodyGeometry('sedan', undefined, true)` from `cars.glb`, with the existing near
 bank's wheels, cabin, glazing, paint and authored hinge tags. It is not the later
 `sedan-street.glb` coachwork or a full source material/reflection/damage claim.
-That formed Sedan remains the next model-detail slice. The original formed Hatch
+The optional formed Sedan family is described in `rust-formed-sedan-forward.md`.
+The original formed Hatch
 and foreground SELF asset/controller are retained separately.
 
 The host must hold the actual private city cabin owner across entry, seating and
@@ -17,11 +18,31 @@ Walker/source actions. The hidden seated Walker uses the controlled body pose
 and support, so old mount-point support cannot stall an active Sedan. An
 unresident parked Hatch uses only its own validated last genuine transform.
 
-Only Default Sedan geometry is admitted here. Named variants retain their exact
+Default Sedan and the genuine base Default Van geometry are admitted here.
+Sedan named variants retain their exact
 source petrol-family `id == "sedan"` and catalogue name/spec; no variant is
 erased or inferred from the mesh. Null is an explicit NativeProfile descriptor,
 not a naturally generated Sedan. Core's private genuine-empty-cabin admission
 and source-compatible save candidate remain separate host gates.
+
+Van has one actual `TYPES.van` catalogue record and no `VARIANTS.van` entry:
+its variant is genuinely null, not an invented model name. Its same-ID packet
+uses the existing complete preformed `bodyGeometry('van', undefined, true)` bank,
+including actual Van wheel mounts, two door hinges, cabin and glazing. It never
+selects Sedan coachwork. `BodyContext` copies the real class; public packet,
+controller and history APIs do not change. The original Hatch stays parked in
+its own foreground slot across Entering/Seated/Exiting and return.
+
+The existing city SELF path resolves `PreparedNearTraffic::get(actual_class)`
+and source `SeatedDrivers.put` from that body's actual cabin layout:
+`[layout[9]-.14, layout[3]+.205, -layout[10], layout[5]]` plus actual rigid body
+matrix and retained registration/donor-height parity. Van's floor and roof
+differ from Sedan's; no Sedan/Hatch anchor, actor or avatar scale is substituted.
+Door, steering, travel, lamp, occupancy and seated-role fields remain genuine
+copied inputs. No renderer clock, resource, binding or hot allocation is added.
+Van NativeCockpit remains unsupported and driving Eye uses the existing chase
+policy. Source full materials/environment/damage and far hinges remain separate
+gaps; CPU packet/seat checks do not qualify a live Van view.
 
 ## Host sequence
 
