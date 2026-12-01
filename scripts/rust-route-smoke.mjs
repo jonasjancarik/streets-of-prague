@@ -386,25 +386,49 @@ async function stop() {
 const fixed=fixedStepper({call,validate:valid,fast});
 const steps=fixed.step;
 const padFixed=padStepper({call,validate:valid});
-function retainedRecovery(before, after) {
+function retainedRecoveryOwners(before, after) {
   assert.deepEqual(after.game,before.game,'GPU recreation changed retained Game');
   assert.deepEqual(after.progress,before.progress,'GPU recreation changed retained progress');
   if(before.facades==null) {
     assert.deepEqual(after.facades,before.facades,'GPU recreation changed facade ownership');
-    return;
+    return [];
   }
   const {tiles:oldTiles,...oldMeta}=before.facades;
   const {tiles:newTiles,...newMeta}=after.facades??{};
   assert.deepEqual(newMeta,oldMeta,'GPU recreation changed facade request/error metadata');
   assert(Array.isArray(oldTiles)&&Array.isArray(newTiles));
   assert.equal(newTiles.length,oldTiles.length,'GPU recreation changed facade ticket count');
-  for(let i=0;i<oldTiles.length;i++) {
-    const {readiness:oldReady,...oldOwner}=oldTiles[i];
+  return oldTiles.map((oldTile,i)=>{
+    const {readiness:oldReady,...oldOwner}=oldTile;
     const {readiness:newReady,...newOwner}=newTiles[i];
     assert.deepEqual(newOwner,oldOwner,'GPU recreation changed facade tickets/resources');
-    assert(oldReady===newReady||(oldReady==='coarse'&&newReady==='fine'),
+    assert(['collision','coarse','fine'].includes(oldReady)&&['collision','coarse','fine'].includes(newReady),
+      'GPU recreation has invalid facade readiness');
+    return [oldReady,newReady];
+  });
+}
+function retainedFacadeReady(before, after) {
+  const rank={collision:0,coarse:1,fine:2};
+  return retainedRecoveryOwners(before,after).every(([oldReady,newReady])=>
+    rank[newReady]>=rank[oldReady]);
+}
+function retainedRecovery(before, after) {
+    assert(retainedFacadeReady(before,after),
       'GPU recreation regressed or unexpectedly changed facade readiness');
+}
+async function awaitRetainedRecovery(before, after) {
+  const until=Date.now()+90000;
+  // Gameplay coarse readiness can precede optional facade reuploads. Preserve
+  // every retained owner/clock check during that real render-only wait.
+  while(!retainedFacadeReady(before,after)) {
+    assert(Date.now()<until,'retained facade recovery timeout');
+    assert(!active.exited,active.log);
+    await sleep(50);
+    after=await call({op:'status'});
   }
+  retainedRecovery(before,after);
+  record('recreated-retained-facade-ready',after);
+  return after;
 }
 function selfTestRecovery() {
   const before={game:{elapsed:0},progress:{clock:43200},facades:{requested:true,errors:[],tiles:[
@@ -420,6 +444,10 @@ function selfTestRecovery() {
     const bad=structuredClone(after);mutate(bad);assert.throws(()=>retainedRecovery(before,bad));
   }
   const bad=structuredClone(before);bad.facades.tiles[1].readiness='collision';
+  assert.equal(retainedFacadeReady(before,bad),false);
+  retainedRecovery(bad,after); // A real initially-collision tile may progress too.
+  const foreign=structuredClone(bad);foreign.facades.tiles[1].ticket.generation++;
+  assert.throws(()=>retainedFacadeReady(before,foreign));
   assert.throws(()=>retainedRecovery(before,bad));
   console.log('Passed CPU recovery ownership and monotonic facade readiness checks; no game/device.');
 }
@@ -697,7 +725,7 @@ try {
     s=await ready('recreated-pages-and-material');
     assert.equal(s.graphics.generation,generation+1);
     assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
-    retainedRecovery(before,s);
+    s=await awaitRetainedRecovery(before,s);
     if(footShadeCheck)s=await waitForFootShade({call,step:steps});
     if(masonryCheck)checkMasonryStatus(s);
     if(metalworkCheck)checkMetalworkStatus(s);
