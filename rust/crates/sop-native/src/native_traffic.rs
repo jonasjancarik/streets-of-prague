@@ -1,6 +1,6 @@
 //! Runnable native ordinary traffic, using the shared source controller/identity.
 //! Main owns graph receipts, ready body assets, camera visibility and update order.
-//! NativeKnownActors omits signals, city parked cars, full crowd population, trams, responders and
+//! NativeKnownActors omits signal rendering, city parked cars, full crowd population, trams, responders and
 //! furniture explicitly; it is not a receipt for the full source world population.
 //! Supply the host-wide 1024-slot CityIds clone; this owner never creates an
 //! allocator. A pending body/world candidate blocks its batch without rerolling.
@@ -30,6 +30,8 @@ use sop_core::{
     vehicle::FourWheelClass,
 };
 use std::{cell::RefCell, sync::Arc};
+#[path = "native_signals.rs"]
+pub mod signals;
 
 const LIFE_RADIUS: f64 = 330.;
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -131,6 +133,7 @@ pub enum Held {
     Paused,
     Ground,
     Uninitialized,
+    Signals,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct Receipt {
@@ -528,6 +531,7 @@ fn cell(x: f64, y: f64) -> Result<[i32; 2], NetworkError> {
 
 pub struct NativeTraffic {
     traffic: Traffic,
+    signals: signals::State,
     ids: CityIds,
     limits: Limits,
     snapshot: Snapshot,
@@ -598,6 +602,7 @@ impl NativeTraffic {
         )?;
         Ok(Self {
             traffic,
+            signals: signals::State::new(graph),
             ids,
             limits,
             snapshot: Snapshot::new(limits),
@@ -637,6 +642,27 @@ impl NativeTraffic {
     }
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
+    }
+    /// Production opts in before initialize; old component callers remain
+    /// explicitly unrequested, not a product all-green fallback.
+    #[allow(dead_code)] // Main owns the forthcoming startup wiring.
+    pub fn require_signals(&mut self) {
+        self.signals.require();
+    }
+    #[allow(dead_code)] // Main owns the forthcoming actual map source installation.
+    pub fn install_signals(
+        &mut self,
+        source: Arc<sop_world::signals::Source>,
+        index: &Arc<sop_world::MapIndex>,
+    ) -> Result<(), NetworkError> {
+        self.signals.install(source, index)
+    }
+    #[allow(dead_code)] // Main supplies one actual progress.Clock.t snapshot per traffic step.
+    pub fn set_signal_time(&mut self, time: f64) -> Result<(), NetworkError> {
+        self.signals.set_time(time)
+    }
+    pub fn signal_status(&self) -> signals::Status {
+        self.signals.status()
     }
     /// Initialization was attempted successfully, including an interrupted
     /// initial batch. Continue those attempts with step(), not initialize().
@@ -864,6 +890,12 @@ impl NativeTraffic {
         if self.initialized {
             return Err(NetworkError::Invalid("native traffic already initialized"));
         }
+        if !self.signals.check(graph, frame.clock)? {
+            return Ok(Receipt {
+                held: Some(Held::Signals),
+                ..Default::default()
+            });
+        }
         if frame.game.paused {
             return Ok(Receipt {
                 held: Some(Held::Paused),
@@ -1046,6 +1078,12 @@ impl NativeTraffic {
         self.retired_mask.fill(None);
         self.check(frame)?;
         self.events.clear();
+        if !self.signals.check(graph, frame.clock)? {
+            return Ok(Receipt {
+                held: Some(Held::Signals),
+                ..Default::default()
+            });
+        }
         if !self.initialized {
             return Ok(Receipt {
                 held: Some(Held::Uninitialized),
@@ -1301,11 +1339,32 @@ impl NativeTraffic {
         }
         let snapshot = &self.snapshot;
         let mut near = |p, r, out: &mut ObstacleBuffer| snapshot.near(p, r, out);
+        let signal_time = self.signals.take_time();
+        let mut signal_queries = signals::Queries::default();
+        let mut signal_query = |route: &sop_core::routing::Route, front, speed| {
+            let source = self
+                .signals
+                .source
+                .as_ref()
+                .ok_or(NetworkError::Invalid("native signal table unavailable"))?;
+            let time =
+                signal_time.ok_or(NetworkError::Invalid("native signal clock unavailable"))?;
+            // Current source-ordinary agents have no reckless producer.
+            let result = source
+                .catalogue()
+                .ahead(graph, route, front, speed, time, false)?;
+            signal_queries.add(result);
+            Ok(result)
+        };
         let mut inputs = ControllerInputs {
             near: &mut near,
             external_cars: &self.external,
             emergencies: &[],
-            signals: SignalProvider::Absent,
+            signals: if self.signals.source.is_some() {
+                SignalProvider::Query(&mut signal_query)
+            } else {
+                SignalProvider::Absent
+            },
         };
         for a in self.traffic.agents() {
             let v = a.vehicle();
@@ -1345,6 +1404,7 @@ impl NativeTraffic {
                     .ok_or(NetworkError::Limit("native retired slots"))? = Some(actor);
             }
         }
+        self.signals.queries = signal_queries;
         self.traffic.track_support_guarded(world, &mut admitted)?;
         self.steps += 1;
         let mut receipt = Receipt {
@@ -1743,7 +1803,7 @@ impl NativeTraffic {
             })
             .collect();
         serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","full_crowd_population","trams","responders","furniture"],
-            "profiles":profiles,
+            "profiles":profiles,"signals":self.signal_status(),
             "people_snapshot":self.people.len(),"cycles":self.cycle_poses,"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),

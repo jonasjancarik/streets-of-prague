@@ -16,6 +16,53 @@ without signal rows; missing files, fetch failures, malformed data and resource
 errors remain distinct caller errors. They must not be changed into an empty
 table or an all-green/all-red placeholder.
 
+## Native adapter
+
+The additive `native_traffic::signals::prepare(index_arc, &graph_budget, raw)`
+can run on the cold IO worker. Move a clone of the actual
+`Navigation.drive.budget()` into that worker; do not make a parallel budget or
+graph. Source retains one extra handle to that same reservation owner and
+`uses_budget` compares Arc identity through `GraphBudget::same_owner`. The
+native install verifies both the map-index and existing traffic budget owners.
+
+For each new production NativeTraffic owner, call `require_signals()` before
+initialization. After the genuine file succeeds, install its retained Arc once
+with `install_signals(source_arc, &index_arc)`. `signal_status().ready` means the
+table is installed; do not reinstall based on `time_ready`. Installing the same
+Arc again is idempotent, while a different source owner or foreign map/budget is
+rejected before replacement. Existing no-signal component APIs remain explicitly
+unrequested and retain their prior behavior. Production startup must keep the
+actual fetch/decode error and withhold population/initialization/movement until
+the required source is ready; this adapter performs no file/network IO.
+
+Immediately before initialize or each advancing traffic update, call
+`set_signal_time(progress.clock.t)`. The finite week-clock value must equal the
+existing `Frame.clock`. A requested missing table or missing fresh time returns
+`Held::Signals` before RNG, actor initialization or movement. Paused/ground holds
+preserve a supplied token; an actual controller advance consumes it, so omission
+on the next step cannot silently reuse the old phase. Every agent query borrows
+the same table, graph and time with source ordinary `reckless=false`; no per-car
+Arc clones, scratch allocation, clock or RNG are introduced. Held steps clear
+transient event/honk outputs rather than replaying them. Existing latched fatal
+faults remain errors and cannot be masked by a later missing-time hold.
+
+`NativeTraffic.status().signals` and the Copy `signal_status()` expose requested,
+ready, time_ready, supplied_time, last_time, source_hash, counts,
+source_cpu_bytes, adapter_bytes and last advancing-frame queries
+`{queried, held, stopping, nearest}`. Source CPU bytes are shared ownership,
+including the source Arc control block; count them once even if Main also
+retains that Arc. Its core table is already charged to the actual Navigation
+GraphBudget. Adapter bytes describe its fixed inline state separately.
+
+Two CPU NativeTraffic tests exercise missing/foreign/stale input lifecycle and
+an ordinary same-ID actor stopping at the first genuine mapped stop line, then
+resuming after actual Clock.advance reaches source green. The movement test
+uses the owned-body step path, real source lane/connector geometry and explicit
+flat reference support; it does not certify native Prague heights, GPU views,
+audible output or a live junction. Existing NativeTraffic component tests retain
+the explicitly unrequested path. Main installation and real scene acceptance
+remain integration-owner work.
+
 The existing controller's Query callback can use:
 
 ```rust,ignore

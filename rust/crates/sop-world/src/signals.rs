@@ -125,6 +125,7 @@ fn phase(n: f64) -> Result<u8> {
 }
 pub struct Source {
     index: Arc<MapIndex>,
+    budget: GraphBudget,
     catalogue: Catalogue,
     hash: [u8; 32],
     preparation: usize,
@@ -183,6 +184,7 @@ impl Source {
         ensure!(preparation <= MAX_PREP, "signal decode/output overlap cap");
         Ok(Self {
             index: index_owner,
+            budget: budget.clone(),
             catalogue,
             hash: sha256(bytes),
             preparation,
@@ -190,6 +192,9 @@ impl Source {
     }
     pub fn owns(&self, index: &Arc<MapIndex>) -> bool {
         Arc::ptr_eq(&self.index, index)
+    }
+    pub fn uses_budget(&self, budget: &GraphBudget) -> bool {
+        self.budget.same_owner(budget)
     }
     pub fn catalogue(&self) -> &Catalogue {
         &self.catalogue

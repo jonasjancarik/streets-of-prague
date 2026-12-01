@@ -22,6 +22,9 @@ fn actual_source_catalogue_retains_every_pole_crossing_phase_and_map_provenance(
     let bytes = f["raw_json"].as_str().unwrap().as_bytes();
     let c = Source::decode(Arc::clone(&index), bytes, &budget).unwrap();
     assert!(c.owns(&index));
+    assert!(c.uses_budget(&budget));
+    assert!(c.uses_budget(&budget.clone()));
+    assert!(!c.uses_budget(&GraphBudget::new(GraphLimits::default())));
     assert!(!c.owns(&Arc::new((*index).clone())));
     assert_eq!(c.source_hash(), sha256(bytes));
     let digest = c

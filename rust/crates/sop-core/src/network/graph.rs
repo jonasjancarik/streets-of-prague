@@ -49,6 +49,10 @@ struct Budget {
 #[derive(Clone, Debug)]
 pub struct GraphBudget(Arc<Budget>);
 impl GraphBudget {
+    /// Identity of the existing shared graph reservation owner, not its usage.
+    pub fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
     pub fn limits(&self) -> GraphLimits {
         self.0.limits
     }
