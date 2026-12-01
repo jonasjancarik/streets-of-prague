@@ -1,10 +1,10 @@
-//! Source missions.ts card() for the actual taxi controller. Presentation only.
+//! Source missions.ts card() for the actual Taxi/classic Courier scheduler.
 use super::native_mission_dialog::{Error, MAX_NAME, empty_rows, place_name, text, wrap};
 use sop_app::persistence::preferences::Lang;
 use sop_core::{
     interaction::distance,
     money::js_round,
-    taxi_mission::{Event, Failure, Plan, Snapshot, State as MissionState},
+    taxi_mission::{Event, Failure, Family, Plan, Snapshot, State as MissionState},
 };
 use std::fmt::{self, Write};
 pub const ROWS: usize = 8;
@@ -23,7 +23,7 @@ impl Note {
             Event::NoWork => Some(Self::NoWork),
             Event::GaveUp => Some(Self::GaveUp),
             Event::Failed(reason) => Some(Self::Failed(reason)),
-            Event::Done { paid, .. } => Some(Self::Done { paid }),
+            Event::Done { paid, .. } | Event::CourierDone { paid, .. } => Some(Self::Done { paid }),
             _ => None,
         }
     }
@@ -78,9 +78,11 @@ enum NoteKey {
 struct Cache {
     lang: Lang,
     state: MissionState,
+    family: Option<Family>,
     from: Name,
     to: Name,
     offer: Option<i64>,
+    minutes: Option<u64>,
     step: Option<usize>,
     steps: usize,
     left: Option<u64>,
@@ -168,12 +170,35 @@ impl State {
                 }
             }
             MissionState::Offer => {
-                self.scratch[0].push_str(text(
-                    k.lang,
-                    "Taxi dispatch - job offer",
-                    "Dispečink taxi - nabídka práce",
-                ));
-                if cs {
+                let family = k.family.ok_or(Error::Invalid)?;
+                self.scratch[0].push_str(match family {
+                    Family::Taxi => text(
+                        k.lang,
+                        "Taxi dispatch - job offer",
+                        "Dispečink taxi - nabídka práce",
+                    ),
+                    Family::Courier => text(
+                        k.lang,
+                        "Fofr dispatch - job offer",
+                        "Dispečink Fofru - nabídka práce",
+                    ),
+                });
+                if family == Family::Courier {
+                    let minutes = k.minutes.ok_or(Error::Invalid)?;
+                    if cs {
+                        write!(
+                            self.text,
+                            "Balík k vyzvednutí: {}. Doručit do {minutes} min: {}.",
+                            k.from, k.to
+                        )
+                    } else {
+                        write!(
+                            self.text,
+                            "A parcel is waiting at {}. It has to be at {} within {minutes} min.",
+                            k.from, k.to
+                        )
+                    }
+                } else if cs {
                     write!(
                         self.text,
                         "Zákazník čeká tady: {}. Chce odvézt sem: {}.",
@@ -201,15 +226,25 @@ impl State {
                 .expect("String write");
             }
             MissionState::On => {
-                self.scratch[0].push_str(text(k.lang, "Taxi fare", "Taxikaření"));
+                let family = k.family.ok_or(Error::Invalid)?;
+                let title = match family {
+                    Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
+                    Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
+                };
+                self.scratch[0].push_str(title);
                 let step = k.step.ok_or(Error::Invalid)?;
                 if k.steps == 3 && step == 0 {
-                    self.text.push_str(text(k.lang, "Taxi fare", "Taxikaření"));
+                    self.text.push_str(title);
                 } else if step == k.steps - 2 {
                     write!(
                         self.text,
                         "{}{}",
-                        text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
+                        match family {
+                            Family::Taxi =>
+                                text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
+                            Family::Courier =>
+                                text(k.lang, "Pick up the parcel at ", "Vyzvedni balík: "),
+                        },
                         k.from
                     )
                     .expect("String write");
@@ -217,7 +252,12 @@ impl State {
                     write!(
                         self.text,
                         "{}{}",
-                        text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
+                        match family {
+                            Family::Taxi =>
+                                text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
+                            Family::Courier =>
+                                text(k.lang, "Bring the parcel to ", "Doruč balík: "),
+                        },
                         k.to
                     )
                     .expect("String write");
@@ -276,6 +316,20 @@ impl Cache {
             return Err(Error::Invalid);
         }
         let empty = Name::new("")?;
+        let family = if s.state == MissionState::Idle {
+            None
+        } else {
+            Some(i.plan.ok_or(Error::Invalid)?.family())
+        };
+        let minutes = if s.state == MissionState::Offer && family == Some(Family::Courier) {
+            let limit = i.plan.ok_or(Error::Invalid)?.dropoff_limit;
+            if !limit.is_finite() || limit < 0. {
+                return Err(Error::Invalid);
+            }
+            Some(seconds(limit / 60., true)?)
+        } else {
+            None
+        };
         let (from, to, pay) = if s.state == MissionState::Idle {
             (empty, empty, 0)
         } else {
@@ -339,9 +393,11 @@ impl Cache {
         Ok(Self {
             lang: i.lang,
             state: s.state,
+            family,
             from,
             to,
             offer,
+            minutes,
             step: s.step,
             steps: s.steps,
             left,

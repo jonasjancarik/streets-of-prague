@@ -73,6 +73,12 @@ impl taxi::Host<u64> for Host {
     fn rng(&mut self) -> Result<f64, taxi::Error> {
         Ok(0.)
     }
+    fn pubs_standing(&mut self) -> Result<f64, taxi::Error> {
+        Ok(0.)
+    }
+    fn classic_courier(&mut self) -> Result<(), taxi::Error> {
+        Ok(())
+    }
     fn preflight_accept(&mut self, _: &taxi::Plan, _: bool) -> Result<(), taxi::Error> {
         Err(taxi::Error::Unready(
             "no passenger consumer in text carrier",
@@ -108,15 +114,21 @@ impl taxi::Host<u64> for Host {
     }
 }
 fn offer(a: &str, b: &str) -> taxi::TaxiMission<u64, ()> {
+    offer_family(a, b, taxi::Family::Taxi)
+}
+fn offer_family(a: &str, b: &str, family: taxi::Family) -> taxi::TaxiMission<u64, ()> {
     let mut m = taxi::TaxiMission::new(Default::default()).unwrap();
+    if family == taxi::Family::Courier {
+        m.enable_classic_courier_after_stop(0.).unwrap();
+    }
     let mut h = Host::new(a, b);
     assert!(
         m.key(
             taxi::Key::J,
             taxi::Input {
                 me: [0., 0.],
-                vehicle: Some(taxi::Vehicle::Taxi),
-                car: Some(taxi::Car { key: 2 }),
+                vehicle: (family == taxi::Family::Taxi).then_some(taxi::Vehicle::Taxi),
+                car: (family == taxi::Family::Taxi).then_some(taxi::Car { key: 2 }),
                 busy: false,
                 allowed: true
             },
@@ -125,6 +137,7 @@ fn offer(a: &str, b: &str) -> taxi::TaxiMission<u64, ()> {
         .unwrap()
     );
     assert_eq!(m.snapshot().state, taxi::State::Offer);
+    assert_eq!(m.plan().unwrap().family(), family);
     m
 }
 fn input<'a>(
@@ -397,4 +410,172 @@ fn bounded_text_and_cached_normal_frame_and_dialog_reads_allocate_nothing() {
     s.left = Some(f64::NAN);
     assert!(h.rows(input(&s, Some(p), Lang::Cs)).is_err());
     assert_eq!(before, h.rebuilds());
+}
+
+#[test]
+fn classic_courier_uses_source_contact_briefing_and_two_explicit_acknowledgements() {
+    let m = offer_family("Main Station", "Prague Castle", taxi::Family::Courier);
+    let plan = m.plan().unwrap();
+    assert!(matches!(
+        dialog::Prepared::taxi_text(plan, Lang::En),
+        Err(dialog::Error::Invalid)
+    ));
+    assert!(matches!(
+        dialog::Prepared::taxi(7, plan, Lang::Cs),
+        Err(dialog::Error::Invalid)
+    ));
+    for lang in [Lang::En, Lang::Cs] {
+        let mut d = dialog::State::default();
+        let lease = d
+            .play(
+                dialog::Prepared::job_text(plan, lang)
+                    .unwrap()
+                    .bind_run(7)
+                    .unwrap(),
+            )
+            .unwrap();
+        let line = d.current_line().unwrap();
+        assert_eq!(line.who, "courier");
+        assert_eq!(
+            line.name,
+            if lang == Lang::En {
+                "Fofr dispatch"
+            } else {
+                "Dispečink Fofru"
+            }
+        );
+        assert_eq!(
+            line.text,
+            if lang == Lang::En {
+                taxi::COURIER_BRIEFING[0]
+            } else {
+                "Nová tvář? To nevadí. Fofr doveze cokoli kamkoli a nikdo se neptá jak."
+            }
+        );
+        fitted(d.rows());
+        assert!(d.handle(dialog::Key::Other));
+        assert_eq!(d.completion(&lease), Ok(dialog::Completion::Pending));
+        d.handle(dialog::Key::E);
+        assert_eq!(d.completion(&lease), Ok(dialog::Completion::Pending));
+        let expected = if lang == Lang::En {
+            "Pick the parcel up at Main Station and get it to Prague Castle. On foot, by bike, by car: your business. Late is ours."
+        } else {
+            "Balík čeká tady: Hlavní nádraží. Patří sem: Pražský hrad. Pěšky, na kole, autem, to je tvoje věc. Zpoždění je naše."
+        };
+        assert_eq!(d.current_line().unwrap().text, expected);
+        fitted(d.rows());
+        d.handle(dialog::Key::E);
+        assert_eq!(d.end(lease), Ok(dialog::Completion::Finished));
+        let direct = dialog::Prepared::job(8, plan, lang).unwrap();
+        let next = d.play(direct).unwrap();
+        assert_eq!(d.end(next), Ok(dialog::Completion::Cancelled));
+    }
+    assert_eq!(
+        m.snapshot().state,
+        taxi::State::Offer,
+        "text never accepts or finishes a Source job"
+    );
+}
+
+#[test]
+fn courier_card_uses_actual_family_minutes_goals_and_core_note_clock() {
+    let m = offer_family("Main Station", "Prague Castle", taxi::Family::Courier);
+    let p = m.plan().unwrap();
+    let taxi = offer("Main Station", "Prague Castle");
+    let mut h = hud::State::default();
+    for lang in [Lang::En, Lang::Cs] {
+        let rows = h.rows(input(&m.snapshot(), Some(p), lang)).unwrap();
+        fitted(rows);
+        let body = rows[1..6].join(" ");
+        let minutes = (p.dropoff_limit / 60.).ceil() as u64;
+        if lang == Lang::En {
+            assert_eq!(rows[0], "Fofr dispatch - job offer");
+            assert!(body.contains(&format!("within {minutes} min.")));
+        } else {
+            assert_eq!(rows[0], "Dispečink Fofru - nabídka práce");
+            assert!(body.contains(&format!("Doručit do {minutes} min:")));
+            assert!(body.contains("Hlavní nádraží"));
+        }
+        assert!(rows[7].starts_with("J ") && rows[7].contains("K "));
+        let mut s = on();
+        // Same displayed progress/names/pay; changing only actual Plan.family
+        // must not reuse a Taxi goal from the previous cached card.
+        h.rows(input(&s, taxi.plan(), lang)).unwrap();
+        let rows = h.rows(input(&s, Some(p), lang)).unwrap();
+        assert_eq!(
+            rows[0],
+            if lang == Lang::En {
+                "Courier run"
+            } else {
+                "Kurýrní zásilka"
+            }
+        );
+        assert!(rows[1].starts_with(if lang == Lang::En {
+            "Pick up the parcel at "
+        } else {
+            "Vyzvedni balík: "
+        }));
+        s.step = Some(2);
+        let rows = h.rows(input(&s, Some(p), lang)).unwrap();
+        assert!(rows[1].starts_with(if lang == Lang::En {
+            "Bring the parcel to "
+        } else {
+            "Doruč balík: "
+        }));
+        fitted(rows);
+        s.step = Some(0);
+        assert_eq!(
+            h.rows(input(&s, Some(p), lang)).unwrap()[1],
+            if lang == Lang::En {
+                "Courier run"
+            } else {
+                "Kurýrní zásilka"
+            }
+        );
+        s.steps = 2;
+        assert!(
+            h.rows(input(&s, Some(p), lang)).unwrap()[1].starts_with(if lang == Lang::En {
+                "Pick up the parcel at "
+            } else {
+                "Vyzvedni balík: "
+            })
+        );
+    }
+    let mut s = on();
+    s.state = taxi::State::Idle;
+    s.note_left = 6.;
+    let mut i = input(&s, None, Lang::Cs);
+    i.note = hud::Note::from_event(&taxi::Event::<u64>::CourierDone {
+        paid: 150.,
+        courier_rep: 4.,
+    });
+    assert_eq!(h.rows(i).unwrap()[0], "Hotovo: 150 Kč");
+    s.note_left = 0.;
+    assert_eq!(
+        h.rows(input(&s, None, Lang::Cs)).unwrap()[0],
+        "J  hledat práci"
+    );
+}
+
+#[test]
+fn cached_courier_card_and_dialog_reads_do_not_allocate_or_rebuild() {
+    let m = offer_family("Újezd", "Karlovo náměstí", taxi::Family::Courier);
+    let p = m.plan().unwrap();
+    let s = on();
+    let mut h = hud::State::default();
+    h.rows(input(&s, Some(p), Lang::Cs)).unwrap();
+    let before = h.rebuilds();
+    let mut d = dialog::State::default();
+    let lease = d
+        .play(dialog::Prepared::job(1, p, Lang::Cs).unwrap())
+        .unwrap();
+    ALLOCS.with(|a| a.set(Some(0)));
+    for _ in 0..100 {
+        fitted(h.rows(input(&s, Some(p), Lang::Cs)).unwrap());
+        fitted(d.rows());
+        assert_eq!(d.completion(&lease), Ok(dialog::Completion::Pending));
+    }
+    let allocations = ALLOCS.with(|a| a.replace(None)).unwrap();
+    assert_eq!(allocations, 0);
+    assert_eq!(h.rebuilds(), before);
 }
