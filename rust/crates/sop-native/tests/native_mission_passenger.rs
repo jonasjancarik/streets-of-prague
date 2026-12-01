@@ -283,6 +283,11 @@ fn actual_hand_parcel_uses_same_eligibility_overlay_actor_release_and_pending_cl
     );
     let appearance = crowd.pending().unwrap().appearance;
     let before = draws.get();
+    assert!(matches!(
+        h.preflight_end(&mut ctx!()),
+        Err(Error::Unready(_))
+    ));
+    assert_eq!(draws.get(), before);
     assert_eq!(appearance.look.hex[0], 0xdf921e);
     assert!(matches!(
         h.end_step(1, PassengerStep::Pickup, &mut ctx!(), &mut carried),
@@ -291,6 +296,8 @@ fn actual_hand_parcel_uses_same_eligibility_overlay_actor_release_and_pending_cl
     assert!(h.owns());
     assert_eq!(draws.get(), before);
     ready.person = true;
+    h.preflight_end(&mut ctx!()).unwrap();
+    assert_eq!(draws.get(), before);
     h.tick(1, PassengerStep::Pickup, p, &mut ctx!()).unwrap();
     assert_eq!(draws.get(), before);
     assert!(crowd.pending().is_none());

@@ -359,6 +359,35 @@ impl NativeCrowd {
         self.prepared = false;
         self.refresh(world)
     }
+    /// Pure cleanup availability for the SAME retained constructor. Does not
+    /// restore/adopt it, consume RNG or borrow another actor's staging slot.
+    pub(crate) fn contact_cleanup_ready(
+        &self,
+        t: &MissionToken,
+        world: &impl Ground,
+        ready: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<bool, NetworkError> {
+        self.check_mission(t)?;
+        if self.pending_mission != Some(t.serial) {
+            return Ok(true);
+        }
+        let r = self.mission.as_ref().expect("validated reservation");
+        if r.parked.is_some() && self.core.pending().is_some() {
+            return Ok(false);
+        }
+        let p = r
+            .parked
+            .as_ref()
+            .map(|p| p.person())
+            .or_else(|| self.core.pending())
+            .ok_or(NetworkError::Invalid(
+                "missing retained contact constructor",
+            ))?;
+        if support(world, p)?.is_none() {
+            return Ok(false);
+        }
+        Ok(ready(p))
+    }
     /// Same actor remains in Crowd; only its Source contact role is released.
     pub(crate) fn release_contact_mission(
         &mut self,

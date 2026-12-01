@@ -186,6 +186,21 @@ impl NativeMissionHandoff {
     pub fn exchanged(&self, step: PassengerStep) -> bool {
         self.exchanged[index(step)]
     }
+    /// Call before Core stop/confirmed give-up mutates the scheduler. A real
+    /// temporary readiness refusal must not fuse it or abandon construction.
+    pub fn preflight_end<G: Ground>(&self, c: &mut Context<'_, G>) -> Result<(), Error> {
+        if self.pending.is_some()
+            && !c
+                .crowd
+                .contact_cleanup_ready(self.token()?, c.ground, &mut |p| c.render.person(p))
+                .map_err(net)?
+        {
+            return Err(Error::Unready(
+                "pending handoff release needs actual appearance/support",
+            ));
+        }
+        Ok(())
+    }
     pub fn reserve<G: Ground>(&mut self, plan: &Plan, c: &mut Context<'_, G>) -> Result<(), Error> {
         point(plan, PassengerStep::Pickup)?;
         if self.owns() {
