@@ -206,6 +206,7 @@ enum Event {
         Option<Arc<sop_world::models::avatar::PreparedAvatar>>,
         Option<Result<Box<native_near_traffic::Prepared>, String>>,
         Option<Arc<native_cycle_view::CycleAssets>>,
+        Option<Arc<native_people_view::Assets>>,
         Option<Result<Box<native_departures_io::Loaded>, String>>,
         Option<Result<Arc<native_bin_assets::Prepared>, String>>,
         Option<Result<Arc<sop_world::models::signal_heads::PreparedSignalHeads>, String>>,
@@ -453,6 +454,7 @@ struct App {
     camera_random: sop_core::random::SessionRandom,
     crowd_visuals: Option<native_crowd_view::CivilianView>,
     cycle_visuals: Option<native_cycle_view::CycleView>,
+    people_visuals: Option<native_people_view::PeopleView>,
     cycle_contacts: Option<native_motion_bridge::cycles::NativeCycleContacts>,
     cycle_error: Option<String>,
     departures: native_departures::State,
@@ -1531,6 +1533,9 @@ impl App {
             self.cycle_contacts.take(),
             std::mem::replace(&mut self.cycle_visuals, cycles),
         );
+        if let Some(people) = &mut self.people_visuals {
+            people.reset();
+        }
         self.radio_remembered = car_key
             .zip(prepared.remembered_station.source_value())
             .map(|(key, station)| (key, station, radio_data));
@@ -2286,7 +2291,7 @@ impl App {
                     .as_ref()
                     .context("shared city IDs absent")?
                     .clone();
-                self.city_crowd = Some(if self.options.cycles {
+                self.city_crowd = Some(if self.options.cycles || self.people_visuals.is_some() {
                     native_crowd::NativeCrowd::new_with_capacity(
                         &stream.navigation.walk,
                         ids,
@@ -3054,6 +3059,7 @@ impl App {
         let prepare_city = self.options.traffic;
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
+        let people_source = self.people_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
         let formed_sedan_source = self.formed_sedan_source.clone();
         let formed_coupe_source = self.formed_coupe_source.clone();
@@ -3330,6 +3336,12 @@ impl App {
                     renderer.install_simple_people(ready, model)?;
                     let ready = renderer.prepare_ground_bags(&source.parts).await?;
                     renderer.install_ground_bags(ready, &source.parts)?;
+                }
+                if let Some(source) = people_source {
+                    anyhow::ensure!(!renderer.simple_people_ready(), "two simple-person source owners");
+                    let model = &mvp.as_ref().context("extra Crowd model absent")?.avatar;
+                    let ready = renderer.prepare_simple_people(model, &source.figures).await?;
+                    renderer.install_simple_people(ready, model)?;
                 }
                 let mut near_traffic_error=None;
                 let mut formed_sedan_error=None;
@@ -3655,6 +3667,7 @@ impl App {
             self.gpu.as_deref_mut(),
             self.crowd_visuals.as_ref(),
             self.cycle_visuals.as_mut(),
+            self.people_visuals.as_ref(),
             self.mvp.as_deref(),
             self.cycle_error.as_deref(),
             self.foreground_bodies.as_ref(),
@@ -3821,6 +3834,8 @@ impl App {
         record["signal_heads"] = self.signal_heads_status();
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["crowd"] = self.crowd_status();
+        record["extra_people"] = self.people_status();
+        record["mission_places"] = self.mission_places_status();
         record["near_traffic"] = self.near_traffic_status();
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
@@ -4135,6 +4150,14 @@ impl App {
             "places":self.mission_places.as_ref().map(|p|p.items().len()),
             "cpu_bytes":self.mission_places.as_ref().map(|p|p.retained_bytes()),
             "taxi_admitted":false})
+    }
+    fn people_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.crowd && !self.options.cycles,
+            "state":self.people_visuals.as_ref().map(|p|p.status()),
+            "prepared_cpu_bytes":self.people_visuals.as_ref().map(|p|p.assets.retained_bytes()),
+            "view_cpu_bytes":self.people_visuals.as_ref().map(|p|p.retained_bytes()),
+            "gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready()),
+            "render":self.gpu.as_ref().and_then(|g|g.renderer.simple_people_status())})
     }
     fn cycle_status(&self) -> serde_json::Value {
         let renderer = self.gpu.as_ref().map(|g| &g.renderer);
@@ -4728,7 +4751,25 @@ impl App {
             .err()
             .map(|error| format!("{error:#}"));
     }
+    fn refresh_people_view(&mut self) -> Result<()> {
+        let (Some(view), Some(mvp), Some(gpu)) = (
+            self.people_visuals.as_mut(), self.mvp.as_ref(), self.gpu.as_ref(),
+        ) else { return Ok(()); };
+        view.update(
+            &mvp.avatar,
+            self.city_crowd.iter().flat_map(|c|c.poses()).map(|p|native_people_view::PersonPose {
+                id:p.id, appearance:p.appearance, rider_seed:p.rider_seed,
+                animation:p.animation, transform:p.transform, held:p.held,
+            }),
+            native_people_view::Input { street:self.game.view != View::Overhead },
+            gpu.renderer.simple_people_ready(),
+        )?;
+        Ok(())
+    }
     fn refresh_cycle_view(&mut self, dt: f64) -> Result<()> {
+        if !self.options.cycles {
+            return self.refresh_people_view();
+        }
         let (
             Some(view),
             Some(traffic),
@@ -4832,6 +4873,7 @@ impl App {
         gpu: Option<&mut Gpu>,
         civilian: Option<&native_crowd_view::CivilianView>,
         cycles: Option<&mut native_cycle_view::CycleView>,
+        people: Option<&native_people_view::PeopleView>,
         mvp: Option<&Mvp>,
         error: Option<&str>,
         bodies: Option<&presentation::BodyFrame>,
@@ -4869,6 +4911,9 @@ impl App {
                 }
             }
         } else {
+            if let Some(people) = people {
+                people.render(&mut gpu.renderer, &mvp.context("extra Crowd model absent")?.avatar)?;
+            }
             civilian.render(&mut gpu.renderer)
         }
     }
@@ -4879,6 +4924,7 @@ impl App {
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
             value["mission_places"] = self.mission_places_status();
+            value["extra_people"] = self.people_status();
             value["graphics"] = serde_json::json!({
                 "generation": self.generation,
                 "ready": self.gpu.is_some(),
@@ -5578,6 +5624,7 @@ impl ApplicationHandler<Event> for App {
                 civilian_source,
                 near_source,
                 cycle_source,
+                people_source,
                 departures,
                 bin_source,
                 signal_head_source,
@@ -5606,6 +5653,15 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 self.crowd_visuals = civilian_source.map(native_crowd_view::CivilianView::new);
+                if let Some(source) = people_source {
+                    match native_people_view::PeopleView::new(source, &mvp.avatar) {
+                        Ok(view) => self.people_visuals = Some(view),
+                        Err(error) => {
+                            self.fail(event_loop, format!("extra Crowd source: {error:#}"));
+                            return;
+                        }
+                    }
+                }
                 if let Some(source) = cycle_source {
                     match native_cycle_view::CycleView::new(
                         source,
@@ -6403,6 +6459,7 @@ impl ApplicationHandler<Event> for App {
                     self.gpu.as_deref_mut(),
                     self.crowd_visuals.as_ref(),
                     self.cycle_visuals.as_mut(),
+                    self.people_visuals.as_ref(),
                     self.mvp.as_deref(),
                     self.cycle_error.as_deref(),
                     self.foreground_bodies.as_ref(),
@@ -6939,6 +6996,14 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
+                let people_source = if prepare_crowd && !prepare_cycles {
+                    Some(native_people_view::Assets::prepare(
+                        &mvp.avatar,
+                        &model_assets.read("figures.glb").await?,
+                    )?)
+                } else {
+                    None
+                };
                 let near_source = if let Some(path) = near_cache {
                     Some(
                         native_near_traffic::prepare(&path, &model_assets)
@@ -6980,6 +7045,7 @@ fn main() -> Result<()> {
                     civilian_source,
                     near_source,
                     cycle_source,
+                    people_source,
                     departures,
                     bin_source,
                     signal_head_source,
@@ -7123,6 +7189,7 @@ fn main() -> Result<()> {
         camera_random: Default::default(),
         crowd_visuals: None,
         cycle_visuals: None,
+        people_visuals: None,
         cycle_contacts: None,
         cycle_error: None,
         departures: Default::default(),
