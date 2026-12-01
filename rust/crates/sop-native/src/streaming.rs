@@ -19,6 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 use winit::event_loop::EventLoopProxy;
+mod r1_upgrade;
+pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 
 /// Source Photo terrain is optional support interest, never a gameplay gate.
 pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
@@ -56,11 +58,13 @@ pub struct Streaming {
     shade_revision:u64,
     wire_backpressure: Option<&'static str>,
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
+    upgrades: r1_upgrade::State,
 }
 impl Drop for Streaming {
     fn drop(&mut self) {
         self.navigation.cancel_metadata();
         self.wires.cancel_all();
+        self.upgrades.cancel_worker();
         self.shades.cancel_all();
         for cancel in self.physics_jobs.values(){cancel.store(true,std::sync::atomic::Ordering::Release);}
     }
@@ -387,6 +391,7 @@ impl Streaming {
             shade_revision:u64::MAX,
             wire_backpressure: None,
             physics_jobs: BTreeMap::new(),
+            upgrades: Default::default(),
         })
     }
     pub fn physics_tile_complete(&mut self,ticket:Ticket) {self.physics_jobs.remove(&ticket);}
@@ -394,7 +399,7 @@ impl Streaming {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
             "captured_worker_reservation_bytes":self.physics_jobs.len()*sop_world::tile_job::physics_budget::WORKER_BYTES,
             "cache_cpu_bytes_including_temporary":self.cache.counts().cpu_bytes,
-            "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count()})
+            "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count(),"upgrade":self.r1_upgrade_status()})
     }
     pub fn invalidate(&mut self) {
         self.last_demand = None;
@@ -456,6 +461,12 @@ impl Streaming {
             load_target,
             activity_target,
         } = view;
+        let mut bytes_left = 4 * 1024 * 1024;
+        if let Some(p)=physics.as_deref_mut() {
+            #[cfg(feature="rapier-physics")]
+            p.retire_unused()?;
+            self.update_r1_upgrade(p,renderer,&mut bytes_left)?;
+        }
         if self
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
@@ -515,6 +526,10 @@ impl Streaming {
                 Some(self.navigation.retained_graph_bytes()),
             );
         }
+        if let Some(p)=physics.as_deref_mut() {
+            let other=self.wires.pending_jobs()+self.shades.pending_jobs()+p.pending_jobs();
+            self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy)?;
+        }
         if let Some(p)=physics.as_deref_mut()
             && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs())? {
             crate::native_physics_io::start_cook(work,runtime,proxy);
@@ -523,6 +538,7 @@ impl Streaming {
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
         let mut reserved=0;
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
+            if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()) {return false;}
             if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){return true;}
             if reserved==permits.len(){return false;}
             let Some(permit)=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES) else{return false;};
@@ -555,7 +571,6 @@ impl Streaming {
         }
         if external==0 {self.start_wire_job(runtime,proxy)?;}
         self.start_foot_shade(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
-        let mut bytes_left = 4 * 1024 * 1024;
         let mut ready: Vec<_> = self
             .cache
             .residents()

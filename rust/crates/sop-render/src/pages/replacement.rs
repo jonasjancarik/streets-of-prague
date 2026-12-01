@@ -13,6 +13,9 @@ fn tickets(old: Ticket, next: Ticket) -> anyhow::Result<()> {
     Ok(())
 }
 impl Renderer {
+    pub fn tile_page_bytes(&self, ticket: Ticket) -> Option<u64> {
+        self.pages.get(&ticket).map(Page::bytes)
+    }
     pub fn check_tile_replacement(
         &self,
         old: Ticket,

@@ -2,16 +2,17 @@
 //! while a separately-ticketed candidate shares the existing job/byte limits.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Replacement {
     old: Ticket,
     next: Ticket,
+    scope: std::sync::Weak<AtomicUsize>,
 }
 impl Replacement {
-    pub fn old(self) -> Ticket {
+    pub fn old(&self) -> Ticket {
         self.old
     }
-    pub fn next(self) -> Ticket {
+    pub fn next(&self) -> Ticket {
         self.next
     }
 }
@@ -23,7 +24,67 @@ pub struct ReplacementCommit<'a, T> {
     cpu_bytes: usize,
     gpu_bytes: usize,
 }
+/// Candidate storage is already covered by this cache's live worker permit.
+/// Publication transfers its retained charge and destroys the old payload
+/// before the remainder of that permit can be released by the caller.
+pub struct ReservedReplacementCommit<'a, T> {
+    commit: ReplacementCommit<'a, T>,
+    permit: &'a mut TemporaryCpu,
+}
 impl<T> Cache<T> {
+    /// Cold replacement-only backpressure. Required/gameplay/camera owners are
+    /// protected by the caller in addition to the cache's required flag. This
+    /// only proposes retirements; consumer hooks must run before actual drop.
+    pub fn replacement_room_candidates(
+        &self,
+        bytes: usize,
+        protected: impl Fn(TileId) -> bool,
+    ) -> Option<Vec<Ticket>> {
+        if self.entries.len() > 64 {
+            return None;
+        }
+        let used = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
+            + self.temporary_cpu.load(Ordering::Acquire);
+        let need = bytes.saturating_sub(self.budget.cpu_bytes.saturating_sub(used));
+        if need == 0 {
+            return Some(Vec::new());
+        }
+        let mut optional: Vec<_> = self
+            .entries
+            .values()
+            .filter(|e| {
+                !e.demand.required
+                    && e.payload.is_some()
+                    && !protected(e.ticket.tile)
+                    && !self.in_flight.iter().any(|t| t.tile == e.ticket.tile)
+            })
+            .map(|e| (e.demand.priority, e.ticket, e.cpu_bytes))
+            .collect();
+        optional.sort_by_key(|(priority, ticket, _)| (std::cmp::Reverse(*priority), *ticket));
+        let mut freed = 0usize;
+        let mut selected = Vec::new();
+        for (_, ticket, n) in optional {
+            selected.push(ticket);
+            freed = freed.saturating_add(n);
+            if freed >= need {
+                return Some(selected);
+            }
+        }
+        None
+    }
+    pub fn retire_optional_for_replacement(&mut self, ticket: Ticket) -> bool {
+        let valid = self
+            .entries
+            .get(&ticket.tile)
+            .is_some_and(|e| e.ticket == ticket && !e.demand.required)
+            && !self.in_flight.iter().any(|t| t.tile == ticket.tile);
+        if !valid {
+            return false;
+        }
+        // Destruction completes here, before any subsequent reservation/query.
+        drop(self.entries.remove(&ticket.tile));
+        true
+    }
     pub fn begin_replacement(&mut self, old: Ticket, external_jobs: usize) -> Option<Replacement> {
         let entry = self.entries.get(&old.tile)?;
         if entry.ticket != old
@@ -40,12 +101,17 @@ impl<T> Cache<T> {
             generation: self.generation,
         };
         self.in_flight.insert(next);
-        Some(Replacement { old, next })
+        Some(Replacement {
+            old,
+            next,
+            scope: Arc::downgrade(&self.temporary_cpu),
+        })
     }
     /// GPU loss may move the OLD resident back to Collision; its CPU identity
     /// remains current while the matching candidate waits/reuploads cold data.
-    pub fn replacement_current(&self, key: Replacement) -> bool {
-        self.in_flight.contains(&key.next)
+    pub fn replacement_current(&self, key: &Replacement) -> bool {
+        key.scope.as_ptr() == Arc::as_ptr(&self.temporary_cpu)
+            && self.in_flight.contains(&key.next)
             && self.entries.get(&key.old.tile).is_some_and(|e| {
                 e.ticket == key.old
                     && e.payload.is_some()
@@ -55,7 +121,10 @@ impl<T> Cache<T> {
                     )
             })
     }
-    pub fn cancel_replacement(&mut self, key: Replacement) -> bool {
+    pub fn cancel_replacement(&mut self, key: &Replacement) -> bool {
+        if key.scope.as_ptr() != Arc::as_ptr(&self.temporary_cpu) {
+            return false;
+        }
         let current = self.replacement_current(key);
         let removed = self.in_flight.remove(&key.next);
         if removed && !current {
@@ -68,21 +137,21 @@ impl<T> Cache<T> {
     /// through this check, publication and destruction of the old payload.
     pub fn prepare_replacement(
         &mut self,
-        key: Replacement,
+        key: &Replacement,
         cpu_bytes: usize,
         gpu_bytes: usize,
     ) -> Result<ReplacementCommit<'_, T>> {
         self.check_replacement(key, cpu_bytes, gpu_bytes)?;
         Ok(ReplacementCommit {
             cache: self,
-            key,
+            key: key.clone(),
             cpu_bytes,
             gpu_bytes,
         })
     }
     pub fn check_replacement(
         &self,
-        key: Replacement,
+        key: &Replacement,
         cpu_bytes: usize,
         gpu_bytes: usize,
     ) -> Result<()> {
@@ -102,6 +171,69 @@ impl<T> Cache<T> {
             "replacement staged GPU budget"
         );
         Ok(())
+    }
+    pub fn check_reserved_replacement(
+        &self,
+        key: &Replacement,
+        cpu_bytes: usize,
+        gpu_bytes: usize,
+        permit: &TemporaryCpu,
+    ) -> Result<()> {
+        ensure!(
+            self.replacement_current(key),
+            "stale replacement source ticket"
+        );
+        ensure!(
+            Arc::ptr_eq(&permit.used, &self.temporary_cpu),
+            "foreign replacement reservation"
+        );
+        let old = &self.entries[&key.old.tile];
+        ensure!(
+            cpu_bytes
+                .checked_add(old.cpu_bytes)
+                .is_some_and(|n| n <= permit.bytes),
+            "replacement reservation must cover candidate and old payload destruction"
+        );
+        let cpu = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
+            + self.temporary_cpu.load(Ordering::Acquire);
+        let gpu = self.entries.values().map(|e| e.gpu_bytes).sum::<usize>();
+        ensure!(
+            cpu <= self.budget.cpu_bytes,
+            "replacement reserved CPU budget"
+        );
+        ensure!(
+            gpu <= self.budget.gpu_bytes && gpu_bytes <= old.gpu_bytes,
+            "replacement staged GPU budget"
+        );
+        Ok(())
+    }
+    pub fn prepare_reserved_replacement<'a>(
+        &'a mut self,
+        key: &Replacement,
+        cpu_bytes: usize,
+        gpu_bytes: usize,
+        permit: &'a mut TemporaryCpu,
+    ) -> Result<ReservedReplacementCommit<'a, T>> {
+        self.check_reserved_replacement(key, cpu_bytes, gpu_bytes, permit)?;
+        Ok(ReservedReplacementCommit {
+            commit: ReplacementCommit {
+                cache: self,
+                key: key.clone(),
+                cpu_bytes,
+                gpu_bytes,
+            },
+            permit,
+        })
+    }
+}
+impl<T> ReservedReplacementCommit<'_, T> {
+    pub fn publish(self, payload: T) {
+        let bytes = self.commit.cpu_bytes;
+        self.permit.bytes -= bytes;
+        let previous = self.permit.used.fetch_sub(bytes, Ordering::AcqRel);
+        debug_assert!(previous >= bytes);
+        // The remainder still covers OLD until its destructor has completed.
+        drop(self.commit.publish(payload));
     }
 }
 impl<T> ReplacementCommit<'_, T> {
@@ -156,10 +288,10 @@ mod tests {
         assert_eq!(cache.resident(old.tile).unwrap().payload, Some("old"));
         let permit = cache.reserve_temporary_cpu(32).unwrap();
         assert!(cache.add_fine_gpu_bytes(old, 16));
-        assert!(cache.prepare_replacement(key, 100, 16).is_err());
+        assert!(cache.prepare_replacement(&key, 100, 16).is_err());
         assert_eq!(cache.resident(old.tile).unwrap().ticket, old);
         let previous = cache
-            .prepare_replacement(key, 40, 16)
+            .prepare_replacement(&key, 40, 16)
             .unwrap()
             .publish("new");
         assert_eq!(previous, "old");
@@ -177,13 +309,99 @@ mod tests {
         let (mut cache, old) = old();
         let key = cache.begin_replacement(old, 0).unwrap();
         cache.reset_render();
-        assert!(cache.replacement_current(key));
-        assert!(cache.prepare_replacement(key, 40, 16).is_err());
+        assert!(cache.replacement_current(&key));
+        assert!(cache.prepare_replacement(&key, 40, 16).is_err());
         cache.reconcile([]).unwrap();
-        assert!(!cache.replacement_current(key));
-        assert!(cache.cancel_replacement(key));
-        assert!(!cache.cancel_replacement(key));
+        assert!(!cache.replacement_current(&key));
+        assert!(cache.cancel_replacement(&key));
+        assert!(!cache.cancel_replacement(&key));
         assert_eq!(cache.counts().pending_jobs, 0);
         assert_eq!(cache.counts().stale_results, 1);
+    }
+    #[test]
+    fn same_numbered_tickets_from_a_foreign_cache_cannot_cancel_or_publish() {
+        let (mut a, old_a) = old();
+        let (mut b, old_b) = old();
+        assert_eq!(old_a, old_b);
+        let ka = a.begin_replacement(old_a, 0).unwrap();
+        let kb = b.begin_replacement(old_b, 0).unwrap();
+        assert_eq!(ka.next(), kb.next());
+        assert!(!b.replacement_current(&ka));
+        assert!(!b.cancel_replacement(&ka));
+        assert!(b.prepare_replacement(&ka, 40, 0).is_err());
+        assert!(b.replacement_current(&kb));
+        assert_eq!(b.counts().pending_jobs, 1);
+    }
+    #[test]
+    fn cold_room_proposal_never_retires_required_or_protected_camera_support() {
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 3,
+            jobs: 1,
+            cpu_bytes: 128,
+            gpu_bytes: 128,
+        })
+        .unwrap();
+        cache
+            .reconcile((0..3).map(|i| Demand {
+                tile: TileId(i, 0),
+                priority: u64::from(i),
+                required: i == 0,
+            }))
+            .unwrap();
+        for _ in 0..3 {
+            let t = cache.requests()[0];
+            assert!(cache.finish(t, Ok(((), 30))));
+            assert!(cache.coarse_ready(t, 0));
+        }
+        let pin = cache.reserve_temporary_cpu(16).unwrap();
+        let protect = TileId(1, 0);
+        assert!(
+            cache
+                .replacement_room_candidates(60, |t| t == protect)
+                .is_none()
+        );
+        let rows = cache
+            .replacement_room_candidates(40, |t| t == protect)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].tile, TileId(2, 0));
+        assert!(
+            !cache.retire_optional_for_replacement(cache.resident(TileId(0, 0)).unwrap().ticket)
+        );
+        assert!(cache.retire_optional_for_replacement(rows[0]));
+        let permit = cache.reserve_temporary_cpu(40).unwrap();
+        assert!(cache.resident(protect).is_some());
+        drop(permit);
+        drop(pin);
+    }
+    #[test]
+    fn reserved_publication_transfers_candidate_once_and_rejects_foreign_permit() {
+        let (mut cache, old) = old();
+        let key = cache.begin_replacement(old, 0).unwrap();
+        let mut permit = cache.reserve_temporary_cpu(108).unwrap();
+        assert!(cache.add_fine_gpu_bytes(old, 16));
+        assert!(cache.check_replacement(&key, 40, 16).is_err());
+        let (foreign, _) = self::old();
+        let other = foreign.reserve_temporary_cpu(80).unwrap();
+        assert!(
+            cache
+                .check_reserved_replacement(&key, 40, 16, &other)
+                .is_err()
+        );
+        {
+            let _abandoned = cache
+                .prepare_reserved_replacement(&key, 40, 16, &mut permit)
+                .unwrap();
+        }
+        assert_eq!(cache.resident(old.tile).unwrap().payload, Some("old"));
+        assert_eq!(cache.counts().cpu_bytes, 128);
+        cache
+            .prepare_reserved_replacement(&key, 40, 16, &mut permit)
+            .unwrap()
+            .publish("new");
+        assert_eq!(cache.counts().cpu_bytes, 108);
+        assert_eq!(cache.resident(old.tile).unwrap().payload, Some("new"));
+        drop(permit);
+        assert_eq!(cache.counts().cpu_bytes, 40);
     }
 }

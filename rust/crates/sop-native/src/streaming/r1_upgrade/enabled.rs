@@ -1,0 +1,592 @@
+use super::super::*;
+use crate::native_physics::{CookLimits, Cooked};
+use crate::native_physics_main::State as Physics;
+use anyhow::{Context, ensure};
+use sop_world::{
+    chunks::Chunk,
+    streaming::{Replacement, TemporaryCpu},
+};
+use std::sync::{
+    Weak,
+    atomic::{AtomicBool, Ordering},
+};
+
+#[derive(Clone)]
+struct Key {
+    epoch: u64,
+    replacement: Replacement,
+    digest: [u8; 32],
+    world: Weak<World>,
+    chunks: Weak<Vec<Chunk>>,
+    index: Weak<MapIndex>,
+}
+impl Key {
+    fn current(&self, epoch: u64, cache: &Cache<PreparedTile>) -> bool {
+        self.epoch == epoch
+            && cache.replacement_current(&self.replacement)
+            && cache
+                .resident(self.replacement.old().tile)
+                .and_then(|r| r.payload.as_ref())
+                .is_some_and(|p| {
+                    p.source_digest == self.digest
+                        && self.world.as_ptr() == Arc::as_ptr(&p.world)
+                        && self.chunks.as_ptr() == Arc::as_ptr(&p.chunks)
+                        && self.index.as_ptr() == Arc::as_ptr(&p.world.index)
+                })
+    }
+    fn same(&self, other: &Self) -> bool {
+        self.epoch == other.epoch
+            && self.replacement.next() == other.replacement.next()
+            && self.world.ptr_eq(&other.world)
+            && self.chunks.ptr_eq(&other.chunks)
+    }
+}
+struct Candidate {
+    tile: PreparedTile,
+    cooked: Option<Cooked>,
+    _permit: TemporaryCpu,
+    gpu_bytes: usize,
+}
+struct Pending {
+    key: Key,
+    cancel: Arc<AtomicBool>,
+    candidate: Option<Candidate>,
+    gpu_owner: Option<sop_render::RendererOwner>,
+    uploaded: usize,
+    gpu_bytes: usize,
+    charged: bool,
+}
+#[derive(Default)]
+pub(crate) struct State {
+    epoch: u64,
+    pending: Option<Pending>,
+    failed: Vec<(u64, Ticket)>,
+    error: Option<String>,
+    prepared: u64,
+    published: u64,
+    cancelled: u64,
+    budget_refusals: u64,
+    budget_before: usize,
+    budget_after: usize,
+    retired: Vec<Ticket>,
+    wait: Option<&'static str>,
+}
+impl State {
+    fn fail(&mut self, epoch: u64, old: Ticket, mut error: String) -> Result<()> {
+        ensure!(self.failed.len() < 9, "R1 failed upgrade record limit");
+        if self.failed.capacity() < 9 {
+            self.failed.try_reserve_exact(9 - self.failed.len())?;
+        }
+        if error.len() > 2048 {
+            let mut end = 2045;
+            while !error.is_char_boundary(end) {
+                end -= 1;
+            }
+            error.truncate(end);
+            error.push_str("...");
+        }
+        self.failed.push((epoch, old));
+        self.error = Some(error);
+        self.wait = Some("failed_source_or_preflight");
+        Ok(())
+    }
+    pub fn active(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub fn cancel_worker(&mut self) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        self.cancel_worker();
+    }
+}
+struct Work {
+    key: Key,
+    cancel: Arc<AtomicBool>,
+    permit: TemporaryCpu,
+}
+pub(crate) struct Finished {
+    key: Key,
+    result: Result<(PreparedTile, Cooked), String>,
+    permit: Option<TemporaryCpu>,
+}
+impl Work {
+    fn failed(self, error: String) -> Finished {
+        Finished {
+            key: self.key,
+            result: Err(error),
+            permit: Some(self.permit),
+        }
+    }
+    fn prepare(
+        self,
+        bytes: TileBytes,
+        index: Arc<MapIndex>,
+        sources: Option<Arc<sop_world::tile_sources::TileSources>>,
+        catalogue: Option<Arc<sop_world::native_bins::Catalogue>>,
+    ) -> Finished {
+        let result = (|| -> Result<_> {
+            ensure!(!self.cancel.load(Ordering::Acquire), "R1 upgrade cancelled");
+            ensure!(
+                self.key.index.as_ptr() == Arc::as_ptr(&index),
+                "R1 upgrade map owner changed"
+            );
+            let tile = bytes.build_r1(index, sources, catalogue, || {
+                self.cancel.load(Ordering::Acquire)
+            })?;
+            ensure!(
+                tile.source_digest == self.key.digest,
+                "R1 upgrade actual source inputs changed"
+            );
+            let source = tile
+                .physics
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .as_ref()
+                .context("R1 upgrade sealed receipt missing")?;
+            let cooked = Cooked::prepare(source, CookLimits::default(), || {
+                self.cancel.load(Ordering::Acquire)
+            })
+            .map_err(|e| anyhow::anyhow!("R1 upgrade source cook: {e:?}"))?;
+            Ok((tile, cooked))
+        })()
+        .map_err(|e| format!("{e:#}"));
+        Finished {
+            key: self.key,
+            result,
+            permit: Some(self.permit),
+        }
+    }
+}
+impl Streaming {
+    fn release_upgrade_gpu(&mut self, p: &mut Pending, renderer: &mut Renderer) -> Result<()> {
+        if !p.charged {
+            return Ok(());
+        }
+        let current = p.gpu_owner.as_ref().is_some_and(|o| o.current(renderer));
+        if current && renderer.tile_page_bytes(p.key.replacement.next()).is_some() {
+            renderer.retire_tile(p.key.replacement.next());
+            if self.cache.replacement_current(&p.key.replacement) {
+                ensure!(
+                    self.cache
+                        .release_fine_gpu_bytes(p.key.replacement.old(), p.gpu_bytes),
+                    "R1 matching candidate GPU charge release refused"
+                );
+            }
+        } else if let Some(entry) = self.cache.resident(p.key.replacement.old().tile)
+            && entry.ticket == p.key.replacement.old()
+        {
+            ensure!(
+                entry.gpu_bytes == 0 || entry.readiness == Readiness::Collision,
+                "R1 candidate GPU reset lacks actual cache acknowledgement"
+            );
+        }
+        p.charged = false;
+        p.uploaded = 0;
+        p.gpu_bytes = 0;
+        p.gpu_owner = None;
+        Ok(())
+    }
+    pub(crate) fn update_r1_upgrade(
+        &mut self,
+        physics: &mut Physics,
+        renderer: &mut Renderer,
+        bytes_left: &mut usize,
+    ) -> Result<()> {
+        if self.upgrades.epoch != physics.epoch() {
+            self.upgrades.epoch = physics.epoch();
+            self.upgrades.failed.clear();
+            self.upgrades.error = None;
+        }
+        let Some(mut pending) = self.upgrades.pending.take() else {
+            return Ok(());
+        };
+        let outcome = (|| -> Result<bool> {
+            let current = pending.key.current(physics.epoch(), &self.cache)
+                && physics.capture_required(pending.key.replacement.old().tile);
+            if !current {
+                pending.cancel.store(true, Ordering::Release);
+                // Still-running workers retain their real shared slot/permit
+                // until completion. A ready CPU candidate can retire now.
+                if pending.candidate.is_none() {
+                    return Ok(true);
+                }
+                self.release_upgrade_gpu(&mut pending, renderer)?;
+                self.cache.cancel_replacement(&pending.key.replacement);
+                physics.cancel_upgrade(pending.key.epoch, pending.key.replacement.next())?;
+                self.upgrades.cancelled += 1;
+                return Ok(false);
+            }
+            if pending.candidate.is_none() {
+                return Ok(true);
+            }
+            if pending
+                .gpu_owner
+                .as_ref()
+                .is_some_and(|o| !o.current(renderer))
+                || (pending.uploaded > 0
+                    && renderer
+                        .tile_page_bytes(pending.key.replacement.next())
+                        .is_none())
+            {
+                self.release_upgrade_gpu(&mut pending, renderer)?;
+            }
+            // Recreate old visible pages first after a device reset; the
+            // candidate cannot replace a CPU-only old entry.
+            let old = pending.key.replacement.old();
+            let next = pending.key.replacement.next();
+            if self
+                .cache
+                .resident(old.tile)
+                .is_none_or(|r| !matches!(r.readiness, Readiness::Coarse | Readiness::Fine))
+            {
+                return Ok(true);
+            }
+            let candidate = pending.candidate.as_ref().unwrap();
+            if !pending.charged {
+                if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
+                    return Ok(true);
+                }
+                pending.gpu_owner = Some(renderer.owner_stamp());
+                pending.gpu_bytes = candidate.gpu_bytes;
+                pending.charged = true;
+            }
+            let normal = candidate.tile.chunks.len();
+            let typed = candidate.tile.facade_chunks.len();
+            while pending.uploaded < normal + typed {
+                let at = pending.uploaded;
+                let bytes = if at < normal {
+                    candidate.tile.chunks[at].bytes()
+                } else {
+                    candidate.tile.facade_chunks[at - normal].bytes()
+                };
+                ensure!(
+                    bytes <= 4 * 1024 * 1024,
+                    "R1 primary upload exceeds frame bound"
+                );
+                if bytes > *bytes_left {
+                    return Ok(true);
+                }
+                if at < normal {
+                    renderer.upload_chunk(next, &candidate.tile.chunks[at]);
+                } else {
+                    renderer
+                        .upload_facade_chunk(next, &candidate.tile.facade_chunks[at - normal])?;
+                }
+                pending.uploaded += 1;
+                *bytes_left -= bytes;
+            }
+            physics.check_upgrade_install(
+                pending.key.epoch,
+                next,
+                candidate.cooked.as_ref().unwrap(),
+            )?;
+            renderer.check_tile_replacement(old, next, normal, typed)?;
+            self.cache.check_reserved_replacement(
+                &pending.key.replacement,
+                candidate.tile.cpu_budget_bytes,
+                candidate.gpu_bytes,
+                &candidate._permit,
+            )?;
+            // Exact OLD owner, before releasing/replacing its base accounting.
+            let stamp = crate::native_foot_shade::OwnerStamp::new(
+                old,
+                self.cache
+                    .resident(old.tile)
+                    .unwrap()
+                    .payload
+                    .as_ref()
+                    .unwrap(),
+            );
+            self.before_foot_shade_source_replace(&stamp, Some(renderer))?;
+            self.wires.retire(old);
+            self.navigation.retire(old);
+            self.uploads.remove(&old);
+            let mut candidate = pending.candidate.take().unwrap();
+            let scene = physics.prepare_upgrade_install(
+                pending.key.epoch,
+                next,
+                candidate.cooked.take().unwrap(),
+            )?;
+            let page = renderer.prepare_tile_replacement(old, next, normal, typed)?;
+            let cache = self.cache.prepare_reserved_replacement(
+                &pending.key.replacement,
+                candidate.tile.cpu_budget_bytes,
+                candidate.gpu_bytes,
+                &mut candidate._permit,
+            )?;
+            // All three tokens are exclusive and infallible. No event/tick/
+            // present can observe their internal order at this frame boundary.
+            page.publish();
+            scene.publish();
+            cache.publish(candidate.tile);
+            drop(candidate._permit);
+            self.navigation.queue(next);
+            self.geometry_changed();
+            self.upgrades.published += 1;
+            self.upgrades.error = None;
+            self.upgrades.wait = None;
+            Ok(false)
+        })();
+        match outcome {
+            Ok(true) => {
+                self.upgrades.pending = Some(pending);
+                Ok(())
+            }
+            Ok(false) => Ok(()),
+            Err(error) => {
+                // A semantic preflight/upload refusal keeps the old visible
+                // World and a typed hold. Do not retry unchanged bad inputs.
+                if let Err(cleanup) = self.release_upgrade_gpu(&mut pending, renderer) {
+                    self.upgrades.pending = Some(pending);
+                    return Err(cleanup);
+                }
+                self.cache.cancel_replacement(&pending.key.replacement);
+                physics.cancel_upgrade(pending.key.epoch, pending.key.replacement.next())?;
+                self.upgrades.fail(
+                    pending.key.epoch,
+                    pending.key.replacement.old(),
+                    format!("{error:#}"),
+                )?;
+                Ok(())
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn plan_r1_upgrade(
+        &mut self,
+        physics: &mut Physics,
+        external: usize,
+        eye: [f64; 2],
+        renderer: &mut Renderer,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &EventLoopProxy<Event>,
+    ) -> Result<()> {
+        if self.upgrades.pending.is_some() || !physics.requested() || physics.epoch() == 0 {
+            return Ok(());
+        }
+        if self.cache.counts().pending_jobs.saturating_add(external) >= 2 {
+            self.upgrades.wait = Some("shared_job_slots");
+            return Ok(());
+        }
+        self.upgrades
+            .failed
+            .retain(|(epoch, _)| *epoch == physics.epoch());
+        let mut selected = None;
+        for demand in physics.demands() {
+            let Some(r) = self.cache.resident(demand.tile) else {
+                continue;
+            };
+            let Some(p) = r.payload.as_ref() else {
+                continue;
+            };
+            if !matches!(r.readiness, Readiness::Coarse | Readiness::Fine)
+                || !matches!(&p.physics, Ok(None))
+                || self.upgrades.failed.contains(&(physics.epoch(), r.ticket))
+            {
+                continue;
+            }
+            selected = Some((
+                r.ticket,
+                p.source_digest,
+                Arc::downgrade(&p.world),
+                Arc::downgrade(&p.chunks),
+            ));
+            break;
+        }
+        let Some((old, digest, world, chunks)) = selected else {
+            return Ok(());
+        };
+        if self
+            .cache
+            .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
+            .is_none()
+        {
+            self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
+            self.upgrades.budget_before = self.cache.counts().cpu_bytes;
+            let camera = self.coverage.at(eye);
+            let room=self.cache.replacement_room_candidates(sop_world::tile_job::physics_budget::WORKER_BYTES,|tile| {
+                tile==old.tile || tile==sop_world::streaming::TileId(2,1) || physics.capture_required(tile)
+                    || camera.is_some_and(|c|c.0.abs_diff(tile.0)<=1 && c.1.abs_diff(tile.1)<=1)
+                    // Actual city/pending mission/Photo-target support precedes
+                    // optional camera-radius2 scenery in the existing tiers.
+                    || self.cache.resident(tile).is_some_and(|r|r.priority()<=1900)
+            });
+            let Some(room) = room else {
+                self.upgrades.wait = Some("required_gameplay_or_camera_cpu_pins");
+                return Ok(());
+            };
+            if self.upgrades.retired.capacity() < 64 {
+                self.upgrades
+                    .retired
+                    .try_reserve_exact(64 - self.upgrades.retired.len())?;
+            }
+            for ticket in room {
+                let stamp = crate::native_foot_shade::OwnerStamp::new(
+                    ticket,
+                    self.cache
+                        .resident(ticket.tile)
+                        .unwrap()
+                        .payload
+                        .as_ref()
+                        .unwrap(),
+                );
+                physics.retire(ticket)?;
+                self.before_foot_shade_source_replace(&stamp, Some(renderer))?;
+                self.wires.retire(ticket);
+                self.navigation.retire(ticket);
+                self.uploads.remove(&ticket);
+                renderer.retire_tile(ticket);
+                ensure!(
+                    self.cache.retire_optional_for_replacement(ticket),
+                    "R1 optional retirement owner changed"
+                );
+                self.geometry_changed();
+                if self.upgrades.retired.len() == 64 {
+                    self.upgrades.retired.remove(0);
+                }
+                self.upgrades.retired.push(ticket);
+            }
+            self.upgrades.budget_after = self.cache.counts().cpu_bytes;
+        }
+        let Some(permit) = self
+            .cache
+            .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
+        else {
+            self.upgrades.wait = Some("other_retained_worker_cpu");
+            return Ok(());
+        };
+        let Some(replacement) = self.cache.begin_replacement(old, external) else {
+            return Ok(());
+        };
+        if let Err(e) = physics.expect_upgrade(physics.epoch(), replacement.next()) {
+            self.cache.cancel_replacement(&replacement);
+            return Err(e);
+        }
+        let key = Key {
+            epoch: physics.epoch(),
+            replacement,
+            digest,
+            world,
+            chunks,
+            index: Arc::downgrade(&self.index),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let work = Work {
+            key: key.clone(),
+            cancel: cancel.clone(),
+            permit,
+        };
+        self.upgrades.pending = Some(Pending {
+            key,
+            cancel,
+            candidate: None,
+            gpu_owner: None,
+            uploaded: 0,
+            gpu_bytes: 0,
+            charged: false,
+        });
+        self.upgrades.wait = None;
+        let source = self.source.clone();
+        let index = self.index.clone();
+        let sources = self.sources.clone();
+        let catalogue = self.bin_catalogue.clone();
+        let facades = self.facades.clone();
+        let proxy = proxy.clone();
+        runtime.spawn(async move {
+            let load = async {
+                let mut bytes =
+                    TileBytes::fetch(&crate::native_physics_io::Capped(&source), &index, old.tile)
+                        .await?;
+                if let Some(cache) = facades {
+                    bytes.fetch_facades(&*cache, &*source).await;
+                }
+                Ok::<_, anyhow::Error>(bytes)
+            }
+            .await;
+            let done = match load {
+                Ok(bytes) => {
+                    let key = work.key.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        work.prepare(bytes, index, sources, catalogue)
+                    })
+                    .await
+                    {
+                        Ok(done) => done,
+                        Err(e) => Finished {
+                            key,
+                            result: Err(format!("R1 upgrade worker: {e}")),
+                            permit: None,
+                        },
+                    }
+                }
+                Err(e) => work.failed(format!("R1 upgrade input: {e:#}")),
+            };
+            let _ = proxy.send_event(Event::PhysicsUpgrade(Box::new(done)));
+        });
+        Ok(())
+    }
+    pub(crate) fn complete_r1_upgrade(
+        &mut self,
+        physics: &mut Physics,
+        done: Finished,
+    ) -> Result<()> {
+        let matching = self
+            .upgrades
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.key.same(&done.key));
+        if !matching {
+            return Ok(());
+        }
+        let current = done.key.current(physics.epoch(), &self.cache);
+        if !current {
+            self.cache.cancel_replacement(&done.key.replacement);
+            self.upgrades.pending = None;
+            self.upgrades.cancelled += 1;
+            physics.cancel_upgrade(done.key.epoch, done.key.replacement.next())?;
+            return Ok(());
+        }
+        match done.result {
+            Ok((tile, cooked)) => {
+                let permit = done
+                    .permit
+                    .context("R1 successful upgrade lost its reservation")?;
+                let gpu_bytes = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
+                    + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>();
+                self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
+                    tile,
+                    cooked: Some(cooked),
+                    _permit: permit,
+                    gpu_bytes,
+                });
+                self.upgrades.prepared += 1;
+            }
+            Err(error) => {
+                self.cache.cancel_replacement(&done.key.replacement);
+                physics.cancel_upgrade(done.key.epoch, done.key.replacement.next())?;
+                self.upgrades
+                    .fail(done.key.epoch, done.key.replacement.old(), error)?;
+                self.upgrades.pending = None;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
+        serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,
+            "published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,
+            "budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
+            "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
+            "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,
+                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"cpu_ready":p.candidate.is_some(),
+                "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
+                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":sop_world::tile_job::physics_budget::WORKER_BYTES}))})
+    }
+}
+
+#[cfg(test)]
+mod tests;

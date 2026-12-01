@@ -1,0 +1,135 @@
+use super::*;
+use sop_world::{
+    AssetSource,
+    streaming::{Budget, Demand, TileId},
+    tile_sources::TileSources,
+};
+use std::{
+    future::Future,
+    path::PathBuf,
+    task::{Context as TaskContext, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, key: &str) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(key))?)
+    }
+    async fn read_optional(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(key)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+fn ready<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        Poll::Pending => panic!("immediate actual file fixture"),
+    }
+}
+#[test]
+fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale_drop() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let id = TileId(2, 2);
+    let old = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .build_with_sources(index.clone(), Some(sources.clone()))
+        .unwrap();
+    assert!(matches!(old.physics, Ok(None)));
+    let mut cache = Cache::new(Budget {
+        tiles: 49,
+        jobs: 2,
+        cpu_bytes: 768 * 1024 * 1024,
+        gpu_bytes: 512 * 1024 * 1024,
+    })
+    .unwrap();
+    cache
+        .reconcile([Demand {
+            tile: id,
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    let ticket = cache.requests()[0];
+    let old_world = Arc::downgrade(&old.world);
+    let old_chunks = Arc::downgrade(&old.chunks);
+    let digest = old.source_digest;
+    let old_bytes = old.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((old, old_bytes))));
+    // Fixture bookkeeping only; no GPU construction or readiness qualification.
+    assert!(cache.coarse_ready(ticket, 0));
+    let permit = cache
+        .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
+        .unwrap();
+    let key = Key {
+        epoch: 7,
+        replacement: cache.begin_replacement(ticket, 0).unwrap(),
+        digest,
+        world: old_world.clone(),
+        chunks: old_chunks.clone(),
+        index: Arc::downgrade(&index),
+    };
+    assert!(!key.current(8, &cache));
+    let work = Work {
+        key: key.clone(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        permit,
+    };
+    let finished = work.prepare(
+        ready(TileBytes::fetch(&files, &index, id)).unwrap(),
+        index,
+        Some(sources),
+        None,
+    );
+    let (candidate, cooked) = finished.result.unwrap();
+    assert!(candidate.physics.as_ref().unwrap().is_some());
+    assert_eq!(candidate.source_digest, digest);
+    assert!(key.current(7, &cache));
+    assert!(Arc::ptr_eq(
+        &cache.resident(id).unwrap().payload.as_ref().unwrap().world,
+        &old_world.upgrade().unwrap()
+    ));
+    assert_eq!(cache.resident(id).unwrap().ticket, ticket);
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES
+    );
+    let replacement_chunks = Arc::new(Vec::new());
+    let foreign_chunks = Key {
+        chunks: Arc::downgrade(&replacement_chunks),
+        ..key.clone()
+    };
+    assert!(!foreign_chunks.current(7, &cache));
+    assert!(cache.cancel_replacement(&key.replacement));
+    assert!(!key.current(7, &cache));
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES
+    );
+    drop(cooked);
+    drop(candidate);
+    drop(finished.permit);
+    assert_eq!(cache.counts().cpu_bytes, old_bytes);
+}
+
+#[test]
+fn upgrade_failure_diagnostic_is_bounded_and_utf8_safe() {
+    let mut s = State::default();
+    s.fail(
+        1,
+        Ticket {
+            tile: TileId(2, 2),
+            generation: 1,
+        },
+        "ž".repeat(4000),
+    )
+    .unwrap();
+    assert!(s.error.as_ref().unwrap().len() <= 2048);
+    assert_eq!(s.wait, Some("failed_source_or_preflight"));
+    assert_eq!(s.failed.len(), 1);
+}

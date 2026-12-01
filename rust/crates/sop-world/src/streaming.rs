@@ -11,7 +11,7 @@ use std::sync::{
 mod nearby;
 mod replacement;
 pub use nearby::NearbyTiles;
-pub use replacement::{Replacement, ReplacementCommit};
+pub use replacement::{Replacement, ReplacementCommit, ReservedReplacementCommit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct TileId(pub u32, pub u32);
@@ -72,6 +72,7 @@ impl<T> Resident<T> {
     pub fn required(&self) -> bool {
         self.demand.required
     }
+    pub fn priority(&self)->u64 {self.demand.priority}
 }
 
 #[derive(Debug, Default, Serialize)]

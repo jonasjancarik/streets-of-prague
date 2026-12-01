@@ -122,6 +122,76 @@ impl State {
     pub fn requested(&self) -> bool {
         self.requested
     }
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    pub fn expect_upgrade(&mut self, epoch: u64, ticket: Ticket) -> Result<()> {
+        ensure!(
+            epoch == self.epoch && self.before.is_none(),
+            "R1 upgrade during foreign epoch/step"
+        );
+        self.scene
+            .as_mut()
+            .context("R1 upgrade Scene unavailable")?
+            .expect(epoch, ticket)
+            .map_err(|e| anyhow::anyhow!("R1 upgrade expectation: {e:?}"))?;
+        self.ready = false;
+        Ok(())
+    }
+    pub fn cancel_upgrade(&mut self, epoch: u64, ticket: Ticket) -> Result<()> {
+        if epoch != self.epoch {
+            return Ok(());
+        }
+        self.scene
+            .as_mut()
+            .context("R1 upgrade Scene unavailable")?
+            .cancel_expected(epoch, ticket)
+            .map_err(|e| anyhow::anyhow!("R1 upgrade cancellation: {e:?}"))
+    }
+    pub fn check_upgrade_install(&self, epoch: u64, ticket: Ticket, cooked: &Cooked) -> Result<()> {
+        ensure!(
+            epoch == self.epoch && self.before.is_none(),
+            "R1 foreign upgrade boundary"
+        );
+        self.scene
+            .as_ref()
+            .context("R1 upgrade Scene unavailable")?
+            .can_install(epoch, ticket, cooked)
+            .map_err(|e| anyhow::anyhow!("R1 upgrade install: {e:?}"))
+    }
+    pub fn prepare_upgrade_install(
+        &mut self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: Cooked,
+    ) -> Result<crate::native_physics::PreparedInstall<'_>> {
+        self.check_upgrade_install(epoch, ticket, &cooked)?;
+        self.scene
+            .as_mut()
+            .unwrap()
+            .prepare_install(epoch, ticket, cooked)
+            .map_err(|e| anyhow::anyhow!("R1 checked upgrade install: {e:?}"))
+    }
+    pub fn retire_unused(&mut self) -> Result<()> {
+        let Some(scene) = self.scene.as_mut() else {
+            return Ok(());
+        };
+        let mut stale = [None; 9];
+        let mut count = 0;
+        for ticket in scene.tickets() {
+            if !self.required.iter().any(|d| d.tile == ticket.tile) {
+                ensure!(count < stale.len(), "R1 installed source count limit");
+                stale[count] = Some(ticket);
+                count += 1;
+            }
+        }
+        for ticket in stale[..count].iter().flatten() {
+            scene
+                .retire(self.epoch, *ticket)
+                .map_err(|e| anyhow::anyhow!("R1 unneeded collider retirement: {e:?}"))?;
+        }
+        Ok(())
+    }
     pub fn capture_required(&self, tile: TileId) -> bool {
         self.requested && (tile == HOME || self.required.iter().any(|d| d.tile == tile))
     }
@@ -367,8 +437,12 @@ impl State {
                 .physics
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("R1 required tile {:?}: {e}", r.ticket.tile))?
-                .as_ref()
-                .context("R1 required source capture unrequested")?;
+                .as_ref();
+            // The retained upgrade owner prepares this real resident without
+            // deleting its usable old render/restore World. Step remains held.
+            let Some(source) = source else {
+                continue;
+            };
             if self
                 .scene
                 .as_ref()
@@ -578,6 +652,6 @@ impl State {
         !self.requested || self.ready
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

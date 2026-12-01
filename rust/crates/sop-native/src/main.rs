@@ -289,6 +289,8 @@ enum Event {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
     PhysicsCookFailed(native_physics_main::Key,String),
     StreamPhysicsTile(Box<native_physics_io::TileFinished>),
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature upgrade result is uninhabited"))]
+    PhysicsUpgrade(Box<streaming::UpgradeFinished>),
     StreamTile(
         sop_world::streaming::Ticket,
         Result<sop_world::tile_job::PreparedTile, String>,
@@ -7162,6 +7164,12 @@ impl ApplicationHandler<Event> for App {
                         stream.navigation.queue(ticket);
                     }
                     self.profiler.marker("r1_tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));
+                }
+            }
+            Event::PhysicsUpgrade(done) => {
+                if let Some(stream)=&mut self.streaming
+                    && let Err(error)=stream.complete_r1_upgrade(&mut self.physics,*done) {
+                        self.fail(event_loop,format!("R1 upgrade completion: {error:#}"));
                 }
             }
             Event::StreamTile(ticket, result) => {

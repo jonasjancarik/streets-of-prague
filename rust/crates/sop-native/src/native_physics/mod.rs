@@ -331,6 +331,17 @@ impl Scene {
         self.expected.push(ticket);
         Ok(())
     }
+    pub fn cancel_expected(&mut self, epoch: u64, ticket: Ticket) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        if self.chunks.iter().any(|c| c.ticket == ticket) {
+            return Err(Error::Invalid);
+        }
+        self.expected.retain(|t| *t != ticket);
+        Ok(())
+    }
+    pub fn tickets(&self) -> impl Iterator<Item = Ticket> + '_ {
+        self.chunks.iter().map(|c| c.ticket)
+    }
     pub fn install(&mut self, epoch: u64, ticket: Ticket, cooked: Cooked) -> Result<(), Error> {
         self.prepare_install(epoch, ticket, cooked)?.publish();
         Ok(())

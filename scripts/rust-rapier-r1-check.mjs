@@ -78,7 +78,92 @@ function separated(s) {
   return detached.length>0&&detached.every(p=>!p.proxy_contact
     &&Math.hypot(c.x-p.model[3][0],c.y+p.model[3][2])>distance);
 }
-export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof=null}) {
+const sameTile=(ticket,tile)=>ticket?.tile?.[0]===tile[0]&&ticket?.tile?.[1]===tile[1];
+export function neighborStatus(s) {
+  const p=s.physics,u=p?.io?.upgrade;
+  assert(p?.requested&&p.compiled&&p.epoch>0&&!p.error&&!p.scene?.fault,'neighbor CPU scene failed');
+  assert(u&&u.error===null,`captured neighbor refused: ${JSON.stringify(u)}`);
+  assert(p.scene.shape_reservation_bytes<=63*1024*1024,'combined actual shapes exceed scene bound');
+  assert(p.io.cache_cpu_bytes_including_temporary<=768*1024*1024,'inclusive captured-neighbor CPU bound');
+  assert(Array.isArray(p.installed)&&p.installed.some(t=>sameTile(t,[2,1])),'Home collider/pin was lost');
+  assert(p.poses.filter(x=>x.detached).every(x=>x.sleeping&&!x.proxy_contact),'sleeping Home prop changed while crossing');
+  assert(!u.pending||u.pending.worker_reservation_bytes===384*1024*1024,'wrong upgrade worker reservation');
+  if(u.wait==='failed_source_or_preflight')assert.fail(`required neighbor source failed: ${u.error}`);
+  return {p,u};
+}
+async function observeNeighbor({call,step,shot,mark}) {
+  let s=await call({op:'status'});check(s);
+  const start=[s.game.car.x,s.game.car.y],epoch=s.physics.epoch,
+    sleeping=structuredClone(s.physics.poses),collisions=s.game.collisions,
+    initial=s.physics.io.upgrade.published;
+  // The same mapped Petrinska -> Janackovo street centre points used by the
+  // ordinary route. 2_1/2_2 boundary is north=-56.12, not an invented connector.
+  const north=[[75.16,-212.19],[71.71,-115.05],[68.18,-47.98],[67.31,-35.66]];
+  // Keep the actual post-contact heading. Start in the existing Source gear
+  // direction that faces the first street segment; no forced U-turn/pose patch.
+  const outboundReverse=(north[0][0]-start[0])*Math.cos(s.game.car.h)
+    +(north[0][1]-start[1])*Math.sin(s.game.car.h)<0;
+  const samples=[];let held=0,reverseSteps=0,reverseDistance=0,wasInstalled=false;
+  async function drive(points,reverse,label) {
+    const from=[s.game.car.x,s.game.car.y],until=Date.now()+120000;
+    let segment=0,best=Infinity,stalled=0;
+    for(let i=0;i<18000&&segment<points.length&&Date.now()<until;i++) {
+      const {p,u}=neighborStatus(s);
+      assert.equal(p.epoch,epoch);assert.equal(s.game.collisions,collisions,'crossing hit an actual legacy collider');
+      if(!p.ready) {
+        assert(u.wait!=='required_gameplay_or_camera_cpu_pins'&&u.wait!=='other_retained_worker_cpu',
+          `required crossing is held by real retained owners: ${JSON.stringify(u)}`);
+        const before={elapsed:s.game.elapsed,steps:p.scene.steps};
+        s=await step({handbrake:true});held++;
+        // fixedStepper waits through zero-completion readiness receipts; it
+        // returns exactly ONE actual step after the real owner becomes ready.
+        assert(s.physics.ready&&s.physics.scene.steps===before.steps+1
+          &&Math.abs(s.game.elapsed-before.elapsed-1/60)<1e-8,
+          'preparation did not resume at one coherent Game/Rapier boundary');
+        await new Promise(resolve=>setTimeout(resolve,16));
+        continue;
+      }
+      const car=s.game.car;
+      const travel=reverse?{...s,game:{...s.game,car:{...car,h:car.h+Math.PI}}}:s;
+      const c=pursuit(travel,segment,from,points,{cruise:3.5,turnSpeed:2,arrival:1.5});
+      if(c.reached){segment++;best=Infinity;stalled=0;continue;}
+      const input=reverse?{throttle:-c.input.throttle,steer:-c.input.steer}:c.input;
+      s=await step(input);
+      if(reverse){reverseSteps++;reverseDistance+=Math.hypot(s.game.car.x-car.x,s.game.car.y-car.y);}
+      const left=Math.hypot(s.game.car.x-points[segment][0],s.game.car.y-points[segment][1]);
+      if(left<best-.03){best=left;stalled=0;}else stalled++;
+      assert(stalled<600,`${label}: ordinary street controls are obstructed`);
+      wasInstalled||=s.physics.installed.some(t=>sameTile(t,[2,2]));
+    }
+    assert.equal(segment,points.length,`${label}: actual fixed-step/wall bounds exhausted`);
+    for(let i=0;i<360&&speed(s)>.15;i++)s=await step({handbrake:true});
+    assert(speed(s)<.15,`${label}: ordinary stop failed`);
+    const {p,u}=neighborStatus(s);
+    samples.push({label,car:{x:s.game.car.x,y:s.game.car.y},installed:p.installed,
+      required:p.required,shapes:p.scene.shape_reservation_bytes,upgrade:structuredClone(u)});
+    mark(label,s);
+  }
+  await drive(north,outboundReverse,'r1-neighbor-crossed-2_2');
+  assert(wasInstalled&&s.physics.installed.some(t=>sameTile(t,[2,2])),'genuine neighboring colliders absent across boundary');
+  assert(s.physics.io.upgrade.published>initial,'ordinary resident was not transactionally upgraded');
+  await shot('r1-neighbor-third','third');await shot('r1-neighbor-top','overhead');
+  await drive([...north.slice(0,-1).reverse(),start],!outboundReverse,'r1-neighbor-returned-home');
+  // Give the ordinary frame boundary a chance to retire unneeded colliders;
+  // no cache eviction command, terrain mutation or forced prop sleep.
+  for(let i=0;i<120&&s.physics.installed.some(t=>sameTile(t,[2,2]));i++) {
+    s=await step({handbrake:true});await new Promise(resolve=>setTimeout(resolve,16));
+  }
+  assert(!s.physics.required.some(t=>t[0]===2&&t[1]===2));
+  assert(!s.physics.installed.some(t=>sameTile(t,[2,2])),'unneeded collider did not retire independently');
+  assert.deepEqual(s.physics.poses,sleeping,'crossing changed sleeping Home prop owner/pose');
+  await shot('r1-neighbor-returned-third','third');
+  return {samples,preparation_observed_step_requests:held,reverse_steps:reverseSteps,reverse_distance:reverseDistance,
+    combined_shape_limit:63*1024*1024,neighbor_retired:true,
+    optional_residency_scope:'distant optional tiles may retire for bounded cooking; camera/gameplay/support remain protected',
+    movement:{outbound:outboundReverse?'reverse':'forward',return:outboundReverse?'forward':'reverse',
+      path:'mapped street, same traversed street on return; actual post-contact heading retained'}};
+}
+export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof=null,neighborCheck=false}) {
   let s=await call({op:'status'});check(s);
   const start={elapsed:s.game.elapsed,steps:s.physics.scene.steps};
   s=await parkingTurn(s);
@@ -142,6 +227,11 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   assert.deepEqual({game:s.game,progress:s.progress,physics:retained(s)},frozen,'GPU loss replaced the CPU owner');
   assert.deepEqual(facadeSnapshot(s,facadeProof),frozenFacades,'GPU loss replaced fine tile/whole-parent owner');
   await shot('r1-retained-recreated-third','third');await call({op:'pause',value:false});
+  let neighbor=null;
+  if(neighborCheck) {
+    neighbor=await observeNeighbor({call,step,shot,mark});
+    s=await call({op:'status'});check(s);
+  }
   s=await call({op:'interact'});assert.equal(s.game.boarding.play?.kind,'out');
   for(let i=0;i<360&&(s.game.driving||s.game.boarding.play);i++)s=await step({handbrake:true});
   assert(!s.game.driving&&!s.game.boarding.play);
@@ -159,7 +249,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   assert.equal(s.progress.clock,clock);
   assert.deepEqual(facadeSnapshot(s,facadeProof),frozenFacades,'same-map Source load lost authenticated fine tile ownership');
   await shot('r1-loaded-standing-third','third');mark('r1-source-load-reset',s);
-  return {accepted,retreat:{steps:retreatSteps,distance:retreatDistance,direction:'ordinary reverse along just-driven street',
+  return {accepted,neighbor,retreat:{steps:retreatSteps,distance:retreatDistance,direction:'ordinary reverse along just-driven street',
     clear_of_proxy:true},after_contact:beforeLoad,after_load:retained(s),fixed_boundaries:steps,
     fine_facades:facadeProof?{authentication:facadeProof,owner:facadeSnapshot(s,facadeProof),
       scope:'complete selected parent groups only; other coarse buildings retained; source colliders/support unchanged'}:null,
@@ -186,5 +276,14 @@ export function selfTest(){
   const bad=structuredClone(fine);bad.facades.tiles[0].tile_cpu_bytes=97*1024*1024;
   assert.throws(()=>facadeSnapshot(bad,proof));
   assert.throws(()=>checkFacadeCapture(fine,'overhead','normal-top',proof));
+  const neighbor={physics:{...s.physics,epoch:1,installed:[{tile:[2,1],generation:1}],
+    scene:{...s.physics.scene,shape_reservation_bytes:55_004_480},
+    io:{cache_cpu_bytes_including_temporary:700*1024*1024,upgrade:{error:null,pending:{worker_reservation_bytes:384*1024*1024}}}}};
+  neighborStatus(neighbor);
+  for(const mutate of [s=>s.physics.installed=[],s=>s.physics.io.upgrade.error='MissingTerrain',
+    s=>s.physics.io.cache_cpu_bytes_including_temporary=769*1024*1024,
+    s=>s.physics.scene.shape_reservation_bytes=64*1024*1024]) {
+    const bad=structuredClone(neighbor);mutate(bad);assert.throws(()=>neighborStatus(bad));
+  }
   console.log('Passed bounded R1 observer contract checks; no game/device.');
 }

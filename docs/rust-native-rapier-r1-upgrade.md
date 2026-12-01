@@ -54,8 +54,7 @@ without presenting an interim frame. A stale/failed candidate preserves the old
 base World and a typed physics hold. Actual candidate GPU release is scoped to
 its matching RendererOwner; CPU Scene/source owners survive device recovery.
 
-These checked APIs are the necessary foundation, not a claim the native upgrade
-consumer or ordinary crossing is already integrated. Home remains sealed/pinned;
+Home remains sealed/pinned;
 independent unneeded collider retirement must preserve still-resident World data
 and sleeping-prop support. Root will qualify actual 2_1→2_2→2_1 ordinary travel,
 complete typed-family rendering and lifecycle after the consumer is connected.
@@ -63,4 +62,58 @@ complete typed-family rendering and lifecycle after the consumer is connected.
 Focused checks: two Cache replacement cases, two page count/generation cases and
 the existing twelve Rapier CPU cases pass; abandoned checked Scene publication
 installs no collider. Strict native all-target Clippy with rapier-physics and
-app/render Wasm check pass. These APIs are not yet a connected upgrade claim.
+app/render Wasm check pass. These historical foundation checks do not qualify a crossing.
+
+## Native consumer and retained accounting
+
+`streaming/r1_upgrade` now schedules the actual required ordinary resident through
+the authenticated capture builder and Rapier cooker. It binds the cache owner,
+Scene epoch, old ticket, digest, MapIndex, World and immutable ChunkArc. Old render
+and support remain installed until every primary/family buffer and all three
+publication preflights pass. Source failures latch a bounded diagnostic and hold;
+they do not label an ordinary World physics-ready. Candidate events and cancelled
+workers retain their permit through actual completion/destruction.
+
+The cache's reserved-publication token transfers candidate retained bytes from
+the SAME actual 384MiB permit into resident accounting. The remainder must cover
+the old resident's destruction; publish destroys that payload inside the token
+before the caller can release the remainder. Other workers' escaping World/Chunk
+Arcs have their existing separate pin allowances. The old shade stamp is retired
+before base accounting changes, and wires/navigation/bins/pages are retired or
+rebound to the new ticket. No callback or tick observes a half-published cohort.
+
+If the worker does not fit, a cold bounded proposal can retire distant optional
+residents through their real owner hooks. Required/support/sleeping/Home owners,
+actual camera radius1 and priority<=1900 city/mission/Photo target demands remain
+protected. The status records retired tickets and later restoration. Radius2
+optional scenery may temporarily be absent; this is not continuous-radius2 or
+performance acceptance. Insufficient protected-owner space is an explicit
+`required_gameplay_or_camera_cpu_pins` wait, never a budget increase. Optional
+queued tile work stays queued while the upgrade is active. All uploads share the
+existing4MiB/frame allowance. RendererOwner prevents old-device candidate credits
+from subtracting new-device buffers.
+
+Physics status exposes actual installed tickets. Unneeded colliders retire
+independently when the footprint has left, while their captured World may remain
+resident. Home and sleeping prop support are retained. The next ordinary request
+can cook that same sealed source again without regenerating geometry.
+
+## Practical review command (Root only)
+
+Use the existing genuine noon seed and original24-parent directed cache:
+
+```powershell
+node scripts/rust-route-smoke.mjs --rapier-r1-check --rapier-r1-neighbor-check --device-loss --fast --seed-profile=docs/evidence/rust-traffic-smoke/1796071307065-18068/profile --facade-cache=.codex-attachments/cache/facade-directed-route --binary=PATH
+```
+
+After the accepted bin contact, ordinary retreat/natural sleep and GPU recreation,
+the opt-in observer drives the already mapped Petrinska/Janackovo route across
+north=-56.12 into2_2, captures TPV/normal overhead, returns along that traversed
+street, and checks independent collider retirement plus unchanged sleeping Home
+props. It records preparation holds without advancing Game/Rapier and yields
+event turns for actual IO. Outbound gear follows the actual post-contact heading
+relative to the first street segment; return uses the opposite gear, without a
+forced U-turn. A real pinned-budget refusal, source error, obstruction
+or unexpected contact fails honestly. It then completes the existing pedestrian
+Eye, source save and new-Scene reconstruction checks. No lane game/GPU run or
+crossing acceptance is claimed by this implementation.

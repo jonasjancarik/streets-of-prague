@@ -361,7 +361,7 @@ fn actual_full_restore_world_includes_structures_without_claiming_their_physics_
     state.synchronize(&cache).unwrap();
     assert!(!state.ready());
     assert!(state.capture_required(unsealed));
-    assert!(state.plan(&cache, 0).is_err());
+    assert!(state.plan(&cache, 0).unwrap().is_none());
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
     assert_eq!(game.elapsed, 0.);
 }

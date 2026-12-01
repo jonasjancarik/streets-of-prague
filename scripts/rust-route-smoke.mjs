@@ -43,6 +43,8 @@ const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native
 const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
 const rapierCheck=process.argv.includes('--rapier-r1-check');
+const rapierNeighborCheck=process.argv.includes('--rapier-r1-neighbor-check');
+assert(!rapierNeighborCheck||rapierCheck,'--rapier-r1-neighbor-check requires --rapier-r1-check');
 const fast = process.argv.includes('--fast')||rapierCheck;
 const gamepadCheck=process.argv.includes('--gamepad-check');
 assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
@@ -737,7 +739,7 @@ try {
   record('occupied-physical-hatch', s);
   if(gamepadCheck)s=await padFixed.step({});
   if (rapierCheck) {
-    const result=await observeR1({call,step:steps,shot:capture,mark:record,ready,parkingTurn,inspectBins:inspectMappedBins,walkTo:walkBinsTo,turnTo:turnBinsTo,saved,menuReload,source:binReference,facadeProof:r1Inputs.facades});
+    const result=await observeR1({call,step:steps,shot:capture,mark:record,ready,parkingTurn,inspectBins:inspectMappedBins,walkTo:walkBinsTo,turnTo:turnBinsTo,saved,menuReload,source:binReference,facadeProof:r1Inputs.facades,neighborCheck:rapierNeighborCheck});
     await stop();
     writeFileSync(join(out,"result.json"),JSON.stringify({passed:true,correctness_only:true,performance_qualified:false,binary,binary_sha256:binaryHash,source_seed_sha256:seedHash,source:binReference,r1_inputs:r1Inputs,fixed_steps:fixed.stats,r1:result,trace},null,2));
     console.log(`Passed bounded mapped-bin R1 ordinary controls: ${out}`);
