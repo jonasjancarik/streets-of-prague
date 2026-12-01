@@ -262,3 +262,30 @@ curve, prefix reacquisition and initial opposite-facing lane. Diagnostics retain
 the pinned road goals, actual alignment trajectory and the LAST48 control rows,
 so a subsequent failure includes its real handoff instead of only early rows.
 Root owns the same-binary rerun; this repair alone is not device qualification.
+
+## Practical continuation, 2 December
+
+On the same frozen `db312198`, `1796166852761-29704` completes all fourteen
+ordinary road legs, stops and exits the Hatch. It advances 677.27 simulated
+seconds in 213.01 seconds of step commands. The receipt remains **failed**:
+the next observer line read `metro.placements` instead of the actual retained
+`metro_markers.placements`. No ticket was purchased. The marker was placed and
+ready, and the owned process shut down cleanly.
+
+The runner now accepts `--foot-checkpoint=<that receipt directory>` to continue
+from its unchanged generated `auto` foot save near the entrance. It verifies
+the original failure, fourteen stopped corridor receipts, clean child exit,
+actual saved foot geography/Clock/Wallet and unchanged map-input hashes. It
+records provenance and explicitly says the original road approach is not
+replayed. This is a new logical restored scene and preserves its own current
+Hatch during the trip; it does not pretend the previous process/body survived
+a save reload. The failed receipt is never promoted or edited.
+
+The first downstream continuation `1796167220973-18140` reaches and captures
+the genuine entrance but fails because native ride readiness stays false.
+Source preparation and the retained GPU bank are present with no reported
+error; an actual admission prerequisite still blocks entry. This runtime issue
+must be corrected in the next compatible shared candidate. No paid trip,
+arrival, current-scene performance or contact audio is accepted by these runs.
+The package fixture also now supplies newly required `metro.json`; both affected
+closure/tamper checks pass after preserving their original missing-file failure.

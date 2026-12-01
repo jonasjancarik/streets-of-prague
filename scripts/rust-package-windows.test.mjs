@@ -110,6 +110,7 @@ function fixture() {
   put(join(data, 'footfall.json'), '{}');
   put(join(data, 'footfall.png'));
   put(join(data, 'lines.json'), '{"lines":[]}');
+  put(join(data, 'metro.json'), '{"lines":[]}');
   put(join(data, 'tiles/0_0.json'), JSON.stringify({ ipr: { n: 1 } }));
   put(join(data, 'tiles/0_0.height.bin.gz'));
   put(join(data, 'tiles/0_0.ipr.bin.gz'));
