@@ -32,6 +32,19 @@ their reserved strings/record slots without allocating.
 
 ## Deferred city phase
 
+`native_shared_bikes_data::Catalogue::prepare` reads the whole ordered actual
+`bikes.json`, with streaming serde row/text/segment caps before vector growth.
+It reserves16MiB cold staging on the existing128MiB GraphBudget, then charges
+actual retained capacities (at most8MiB) before releasing staging. It binds a
+weak identity to the genuine MapIndex, plus the complete input SHA; it does not
+pin retired tile Worlds. Queries use the Source200m i-major/j-minor grid,
+original row order within each cell, strict radius, and reference-distinct
+duplicate rows. Station stock hash uses JavaScript UTF16 code units.
+Unsupported input/resource refusal/cancellation cannot publish a partial or
+truncated catalogue. Actual Praha parsing proves3191 retained rows, the real1/39Kč
+first tariffs and28/78 source initial rows/attempts; budget and cancellation
+checks prove retirement/rollback. This remains cold input, not ready bike actors.
+
 `NativeMotionBridge::step_traffic_owned_deferred` executes the same owned frozen
 snapshot/controller and returns a `DeferredStep`. Its normal receipt still owns
 the matching contact phase. The caller takes the opaque non-Clone `Population`
