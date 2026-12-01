@@ -190,3 +190,13 @@ has no bag producer. The application repair requires a real owner for enabled
 cycles, an existing bag owner or actual carried state, while allowing ordinary
 car selection in an empty traffic-only profile. The new executable must repeat
 the Taxi lifecycle before that regression is qualified.
+
+Frozen `ec8f2c7c` (source `bfaf3df9`) now passes both profiles. Its classic
+Courier repeat `1796133423972-18072` pays exactly449 Kč, retains the matching
+money/counters/reputation and passes bag handling, Hatch return, pause,
+F5/menu/fresh reload and GPU recreation. Both processes exit zero; eight
+selected parcel, completion, cockpit, fresh/recreated TPV and overhead views
+were reviewed. This run records278 pickup collisions and damage0.7077654;
+delivery adds none. It proves the mission/ownership lifecycle, not clean
+autonomous driving. Those contacts are preserved in the receipt. The same
+candidate's complete traffic-only Taxi regression also passes independently.

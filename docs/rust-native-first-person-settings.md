@@ -88,3 +88,23 @@ the persisted preference object. Real operating-system mouse input is explicitly
 not injected or qualified; scripted absolute orbit retains its existing meaning.
 This observer has only been syntax/CPU checked in the leaf worktree. Root owns
 the serialized game run and normal-size English/Czech readability review.
+
+## Connected device check, 1 December
+
+Frozen `ec8f2c7c` (source `bfaf3df9`) passes the fast actual route at
+`docs/evidence/rust-playable-route/1796133551096-48008`, using the prepared
+Újezd facade cache and Czech menus. Ordinary walking, timed Hatch entry/exit
+and streamed Physical driving precede the F11 check. Both ranges/steps, held
+clock/body, prior pause and GPU recreation while the panel is open pass.
+On-foot Eye uses FOV60; third person and overhead retain FOV55. The canonical
+profile retains FOV60/sensitivity125 through F5, menu load and fresh process.
+Both child processes exit with code zero.
+
+Eight selected captures were reviewed: cold TPV/overhead, Czech F11, actual Eye,
+menu/fresh Eye, Czech pause footer and resumed TPV. The text is readable at the
+normal 960×640 capture size. This does not claim injected OS mouse events or
+complete camera/accessibility/presentation parity. The 212.67 simulated seconds
+take 16.02 seconds of command time (about13×); audio and FPS remain unqualified.
+The earlier `1796133348425-36140` recovery failure is preserved. Its optional
+facade readiness improved coarse→fine; the repaired observer retains exact
+game/progress/tickets/resources while permitting only that improvement.

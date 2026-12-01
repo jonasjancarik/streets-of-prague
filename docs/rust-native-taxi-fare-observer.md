@@ -212,3 +212,20 @@ a bag owner exists or the player actually carries a bag; an empty traffic-only
 profile proceeds to the existing car selector. The observer retains its original
 profile. A new release executable must pass this full lifecycle; the frozen
 `6f08869b` failure remains unchanged.
+
+## Shared E regression passed, 1 December
+
+Frozen `ec8f2c7c` (source `bfaf3df9`) passes the unchanged traffic-only Taxi
+profile at `1796133263869-9916`: actual 135 Kč fare, Source counters/reputation,
+ordinary timed exit and same-body E remount, F5/menu/fresh reload and GPU
+recreation. Both processes exit cleanly. The available Courier counter stays
+zero through the same save/lifecycle checks.
+
+Eight selected captures were reviewed: cold TPV, completed TPV/overhead,
+pedestrian Eye, fresh TPV/Eye/overhead and GPU-recreated TPV. The nearby empty
+Taxi is readable; the drop-off person's Eye framing remains clipped, and seated
+Taxi Eye retains chase. Neither gap is relabelled as complete camera parity.
+The run admits 21,437 unchanged fixed steps (355.28 simulated seconds in
+22.09 seconds of command time, about 16×). This is accelerated correctness,
+not an audio or frame-time measurement. The failed earlier executable and
+receipt are preserved.

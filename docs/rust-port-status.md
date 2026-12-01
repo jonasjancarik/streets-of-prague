@@ -113,7 +113,17 @@ recreation, two clean processes and all 14 views reviewed. See
 [Courier](rust-native-courier.md#qualified-classic-lifecycle-1-december).
 That same binary's Taxi regression reaches 135 Kč but exposes a traffic-only
 E/remount requirement for an absent Bags owner; its application repair and new
-executable regression remain pending. No broader stage is closed.
+executable regression were pending in that candidate. New frozen `ec8f2c7c`
+(source `bfaf3df9`) passes the unchanged traffic-only Taxi profile at
+`1796133263869-9916`: exact 135 Kč reward, ordinary remount and F5/menu/fresh/GPU
+lifecycle, two clean processes, unchanged Courier counter and eight selected
+views reviewed. It also connects saved F11 on-foot Eye FOV/sensitivity controls;
+their dedicated live settings route now passes at `1796133551096-48008`, with
+Czech F11, Eye FOV60, sensitivity125, prior pause, GPU recreation and exact
+F5/menu/fresh preference retention (eight selected views reviewed). Its classic
+Courier repeat `1796133423972-18072` also passes for449 Kč and the same complete
+lifecycle; it records278 pickup collisions/damage0.7078, so no clean-driving
+claim follows. Audio, OS mouse injection and broader stages remain unqualified.
 
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
@@ -290,7 +300,7 @@ audio and performance qualifications keep normal timing.
 | 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, exact Canvas structure masks, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Finish complete base-grid parity, deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | In progress: ordinary source traffic, one live walking civilian, optional cycle riders with real Moto ejection/Down person/courier box, shared identity, retained instancing, individual terrain holds, passing/horns, active/standing car contacts and person capsules/perching | Complete population/world inputs, close Bike/crank and wider rider coverage, moving-car injury scenarios, props, parking/signals, full crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
-| 7 | In progress: real scheduled bus data/StopSign, live completed Taxi fare with exact saved progression, manual classic Courier through genuine driving/walking and shared bag interactions with F5/menu/fresh/GPU acceptance | Repeat Taxi regression after the shared E repair; pedestrian Courier, other mission families, live buses/trams/other public transport, boarding, boats/flight, remaining fares/economy/factions, navigation and interruption/time-jump rules |
+| 7 | In progress: real scheduled bus data/StopSign, live completed Taxi fare with exact saved progression and shared E regression acceptance, manual classic Courier through genuine driving/walking and shared bag interactions with F5/menu/fresh/GPU acceptance | Pedestrian Courier, other mission families, live buses/trams/other public transport, boarding, boats/flight, remaining fares/economy/factions, navigation and interruption/time-jump rules |
 | 8 | In progress: retained source foreground, installed stone/display/windows/joinery with real day/night native draws and recovery, base lighting, fog/dome, near traffic bodies/seated drivers, shared mixer, foreground/passing/horns and real in-car radio with saved stations | Remaining materials, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
 | 9 native | Source v1/v2 readers, atomic opt-in foot/hatch and owned Bike/Moto/named petrol Sedan/base Van saves including admitted damage/radio fields and opaque metadata, actual boarding-role captures, localized slot summaries, catalog/load/delete UI, connected pause/manual-save/in-session-load menu and portable Windows preview tooling | Remaining save fields/transitions, preference selection and complete localization, services, full input/lifecycle, clean-machine/release qualification, macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
