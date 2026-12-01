@@ -96,6 +96,20 @@ preview as the current artifact, while retaining every older receipt. Full-city
 packaging, sixteen missing installed notice texts and other release gates remain
 open; this muted check qualifies neither audio/performance nor full-port parity.
 
+The original [Czech shop lettering](rust-native-shop-signs.md#connected-native-qualification-1-december)
+now passes at `1796148070348-42404` on frozen `9f1f6fc8` (source `87c3a548`),
+with R1 compiled but unrequested: genuine KERAMIKA/KNIHKUPECTVÍ boards, six
+reviewed TPV/Eye/overhead/lifecycle views, 6 Eye draws/0 fallback and the full
+zero-collision streamed Physical/save/fresh route. Commands run about20.3×;
+audio/performance and full visuals remain separate.
+
+The same candidate's [first requested R1 run](rust-native-rapier-r1-live.md#first-live-startup-failure-1-december)
+fails cold readiness before advancing Game or reaching contact. Blanket capture
+of restore neighbors prevents genuine 150m Source placement support from loading.
+The owner separates ordinary World readiness from required sealed physics
+capture; no search radius, source predicate, solver or budget is relaxed.
+The failure remains recorded and no live R1 acceptance is claimed.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and
@@ -107,7 +121,7 @@ predate this controller change.
 
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
-| R1: streamed colliders and loose bodies | Bounded scene/cooking and opt-in real lattice/kerb/stair capture merged; no live physics admission | Actual prop contact, install/retirement and sleeping support, lifecycle/GPU continuity, TIN and structure producers |
+| R1: streamed colliders and loose bodies | Complete opt-in capture/cook/support/fixed-step/Main host integrated; first cold restore fails before Scene admission, readiness correction underway | Actual prop contact, install/retirement and sleeping support, lifecycle/GPU continuity, fine-facade coexistence, TIN and structure producers |
 | R2: Rapier-owned driving | Planned after R1; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
 
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)

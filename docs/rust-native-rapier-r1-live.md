@@ -1,5 +1,25 @@
 # R1 mapped-bin integration, awaiting device acceptance
 
+## First live startup failure, 1 December
+
+Receipt `docs/evidence/rust-playable-route/1796147838104-13468` remains failed
+on frozen `9f1f6fc8` (source `87c3a548`). Cold restore times out before a contact
+or Game step: restoring remains true, the saved-game operation is Loading,
+Game is paused at elapsed0, and the physics Scene/epoch/reservation are absent.
+The ordinary render/actor ground is ready, but seven required restore-neighbor
+Worlds are unavailable after the blanket R1 tile path refuses unsupported
+TIN/structures and other capture bounds. There are no pending jobs at timeout.
+
+Source restore legitimately searches actual World/support within 150m. That
+search radius and its placement rules must remain intact. The concrete fix is
+to separate ordinary render/restore World preparation from sealed capture of
+the actual required physics footprint/Home. A plain World must never advertise
+physics readiness; required unsealed support must hold/refuse before Game or
+Rapier advances. Native configure correctly skips a pending restore, so its
+epoch0 is a symptom of the earlier readiness cycle. This receipt is not a prop
+contact or R1 qualification. The owner is correcting worker admission; the
+first facade-coexistence denial and all capture/Scene limits remain unchanged.
+
 This is the first opt-in Rapier foundation slice, not another handling mode or a
 completed driving migration. Physical remains the sole mode. Source/Game retains
 the original Hatch and its controller; its temporary Rapier body is kinematic.

@@ -1,5 +1,31 @@
 # Native Source shop-sign lettering
 
+## Connected native qualification, 1 December
+
+Frozen `9f1f6fc8` (source `87c3a548`) passes the default ordinary route at
+`docs/evidence/rust-playable-route/1796148070348-42404`. Rapier is compiled in
+this candidate but remains unrequested for this run; the legacy Physical driving
+baseline remains active. Six selected TPV, actual pedestrian Eye, bookshop Eye,
+normal overhead, GPU-recreated and resumed views were reviewed. KERAMIKA and
+KNIHKUPECTVÍ are visible on their genuine authored boards, with readable Czech
+lettering and correct orientation. No new business, sign placement or text is
+invented. Local lighting/shadows and far coarse facades remain broader limits.
+
+The bookshop Eye submits 6 sign draws with 0 fallback; normal 100m overhead
+submits 0 fine sign draws. The bank retains 25 chunks, 4,194,328 CPU bytes plus
+94,155 embedded encoded bytes, and 5,592,412 GPU mip bytes. Readiness/draws and
+the retained immutable source survive GPU recreation and fresh load. Actual
+heading and player position are unchanged after the inspection.
+
+The full walk/entry/Physical2_1→2_2/return/exit/settings/save/fresh route completes
+with zero collisions. The bounded six-step cruise observer covers 213.7 simulated
+seconds in 10.532 command-wall seconds (20.3×), with fixed 1/60s physics and
+single-step sharp turns/interactions. Startup/captures are excluded; identical
+trajectories, audio and render performance are not claimed. Source/atlas/cache
+and observer hashes, word rows/locations and control sampling are retained.
+Combined native feature/all-target Clippy, release and shared App/Render Wasm
+checks pass. This does not qualify live R1 or close full visual/stage gates.
+
 Actual facade kind13 now retains its source facade/detail/sky stream and uses
 Source's printed Czech trade-word mask. Existing plain boards remain the fallback
 if its optional material cannot prepare. This adds neither businesses nor new
