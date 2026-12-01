@@ -13,14 +13,15 @@ enum Bin {
     Raw(Vec<u8>),
     Aligned(Vec<u32>),
 }
-/// Source Rocketbox metadata remains explicit until its quantized attributes,
-/// skins and Basis textures are interpreted by the separate avatar preparer.
-/// It is never presented to generic Model as an implemented glTF extension.
-pub(super) struct AvatarDocument {
+/// Authored metadata for separately qualified source preparers. Neither the
+/// avatar's quantization/Basis nor coachwork's cavity attribute is presented to
+/// generic Model as an implemented semantic.
+pub(super) struct SourceDocument {
     pub json: Value,
     bin: Bin,
 }
-impl AvatarDocument {
+pub(super) type AvatarDocument = SourceDocument;
+impl SourceDocument {
     pub fn bin(&self) -> &[u8] {
         self.bin.bytes()
     }
@@ -65,6 +66,7 @@ enum Filter {
 enum Purpose {
     Generic,
     Avatar,
+    FormedSedan,
 }
 pub(super) const MAX_AVATAR_VIEWS_BYTES: usize = 8 * 1024 * 1024;
 fn number(value: &Value, key: &str) -> Result<usize> {
@@ -96,15 +98,24 @@ pub(super) fn load(bytes: &[u8]) -> Result<DecodedGlb> {
     let document = gltf::Document::from_json(typed).context("invalid expanded meshopt document")?;
     Ok(DecodedGlb { document, bin })
 }
+/// Separate admission for the canonical coachwork's authored float cavity
+/// attribute. Generic Model's supported layouts are deliberately unchanged.
+pub(super) fn load_formed_sedan(bytes: &[u8]) -> Result<SourceDocument> {
+    let (json, bin) = parts(bytes, Purpose::FormedSedan)?;
+    // Keep authored _CAVITY metadata intact; the generic gltf crate build does
+    // not enable custom vertex semantics. The canonical caller validates the
+    // complete graph rather than erasing this material input to make it typed.
+    Ok(SourceDocument { json, bin })
+}
 pub(super) fn load_avatar(bytes: &[u8]) -> Result<AvatarDocument> {
     let (json, bin) = parts(bytes, Purpose::Avatar)?;
     Ok(AvatarDocument { json, bin })
 }
 fn parts(bytes: &[u8], purpose: Purpose) -> Result<(Value, Bin)> {
-    let budget = if purpose == Purpose::Avatar {
-        MAX_AVATAR_VIEWS_BYTES
-    } else {
-        crate::MAX_ASSET_BYTES
+    let budget = match purpose {
+        Purpose::Avatar => MAX_AVATAR_VIEWS_BYTES,
+        Purpose::FormedSedan => 16 * 1024 * 1024,
+        Purpose::Generic => crate::MAX_ASSET_BYTES,
     };
     ensure!(bytes.len() <= budget, "model exceeds byte budget");
     let container = gltf::binary::Glb::from_slice(bytes).context("foreground GLB container")?;
@@ -200,6 +211,7 @@ fn parts(bytes: &[u8], purpose: Purpose) -> Result<(Value, Bin)> {
                 Some("ATTRIBUTES") => {
                     let filter = match ext["filter"].as_str().unwrap_or("NONE") {
                         "EXPONENTIAL" if stride == 12 => Filter::Exponential,
+                        "NONE" if purpose == Purpose::FormedSedan && stride == 4 => Filter::None,
                         "NONE" if purpose == Purpose::Avatar && matches!(stride, 4 | 8 | 64) => {
                             Filter::None
                         }
@@ -302,6 +314,7 @@ fn parts(bytes: &[u8], purpose: Purpose) -> Result<(Value, Bin)> {
         ) {
             (Some("VEC3"), 5126) => (12, 4),
             (Some("SCALAR"), 5123) => (2, 2),
+            (Some("SCALAR"), 5126) if purpose == Purpose::FormedSedan => (4, 4),
             (Some("VEC2"), 5123)
                 if purpose == Purpose::Avatar && accessor["normalized"] == true =>
             {
@@ -469,6 +482,41 @@ mod tests {
                 .join("../../../public/hatch-street.glb"),
         )
         .unwrap()
+    }
+    #[test]
+    fn formed_cavity_is_separately_admitted_without_relaxing_generic_model() {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/sedan-street.glb"),
+        )
+        .unwrap();
+        assert!(load(&bytes).is_err());
+        let decoded = load_formed_sedan(&bytes).unwrap();
+        assert_eq!(decoded.bin().len(), 2352768);
+        assert_eq!(
+            crate::asset_hash::sha256(decoded.bin()),
+            [
+                0x26, 0x3d, 0x9d, 0x72, 0x4f, 0x3d, 0x86, 0xf9, 0xef, 0xd0, 0x63, 0x56, 0xce, 0x73,
+                0xd1, 0xab, 0xe9, 0x2d, 0xc5, 0xef, 0xea, 0x61, 0x33, 0xc5, 0x90, 0x41, 0xc8, 0x6c,
+                0x3d, 0x21, 0x4b, 0xd1
+            ]
+        );
+        assert!(
+            decoded.json["meshes"][0]["primitives"][0]["attributes"]
+                .get("_CAVITY")
+                .is_some()
+        );
+        let container = gltf::binary::Glb::from_slice(&bytes).unwrap();
+        let mut root: Value = serde_json::from_slice(&container.json).unwrap();
+        let bin = container.bin.unwrap();
+        let view = root["bufferViews"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| v["extensions"][EXT]["byteStride"] == 4)
+            .unwrap();
+        view["extensions"][EXT]["filter"] = json!("QUATERNION");
+        assert!(load_formed_sedan(&repack(&root, &bin)).is_err());
     }
     #[derive(Deserialize)]
     struct Accessor {
