@@ -36,6 +36,7 @@ mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
+mod native_shop_signs_main;
 mod native_metro;
 mod native_metro_main;
 mod native_navigation_io;
@@ -335,9 +336,11 @@ struct Gpu {
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
+    shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
     metals_error: Option<String>,
+    shop_signs_error: Option<String>,
     formed_sedan_error: Option<String>,
     formed_coupe_error: Option<String>,
     bin_error: Option<String>,
@@ -557,6 +560,7 @@ struct App {
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
+    shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     frames: u64,
     counter: Instant,
     counter_frames: u64,
@@ -3377,6 +3381,7 @@ impl App {
         let cached_displays = self.display_source.clone();
         let cached_facade_atlas = self.facade_atlas_source.clone();
         let cached_masonry = self.masonry_source.clone();
+        let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
             .options
@@ -3495,6 +3500,8 @@ impl App {
                 let mut masonry_source = cached_masonry;
                 let mut masonry_error = None;
                 let mut metals_error = None;
+                let mut shop_signs_source = cached_shop_signs;
+                let mut shop_signs_error = None;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
                     let extent = SourceExtent::new(config.width, config.height)?;
@@ -3606,6 +3613,14 @@ impl App {
                         {
                             metals_error = Some(format!("{error:#}"));
                             tracing::warn!(%error,"native metalwork unavailable; retaining FlatLit source geometry");
+                        }
+                        if renderer.native_windows_ready()
+                            && let Err(error) = native_shop_signs_main::prepare(
+                                &mut renderer, &mut shop_signs_source,
+                            ).await
+                        {
+                            shop_signs_error = Some(format!("{error:#}"));
+                            tracing::warn!(%error, "native shop signs unavailable; retaining FlatLit source geometry");
                         }
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
@@ -3778,6 +3793,8 @@ impl App {
                     masonry_source,
                     masonry_error,
                     metals_error,
+                    shop_signs_source,
+                    shop_signs_error,
                     near_traffic_error,
                     formed_sedan_error,
                     formed_coupe_error,
@@ -4196,6 +4213,7 @@ impl App {
             "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["masonry_material"] = self.masonry_status();
         record["metal_material"] = self.metals_status();
+        record["shop_sign_material"] = self.shop_signs_status();
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
             "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
@@ -5878,6 +5896,7 @@ impl App {
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
             value["masonry_material"] = self.masonry_status();
             value["metal_material"] = self.metals_status();
+            value["shop_sign_material"] = self.shop_signs_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_windows_ready(),"gpu_bytes":gpu.renderer.retained_native_window_bytes(),"chunks":gpu.renderer.world_atlas_chunks(),
                 "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
@@ -6929,6 +6948,9 @@ impl ApplicationHandler<Event> for App {
                 }
                 if self.display_source.is_none() {
                     self.display_source = gpu.display_source.clone();
+                }
+                if self.shop_signs_source.is_none() {
+                    self.shop_signs_source = gpu.shop_signs_source.clone();
                 }
                 if self.masonry_source.is_none() {
                     self.masonry_source = gpu.masonry_source.clone();
@@ -8171,6 +8193,7 @@ fn main() -> Result<()> {
         display_source: None,
         facade_atlas_source: None,
         masonry_source: None,
+        shop_signs_source: None,
         frames: 0,
         counter: Instant::now(),
         counter_frames: 0,
