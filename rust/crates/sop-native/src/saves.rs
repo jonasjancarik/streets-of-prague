@@ -51,8 +51,41 @@ struct NativeCar {
     dents: Option<sop_core::damage::DentState>,
     courier: Option<sop_core::driving::CourierColour>,
     radio: Option<i32>,
+    preserved_radio: Option<Box<serde_json::value::RawValue>>,
 }
 impl Snapshot {
+    /// The caller retains this document for the SAME actual car lifetime even
+    /// after an on-foot save changes Session.base to car:null. Keep source
+    /// finite Numbers opaquely; RejectedNumber's private runtime marker is never
+    /// a serialized substitute. An actual OwnerStation write always wins.
+    #[allow(
+        dead_code,
+        reason = "Host retains the keyed source radio document separately"
+    )]
+    pub fn with_preserved_radio(mut self, key: u64, data: &SaveData) -> Result<Self> {
+        let car = self
+            .car
+            .as_mut()
+            .context("preserved radio requires an occupied car")?;
+        ensure!(
+            car.key == key,
+            "preserved radio belongs to another car lifetime"
+        );
+        if data
+            .field_raw(&["car"])?
+            .as_ref()
+            .is_none_or(|value| value.get().trim() == "null")
+        {
+            return Ok(self);
+        }
+        if let Some(raw) = data.field_raw(&["car", "radio"])? {
+            let value: f64 =
+                serde_json::from_str(raw.get()).context("validated preserved car radio number")?;
+            ensure!(value.is_finite(), "preserved car radio must be finite");
+            car.preserved_radio = Some(raw);
+        }
+        Ok(self)
+    }
     /// Only actual source OwnerStation writes for this occupied lifetime may
     /// replace car.radio. Absence of a live radio owner leaves the raw field alone.
     #[allow(
@@ -165,6 +198,7 @@ impl Session {
                     ),
                     courier: None,
                     radio: None,
+                    preserved_radio: None,
                 }),
             )
         } else {
@@ -252,7 +286,17 @@ impl WriteJob {
     }
     fn capture(&self) -> Result<SaveData> {
         let data = self.capture_fields()?;
-        radio::capture(data, self.snapshot.car.as_ref().and_then(|c| c.radio))
+        let car = self.snapshot.car.as_ref();
+        if let Some(station) = car.and_then(|c| c.radio) {
+            radio::capture(data, Some(station))
+        } else if let Some(raw) = car.and_then(|c| c.preserved_radio.as_deref()) {
+            Ok(data.patched([persistence::SavePatch::from_raw(
+                &["car", "radio"],
+                raw.get(),
+            )])?)
+        } else {
+            Ok(data)
+        }
     }
     fn capture_fields(&self) -> Result<SaveData> {
         let s = &self.snapshot;

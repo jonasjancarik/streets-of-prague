@@ -130,6 +130,7 @@ impl Session {
                 dents: Some(*game.car.damage_state().expect("qualified dent state")),
                 courier: None,
                 radio: None,
+                preserved_radio: None,
             }),
         })
     }

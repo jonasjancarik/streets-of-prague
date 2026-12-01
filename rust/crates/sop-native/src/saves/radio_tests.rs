@@ -88,4 +88,154 @@ fn actual_source_station_write_round_trips_native_file_resume_and_opaque_sibling
             .is_err()
     );
     assert_eq!(store.get_item("save:hand:2").unwrap().unwrap(), before);
+
+    // Same restored Sedan, no live Radio/DSP owner: an on-foot manual save
+    // replaces Session.base with car:null, but not the actual car's radio field.
+    struct Floor;
+    impl sop_core::play::Ground for Floor {
+        fn ready(&self, _: f64, _: f64) -> bool {
+            true
+        }
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+    let sedan = data(&game())
+        .patched([
+            SavePatch::set(&["car", "type"], serde_json::json!("sedan")),
+            SavePatch::set(
+                &["car", "variant"],
+                serde_json::json!("Schade|Avanta|1.4 T"),
+            ),
+        ])
+        .unwrap();
+    for (number, expected) in [
+        ("3.000e0", Remembered::Station(3)),
+        ("1.5000", Remembered::RejectedNumber),
+        ("1e20", Remembered::RejectedNumber),
+    ] {
+        let source = Arc::new(
+            sedan
+                .patched([SavePatch::from_raw(&["car", "radio"], number)])
+                .unwrap(),
+        );
+        // SaveData already applies the shared source JSON.stringify number
+        // normalization on admission. Preserve that authoritative raw value,
+        // rather than coercing it through the rejected-station marker.
+        let expected_raw = source.field_raw(&["car", "radio"]).unwrap().unwrap();
+        store
+            .set_item("save:hand:10", &persistence::encode(&source).unwrap())
+            .unwrap();
+        let resume = super::super::load::read(&root, "hand:10", &index(), "#a03f3f").unwrap();
+        assert_eq!(resume.remembered_station, expected);
+        let target = resume.target;
+        let restored = super::super::load::prepare_owned_four_wheel(
+            resume,
+            sop_core::play::Game::default(),
+            progress(),
+            target,
+            &Floor,
+        )
+        .unwrap();
+        let mut active = restored.prepared.game;
+        active.car = restored.vehicle.car;
+        active.car_support = restored.vehicle.support;
+        let mut session = Session::new(Some(root.clone()));
+        session.install_restored(source.clone(), Some(71)).unwrap();
+        let snapshot = |g: &sop_core::play::Game, at| {
+            Session::snapshot_owned_four_wheel(
+                at,
+                g,
+                &progress(),
+                super::super::four_wheel::Descriptor {
+                    key: 71,
+                    class: sop_core::vehicle::FourWheelClass::Sedan,
+                    paint: &restored.vehicle.paint,
+                },
+            )
+            .unwrap()
+        };
+        active.driving = false;
+        let foot = session
+            .begin(index(), snapshot(&active, 126.), Some("hand:11".into()))
+            .unwrap()
+            .run();
+        let foot_data = foot.result.as_ref().unwrap().clone();
+        assert_eq!(
+            foot_data.field_value(&["car"]).unwrap().unwrap(),
+            serde_json::Value::Null
+        );
+        session.finish(foot);
+        assert_eq!(
+            session
+                .base
+                .as_ref()
+                .unwrap()
+                .field_value(&["car"])
+                .unwrap()
+                .unwrap(),
+            serde_json::Value::Null
+        );
+        assert!(
+            snapshot(&active, 127.)
+                .with_preserved_radio(71, &source)
+                .is_err(),
+            "on-foot snapshot accepted an occupied radio field"
+        );
+        active.driving = true;
+        assert!(
+            snapshot(&active, 127.)
+                .with_preserved_radio(72, &source)
+                .is_err(),
+            "foreign lifetime accepted"
+        );
+        let kept = snapshot(&active, 128.)
+            .with_preserved_radio(71, &source)
+            .unwrap()
+            .with_preserved_radio(71, &foot_data)
+            .unwrap();
+        let written = session
+            .begin(index(), kept, Some("hand:12".into()))
+            .unwrap()
+            .run();
+        let saved = written.result.as_ref().unwrap();
+        assert_eq!(
+            saved.field_raw(&["car", "radio"]).unwrap().unwrap().get(),
+            expected_raw.get()
+        );
+        assert_eq!(read(saved).unwrap(), expected);
+        session.finish(written);
+        let raw = store.get_item("save:hand:12").unwrap().unwrap();
+        assert_eq!(
+            persistence::decode(&raw)
+                .unwrap()
+                .field_raw(&["car", "radio"])
+                .unwrap()
+                .unwrap()
+                .get(),
+            expected_raw.get()
+        );
+        let override_actual = snapshot(&active, 129.)
+            .with_radio_station(71, 4)
+            .unwrap()
+            .with_preserved_radio(71, &source)
+            .unwrap();
+        let actual = session
+            .begin(index(), override_actual, Some("hand:13".into()))
+            .unwrap()
+            .run();
+        assert_eq!(
+            read(actual.result.as_ref().unwrap()).unwrap(),
+            Remembered::Station(4)
+        );
+        session.finish(actual);
+        assert_eq!(
+            store.get_item("save:hand:10").unwrap().unwrap(),
+            persistence::encode(&source).unwrap()
+        );
+        assert_eq!(store.get_item("radio").unwrap().as_deref(), Some("off"));
+    }
 }

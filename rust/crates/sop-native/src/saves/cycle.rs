@@ -133,6 +133,7 @@ impl Session {
                 dents: None,
                 courier: game.car.courier,
                 radio: None,
+                preserved_radio: None,
             }),
         })
     }
