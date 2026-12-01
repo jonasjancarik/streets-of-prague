@@ -36,6 +36,7 @@ mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
+mod native_paint_main;
 mod native_shop_signs_main;
 mod native_metro;
 mod native_metro_main;
@@ -340,6 +341,7 @@ struct Gpu {
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
     metals_error: Option<String>,
+    paint_error: Option<String>,
     shop_signs_error: Option<String>,
     formed_sedan_error: Option<String>,
     formed_coupe_error: Option<String>,
@@ -3363,6 +3365,7 @@ impl App {
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
+        let initial_paint = lighting::paint_input(&self.progress).ok();
         let material_assets = self.options.assets.clone();
         let prepare_city = self.options.traffic;
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
@@ -3500,17 +3503,19 @@ impl App {
                 let mut masonry_source = cached_masonry;
                 let mut masonry_error = None;
                 let mut metals_error = None;
+                let mut paint_error = None;
                 let mut shop_signs_source = cached_shop_signs;
                 let mut shop_signs_error = None;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
                     let extent = SourceExtent::new(config.width, config.height)?;
                     let packet = if source_atmosphere {
-                        lighting::sky_frame(
+                        lighting::sky_frame_with_paint(
                             initial_sky.as_ref().context("initial sky absent")?,
                             initial_camera.context("initial sky camera absent")?,
                             extent,
                             initial_wet,
+                            initial_paint,
                         )?
                     } else {
                         lighting::frame(&state)?
@@ -3621,6 +3626,12 @@ impl App {
                         {
                             shop_signs_error = Some(format!("{error:#}"));
                             tracing::warn!(%error, "native shop signs unavailable; retaining FlatLit source geometry");
+                        }
+                        if renderer.native_windows_ready()
+                            && let Err(error) = renderer.prepare_native_paint().await
+                        {
+                            paint_error = Some(format!("{error:#}"));
+                            tracing::warn!(%error, "native paint unavailable; retaining FlatLit source geometry");
                         }
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
@@ -3793,6 +3804,7 @@ impl App {
                     masonry_source,
                     masonry_error,
                     metals_error,
+                    paint_error,
                     shop_signs_source,
                     shop_signs_error,
                     near_traffic_error,
@@ -4055,11 +4067,12 @@ impl App {
             });
             let view = texture.create_view(&Default::default());
             let packet = if self.options.source_atmosphere {
-                lighting::sky_frame(
+                lighting::sky_frame_with_paint(
                     self.sky_state.as_ref().context("source sky absent")?,
                     self.camera.context("source sky camera absent")?,
                     extent,
                     self.progress.weather.conditions().wet as f32,
+                    lighting::paint_input(&self.progress).ok(),
                 )?
             } else {
                 lighting::frame(
@@ -4213,6 +4226,7 @@ impl App {
             "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["masonry_material"] = self.masonry_status();
         record["metal_material"] = self.metals_status();
+        record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
             "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())});
@@ -5896,6 +5910,7 @@ impl App {
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
             value["masonry_material"] = self.masonry_status();
             value["metal_material"] = self.metals_status();
+            value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_windows_ready(),"gpu_bytes":gpu.renderer.retained_native_window_bytes(),"chunks":gpu.renderer.world_atlas_chunks(),
@@ -7422,11 +7437,12 @@ impl ApplicationHandler<Event> for App {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
                         SourceExtent::new(gpu.config.width, gpu.config.height).and_then(|extent| {
-                            lighting::sky_frame(
+                            lighting::sky_frame_with_paint(
                                 self.sky_state.as_ref().context("source sky absent")?,
                                 self.camera.context("source sky camera absent")?,
                                 extent,
                                 self.progress.weather.conditions().wet as f32,
+                                lighting::paint_input(&self.progress).ok(),
                             )
                         })
                     } else {

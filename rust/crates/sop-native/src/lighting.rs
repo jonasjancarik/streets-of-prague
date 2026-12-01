@@ -1,5 +1,5 @@
 //! Actual host clock/season/weather snapshot and explicit base-lighting packet.
-use anyhow::Result;
+use anyhow::{Context, Result};
 use sop_core::play::View;
 use sop_render::{
     lighting::{
@@ -101,4 +101,29 @@ pub fn sky_frame(
         .with_native_masonry()?
         .with_native_metals()?
         .with_native_shop_signs()
+}
+
+/// Same actual progress snapshot as current lighting/weather; no fallback season.
+pub fn paint_input(
+    progress: &sop_app::progress::Progress,
+) -> Result<sop_render::native_paint::NativePaintInput> {
+    let season = sop_core::season::Season::at(progress.season_day)
+        .context("paint source season unavailable or invalid")?;
+    sop_render::native_paint::NativePaintInput::from_source(
+        season.leaf,
+        progress.weather.conditions().cover,
+    )
+}
+pub fn sky_frame_with_paint(
+    state: &sop_render::atmosphere::SourceSkyFrame,
+    camera: sop_core::Camera,
+    extent: sop_render::source_scene::SourceExtent,
+    wet: f32,
+    paint: Option<sop_render::native_paint::NativePaintInput>,
+) -> Result<sop_render::source_scene::SourceFramePacket> {
+    let packet = sky_frame(state, camera, extent, wet)?;
+    match paint {
+        Some(input) => packet.with_native_paint(input),
+        None => Ok(packet),
+    }
 }
