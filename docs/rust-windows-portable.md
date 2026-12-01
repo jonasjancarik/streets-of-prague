@@ -495,6 +495,15 @@ The archive and CPU extraction are in this lane's ignored
 Cargo. The extracted artifact has **not yet been launched** by this packaging
 lane; Root owns the serialized device check.
 
+Root subsequently passes the actual extracted launchers in
+`docs/evidence/rust-portable-smoke/1796125580005-40368`: ordinary walking,
+entry/Physical driving, F5, fresh occupied resume and the city-life profile.
+All three owned processes exit cleanly and all five captures were reviewed.
+The ZIP was copied unchanged to the main workspace's
+`.codex-attachments/portable-native-20261201-3bef/` directory and its SHA-256
+rechecked. This muted accelerated check verifies the preview lifecycle; it
+does not qualify audio, FPS, clean-machine release support or the broader map.
+
 All data, public asset, prepared-cache and dependency-notice rows match the prior
 db256 artifact byte for byte. The map index is still
 `d908d74d9ab9bdc0ca6be5816a6d41bd8235d0b3992f0fb0087ff4ce7edf7052`,

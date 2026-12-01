@@ -79,7 +79,11 @@ this detail; the destination remains coarse. The
 [reset scope repair](rust-native-mission-runtime.md#reset-scope-repair-1-december)
 also passes an actual idle city-life R reset and next frame, preserving the
 previous failed receipt. These accelerated correctness checks do not qualify
-audio or FPS. The downloadable `db256` preview still predates these changes.
+audio or FPS. The updated [3bef Windows preview](rust-windows-portable.md#updated-frozen-3bef-preview-1-december)
+now packages this executable with the unchanged small Újezd map. Actual extracted
+launcher receipt `1796125580005-40368` passes walking/driving and save/fresh resume:
+three clean processes, all five captures reviewed. Its outside-map offers and
+secondary platform/audio/performance gates remain explicit.
 
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
