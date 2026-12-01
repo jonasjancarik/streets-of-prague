@@ -206,6 +206,19 @@ async function capture(name, view) {
     await call({op: 'view', view});
     await steps({handbrake: true}, 30); // Settle source camera transitions, not just a zero-dt screenshot.
   }
+  if(wireCheck) {
+    // Changing view can demand new optional rows while the actor is stationary.
+    // Drain those real jobs before asserting a stable qualification capture.
+    const until=Date.now()+30000;
+    let ready=false;
+    while(Date.now()<until) {
+      const current=await call({op:'status'});
+      if(wireReady(current)&&!current.streaming.pending_jobs
+        &&current.streaming.coarse_ready===current.streaming.wanted){ready=true;break;}
+      await sleep(30);
+    }
+    assert(ready,'standing wire capture readiness did not converge');
+  }
   await call({op: 'capture', path: join(out, `${name}.png`)});
   const captured=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert.equal(captured.capture_samples,expectedSamples,'capture used a different HDR sample count');

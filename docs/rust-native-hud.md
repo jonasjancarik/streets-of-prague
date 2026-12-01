@@ -5,7 +5,10 @@ precomposed Czech ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ, including their lowercase form
 letters use the corresponding uppercase bitmap. Acute/caron accents occupy two
 previously blank rows above the seven body rows; Ů has a closed ring. ASCII
 geometry, colours, backgrounds, two-pixel bitmap scale and 20-pixel physical row
-advance are unchanged. UTF-8 scalar count determines background width.
+advance are unchanged apart from the newly supported `%` glyph, needed for actual
+Sound Settings percentages. The old frozen ASCII fixture retains its original
+blank percent cell and checks the other glyphs unchanged. UTF-8 scalar count
+determines background width.
 
 This is a fixed bitmap subset, without normalization, shaping or full Unicode
 case conversion. Unsupported scalars occupy one blank cell. Native formatters

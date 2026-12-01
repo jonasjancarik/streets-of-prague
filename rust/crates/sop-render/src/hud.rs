@@ -269,6 +269,7 @@ fn ascii_glyph(c: char) -> [u8; 7] {
         '7' => [31, 1, 2, 4, 8, 8, 8],
         '8' => [14, 17, 17, 14, 17, 17, 14],
         '9' => [14, 17, 17, 15, 1, 1, 14],
+        '%' => [25, 25, 2, 4, 8, 19, 19],
         '/' => [1, 1, 2, 4, 8, 16, 16],
         '-' => [0, 0, 0, 31, 0, 0, 0],
         '.' => [0, 0, 0, 0, 0, 6, 6],
@@ -283,11 +284,15 @@ mod tests {
     use sop_world::asset_hash::sha256;
 
     #[test]
-    fn ascii_vertex_bytes_preserve_both_original_snapshots() {
-        // Captured with the original builder before adding accents or retention.
+    fn preexisting_glyphs_preserve_both_original_snapshots() {
+        // Captured before adding accents, retention or the newly visible percent.
+        // Keep the old blank percent cell in this frozen compatibility fixture.
+        assert_ne!(glyph('%').body, [0; 7]);
         let cases = [
             (
-                vec![(0u8..=127).map(char::from).collect::<String>()],
+                vec![(0u8..=127)
+                    .map(|c| if c == b'%' { ' ' } else { char::from(c) })
+                    .collect::<String>()],
                 5772,
                 [
                     182, 130, 241, 214, 172, 20, 44, 166, 14, 93, 107, 4, 100, 128, 143, 237, 90,
