@@ -1,0 +1,162 @@
+//! One authored tunnel producer for normal rendering and opt-in f64 capture.
+//! Upper terrain is never deleted or filtered by the camera's bore prism here.
+use super::*;
+use crate::physics_source::{Collector, Kind, Provenance, Role};
+
+impl World {
+    pub(super) fn add_tunnels(&mut self, mut capture: Option<&mut Collector<'_>>) -> Result<()> {
+        let captured = capture.is_some();
+        let m = &self.tiles[0].metadata;
+        let lines = crate::roads::level_lines(m, &self.levels)?;
+        let mut mesh = Mesh::default();
+        for (k, (l, s)) in self.levels.iter().zip(&m.structures).enumerate() {
+            if s.kind != crate::levels::Kind::Tunnel {
+                continue;
+            }
+            let height = |x, y| {
+                if captured {
+                    self.unmasked_level_height(l, s, x, y)
+                } else {
+                    self.level_floor(l, s, x, y)
+                }
+            };
+            let terrain = |x, y| self.ground(x, y);
+            let color = [crate::linear(70), crate::linear(72), crate::linear(76)];
+            let ways = lines
+                .iter()
+                .filter(|e| e.level == k)
+                .map(|e| e.pts.clone())
+                .collect::<Vec<_>>();
+            let (mut floor, mut shell) = if let Some(c) = capture.as_deref_mut() {
+                let mut geometry = crate::drape::Geometry::polygons(&s.polys)?;
+                geometry.subdivide(2.)?;
+                let floor = geometry.mesh_with_source(height, color, &mut |t| {
+                    c.triangle(
+                        Kind::TunnelFloor,
+                        Provenance::TunnelFloor,
+                        s.level,
+                        Role::Solid,
+                        t,
+                    )?;
+                    Ok(())
+                })?;
+                let shell = crate::tunnel_interior::interior_with_source(
+                    &s.polys,
+                    &geometry,
+                    &ways,
+                    m.r#box,
+                    terrain,
+                    height,
+                    &mut |part, t| {
+                        let (kind, provenance) = match part {
+                            crate::tunnel_interior::Part::Roof => {
+                                (Kind::TunnelRoof, Provenance::TunnelRoof)
+                            }
+                            crate::tunnel_interior::Part::Wall => {
+                                (Kind::TunnelWall, Provenance::TunnelWall)
+                            }
+                        };
+                        c.triangle(kind, provenance, s.level, Role::Solid, t)?;
+                        Ok(())
+                    },
+                )?;
+                (floor, shell)
+            } else {
+                let floor = crate::drape::polygons(&s.polys, 2., height, color)?;
+                let shell = crate::tunnel_interior::interior(
+                    &s.polys, &floor, &ways, m.r#box, terrain, height,
+                )?;
+                (floor, shell)
+            };
+            // Genuine Source sheltered floor material (paved bundle); not a
+            // collision role, rain/snow substitute or new ground-height lift.
+            if !floor.vertices.is_empty() {
+                floor.materials.push(crate::MaterialRange {
+                    vertices: 0..floor.vertices.len(),
+                    family: crate::MaterialFamily::ShelteredAsphalt,
+                });
+            }
+            for (mesh, family) in [
+                (&mut shell.roof, crate::MaterialFamily::TunnelSoffit),
+                (&mut shell.walls, crate::MaterialFamily::TunnelWall),
+            ] {
+                if !mesh.vertices.is_empty() {
+                    mesh.materials.push(crate::MaterialRange {
+                        vertices: 0..mesh.vertices.len(),
+                        family,
+                    });
+                }
+            }
+            let mut sides = Mesh::default();
+            let color = [crate::linear(165), crate::linear(159), crate::linear(147)];
+            for side in
+                crate::bridges::open_sides(&s.polys, m.r#box, &l.mask, &height, &terrain, None)?
+            {
+                let crate::bridges::Side {
+                    a,
+                    b,
+                    ha,
+                    hb,
+                    out: [ox, oy],
+                } = side;
+                let top = |p: [f64; 2], h: f64| h.max((h + 5.5).min(terrain(p[0], p[1]) - 0.5));
+                if let Some(c) = capture.as_deref_mut() {
+                    let source = [
+                        [b[0], b[1], hb],
+                        [a[0], a[1], ha],
+                        [a[0], a[1], top(a, ha)],
+                        [b[0], b[1], top(b, hb)],
+                    ];
+                    for ids in [[0, 1, 2], [0, 2, 3]] {
+                        c.triangle(
+                            Kind::TunnelWall,
+                            Provenance::TunnelWall,
+                            s.level,
+                            Role::Solid,
+                            ids.map(|i| source[i]),
+                        )?;
+                    }
+                }
+                let ps = [
+                    point(b, hb),
+                    point(a, ha),
+                    point(a, top(a, ha)),
+                    point(b, top(b, hb)),
+                ];
+                for i in [0, 1, 2, 0, 2, 3] {
+                    sides.vertices.push(crate::Vertex {
+                        position: ps[i],
+                        normal: [-ox as f32, 0., oy as f32],
+                        color,
+                        uv: [0.; 2],
+                    });
+                }
+            }
+            for p in [&mut floor, &mut sides] {
+                if !p.vertices.is_empty() {
+                    p.double_sided.push(0..p.vertices.len());
+                }
+            }
+            physics::append(&mut mesh, floor, captured)?;
+            physics::append(&mut mesh, sides, captured)?;
+            physics::append(&mut mesh, shell.roof, captured)?;
+            physics::append(&mut mesh, shell.walls, captured)?;
+        }
+        self.structure_triangles += mesh.vertices.len() / 3;
+        physics::append(&mut self.mesh, mesh, captured)?;
+        if let Some(c) = capture {
+            let present = m
+                .structures
+                .iter()
+                .any(|s| s.kind == crate::levels::Kind::Tunnel);
+            for kind in [Kind::TunnelFloor, Kind::TunnelWall, Kind::TunnelRoof] {
+                if present {
+                    c.complete(kind)?;
+                } else {
+                    c.absent(kind)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

@@ -123,10 +123,11 @@ pub(super) fn levels(
     index: &MapIndex,
 ) -> Result<Option<Vec<u8>>> {
     ensure!(
-        tile.structures
-            .iter()
-            .all(|s| s.kind == crate::levels::Kind::Bridge && s.level > 0),
-        "R1 tunnel/invalid bridge producer unavailable"
+        tile.structures.iter().all(|s| match s.kind {
+            crate::levels::Kind::Bridge => s.level > 0,
+            crate::levels::Kind::Tunnel => s.level < 0,
+        }),
+        "R1 invalid declared structure level"
     );
     let count = tile.structures.len();
     ensure!(
@@ -276,8 +277,10 @@ mod tests {
             levels(Some(&encoded), &tile, &index)
                 .unwrap_err()
                 .to_string()
-                .contains("tunnel")
+                .contains("structure level")
         );
+        tile.structures[0].level = -1;
+        assert!(levels(Some(&encoded), &tile, &index).unwrap().is_some());
         tile.structures.clear();
         assert!(levels(Some(&encoded), &tile, &index).is_err());
         assert!(levels(None, &tile, &index).unwrap().is_none());

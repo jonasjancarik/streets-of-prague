@@ -1,0 +1,127 @@
+# R1 western Praha pedestrian underpasses
+
+This continues the real `52_61` Home with its actual western neighbour `51_61`.
+It is not a car tunnel: the source has two short pedestrian tunnel edges and no
+tunnel DriveGraph edge. The current walker keeps its existing movement/support
+authority. Rapier exclusively moves genuinely detached mapped props; the original
+Hatch remains the temporary legacy kinematic proxy. R2 driving remains open.
+
+## Complete source capture
+
+The actual `51_61` TIN has 9,914 points and 19,507 triangles. The unchanged
+triangulator preserves triangle/order/side/constraint/render data. Its opt-in
+meter counts actual seed, sort, hull and flip work, with cancellation before
+returning provisional output. This replaces the conservative `n²` precharge:
+actual western preparation uses 1,452,538 of the unchanged 100M operations.
+Home uses 636,124. Kept/lost source constraints remain 2,783/6 and 2,879/28.
+
+The finite input count changes from 8,192 to 12,288, not the global work or byte
+allowances. The conservative pre-allocation recipe is 1,024 bytes per point for
+decoded owners/topology/sparse-node overhead, 65,536 side-height records at 16 B,
+262,144 lookup references at 16 B and 4 MiB fixed conversion/reserve overhead. At the
+maximum this is 22,020,096 B inside the same 32 MiB TIN transient phase. The edge stack
+has a checked 6-per-input-point bound; exhaustion discards the whole preparation.
+The 384 MiB worker, 48 MiB retained input, 96 MiB final tile and Scene bounds remain.
+
+Tunnel floors observe the actual drape geometry before Float32 upload. Lining
+uses the same producer geometry and explicitly preserves the Source
+`ground.finish` Float32 XY intermediate when sampling its authored shell; it
+does not recover collision geometry from a render Mesh. Floor, side walls,
+soffit and lining have genuine level −1 and must have finite declared heights.
+The default path retains its existing sampler fallback and render output.
+
+Upper terrain remains a solid level 0 surface. At the eastern underpass endpoint
+`[-4482.18,2348.42]`, actual upper support is 61.0350564469 and tunnel floor is
+56.8652873667 relative to the map reference. The camera's floor−1..floor+6 bore
+prism is a visibility policy, not physical excavation or a collider filter.
+Captured terrain/road/kerb/area components reuse that same visual splitter before
+indexing, preserving all attributes, material/role ranges and the upper surface.
+Its captured-only allocation preflight shares the existing 128 MiB component phase
+with already-staged chunks, including input, index, clip scratch, output and
+old/new range overlap. Dense cuts refuse; no physical face is hidden to fit.
+
+Actual complete western receipt with the checked paved bundle:
+
+| Source layer | Unique vertices | Triangles |
+|---|---:|---:|
+| Building |2,073|2,848|
+| Surveyed stair |1,451|1,518|
+| Terrain |32,999|49,480|
+| Road |51,797|47,509|
+| Kerb |8,052|7,521|
+| Barrier |810|808|
+| Step wall |1,013|1,342|
+| Tunnel floor |394|704|
+| Tunnel soffit |287|444|
+| Tunnel wall/lining |160|146|
+
+IR is 5,391,568 B, peak 9,587,408 B; the complete tile is 26,136,393 B and normal GPU
+geometry 5,104,548 B. All 12 kind states are sealed; bridge kinds are actual absence.
+The source recipe includes six surveyed flights, 13terraces and 30walls.
+
+## Paired memory boundary
+
+Actual Parry cooks succeed for both complete source receipts. Home shape
+reservation is 32,441,888 B and western 33,548,608 B: together 65,990,496 B, only 69,792 B
+below the unchanged 63 MiB shape allowance. Western conversion input is 3,724,704 B.
+The historical remaining-Scene compound check therefore explicitly refuses the
+western recook; that refusal remains a meaningful test/evidence record.
+
+First atomic upgrade already has a real 384 MiB worker permit through
+Work→Finished→Candidate and all stale/refusal/drop paths, then exclusively checks
+final Scene shape capacity. The sealed-source recook now preflights actual
+conversion bytes and reserves source packet plus conversion overlap in the same
+cache before starting. Its single real permit stays with Work→Finished until
+successful transfer or final stale/cancel/drop destruction, after the source and
+provisional cook. This is a conservative extra charge while Parry takes ownership
+of converted arrays; opaque allocator scratch/RSS remains unmeasured. The explicit
+scratch-backed cook entry separately enforces remaining final Scene shapes.
+Existing `Cooked::prepare` compound semantics and the upgrade 384 MiB path stay
+unchanged. Status reports `pending_source_pin_bytes` and
+`pending_conversion_pin_bytes`. The original real compound-check refusal is
+retained beside the paired retirement/recook/stale-owner checks; no estimate or
+global limit is reduced.
+
+## Ordinary observer
+
+Root alone runs the real device. The existing Praha observer's
+`--western-check` continues after real Home contact, retreat and natural sleep.
+It follows the same already-driven street and real Petřínská polyline westward
+in ordinary reverse, explicitly **against the mapped one-way direction**, with
+no legal-DriveWay claim, altered route, pose/clock/velocity patch or teleport.
+It parks, exits through normal E, uses actual Core WalkingWay to the eastern
+underpass and requires observed level −1 support near the mapped tunnel edge.
+The installed whole western collider receipt and legacy walker traversal are
+separate proofs. It returns through real WalkingWay with the actual authored
+goal level −1, then performs a short ordinary local exit through the real portal,
+uses Source interaction reach plus ordinary timed E, drives back along the same road, and requires
+independent western collider retirement with sleeping Home props unchanged.
+
+The mapped footway sequence is
+`[-4494.36,2335.49] → [-4482.18,2348.42] → [-4481.90,2351.95] → [-4483.53,2356.51]`.
+The observer uses the actual northern short edge of the eastern bore, at 80% of
+that authored edge. Its outer/inner targets are 1.5 m outside /0.75 m inside along
+the source clockwise ring's outward normal. These are query/local-control goals,
+never a fabricated WalkingWay. Actual Core controls naturally enter 0→−1, visit
+both mapped ends and return through the bore in 1,193 ticks. An ordinary 96-tick
+local exit regains level 0 with no support/pose mutation. This CPU scene is not a
+native game/device qualification.
+
+The genuine existing graph has a remaining limitation: a level-less return
+target picks an upper-level footway through the bore's west side. The real Core
+walker obstructs near `[-4484.3369,2359.1507]` at level−1; that failure is preserved
+as a negative test. `walk_route` now optionally accepts the EXISTING
+`WalkSpot.level`, defaulting to None for all existing mission callers. The actual
+authored −1 target fixes the route back through the bore, while the final local
+portal exit is recorded explicitly as ordinary controls, **not** a WalkingWay
+or access certificate. The routing limitation is not hidden or claimed solved.
+A bypass, obstruction,
+unready source, budget refusal or missing level transition fails honestly.
+TPV, pedestrian Eye and normal overhead captures need Root's visual review.
+No lane game/GPU/performance run or live tunnel claim has been made.
+
+Root practical command (feature build required):
+
+```powershell
+node scripts/rust-rapier-praha-smoke.mjs --western-check --binary=YOUR_FEATURE_EXE "--facade-cache=.codex-attachments/portable-praha-20261201-27f3/Streets of Prague (native 27f3) & Praha/assets/native/facades"
+```

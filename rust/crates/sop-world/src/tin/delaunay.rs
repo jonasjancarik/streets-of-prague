@@ -21,6 +21,28 @@ THIS SOFTWARE.
 use core::fmt;
 use robust::orient2d;
 
+// The same triangulator/order serves normal rendering and bounded cold capture.
+// Only the opt-in caller supplies work/cancellation; failure drops the whole
+// provisional result rather than returning a partially triangulated surface.
+struct Work<'a>(Option<&'a mut dyn FnMut() -> anyhow::Result<()>>);
+impl Work<'_> {
+    fn take(&mut self) -> anyhow::Result<()> {
+        if let Some(take) = self.0.as_mut() {
+            take()?;
+        }
+        Ok(())
+    }
+    fn stack(&self, len: usize, points: usize) -> anyhow::Result<()> {
+        if self.0.is_some() {
+            anyhow::ensure!(
+                len <= points.saturating_mul(6),
+                "TIN edge-stack input limit"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Near-duplicate points (where both `x` and `y` only differ within this value)
 /// will not be included in the triangulation for robustness.
 pub const EPSILON: f64 = f64::EPSILON;
@@ -217,7 +239,13 @@ impl Triangulation {
         t
     }
 
-    fn legalize(&mut self, mut a: usize, points: &[Point], hull: &mut Hull) -> usize {
+    fn legalize(
+        &mut self,
+        mut a: usize,
+        points: &[Point],
+        hull: &mut Hull,
+        work: &mut Work<'_>,
+    ) -> anyhow::Result<usize> {
         // if the pair of triangles doesn't satisfy the Delaunay condition
         // (p1 is inside the circumcircle of [p0, pl, pr]), flip them,
         // then do the same check/flip for the new pair of triangles
@@ -239,6 +267,7 @@ impl Triangulation {
         let mut ar;
 
         loop {
+            work.take()?;
             let b = self.halfedges[a];
             ar = prev_halfedge(a);
 
@@ -255,7 +284,7 @@ impl Triangulation {
             if !illegal {
                 match hull.edge_stack.pop() {
                     Some(next) => a = next,
-                    None => return ar,
+                    None => return Ok(ar),
                 }
                 continue;
             }
@@ -275,6 +304,7 @@ impl Triangulation {
             if hbl == EMPTY {
                 let mut e = hull.start;
                 loop {
+                    work.take()?;
                     if hull.tri[e] == bl {
                         hull.tri[e] = a;
                         break;
@@ -301,6 +331,7 @@ impl Triangulation {
             }
 
             let br = next_halfedge(b);
+            work.stack(hull.edge_stack.len() + 1, points.len())?;
             hull.edge_stack.push(br);
             // `a` unchanged — re-evaluate with its new neighbor
         }
@@ -367,11 +398,17 @@ impl Hull {
         self.hash[key] = i;
     }
 
-    fn find_visible_edge(&self, p: &Point, points: &[Point]) -> (usize, bool) {
+    fn find_visible_edge(
+        &self,
+        p: &Point,
+        points: &[Point],
+        work: &mut Work<'_>,
+    ) -> anyhow::Result<(usize, bool)> {
         let mut start: usize = 0;
         let key = self.hash_key(p);
         let len = self.hash.len();
         for j in 0..len {
+            work.take()?;
             start = self.hash[(key + j) % len];
             if start != EMPTY && self.next[start] != EMPTY {
                 break;
@@ -381,21 +418,23 @@ impl Hull {
         let mut e = start;
 
         while p.orient(&points[e], &points[self.next[e]]) <= 0. {
+            work.take()?;
             e = self.next[e];
             if e == start {
-                return (EMPTY, false);
+                return Ok((EMPTY, false));
             }
         }
-        (e, e == start)
+        Ok((e, e == start))
     }
 }
 
-fn calc_bbox_center(points: &[Point]) -> Point {
+fn calc_bbox_center(points: &[Point], work: &mut Work<'_>) -> anyhow::Result<Point> {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
     let mut max_y = f64::NEG_INFINITY;
     for p in points {
+        work.take()?;
         if p.x < min_x {
             min_x = p.x;
         }
@@ -409,20 +448,25 @@ fn calc_bbox_center(points: &[Point]) -> Point {
             max_y = p.y;
         }
     }
-    Point {
+    Ok(Point {
         x: (min_x + max_x) / 2.0,
         y: (min_y + max_y) / 2.0,
-    }
+    })
 }
 
 // Returns the index of the point closest to `p0`, skipping any point that coincides
 // with `p0` (distance 0). The zero-distance filter both excludes `p0` itself when
 // `p0` is a point in the slice (the second seed-selection call) and guards against
 // degenerate duplicate-coordinate inputs.
-fn find_closest_point(points: &[Point], p0: &Point) -> Option<usize> {
+fn find_closest_point(
+    points: &[Point],
+    p0: &Point,
+    work: &mut Work<'_>,
+) -> anyhow::Result<Option<usize>> {
     let mut min_dist = f64::INFINITY;
     let mut k: usize = 0;
     for (i, p) in points.iter().enumerate() {
+        work.take()?;
         let d = p0.dist2(p);
         if d > 0.0 && d < min_dist {
             k = i;
@@ -430,26 +474,34 @@ fn find_closest_point(points: &[Point], p0: &Point) -> Option<usize> {
         }
     }
     if min_dist == f64::INFINITY {
-        None
+        Ok(None)
     } else {
-        Some(k)
+        Ok(Some(k))
     }
 }
 
-fn find_seed_triangle(points: &[Point]) -> Option<(usize, usize, usize)> {
+fn find_seed_triangle(
+    points: &[Point],
+    work: &mut Work<'_>,
+) -> anyhow::Result<Option<(usize, usize, usize)>> {
     // pick a seed point close to the center
-    let bbox_center = calc_bbox_center(points);
-    let i0 = find_closest_point(points, &bbox_center)?;
+    let bbox_center = calc_bbox_center(points, work)?;
+    let Some(i0) = find_closest_point(points, &bbox_center, work)? else {
+        return Ok(None);
+    };
     let p0 = &points[i0];
 
     // find the point closest to the seed
-    let i1 = find_closest_point(points, p0)?;
+    let Some(i1) = find_closest_point(points, p0, work)? else {
+        return Ok(None);
+    };
     let p1 = &points[i1];
 
     // find the third point which forms the smallest circumcircle with the first two
     let mut min_radius = f64::INFINITY;
     let mut i2: usize = 0;
     for (i, p) in points.iter().enumerate() {
+        work.take()?;
         if i == i0 || i == i1 {
             continue;
         }
@@ -461,32 +513,41 @@ fn find_seed_triangle(points: &[Point]) -> Option<(usize, usize, usize)> {
     }
 
     if min_radius == f64::INFINITY {
-        None
+        Ok(None)
     } else {
         // swap the order of the seed points for counter-clockwise orientation
-        Some(if p0.orient(p1, &points[i2]) > 0. {
+        Ok(Some(if p0.orient(p1, &points[i2]) > 0. {
             (i0, i2, i1)
         } else {
             (i0, i1, i2)
-        })
+        }))
     }
 }
 
 // Preserve JS quicksort tie ordering, which affects side-label propagation.
-fn sortf(f: &mut [(usize, f64)]) {
+fn sortf(f: &mut [(usize, f64)], work: &mut Work<'_>) -> anyhow::Result<()> {
     if !f.is_empty() {
-        quicksort(f, 0, f.len() - 1);
+        quicksort(f, 0, f.len() - 1, work)?;
     }
+    Ok(())
 }
-fn quicksort(f: &mut [(usize, f64)], left: usize, right: usize) {
+fn quicksort(
+    f: &mut [(usize, f64)],
+    left: usize,
+    right: usize,
+    work: &mut Work<'_>,
+) -> anyhow::Result<()> {
+    work.take()?;
     if right <= left {
-        return;
+        return Ok(());
     }
     if right - left <= 20 {
         for i in left + 1..=right {
+            work.take()?;
             let temp = f[i];
             let mut j = i;
             while j > left && f[j - 1].1 > temp.1 {
+                work.take()?;
                 f[j] = f[j - 1];
                 j -= 1;
             }
@@ -508,13 +569,16 @@ fn quicksort(f: &mut [(usize, f64)], left: usize, right: usize) {
         }
         let temp = f[i];
         loop {
+            work.take()?;
             loop {
+                work.take()?;
                 i += 1;
                 if f[i].1 >= temp.1 {
                     break;
                 }
             }
             loop {
+                work.take()?;
                 j -= 1;
                 if f[j].1 <= temp.1 {
                     break;
@@ -528,20 +592,21 @@ fn quicksort(f: &mut [(usize, f64)], left: usize, right: usize) {
         f[left + 1] = f[j];
         f[j] = temp;
         if right + 1 - i >= j - left {
-            quicksort(f, i, right);
-            quicksort(f, left, j - 1);
+            quicksort(f, i, right, work)?;
+            quicksort(f, left, j - 1, work)?;
         } else {
-            quicksort(f, left, j - 1);
-            quicksort(f, i, right);
+            quicksort(f, left, j - 1, work)?;
+            quicksort(f, i, right, work)?;
         }
     }
+    Ok(())
 }
 
 /// Order collinear points by dx (or dy if all x are identical) and return the list as a hull
-fn handle_collinear_points(points: &[Point]) -> Triangulation {
+fn handle_collinear_points(points: &[Point], work: &mut Work<'_>) -> anyhow::Result<Triangulation> {
     let (x, y) = match points.first() {
         Some(p) => (p.x, p.y),
-        None => return Triangulation::new(0),
+        None => return Ok(Triangulation::new(0)),
     };
 
     let mut dist: Vec<_> = points
@@ -549,29 +614,43 @@ fn handle_collinear_points(points: &[Point]) -> Triangulation {
         .enumerate()
         .map(|(i, p)| {
             let d = p.x - x;
-            (i, if d == 0.0 { p.y - y } else { d })
+            work.take()?;
+            Ok((i, if d == 0.0 { p.y - y } else { d }))
         })
-        .collect();
-    sortf(&mut dist);
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    sortf(&mut dist, work)?;
 
     let mut triangulation = Triangulation::new(0);
     let mut d0 = f64::NEG_INFINITY;
     for (i, distance) in dist {
+        work.take()?;
         if distance > d0 {
             triangulation.hull.push(i);
             d0 = distance;
         }
     }
 
-    triangulation
+    Ok(triangulation)
 }
 
 /// Triangulate a set of 2D points.
 /// Returns the triangulation for the input points.
 /// For the degenerated case when all points are collinear, returns an empty triangulation where all points are in the hull.
 pub fn triangulate(points: &[Point]) -> Triangulation {
-    let Some((i0, i1, i2)) = find_seed_triangle(points) else {
-        return handle_collinear_points(points);
+    triangulate_inner(points, &mut Work(None)).expect("unmetered triangulation cannot exhaust work")
+}
+
+pub(super) fn triangulate_cancellable(
+    points: &[Point],
+    take: &mut dyn FnMut() -> anyhow::Result<()>,
+) -> anyhow::Result<Triangulation> {
+    triangulate_inner(points, &mut Work(Some(take)))
+}
+
+fn triangulate_inner(points: &[Point], work: &mut Work<'_>) -> anyhow::Result<Triangulation> {
+    work.take()?;
+    let Some((i0, i1, i2)) = find_seed_triangle(points, work)? else {
+        return handle_collinear_points(points, work);
     };
 
     let n = points.len();
@@ -584,10 +663,13 @@ pub fn triangulate(points: &[Point]) -> Triangulation {
     let mut dists: Vec<_> = points
         .iter()
         .enumerate()
-        .map(|(i, point)| (i, center.dist2(point)))
-        .collect();
+        .map(|(i, point)| {
+            work.take()?;
+            Ok((i, center.dist2(point)))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
 
-    sortf(&mut dists);
+    sortf(&mut dists, work)?;
 
     let mut hull = Hull::new(n, center, i0, i1, i2, points);
 
@@ -597,6 +679,7 @@ pub fn triangulate(points: &[Point]) -> Triangulation {
     let mut prev_kept: Option<&Point> = None;
 
     for &(i, _) in &dists {
+        work.take()?;
         let p = &points[i];
 
         // skip near-duplicates
@@ -611,7 +694,7 @@ pub fn triangulate(points: &[Point]) -> Triangulation {
         }
 
         // find a visible edge on the convex hull using edge hash
-        let (mut e, walk_back) = hull.find_visible_edge(p, points);
+        let (mut e, walk_back) = hull.find_visible_edge(p, points, work)?;
         if e == EMPTY {
             continue; // likely a near-duplicate point; skip it
         }
@@ -620,18 +703,19 @@ pub fn triangulate(points: &[Point]) -> Triangulation {
         let t = triangulation.add_triangle(e, i, hull.next[e], EMPTY, EMPTY, hull.tri[e]);
 
         // recursively flip triangles from the point until they satisfy the Delaunay condition
-        hull.tri[i] = triangulation.legalize(t + 2, points, &mut hull);
+        hull.tri[i] = triangulation.legalize(t + 2, points, &mut hull, work)?;
         hull.tri[e] = t; // keep track of boundary triangles on the hull
 
         // walk forward through the hull, adding more triangles and flipping recursively
         let mut n = hull.next[e];
         loop {
+            work.take()?;
             let q = hull.next[n];
             if p.orient(&points[n], &points[q]) <= 0. {
                 break;
             }
             let t = triangulation.add_triangle(n, i, q, hull.tri[i], EMPTY, hull.tri[n]);
-            hull.tri[i] = triangulation.legalize(t + 2, points, &mut hull);
+            hull.tri[i] = triangulation.legalize(t + 2, points, &mut hull, work)?;
             hull.next[n] = EMPTY; // mark as removed
             n = q;
         }
@@ -639,12 +723,13 @@ pub fn triangulate(points: &[Point]) -> Triangulation {
         // walk backward from the other side, adding more triangles and flipping
         if walk_back {
             loop {
+                work.take()?;
                 let q = hull.prev[e];
                 if p.orient(&points[q], &points[e]) <= 0. {
                     break;
                 }
                 let t = triangulation.add_triangle(q, i, e, EMPTY, hull.tri[e], hull.tri[q]);
-                triangulation.legalize(t + 2, points, &mut hull);
+                triangulation.legalize(t + 2, points, &mut hull, work)?;
                 hull.tri[q] = t;
                 hull.next[e] = EMPTY; // mark as removed
                 e = q;
@@ -666,6 +751,7 @@ pub fn triangulate(points: &[Point]) -> Triangulation {
     // expose hull as a vector of point indices
     let mut e = hull.start;
     loop {
+        work.take()?;
         triangulation.hull.push(e);
         e = hull.next[e];
         if e == hull.start {
@@ -676,5 +762,5 @@ pub fn triangulate(points: &[Point]) -> Triangulation {
     triangulation.triangles.shrink_to_fit();
     triangulation.halfedges.shrink_to_fit();
 
-    triangulation
+    Ok(triangulation)
 }

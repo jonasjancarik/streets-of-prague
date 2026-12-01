@@ -6392,7 +6392,7 @@ impl App {
             let error=self.metro_action(key,repeat).err().map(|e|e.to_string());
             let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
         }
-        if let Command::WalkRoute { x, y } = command {
+        if let Command::WalkRoute { x, y, level } = command {
             if self.game.driving || self.game.boarding.active() || self.game.walker.flight.is_some() {
                 return serde_json::json!({"error":"walking directions require an on-foot walker"});
             }
@@ -6401,7 +6401,7 @@ impl App {
             };
             let world = GroundView::new(&mvp.world,Some(stream));
             let reply = native_mission_walk::query(&stream.navigation,&stream.coverage,&world,&self.game,
-                sop_core::routing::WalkSpot { x,y,level:None });
+                sop_core::routing::WalkSpot { x,y,level });
             let route = match serde_json::to_value(reply) {
                 Ok(value)=>value,
                 Err(error)=>return serde_json::json!({"error":format!("walking directions serialization: {error}")}),

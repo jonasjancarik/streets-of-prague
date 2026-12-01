@@ -10,6 +10,21 @@ pub(crate) struct RenderParts {
     reference: Mesh,
 }
 impl RenderParts {
+    pub(crate) fn stage_visible(
+        &mut self,
+        mesh: Mesh,
+        bores: Option<&crate::tunnel_earth::Index>,
+    ) -> Result<()> {
+        let mesh = if let Some(index) = bores {
+            let available = (128usize * 1024 * 1024)
+                .checked_sub(self.retained_bytes())
+                .context("R1 staged tunnel phase budget")?;
+            crate::tunnel_earth::split_captured(mesh, index, available)?
+        } else {
+            mesh
+        };
+        self.stage(mesh)
+    }
     pub(crate) fn retained_bytes(&self) -> usize {
         self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>()
             + self

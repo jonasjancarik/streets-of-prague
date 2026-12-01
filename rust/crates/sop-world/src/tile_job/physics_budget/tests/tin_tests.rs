@@ -101,10 +101,119 @@ fn declared_tin_and_tunnel_require_actual_supported_inputs() {
     )
     .unwrap();
     let bytes = ready(files.read("tiles/51_61.levels.bin.gz")).unwrap();
+    assert!(levels(Some(&bytes), &tunnel, &index).unwrap().is_some());
+    assert!(levels(None, &tunnel, &index).is_err());
+}
+
+#[test]
+fn actual_western_tin_tunnel_capture_keeps_upper_ground_and_declared_floor() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(51, 61)))
+        .unwrap()
+        .build_r1(index.clone(), Some(sources), None, || false)
+        .unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    use crate::physics_source::{Coverage, Kind, Role};
+    for kind in Kind::ALL {
+        assert_ne!(source.coverage(kind), Coverage::Missing);
+    }
+    for kind in [Kind::TunnelFloor, Kind::TunnelWall, Kind::TunnelRoof] {
+        assert_eq!(source.coverage(kind), Coverage::Complete);
+        assert!(
+            source
+                .layers()
+                .iter()
+                .any(|l| l.kind() == kind && !l.triangles().is_empty())
+        );
+        assert!(
+            source
+                .layers()
+                .iter()
+                .filter(|l| l.kind() == kind)
+                .all(|l| l.level() == -1 && l.role() == Role::Solid)
+        );
+    }
     assert!(
-        levels(Some(&bytes), &tunnel, &index)
-            .unwrap_err()
-            .to_string()
-            .contains("tunnel")
+        source
+            .layers()
+            .iter()
+            .any(|l| l.kind() == Kind::Terrain && l.level() == 0 && l.role() == Role::Solid)
     );
+    let p = [-4482.18, 2348.42];
+    let upper = tile.world.ground(p[0], p[1]);
+    let lower = tile.world.raw_level_height(p[0], p[1], -1);
+    assert!(
+        upper - lower > 3. && upper - lower < 5.,
+        "actual upper ground/floor distinction was lost"
+    );
+    assert!(
+        tile.chunks.iter().any(|c| c.visibility.earth_bore),
+        "captured ground lost Source underground-camera visibility"
+    );
+    eprintln!(
+        "Western51_61 CPU={} GPU={} IR={:?} support_upper={upper} support_floor={lower}",
+        tile.cpu_budget_bytes,
+        tile.chunks
+            .iter()
+            .map(crate::chunks::Chunk::bytes)
+            .sum::<usize>(),
+        source.stats()
+    );
+    for l in source.layers() {
+        eprintln!(
+            "Western layer {:?} level={} v={} t={}",
+            l.kind(),
+            l.level(),
+            l.positions().len(),
+            l.triangles().len()
+        );
+    }
+    // Actual short ends of BOTH authored bores. This diagnoses the existing
+    // Source support transition/NativeKnown clearance, not a forced body level
+    // or an ordinary-control/gameplay traversal claim.
+    for (bore, poly) in tile.world.tiles[0].metadata.structures[0]
+        .polys
+        .iter()
+        .enumerate()
+    {
+        let ring = &poly[0];
+        for i in 0..ring.len() {
+            let a = ring[i];
+            let b = ring[(i + 1) % ring.len()];
+            let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+            if d > 10. {
+                continue;
+            }
+            let normal = [-(b[1] - a[1]) / d, (b[0] - a[0]) / d]; // actual clockwise rings: outward left
+            for f in [0.2, 0.5, 0.8] {
+                let center = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+                let mut support = sop_core::support::Support::default();
+                let mut entered = false;
+                let mut blocked = false;
+                let mut previous: Option<f64> = None;
+                for step in 0..=48 {
+                    let offset = 1.5 - step as f64 * 0.125;
+                    let p = [
+                        center[0] + normal[0] * offset,
+                        center[1] + normal[1] * offset,
+                    ];
+                    let level = support.track(&tile.world, p[0], p[1]);
+                    let h = support.height.unwrap();
+                    entered |= level == -1;
+                    blocked |= tile.world.cell_at(p[0], p[1], level, h) != 0;
+                    if let Some(old) = previous {
+                        blocked |= (h - old).abs() > 1.5;
+                    }
+                    previous = Some(h);
+                }
+                eprintln!(
+                    "Western portal bore={bore} end={i} fraction={f} center={center:?} entered={entered} blocked={blocked} final_level={:?}",
+                    support.level
+                );
+            }
+        }
+    }
 }

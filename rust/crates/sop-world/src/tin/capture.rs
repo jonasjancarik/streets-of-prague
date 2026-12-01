@@ -1,7 +1,10 @@
 //! Cold R1 source faces. The constrained mesh, side labels and packed source
 //! heights are the same retained owner used by native support/render queries.
 use super::*;
-pub(crate) const CAPTURE_POINTS: usize = 8192;
+// Revised finite INPUT count (previously 8192), not a larger phase/work budget.
+// 51_61 has 9914 genuine points. The existing 32 MiB phase still bounds all
+// decoded/delaunay/constraint/lookup coexistence before allocation.
+pub(crate) const CAPTURE_POINTS: usize = 12_288;
 pub(crate) const CAPTURE_SEGMENTS: usize = 8192;
 pub(crate) const CAPTURE_REFERENCES: usize = 262_144;
 pub(crate) const CAPTURE_RETAINED: usize = 8 * 1024 * 1024;
@@ -42,6 +45,18 @@ impl File {
                 && indices <= 32768,
             "R1 TIN input count limit"
         );
+        // Conservative simultaneous topology/allocator allowance: decoded point
+        // owners, Delaunay points+tri/halfedge/hull/sort/stack, constraint state
+        // and sparse node overhead; complete retained lookup and side heights
+        // can overlap the final conversion. This remains BELOW the existing
+        // worker's reserved 32 MiB TIN phase, not another reservation.
+        let transient = points
+            .checked_mul(1024)
+            .and_then(|v| v.checked_add(65536 * 16))
+            .and_then(|v| v.checked_add(CAPTURE_REFERENCES * 16))
+            .and_then(|v| v.checked_add(4 * 1024 * 1024))
+            .context("R1 TIN transient overflow")?;
+        ensure!(transient <= 32 * 1024 * 1024, "R1 TIN transient32MiB limit");
         Ok(())
     }
     pub(crate) fn build_captured(self, cancelled: &dyn Fn() -> bool) -> Result<Tin> {
@@ -113,63 +128,86 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
         let index =
             crate::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
-        let tile = crate::TileMetadata::decode(
-            &std::fs::read(root.join("tiles/52_61.json")).unwrap(),
-            &index,
-            52,
-            61,
-        )
-        .unwrap();
-        let bytes =
-            crate::unpack(&std::fs::read(root.join("tiles/52_61.tin.bin.gz")).unwrap()).unwrap();
-        File::capture_preflight(&bytes).unwrap();
-        let ordinary = File::decode(&bytes, tile.r#box).unwrap().build().unwrap();
-        let captured = File::decode(&bytes, tile.r#box)
-            .unwrap()
-            .build_captured(&|| false)
+        for (i, j, expected) in [(52, 61, (2879, 28)), (51, 61, (2783, 6))] {
+            let tile = crate::TileMetadata::decode(
+                &std::fs::read(root.join(format!("tiles/{i}_{j}.json"))).unwrap(),
+                &index,
+                i,
+                j,
+            )
             .unwrap();
-        assert_eq!(ordinary.triangles, captured.triangles);
-        assert_eq!(ordinary.labels, captured.labels);
-        assert_eq!(ordinary.file.segs, captured.file.segs);
-        assert_eq!(ordinary.file.xy, captured.file.xy);
-        assert_eq!(ordinary.file.h, captured.file.h);
-        assert_eq!(ordinary.cells, captured.cells);
-        assert_eq!(ordinary.step_cells, captured.step_cells);
-        assert_eq!((captured.kept, captured.lost), (2879, 28));
-        assert_eq!(
-            (ordinary.kept, ordinary.lost),
-            (captured.kept, captured.lost)
-        );
-        // Historical public mesh expansion, before the f64 face visitor seam.
-        let mut previous = Mesh::default();
-        for (tri, &label) in ordinary.triangles.iter().zip(&ordinary.labels) {
-            let mut points = tri.map(|v| {
-                let p = ordinary.file.xy[v as usize];
-                sop_core::render_position(
-                    ordinary.file.r#box[0] + p[0],
-                    ordinary.file.r#box[1] + p[1],
-                    ordinary.height(v, label, label) - index.reference(),
-                )
-            });
-            points.swap(1, 2);
-            previous.triangle(
-                points,
-                [crate::linear(145), crate::linear(158), crate::linear(122)],
+            let bytes = crate::unpack(
+                &std::fs::read(root.join(format!("tiles/{i}_{j}.tin.bin.gz"))).unwrap(),
+            )
+            .unwrap();
+            File::capture_preflight(&bytes).unwrap();
+            let ordinary = File::decode(&bytes, tile.r#box).unwrap().build().unwrap();
+            let captured = File::decode(&bytes, tile.r#box)
+                .unwrap()
+                .build_captured(&|| false)
+                .unwrap();
+            assert_eq!(ordinary.triangles, captured.triangles);
+            assert_eq!(ordinary.labels, captured.labels);
+            assert_eq!(ordinary.file.segs, captured.file.segs);
+            assert_eq!(ordinary.file.xy, captured.file.xy);
+            assert_eq!(ordinary.file.h, captured.file.h);
+            assert_eq!(ordinary.cells, captured.cells);
+            assert_eq!(ordinary.step_cells, captured.step_cells);
+            assert_eq!((captured.kept, captured.lost), expected);
+            assert_eq!(
+                (ordinary.kept, ordinary.lost),
+                (captured.kept, captured.lost)
+            );
+            // Historical public mesh expansion, before the f64 face visitor seam.
+            let mut previous = Mesh::default();
+            for (tri, &label) in ordinary.triangles.iter().zip(&ordinary.labels) {
+                let mut points = tri.map(|v| {
+                    let p = ordinary.file.xy[v as usize];
+                    sop_core::render_position(
+                        ordinary.file.r#box[0] + p[0],
+                        ordinary.file.r#box[1] + p[1],
+                        ordinary.height(v, label, label) - index.reference(),
+                    )
+                });
+                points.swap(1, 2);
+                previous.triangle(
+                    points,
+                    [crate::linear(145), crate::linear(158), crate::linear(122)],
+                );
+            }
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&previous.vertices),
+                bytemuck::cast_slice::<_, u8>(&ordinary.mesh(index.reference()).vertices)
+            );
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&previous.vertices),
+                bytemuck::cast_slice::<_, u8>(&captured.mesh(index.reference()).vertices)
+            );
+            let point = [
+                (tile.r#box[0] + tile.r#box[2]) * 0.5,
+                (tile.r#box[1] + tile.r#box[3]) * 0.5,
+            ];
+            assert_eq!(
+                ordinary.sample(point[0], point[1], None, index.reference()),
+                captured.sample(point[0], point[1], None, index.reference())
+            );
+            // Mid-algorithm cancellation must not be reported as a successful
+            // lower-quality/source-lost mesh or return provisional geometry.
+            let calls = std::cell::Cell::new(0usize);
+            assert!(
+                File::decode(&bytes, tile.r#box)
+                    .unwrap()
+                    .build_captured(&|| {
+                        let n = calls.get() + 1;
+                        calls.set(n);
+                        n > 1024
+                    })
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("cancelled")
             );
         }
-        assert_eq!(
-            bytemuck::cast_slice::<_, u8>(&previous.vertices),
-            bytemuck::cast_slice::<_, u8>(&ordinary.mesh(index.reference()).vertices)
-        );
-        assert_eq!(
-            bytemuck::cast_slice::<_, u8>(&previous.vertices),
-            bytemuck::cast_slice::<_, u8>(&captured.mesh(index.reference()).vertices)
-        );
-        let point = [-4191.7087, 2248.0277];
-        assert_eq!(
-            ordinary.sample(point[0], point[1], None, index.reference()),
-            captured.sample(point[0], point[1], None, index.reference())
-        );
     }
 
     #[test]

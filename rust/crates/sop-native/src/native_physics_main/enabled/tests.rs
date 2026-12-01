@@ -9,6 +9,168 @@ use std::{
     task::{Context as TaskContext, Poll, Waker},
 };
 struct Files(PathBuf);
+
+#[test]
+fn actual_western_pair_reports_shape_fit_but_current_conversion_refusal() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let prepare = |id| {
+        ready(TileBytes::fetch(&files, &index, id))
+            .unwrap()
+            .build_r1(
+                index.clone(),
+                Some(sources.clone()),
+                Some(catalogue.clone()),
+                || false,
+            )
+            .unwrap()
+    };
+    let home = prepare(TileId(52, 61));
+    let west = prepare(TileId(51, 61));
+    let home_ir = home.physics.as_ref().unwrap().as_ref().unwrap();
+    let west_ir = west.physics.as_ref().unwrap().as_ref().unwrap();
+    let home_cook = Cooked::prepare(home_ir, CookLimits::default(), || false).unwrap();
+    let west_cook = Cooked::prepare(west_ir, CookLimits::default(), || false).unwrap();
+    let h = home_cook.stats();
+    let w = west_cook.stats();
+    assert_eq!(h.shape_reservation_bytes, 32_441_888);
+    assert_eq!(w.shape_reservation_bytes, 33_548_608);
+    assert_eq!(w.converted_input_bytes, 3_724_704);
+    assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= SHAPES);
+    let remaining = SHAPES - h.shape_reservation_bytes;
+    assert!(matches!(
+        Cooked::prepare(
+            west_ir,
+            CookLimits {
+                reservation_bytes: remaining,
+                ..CookLimits::default()
+            },
+            || false
+        ),
+        Err(crate::native_physics::CookError::Limit)
+    ));
+    eprintln!(
+        "Actual western pair: Home={h:?} Western={w:?} shape_sum={} shape_limit={SHAPES} remaining={remaining}; current converted-plus-shape preflight REFUSES",
+        h.shape_reservation_bytes + w.shape_reservation_bytes
+    );
+    drop(home_cook);
+    drop(west_cook);
+    let home_id = TileId(52, 61);
+    let west_id = TileId(51, 61);
+    let home_world = home.world.clone();
+    let west_bytes = west.cpu_budget_bytes;
+    let home_bytes = home.cpu_budget_bytes;
+    let mut cache = Cache::new(Budget {
+        tiles: 49,
+        jobs: 2,
+        cpu_bytes: 768 * 1024 * 1024,
+        gpu_bytes: 512 * 1024 * 1024,
+    })
+    .unwrap();
+    let scope = MapScope::prepare(
+        index.clone(),
+        Arc::new(Coverage::new(&index)),
+        Some(sources.clone()),
+        catalogue.clone(),
+        &cache,
+    )
+    .unwrap();
+    cache
+        .reconcile([home_id, west_id].map(|tile| Demand {
+            tile,
+            priority: 0,
+            required: true,
+        }))
+        .unwrap();
+    let tickets = cache.requests();
+    let home_ticket = tickets.iter().copied().find(|t| t.tile == home_id).unwrap();
+    let west_ticket = tickets.iter().copied().find(|t| t.tile == west_id).unwrap();
+    assert!(cache.finish(home_ticket, Ok((home, home_bytes))));
+    assert!(cache.finish(west_ticket, Ok((west, west_bytes))));
+    let mut game = sop_core::play::Game::default();
+    game.car = Car::new(-4193.7087, 2253.0277, std::f64::consts::FRAC_PI_2);
+    let mut state = State::new(true);
+    state
+        .configure(
+            1,
+            scope,
+            Arc::new(PreparedBins::prepare().unwrap()),
+            &game.car,
+            LegacyHatchRole::NullControl,
+            &cache,
+        )
+        .unwrap();
+    state.refresh_demands(pose(&game, &home_world)).unwrap();
+    let first = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.complete(&cache, first.prepare()).unwrap());
+    state.add_demand(west_id).unwrap();
+    let baseline = cache.counts().cpu_bytes;
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    assert_eq!(work.conversion_bytes, w.converted_input_bytes);
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        baseline + west_bytes + w.converted_input_bytes
+    );
+    let done = work.prepare();
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        baseline + west_bytes + w.converted_input_bytes
+    );
+    assert!(state.complete(&cache, done).unwrap());
+    assert_eq!(cache.counts().cpu_bytes, baseline);
+    assert_eq!(
+        state
+            .scene
+            .as_ref()
+            .unwrap()
+            .status()
+            .shape_reservation_bytes,
+        h.shape_reservation_bytes + w.shape_reservation_bytes
+    );
+    // Actual Home pose/pins release the unneeded western source, not a forced
+    // sleep/pose change. Retained sealed resident is then recooked normally.
+    state.refresh_demands(pose(&game, &home_world)).unwrap();
+    state.retire(west_ticket).unwrap();
+    assert_eq!(
+        state
+            .scene
+            .as_ref()
+            .unwrap()
+            .status()
+            .shape_reservation_bytes,
+        h.shape_reservation_bytes
+    );
+    state.add_demand(west_id).unwrap();
+    let recook = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.complete(&cache, recook.prepare()).unwrap());
+    state.refresh_demands(pose(&game, &home_world)).unwrap();
+    state.retire(west_ticket).unwrap();
+    state.add_demand(west_id).unwrap();
+    let recook = state.plan(&cache, 0).unwrap().unwrap();
+    let done = recook.prepare();
+    // Deliberate stale-completion fixture: the real source+conversion permit
+    // survives removal of its resident, and cannot install the old ticket.
+    cache
+        .reconcile([Demand {
+            tile: home_id,
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    assert_eq!(cache.counts().cpu_bytes, baseline + w.converted_input_bytes);
+    assert!(!state.complete(&cache, done).unwrap());
+    assert_eq!(cache.counts().cpu_bytes, baseline - west_bytes);
+}
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(p))?)

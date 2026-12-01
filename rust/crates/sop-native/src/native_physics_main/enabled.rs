@@ -24,7 +24,8 @@ mod tests;
 const HOME: TileId = TileId(2, 1);
 const SCENE_RESERVATION: usize = 64 * 1024 * 1024;
 const SHAPES: usize = SCENE_RESERVATION - 1024 * 1024;
-// Logical topology/converted buffers plus bounded host records. Backend opaque
+// Final shape topology plus bounded host records. Sealed-worker conversion
+// overlap is separately charged beside its escaping source pin. Backend opaque
 // allocator scratch is reported separately as unknown, never as RSS proof.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key {
@@ -36,11 +37,13 @@ struct Pending {
     key: Key,
     cancel: Arc<AtomicBool>,
     source_bytes: usize,
+    conversion_bytes: usize,
 }
 pub struct Work {
     key: Key,
     source: Arc<sop_world::physics_source::Prepared>,
     limits: CookLimits,
+    conversion_bytes: usize,
     cancel: Arc<AtomicBool>,
     _pin: TemporaryCpu,
     _scene_charge: Arc<TemporaryCpu>,
@@ -59,9 +62,12 @@ impl Work {
         self.key
     }
     pub fn prepare(self) -> Finished {
-        let result = Cooked::prepare(&self.source, self.limits, || {
-            self.cancel.load(Ordering::Acquire)
-        })
+        let result = Cooked::prepare_with_conversion(
+            &self.source,
+            self.limits,
+            self.conversion_bytes,
+            || self.cancel.load(Ordering::Acquire),
+        )
         .map_err(|e| format!("R1 source cook: {e:?}"));
         Finished {
             key: self.key,
@@ -525,7 +531,13 @@ impl State {
             {
                 continue;
             }
-            let Some(pin) = cache.reserve_temporary_cpu(p.cpu_budget_bytes) else {
+            let conversion_bytes = Cooked::conversion_bytes(source)
+                .map_err(|e| anyhow::anyhow!("R1 converted input preflight: {e:?}"))?;
+            let pin_bytes = p
+                .cpu_budget_bytes
+                .checked_add(conversion_bytes)
+                .context("R1 source/conversion pin overflow")?;
+            let Some(pin) = cache.reserve_temporary_cpu(pin_bytes) else {
                 return Ok(None);
             };
             self.sequence = self
@@ -554,6 +566,7 @@ impl State {
                 key,
                 cancel: cancel.clone(),
                 source_bytes: p.cpu_budget_bytes,
+                conversion_bytes,
             });
             return Ok(Some(Work {
                 key,
@@ -562,6 +575,7 @@ impl State {
                     reservation_bytes: remaining,
                     ..Default::default()
                 },
+                conversion_bytes,
                 cancel,
                 _pin: pin,
                 _scene_charge: self._charge.as_ref().unwrap().clone(),
@@ -733,6 +747,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

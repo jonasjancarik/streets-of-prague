@@ -43,9 +43,52 @@ pub struct CookStats {
     pub shape_reservation_bytes: usize,
 }
 impl Cooked {
+    /// Actual converted arrays, before their ownership is consumed by Parry.
+    /// Sealed-source workers reserve this overlap beside the escaping tile pin.
+    pub(crate) fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {
+        let hard = CookLimits::default();
+        let (mut vertices, mut triangles) = (0usize, 0usize);
+        for l in source.layers().iter().filter(|l| l.role() == Role::Solid) {
+            vertices = vertices
+                .checked_add(l.positions().len())
+                .ok_or(CookError::Limit)?;
+            triangles = triangles
+                .checked_add(l.triangles().len())
+                .ok_or(CookError::Limit)?;
+        }
+        if vertices > hard.vertices || triangles > hard.triangles {
+            return Err(CookError::Limit);
+        }
+        vertices
+            .checked_mul(24)
+            .and_then(|v| triangles.checked_mul(12).and_then(|t| v.checked_add(t)))
+            .ok_or(CookError::Limit)
+    }
     pub fn prepare(
         source: &Prepared,
         limits: CookLimits,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self, CookError> {
+        Self::prepare_inner(source, limits, None, cancelled)
+    }
+    /// Only the host's sealed worker uses this with its actual reserved scratch.
+    /// Final shapes stay inside remaining Scene capacity; conversion is backed
+    /// by the SAME cache's real temporary permit, not an expanded shape cap.
+    pub(crate) fn prepare_with_conversion(
+        source: &Prepared,
+        limits: CookLimits,
+        conversion_bytes: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self, CookError> {
+        if conversion_bytes > 32 * 1024 * 1024 {
+            return Err(CookError::Limit);
+        }
+        Self::prepare_inner(source, limits, Some(conversion_bytes), cancelled)
+    }
+    fn prepare_inner(
+        source: &Prepared,
+        limits: CookLimits,
+        conversion: Option<usize>,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self, CookError> {
         let hard = CookLimits::default();
@@ -138,11 +181,18 @@ impl Cooked {
                     .and_then(|l| n.checked_add(l))
             })
             .ok_or(CookError::Limit)?;
-        if stats
-            .shape_reservation_bytes
-            .checked_add(stats.converted_input_bytes)
-            .is_none_or(|n| n > limits.reservation_bytes)
-        {
+        if conversion.map_or_else(
+            || {
+                stats
+                    .shape_reservation_bytes
+                    .checked_add(stats.converted_input_bytes)
+                    .is_none_or(|n| n > limits.reservation_bytes)
+            },
+            |bytes| {
+                stats.shape_reservation_bytes > limits.reservation_bytes
+                    || stats.converted_input_bytes > bytes
+            },
+        ) {
             return Err(CookError::Limit);
         }
         let mut colliders = Vec::new();

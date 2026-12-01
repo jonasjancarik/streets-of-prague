@@ -114,6 +114,21 @@ fn cell(x: f64) -> i32 {
     (x / 16.).floor() as i32
 }
 impl Index {
+    fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.prisms.capacity() * std::mem::size_of::<Prism>()
+            + self
+                .prisms
+                .iter()
+                .map(|p| p.sides.capacity() * std::mem::size_of::<Plane>())
+                .sum::<usize>()
+            + self.cells.len() * 128
+            + self
+                .cells
+                .values()
+                .map(|v| v.capacity() * std::mem::size_of::<usize>())
+                .sum::<usize>()
+    }
     pub fn new(prisms: Vec<Prism>) -> Result<Self> {
         ensure!(prisms.len() <= 65_536, "too many tunnel prisms");
         let mut out = Self {
@@ -201,6 +216,46 @@ struct Face {
     material: crate::MaterialFamily,
     role: crate::render_roles::Role,
 }
+#[derive(Clone, Copy)]
+struct Memory {
+    limit: usize,
+    held: usize,
+}
+fn mesh_bytes(m: &Mesh) -> usize {
+    std::mem::size_of::<Mesh>()
+        + m.vertices.capacity() * std::mem::size_of::<Vertex>()
+        + m.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
+        + m.visibility.capacity() * std::mem::size_of::<VisibilityRange>()
+        + m.materials.capacity() * std::mem::size_of::<crate::MaterialRange>()
+        + m.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>()
+}
+fn reserve<T>(
+    to: &mut Vec<T>,
+    required: usize,
+    maximum: usize,
+    other: usize,
+    memory: Option<Memory>,
+) -> Result<()> {
+    if let Some(m) = memory {
+        let next = if required > to.capacity() {
+            required.max(to.capacity().saturating_mul(2)).min(maximum)
+        } else {
+            to.capacity()
+        };
+        ensure!(
+            required <= next
+                && m.held
+                    .saturating_add(other)
+                    .saturating_add(next.saturating_mul(std::mem::size_of::<T>()))
+                    <= m.limit,
+            "R1 tunnel split phase byte limit"
+        );
+        if next > to.capacity() {
+            to.try_reserve_exact(next - to.len())?;
+        }
+    }
+    Ok(())
+}
 fn fan(
     r: &[usize],
     to: &mut Vec<Face>,
@@ -208,11 +263,19 @@ fn fan(
     policy: Visibility,
     material: crate::MaterialFamily,
     role: crate::render_roles::Role,
+    memory: Option<(Memory, usize)>,
 ) -> Result<()> {
     ensure!(
         to.len().saturating_add(r.len().saturating_sub(2)) <= MAX_FACES,
         "tunnel cuts exceed face budget"
     );
+    reserve(
+        to,
+        to.len().saturating_add(r.len().saturating_sub(2)),
+        MAX_FACES,
+        memory.map_or(0, |m| m.1),
+        memory.map(|m| m.0),
+    )?;
     for i in 1..r.len().saturating_sub(1) {
         to.push(Face {
             ids: [r[0], r[i], r[i + 1]],
@@ -225,6 +288,46 @@ fn fan(
     Ok(())
 }
 pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
+    split_inner(mesh, index, None)
+}
+/// Same render-only cuts, bounded beside source/IR owners in the existing cold
+/// component scratch phase. No physics layer is removed by these visibility cuts.
+pub(crate) fn split_captured(mesh: Mesh, index: &Index, limit: usize) -> Result<Mesh> {
+    if index.prisms.is_empty() {
+        return Ok(mesh);
+    }
+    ensure!(
+        limit <= 128 * 1024 * 1024,
+        "R1 tunnel split phase allowance"
+    );
+    let parts = 5usize
+        .checked_pow(index.prisms.len().try_into().unwrap_or(u32::MAX))
+        .unwrap_or(usize::MAX);
+    let corners = 3usize.saturating_add(index.prisms.len().saturating_mul(10));
+    // Conservative per-triangle simultaneous clip lists/plane distances and
+    // lookup scratch. Refuse dense cuts before allocation; never drop a face.
+    let temporary = parts.saturating_mul(
+        corners
+            .saturating_mul(12 * std::mem::size_of::<usize>())
+            .saturating_add(512),
+    );
+    ensure!(
+        temporary <= 32 * 1024 * 1024,
+        "R1 tunnel split temporary limit"
+    );
+    let memory = Memory {
+        limit,
+        held: mesh_bytes(&mesh)
+            .saturating_add(index.retained_bytes())
+            .saturating_add(temporary),
+    };
+    ensure!(
+        memory.held.saturating_add(mesh.vertices.len() * 88) <= limit,
+        "R1 tunnel split phase byte limit"
+    );
+    split_inner(mesh, index, Some(memory))
+}
+fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh> {
     mesh.validate_materials()?;
     crate::render_roles::validate(&mesh.render_roles, mesh.vertices.len())?;
     if index.prisms.is_empty() {
@@ -356,6 +459,14 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
                             let b = points[kept[j]];
                             let t = v / (v - w);
                             let id = points.len();
+                            reserve(
+                                &mut points,
+                                id + 1,
+                                MAX_VERTICES,
+                                (outside.capacity() + inside.capacity())
+                                    * std::mem::size_of::<Face>(),
+                                memory,
+                            )?;
                             points.push(std::array::from_fn(|k| a[k] + t * (b[k] - a[k])));
                             yes.push(id);
                             no.push(id);
@@ -377,6 +488,13 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
                         },
                         material,
                         role,
+                        memory.map(|m| {
+                            (
+                                m,
+                                points.capacity() * 88
+                                    + outside.capacity() * std::mem::size_of::<Face>(),
+                            )
+                        }),
                     )?;
                     rest.extend(saved);
                 }
@@ -388,13 +506,44 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
             }
         }
         for part in parts.unwrap_or_else(|| vec![ids.to_vec()]) {
-            fan(&part, &mut outside, sided, policy, material, role)?;
+            fan(
+                &part,
+                &mut outside,
+                sided,
+                policy,
+                material,
+                role,
+                memory.map(|m| {
+                    (
+                        m,
+                        points.capacity() * 88 + inside.capacity() * std::mem::size_of::<Face>(),
+                    )
+                }),
+            )?;
         }
     }
     if inside.is_empty() {
         return Ok(mesh);
     }
     let mut out = Mesh::default();
+    if let Some(m) = memory {
+        let faces = outside.len().saturating_add(inside.len());
+        let ranges = std::mem::size_of::<std::ops::Range<usize>>()
+            + std::mem::size_of::<VisibilityRange>()
+            + std::mem::size_of::<crate::MaterialRange>()
+            + std::mem::size_of::<crate::render_roles::Range>();
+        let peak = m
+            .held
+            .saturating_add(points.capacity() * 88)
+            .saturating_add((outside.capacity() + inside.capacity()) * std::mem::size_of::<Face>())
+            .saturating_add(faces.saturating_mul(3 * std::mem::size_of::<Vertex>() + 2 * ranges));
+        ensure!(peak <= m.limit, "R1 tunnel split output overlap limit");
+        out.vertices.try_reserve_exact(faces * 3)?;
+        out.double_sided.try_reserve_exact(faces)?;
+        out.visibility.try_reserve_exact(faces)?;
+        out.materials.try_reserve_exact(faces)?;
+        out.render_roles.try_reserve_exact(faces)?;
+    }
     for face in outside.into_iter().chain(inside) {
         let start = out.vertices.len();
         for id in face.ids {
@@ -456,5 +605,56 @@ pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
             }
         }
     }
+    if memory.is_some() {
+        out.double_sided.shrink_to_fit();
+        out.visibility.shrink_to_fit();
+        out.materials.shrink_to_fit();
+        out.render_roles.shrink_to_fit();
+    }
     Ok(out)
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+    #[test]
+    fn bounded_visibility_split_preserves_complete_attributes_and_refuses_overlap() {
+        let polys = vec![vec![vec![[0., 0.], [8., 0.], [8., 8.], [0., 8.]]]];
+        let index = Index::new(prisms(&polys, |_, _| 0.).unwrap()).unwrap();
+        let make = || Mesh {
+            vertices: [[-2., 3., -4.], [10., 3., -4.], [4., 3., -10.]]
+                .map(|position| Vertex {
+                    position,
+                    normal: [0., 1., 0.],
+                    color: [0.1, 0.2, 0.3],
+                    uv: [0.4, 0.5],
+                })
+                .to_vec(),
+            materials: vec![crate::MaterialRange {
+                vertices: 0..3,
+                family: crate::MaterialFamily::TunnelWall,
+            }],
+            render_roles: vec![crate::render_roles::Range {
+                vertices: 0..3,
+                role: crate::render_roles::Role::GroundBase,
+            }],
+            ..Default::default()
+        };
+        let old = split(make(), &index).unwrap();
+        let new = split_captured(make(), &index, 128 * 1024 * 1024).unwrap();
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&old.vertices),
+            bytemuck::cast_slice::<_, u8>(&new.vertices)
+        );
+        assert_eq!(old.double_sided, new.double_sided);
+        assert_eq!(old.visibility.len(), new.visibility.len());
+        for (a, b) in old.visibility.iter().zip(&new.visibility) {
+            assert_eq!(a.vertices, b.vertices);
+            assert_eq!(a.policy, b.policy);
+        }
+        assert_eq!(old.materials.len(), new.materials.len());
+        assert_eq!(old.render_roles.len(), new.render_roles.len());
+        assert!(new.visibility.iter().any(|r| r.policy.earth_bore));
+        assert!(split_captured(make(), &index, 100).is_err());
+    }
 }

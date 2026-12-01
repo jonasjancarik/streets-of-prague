@@ -297,3 +297,260 @@ fn actual_andel_road_end_has_a_native_world_walking_path_not_a_driving_shortcut(
     assert_eq!(nav.walk.budget().usage().bytes, usage);
     Ok(())
 }
+
+#[test]
+fn actual_western_portal_queries_keep_source_access_and_levels() -> anyhow::Result<()> {
+    use sop_world::{AssetSource, tile_job::TileBytes, tile_sources::TileSources};
+    let files = Files(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"),
+    );
+    let index = Arc::new(MapIndex::decode(&immediate(files.read("index.json"))?)?);
+    let coverage = Coverage::new(&index);
+    let sources = Arc::new(immediate(TileSources::fetch(&files))?);
+    let tile = immediate(TileBytes::fetch(&files, &index, TileId(51, 61)))?.build_r1(
+        index.clone(),
+        Some(sources),
+        None,
+        || false,
+    )?;
+    let mut nav = Navigation::default();
+    nav.reconcile_metadata(index, 1, &[TileId(51, 61)])?;
+    while let Some(work) = nav.next_metadata_work()? {
+        let id = work.tile();
+        let raw = immediate(files.read(&format!("tiles/{}_{}.json", id.0, id.1)))?;
+        assert_eq!(
+            nav.complete_metadata(work.prepare(raw))?,
+            navigation::MetadataCompletion::Installed
+        );
+    }
+    let ring = &tile.world.tiles[0].metadata.structures[0].polys[1][0];
+    let (a, b) = (ring[0], ring[1]);
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let portal = [a[0] + (b[0] - a[0]) * 0.8, a[1] + (b[1] - a[1]) * 0.8];
+    let normal = [-(b[1] - a[1]) / length, (b[0] - a[0]) / length];
+    let outside = [portal[0] + normal[0] * 1.5, portal[1] + normal[1] * 1.5];
+    let inside = [portal[0] - normal[0] * 0.75, portal[1] - normal[1] * 0.75];
+    for (from, level, to) in [
+        ([-4486.08, 2365.33], 0, outside),
+        (outside, 0, inside),
+        (inside, -1, [-4482.18, 2348.42]),
+        ([-4482.18, 2348.42], -1, inside),
+        (inside, -1, outside),
+    ] {
+        let mut actor = Game::default();
+        actor.walker.x = from[0];
+        actor.walker.y = from[1];
+        // Explicit CPU query fixtures, not a game placement/level transition.
+        actor
+            .walker_support
+            .place(&tile.world, from[0], from[1], level);
+        let target_level = if level == -1 && to == inside {
+            Some(-1)
+        } else {
+            None
+        };
+        let reply = query(
+            &nav,
+            &coverage,
+            &tile.world,
+            &actor,
+            WalkSpot {
+                x: to[0],
+                y: to[1],
+                level: target_level,
+            },
+        );
+        let json = serde_json::to_value(&reply)?;
+        eprintln!("Western portal query from={from:?} level={level} goal={to:?} reply={json}");
+        assert_eq!(json["state"], "ready");
+        assert_eq!(json["start_access"], true);
+        assert!(json["gap"].as_f64().unwrap() <= 0.5);
+    }
+    // The SAME Core walker/cursor/controls as the host, following ONLY returned
+    // points. Initial fixtures above prove queries; this checks natural entry
+    // and return without placing/changing a level between movement steps.
+    let mut actor = Game::default();
+    actor.car = sop_core::driving::Car::new(-4349.83, 2202.05, 0.);
+    actor.view = sop_core::play::View::Eye;
+    actor.walker.x = -4486.08;
+    actor.walker.y = 2365.33;
+    actor
+        .walker_support
+        .place(&tile.world, actor.walker.x, actor.walker.y, 0);
+    let mut traversed = [false, false];
+    let mut steps = 0usize;
+    for to in [outside, inside, [-4482.18, 2348.42], inside] {
+        let target_level = if actor.walker_support.level == Some(-1) && to == inside {
+            Some(-1)
+        } else {
+            None
+        };
+        let json = serde_json::to_value(query(
+            &nav,
+            &coverage,
+            &tile.world,
+            &actor,
+            WalkSpot {
+                x: to[0],
+                y: to[1],
+                level: target_level,
+            },
+        ))?;
+        assert_eq!(json["state"], "ready", "{json}");
+        assert_eq!(json["start_access"], true);
+        assert!(json["gap"].as_f64().unwrap() <= 0.5, "{json}");
+        let points = json["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+            .collect::<Vec<_>>();
+        let mut at = 0;
+        let mut best = f64::INFINITY;
+        let mut stalled = 0;
+        while (actor.walker.x - to[0]).hypot(actor.walker.y - to[1]) > 0.25 {
+            assert!(
+                at < points.len(),
+                "actual portal Way ended; actor={:?} support={:?} goal={to:?}",
+                actor.walker,
+                actor.walker_support
+            );
+            let p = points[at];
+            let d = (actor.walker.x - p[0]).hypot(actor.walker.y - p[1]);
+            if d < 0.2 {
+                at += 1;
+                best = f64::INFINITY;
+                stalled = 0;
+                continue;
+            }
+            let h = (p[1] - actor.walker.y).atan2(p[0] - actor.walker.x);
+            let delta = h - actor.walker.h;
+            actor.orbit(delta.sin().atan2(delta.cos()), 0.);
+            actor.tick(
+                &tile.world,
+                sop_core::driving::Controls {
+                    throttle: if d < 1. { 0.4 } else { 0.8 },
+                    ..Default::default()
+                },
+                1. / 60.,
+            );
+            steps += 1;
+            if actor.walker_support.level == Some(-1) {
+                for (i, p) in [[-4482.18, 2348.42], [-4481.9, 2351.95]].iter().enumerate() {
+                    traversed[i] |= (actor.walker.x - p[0]).hypot(actor.walker.y - p[1]) < 1.;
+                }
+            }
+            if d < best - 0.03 {
+                best = d;
+                stalled = 0;
+            } else {
+                stalled += 1;
+            }
+            assert!(
+                steps < 6000 && stalled < 240,
+                "real portal walk obstructed; actor={:?} support={:?} goal={to:?}",
+                actor.walker,
+                actor.walker_support
+            );
+        }
+        eprintln!(
+            "Actual Core portal movement goal={to:?} level={:?} point={:?} steps={steps}",
+            actor.walker_support.level,
+            [actor.walker.x, actor.walker.y]
+        );
+    }
+    assert!(traversed.into_iter().all(|v| v));
+    assert_eq!(actor.walker_support.level, Some(-1));
+    let mut obstruction = actor.clone();
+    let wrong = serde_json::to_value(query(
+        &nav,
+        &coverage,
+        &tile.world,
+        &obstruction,
+        WalkSpot {
+            x: outside[0],
+            y: outside[1],
+            level: None,
+        },
+    ))?;
+    assert_eq!(wrong["state"], "ready");
+    let points = wrong["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+        .collect::<Vec<_>>();
+    let mut at = 0;
+    let mut best = f64::INFINITY;
+    let mut stalled = 0;
+    for _ in 0..2000 {
+        let p = points[at];
+        let d = (obstruction.walker.x - p[0]).hypot(obstruction.walker.y - p[1]);
+        if d < 0.2 {
+            at += 1;
+            if at == points.len() {
+                break;
+            }
+            best = f64::INFINITY;
+            stalled = 0;
+            continue;
+        }
+        let delta =
+            (p[1] - obstruction.walker.y).atan2(p[0] - obstruction.walker.x) - obstruction.walker.h;
+        obstruction.orbit(delta.sin().atan2(delta.cos()), 0.);
+        obstruction.tick(
+            &tile.world,
+            sop_core::driving::Controls {
+                throttle: 0.8,
+                ..Default::default()
+            },
+            1. / 60.,
+        );
+        if d < best - 0.03 {
+            best = d;
+            stalled = 0;
+        } else {
+            stalled += 1;
+        }
+        if stalled >= 240 {
+            break;
+        }
+    }
+    assert!(
+        stalled >= 240 && obstruction.walker_support.level == Some(-1),
+        "existing level-less graph return limitation changed; inspect it honestly"
+    );
+    eprintln!(
+        "Preserved level-less graph obstruction point={:?}",
+        [obstruction.walker.x, obstruction.walker.y]
+    );
+    // Approved LOCAL ordinary exit, not a WalkingWay/access-certificate claim.
+    let mut local_steps = 0;
+    while (actor.walker.x - outside[0]).hypot(actor.walker.y - outside[1]) > 0.2 {
+        let delta =
+            (outside[1] - actor.walker.y).atan2(outside[0] - actor.walker.x) - actor.walker.h;
+        actor.orbit(delta.sin().atan2(delta.cos()), 0.);
+        actor.tick(
+            &tile.world,
+            sop_core::driving::Controls {
+                throttle: 0.4,
+                ..Default::default()
+            },
+            1. / 60.,
+        );
+        local_steps += 1;
+        assert!(
+            local_steps < 300,
+            "authored local portal exit obstructed: {:?} {:?}",
+            actor.walker,
+            actor.walker_support
+        );
+    }
+    assert_eq!(actor.walker_support.level, Some(0));
+    eprintln!(
+        "Actual local portal exit steps={local_steps} natural_level={:?} point={:?}",
+        actor.walker_support.level,
+        [actor.walker.x, actor.walker.y]
+    );
+    Ok(())
+}

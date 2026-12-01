@@ -261,6 +261,16 @@ fn vertex(p: Slice, ceiling: bool, normal: [f64; 3], color: [f32; 3]) -> Vertex 
         uv: [(p.along / 6.4) as f32, p.across as f32],
     }
 }
+#[derive(Clone, Copy)]
+pub(crate) enum Part {
+    Roof,
+    Wall,
+}
+pub(crate) type Source<'a> = dyn FnMut(Part, [[f64; 3]; 3]) -> Result<()> + 'a;
+struct Floor<I> {
+    vertices: usize,
+    triangles: I,
+}
 pub fn interior(
     polys: &[Polygon],
     floor_mesh: &Mesh,
@@ -269,8 +279,84 @@ pub fn interior(
     ground: impl Fn(f64, f64) -> f64,
     floor: impl Fn(f64, f64) -> f64,
 ) -> Result<Shell> {
+    interior_inner(
+        polys,
+        Floor {
+            vertices: floor_mesh.vertices.len(),
+            triangles: floor_mesh
+                .vertices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|tri| tri.map(|v| [v.position[0] as f64, -v.position[2] as f64])),
+        },
+        lines,
+        bounds,
+        ground,
+        floor,
+        None,
+    )
+}
+
+/// Observe the actual producer geometry, not an uploaded/recovered World Mesh.
+/// Source tunnelInterior reads ground.finish Float32 floor XY. Keep that authored
+/// intermediate explicitly while the independent floor physics face stays f64.
+pub(crate) fn interior_with_source(
+    polys: &[Polygon],
+    geometry: &crate::drape::Geometry,
+    lines: &[Vec<[f64; 2]>],
+    bounds: [f64; 4],
+    ground: impl Fn(f64, f64) -> f64,
+    floor: impl Fn(f64, f64) -> f64,
+    source: &mut Source<'_>,
+) -> Result<Shell> {
     ensure!(
-        floor_mesh.vertices.len().is_multiple_of(3) && floor_mesh.vertices.len() <= 1_048_576,
+        geometry.indices.iter().all(|i| *i < geometry.points.len()),
+        "invalid tunnel source floor index"
+    );
+    let invalid = std::cell::Cell::new(false);
+    let checked_ground = |x, y| {
+        let h = ground(x, y);
+        invalid.set(invalid.get() || !h.is_finite());
+        h
+    };
+    let checked_floor = |x, y| {
+        let h = floor(x, y);
+        invalid.set(invalid.get() || !h.is_finite());
+        h
+    };
+    let shell = interior_inner(
+        polys,
+        Floor {
+            vertices: geometry.indices.len(),
+            triangles: geometry.indices.as_chunks::<3>().0.iter().map(|tri| {
+                tri.map(|i| {
+                    let [x, y] = geometry.points[i];
+                    [x as f32 as f64, -((-y) as f32) as f64]
+                })
+            }),
+        },
+        lines,
+        bounds,
+        checked_ground,
+        checked_floor,
+        Some(source),
+    );
+    ensure!(!invalid.get(), "unready declared tunnel source height");
+    shell
+}
+
+fn interior_inner(
+    polys: &[Polygon],
+    floor_input: Floor<impl Iterator<Item = [[f64; 2]; 3]>>,
+    lines: &[Vec<[f64; 2]>],
+    bounds: [f64; 4],
+    ground: impl Fn(f64, f64) -> f64,
+    floor: impl Fn(f64, f64) -> f64,
+    mut source: Option<&mut Source<'_>>,
+) -> Result<Shell> {
+    ensure!(
+        floor_input.vertices.is_multiple_of(3) && floor_input.vertices <= 1_048_576,
         "invalid tunnel floor mesh"
     );
     let axes = frames(lines, Some(bounds))?;
@@ -304,7 +390,7 @@ pub fn interior(
         count
             .saturating_add(axes.len())
             .saturating_add(4)
-            .saturating_mul(floor_mesh.vertices.len())
+            .saturating_mul(floor_input.vertices)
             <= MAX_WORK,
         "tunnel sections exceed preparation budget"
     );
@@ -319,14 +405,20 @@ pub fn interior(
     };
     let roof_color = [crate::linear(70), crate::linear(68), crate::linear(62)];
     let wall_color = [crate::linear(85), crate::linear(79), crate::linear(70)];
-    for tri in floor_mesh.vertices.as_chunks::<3>().0 {
+    for tri in floor_input.triangles {
         let samples = tri
             .iter()
-            .map(|v| guide.slice(v.position[0] as f64, -v.position[2] as f64, &mut work))
+            .map(|v| guide.slice(v[0], v[1], &mut work))
             .collect::<Result<Vec<_>>>()?;
         let cut = clip(&samples);
         for j in 1..cut.len().saturating_sub(1) {
             work.charge(3)?;
+            if let Some(emit) = source.as_deref_mut() {
+                emit(
+                    Part::Roof,
+                    [0, j + 1, j].map(|k| [cut[k].x, cut[k].y, cut[k].ceiling]),
+                )?;
+            }
             append(
                 &mut out.roof,
                 out.walls.vertices.capacity(),
@@ -381,7 +473,24 @@ pub fn interior(
                     if let Some(&l) = ends.first()
                         && let Some(&r) = ends.iter().find(|q| (q.x - l.x).hypot(q.y - l.y) > 0.015)
                     {
-                        let ps = [(l, false), (r, false), (r, true), (l, true)].map(|(p, top)| {
+                        let corners = [(l, false), (r, false), (r, true), (l, true)];
+                        if let Some(emit) = source.as_deref_mut() {
+                            let ps = corners.map(|(p, top)| {
+                                [
+                                    p.x + 0.025 * nx,
+                                    p.y + 0.025 * ny,
+                                    if top {
+                                        p.ceiling + 0.025
+                                    } else {
+                                        p.floor + 0.01
+                                    },
+                                ]
+                            });
+                            for ids in [[0, 1, 2], [0, 2, 3]] {
+                                emit(Part::Wall, ids.map(|i| ps[i]))?;
+                            }
+                        }
+                        let ps = corners.map(|(p, top)| {
                             let h = if top {
                                 p.ceiling + 0.025
                             } else {
@@ -434,6 +543,85 @@ pub fn interior(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn producer_floor_observation_preserves_shell_and_refuses_failed_capture() {
+        let polys = vec![vec![vec![
+            [1000.123, 2000.456],
+            [1006.789, 2000.456],
+            [1006.789, 2020.123],
+            [1000.123, 2020.123],
+        ]]];
+        let bounds = [990., 1990., 1020., 2030.];
+        let floor = |x: f64, y: f64| x * 0.013 + y * 0.019;
+        let ground = |x: f64, y: f64| floor(x, y) + 8.;
+        let mut geometry = crate::drape::Geometry::polygons(&polys).unwrap();
+        geometry.subdivide(2.).unwrap();
+        let uploaded = geometry.mesh(floor, [0.; 3]).unwrap();
+        let ordinary = interior(&polys, &uploaded, &[], bounds, ground, floor).unwrap();
+        let mut roof = Vec::new();
+        let mut walls = Vec::new();
+        let source = interior_with_source(
+            &polys,
+            &geometry,
+            &[],
+            bounds,
+            ground,
+            floor,
+            &mut |part, t| {
+                match part {
+                    Part::Roof => roof.push(t),
+                    Part::Wall => walls.push(t),
+                };
+                Ok(())
+            },
+        )
+        .unwrap();
+        for (old, new, faces) in [
+            (&ordinary.roof, &source.roof, roof),
+            (&ordinary.walls, &source.walls, walls),
+        ] {
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&old.vertices),
+                bytemuck::cast_slice::<_, u8>(&new.vertices)
+            );
+            assert_eq!(faces.len() * 3, new.vertices.len());
+            assert!(faces.iter().flatten().any(|p| p[2] != p[2] as f32 as f64));
+            for (p, v) in faces.iter().flatten().zip(&new.vertices) {
+                assert_eq!(sop_core::render_position(p[0], p[1], p[2]), v.position);
+            }
+        }
+        assert!(
+            interior_with_source(
+                &polys,
+                &geometry,
+                &[],
+                bounds,
+                ground,
+                floor,
+                &mut |_, _| anyhow::bail!("cancelled actual source owner")
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("cancelled actual source owner")
+        );
+        assert!(
+            interior_with_source(
+                &polys,
+                &geometry,
+                &[],
+                bounds,
+                ground,
+                |_, _| f64::NAN,
+                &mut |_, _| Ok(())
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("source height")
+        );
+    }
 
     #[test]
     fn independent_scans_and_actual_cut_sort_share_one_budget_before_callbacks() {

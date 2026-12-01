@@ -337,6 +337,10 @@ pub enum Command {
     WalkRoute {
         x: f64,
         y: f64,
+        /// Explicit source-authored destination level; omitted keeps Source's
+        /// unspecified-level goal semantics for existing mission callers.
+        #[serde(default)]
+        level: Option<i32>,
     },
     /// Read-only layer/height/collision probe; never repositions the player.
     Surface {

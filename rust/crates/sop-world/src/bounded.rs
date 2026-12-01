@@ -7,6 +7,7 @@ fn point(p: [f64; 2], h: f64) -> [f32; 3] {
     sop_core::render_position(p[0], p[1], h)
 }
 mod physics;
+mod tunnels;
 pub mod paved;
 #[cfg(test)]
 #[path = "bounded/bridge_source_tests.rs"]
@@ -314,9 +315,9 @@ impl World {
             ensure!(
                 !perimeter
                     && surfaces.levels.len() == tiles[0].metadata.structures.len()
-                    && tiles[0].metadata.structures.iter()
-                        .all(|s| s.kind == crate::levels::Kind::Bridge),
-                "R1 source capture requires implemented terrain/bridge producers"
+                    && tiles[0].metadata.structures.iter().filter(|s|s.kind==crate::levels::Kind::Tunnel)
+                        .flat_map(|s|s.polys.iter().flatten()).map(Vec::len).sum::<usize>()<=512,
+                "R1 source capture declared levels/tunnel polygon bound"
             );
             Some(crate::physics_source::kerbs::Prepared::prepare(
                 &tiles[0].metadata,
@@ -431,6 +432,7 @@ impl World {
         if captured_ground.is_some() {
             cut_index = None;
         }
+        let mut captured_bores=if captured {Some(world.tunnel_index_inner(true)?)}else{None};
         let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
@@ -456,7 +458,7 @@ impl World {
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
-                parts.stage(terrain)?;
+                parts.stage_visible(terrain,captured_bores.as_ref())?;
             } else {
                 physics::append(&mut world.mesh, terrain, captured)?;
             }
@@ -702,7 +704,7 @@ impl World {
             world.paved=Some(receipt);
             // Areas retain separate semantic materials, so depth policy never
             // changes the legacy road/base geometry or their collider receipt.
-            if captured {render_parts.as_deref_mut().context("paved render output missing")?.stage(areas)?;}else{world.mesh.append(areas);}
+            if captured {render_parts.as_deref_mut().context("paved render output missing")?.stage_visible(areas,captured_bores.as_ref())?;}else{world.mesh.append(areas);}
         }
         if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
             let live=world.retained_bytes().map_err(|_|crate::pavement_laying::Error::Limit).and_then(|world_bytes|crate::pavement_laying::sum_bytes([
@@ -718,14 +720,14 @@ impl World {
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
         world.surface_triangles = mesh.vertices.len() / 3 + world.paved.filter(|r|r.error.is_none()).map_or(0,|r|r.stats.triangles);
         if captured {
-            render_parts.as_deref_mut().context("captured render output missing")?.stage(mesh)?;
+            render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref())?;
         } else {
             world.mesh.append(mesh);
         }
         if let Some(mut g) = captured_ground {
             crate::render_roles::mark(&mut g.kerb, crate::render_roles::Role::GroundKerb)?;
             world.surface_triangles += g.kerb.vertices.len() / 3;
-            if let Some(parts) = render_parts {
+            if let Some(parts) = render_parts.as_deref_mut() {
                 parts.stage(g.kerb)?;
             } else {
                 physics::append(&mut world.mesh, g.kerb, captured)?;
@@ -733,8 +735,12 @@ impl World {
         }
         if !perimeter {
             world.add_steps(capture.as_deref_mut())?;
-            let bores = world.tunnel_index()?;
-            world.mesh = crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?;
+            let bores = if let Some(index)=captured_bores.take(){index}else{world.tunnel_index()?};
+            world.mesh = if captured {
+                let available=(128usize*1024*1024).checked_sub(render_parts.as_ref().map_or(0,|p|p.retained_bytes())).context("R1 structural bore phase budget")?;
+                crate::tunnel_earth::split_captured(std::mem::take(&mut world.mesh), &bores,available)?
+            }else{crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?};
+            drop(bores);
             if let Some(c) = capture.as_deref_mut() {
                 let mesh = world.bridge_mesh_with_source(&mut |level, part, triangle| {
                     use crate::physics_source::{Kind, Provenance, Role};
@@ -760,16 +766,7 @@ impl World {
             } else {
                 world.add_bridges()?;
             }
-            world.add_tunnels()?;
-            if let Some(c) = capture {
-                for kind in [
-                    crate::physics_source::Kind::TunnelFloor,
-                    crate::physics_source::Kind::TunnelWall,
-                    crate::physics_source::Kind::TunnelRoof,
-                ] {
-                    c.absent(kind)?;
-                }
-            }
+            world.add_tunnels(capture)?;
             if let Some(span) = ipr_span {
                 *span = Some(world.mesh.vertices.len());
             }
@@ -1282,12 +1279,13 @@ impl World {
         let h = self.unmasked_level_height(l, s, x, y);
         if h.is_nan() { self.ground(x, y) } else { h }
     }
-    fn tunnel_index(&self) -> Result<crate::tunnel_earth::Index> {
+    fn tunnel_index(&self) -> Result<crate::tunnel_earth::Index> { self.tunnel_index_inner(false) }
+    fn tunnel_index_inner(&self, captured: bool) -> Result<crate::tunnel_earth::Index> {
         let mut bores = Vec::new();
         for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
             if s.kind == crate::levels::Kind::Tunnel {
                 bores.extend(crate::tunnel_earth::prisms(&s.polys, |x, y| {
-                    self.level_floor(l, s, x, y)
+                    if captured { self.unmasked_level_height(l,s,x,y) }else{ self.level_floor(l, s, x, y) }
                 })?);
             }
         }
@@ -1351,84 +1349,6 @@ impl World {
             }
         }
         f64::NAN
-    }
-    fn add_tunnels(&mut self) -> Result<()> {
-        let m = &self.tiles[0].metadata;
-        let lines = crate::roads::level_lines(m, &self.levels)?;
-        let mut mesh = Mesh::default();
-        for (k, (l, s)) in self.levels.iter().zip(&m.structures).enumerate() {
-            if s.kind != crate::levels::Kind::Tunnel {
-                continue;
-            }
-            let height = |x, y| self.level_floor(l, s, x, y);
-            let terrain = |x, y| self.ground(x, y);
-            let mut floor = crate::drape::polygons(
-                &s.polys,
-                2.,
-                height,
-                [crate::linear(70), crate::linear(72), crate::linear(76)],
-            )?;
-            if !floor.vertices.is_empty(){floor.materials.push(crate::MaterialRange{vertices:0..floor.vertices.len(),family:crate::MaterialFamily::ShelteredAsphalt});}
-            let ways = lines
-                .iter()
-                .filter(|e| e.level == k)
-                .map(|e| e.pts.clone())
-                .collect::<Vec<_>>();
-            let mut shell = crate::tunnel_interior::interior(
-                &s.polys, &floor, &ways, m.r#box, terrain, height,
-            )?;
-            for (mesh, family) in [
-                (&mut shell.roof, crate::MaterialFamily::TunnelSoffit),
-                (&mut shell.walls, crate::MaterialFamily::TunnelWall),
-            ] {
-                if !mesh.vertices.is_empty() {
-                    mesh.materials.push(crate::MaterialRange {
-                        vertices: 0..mesh.vertices.len(),
-                        family,
-                    });
-                }
-            }
-            let mut sides = Mesh::default();
-            let color = [crate::linear(165), crate::linear(159), crate::linear(147)];
-            for side in
-                crate::bridges::open_sides(&s.polys, m.r#box, &l.mask, &height, &terrain, None)?
-            {
-                let crate::bridges::Side {
-                    a,
-                    b,
-                    ha,
-                    hb,
-                    out: [ox, oy],
-                } = side;
-                let top = |p: [f64; 2], h: f64| h.max((h + 5.5).min(terrain(p[0], p[1]) - 0.5));
-                let ps = [
-                    point(b, hb),
-                    point(a, ha),
-                    point(a, top(a, ha)),
-                    point(b, top(b, hb)),
-                ];
-                for i in [0, 1, 2, 0, 2, 3] {
-                    sides.vertices.push(crate::Vertex {
-                        position: ps[i],
-                        normal: [-ox as f32, 0., oy as f32],
-                        color,
-                        uv: [0.; 2],
-                    });
-                }
-            }
-            for p in [&mut floor, &mut sides] {
-                if !p.vertices.is_empty() {
-                    p.double_sided.push(0..p.vertices.len());
-                }
-            }
-            mesh.append(floor);
-            mesh.append(sides);
-            mesh.append(shell.roof);
-            mesh.append(shell.walls);
-        }
-        self.structure_triangles += mesh.vertices.len() / 3;
-        self.mesh.append(mesh);
-        Ok(())
     }
     pub fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
         for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {

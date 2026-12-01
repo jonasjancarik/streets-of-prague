@@ -171,22 +171,20 @@ impl File {
         // Source Delaunator chooses which duplicate point owns the triangles.
         // Keep those IDs and the source failure semantics for dropped endpoints;
         // merging their constraints can change a wall's side by several metres.
-        if budget.is_some() {
-            capture::take(
-                &mut budget,
-                self.xy
-                    .len()
-                    .checked_mul(self.xy.len())
-                    .context("TIN input work overflow")?,
-            )?;
-        }
-        let initial = delaunay::triangulate(
-            &self
-                .xy
-                .iter()
-                .map(|p| delaunay::Point { x: p[0], y: p[1] })
-                .collect::<Vec<_>>(),
-        );
+        let points = self
+            .xy
+            .iter()
+            .map(|p| delaunay::Point { x: p[0], y: p[1] })
+            .collect::<Vec<_>>();
+        let initial = if budget.is_some() {
+            // Count the actual seed/sort/hull/flip work in the SAME algorithm.
+            // A dense genuine tile must not spend an artificial n² allowance
+            // before a single triangulation operation has run.
+            delaunay::triangulate_cancellable(&points, &mut || capture::take(&mut budget, 1))?
+        } else {
+            delaunay::triangulate(&points)
+        };
+        drop(points);
         let mut cdt = constrain::Constraints::new(initial, self.xy.clone())?;
         let mut bins = BTreeMap::<(i32, i32), Vec<usize>>::new();
         for (i, p) in self.xy.iter().enumerate() {

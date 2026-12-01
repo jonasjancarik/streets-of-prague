@@ -165,7 +165,7 @@ async function observeNeighbor({call,step,shot,mark}) {
     movement:{outbound:outboundReverse?'reverse':'forward',return:outboundReverse?'forward':'reverse',
       path:'mapped street, same traversed street on return; actual post-contact heading retained'}};
 }
-export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof=null,neighborCheck=false}) {
+export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof=null,neighborCheck=false,neighborObserver=null}) {
   let s=await call({op:'status'});check(s);
   assert.deepEqual(s.physics.home_rows??[905,906],source.rows.map(r=>r.row),'actual admitted rows differ from source audit');
   if(source.home)assert.deepEqual(s.physics.home,source.home);
@@ -233,8 +233,8 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   assert.deepEqual(facadeSnapshot(s,facadeProof),frozenFacades,'GPU loss replaced fine tile/whole-parent owner');
   await shot('r1-retained-recreated-third','third');await call({op:'pause',value:false});
   let neighbor=null;
-  if(neighborCheck) {
-    neighbor=await observeNeighbor({call,step,shot,mark});
+  if(neighborCheck||neighborObserver) {
+    neighbor=await (neighborObserver??observeNeighbor)({call,step,shot,mark});
     s=await call({op:'status'});check(s);
   }
   s=await call({op:'interact'});assert.equal(s.game.boarding.play?.kind,'out');
