@@ -1,6 +1,7 @@
 // Installed Source Photo actions, no actor/camera assignment or simulation shortcut.
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,statSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 const close=(a,b)=>assert(Number.isFinite(a)&&Math.abs(a-b)<1e-7,`${a} != ${b}`);
 function owned(s){return {car:s.game.car,walker:s.game.walker,driving:s.game.driving,elapsed:s.game.elapsed,
@@ -9,6 +10,7 @@ function owned(s){return {car:s.game.car,walker:s.game.walker,driving:s.game.dri
 export function photoFrame(s){const p=s.photo;assert(p?.active&&p.profile==='native_source_photo'&&!p.error&&!p.waiting);
   assert.equal(s.game.view,'overhead');assert(s.game.paused);assert(!p.life_size);assert.equal(p.detail,p.picture.tilt>35);assert.equal(p.sky,p.picture.tilt>25);
   close(s.camera.fov,38);close(s.camera.near,1);close(s.camera.eye[1]-s.camera.target[1],p.picture.height);return p;}
+export function sameFile(actual,expected){const a=statSync(actual,{bigint:true}),b=statSync(expected,{bigint:true});assert(a.isFile()&&b.isFile(),'Photo export is not an actual regular file');assert.deepEqual([a.dev,a.ino],[b.dev,b.ino],'Photo export receipt points to a different actual file');}
 export function pngExtent(bytes){assert(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));assert.equal(bytes.toString('ascii',12,16),'IHDR');return[bytes.readUInt32BE(16),bytes.readUInt32BE(20)];}
 export async function observePhoto({call,capture,record,out,ready}){
   let s=await call({op:'view',view:'third'});
@@ -31,7 +33,7 @@ export async function observePhoto({call,capture,record,out,ready}){
   const shown=await capture('photo-oblique-bar');assert(shown.capture_draw.hud_draws>0&&shown.capture_draw.minimap_draws===0);
   const path=join(out,'photo-clean-export.png');s=await call({op:'photo',action:'save',path});photoFrame(s);
   const exported=s.photo.last_export;assert(exported?.full_framebuffer&&exported.hud_omitted&&exported.minimap_omitted);
-  assert.equal(exported.draw.hud_draws,0);assert.equal(exported.draw.minimap_draws,0);assert.equal(exported.path,path);
+  assert.equal(exported.draw.hud_draws,0);assert.equal(exported.draw.minimap_draws,0);sameFile(exported.path,path);
   assert.deepEqual([exported.width,exported.height],shown.size);assert.deepEqual(pngExtent(readFileSync(path)),[exported.width,exported.height]);assert(!existsSync(path.replace(/\.png$/,'.json')),'production Photo export wrote a diagnostic sidecar');
   const originalPng=readFileSync(path);
   await assert.rejects(call({op:'photo',action:'save',path}),/Photo destination already exists/);
@@ -51,5 +53,5 @@ export async function observePhoto({call,capture,record,out,ready}){
     view_unchanged:true,gameplay_held:true,figures_life_size:false,detail_threshold:35,sky_threshold:25,
     coverage:'unchanged radius2; no full Source free-camera coverage claim',visual_review_required:true};
 }
-export function selfTest(){const bytes=Buffer.alloc(24);Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);bytes.write('IHDR',12);bytes.writeUInt32BE(960,16);bytes.writeUInt32BE(640,20);assert.deepEqual(pngExtent(bytes),[960,640]);assert.throws(()=>pngExtent(Buffer.alloc(24)));
+export function selfTest(){const self=fileURLToPath(import.meta.url);const prefix=String.fromCharCode(92,92,63,92);sameFile(process.platform==='win32'&&!self.startsWith(prefix)?prefix+self:self,self);const bytes=Buffer.alloc(24);Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);bytes.write('IHDR',12);bytes.writeUInt32BE(960,16);bytes.writeUInt32BE(640,20);assert.deepEqual(pngExtent(bytes),[960,640]);assert.throws(()=>pngExtent(Buffer.alloc(24)));
   const s={game:{view:'overhead',paused:true},camera:{fov:38,near:1,eye:[0,31,0],target:[0,6,0]},photo:{active:true,profile:'native_source_photo',error:null,waiting:false,life_size:false,detail:true,sky:true,picture:{height:25,tilt:60}}};photoFrame(s);s.photo.life_size=true;assert.throws(()=>photoFrame(s));}
