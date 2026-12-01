@@ -15,7 +15,9 @@
         "tunnel-wall.webp",
         "tunnel-soffit.webp",
         "furniture-surfaces.webp",
-        "street-asphalt.webp"
+        "street-asphalt.webp",
+        "street-mosaic.webp",
+        "street-mosaic-relief.webp"
       ]
     },
     "sky": {

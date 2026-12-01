@@ -590,9 +590,9 @@ impl World {
                 render(&mut out.road, t, color, true)
             })
             .with_context(|| format!("R1 {name} subtraction {i}"))?;
-            if *name == "road" && out.road.vertices.len() > render_first {
+            if matches!(*name,"road"|"pavement") && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
-                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:crate::MaterialFamily::Asphalt});
+                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:if *name=="road"{crate::MaterialFamily::Asphalt}else{crate::MaterialFamily::Pavement}});
             }
             work += scans + mask.work();
         }

@@ -32,6 +32,7 @@ pub mod native_bins;
 pub mod native_wires;
 pub mod navigation;
 pub mod parking_inputs;
+pub mod pavement_laying;
 pub mod physics_source;
 pub mod placement;
 pub mod raster;
@@ -376,6 +377,7 @@ pub enum MaterialFamily {
     TunnelWall,
     TunnelSoffit,
     Asphalt,
+    Pavement,
 }
 #[derive(Debug)]
 pub struct MaterialRange {

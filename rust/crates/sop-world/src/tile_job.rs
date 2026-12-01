@@ -563,7 +563,18 @@ impl TileBytes {
             metadata: tile,
             grid,
         };
+        let pavement_external=crate::pavement_laying::sum_bytes([
+            metadata_budget,navigation_bytes,parking_bytes,sound_bytes,
+            self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
+            self.levels.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),
+            self.facade_staging_bytes,
+            facades.as_ref().map_or(0,|f|f.retained_bytes()+std::mem::size_of_val(f)),
+            facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),
+            facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024,
+        ]);
+        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if matches!(&capture,Ok(Some(_))){(336usize*1024*1024).checked_add(self.facade_staging_bytes).ok_or(crate::pavement_laying::Error::Limit)?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base})});
         let surfaces = crate::bounded::TileSurfaces {
+            pavement_budget:Some(pavement_budget),
             tin,
             levels,
             roofs: Some(roofs),

@@ -1,0 +1,124 @@
+use sop_render::pavement_assets as a;
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+const RELIEF: &[u8] = include_bytes!("../../../../public/street-mosaic-relief.webp");
+const MASK: &[u8] = include_bytes!("../../../../public/street-mosaic.webp");
+#[derive(Clone, Copy, Default)]
+struct Stats {
+    on: bool,
+    live: usize,
+    peak: usize,
+    allocations: usize,
+}
+thread_local! {static STATS:Cell<Stats>=const{Cell::new(Stats{on:false,live:0,peak:0,allocations:0})};}
+struct Alloc;
+fn plus(n: usize) {
+    let _ = STATS.try_with(|c| {
+        let mut s = c.get();
+        if s.on {
+            s.live += n;
+            s.peak = s.peak.max(s.live);
+            s.allocations += 1;
+            c.set(s);
+        }
+    });
+}
+fn minus(n: usize) {
+    let _ = STATS.try_with(|c| {
+        let mut s = c.get();
+        if s.on {
+            s.live -= n;
+            c.set(s);
+        }
+    });
+}
+unsafe impl GlobalAlloc for Alloc {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc(l) };
+        if !p.is_null() {
+            plus(l.size());
+        }
+        p
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { System.alloc_zeroed(l) };
+        if !p.is_null() {
+            plus(l.size());
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        minus(l.size());
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        let q = unsafe { System.realloc(p, l, n) };
+        if !q.is_null() {
+            minus(l.size());
+            plus(n);
+        }
+        q
+    }
+}
+#[global_allocator]
+static ALLOC: Alloc = Alloc;
+fn counted<T>(f: impl FnOnce() -> T) -> (T, Stats) {
+    STATS.with(|c| {
+        c.set(Stats {
+            on: true,
+            ..Stats::default()
+        })
+    });
+    let out = f();
+    let s = STATS.with(|c| {
+        let s = c.get();
+        c.set(Stats::default());
+        s
+    });
+    (out, s)
+}
+
+#[test]
+fn canonical_decode_resource_envelope_and_distinct_source_channels() {
+    let (_, s) = counted(|| a::Prepared::validate_encoded(MASK, RELIEF).unwrap());
+    assert_eq!(s.allocations, 0);
+    let (p, s) = counted(|| a::Prepared::decode(MASK, RELIEF).unwrap());
+    assert_eq!(p.close().len(), 1024 * 1024 * 4);
+    assert_eq!(s.live, a::BASE_BYTES);
+    assert_eq!(p.relief().len(), 768 * 768 * 4);
+    assert!(s.peak + MASK.len() + RELIEF.len() <= a::PREPARATION_BYTES);
+    assert!(p.close().as_chunks::<4>().0.iter().any(|p| p[0] != p[1]));
+    println!(
+        "canonical pavement close/relief/far peak={} encoded={} retained={} allocations={}",
+        s.peak,
+        MASK.len(),
+        s.live,
+        s.allocations
+    );
+    let (_, warm) = counted(|| a::Prepared::decode(MASK, RELIEF).unwrap());
+    assert!(warm.peak + MASK.len() + RELIEF.len() <= a::PREPARATION_BYTES);
+    let mut bad = MASK.to_vec();
+    bad[32] ^= 1;
+    let (result, s) = counted(|| a::Prepared::decode(&bad, RELIEF));
+    assert!(result.is_err() && s.peak < 1024);
+    assert!(a::Prepared::decode(&MASK[..MASK.len() - 1], RELIEF).is_err());
+    let mip = |n: u32| {
+        (0..(32 - n.leading_zeros()))
+            .map(|l| u64::from((n >> l).max(1)).pow(2) * 4)
+            .sum::<u64>()
+    };
+    assert_eq!(mip(1024) * 2 + mip(768), a::GPU_BYTES);
+}
+#[test]
+fn full_pavement_shader_validates_without_a_device() {
+    let code = sop_render::native_pavement::shader().unwrap();
+    let m = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
+    wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::all(),
+    )
+    .validate(&m)
+    .unwrap();
+}

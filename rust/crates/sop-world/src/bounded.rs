@@ -47,6 +47,7 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub pavement_budget:Option<Result<crate::pavement_laying::PreparationBudget,crate::pavement_laying::Error>>,
     pub tin: Option<crate::tin::Tin>,
     pub levels: Vec<crate::levels::Level>,
     pub roofs: Option<crate::roof_surface::RoofSurface>,
@@ -58,6 +59,7 @@ pub struct World {
     pub terrain_triangles: usize,
     pub building_triangles: usize,
     pub surface_triangles: usize,
+    pub pavement:Option<crate::pavement_laying::Receipt>,
     pub step_triangles: usize,
     pub structure_triangles: usize,
     pub bounds: [f64; 4],
@@ -160,6 +162,7 @@ impl World {
                 tin,
                 levels: Vec::new(),
                 roofs: None,
+                pavement_budget:None,
             },
         )
     }
@@ -326,6 +329,7 @@ impl World {
         } else {
             None
         };
+        let pavement_budget=surfaces.pavement_budget;
         let mut world = Self {
             index,
             tiles,
@@ -333,6 +337,7 @@ impl World {
             terrain_triangles: counts.0,
             building_triangles: counts.1,
             surface_triangles: 0,
+            pavement:None,
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
@@ -627,7 +632,7 @@ impl World {
                     _ => ([0.30, 0.29, 0.26], 0.045),
                 };
                 for p in ps {
-                    surfaces.push((p, color, lift, name == "road"));
+                    surfaces.push((p, color, lift, name.as_str()));
                 }
             }
         }
@@ -637,7 +642,7 @@ impl World {
         let mut mesh = captured_ground
             .as_mut()
             .map_or_else(Mesh::default, |g| std::mem::take(&mut g.road));
-        for (p, color, lift, asphalt) in surfaces {
+        for (p, color, lift, style) in surfaces {
             let first = mesh.vertices.len();
             let mut coords = Vec::new();
             let mut holes = Vec::new();
@@ -666,9 +671,9 @@ impl World {
                     world.surface_triangle(&mut mesh, points, color, lift, &mut cut_index)?;
                 }
             }
-            if asphalt && mesh.vertices.len() > first {
+            if matches!(style,"road"|"pavement") && mesh.vertices.len() > first {
                 mesh.materials.try_reserve(1)?;
-                mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:crate::MaterialFamily::Asphalt });
+                mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:if style=="road"{crate::MaterialFamily::Asphalt}else{crate::MaterialFamily::Pavement} });
             }
         }
         if !perimeter && captured_ground.is_none() {
@@ -678,6 +683,17 @@ impl World {
             mesh = stair_ground.as_mut().unwrap().replace(mesh)?;
         }
         drop(stair_ground);
+        if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
+            let live=world.retained_bytes().map_err(|_|crate::pavement_laying::Error::Limit).and_then(|world_bytes|crate::pavement_laying::sum_bytes([
+                world_bytes,crate::pavement_laying::mesh_bytes(&mesh),
+                captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb)),
+                render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
+                capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),
+            ]));
+            let receipt=crate::pavement_laying::prepare_optional(&mut mesh,world.tiles[0].metadata.r#box,pavement_budget,live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()));
+            ensure!(receipt.error!=Some(crate::pavement_laying::Error::Cancelled),"pavement preparation cancelled");
+            world.pavement=Some(receipt);
+        }
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
         world.surface_triangles = mesh.vertices.len() / 3;
         if captured {

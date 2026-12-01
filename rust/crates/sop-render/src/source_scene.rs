@@ -86,6 +86,7 @@ pub struct SourceFramePacket {
     native_shop_signs: bool,
     overlays: SourceOverlays,
     native_asphalt: Option<crate::native_asphalt::Input>,
+    native_pavement:bool,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -116,6 +117,7 @@ impl SourceFramePacket {
         self.native_asphalt = Some(input);
         Ok(self)
     }
+    pub fn with_native_pavement(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"pavement requires same actual ground-weather frame");self.native_pavement=true;Ok(self)}
     pub fn from_snapshot(
         snapshot: &SourceLightingSnapshot,
         look_enabled: bool,
@@ -142,6 +144,7 @@ impl SourceFramePacket {
             native_shop_signs: false,
             overlays: SourceOverlays::Game,
             native_asphalt: None,
+            native_pavement:false,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -1301,6 +1304,7 @@ impl Renderer {
             kit.check(&self.lighting_owner,&atmosphere.token,source.samples)?;
             Some((kit,input))
         }else{None};
+        let pavement=if packet.native_pavement&&asphalt.is_some(){if let Some(kit)=&self.native_pavement{let shared=self.shared_atmosphere.as_ref().context("pavement atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1419,9 +1423,10 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if chunk.material==sop_world::MaterialFamily::Asphalt && let Some((kit,_))=asphalt{
+                            if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,chunk.double_sided);}
+                            else if chunk.material==sop_world::MaterialFamily::Asphalt && let Some((kit,_))=asphalt{
                                 kit.bind(&mut pass,chunk.double_sided);
-                            } else if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt) {
+                            } else if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement) {
                                 pass.set_pipeline(&source.world[usize::from(chunk.double_sided)]);
                                 pass.set_bind_group(1, &source.empty, &[]);
                             } else {
@@ -1439,6 +1444,7 @@ impl Renderer {
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
                         if chunk.material==sop_world::MaterialFamily::Asphalt{if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
+                        if chunk.material==sop_world::MaterialFamily::Pavement{if pavement.is_some(){stats.world_pavement_draws+=1;}else{stats.world_pavement_fallback_draws+=1;}}
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }

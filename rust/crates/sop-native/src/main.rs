@@ -41,6 +41,7 @@ mod native_masonry_main;
 mod native_metals_main;
 mod native_finish_main;
 mod native_asphalt_main;
+mod native_pavement_main;
 mod native_foot_shade;
 mod native_foot_shade_main;
 mod native_paint_main;
@@ -376,12 +377,14 @@ struct Gpu {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
+    pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
     metals_error: Option<String>,
     finish_error: Option<String>,
     asphalt_error:Option<String>,
+    pavement_error:Option<String>,
     foot_shade_error:Option<String>,
     paint_error: Option<String>,
     shop_signs_error: Option<String>,
@@ -619,6 +622,7 @@ struct App {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
+    pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     frames: u64,
     counter: Instant,
@@ -3485,6 +3489,7 @@ impl App {
         let cached_facade_atlas = self.facade_atlas_source.clone();
         let cached_masonry = self.masonry_source.clone();
         let cached_asphalt=self.asphalt_source.clone();
+        let cached_pavement=self.pavement_source.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
@@ -3604,6 +3609,8 @@ impl App {
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
                 let mut asphalt_source=cached_asphalt;
+                let mut pavement_source=cached_pavement;
+                let mut pavement_error=None;
                 let mut asphalt_error=None;
                 let mut masonry_error = None;
                 let mut metals_error = None;
@@ -3752,6 +3759,7 @@ impl App {
                             tracing::warn!(%error, "native paint unavailable; retaining FlatLit source geometry");
                         }
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
+                        if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
                         SourceProfile::BaseLightingNoPost
@@ -3922,6 +3930,8 @@ impl App {
                     facade_atlas_source,
                     masonry_source,
                     asphalt_source,
+                    pavement_source,
+                    pavement_error,
                     asphalt_error,
                     masonry_error,
                     metals_error,
@@ -4364,6 +4374,7 @@ impl App {
         record["metal_material"] = self.metals_status();
         record["finish_material"] = self.finish_status();
         record["asphalt_material"] = self.asphalt_status();
+        record["pavement_material"] = self.pavement_status();
         record["foot_shade"] = self.foot_shade_status();
         record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
@@ -6119,6 +6130,7 @@ impl App {
             value["metal_material"] = self.metals_status();
             value["finish_material"] = self.finish_status();
             value["asphalt_material"] = self.asphalt_status();
+            value["pavement_material"] = self.pavement_status();
             value["foot_shade"] = self.foot_shade_status();
             value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
@@ -7214,6 +7226,7 @@ impl ApplicationHandler<Event> for App {
                 if self.shop_signs_source.is_none() {
                     self.shop_signs_source = gpu.shop_signs_source.clone();
                 }
+                if self.pavement_source.is_none(){self.pavement_source=gpu.pavement_source.clone();}
                 if self.asphalt_source.is_none(){self.asphalt_source=gpu.asphalt_source.clone();}
                 if self.masonry_source.is_none() {
                     self.masonry_source = gpu.masonry_source.clone();
@@ -8490,6 +8503,7 @@ fn main() -> Result<()> {
         facade_atlas_source: None,
         masonry_source: None,
         asphalt_source:None,
+        pavement_source:None,
         shop_signs_source: None,
         frames: 0,
         counter: Instant::now(),

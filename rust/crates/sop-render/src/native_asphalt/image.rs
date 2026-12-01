@@ -1,5 +1,5 @@
 //! Same raw linear-filter mip construction for authenticated RG and RGBA data.
-pub(super) fn prepare_image(
+pub(crate) fn prepare_image(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     rgba: &[u8],

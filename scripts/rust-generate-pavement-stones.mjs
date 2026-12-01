@@ -1,0 +1,14 @@
+// Execute only actual Source mosaic stonesData/stonesTexture; no game/browser/GPU.
+import fs from 'node:fs';import ts from 'typescript';import * as THREE from 'three';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {deflateSync} from 'node:zlib';
+const root=new URL('../',import.meta.url),read=p=>fs.readFileSync(new URL(p,root),'utf8').replace(/\r\n/g,'\n'),hash=b=>createHash('sha256').update(b).digest(),hex=b=>hash(b).toString('hex');
+const source=read('src/webgpu/mosaic.ts'),ast=ts.createSourceFile('mosaic.ts',source,ts.ScriptTarget.Latest,true),vars=new Set(['CELLS','REPEAT','SIZE','SCALE','hash','smooth']),functions=new Set(['stonesData','stonesTexture']);
+const producer=ast.statements.filter(s=>ts.isVariableStatement(s)?s.declarationList.declarations.some(d=>vars.has(d.name.getText(ast))):ts.isFunctionDeclaration(s)&&functions.has(s.name?.text)).map(s=>s.getText(ast).replace(/^export /,'')).join('\n');
+assert(producer.includes('function stonesData()')&&producer.includes('function stonesTexture()'));
+const js=ts.transpileModule(producer+'\nreturn stonesTexture();',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+const t=new Function('THREE',js)(THREE),raw=Buffer.from(t.image.data);assert.equal(raw.length,4194304);assert.equal(t.format,THREE.RGBAFormat);assert.equal(t.anisotropy,8);assert.equal(t.colorSpace,'');assert.equal(t.flipY,false);
+const zip=deflateSync(raw,{level:9});assert(zip.length<=2*1024*1024);
+const meta={version:1,width:1024,height:1024,channels:4,metres:2,scale:1.25,anisotropy:t.anisotropy,flip_y:t.flipY,colour:t.colorSpace,three:THREE.REVISION,source_sha256:hex(Buffer.from(source)),producer_sha256:hex(Buffer.from(producer)),raw_sha256:hex(raw),encoded_bytes:zip.length};
+const json=Buffer.from(JSON.stringify(meta)),len=Buffer.alloc(4);len.writeUInt32LE(json.length);const body=Buffer.concat([Buffer.from('SOPMOSA1'),len,json,zip]),cache=Buffer.concat([body,hash(body)]);
+fs.writeFileSync(new URL('rust/assets/pavement-stones-v1.bin',root),cache);
+fs.writeFileSync(new URL('rust/crates/sop-world/src/models/pavement_stones_descriptor.rs',root),`// Actual Source stonesData/stonesTexture, AGPL source in src/webgpu/mosaic.ts.\npub const CACHE_SHA256:[u8;32]=[${[...hash(cache)]}];\npub const RAW_SHA256:[u8;32]=[${[...hash(raw)]}];\npub const SOURCE_SHA256:[u8;32]=[${[...hash(Buffer.from(source))]}];\npub const PRODUCER_SHA256:[u8;32]=[${[...hash(Buffer.from(producer))]}];\n`);
+fs.mkdirSync(new URL('.codex-attachments/pavement/',root),{recursive:true});fs.writeFileSync(new URL('.codex-attachments/pavement/stones-export.json',root),JSON.stringify({...meta,cache_sha256:hex(cache),cache_bytes:cache.length,gpu:false},null,2));console.log(JSON.stringify({...meta,cache_sha256:hex(cache),cache_bytes:cache.length,gpu:false}));

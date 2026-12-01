@@ -161,5 +161,5 @@ pub fn sky_frame_with_surfaces(
     asphalt:Option<sop_render::native_asphalt::Input>,
 )->Result<sop_render::source_scene::SourceFramePacket>{
     let packet=sky_frame_with_paint(state,camera,extent,wet,paint)?;
-    match asphalt {Some(input)=>packet.with_native_asphalt(input),None=>Ok(packet)}
+    match asphalt {Some(input)=>packet.with_native_asphalt(input)?.with_native_pavement(),None=>Ok(packet)}
 }

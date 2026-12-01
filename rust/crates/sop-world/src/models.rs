@@ -14,6 +14,7 @@ pub mod formed_sedan;
 pub mod furniture_bins;
 pub mod facade_shop_signs;
 pub mod ground_asphalt;
+pub mod pavement_stones;
 mod hatch;
 mod hatch_cabin;
 mod hatch_geometry;

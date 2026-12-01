@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub mod assets;
-mod image;
+pub(crate) mod image;
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     weather: [f32; 4],
@@ -71,6 +71,8 @@ pub(crate) struct Ready {
     _textures: [wgpu::Texture; 2],
 }
 impl Ready {
+    pub(crate) fn frame_buffer(&self)->&wgpu::Buffer{&self.uniform}
+    pub(crate) fn grit_view(&self)->wgpu::TextureView{self._textures[1].create_view(&Default::default())}
     pub(crate) fn check(&self, owner: &Arc<()>, shared: &Arc<()>, samples: u32) -> Result<()> {
         ensure!(
             Arc::ptr_eq(&self.owner, owner)
