@@ -24,6 +24,9 @@ impl Formatting {
         // Same nullish stored-language rule as source i18n; the native host's
         // existing fallback is English. No query/language preference is written.
         let lang = super::language::read(store);
+        Self::with_language(lang)
+    }
+    pub fn with_language(lang: Lang) -> Self {
         Self {
             lang,
             zone: TimeZone::get("Europe/Prague").ok(),

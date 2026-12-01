@@ -126,10 +126,10 @@ fn cached_readable_rows_report_only_real_receipts_without_internal_paths() {
         assert_eq!(rows.len(), 12);
         assert!(!rows[9].is_empty());
         assert!(rows.iter().all(|row| {
-            row.len() <= 48
+            row.chars().count() <= 48
                 && row
-                    .bytes()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b" -/.:".contains(&b))
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || " -/.:|ČŠ".contains(c))
         }));
         assert!(
             !rows
@@ -137,4 +137,44 @@ fn cached_readable_rows_report_only_real_receipts_without_internal_paths() {
                 .any(|row| row.contains("hand:") || row.contains("save-dir"))
         );
     }
+}
+
+#[test]
+fn language_footer_is_not_an_indexed_item_and_retains_pause_and_real_receipts() {
+    let mut menu = Menu::default();
+    menu.toggle(true, Operation::Idle);
+    menu.input(Key::Down, ready());
+    assert_eq!(menu.status().selected, 1);
+    assert!(menu.rows(ready())[11].ends_with("L ČEŠTINA"));
+    assert_eq!(menu.input(Key::Language, ready()), Action::Language);
+    // Command delivery alone never invents a preference write or changes state.
+    assert_eq!(menu.status().language, language::Lang::En);
+    assert!(menu.status().language_receipt.is_none());
+    let next = language::next(menu.status().language);
+    menu.set_language(next);
+    for receipt in [
+        language::Receipt::Stored,
+        language::Receipt::SessionOnly,
+        language::Receipt::WriteFailed,
+    ] {
+        menu.report_language(receipt);
+        let rows = menu.rows(ready());
+        assert!(rows[11].ends_with("L ENGLISH"));
+        assert!(!rows[1].is_empty());
+        assert!(rows.iter().all(|row| row.chars().count() <= 48));
+        assert_eq!(menu.status().selected, 1);
+        assert_eq!(menu.status().language_receipt, Some(receipt));
+    }
+    let loading = Snapshot {
+        operation: Operation::Loading,
+        ..ready()
+    };
+    assert_eq!(menu.input(Key::Language, loading), Action::Consumed);
+    assert_eq!(menu.input(Key::Activate, ready()), Action::SaveManual);
+    assert_eq!(
+        menu.input(Key::Close, ready()),
+        Action::Resume {
+            restore_pause: true
+        }
+    );
 }

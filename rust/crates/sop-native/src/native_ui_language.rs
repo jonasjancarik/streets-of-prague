@@ -2,6 +2,26 @@
 //! native-only controls/status translations are listed in rust-native-menu.md.
 use sop_app::persistence::Storage;
 pub use sop_app::persistence::preferences::Lang;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[allow(
+    dead_code,
+    reason = "Shared language file also serves the independently compiled read-only catalog"
+)]
+pub enum Receipt {
+    Stored,
+    SessionOnly,
+    WriteFailed,
+}
+#[allow(
+    dead_code,
+    reason = "Host owns canonical permission-checked preference writes"
+)]
+pub fn next(current: Lang) -> Lang {
+    match current {
+        Lang::En => Lang::Cs,
+        Lang::Cs => Lang::En,
+    }
+}
 
 #[allow(
     dead_code,
@@ -34,6 +54,9 @@ pub fn text(lang: Lang, en: &str) -> &str {
         // Native host state, bounded errors and ordinary keyboard controls.
         "GAME PAUSED" => "Hra pozastavena",
         "MANUAL SAVE" => "Ruční uložení",
+        "LANGUAGE SAVED" => "Jazyk uložen",
+        "LANGUAGE - THIS RUN ONLY" => "Jazyk jen pro tuto hru",
+        "LANGUAGE CHANGED - COULD NOT SAVE" => "Jazyk změněn - nepodařilo se uložit",
         "QUIT GAME" => "Ukončit hru",
         " - UNAVAILABLE" => " - Nedostupné",
         "LOADING GAME" => "Načítání hry",

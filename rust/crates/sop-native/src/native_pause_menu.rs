@@ -52,6 +52,7 @@ pub enum Key {
     Activate,
     Close,
     Sound,
+    Language,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transition {
@@ -67,11 +68,13 @@ pub enum Action {
     SaveManual,
     LoadManual,
     AudioSettings,
+    Language,
     Quit,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
     pub language: Lang,
+    pub language_receipt: Option<language::Receipt>,
     pub open: bool,
     pub selected: u8,
     pub notice: Notice,
@@ -79,12 +82,14 @@ pub struct Status {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DisplayKey {
+    language_receipt: Option<language::Receipt>,
     selected: u8,
     notice: Notice,
     snapshot: Snapshot,
 }
 pub struct Menu {
     lang: Lang,
+    language_receipt: Option<language::Receipt>,
     open: bool,
     prior_pause: bool,
     selected: u8,
@@ -97,6 +102,7 @@ impl Default for Menu {
     fn default() -> Self {
         Self {
             lang: Lang::En,
+            language_receipt: None,
             open: false,
             prior_pause: false,
             selected: 0,
@@ -108,6 +114,13 @@ impl Default for Menu {
     }
 }
 impl Menu {
+    #[allow(
+        dead_code,
+        reason = "Host reports actual permission-checked write outcome"
+    )]
+    pub fn report_language(&mut self, receipt: language::Receipt) {
+        self.language_receipt = Some(receipt);
+    }
     #[allow(
         dead_code,
         reason = "Integration owner applies actual startup profile language"
@@ -124,6 +137,7 @@ impl Menu {
     pub fn status(&self) -> Status {
         Status {
             language: self.lang,
+            language_receipt: self.language_receipt,
             open: self.open,
             selected: self.selected,
             notice: self.notice,
@@ -186,6 +200,7 @@ impl Menu {
                 Action::Consumed
             }
             Key::Sound => Action::AudioSettings,
+            Key::Language => Action::Language,
             Key::Close => self.resume(snapshot.operation),
             Key::Activate => match self.selected {
                 0 => self.resume(snapshot.operation),
@@ -223,6 +238,7 @@ impl Menu {
     /// of raw errors/paths, or per-frame allocation on an unchanged snapshot.
     pub fn rows(&mut self, snapshot: Snapshot) -> &[String] {
         let key = DisplayKey {
+            language_receipt: self.language_receipt,
             selected: self.selected,
             notice: self.notice,
             snapshot,
@@ -236,7 +252,15 @@ impl Menu {
             line.clear();
         }
         self.lines[0].push_str(text(self.lang, "GAME PAUSED"));
-        self.lines[1].push_str(text(self.lang, "MANUAL SAVE"));
+        self.lines[1].push_str(text(
+            self.lang,
+            match self.language_receipt {
+                None => "MANUAL SAVE",
+                Some(language::Receipt::Stored) => "LANGUAGE SAVED",
+                Some(language::Receipt::SessionOnly) => "LANGUAGE - THIS RUN ONLY",
+                Some(language::Receipt::WriteFailed) => "LANGUAGE CHANGED - COULD NOT SAVE",
+            },
+        ));
         for (i, label) in [
             "RESUME",
             "SAVE GAME",
@@ -289,6 +313,11 @@ impl Menu {
         self.lines[9].push_str(text(self.lang, message));
         self.lines[10].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
         self.lines[11].push_str(text(self.lang, "ESC RESUME - F10 SOUND"));
+        self.lines[11].push_str(if self.lang == Lang::En {
+            " | L ČEŠTINA"
+        } else {
+            " | L ENGLISH"
+        });
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
     }

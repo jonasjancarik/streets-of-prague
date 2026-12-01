@@ -61,6 +61,40 @@ fn source_order_area_filter_unreadable_and_exact_slot_deletion() {
     assert_eq!(store.get_item("lang").unwrap().as_deref(), Some("cs"));
 }
 #[test]
+fn explicit_session_language_survives_actual_preference_write_refusal_and_catalog_failure() {
+    let root = root();
+    let mut store = FileStorage::open(&root).unwrap();
+    let raw = put(&mut store, "hand:1", 10., "praha", true);
+    store.set_item("lang", "en").unwrap();
+    store.set_item("sound", "off").unwrap();
+    // Host selected Czech in memory; actual bounded storage refuses its write.
+    let mut refused = FileStorage::open_with_limit(&root, 1).unwrap();
+    assert!(refused.set_item("lang", "cs").is_err());
+    let current = read_with_language(&root, "praha", language::Lang::Cs);
+    assert_eq!(current.language, Some(language::Lang::Cs));
+    assert!(current.entries[0].summary.as_ref().unwrap().czech);
+    assert!(
+        current.entries[0]
+            .summary
+            .as_ref()
+            .unwrap()
+            .place
+            .ends_with("pěšky")
+    );
+    assert_eq!(store.get_item("lang").unwrap().as_deref(), Some("en"));
+    assert_eq!(store.get_item("sound").unwrap().as_deref(), Some("off"));
+    assert_eq!(
+        store.get_item("save:hand:1").unwrap().as_deref(),
+        Some(raw.as_str())
+    );
+    assert_eq!(read(&root, "praha").language, Some(language::Lang::En));
+    let file = root.join("not-a-profile");
+    std::fs::write(&file, b"keep").unwrap();
+    let failed = read_with_language(&file, "praha", language::Lang::Cs);
+    assert_eq!(failed.language, Some(language::Lang::Cs));
+    assert_eq!(failed.issue, Some(Issue::Read));
+}
+#[test]
 fn partial_resource_and_actual_io_failures_are_not_empty_success() {
     let root = root();
     let mut store = FileStorage::open(&root).unwrap();

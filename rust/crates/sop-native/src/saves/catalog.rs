@@ -58,6 +58,20 @@ fn issue(error: &io::Error) -> Issue {
 /// No live state or preference writes. FileStorage retains its regular-file,
 /// per-value cap and canonical key rules. Each directory is scanned once.
 pub fn read(root: &Path, area: &str) -> Catalog {
+    read_inner(root, area, None)
+}
+/// A session choice stays authoritative even when its preference write failed.
+/// This path never reads the stored language, and never writes any profile key.
+#[allow(
+    dead_code,
+    reason = "Integration owner passes cached UI language to catalog worker"
+)]
+pub fn read_with_language(root: &Path, area: &str, current: language::Lang) -> Catalog {
+    let mut catalog = read_inner(root, area, Some(current));
+    catalog.language = Some(current);
+    catalog
+}
+fn read_inner(root: &Path, area: &str, current: Option<language::Lang>) -> Catalog {
     let store = match FileStorage::open(root) {
         Ok(s) => s,
         Err(_) => return Catalog::failed(Issue::Read),
@@ -66,7 +80,18 @@ pub fn read(root: &Path, area: &str) -> Catalog {
         Ok(k) => k,
         Err(e) => return Catalog::failed(issue(&e)),
     };
-    summarize(&store, keys, area, MAX_MANUAL, MAX_RAW_BYTES)
+    if let Some(lang) = current {
+        summarize_formatted(
+            &store,
+            keys,
+            area,
+            MAX_MANUAL,
+            MAX_RAW_BYTES,
+            summary::Formatting::with_language(lang),
+        )
+    } else {
+        summarize(&store, keys, area, MAX_MANUAL, MAX_RAW_BYTES)
+    }
 }
 fn summarize<S: Storage<Error = io::Error>>(
     store: &S,
@@ -76,6 +101,16 @@ fn summarize<S: Storage<Error = io::Error>>(
     max_raw: usize,
 ) -> Catalog {
     let formatting = summary::Formatting::read(store);
+    summarize_formatted(store, keys, area, max_manual, max_raw, formatting)
+}
+fn summarize_formatted<S: Storage<Error = io::Error>>(
+    store: &S,
+    keys: Vec<String>,
+    area: &str,
+    max_manual: usize,
+    max_raw: usize,
+    formatting: summary::Formatting,
+) -> Catalog {
     let view = View {
         store,
         keys,

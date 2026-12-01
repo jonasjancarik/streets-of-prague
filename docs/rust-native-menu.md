@@ -127,6 +127,38 @@ there is no transliteration or new font asset. A future live language setting mu
 also refresh the catalog's worker-formatted summary text; startup already uses the
 same stored choice for both.
 
+### Ordinary language choice
+
+The prepared pause footer offers `L ČEŠTINA` from English and `L ENGLISH` from
+Czech. `Key::Language` returns the new typed `Action::Language`, without changing
+any of the five indexed menu items, selection, gameplay clock or pause ownership.
+Loading continues to block it. Command delivery itself never writes a preference
+or invents success. The integration owner supplies the shared command/KeyL hook.
+
+The host computes `language::next(current)`, updates the existing Menu/Panel
+cached language and attempts **only** the canonical `lang` key (`en`/`cs`) when
+its real profile/read-only policy permits. This follows source `i18n.ts::setLang`:
+runtime language remains changed even when storage fails. The host then calls
+`Menu::report_language(language::Receipt::{Stored,SessionOnly,WriteFailed})`.
+The bounded receipt appears in the existing subtitle; it does not overwrite the
+actual save/load notice. No helper here changes unrelated preferences, saves,
+gameplay, sound or a profile permission policy.
+
+After the choice the catalog worker must use
+`catalog::read_with_language(root, area, current)` instead of rereading persisted
+intent. This API never reads `lang`; both summaries and controls use the explicit
+session choice, including an empty or failed catalog. Legacy `catalog::read` still
+uses the original canonical stored-language/default rule. Thus a refused Czech
+preference write cannot unexpectedly relabel the still-running UI in English.
+
+Focused component tests retain all indexed actions/return-pause behavior and the
+48-scalar footer/receipt bounds. A real FileStorage size refusal leaves stored
+English, the source save and unrelated sound preference unchanged while the
+explicit catalog remains Czech. Component test/lint checks run independently;
+Main intentionally needs its new action match arm before whole-bin validation.
+Actual ordinary-controls persistence/reload and picture receipts remain with the
+integration owner.
+
 Source `cs.ts` supplies Pokračovat (Continue), Uložit hru, Uložené hry, Načíst,
 Zvuk and pěšky. Native-only pause/quit, bounded host errors, incomplete-list and
 keyboard hints use the explicit Czech strings in `native_ui_language.rs`; they
