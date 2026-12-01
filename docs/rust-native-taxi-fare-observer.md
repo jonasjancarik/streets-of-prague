@@ -95,6 +95,33 @@ receipts beyond render residency and exhausts its bounded retries while stopped.
 There is no payout or completed fare. This is a navigation-loading integration
 blocker, not evidence that missing graph coverage is an empty road network.
 
+## Explicit metadata readiness in the observer
+
+New hosts publish `route_navigation` with requested/ready/preparing/error and
+the actual served endpoints, planner and metadata diagnostics. Before an initial
+or revision-triggered `DriveRoute`, the observer requires this service to be ready
+for the current live mission target. A50m target tolerance inside the native500m
+corridor permits the actual waiter to move between redraws; a previous pickup's
+ready state cannot authorize a destination roughly a kilometre away. Unrequested
+interest waits for a redraw. An explicit error or requested non-ready state with
+no pending work fails as blocked. A missing receipt after explicit ready is an
+inconsistent readiness failure, not another rapid query retry.
+
+Readiness waiting has its own bounds:1200 polls,7200 admitted fixed steps and60s
+cumulative wall time per leg, within the existing leg and Source deadlines.
+Each wait advances ordinary handbrake inputs (six fixed steps normally, one on
+the close pickup/dropoff legs), awaits a10ms event turn for real IO, then reads
+status again. Source time is not paused, patched or forgiven. These polls do not
+spend the256 authoritative query budget. First/last service status and bounded
+wait totals enter the approach receipt. Older binaries with no such property
+retain the original query behavior; null or invalid explicit status is not a
+legacy-ready fallback.
+
+Focused CPU observer checks cover delayed scheduling, active preparation, stale
+pickup versus current dropoff goals, typed blocked/error states, bounded timeout,
+event turns, clock advancement and single-step close boundaries. They do not
+claim that the new native metadata service has completed a real fare.
+
 Focused CPU commands:
 
 ```powershell

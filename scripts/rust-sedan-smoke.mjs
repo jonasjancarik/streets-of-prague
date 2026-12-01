@@ -117,7 +117,7 @@ export function segmentHitsCar(a,b,car,margin=.35){
   return true;
 }
 export async function selfTest(){
-  taxiOfferSelfTest();
+  await taxiOfferSelfTest();
   const seed={v:2,area:'ujezd',at:1,car:null,clock:43200,heading:0,lat:50.079845779217706,lon:14.407037721644969,street:null,money:400,ticket:null,health:100,heat:0,weather:{kind:'clear',fixed:true},jobs:{done:{},failed:0,earned:0},rep:{},future:{keep:'\ud800'}};
   const before=JSON.stringify(seed),d=deriveSeed(seed);assert.equal(JSON.stringify(seed),before);assert.equal(d.car.variant,NAME);assert.equal(d.future.keep,'\ud800');
   assert((await sourceValidator()).upgrade(d),'actual save.ts rejects named Sedan seed');

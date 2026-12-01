@@ -3,6 +3,40 @@ import assert from 'node:assert/strict';
 import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 const key=id=>`${id?.slot}:${id?.generation}`;
 const gap=(s,point)=>Math.hypot(s.game.car.x-point[0],s.game.car.y-point[1]);
+const eventTurn=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+export function routeReadiness(s,target){
+  if(!Object.hasOwn(s,'route_navigation'))return 'legacy';
+  const n=s.route_navigation;
+  assert(n&&typeof n.requested==='boolean'&&typeof n.ready==='boolean'&&typeof n.preparing==='boolean','invalid explicit route metadata status');
+  assert.equal(n.error,null,`route metadata blocked: ${JSON.stringify(n)}`);
+  if(!n.requested)return 'pending';
+  assert(n.from?.length===2&&n.from.every(Number.isFinite)&&n.goal?.length===2&&n.goal.every(Number.isFinite),'invalid actual route metadata endpoints');
+  assert(target?.length===2&&target.every(Number.isFinite),'actual mission route target absent');
+  // The actual waiter can move between redraws. A different fare leg must not
+  // borrow the previous goal's ready receipts. Root's corridor padding is500m.
+  if(Math.hypot(n.goal[0]-target[0],n.goal[1]-target[1])>50)return 'pending';
+  if(n.ready)return 'ready';
+  assert(n.preparing,`route metadata blocked without pending work: ${JSON.stringify(n)}`);
+  return 'pending';
+}
+async function awaitNavigation(c,counts){
+  const started=Date.now();
+  try{
+    while(!c.completed()){
+      c.guard();
+      const state=routeReadiness(c.current(),c.target());
+      if(state!=='pending')return state;
+      assert(counts.polls<1200&&counts.steps+c.count<=7200&&counts.wall_ms+Date.now()-started<60000,'bounded route metadata readiness wait exhausted');
+      if(!counts.first){counts.first=c.current().route_navigation;c.pending();}
+      counts.polls++;counts.steps+=c.count;
+      await c.advance({handbrake:true},c.count);
+      await c.yieldTurn(10); // Let actual IO/user events run; this is not game time.
+      await c.refresh();
+      counts.last=c.current().route_navigation;
+    }
+    return 'completed';
+  }finally{counts.wall_ms+=Date.now()-started;}
+}
 export function usableWay(s,goal,maxEndpointGap=90){
   const way=s.drive_route;
   assert.equal(way?.state,'ready',`actual directions unavailable: ${JSON.stringify(way)}`);
@@ -39,16 +73,27 @@ export async function driveApproach({call,step,mark,mission,recordRoute,onStep=(
   const id=key(s.player_vehicle.id),run=m.run;
   const before={point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
   const directions=[];let way,segment=1,steps=0,queries=0,sinceProgress=0,best=-Infinity,pendingRecorded=false;
+  const readiness={polls:0,steps:0,wall_ms:0,first:null,last:null};
   const until=Date.now()+120000;
   async function advance(input,count){const before=s;s=await step(input,count);steps+=count;onStep(before,s,count);}
-  while(gap(s,goal)>stopDistance&&!completed(s)){
-    assert(Date.now()<until&&steps<maxSteps&&queries<256,`bounded ordinary ${label} approach exhausted at ${s.game.car.x},${s.game.car.y}`);
-    assert(s.game.driving&&!s.game.boarding.play&&key(s.player_vehicle.id)===id,'approach lost actual occupied Taxi lease');
+  function guard(){
+    assert(Date.now()<until&&steps<maxSteps,`bounded ordinary ${label} approach exhausted at ${s.game.car.x},${s.game.car.y}`);
+    assert(s.game.driving&&!s.game.paused&&!s.game.boarding.play&&key(s.player_vehicle.id)===id,'approach lost actual active Taxi lease');
     m=mission(s);assert(m.state==='on'&&m.run===run&&m.step===stage,`actual ${label} ended before arrival`);
+  }
+  while(gap(s,goal)>stopDistance&&!completed(s)){
+    guard();
     if(!way||s.navigation.revision!==way.revision){
+      const gate=await awaitNavigation({current:()=>s,target:()=>mission(s).target,completed:()=>completed(s),guard,advance,count:stopDistance<20?1:6,
+        refresh:async()=>{s=await call({op:'status'});},yieldTurn:eventTurn,pending:()=>mark(`taxi-${label}-route-metadata-pending`,s)},readiness);
+      if(gate==='completed')break;
+      assert(queries<256,'bounded authoritative directions query budget exhausted');
       const clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});queries++;
       assert.equal(s.progress.clock,clock,'read-only directions advanced the game clock');
+      const served=routeReadiness(s,mission(s).target);
+      if(served==='pending'){way=undefined;continue;}
       if(s.drive_route?.state==='missing'){
+        assert.equal(served,'legacy',`ready route metadata still lacks an authoritative receipt: ${JSON.stringify(s.drive_route)}`);
         if(!pendingRecorded){mark('taxi-actual-directions-receipt-pending',s);pendingRecorded=true;}
         // Available source time still advances while genuine data is preparing;
         // fixedStepper alone handles actual ground/preparing admission holds.
@@ -75,10 +120,10 @@ export async function driveApproach({call,step,mark,mission,recordRoute,onStep=(
   for(let n=0;n<180&&(n<24||Math.hypot(s.game.car.vx,s.game.car.vy)>.1);n+=braking)await advance({handbrake:true},braking);
   assert((completed(s)||gap(s,goal)<arrivalRange)&&Math.hypot(s.game.car.vx,s.game.car.vy)<.2,`actual stopped car did not enter Source ${label} range`);
   mark(`taxi-driven-inside-source-${label}-range`,s);
-  return {before,after:{point:[s.game.car.x,s.game.car.y],clock:s.progress.clock},queries,steps,directions,arrival_range:arrivalRange,actual_distance:gap(s,goal),runtime_movement_injected:false};
+  return {before,after:{point:[s.game.car.x,s.game.car.y],clock:s.progress.clock},queries,steps,metadata_wait:readiness,directions,arrival_range:arrivalRange,actual_distance:gap(s,goal),runtime_movement_injected:false};
 }
 export async function approachPickup(context){return {...await driveApproach(context),source_spawn_range:110};}
-export function selfTest(){
+export async function selfTest(){
   const car={x:0,y:0,h:0,vx:3,vy:0,axles:{front:1.406,rear:-1.222},physical_spec:{radius:6.27}};
   const s={game:{driving:true,paused:false,boarding:{play:null},car,car_support:{level:null}},navigation:{revision:1},drive_route:{state:'ready',revision:1,from:[0,0,0],goal:[200,0],reached:true,gap:0,length:200,points:[[0,0],[200,0]],stations:[0,200],levels:[0,0],edges:[{id:'actual-format',speed:9}]}};
   assert.equal(usableWay(s,[200,0]),s.drive_route);
@@ -92,4 +137,22 @@ export function selfTest(){
   const straight=pursuit(fast,1,[0,0],[[0,0],[100,0]],{...profile(car),cruise:9,turnSpeed:3,earlyCornerBrake:true});
   const bend=pursuit(fast,1,[0,0],[[0,0],[10,0],[10,100]],{...profile(car),cruise:9,turnSpeed:3,earlyCornerBrake:true});
   assert.equal(straight.input.throttle,0);assert(bend.input.throttle<0,'ordinary feedback must brake ahead of an actual corner');
+  assert.equal(routeReadiness(s,[1000,0]),'legacy');
+  const ready={requested:true,ready:true,preparing:false,error:null,from:[0,0],goal:[1000,0],planner:{},metadata:{}};
+  assert.equal(routeReadiness({route_navigation:ready},[1049,0]),'ready');
+  assert.equal(routeReadiness({route_navigation:ready},[2000,0]),'pending','old pickup readiness must not authorize delivery');
+  for(const n of [null,{...ready,error:'real IO failure'},{...ready,ready:false}])assert.throws(()=>routeReadiness({route_navigation:n},[1000,0]));
+  let state={route_navigation:{...ready,goal:[0,0]},progress:{clock:10}},poll=0;
+  const counts={polls:0,steps:0,wall_ms:0,first:null,last:null},inputs=[],turns=[];
+  const wait={current:()=>state,target:()=>[1000,0],completed:()=>false,guard:()=>{},count:6,pending:()=>{},
+    advance:async(input,count)=>{inputs.push({input,count});state.progress.clock+=count/60;},yieldTurn:async ms=>{turns.push(ms);},
+    refresh:async()=>{poll++;state={...state,route_navigation:poll===1?{...ready,requested:false,goal:null,from:null}:poll===2?{...ready,ready:false,preparing:true}:ready};}};
+  assert.equal(await awaitNavigation(wait,counts),'ready');assert.equal(counts.polls,3);assert.equal(counts.steps,18);
+  assert(Math.abs(state.progress.clock-10.3)<1e-12);assert.deepEqual(turns,[10,10,10]);
+  assert(inputs.every(v=>v.count===6&&v.input.handbrake===true),'metadata waiting must use ordinary fixed steps');
+  state.route_navigation={...ready,ready:false,preparing:true};poll=2;
+  const close={polls:0,steps:0,wall_ms:0,first:null,last:null};
+  assert.equal(await awaitNavigation({...wait,count:1},close),'ready');assert.equal(close.steps,1);assert.equal(inputs.at(-1).count,1);
+  const exhausted={...counts,polls:1200};state.route_navigation={...ready,ready:false,preparing:true};
+  await assert.rejects(awaitNavigation(wait,exhausted),/readiness wait exhausted/);
 }

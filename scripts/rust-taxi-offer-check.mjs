@@ -122,8 +122,8 @@ export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordR
   s=await call({op:'view',view:'third'});
   return {scope:'autooffer-K-J-two-briefing-advances-ordinary-route-approach-genuine-waiting-person-source-giveup',auto_offer_elapsed:autoElapsed,first_plan:firstPlan,replacement_plan:replacement,run,approach,person:who,source_release:release,before,after:{money:s.progress.money,progress:mission(s).progress},full_fare_completed:false,actual_passenger_pixels_reviewed:false};
 }
-export function selfTest(){
-  routeSelfTest();
+export async function selfTest(){
+  await routeSelfTest();
   fareSelfTest();
   // Observer DTO tests, not fabricated runtime/source callback evidence.
   const person={id:{slot:3,generation:2},appearance:{group:1,person:1,choice:1,look:{hex:[1,2,3,4],sleeves:false}},state:'flee',height:2,x:5,y:0,transform:{origin:[5,0,2]},held:false};
