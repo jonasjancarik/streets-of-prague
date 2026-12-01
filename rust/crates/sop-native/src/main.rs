@@ -7,6 +7,7 @@ mod native_ambience;
 mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
+mod native_bin_assets;
 mod native_contact_audio;
 mod native_controlled_view;
 mod native_crowd;
@@ -197,6 +198,7 @@ enum Event {
         Option<Result<Box<native_near_traffic::Prepared>, String>>,
         Option<Arc<native_cycle_view::CycleAssets>>,
         Option<Result<Box<native_departures_io::Loaded>, String>>,
+        Option<Result<Arc<native_bin_assets::Prepared>, String>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -271,6 +273,7 @@ struct Gpu {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     near_traffic_error: Option<String>,
     formed_sedan_error: Option<String>,
+    bin_error: Option<String>,
     traffic_driver_error: Option<String>,
 }
 impl Gpu {
@@ -409,6 +412,9 @@ struct App {
     near_traffic_error: Option<String>,
     formed_sedan_source: Option<Arc<sop_world::models::formed_sedan::PreparedFormedSedan>>,
     formed_sedan_error: Option<String>,
+    bin_source: Option<Arc<native_bin_assets::Prepared>>,
+    bin_source_error: Option<String>,
+    bin_view_error: Option<String>,
     traffic_driver_source: Option<Arc<sop_world::models::traffic_drivers::PreparedTrafficDrivers>>,
     traffic_driver_error: Option<String>,
     near_instances: Vec<sop_render::near_city_cars::Instance>,
@@ -2966,6 +2972,7 @@ impl App {
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
         let formed_sedan_source = self.formed_sedan_source.clone();
+        let bin_source = self.bin_source.clone();
         let traffic_driver_source = self.traffic_driver_source.clone();
         let stop_sign_source = self.stop_sign_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
@@ -3241,6 +3248,7 @@ impl App {
                 let mut near_traffic_error=None;
                 let mut formed_sedan_error=None;
                 let mut traffic_driver_error=None;
+                let mut bin_error=None;
                 if let Some(source)=near_traffic_source {
                     match renderer.prepare_near_city_cars(&source).await
                         .and_then(|ready|renderer.install_near_city_cars(ready,&source)) {
@@ -3272,6 +3280,13 @@ impl App {
                             formed_sedan_error=Some(format!("{error:#}"));
                             tracing::warn!(%error,"formed Sedan unavailable; retaining prepared source body");
                         }
+                    }
+                }
+                if let Some(source) = bin_source {
+                    match renderer.prepare_furniture_bins(&source.model, &source.atlas).await
+                        .and_then(|ready| renderer.install_furniture_bins(&source.model, &source.atlas, ready)) {
+                        Ok(()) => {},
+                        Err(error) => bin_error = Some(format!("{error:#}")),
                     }
                 }
                 if immediate {
@@ -3310,6 +3325,7 @@ impl App {
                     facade_atlas_source,
                     near_traffic_error,
                     formed_sedan_error,
+                    bin_error,
                     traffic_driver_error,
                 })
             }
@@ -3499,6 +3515,7 @@ impl App {
         Ok(())
     }
     fn capture(&mut self, path: &Path) -> Result<()> {
+        self.update_bins()?;
         let dimensions = self
             .gpu
             .as_ref()
@@ -3901,7 +3918,52 @@ impl App {
         status
     }
     fn bins_status(&self) -> serde_json::Value {
-        serde_json::json!({"cpu":self.streaming.as_ref().map(Streaming::bin_status),"gpu":null})
+        serde_json::json!({"cpu":self.streaming.as_ref().map(Streaming::bin_status),
+            "source_error":self.bin_source_error,
+            "view_error":self.bin_view_error,
+            "source_cpu_bytes":self.bin_source.as_ref().map(|source|source.retained_bytes()),
+            "gpu":self.gpu.as_ref().map(|gpu|serde_json::json!({
+                "ready":gpu.renderer.furniture_bins_ready(),"error":gpu.bin_error,
+                "bytes":gpu.renderer.retained_furniture_bin_gpu_bytes(),
+                "cpu_bytes":gpu.renderer.retained_furniture_bin_cpu_bytes(),
+                "frame":gpu.renderer.furniture_bin_status()}))})
+    }
+    fn update_bins(&mut self) -> Result<()> {
+        use sop_world::streaming::Readiness;
+        let Some(camera) = self.camera else {
+            return Ok(());
+        };
+        let Some(gpu) = self.gpu.as_mut() else {
+            return Ok(());
+        };
+        if !gpu.renderer.furniture_bins_ready() {
+            return Ok(());
+        }
+        let tiles = self
+            .streaming
+            .iter()
+            .flat_map(|stream| stream.cache.residents())
+            .filter(|resident| matches!(resident.readiness, Readiness::Coarse | Readiness::Fine))
+            .filter_map(|resident| {
+                resident
+                    .payload
+                    .as_ref()
+                    .and_then(|tile| tile.bins.as_ref().ok())
+                    .and_then(Option::as_ref)
+                    .map(|receipt| sop_render::furniture_bins::TileView {
+                        ticket: resident.ticket,
+                        receipt,
+                    })
+            });
+        // Actual source wear.ts default; native graphics wear selection is separate.
+        gpu.renderer.update_furniture_bins(
+            camera,
+            gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
+            self.game.view != View::Overhead,
+            1.,
+            tiles,
+        )?;
+        Ok(())
     }
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
@@ -4513,6 +4575,7 @@ impl App {
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
         }
+        self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
     }
     fn refresh_cycle_view(&mut self, dt: f64) -> Result<()> {
         let (
@@ -5328,7 +5391,14 @@ impl ApplicationHandler<Event> for App {
                 near_source,
                 cycle_source,
                 departures,
+                bin_source,
             ) => {
+                if let Some(source) = bin_source {
+                    match source {
+                        Ok(source) => self.bin_source = Some(source),
+                        Err(error) => self.bin_source_error = Some(error),
+                    }
+                }
                 if let Some(result) = departures {
                     match result {
                         Ok(loaded) => {
@@ -6571,6 +6641,19 @@ fn main() -> Result<()> {
                 } else {
                     (sop_app::mvp::load(&assets, &model_assets).await?, None)
                 };
+                let bin_source = if seed
+                    .as_ref()
+                    .is_some_and(|tile| tile.bin_catalogue().is_some())
+                {
+                    Some(
+                        native_bin_assets::prepare(&model_assets)
+                            .await
+                            .map(Arc::new)
+                            .map_err(|error| format!("{error:#}")),
+                    )
+                } else {
+                    None
+                };
                 if let Some(resume) = &resume {
                     resume.qualify(&mvp.car_paint)?;
                 }
@@ -6638,6 +6721,7 @@ fn main() -> Result<()> {
                     near_source,
                     cycle_source,
                     departures,
+                    bin_source,
                 ))
             }
         }
@@ -6752,6 +6836,9 @@ fn main() -> Result<()> {
         near_traffic_error: None,
         formed_sedan_source: None,
         formed_sedan_error: None,
+        bin_source: None,
+        bin_source_error: None,
+        bin_view_error: None,
         traffic_driver_source: None,
         traffic_driver_error: None,
         near_instances: Vec::with_capacity(1024),

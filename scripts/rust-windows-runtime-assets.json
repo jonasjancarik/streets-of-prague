@@ -13,7 +13,8 @@
         "rocketbox/clips.bin",
         "rocketbox/actions.bin",
         "tunnel-wall.webp",
-        "tunnel-soffit.webp"
+        "tunnel-soffit.webp",
+        "furniture-surfaces.webp"
       ]
     },
     "sky": {
