@@ -158,3 +158,33 @@ Windows sandbox restrictions can deny the hard-link test even on NTFS; the
 permitted local CPU run tests actual publication and retains the original
 denied result. No permission failure is reported as successful source import.
 Root owns the later ordinary E/Save As/drop/confirm/catalog/Load/device check.
+
+## Connected native checks, 1 December
+
+Root connects the owned worker through ordinary Saved Games, modal input and
+profile/scene generations. A dropped file starts the same import entry as the
+opt-in diagnostic path; E prepares the selected manual save and invokes Windows
+Save As on the actual winit event thread. Preview/result UI is dismissed before
+ordinary quit saving; in-flight reads/writes must acknowledge first.
+
+Executable `42f4bcff1f10c66a16ffc5b87073d2f2997f507a04c0e30d62e8cc106a14aaf2`
+passes `docs/evidence/rust-save-transfer-smoke/1796102121974-35124`:
+foreign-area and duplicate refusals, preview/cancel, English/Czech text, frozen
+paused gameplay, exact new manual import with opaque UTF-16 metadata, unchanged
+old slots/auto/preferences/live baseline, selected export, no overwrite and
+ordinary confirmed Load. Quitting with an unconfirmed preview exits with code 0.
+Six captures were reviewed. This uses explicit diagnostic paths, rather than
+claiming an OS file-drop test.
+
+Separate real Windows receipt `docs/evidence/rust-save-os/1796102375979-46072`
+passes actual E → native JSON Save As → chosen accented filename → saved receipt,
+then a second Save As → Escape cancellation. Export bytes match the selected
+manual slot and pass source validation; paused Game/progress/epoch remain equal.
+The owned process exits with code 0. Actual OS drag/drop and other native platform dialogs
+remain unverified. No network, audio/FPS or complete platform qualification follows.
+
+The first integrated receipt `1796101750152-17120` remains failed: its observer
+did not catch the command promise rejection for a correctly refused duplicate.
+Cleanup also exposed an actual quit bug: an open uncommitted preview blocked the
+final save. The observer and quit path were corrected separately; that earlier
+run required harness cleanup and is not relabelled as a clean exit.

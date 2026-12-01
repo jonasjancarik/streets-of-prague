@@ -1,5 +1,25 @@
 # Native owned SUV checkpoint
 
+## Connected native check, 1 December
+
+Release executable `42f4bcff1f10c66a16ffc5b87073d2f2997f507a04c0e30d62e8cc106a14aaf2`
+passes local receipt `docs/evidence/rust-suv-smoke/1796102032702-10496` with
+`scripts/rust-sedan-smoke.mjs --vehicle=suv`. Actual cold Vexa restore, ordinary
+timed exit, walking, cancellation/remount of the same body, Physical throttle,
+steering and wheels, pause, source save/menu/fresh reload and GPU recovery pass.
+The 1,240 fixed steps include 18.6667 unpaused seconds; two processes exit cleanly
+and 11 captures cover TPV, actual pedestrian eye and normal overhead.
+This muted correctness run qualifies the Vexa scenario, not every named SUV,
+audio/performance or a native SUV cockpit. Seated Eye retains the chase policy.
+
+Visual review checked the source body/cabin, wheels, registration and empty-seat
+presentation. The beige-looking roof highlight is not a missing panel or a tan
+headliner: source `suv_2` has an opaque dark Glass sunroof above the Seat surface.
+The actual cache retains its unpainted source colour; source geometry/material
+and CPU ray checks identify that upper Glass face under a strong warm Phong
+highlight. No geometry, material or camera alteration was made. Full finishes,
+interiors, dents and other road-class gates remain open.
+
 The existing owned-car path admits exactly the seven default-body source profiles
 whose catalogue variant ID is `suv`. The first is `Schade|Vexa|1.5 T`; the remaining
 names are `Schade|Kiro|1.0 T`, `Hanbit|Rovi|1.6 T`, `Sakura|Tano|2.5 Hybrid`,

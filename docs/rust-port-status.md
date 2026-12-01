@@ -67,6 +67,18 @@ launchers, local saves and fresh resume (`1796097861415-26096`). These remain
 bounded native slices: other classes, interiors, natural parking/theft and full
 settings/platform/browser parity are required work.
 
+The `bed330a7` executable (`42f4bcff…aaf2`) adds genuine named
+[SUV ownership](rust-native-owned-suv.md), retained [mapped street bins](rust-native-bins.md),
+and connected [save import/export](rust-native-save-transfer.md). The full walking,
+Physical driving and streaming route passes with five reviewed bin views, menu/fresh
+reload and GPU recovery (`1796102150865-4868`). The actual SUV lifecycle also passes
+(`1796102032702-10496`). Save checks cover exact manual-slot publication, unchanged
+live baseline and old saves, explicit export, preview cancellation and clean quit
+(`1796102121974-35124`); a separate real Windows Save As/cancel check passes
+(`1796102375979-46072`). OS drag/drop remains unverified. Optional bounded cruise
+feedback batching also passes (`1796103060487-22588`) while every simulation callback
+continues at 1/60 s. These muted accelerated runs do not qualify FPS or sound.
+
 The [live traffic preview](rust-native-traffic.md) now connects ten actual source
 cars, shared eight-class instancing, individual terrain holds, pause and real GPU
 recovery. Live passing sound uses the actual shared audio output and preferences;

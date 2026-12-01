@@ -199,3 +199,30 @@ The corrected controller projects the target into real forward/back/strafe
 speeds, and uses ordinary orbit/look to turn the body while checking that it
 does not translate. The CPU check includes the actual failed return pose. No
 runtime, geometry, placement, save or original failure evidence was changed.
+
+## Installed native check, 1 December
+
+Native source loading, retained rendering and independent capture updates are
+connected. Executable
+`42f4bcff1f10c66a16ffc5b87073d2f2997f507a04c0e30d62e8cc106a14aaf2`
+passes `docs/evidence/rust-playable-route/1796102150865-4868` with `--bins-check`,
+ordinary walking/Physical driving, wires, cockpit, Czech sound settings, menu/fresh
+reload and GPU recovery. The observer stops on the real road, exits through GetIn,
+walks to the audited review point, turns through look controls, captures row 906
+at actual eye height, returns to the real door and completes timed remount.
+All five close/road TPV/eye/overhead views were reviewed; geometry, atlas, wear,
+normal appearance and simple overhead representation are present.
+
+Actual startup has 106 mapped bin rows and 78 eligible instances across 20 resident
+tiles, without preparation errors. The bank retains 1,642,836 GPU bytes and issues
+one instanced draw for its visible cohort. Row 906 appears in complete small
+visibility cohorts; the first-eight-row diagnostic is only a sample when more
+than eight bins are visible. It is not proof of per-ID raster coverage. The Van
+regression `1796100751675-43072` separately passes on the earlier `aa4edad6` bank
+executable, including actual GPU recreation/menu/fresh loads.
+
+Optional `--fast-control-batch=6` receipt `1796103060487-22588` also passes on the
+same `42f4` executable. It holds cruise feedback for at most 0.1 s while every physics,
+camera, audio and readiness callback still runs at 1/60 s. Close controls/turns,
+walking, boarding and inspections remain single-step. These muted checks do not
+qualify frame rate, sound, collision/knock behavior or the remaining furniture.

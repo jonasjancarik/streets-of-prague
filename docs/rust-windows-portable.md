@@ -455,8 +455,26 @@ gaps. Windows junction fixtures require actual local link permissions; the
 initial sandbox permission denial is retained, and the permitted CPU rerun
 passes. The Root bundle was never modified or regenerated.
 
-No current game executable was read, rebuilt or packaged, no game/OS-dialog/GPU
-was launched and no new game ZIP was produced. The existing **44d8 preview** and
-its qualified launch receipt are unchanged; notices are not retroactively
-claimed for it. A future complete artifact still needs Root's frozen-binary
-selection and extracted-artifact check.
+That component check did not build or package a game. The existing **44d8 preview**
+and its qualified launch receipt remain unchanged; notices are not retroactively
+claimed for it.
+
+## Connected 42f4 preview, 1 December
+
+Root subsequently froze executable
+`42f4bcff1f10c66a16ffc5b87073d2f2997f507a04c0e30d62e8cc106a14aaf2`
+from native source `bed330a798d9d441574d83786379d4e2ec9774a7`. It includes the
+qualified SUV, mapped bins and save-transfer integration. The new
+`Streets of Prague (native 42f4) & saves.zip` is 39,368,671 bytes, SHA-256
+`40c1fe7f969010658757c9a857c55518cc5eb574984dc72977673fdf6e31f073`.
+It contains 663 payload files / 141,305,214 bytes, including the unchanged optional
+notices bundle and all 15 missing-text findings. Its package-manifest SHA-256 is
+`54e2c7127778388dde253cf20a1c0c87acf3a190bf27425cefa02e3a69c660c1`.
+
+Fresh extraction into a path with spaces, parentheses and `&` passes the actual
+launcher check `docs/evidence/rust-portable-smoke/1796103754045-30068`: three clean
+owned processes, ordinary walking/entry/Physical driving, local manual save,
+same-launcher fresh resume and the city-life launcher. All five captures were
+reviewed. This muted check does not qualify audio, FPS, complete population or a
+release. The packager records the supplied source commit without independently
+proving executable provenance; signing and other platform gates remain open.
