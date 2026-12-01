@@ -48,6 +48,13 @@ struct Budget {
 }
 #[derive(Clone, Debug)]
 pub struct GraphBudget(Arc<Budget>);
+/// Opaque byte reservation on the same budget as graph edges and routes.
+/// Ownership can move to a worker; dropping it returns the entire reservation.
+#[derive(Debug)]
+#[must_use]
+pub struct GraphMemory {
+    _lease: Lease,
+}
 impl GraphBudget {
     /// Identity of the existing shared graph reservation owner, not its usage.
     pub fn same_owner(&self, other: &Self) -> bool {
@@ -55,6 +62,11 @@ impl GraphBudget {
     }
     pub fn limits(&self) -> GraphLimits {
         self.0.limits
+    }
+    pub fn reserve_memory(&self, bytes: usize) -> Result<GraphMemory, NetworkError> {
+        Ok(GraphMemory {
+            _lease: self.reserve_owned(0, bytes)?,
+        })
     }
     pub(crate) fn reserve_owned(&self, points: usize, bytes: usize) -> Result<Lease, NetworkError> {
         self.acquire(0, points, bytes, 0)

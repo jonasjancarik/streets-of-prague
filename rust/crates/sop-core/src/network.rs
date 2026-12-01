@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 mod graph;
 pub(crate) use graph::Lease as OwnedAllocation;
 pub use graph::{
-    BudgetUsage, DriveBatch, DriveEdge, DriveGraph, EdgeSerial, GraphBudget, GraphLimits,
+    BudgetUsage, DriveBatch, DriveEdge, DriveGraph, EdgeSerial, GraphBudget, GraphLimits, GraphMemory,
     ReleaseError, WalkBatch, WalkEdge, WalkGraph,
 };
 pub type Point = [f64; 2];

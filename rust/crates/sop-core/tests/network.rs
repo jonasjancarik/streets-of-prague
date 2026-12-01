@@ -2,6 +2,26 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sop_core::network::*;
 use std::{collections::HashMap, sync::Arc};
+
+#[test]
+fn worker_memory_reservation_competes_with_graphs_and_releases_after_handoff() {
+    let budget = GraphBudget::new(GraphLimits {
+        bytes: 1024 * 1024,
+        ..Default::default()
+    });
+    let memory = budget.reserve_memory(budget.limits().bytes).unwrap();
+    let mut graph = DriveGraph::with_budget(budget.clone());
+    assert!(graph.add_batch(vec![raw("worker-contention")]).is_err());
+    let used = budget.usage();
+    assert_eq!((used.edges, used.points, used.references), (0, 0, 0));
+    assert_eq!(used.bytes, budget.limits().bytes);
+    std::thread::spawn(move || drop(memory)).join().unwrap();
+    assert_eq!(budget.usage().bytes, 0);
+    let batch = graph.add_batch(vec![raw("after-worker")]).unwrap();
+    drop(graph.release(batch).unwrap());
+    let used = budget.usage();
+    assert_eq!((used.edges, used.points, used.bytes, used.references), (0, 0, 0, 0));
+}
 #[derive(Deserialize)]
 struct Fixture {
     scenarios: Vec<Scenario>,
