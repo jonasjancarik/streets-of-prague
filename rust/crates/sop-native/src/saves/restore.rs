@@ -25,6 +25,12 @@ pub struct Resume {
     season_day: Option<f64>,
 }
 impl Resume {
+    /// Worker-only optional mission admission. Failure leaves this source save
+    /// readable/restorable; the host disables missions without coercing counters.
+    #[allow(dead_code, reason = "Live mission seed preparation is host wiring")]
+    pub fn mission_seed(&self) -> Result<super::mission::Seed, super::mission::Unavailable> {
+        super::mission::Seed::read(&self.data)
+    }
     pub fn read(root: &Path, slot: &str, index: &MapIndex) -> Result<Self> {
         Self::read_optional(root, slot, index)?.context("save slot is absent")
     }

@@ -21,6 +21,12 @@ mod damage;
 pub mod four_wheel;
 #[path = "saves/load.rs"]
 pub mod load;
+#[path = "saves/mission.rs"]
+#[allow(
+    dead_code,
+    reason = "Live sealed mission receipts are integration-owner wiring"
+)]
+pub mod mission;
 #[path = "saves/radio.rs"]
 pub mod radio;
 #[path = "saves/restore.rs"]
@@ -47,6 +53,7 @@ pub struct Snapshot {
     pose: LocalPose,
     progress: Progress,
     car: Option<NativeCar>,
+    mission: Option<mission::Capture>,
 }
 struct NativeCar {
     key: u64,
@@ -60,6 +67,14 @@ struct NativeCar {
     preserved_radio: Option<Box<serde_json::value::RawValue>>,
 }
 impl Snapshot {
+    /// Scalar receipt from the admitted mission owner, cumulative across worker
+    /// saves. This cannot clear unrelated progress or decode raw state on frame.
+    #[allow(dead_code, reason = "Live mission owner capture is host wiring")]
+    pub fn with_mission_progress(mut self, capture: mission::Capture) -> Result<Self> {
+        capture.validate()?;
+        self.mission = Some(capture);
+        Ok(self)
+    }
     /// The caller retains this document for the SAME actual car lifetime even
     /// after an on-foot save changes Session.base to car:null. Keep source
     /// finite Numbers opaquely; RejectedNumber's private runtime marker is never
@@ -149,6 +164,12 @@ impl Session {
     pub fn busy(&self) -> bool {
         self.busy
     }
+    /// Borrow the authoritative document; clone its Arc for cold worker-only
+    /// projection, rather than JSON work or default replacement on frame.
+    #[allow(dead_code, reason = "Live mission seed preparation is host wiring")]
+    pub fn source_data(&self) -> Option<&Arc<SaveData>> {
+        self.base.as_ref()
+    }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"enabled":self.enabled(),"busy":self.busy,"message":self.message,"last_slot":self.last_slot,"completed":self.completed})
     }
@@ -222,6 +243,7 @@ impl Session {
             pose,
             progress: progress.clone(),
             car,
+            mission: None,
         })
     }
     pub fn begin(
@@ -292,6 +314,11 @@ impl WriteJob {
     }
     fn capture(&self) -> Result<SaveData> {
         let data = self.capture_fields()?;
+        let data = if let Some(capture) = self.snapshot.mission {
+            capture.patch(data)?
+        } else {
+            data
+        };
         let car = self.snapshot.car.as_ref();
         let data = if car
             .is_some_and(|c| matches!(c.type_key, "van" | "suv" | "estate" | "coupe" | "pickup"))

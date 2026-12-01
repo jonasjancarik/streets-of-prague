@@ -1,0 +1,255 @@
+use super::super::{
+    Session, WriteJob, persistence, restore,
+    tests::{capture, game, index, progress, root},
+};
+use super::*;
+use sop_app::persistence::{FileStorage, SavePatch, Storage};
+use std::{path::PathBuf, sync::Arc};
+fn raw() -> SaveData {
+    capture(&game()).patched([
+        SavePatch::from_raw(&["jobs"],r#"{"done":{"taxi":1e1,"courier":17,"\ud800":{"future":"\udfff"}},"failed":2.5,"earned":20.25,"extra":{"nested":"\ud800"}}"#),
+        SavePatch::from_raw(&["rep"],r#"{"taxis":1,"t\u0061xis":3.5,"couriers":-100.8,"pubs":"not a Number","\ud800":{"future":"\udfff"}}"#),
+    ]).unwrap()
+}
+#[test]
+fn source_seed_reads_only_owned_fields_and_strips_no_opaque_state() {
+    let data = raw();
+    let encoded = persistence::encode(&data).unwrap();
+    let seed = Seed::read(&data).unwrap();
+    assert_eq!(seed.progress().done, 10.);
+    assert_eq!(seed.progress().failed, 2.5);
+    assert_eq!(seed.progress().earned, 20.25);
+    let standing = seed.standing();
+    assert_eq!(standing.saved(Faction::Taxis), Some(4.));
+    assert_eq!(standing.saved(Faction::Couriers), Some(-100.));
+    assert_eq!(standing.saved(Faction::Pubs), None);
+    assert_eq!(standing.of(Faction::Pubs), 0.);
+    assert_eq!(persistence::encode(&data).unwrap(), encoded);
+    assert!(
+        data.try_value().is_err(),
+        "opaque lone UTF16 remains lossless"
+    );
+    assert!(
+        restore::Resume::from_data(Arc::new(data), &index())
+            .unwrap()
+            .mission_seed()
+            .is_ok()
+    );
+    let fresh = Seed::fresh();
+    assert_eq!(fresh.progress().done, 0.);
+    assert_eq!(fresh.standing().saved(Faction::Taxis), None);
+}
+#[test]
+fn source_readable_unsupported_counters_disable_only_native_missions() {
+    for (path, value, expected) in [
+        (
+            &["jobs", "done", "taxi"][..],
+            r#""\ud800""#,
+            Unavailable::TaxiCounter,
+        ),
+        (
+            &["jobs", "done", "taxi"][..],
+            "null",
+            Unavailable::TaxiCounter,
+        ),
+        (
+            &["jobs", "done", "taxi"][..],
+            "true",
+            Unavailable::TaxiCounter,
+        ),
+        (
+            &["jobs", "done", "taxi"][..],
+            "{}",
+            Unavailable::TaxiCounter,
+        ),
+        (
+            &["jobs", "done", "taxi"][..],
+            "-1",
+            Unavailable::TaxiCounter,
+        ),
+        (&["jobs", "failed"][..], "-0.1", Unavailable::FailedCounter),
+        (&["jobs", "earned"][..], "-1e20", Unavailable::EarnedCounter),
+    ] {
+        let data = raw().patched([SavePatch::from_raw(path, value)]).unwrap();
+        let before = persistence::encode(&data).unwrap();
+        assert_eq!(Seed::read(&data).unwrap_err(), expected);
+        assert!(restore::Resume::from_data(Arc::new(data.clone()), &index()).is_ok());
+        let mut session = Session::new(Some(root()));
+        session.install_restored(Arc::new(data), Some(7)).unwrap();
+        let baseline = Arc::clone(session.source_data().unwrap());
+        let saved = session
+            .begin(
+                index(),
+                Session::snapshot(2., &game(), &progress(), "#a03f3f", 7).unwrap(),
+                Some("hand:1".into()),
+            )
+            .unwrap()
+            .run();
+        assert!(saved.result.is_ok());
+        let saved = saved.result.unwrap();
+        assert_eq!(
+            saved.field_raw(&["jobs"]).unwrap().unwrap().get(),
+            baseline.field_raw(&["jobs"]).unwrap().unwrap().get()
+        );
+        assert_eq!(persistence::encode(&baseline).unwrap(), before);
+    }
+}
+#[test]
+fn source_standing_rounding_clamp_and_independent_rival_match_actual_class() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("source-standing.json")).unwrap();
+    for row in fixture["cases"].as_array().unwrap() {
+        let data = raw()
+            .patched([SavePatch::set(&["rep"], row["input"].clone())])
+            .unwrap();
+        let seed = Seed::read(&data).unwrap();
+        let mut s = seed.standing();
+        for (key, faction) in [
+            ("taxis", Faction::Taxis),
+            ("couriers", Faction::Couriers),
+            ("pubs", Faction::Pubs),
+        ] {
+            assert_eq!(
+                s.saved(faction),
+                row["before"].get(key).and_then(serde_json::Value::as_f64)
+            );
+        }
+        s.taxi_done(4.);
+        for (key, faction) in [
+            ("taxis", Faction::Taxis),
+            ("couriers", Faction::Couriers),
+            ("pubs", Faction::Pubs),
+        ] {
+            assert_eq!(
+                s.saved(faction),
+                row["after"].get(key).and_then(serde_json::Value::as_f64)
+            );
+        }
+    }
+}
+#[test]
+fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot() {
+    let data = Arc::new(raw());
+    let seed = Seed::read(&data).unwrap();
+    let mut standing = seed.standing();
+    standing.taxi_done(4.);
+    let receipt = Capture::observed(
+        Progress {
+            done: 11.,
+            failed: 2.5,
+            earned: 140.25,
+        },
+        standing,
+        Changed {
+            done: true,
+            failed: false,
+            earned: true,
+            standing: true,
+        },
+    )
+    .unwrap();
+    let snapshot = Session::snapshot(3., &game(), &progress(), "#a03f3f", 7)
+        .unwrap()
+        .with_mission_progress(receipt)
+        .unwrap();
+    let job = WriteJob {
+        root: PathBuf::new(),
+        index: index(),
+        base: Some(Arc::clone(&data)),
+        base_car_key: Some(7),
+        snapshot,
+        slot: "hand:1".into(),
+    };
+    let saved = job.capture().unwrap();
+    for path in [
+        &["jobs", "done", "courier"][..],
+        &["jobs", "extra"][..],
+        &["jobs", "failed"][..],
+        &["rep", "pubs"][..],
+    ] {
+        assert_eq!(
+            saved.field_raw(path).unwrap().unwrap().get(),
+            data.field_raw(path).unwrap().unwrap().get()
+        );
+    }
+    let jobs = saved.field_raw(&["jobs", "done"]).unwrap().unwrap();
+    assert!(jobs.get().contains(r#""\ud800":{"future":"\udfff"}"#));
+    let rep = saved.field_raw(&["rep"]).unwrap().unwrap();
+    assert!(rep.get().contains(r#""\ud800":{"future":"\udfff"}"#));
+    for (path, n) in [
+        (&["jobs", "done", "taxi"][..], 11.),
+        (&["jobs", "earned"][..], 140.25),
+        (&["rep", "taxis"][..], 8.),
+        (&["rep", "couriers"][..], -100.),
+    ] {
+        assert_eq!(saved.field_value(path).unwrap().unwrap().as_f64(), Some(n));
+    }
+    // Create a genuine last-good file, then an invalid output ROOT for worker.
+    let store_root = root();
+    let mut store = FileStorage::open(&store_root).unwrap();
+    let before = persistence::encode(&data).unwrap();
+    store
+        .set_item(&persistence::key("hand:1"), &before)
+        .unwrap();
+    let bad_root = store_root.join("not-a-directory");
+    std::fs::write(&bad_root, b"owned failure fixture").unwrap();
+    let mut session = Session::new(Some(store_root));
+    session
+        .install_restored(Arc::clone(&data), Some(7))
+        .unwrap();
+    let snapshot = Session::snapshot(4., &game(), &progress(), "#a03f3f", 7)
+        .unwrap()
+        .with_mission_progress(receipt)
+        .unwrap();
+    let mut job = session
+        .begin(index(), snapshot, Some("hand:1".into()))
+        .unwrap();
+    // Test-only IO failure injection: the actual begun worker receives a root
+    // occupied by a regular file. Canonical last-good slot remains untouched.
+    job.root = bad_root;
+    let failed = job.run();
+    assert!(failed.result.is_err());
+    // A real failed write receipt cannot install a new source baseline.
+    assert!(!session.finish(failed).0);
+    assert!(Arc::ptr_eq(session.source_data().unwrap(), &data));
+    assert_eq!(
+        store
+            .get_item(&persistence::key("hand:1"))
+            .unwrap()
+            .unwrap(),
+        before
+    );
+    // Same typed capture remains reusable: no async ack clears mission dirtiness.
+    let snapshot = Session::snapshot(5., &game(), &progress(), "#a03f3f", 7)
+        .unwrap()
+        .with_mission_progress(receipt)
+        .unwrap();
+    let saved = session
+        .begin(index(), snapshot, Some("hand:1".into()))
+        .unwrap()
+        .run();
+    assert!(saved.result.is_ok());
+    assert!(session.finish(saved).0);
+    assert_eq!(
+        persistence::decode(
+            &store
+                .get_item(&persistence::key("hand:1"))
+                .unwrap()
+                .unwrap()
+        )
+        .unwrap()
+        .field_value(&["jobs", "done", "taxi"])
+        .unwrap()
+        .unwrap()
+        .as_f64(),
+        Some(11.)
+    );
+    assert_eq!(
+        Seed::read(session.source_data().unwrap())
+            .unwrap()
+            .progress()
+            .done,
+        11.
+    );
+    assert!(Capture::observed(seed.progress(), seed.standing(), Changed::default()).is_none());
+}

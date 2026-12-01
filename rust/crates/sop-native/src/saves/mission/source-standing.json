@@ -1,0 +1,55 @@
+{
+  "source": "src/factions.ts actual Standing class, Node24.22.3 CPU only",
+  "sha256": "5b67ed2b4ed73cb5c88c3dfe92c424fba98f5136028cbd76c99dc0c250b79fa7",
+  "cases": [
+    {
+      "input": {
+        "taxis": 99.6,
+        "couriers": 0.5,
+        "pubs": -0.5,
+        "unknown": "opaque"
+      },
+      "before": {
+        "taxis": 100,
+        "couriers": 1,
+        "pubs": 0
+      },
+      "after": {
+        "taxis": 100,
+        "couriers": -1,
+        "pubs": 0
+      }
+    },
+    {
+      "input": {
+        "taxis": -99.6,
+        "couriers": -99.6,
+        "pubs": 40.49
+      },
+      "before": {
+        "taxis": -100,
+        "couriers": -100,
+        "pubs": 40
+      },
+      "after": {
+        "taxis": -96,
+        "couriers": -100,
+        "pubs": 40
+      }
+    },
+    {
+      "input": {
+        "taxis": "10",
+        "couriers": null,
+        "pubs": [
+          1
+        ]
+      },
+      "before": {},
+      "after": {
+        "taxis": 4,
+        "couriers": -2
+      }
+    }
+  ]
+}

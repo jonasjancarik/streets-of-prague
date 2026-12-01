@@ -1,0 +1,214 @@
+//! Cold source progress projection and lossless owned-path save patches.
+//! Unsupported counters gate native missions, never the source save reader.
+use sop_app::persistence::{SaveData, SavePatch};
+use sop_core::{money::js_round, taxi_mission::Progress};
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unavailable {
+    Raw,
+    TaxiCounter,
+    FailedCounter,
+    EarnedCounter,
+}
+impl fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Raw => "saved mission fields are not readable",
+            Self::TaxiCounter => "saved taxi count is not supported by native missions",
+            Self::FailedCounter => "saved failed-job count is not supported by native missions",
+            Self::EarnedCounter => "saved job earnings are not supported by native missions",
+        })
+    }
+}
+impl std::error::Error for Unavailable {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Faction {
+    Taxis,
+    Couriers,
+    Pubs,
+}
+impl Faction {
+    fn index(self) -> usize {
+        match self {
+            Self::Taxis => 0,
+            Self::Couriers => 1,
+            Self::Pubs => 2,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Standing {
+    values: [Option<f64>; 3],
+}
+impl Standing {
+    pub fn of(&self, faction: Faction) -> f64 {
+        self.values[faction.index()].unwrap_or(0.)
+    }
+    pub fn saved(&self, faction: Faction) -> Option<f64> {
+        self.values[faction.index()]
+    }
+    /// Source onDone(JOBS.taxi): add the gain independently to the faction and
+    /// subtract half from its rival, even if the primary value saturates.
+    pub(crate) fn taxi_done(&mut self, gain: f64) {
+        self.values[0] = Some(normalize(self.of(Faction::Taxis) + gain));
+        self.values[1] = Some(normalize(self.of(Faction::Couriers) - gain * 0.5));
+    }
+}
+fn normalize(n: f64) -> f64 {
+    js_round(n).clamp(-100., 100.)
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Seed {
+    progress: Progress,
+    standing: Standing,
+}
+impl Seed {
+    pub fn fresh() -> Self {
+        Self {
+            progress: Progress::default(),
+            standing: Standing { values: [None; 3] },
+        }
+    }
+    /// Worker only. Read individual known fields without UTF-8/Value-decoding
+    /// opaque sibling keys, other job counts or arbitrary future metadata.
+    pub fn read(data: &SaveData) -> Result<Self, Unavailable> {
+        let done = match data
+            .field_raw(&["jobs", "done", "taxi"])
+            .map_err(|_| Unavailable::Raw)?
+        {
+            None => 0.,
+            Some(raw) => counter(raw.get()).ok_or(Unavailable::TaxiCounter)?,
+        };
+        let failed = read_counter(data, &["jobs", "failed"], Unavailable::FailedCounter)?;
+        let earned = read_counter(data, &["jobs", "earned"], Unavailable::EarnedCounter)?;
+        let mut values = [None; 3];
+        for (i, key) in ["taxis", "couriers", "pubs"].iter().enumerate() {
+            values[i] = data
+                .field_raw(&["rep", key])
+                .map_err(|_| Unavailable::Raw)?
+                .and_then(|raw| serde_json::from_str::<f64>(raw.get()).ok())
+                .filter(|n| n.is_finite())
+                .map(normalize);
+        }
+        Ok(Self {
+            progress: Progress {
+                done,
+                failed,
+                earned,
+            },
+            standing: Standing { values },
+        })
+    }
+    pub fn progress(&self) -> Progress {
+        self.progress
+    }
+    pub fn standing(&self) -> Standing {
+        self.standing
+    }
+}
+fn read_counter(data: &SaveData, path: &[&str], error: Unavailable) -> Result<f64, Unavailable> {
+    data.field_raw(path)
+        .map_err(|_| Unavailable::Raw)?
+        .and_then(|raw| counter(raw.get()))
+        .ok_or(error)
+}
+fn counter(raw: &str) -> Option<f64> {
+    serde_json::from_str::<f64>(raw)
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 0.)
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Changed {
+    pub done: bool,
+    pub failed: bool,
+    pub earned: bool,
+    pub standing: bool,
+}
+impl Changed {
+    pub(crate) fn any(self) -> bool {
+        self.done || self.failed || self.earned || self.standing
+    }
+}
+/// A fixed-size copy of genuinely observed mission changes. Opaque baseline
+/// fields remain authoritative; no raw document or serialized Game is carried.
+#[derive(Clone, Copy, Debug)]
+pub struct Capture {
+    progress: Progress,
+    standing: Standing,
+    changed: Changed,
+}
+impl Capture {
+    /// Internal native mission receipt owner only. Main obtains State.capture().
+    pub(crate) fn observed(
+        progress: Progress,
+        standing: Standing,
+        changed: Changed,
+    ) -> Option<Self> {
+        changed.any().then_some(Self {
+            progress,
+            standing,
+            changed,
+        })
+    }
+    pub(crate) fn validate(&self) -> Result<(), Unavailable> {
+        for (n, e) in [
+            (self.progress.done, Unavailable::TaxiCounter),
+            (self.progress.failed, Unavailable::FailedCounter),
+            (self.progress.earned, Unavailable::EarnedCounter),
+        ] {
+            if !n.is_finite() || n < 0. {
+                return Err(e);
+            }
+        }
+        if self
+            .standing
+            .values
+            .into_iter()
+            .flatten()
+            .any(|n| !n.is_finite() || !(-100. ..=100.).contains(&n))
+        {
+            return Err(Unavailable::Raw);
+        }
+        Ok(())
+    }
+    pub(crate) fn patch(&self, data: SaveData) -> anyhow::Result<SaveData> {
+        self.validate()?;
+        let mut patches = Vec::with_capacity(5);
+        for (changed, path, value) in [
+            (
+                self.changed.done,
+                &["jobs", "done", "taxi"][..],
+                self.progress.done,
+            ),
+            (
+                self.changed.failed,
+                &["jobs", "failed"][..],
+                self.progress.failed,
+            ),
+            (
+                self.changed.earned,
+                &["jobs", "earned"][..],
+                self.progress.earned,
+            ),
+            (
+                self.changed.standing,
+                &["rep", "taxis"][..],
+                self.standing.of(Faction::Taxis),
+            ),
+            (
+                self.changed.standing,
+                &["rep", "couriers"][..],
+                self.standing.of(Faction::Couriers),
+            ),
+        ] {
+            if changed {
+                patches.push(SavePatch::set(path, serde_json::json!(value)));
+            }
+        }
+        Ok(data.patched(patches)?)
+    }
+}
+#[cfg(test)]
+#[path = "mission/tests.rs"]
+mod tests;

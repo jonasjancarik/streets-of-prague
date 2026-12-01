@@ -171,6 +171,7 @@ impl Session {
                 heading: game.car.h,
             },
             progress: progress.clone(),
+            mission: None,
             car: Some(NativeCar {
                 key: owner.key,
                 type_key: game.car.logical_key(),
