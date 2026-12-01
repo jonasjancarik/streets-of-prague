@@ -1,0 +1,73 @@
+# Taxi ownership dependency audit
+
+This is a proposal, not native Taxi admission. Inspected at branch base
+`b7b9fc63`, against the unchanged source reference used by the port.
+
+## Shared body ownership and source capture
+
+Source `main.ts:1356` takeSeat and `main.ts:1330` leaveCar are shared for an
+ordinary empty Taxi and the other road cars. GetIn supplies their timed entry
+and exit callbacks. There is no Taxi-specific driving controller or mandatory
+driver fare meter in those paths. Native must retain the real City lease,
+private empty-cabin proof, original Hatch and reserved return slot; a Taxi
+traffic agent remains occupied, and generic detach never certifies vacancy.
+
+The smallest proposed profile is Default `Schade|Avanta|1.5 T`, catalogue
+variant ID `taxi`. Its source dimensions are4.6 by1.82 by1.45m, mass1450,
+accel10.5, vmax43 and grip8.5, with the already-qualified actual axles and doors.
+Null/base Taxi, unknown names, other styles/engine families, armour, courier
+boxes and unsupported cold dents would remain closed.
+
+A CPU probe loaded the actual authored models, constructed the original
+`Car('taxi')`, called original setVariant, and executed the original main.capture
+car expression extracted with the TypeScript AST. The constructor consumes two
+RNG draws even with explicit paint. Unlike ordinary classes, source TYPES.taxi
+forces `#e9c62f`; input `#12AbEF` is not retained. ram, courier and radio are
+undefined. At damage8.5 the actual capture is:
+
+```json
+{"type":"taxi","paint":"#e9c62f","variant":"Schade|Avanta|1.5 T","damage":8.5,"broken":0,"blows":[]}
+```
+
+The full source Taxi catalogue has18 records: six with engine ID `taxi`, ten
+with positive street frequency, and further app-only records. Names containing
+Hybrid, Plug-in or Elektro must not be used to infer a new engine family. The
+proposed first profile has no `ENGINES.taxi` entry, so `audio.ts:446` genuinely
+uses PETROL. Native engine_kind already supplies that same fallback without a
+DSP change. Other actual engine IDs require their own checked admission.
+
+## Passenger booking is a separate actor role
+
+`taxi.ts` Taxis manages a hired Traffic agent. `enter()` at line341 only succeeds
+when a booked car is waiting within7m; it hides the Walker and sets passenger
+state, without takeSeat or player Car ownership. Its update at line373 advances
+distance/fare only while riding, charges on passenger exit or funds exhaustion,
+and cancels a ride when the real agent leaves Traffic. `main.ts:1393` checks
+this role before ordinary vehicle interaction. An empty restored-player Taxi
+must not be treated as a booked passenger car, and ordinary admission must not
+invent or bypass a hired driver, booking, wallet or fare consumer.
+
+## Automatic job offer is a real missing dependency
+
+Normal source Missions.auto defaults true (`missions.ts:458`). Missions.vehicle
+classifies an owned Taxi from actual `inCar.type`; update at line632 watches
+that role and, after more than2.5 seconds, proposes the first matching job once.
+It does not start the fare automatically. J accepts; K declines by asking for
+another suitable offer; timeout or leaving the required vehicle clears the
+offer. Acceptance starts the actual JOBS taxi plan (`jobs.ts:106`), including
+passenger pick-up/drop-off, wallet reward, faction progress and repeat offer.
+The source test option `go` disables unsolicited offers, but normal desktop
+play does not.
+
+Therefore a plain shared-control Taxi is mechanically possible, but it does not
+qualify the normal source Taxi experience while this offer/accept/job chain is
+absent. Proposed choices for integration review are a deliberately labelled
+NativeProfile ownership slice with booking/jobs explicitly unavailable, or a
+preceding real offer/job contract slice. No fake meter, stub passenger, invented
+reward or silently disabled source offer is proposed. Main, production gates,
+world, renderer, Cargo and source files are unchanged by this audit.
+
+The eventual ordinary-control scenario would use a source-valid exact yellow
+Taxi save, quick cold seat, timed E exit/walk/cancel/remount, short Physical
+drive, source capture/menu/fresh load and GPU recovery. NativeCockpit remains
+unsupported and uses chase. Parent owns live visuals/audio/GPU acceptance.

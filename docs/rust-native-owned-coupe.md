@@ -74,6 +74,23 @@ qualify audible flat-six output.
 No new source corpus, source assets, native Main, world, renderer or Cargo changes
 are part of this lane. Live play, TPV/pedestrian Eye/overhead image acceptance and
 normal-speed audio remain Root's separate checks.
+
+## Observed blank registration plates
+
+Live receipt `1796106184270-45568` shows blank front and rear plates. The
+native pre-formed Coupe retains the actual source white Plate polygons but has
+zero registration-glyph vertices (hinge.z tags5 through11); this is not a glyph
+shader threshold or canonical-cache omission. Source `car.ts:576` adds
+`registrationFaces` only for Plate geometry belonging to trim or coachwork.
+The base `cars.glb` Coupe has no `coupe_street_trim`, so its base Plate polygons
+do not enter that branch.
+
+The full source street form is different: `requestStreetForm` loads
+`coupe-street.glb` and rebuilds from its shell and trim, which adds registration
+faces. `assets/cars/coupe.py:514` authors the plate and line569 emits the close
+trim. Native formed-Coupe integration is still missing. Source pre-formed blank
+plates therefore do not establish parity with the full source street form. This
+audit changes no geometry, materials, shader, camera or source catalogue.
 ## CPU result
 
 The sole actual Coupe constructor/capture case passes, preserving source file
