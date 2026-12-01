@@ -23,7 +23,7 @@ fn segment_distance(p:vec2<f32>,a:vec2<f32>,b:vec2<f32>)->f32 {
     let coverage=clamp(mask.width*.5+.5-segment_distance(in.clip.xy,in.a,in.b),0.,1.);
     return vec4(coverage,0.,0.,1.);
 }
-struct Panel { extent:vec4<f32>, layer:vec4<f32>, tone:vec4<f32> };
+struct Panel { extent:vec4<f32>, layer:vec4<f32>, goal:vec4<f32> };
 override srgb_output:bool=false;
 @group(0) @binding(0) var<uniform> panel:Panel;
 @group(0) @binding(1) var thin:texture_2d<f32>;
@@ -62,6 +62,15 @@ fn linear_colour(c:vec3<f32>)->vec3<f32> {
     let b=textureSampleLevel(mid,filtered,uv,0.).r*.55;
     let c=textureSampleLevel(wide,filtered,uv,0.).r*.55;
     map_colour=over(map_colour,paper,a);map_colour=over(map_colour,paper,b);map_colour=over(map_colour,paper,c);
+    if(panel.goal.z>0.) {
+        // Source job goal: north-up, beyond-map targets wait at the edge.
+        var goal=vec2(panel.goal.x,-panel.goal.y)*scale;
+        let d=length(goal);let edge=size*.5-7.*dpr;
+        if(d>edge) {goal*=edge/d;}
+        let signed_goal=length(p-goal)-5.*dpr;
+        map_colour=over(map_colour,vec3(94.,230.,168.)/255.,clamp(-signed_goal+.5,0.,1.));
+        map_colour=over(map_colour,ink,clamp(dpr+.5-abs(signed_goal),0.,1.));
+    }
     // Inverse of source Canvas.rotate(-heading), in CSS-pixel arrow space.
     let q=vec2(panel.layer.z*p.x-panel.layer.w*p.y,panel.layer.w*p.x+panel.layer.z*p.y)/dpr;
     let vertices=array<vec2<f32>,4>(vec2(8.,0.),vec2(-6.,6.),vec2(-3.,0.),vec2(-6.,-6.));

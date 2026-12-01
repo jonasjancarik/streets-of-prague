@@ -34,6 +34,7 @@ pub struct Status {
     pub roads: usize,
     pub segments: usize,
     pub learnt: u64,
+    pub target: Option<[f64; 2]>,
 }
 pub struct Builder<'a> {
     centre: [f64; 2],
@@ -124,6 +125,7 @@ pub struct State {
     ends: [u32; 3],
     centre: Option<[f64; 2]>,
     actor: Option<Actor>,
+    goal: Option<[f32; 2]>,
     clock: f64,
     wait: f64,
     built_at: f64,
@@ -146,6 +148,7 @@ impl State {
             ends: [0; 3],
             centre: None,
             actor: None,
+            goal: None,
             clock: 0.,
             wait: 0.,
             built_at: f64::NEG_INFINITY,
@@ -156,6 +159,7 @@ impl State {
     pub fn reset_scene(&mut self) {
         self.centre = None;
         self.actor = None;
+        self.goal = None;
         self.segments.clear();
         self.ends = [0; 3];
         self.wait = 0.;
@@ -163,6 +167,7 @@ impl State {
         self.built_at = f64::NEG_INFINITY;
         self.status.ready = false;
         self.status.visible = false;
+        self.status.target = None;
         self.status.revision = self
             .status
             .revision
@@ -180,6 +185,21 @@ impl State {
         dpr: f32,
         query: impl FnOnce([f64; 2], f64, &mut Builder<'_>) -> Result<KnownRoads>,
     ) -> Result<bool> {
+        self.update_with_target(dt, show, actor, count, dpr, None, query)
+    }
+    /// Actual runtime step.at only; no plan/demand/navigation fallback. Goal
+    /// sampling shares the existing look cadence and never rebuilds streets.
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn update_with_target(
+        &mut self,
+        dt: f64,
+        show: bool,
+        actor: Actor,
+        count: u64,
+        dpr: f32,
+        target: Option<[f64; 2]>,
+        query: impl FnOnce([f64; 2], f64, &mut Builder<'_>) -> Result<KnownRoads>,
+    ) -> Result<bool> {
         self.status.visible = show;
         if !show {
             return Ok(false);
@@ -192,6 +212,13 @@ impl State {
                 && [actor.x, actor.y, actor.h].iter().all(|x| x.is_finite()),
             "invalid minimap frame"
         );
+        let goal = target.map(|p| [p[0] - actor.x, p[1] - actor.y]);
+        ensure!(
+            goal.is_none_or(|p| p
+                .into_iter()
+                .all(|v| v.is_finite() && v.abs() <= 16_777_216.)),
+            "invalid minimap target"
+        );
         self.clock += dt;
         self.wait -= dt;
         if self.wait > 0. {
@@ -202,6 +229,8 @@ impl State {
         let resized = self.dpr != dpr;
         self.dpr = dpr;
         self.actor = Some(actor);
+        self.goal = goal.map(|p| [p[0] as f32, p[1] as f32]);
+        self.status.target = target;
         self.status.looks += 1;
         let far = self.centre.is_none_or(|c| {
             !((actor.x - c[0]).abs() < RADIUS * 0.45 && (actor.y - c[1]).abs() < RADIUS * 0.45)
@@ -281,6 +310,7 @@ impl State {
             dpr: self.dpr,
             offset: [(a.x - c[0]) as f32, (a.y - c[1]) as f32],
             heading: a.h as f32,
+            goal: self.goal,
         })
     }
     pub fn status(&self) -> Status {

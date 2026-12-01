@@ -276,3 +276,78 @@ fn ordinary_looks_and_scheduled_picture_refreshes_do_not_allocate() {
     assert_eq!(allocations, 0);
     assert!(map.status().rebuilds >= 2);
 }
+
+#[test]
+fn moving_actual_target_uses_look_cadence_without_road_query_or_allocation() {
+    let mut map = State::new().unwrap();
+    let actor = Actor {
+        x: 10.,
+        y: 20.,
+        h: 0.,
+    };
+    map.update_with_target(0., true, actor, 1, 1.25, Some([122., 20.]), |_, _, _| {
+        Ok(known())
+    })
+    .unwrap();
+    let frame = map.frame(960, 640).unwrap();
+    assert_eq!(frame.goal, Some([112., 0.]));
+    assert_eq!(map.status().target, Some([122., 20.]));
+    let revision = map.status().revision;
+    assert!(
+        !map.update_with_target(
+            1. / 60.,
+            true,
+            actor,
+            1,
+            1.25,
+            Some([20., 30.]),
+            |_, _, _| panic!("target triggered roads")
+        )
+        .unwrap()
+    );
+    assert_eq!(map.frame(960, 640).unwrap(), frame);
+    ALLOCS.with(|v| v.set(Some(0)));
+    for i in 0..200 {
+        map.update_with_target(
+            1. / 60.,
+            true,
+            actor,
+            1,
+            1.25,
+            Some([100. + f64::from(i), 40.]),
+            |_, _, _| panic!("moving target rebuilt roads"),
+        )
+        .unwrap();
+        std::hint::black_box(map.frame(960, 640));
+    }
+    let allocations = ALLOCS.with(|v| v.replace(None).unwrap());
+    assert_eq!(allocations, 0);
+    assert_eq!(map.status().revision, revision);
+    assert_eq!(map.status().rebuilds, 1);
+    let old = map.frame(960, 640).unwrap();
+    let looks = map.status().looks;
+    for target in [[f64::NAN, 0.], [f64::INFINITY, 0.], [16_777_227., 0.]] {
+        assert!(
+            map.update_with_target(1., true, actor, 1, 1.25, Some(target), |_, _, _| panic!(
+                "invalid target queried"
+            ))
+            .is_err()
+        );
+        assert_eq!(map.frame(960, 640).unwrap(), old);
+        assert_eq!(map.status().looks, looks);
+    }
+    map.update_with_target(1., false, actor, 1, 1.25, None, |_, _, _| {
+        panic!("hidden query")
+    })
+    .unwrap();
+    assert!(map.frame(960, 640).is_none());
+    map.update_with_target(1. / 12., true, actor, 1, 1.25, None, |_, _, _| {
+        panic!("clear goal rebuilt roads")
+    })
+    .unwrap();
+    assert!(map.frame(960, 640).unwrap().goal.is_none());
+    assert_eq!(map.status().revision, revision);
+    map.reset_scene();
+    assert!(map.status().target.is_none());
+    assert!(map.frame(960, 640).is_none());
+}

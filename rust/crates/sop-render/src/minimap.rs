@@ -29,6 +29,9 @@ pub struct Frame {
     /// Actual actor position relative to retained layer centre, in metres.
     pub offset: [f32; 2],
     pub heading: f32,
+    /// Actual job target minus the sampled actor, in world metres. Retaining
+    /// metres makes independent capture DPR overrides reproject correctly.
+    pub goal: Option<[f32; 2]>,
 }
 impl Frame {
     pub fn validate(self) -> Result<Self> {
@@ -38,7 +41,30 @@ impl Frame {
             self.offset.iter().all(|v| v.is_finite()) && self.heading.is_finite(),
             "minimap actor pose"
         );
+        ensure!(
+            self.goal.is_none_or(|p| p
+                .into_iter()
+                .all(|v| v.is_finite() && v.abs() <= 16_777_216.)),
+            "minimap job target"
+        );
         Ok(self)
+    }
+    /// Diagnostic mirror of the source projection performed in panel WGSL.
+    /// Called only on an already validated retained frame for explicit status.
+    fn goal_pixels(self) -> Option<[f32; 2]> {
+        self.goal.map(|p| {
+            let size = (SIZE * self.dpr).round();
+            let scale = size / (2. * RADIUS as f32);
+            let mut x = p[0] * scale;
+            let mut y = -p[1] * scale;
+            let d = x.hypot(y);
+            let edge = size / 2. - 7. * self.dpr;
+            if d > edge {
+                x *= edge / d;
+                y *= edge / d;
+            }
+            [x, y]
+        })
     }
 }
 impl Layer<'_> {
@@ -68,8 +94,9 @@ impl Layer<'_> {
 struct PanelUniform {
     extent: [f32; 4],
     layer: [f32; 4],
-    tone: [f32; 4],
+    goal: [f32; 4],
 }
+const _: () = assert!(size_of::<PanelUniform>() == 48);
 pub(crate) struct Gpu {
     segments: wgpu::Buffer,
     masks: [wgpu::Texture; 3],
@@ -93,6 +120,8 @@ pub struct GpuStatus {
     pub rebuilds: u64,
     pub buffer_bytes: u64,
     pub texture_bytes: u64,
+    /// Source panel-pixel position at the actual current output DPR.
+    pub goal: Option<[f32; 2]>,
 }
 impl Gpu {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
@@ -325,7 +354,7 @@ impl Gpu {
                     (SIZE * frame.dpr).round() * 3.,
                 ],
                 layer: [frame.offset[0], frame.offset[1], cos, sin],
-                tone: [0.; 4],
+                goal: frame.goal.map_or([0.; 4], |p| [p[0], p[1], 1., 0.]),
             };
             queue.write_buffer(&self.panel_uniform, 0, bytemuck::bytes_of(&uniform));
             bytes += 48;
@@ -369,6 +398,7 @@ impl Gpu {
                 .iter()
                 .map(|t| u64::from(t.width()) * u64::from(t.height()))
                 .sum(),
+            goal: self.frame.and_then(Frame::goal_pixels),
         }
     }
 }
@@ -449,4 +479,68 @@ fn pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod goal_tests {
+    use super::*;
+    #[test]
+    fn source_goal_projection_clamps_north_up_and_reprojects_capture_dpr() {
+        let frame = Frame {
+            width: 960,
+            height: 640,
+            dpr: 1.,
+            offset: [0.; 2],
+            heading: 0.,
+            goal: Some([0., 0.]),
+        };
+        assert_eq!(frame.goal_pixels(), Some([0., 0.]));
+        assert_eq!(
+            Frame {
+                goal: None,
+                ..frame
+            }
+            .goal_pixels(),
+            None
+        );
+        for (point, pixel) in [
+            ([112., 0.], [15., 0.]),
+            ([0., 112.], [0., -15.]),
+            ([-5600., 0.], [-68., 0.]),
+            ([0., -5600.], [0., 68.]),
+        ] {
+            let actual = Frame {
+                goal: Some(point),
+                ..frame
+            }
+            .goal_pixels()
+            .unwrap();
+            assert!((actual[0] - pixel[0]).abs() < 0.0001 && (actual[1] - pixel[1]).abs() < 0.0001);
+        }
+        let original = Frame {
+            dpr: 2.,
+            goal: Some([5600., 5600.]),
+            ..frame
+        };
+        let at2 = original.goal_pixels().unwrap();
+        let capture = Frame {
+            dpr: 1.,
+            ..original
+        };
+        let at1 = capture.goal_pixels().unwrap();
+        assert_eq!(
+            original.goal, capture.goal,
+            "capture changes output DPR, never world goal"
+        );
+        assert!((at2[0].hypot(at2[1]) - 136.).abs() < 0.0001);
+        assert!((at1[0].hypot(at1[1]) - 68.).abs() < 0.0001);
+        assert!(at1[0] > 0. && at1[1] < 0.);
+        let fractional = Frame {
+            dpr: 1.25,
+            goal: Some([5600., 0.]),
+            ..frame
+        };
+        assert_eq!(fractional.goal_pixels(), Some([85.25, 0.]));
+        assert_eq!(size_of::<PanelUniform>(), 48);
+    }
 }

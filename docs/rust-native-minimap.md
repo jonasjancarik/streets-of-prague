@@ -3,8 +3,45 @@
 This slice supplies real loaded streets and the active actor's heading to the
 native display. Main integration and live visual/device qualification are separate
 from these CPU checks. It adds no asset, network request, map loading demand or
-save schema. Directions, goals, police dots, map clicking and the stored minimap
+save schema. Directions, police dots, map clicking and the stored minimap
 toggle await their actual producers/UI; none is synthesized here.
+
+## Actual mission goal input
+
+`State::update_with_target(dt, show, actor, count, dpr, target, query)` adds one
+optional actual `NativeMissionRuntime::target()` position. The existing
+`update` overload delegates with None. Main owns this connection; use neither
+streaming demand nor an offer/plan point as a substitute for the live step.at.
+The target samples at the same source 12Hz look as the actor. Hidden updates do
+not sample it, None clears it on the next look, and scene reset removes it.
+Invalid/nonfinite or more than 16,777,216m relative target coordinates refuse
+before advancing the look clock or replacing the retained target.
+
+The source `main.ts:4098–4099` passes a job Satnav goal in green `#5ee6a8`.
+This native connection uses the same style for the actual runtime target
+directly; it does **not** claim a Satnav target/route producer. Source
+`minimap.ts` projects north-up with `k=round(150*dpr)/1120`, keeps far goals at
+`size/2-7*dpr`, and draws a radius-five CSS-pixel filled disk with a two-pixel
+ink `#140d0c` stroke, after roads and before the player's arrow. The normal
+round-map clipping and border remain. These geometry/style rules are implemented
+in the existing minimap panel shader, with its native SDF antialiasing; no
+Canvas pixel-equivalence claim is added.
+
+`Frame.goal` retains target-minus-actor metres so changing only Frame.dpr for
+an independent capture recomputes the correct marker position and edge clamp.
+The previously unused last vec4 of the same 48-byte uniform carries goal.xy and
+presence; no new buffer, texture, pipeline, graph scan or target allocation is
+needed. A moving target changes only this fixed panel uniform, never the road
+revision, road uploads or masks. `State.status().target` is the actually sampled
+world point; `Renderer::minimap_status().goal` gives the diagnostic panel-pixel
+offset at the current output DPR. The goal shader work is limited to the existing
+150-CSS-pixel panel. No GPU timing or live visual qualification is claimed.
+
+Focused CPU checks cover near/zero/cardinal/diagonal/far goals, fractional DPR,
+capture DPR override, bounds/refusal, clearing/reset, existing road cadence,
+zero allocations for 200 moving-target updates and unchanged road revision.
+WGSL parsing/validation uses the existing device-free minimap check. Root must
+still inspect the installed indicator in the real fare route.
 
 The reference is `src/minimap.ts` at `a0deae5a`, SHA-256
 `8992bf2d0a2405f1f6b346ae79853695f95e2fc170843b4c41a0a9503b84b806`,

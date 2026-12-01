@@ -19,6 +19,7 @@ fn shader_and_fixed_packet_layout_validate_without_device() {
         dpr: 1.25,
         offset: [0., 0.],
         heading: 0.,
+        goal: None,
     };
     assert!(f.validate().is_ok());
     assert!(
@@ -30,4 +31,14 @@ fn shader_and_fixed_packet_layout_validate_without_device() {
         .is_err()
     );
     assert!(Frame { width: 0, ..f }.validate().is_err());
+    for goal in [[f32::NAN, 0.], [f32::INFINITY, 0.], [16_777_218., 0.]] {
+        assert!(
+            Frame {
+                goal: Some(goal),
+                ..f
+            }
+            .validate()
+            .is_err()
+        );
+    }
 }
