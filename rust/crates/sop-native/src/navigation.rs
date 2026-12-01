@@ -371,6 +371,22 @@ impl Near<'_> {
                 .map(AsRef::as_ref)
         })
     }
+    /// Same validated source receipt order/duplicates, with genuine graph
+    /// ownership retained only by the caller's bounded routing operation.
+    #[allow(
+        dead_code,
+        reason = "Walking command module is installed by the application owner"
+    )]
+    pub fn walk_shared(&self) -> impl Iterator<Item = &Arc<sop_core::network::WalkEdge>> {
+        self.tiles.entries().iter().flat_map(|(_, tile)| {
+            self.navigation
+                .receipt(*tile)
+                .expect("validated immutable receipt")
+                .1
+                .edges()
+                .iter()
+        })
+    }
 }
 
 #[cfg(test)]

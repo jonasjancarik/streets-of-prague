@@ -1,0 +1,299 @@
+//! Read-only query integrity on explicit CPU cells, plus the actual reported
+//! Andel native tile. No alternative walker, game scene or GPU admission.
+#[path = "../src/native_mission_walk.rs"]
+mod native_mission_walk;
+#[allow(dead_code)]
+#[path = "../src/navigation.rs"]
+mod navigation;
+use native_mission_walk::{Reply, query};
+use navigation::Navigation;
+use sop_core::{
+    play::{Game, Ground},
+    routing::WalkSpot,
+};
+use sop_world::{
+    MapIndex,
+    streaming::{Coverage, TileId},
+};
+use std::{cell::Cell, sync::Arc};
+fn index() -> Arc<MapIndex> {
+    Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"walk","size":[500,250],"origin":[0,0],"tile":250,"cols":2,"rows":1,"tiles":[[0,0,0],[1,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap())
+}
+fn setup(second: bool, level: i32) -> (Navigation, Coverage) {
+    let index = index();
+    let coverage = Coverage::new(&index);
+    let mut nav = Navigation::default();
+    let wanted = if second {
+        vec![TileId(0, 0), TileId(1, 0)]
+    } else {
+        vec![TileId(0, 0)]
+    };
+    nav.reconcile_metadata(index, 1, &wanted).unwrap();
+    while let Some(work) = nav.next_metadata_work().unwrap() {
+        let id = work.tile();
+        let x = id.0 as f64 * 250.;
+        let edge = if id.0 == 0 {
+            serde_json::json!({"id":"first","u":"a","v":"b","hw":"footway","pts":[[20,50],[250,50]],"width":2,"level":level})
+        } else {
+            serde_json::json!({"id":"second","u":"b","v":"c","hw":"footway","pts":[[250,50],[480,50]],"width":2,"level":level})
+        };
+        let raw=serde_json::to_vec(&serde_json::json!({"i":id.0,"j":id.1,"box":[x,0.,x+250.,250.],"drive":[],"walk":[edge]})).unwrap();
+        assert_eq!(
+            nav.complete_metadata(work.prepare(raw)).unwrap(),
+            navigation::MetadataCompletion::Installed
+        );
+    }
+    (nav, coverage)
+}
+struct Cells {
+    level: i32,
+    wall: bool,
+    missing: bool,
+    missing_goal: bool,
+    calls: Cell<usize>,
+}
+impl Ground for Cells {
+    fn ready(&self, x: f64, y: f64) -> bool {
+        !self.missing
+            && !(self.missing_goal && x > 440. && y > 52.)
+            && x >= 0.
+            && y >= 0.
+            && x < 500.
+            && y < 250.
+    }
+    fn height(&self, x: f64, y: f64) -> f64 {
+        assert!(self.ready(x, y));
+        0.
+    }
+    fn level_height(&self, x: f64, y: f64, l: i32) -> f64 {
+        assert!(self.ready(x, y));
+        if l == self.level {
+            f64::from(l) * 10.
+        } else {
+            f64::NAN
+        }
+    }
+    fn solid(&self, _: f64, _: f64) -> bool {
+        panic!("query must use actual level-qualified cells")
+    }
+    fn cell_at(&self, x: f64, y: f64, l: i32, z: f64) -> u8 {
+        assert!(self.ready(x, y));
+        assert_eq!(l, self.level);
+        assert_eq!(z, f64::from(l) * 10.);
+        self.calls.set(self.calls.get() + 1);
+        u8::from(self.wall && x > 440. && y > 52.)
+    }
+}
+fn game(level: i32) -> Game {
+    let mut game = Game::default();
+    game.walker.x = 30.;
+    game.walker.y = 45.;
+    game.walker_support.level = Some(level);
+    game.walker_support.height = Some(f64::from(level) * 10.);
+    game
+}
+fn cells(level: i32) -> Cells {
+    Cells {
+        level,
+        wall: false,
+        missing: false,
+        missing_goal: false,
+        calls: Cell::new(0),
+    }
+}
+fn goal() -> WalkSpot {
+    WalkSpot {
+        x: 450.,
+        y: 55.,
+        level: None,
+    }
+}
+
+#[test]
+fn actual_start_connector_level_and_reply_lease_are_read_only() {
+    for level in [0, 1] {
+        let (nav, coverage) = setup(true, level);
+        let world = cells(level);
+        let game = game(level);
+        assert!(
+            !game.walker_support.grounded,
+            "normal native support flag is not an airborne test"
+        );
+        let before = serde_json::to_string(&game).unwrap();
+        let usage = nav.walk.budget().usage().bytes;
+        let revision = nav.revision();
+        let reply = query(&nav, &coverage, &world, &game, goal());
+        let json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(json["state"], "ready", "{json}");
+        assert_eq!(json["from"]["level"], level);
+        assert!(json["goal"]["level"].is_null());
+        assert_eq!(json["start_access"], true);
+        assert_eq!(json["start_gap"], 5.);
+        assert_eq!(json["reached"], true);
+        assert_eq!(json["nearest_path"], false);
+        assert_eq!(json["gap"], 0.);
+        assert_eq!(
+            json["points"].as_array().unwrap().len(),
+            json["stations"].as_array().unwrap().len()
+        );
+        assert!(world.calls.get() > 0);
+        assert!(nav.walk.budget().usage().bytes > usage);
+        drop(reply);
+        assert_eq!(nav.walk.budget().usage().bytes, usage);
+        assert_eq!(nav.revision(), revision);
+        assert_eq!(serde_json::to_string(&game).unwrap(), before);
+        let block = nav
+            .walk
+            .budget()
+            .reserve_memory(nav.walk.budget().limits().bytes - usage - 400_000)
+            .unwrap();
+        assert!(matches!(
+            query(&nav, &coverage, &world, &game, goal()),
+            Reply::Error { kind: "limit", .. }
+        ));
+        drop(block);
+        assert_eq!(nav.walk.budget().usage().bytes, usage);
+    }
+}
+#[test]
+fn missing_graph_support_outside_and_known_blocked_goal_remain_distinct() {
+    let (nav, coverage) = setup(false, 0);
+    let world = cells(0);
+    let mut me = game(0);
+    assert!(matches!(
+        query(&nav, &coverage, &world, &me, goal()),
+        Reply::Missing {
+            tile: TileId(1, 0),
+            ..
+        }
+    ));
+    let (nav, coverage) = setup(true, 0);
+    let mut missing = cells(0);
+    missing.missing = true;
+    assert!(matches!(
+        query(&nav, &coverage, &missing, &me, goal()),
+        Reply::Unready { .. }
+    ));
+    me.walker_support.height = None;
+    assert!(matches!(
+        query(&nav, &coverage, &world, &me, goal()),
+        Reply::Unready { .. }
+    ));
+    me.walker_support.height = Some(f64::NAN);
+    assert!(matches!(
+        query(&nav, &coverage, &world, &me, goal()),
+        Reply::Error {
+            kind: "invalid",
+            ..
+        }
+    ));
+    me = game(0);
+    me.driving = true;
+    assert!(matches!(
+        query(&nav, &coverage, &world, &me, goal()),
+        Reply::Unready { .. }
+    ));
+    me.driving = false;
+    assert!(matches!(
+        query(&nav, &coverage, &world, &me, WalkSpot { x: 510., ..goal() }),
+        Reply::Outside { .. }
+    ));
+    let mut blocked = cells(0);
+    blocked.wall = true;
+    let reply = query(&nav, &coverage, &blocked, &me, goal());
+    let json = serde_json::to_value(&reply).unwrap();
+    assert_eq!(json["state"], "ready", "{json}");
+    assert_eq!(json["reached"], true);
+    assert_eq!(json["nearest_path"], true);
+    assert_eq!(json["gap"], 5.);
+    assert_eq!(
+        json["points"].as_array().unwrap().last().unwrap(),
+        &serde_json::json!([450., 50.]),
+        "blocked pin was advertised as walkable"
+    );
+    let mut missing_pin = cells(0);
+    missing_pin.missing_goal = true;
+    assert!(
+        matches!(
+            query(&nav, &coverage, &missing_pin, &me, goal()),
+            Reply::Unready { .. }
+        ),
+        "unknown goal approach became clear/nearest-path"
+    );
+}
+
+struct Files(std::path::PathBuf);
+impl sop_world::AssetSource for Files {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+}
+fn immediate<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match f.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(v) => v,
+        _ => panic!("local file read pending"),
+    }
+}
+#[test]
+fn actual_andel_road_end_has_a_native_world_walking_path_not_a_driving_shortcut()
+-> anyhow::Result<()> {
+    use sop_world::{
+        streaming::{Budget, Cache, Demand},
+        tile_job::TileBytes,
+    };
+    let source = Files(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"),
+    );
+    let index = Arc::new(MapIndex::decode(&std::fs::read(
+        source.0.join("index.json"),
+    )?)?);
+    let coverage = Coverage::new(&index);
+    let from = [-4498.67660754, 1326.74400398];
+    let goal = WalkSpot {
+        x: -4496.9603449,
+        y: 1366.5748773,
+        level: None,
+    };
+    let tile = coverage.at(from).unwrap();
+    assert_eq!(coverage.at([goal.x, goal.y]), Some(tile));
+    let prepared = immediate(TileBytes::fetch(&source, &index, tile))?.build(index)?;
+    let world = prepared.world.clone();
+    let mut cache = Cache::new(Budget {
+        tiles: 1,
+        jobs: 1,
+        cpu_bytes: 256 * 1024 * 1024,
+        gpu_bytes: 1,
+    })?;
+    cache.reconcile([Demand {
+        tile,
+        priority: 0,
+        required: true,
+    }])?;
+    let ticket = cache.requests()[0];
+    let bytes = prepared.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((prepared, bytes))));
+    let mut nav = Navigation::default();
+    nav.queue(ticket);
+    nav.install_next(&cache);
+    let mut actor = Game::default();
+    actor.walker.x = from[0];
+    actor.walker.y = from[1];
+    actor.walker_support.place(&world, from[0], from[1], 0);
+    let usage = nav.walk.budget().usage().bytes;
+    let reply = query(&nav, &coverage, &world, &actor, goal);
+    let json = serde_json::to_value(&reply)?;
+    eprintln!("actual Andel walking reply {json}");
+    assert_eq!(json["state"], "ready", "{json}");
+    assert_eq!(json["start_access"], true);
+    assert!(json["reached"] == true || json["nearest_path"] == true);
+    assert!(
+        json["gap"].as_f64().unwrap() <= 10.,
+        "actual native final walk still cannot enter unchanged Source12m task radius: {json}"
+    );
+    assert!(json["length"].as_f64().unwrap() > 30.);
+    drop(reply);
+    assert_eq!(nav.walk.budget().usage().bytes, usage);
+    Ok(())
+}
