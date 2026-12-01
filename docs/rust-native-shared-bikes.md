@@ -190,3 +190,35 @@ truncation is explicit and never truncates the producer.
 This host checkpoint still requires Root's ordinary-control live qualification;
 CPU protocol fixtures and the fixed-.5 placement diagnostic do not certify live
 stock, rentals, visibility, performance or device recovery.
+## Ordinary live observer
+
+Run after rebuilding the checked host (Root owns the exclusive GPU):
+
+```powershell
+node scripts/rust-shared-bike-smoke.mjs --binary=rust/target/release/sop-native.exe --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin
+```
+
+Use the actual existing cache path when it differs. The observer passes real
+`--cycles --crowd --traffic --source-atmosphere`, fixed1/60 fast-muted preview5Hz,
+uses the shared game lock, an isolated copy of the exact genuine foot seed, frozen
+binary/source/data hashes, bounded logs and owned-PID cleanup. `--self-test`
+launches nothing and checks only selection/identity/source-pricing/control DTOs.
+
+It discovers and pins one actually available stock lease within the complete
+initial scope, recording all nearby diagnostic rows (including empty nearest
+racks). Missing/held/retired stock refuses without retargeting. The actual
+WalkRoute/access proof takes the player to that bike for ordinary E. An actual
+DriveWay toward a real same-system rack supplies a short road prefix with a point
+outside every25m return radius. Ordinary low-speed Bike throttle/steering follows
+those source points; the observer changes no body, road, direction or runtime
+route. If that path/access cannot be qualified, the failed receipt is retained.
+
+Off-station E must keep the same rental; ordinary remount must preserve its City
+lease, since/seconds/paid and original Hatch. Active pause and genuine device
+recreation must preserve book/body/Wallet without replay. The actual traversed
+road is then ridden back under ordinary controls, and E must produce the exact
+source tariff/Wallet/return receipt. TPV, overhead and real pedestrian Eye captures
+require human visual review. Source F5, same-process menu load and fresh process
+resume must preserve money/geography while starting a fresh non-persisted book.
+No live result, clean-driving, audio-output or performance qualification is implied
+by the CPU self-test or checked harness alone.
