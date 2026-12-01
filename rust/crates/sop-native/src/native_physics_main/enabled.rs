@@ -122,6 +122,9 @@ impl State {
     pub fn requested(&self) -> bool {
         self.requested
     }
+    pub fn capture_required(&self, tile: TileId) -> bool {
+        self.requested && (tile == HOME || self.required.iter().any(|d| d.tile == tile))
+    }
     pub fn reset(&mut self) {
         // A cancelled worker still occupies a real shared job slot until its
         // completion is acknowledged, even across a logical scene reset.
@@ -402,7 +405,7 @@ impl State {
             self.pending = Some(Pending {
                 key,
                 cancel: cancel.clone(),
-                source_bytes:p.cpu_budget_bytes,
+                source_bytes: p.cpu_budget_bytes,
             });
             return Ok(Some(Work {
                 key,

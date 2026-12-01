@@ -261,3 +261,107 @@ fn scene_reset_keeps_cancelled_real_job_and_shape_reservation_until_acknowledged
     );
     assert!(state.plan(&cache, 0).unwrap().is_some());
 }
+#[test]
+fn actual_full_restore_world_includes_structures_without_claiming_their_physics_ready() {
+    let home = tile();
+    let world = home.world.clone();
+    let index = world.index.clone();
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue = home.bin_catalogue.clone();
+    let coverage = Coverage::new(&index);
+    let target = [2.7, -184.];
+    let mut nearby = NearbyTiles::new(64).unwrap();
+    coverage.around(target, 150., &mut nearby).unwrap();
+    let mut state = State::new(true); // Actual startup is still waiting for restore.
+    let mut cache = Cache::new(Budget {
+        tiles: 49,
+        jobs: 2,
+        cpu_bytes: 768 * 1024 * 1024,
+        gpu_bytes: 512 * 1024 * 1024,
+    })
+    .unwrap();
+    cache
+        .reconcile(nearby.entries().iter().map(|&(_, tile)| Demand {
+            tile,
+            priority: 0,
+            required: true,
+        }))
+        .unwrap();
+    let mut home = Some(home);
+    let mut ordinary_unsealed = None;
+    loop {
+        let tickets = cache.requests();
+        if tickets.is_empty() {
+            break;
+        }
+        for ticket in tickets {
+            let prepared = if ticket.tile == HOME {
+                home.take().unwrap()
+            } else {
+                assert!(!state.capture_required(ticket.tile));
+                let bytes = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap();
+                let prepared = bytes
+                    .build_with_sources_and_coverage_and_bins(
+                        index.clone(),
+                        Some(sources.clone()),
+                        &[],
+                        catalogue.clone(),
+                        || false,
+                    )
+                    .unwrap();
+                if index.tin.as_ref().is_some_and(|t| {
+                    t.tiles
+                        .contains(&format!("{}_{}", ticket.tile.0, ticket.tile.1))
+                }) || !prepared.world.tiles[0].metadata.structures.is_empty()
+                {
+                    ordinary_unsealed = Some(ticket.tile);
+                }
+                assert!(
+                    matches!(prepared.physics, Ok(None)),
+                    "ordinary World must not be relabelled as a collider receipt"
+                );
+                prepared
+            };
+            let gpu = prepared.chunks.iter().map(|c| c.bytes()).sum();
+            let bytes = prepared.cpu_budget_bytes;
+            assert!(cache.finish(ticket, Ok((prepared, bytes))));
+            assert!(cache.resident(ticket.tile).unwrap().payload.is_some());
+            // CPU publication fixture only; no actual GPU readiness is claimed.
+            assert!(cache.coarse_ready(ticket, gpu));
+        }
+    }
+    let unsealed = ordinary_unsealed
+        .expect("actual150m saved-start search must include a genuine structured neighbor");
+    assert!(
+        crate::native_restore_readiness::ready(&cache, &coverage, target, &mut nearby).unwrap()
+    );
+    assert_eq!(state.status()["epoch"], 0);
+    assert!(!state.ready());
+    let game = sop_core::play::Game::default();
+    state
+        .configure(
+            1,
+            index,
+            Arc::new(PreparedBins::prepare().unwrap()),
+            &game.car,
+            LegacyHatchRole::NullControl,
+            &cache,
+        )
+        .unwrap();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    state.complete(&cache, work.prepare()).unwrap();
+    assert!(state.ready());
+    assert_eq!(state.scene.as_ref().unwrap().status().chunks, 1);
+    // Future entry still requires sealed source IR; ordinary support is not a
+    // collider upgrade and cannot silently move Rapier into the neighbor.
+    state.add_demand(unsealed).unwrap();
+    state.synchronize(&cache).unwrap();
+    assert!(!state.ready());
+    assert!(state.capture_required(unsealed));
+    assert!(state.plan(&cache, 0).is_err());
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+    assert_eq!(game.elapsed, 0.);
+}

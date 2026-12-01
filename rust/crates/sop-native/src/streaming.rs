@@ -500,36 +500,36 @@ impl Streaming {
                 Some(self.navigation.retained_graph_bytes()),
             );
         }
-        let requested=physics.as_deref().is_some_and(|p|p.requested());
         if let Some(p)=physics.as_deref_mut()
             && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs())? {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }
         let external=self.wires.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
-        let room=2usize.saturating_sub(self.cache.counts().pending_jobs+external);
-        let mut permits:[Option<sop_world::streaming::TemporaryCpu>;2]=[None,None];
+        let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
         let mut reserved=0;
-        if requested {
-            for slot in permits.iter_mut().take(room) {
-                let Some(permit)=self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES) else {break;};
-                *slot=Some(permit);reserved+=1;
-            }
-        }
-        let withheld=if requested {room-reserved}else{0};
-        for (i,ticket) in self.cache.requests_with_external_jobs(external+withheld).into_iter().enumerate() {
+        let tickets=self.cache.requests_admitted(external,|cache,ticket| {
+            if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){return true;}
+            if reserved==permits.len(){return false;}
+            let Some(permit)=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES) else{return false;};
+            permits[reserved]=Some((ticket,permit));reserved+=1;
+            true
+        });
+        for ticket in tickets {
+            let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
-            let permit=permits[i].take();
-            let cancel=requested.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let permit=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_)|*t==ticket)).and_then(Option::take).map(|(_,permit)|permit);
+            anyhow::ensure!(capture==permit.is_some(),"R1 capture reservation mismatch");
+            let cancel=capture.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
             if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
             runtime.spawn(async move {
                 let result=async {
-                    let mut bytes=if requested {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
+                    let mut bytes=if capture {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
                     if let Some(cache)=facades {bytes.fetch_facades(&*cache,&*source).await;}
                     let trace=source.trace.clone();
                     tokio::task::spawn_blocking(move|| {
                         let begin=Instant::now();
-                        let result=if requested {bytes.build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||false)};
+                        let result=if capture {bytes.build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||false)};
                         trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));result
                     }).await?
                 }.await;

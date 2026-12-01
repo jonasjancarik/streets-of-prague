@@ -23,6 +23,9 @@ impl State {
     pub fn requested(&self) -> bool {
         self.requested
     }
+    pub fn capture_required(&self, _tile: sop_world::streaming::TileId) -> bool {
+        false
+    }
     pub fn reset(&mut self) {}
     pub fn configure(
         &mut self,

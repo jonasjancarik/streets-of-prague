@@ -23,6 +23,46 @@ fn cache() -> Cache<&'static str> {
     .unwrap()
 }
 #[test]
+fn subsystem_reservation_precedes_claim_without_blocking_ordinary_world_jobs() {
+    let mut c = cache();
+    c.reconcile([demand(0, true), demand(1, false), demand(2, false)])
+        .unwrap();
+    let block = c.reserve_temporary_cpu(100).unwrap();
+    let work = c.requests_admitted(0, |cache, ticket| {
+        ticket.tile != TileId(0, 0) || cache.reserve_temporary_cpu(1).is_some()
+    });
+    assert_eq!(
+        work.iter().map(|t| t.tile).collect::<Vec<_>>(),
+        [TileId(1, 0), TileId(2, 0)]
+    );
+    assert_eq!(
+        c.resident(TileId(0, 0)).unwrap().readiness,
+        Readiness::Queued
+    );
+    assert_eq!(c.counts().pending_jobs, 2);
+    drop(block);
+    for ticket in work {
+        assert!(c.finish(ticket, Ok(("actual ordinary world", 1))));
+    }
+    let mut permit = None;
+    let work = c.requests_admitted(0, |cache, _| {
+        permit = cache.reserve_temporary_cpu(10);
+        permit.is_some()
+    });
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].tile, TileId(0, 0));
+    assert_eq!(
+        c.resident(TileId(0, 0)).unwrap().readiness,
+        Readiness::Loading
+    );
+    assert_eq!(
+        c.counts().cpu_bytes,
+        12,
+        "subsystem permit must already be held when Loading is published"
+    );
+    drop(permit);
+}
+#[test]
 fn fine_worker_pins_remain_charged_after_retirement_and_release_on_drop() {
     let mut c = cache();
     c.reconcile([demand(0, true)]).unwrap();

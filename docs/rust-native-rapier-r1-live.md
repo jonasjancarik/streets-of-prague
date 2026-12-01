@@ -37,9 +37,11 @@ ineligible. No render mesh is cooked, and no primitive floor fills missing input
 `rapier-physics`. A build without that feature refuses before loading. This first
 resource profile explicitly refuses `--facade-cache`: the separate facade256MiB
 preparation overlap is not yet admitted. Genuine pristine IPR buildings remain.
-TIN/structures, oversized or missing producers refuse; no fallback changes the
-solver. Optional neighboring tile refusals remain visible in evidence. This does
-not qualify all future World support or the complete Prague map.
+TIN/structures, oversized or missing **required collider** producers refuse; no
+fallback changes the solver. Ordinary render/restore neighbors use the existing
+genuine World preparation and remain `physics: Ok(None)`. Their playable World
+status is not a Rapier-ready claim. This does not qualify all future collider
+support or the complete Prague map.
 
 The additive `TileBytes::build_r1` checks decoded metadata≤256KiB, lattice≤65,536
 samples, IPR≤1MiB/32,768triangles/4,096buildings, required source capture and final
@@ -60,8 +62,12 @@ are checked before allocating the pin grid/coverage set. Actual2_1 previously
 measured33,213,472B shape reservation, so it fits. Backend solver/BVH allocator
 scratch and process RSS remain unknown; these are logical owner reservations.
 
-Each captured tile job reserves **384MiB per job**, inside that existing768MiB
-budget, before claiming a cache job or fetching. The envelope is deliberately
+Each required captured tile job reserves **384MiB per job**, inside that existing768MiB
+budget, before claiming a cache job or fetching. Ordinary World jobs preserve
+their existing admission/builder path; only Home/actual physics support demands
+request sealed capture. `Cache::requests_admitted` checks that subsystem permit
+before marking Loading, leaves refused capture queued, and permits ordinary
+World work to use remaining shared slots. The envelope is deliberately
 conservative and normally admits one such job beside resident content. Its
 phase accounting is:
 
@@ -153,9 +159,35 @@ Physical inputs then target the actual mapped row906; no Place, spawn, impulse,
 clock or velocity command is used. It must observe a real accepted knock,
 detachment/rest/sleep, exact Game/Rapier step cadence, paused hold, real GPU loss
 continuity, TPV/pedestrian Eye/normal overhead draws, and Source save/menu-load
-reconstruction. Optional unsupported neighbors are recorded, not called ready.
+reconstruction. Ordinary World readiness is recorded separately from sealed IR.
 
 The output pins source inputs/producer and observer hashes alongside the actual
 binary and seed hashes. Images still require Root review. No live R1 run, visual
 acceptance, FPS, PCM quality or complete-stage qualification is claimed by this
 CPU preparation patch.
+
+## First live startup failure and fix
+
+Root receipt `rust-playable-route/1796147838104-13468` on immutable9f1f6fc8
+failed at cold readiness, before any contact or simulation step. `restoring:true`,
+saved-games operation Loading and paused Game.elapsed0 remained. Physics epoch0,
+Scene null and zero reservation were symptoms: `synchronize_r1` correctly waited
+for the real save restore, while every neighbor job incorrectly demanded R1
+capture. Unsupported structured/levels tiles then prevented the unchanged150m
+`CollisionSnapshot::place` readiness search from completing.
+
+The fix keeps that full genuine World/support/render search. Home and actual
+required physics footprints request sealed capture/384MiB admission; ordinary
+neighbors use the established real World builder, including their authored
+structure/level/TIN inputs, and explicitly retain `physics:Ok(None)`. No radius,
+collision predicate, source clock, pose or solver guard is weakened. A required
+already-resident neighbor without sealed IR still refuses before any Game/Rapier
+step. Atomic capture upgrades and other producer support remain later work;
+ordinary World readiness is never silently promoted to physics readiness.
+
+Focused CPU coverage prepares the actual complete150m Újezd saved-start set with
+its real structured neighbors, proves the original restore guard succeeds, and
+then installs only the captured Home into Rapier. It also proves adding an
+unsealed neighbor as required support refuses without advancing time. This is
+CPU lifecycle evidence, not a new successful live-contact receipt. The failed
+Root receipt remains intact.

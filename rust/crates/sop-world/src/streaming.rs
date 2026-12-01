@@ -223,6 +223,16 @@ impl<T> Cache<T> {
         self.requests_with_external_jobs(0)
     }
     pub fn requests_with_external_jobs(&mut self, external_jobs: usize) -> Vec<Ticket> {
+        self.requests_admitted(external_jobs, |_, _| true)
+    }
+    /// Reserve subsystem preparation before marking a queued job Loading.
+    /// Refused work stays queued; later ordinary work may use the remaining
+    /// shared slots. The callback is synchronous and must not perform IO.
+    pub fn requests_admitted(
+        &mut self,
+        external_jobs: usize,
+        mut admit: impl FnMut(&Self, Ticket) -> bool,
+    ) -> Vec<Ticket> {
         let room = self
             .budget
             .jobs
@@ -234,15 +244,18 @@ impl<T> Cache<T> {
             .map(|e| (e.demand, e.ticket))
             .collect();
         queued.sort_by_key(|(d, _)| (!d.required, d.priority, d.tile));
-        queued
-            .into_iter()
-            .take(room)
-            .map(|(_, ticket)| {
+        let mut out = Vec::with_capacity(room.min(queued.len()));
+        for (_, ticket) in queued {
+            if out.len() == room {
+                break;
+            }
+            if admit(self, ticket) {
                 self.entries.get_mut(&ticket.tile).unwrap().readiness = Readiness::Loading;
                 self.in_flight.insert(ticket);
-                ticket
-            })
-            .collect()
+                out.push(ticket);
+            }
+        }
+        out
     }
     /// Stale completions are dropped without replacing newer collision/geometry.
     /// CPU budget rejection remains visible and requires explicit retry/backpressure.
