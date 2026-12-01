@@ -47,6 +47,10 @@ Final local artifact from this checkpoint:
 `C:/Users/janca/projects/streets-of-prague/.claude/worktrees/rust-presentation/.codex-attachments/cache/praha-taxi-facades-v3`.
 Its four loadable files total54052020B:
 
+Root retains a hash-checked copy at
+`.codex-attachments/cache/praha-taxi-facades-v3`, including the identical
+`route-manifest.json` (`c1d92fdf96f095380f703c28c8a2a8e45a8ef3fa58c524f113c647cb6f53c942`).
+
 |Tile|Bytes|Groups|Original parents|Primary triangles|SHA256|
 |---|---:|---:|---:|---:|---|
 |52_61|16776848|20|41|77609|`2256fa50bbf449c14787353e5d3fa4fc3bf8889aa9b3eafde65f0c9bb8bed047`|
@@ -76,3 +80,27 @@ top at Karlovo, plus start and GPU recreation. Pickup detail can be reviewed
 after real cargo admission if a practical additional capture is needed. Native
 cache/error/draw counters must agree with the images; this CPU preparation does
 not itself qualify visible materials, every façade family, or performance.
+
+## Connected route checkpoint, 1 December
+
+The frozen `3bef140a` executable completes the same genuine Praha fare with this
+bundle at `docs/evidence/rust-taxi-smoke/1796126110942-27632`. It retains the exact
+135 Kč outcome and progression across F5, menu/fresh reload and GPU recovery;
+both owned processes exit cleanly. The run advances 21,249 unchanged fixed steps,
+including 352.15 unpaused simulated seconds in 25.79 seconds of step-command
+time, with no readiness yields. This is accelerated correctness, not FPS.
+
+Eight relevant captures were reviewed: cold TPV, completed TPV/top, pedestrian
+eye beside the empty Taxi, fresh TPV/selected Eye/top, and GPU-recreated TPV.
+The genuine foot-eye view and normal overhead remain readable; the selected
+occupied Eye view retains the documented chase fallback. Detailed windows,
+wall bases and window boxes now appear along the Karlovo street and survive
+fresh load/GPU recreation. Completion and foot-eye captures submit 11 and 16
+atlas draws respectively, with no facade errors. Their actual retained owners
+include the two destination tiles (24 groups / 79 and 68 parents); after GPU
+recreation those two tiles submit 10 atlas draws.
+
+The nearest east facade is still coarse, matching the zero-group probe. This
+does not qualify continuous route coverage, a full nearby-person eye view,
+every material family, audio, performance or any complete stage. The other nine
+captures are retained but are not claimed as reviewed in this checkpoint.
