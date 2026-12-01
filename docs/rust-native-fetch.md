@@ -162,3 +162,33 @@ on failure. The correction's focused CPU checks use the actual failed connector,
 clearance/perimeter geometry, clear-connector no-op and true excursion/endpoint
 distinction. The same binary can qualify the corrected ordinary sequence; no live
 repeat result is claimed here.
+
+## Connected existing-car qualification, 1 December
+
+Root receipt `rust-fetch-smoke/1796156332479-47672` passes on the same immutable
+`0a0cd0d0` (source `4142f0a4`) after the observer-only supported perimeter walk.
+The genuine pinned Národní divadlo→Újezd offer, actual pickup/yard and original
+Hatch key8589934594 remain. Source marks that actual loose body only after the
+walker is genuinely farther than25m, then real door/timed E takes it as cargo.
+The same body reaches the stopped15m delivery rule and stays alive afterward.
+
+Actual damage0.6374616668 leaves the nearest-ten base at510Kč. The two observed
+remaining-time ratios0.4526881720/0.4371449925 produce the exact599Kč total,
+Wallet10599, `done.fetch:1`, earned599 and pubs+4, with other families unchanged.
+The unavailable spawn path remains explicit: the receipt records2013
+ordinary steps/33.55s while spawning is unavailable, with the pickup deadline
+decreasing by the same elapsed time. No Game/clock freeze, grace extension,
+reroll or new body is used. Spawned-car fallback remains unqualified until real
+standing-Posts clearance exists.
+
+Pause freezes body/clock/reward. F5, Source menu load, fresh-process resume, GPU
+recreation and ordinary paid R retain the logical counters/Wallet without replay.
+Both owned processes exit0. Eight selected offer/marked-car Eye/top/delivered
+TPV/top/recreated/fresh Eye/top images were reviewed. Coarse world and crude
+first-person cockpit presentation remain visible limits. The route records647
+collision contacts and minor damage: it qualifies ownership/rules/lifecycle,
+**not clean driving**. The first failed static connector receipt stays intact.
+
+The silent fixed-step check advances318.983 simulated seconds in60.521 command
+seconds, about5.3×. This is correctness-command throughput, not FPS/audio or full
+Fetch/transport/stage/release acceptance.

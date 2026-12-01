@@ -171,6 +171,16 @@ compatible `0a0cd0d0` candidate. Its first ordinary scenario at
 drive/exit; the owner is diagnosing the pinned route. No Fetch completion or
 reward/lifecycle acceptance is claimed by component tests.
 
+The corrected [existing-car Fetch lifecycle](rust-native-fetch.md#connected-existing-car-qualification-1-december)
+now passes at `1796156332479-47672` on that same frozen binary/seed/quote. A
+surface-checked ordinary walk around the parked body repairs the dynamic
+connector; actual mark/timed entry/same-Hatch yard delivery pays exactly599Kč,
+saves10599/one Fetch/pubs+4, and passes pause/menu/fresh/GPU/paid-R with no reward
+replay. Eight selected views were reviewed;647 contacts/damage0.63746 remain an
+explicit clean-driving limitation. Spawned fallback is still unavailable and
+the actual deadline keeps running. Commands run about5.3×; this bounded reuse
+profile does not close full Fetch or a stage, and the original failure remains.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and
