@@ -8,9 +8,12 @@ import {
   unlinkSync, writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
-  build, classifyDll, dataClosure, importProblems, launcherText, peInfo, safeRelative, sourcePathAudit, verify, walk,
+  build, classifyDll, dataClosure, facadeTileIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
+  sourcePathAudit, verify, walk,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -236,6 +239,155 @@ test('verification refuses malformed metadata, changed PE report and linked prof
   symlinkSync(profile,join(out,'profile'),'junction');
   assert.throws(()=>verify(out),/real local directory/);
   assert.equal(readFileSync(join(profile,'keep.txt'),'utf8'),'unchanged');
+});
+
+// ------------------------------------------------- optional prepared inputs
+
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+
+/** Fixture map with the identity fields the facade reader compares, a real
+ * gzip IPR payload for tile 0_0, and generated SOPFACA1/SOPNEAR1 inputs. */
+function preparedFixture() {
+  const f = fixture();
+  const index = { format: 2, area: 'ujezd', built: 'fixture', pipeline: 'fixture', gzip: true, size: [500, 250], origin: [250, 125],
+    bbox_wgs84: [14.39, 50.07, 14.41, 50.08], tiles: [[0, 0, 1, 1], [0, 1, 1, 1]], terrain: { structures: ['0_1'] } };
+  put(join(f.data, 'index.json'), JSON.stringify(index));
+  const tile = { i: 0, j: 0, box: [0, 0, 250, 250], ipr: { buildings: 1, triangles: 4 } };
+  put(join(f.data, 'tiles/0_0.json'), JSON.stringify(tile));
+  const ipr = Buffer.concat([u32(4), Buffer.alloc(32, 7)]);
+  put(join(f.data, 'tiles/0_0.ipr.bin.gz'), gzipSync(ipr));
+  const facades = join(f.root, 'prepared (facades) & co');
+  put(join(facades, 'tiles/0_0.facades.bin'), facadeBin(f, index, tile, ipr));
+  const near = join(f.root, 'prepared near', 'near-traffic-v1.bin');
+  put(near, nearBin(readFileSync(join(f.pub, 'cars.glb'))));
+  return { ...f, index, tile, ipr, facades, near, prepared: { ...f.opts, facadeCache: facades, nearTrafficCache: near } };
+}
+
+function facadeBin(f, index, tile, ipr, { inputs = ['index.json', 'tiles/0_0.json', 'tiles/0_0.height.bin.gz', 'tiles/0_0.ipr.bin.gz', 'tiles/0_1.json'], trailing = 0 } = {}) {
+  const meta = Buffer.from(JSON.stringify({ version: 1, area: index.area, built: index.built, size: index.size, origin: index.origin,
+    bbox: index.bbox_wgs84, reference: 180, tile: [tile.i, tile.j], box: tile.box, ipr_sha256: sha(ipr), ipr_triangles: 4, groups: 2,
+    source_hashes: { 'src/facades.ts': 'a'.repeat(64) },
+    input_hashes: Object.fromEntries(inputs.map((r) => [r, sha(readFileSync(join(f.data, r)))])), profile: {} }));
+  const group = (parents, lengths) => Buffer.concat([u32(parents.length), ...lengths.map(u32), Buffer.alloc(12), ...parents.map(u32),
+    Buffer.alloc(lengths.reduce((n, l) => n + l, 0) * 4)]);
+  const payload = Buffer.concat([meta, Buffer.alloc(Math.ceil(meta.length / 4) * 4 - meta.length),
+    group([0, 2], [9, 9, 9, 0, 0, 0, 0, 0, 0, 0, 0, 12]), group([3], [9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Buffer.alloc(trailing)]);
+  return Buffer.concat([Buffer.from('SOPFACA1'), u32(1), u32(meta.length), u32(2), u32(4), u32(payload.length), u32(0),
+    Buffer.from(sha(payload), 'hex'), payload]);
+}
+
+function nearBin(cars, { classes = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'] } = {}) {
+  const span = 3 * 52 + 3 * 4;
+  const bodies = classes.map((c, i) => ({ class: c, vertex_offset: i * span, vertex_count: 3, index_offset: i * span + 156, index_count: 3,
+    groups: [], wheel_mounts: Array(16).fill(0), cabin_layout: [], bounds: [[0, 0, 0], [1, 1, 1]] }));
+  const data = Buffer.alloc(classes.length * span);
+  const meta = Buffer.from(JSON.stringify({ format: 'sop-near-traffic-v1', source_stage: 'source-street-wheels-pre-formed', three_revision: '187',
+    cars_sha256: sha(cars), source_hashes: Object.fromEntries(['src/car.ts', 'src/streetWheels.ts', 'src/passengerCabin.ts',
+      'src/registrationPlates.ts', 'src/sedanFinish.ts'].map((s) => [s, 'b'.repeat(64)])),
+    generator_sha256: 'c'.repeat(64), payload_sha256: sha(data), bodies }));
+  const tail = Buffer.concat([meta, data]);
+  return Buffer.concat([Buffer.from('SOPNEAR1'), u32(1), u32(meta.length), u32(data.length), u32(8), Buffer.alloc(8),
+    Buffer.from(sha(tail), 'hex'), tail]);
+}
+
+test('packages explicit prepared facades and near cars with package-relative launchers', () => {
+  const f = preparedFixture();
+  const out = join(f.out, 'Streets of Prague (prepared) & 1');
+  const result = build({ ...f.prepared, out });
+  assert.deepEqual(result.preparations.map((p) => p.name), ['facades', 'nearTraffic']);
+  assert.deepEqual(result.preparations[0].tiles, ['0_0']);
+  const manifest = JSON.parse(readFileSync(join(out, 'package-manifest.json'), 'utf8'));
+  assert.equal(manifest.schema, 'sop-windows-portable-preview/2');
+  assert.ok(!JSON.stringify(manifest).includes(f.root), 'no source cache path in the manifest');
+  const roles = Object.fromEntries(manifest.files.map((x) => [x.path, x.role]));
+  assert.equal(roles['assets/native/facades/tiles/0_0.facades.bin'], 'prepared');
+  assert.equal(roles['assets/native/near-traffic-v1.bin'], 'prepared');
+  for (const t of spec.groups.facades.files) assert.equal(roles[`public/${t}`], 'asset', `${t} ships with prepared facades`);
+  const play = readFileSync(join(out, 'play.cmd'), 'utf8'), city = readFileSync(join(out, 'play-city-life.cmd'), 'utf8');
+  assert.match(play, /--stream --source-atmosphere --facade-cache "assets\\native\\facades" --assets "public"/);
+  assert.doesNotMatch(play, /near-traffic/, 'near cars need --traffic, which play.cmd does not pass');
+  assert.match(city, /--cycles --facade-cache "assets\\native\\facades" --near-traffic-cache "assets\\native\\near-traffic-v1\.bin" --assets/);
+  assert.match(readFileSync(join(out, 'README-PREVIEW.txt'), 'utf8'), /facades for 1 of 2 map tiles \(0_0\)/);
+  assert.equal(verify(out).ok, true);
+  // Exact verification re-derives each identity from the packaged bytes.
+  const tampered = JSON.parse(JSON.stringify(manifest));
+  tampered.preparations[0].tiles[0].groups = 3;
+  put(join(out, 'package-manifest.json'), JSON.stringify(tampered));
+  assert.throws(() => verify(out), /preparation facades identity differs/);
+  put(join(out, 'package-manifest.json'), JSON.stringify(manifest));
+  put(join(out, 'assets/native/extra.bin'), 'x');
+  assert.throws(() => verify(out), /unlisted file assets\/native\/extra\.bin/);
+  unlinkSync(join(out, 'assets/native/extra.bin'));
+  appendFileSync(join(out, 'assets/native/near-traffic-v1.bin'), 'x');
+  assert.throws(() => verify(out), /hash mismatch assets\/native\/near-traffic-v1\.bin[\s\S]*nearTraffic/);
+});
+
+test('without preparations the base package is explicit and unchanged', () => {
+  const f = preparedFixture();
+  const out = join(f.out, 'base');
+  const result = build({ ...f.opts, out });
+  assert.deepEqual(result.preparations, []);
+  assert.ok(!existsSync(join(out, 'assets')));
+  assert.ok(!existsSync(join(out, 'public/facades.webp')), 'facade textures ship only with prepared facades');
+  assert.equal(readFileSync(join(out, 'play.cmd'), 'utf8'), launcherText(spec.launchers[0], 'ujezd_now'));
+  assert.match(readFileSync(join(out, 'README-PREVIEW.txt'), 'utf8'), /Base preview: no prepared facades or near-car bank/);
+  assert.ok(result.gaps.some((g) => /Base preview/.test(g)));
+  const manifest = JSON.parse(readFileSync(join(out, 'package-manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.launchers[1].prepared, []);
+});
+
+test('refuses mismatched, incomplete or unexpected prepared inputs before writing', () => {
+  const refuse = (f, opts, pattern) => {
+    const out = join(f.out, `refused ${++n}`);
+    assert.throws(() => build({ ...opts, out }), pattern);
+    assert.ok(!existsSync(out));
+  };
+  let f = preparedFixture();
+  put(join(f.near), nearBin(Buffer.from('another cars.glb')));
+  refuse(f, f.prepared, /different public cars\.glb/);
+  put(join(f.near), nearBin(readFileSync(join(f.pub, 'cars.glb')), { classes: ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'pickup', 'taxi'] }));
+  refuse(f, f.prepared, /class\/geometry/);
+  refuse(f, { ...f.opts, nearTrafficCache: dirname(f.near) }, /must be a regular file/);
+  f = preparedFixture();
+  put(join(f.facades, 'tiles/notes.txt'), 'developer note');
+  refuse(f, f.prepared, /unexpected facade cache entry tiles\/notes\.txt/);
+  f = preparedFixture();
+  put(join(f.facades, 'tiles/0_0.facades.bin'), facadeBin(f, f.index, f.tile, f.ipr, { trailing: 4 }));
+  refuse(f, f.prepared, /payload SHA-256|trailing payload/);
+  f = preparedFixture();
+  put(join(f.data, 'tiles/0_1.json'), JSON.stringify({ ipr: null, changed: true }));
+  refuse(f, f.prepared, /prepared from a different tiles\/0_1\.json/);
+  f = preparedFixture();
+  put(join(f.facades, 'tiles/5_5.facades.bin'), readFileSync(join(f.facades, 'tiles/0_0.facades.bin')));
+  refuse(f, f.prepared, /5_5 is not in the map index/);
+  f = preparedFixture();
+  mkdirSync(join(f.facades, 'cache'));
+  refuse(f, f.prepared, /refusing to package cache/);
+  f = preparedFixture();
+  const raw = readFileSync(join(f.facades, 'tiles/0_0.facades.bin'));
+  const shortened = raw.subarray(0, raw.length - 4);
+  assert.throws(() => facadeTileIdentity('tiles/0_0.facades.bin', shortened, f.index, (r) => readFileSync(join(f.data, r))), /version\/length/);
+  assert.throws(() => nearTrafficIdentity(readFileSync(f.near).subarray(0, 40), Buffer.alloc(0)), /header/);
+  // Supplying an input whose kind no launcher declares is refused, not packaged unused.
+  const custom = structuredClone(spec);
+  for (const l of custom.launchers) delete l.prepared;
+  const path = join(f.root, 'unused-spec.json'); put(path, JSON.stringify(custom));
+  refuse(f, { ...f.prepared, spec: path }, /no launcher uses preparation/);
+  custom.launchers[0].prepared = ['nearTraffic']; put(path, JSON.stringify(custom));
+  refuse(f, { ...f.prepared, spec: path }, /preparation nearTraffic needs --traffic/);
+});
+
+test('prepared launcher paths resolve from a folder with spaces, parentheses and &', { skip: !windows }, () => {
+  const f = preparedFixture();
+  const out = join(f.out, 'Program Files (x86) & Prepared');
+  build({ ...f.prepared, out });
+  copyFileSync(join(system32, 'cmd.exe'), join(out, 'sop-native.exe'));
+  const script = '@if exist "assets\\native\\near-traffic-v1.bin" if exist "assets\\native\\facades\\tiles\\0_0.facades.bin" echo PREPARED-RELATIVE-OK\r\nexit 0\r\n';
+  const run = spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `""${join(out, 'play-city-life.cmd')}" --mute"`], {
+    windowsVerbatimArguments: true, input: script, encoding: 'utf8', timeout: 30000 });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(readFileSync(join(out, 'profile', 'last-run.log'), 'utf8'), /PREPARED-RELATIVE-OK/);
 });
 
 test('malformed PE/header and runtime paths refuse before package creation', {skip:!windows},()=>{

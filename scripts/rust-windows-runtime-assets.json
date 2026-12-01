@@ -1,6 +1,6 @@
 {
   "schema": "sop-native-runtime-assets/1",
-  "about": "Public runtime files the native game (sop-native) reads from --assets, grouped by the launch options that need them. Derived from the readers named in each group at 3c94eff2; shaders, cycle models, stop-sign geometry and sky/noise tables are compiled into the binary. The map directory given by --data is copied whole and checked against its index.json separately.",
+  "about": "Public runtime files the native game (sop-native) reads from --assets, grouped by the launch options that need them. Derived from the readers named in each group at 3c94eff2 and re-audited at abe08591; shaders, cycle models, stop-sign geometry and sky/noise tables are compiled into the binary. The map directory given by --data is copied whole and checked against its index.json separately. Optional preparations are packaged only when explicitly supplied to the packager; launchers then pass them with package-relative paths.",
   "groups": {
     "world": {
       "reader": "sop-app/src/mvp.rs load_streamed_with_facades (--stream)",
@@ -72,6 +72,30 @@
         "rocketbox/actions.bin",
         "figures.glb"
       ]
+    },
+    "facades": {
+      "reader": "sop-native/src/main.rs prepare_stone/displays/windows (--facade-cache with --source-atmosphere; failures keep flat facade shading)",
+      "files": [
+        "street-plaster.webp",
+        "shop-displays.webp",
+        "reflections.webp",
+        "facades.webp",
+        "facades-mask.webp"
+      ]
+    }
+  },
+  "preparations": {
+    "facades": {
+      "kind": "facade-tiles",
+      "target": "assets/native/facades",
+      "groups": ["facades"],
+      "reader": "sop-world/src/tile_job.rs fetch_facades tiles/{i}_{j}.facades.bin; facade_route.rs prepare SOPFACA1 v1 (missing tiles keep coarse buildings)"
+    },
+    "nearTraffic": {
+      "kind": "near-traffic",
+      "target": "assets/native/near-traffic-v1.bin",
+      "groups": [],
+      "reader": "sop-native/src/native_near_traffic.rs prepare; sop-world/src/models/near_traffic.rs decode SOPNEAR1 v1 against public cars.glb"
     }
   },
   "dataRequired": {
@@ -83,13 +107,15 @@
       "file": "play.cmd",
       "title": "Walk and drive (streamed Ujezd map, source sky)",
       "args": ["--stream", "--source-atmosphere"],
-      "groups": ["world", "sky", "audio", "ambience", "tram"]
+      "groups": ["world", "sky", "audio", "ambience", "tram"],
+      "prepared": ["facades"]
     },
     {
       "file": "play-city-life.cmd",
       "title": "Same, plus the traffic, first civilian and cycle previews",
       "args": ["--stream", "--source-atmosphere", "--traffic", "--crowd", "--cycles"],
-      "groups": ["world", "sky", "audio", "ambience", "tram", "crowd"]
+      "groups": ["world", "sky", "audio", "ambience", "tram", "crowd"],
+      "prepared": ["facades", "nearTraffic"]
     }
   ],
   "licenceFiles": [
