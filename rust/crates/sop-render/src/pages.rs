@@ -54,8 +54,8 @@ impl Page {
     }
 }
 impl Renderer {
-    pub fn world_material_chunks(&self) -> [usize; 5] {
-        let mut counts = [0; 5];
+    pub fn world_material_chunks(&self) -> [usize; 10] {
+        let mut counts = [0; 10];
         for c in self
             .pages
             .values()
@@ -197,7 +197,7 @@ impl Renderer {
             "normal upload into committed tile"
         );
         assert!(
-            matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement) || self.tunnel_materials.is_some(),
+            matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) || self.tunnel_materials.is_some(),
             "prepare tunnel texture bindings before accepting textured chunks"
         );
         let vertices = self

@@ -20,6 +20,8 @@ pub struct DrawStats {
     pub upload_calls: u64,
     pub world_draws: u64,
     pub world_asphalt_draws:u64,
+    pub world_setts_draws:u64,
+    pub world_setts_fallback_draws:u64,
     pub world_pavement_draws:u64,
     pub world_pavement_fallback_draws:u64,
     pub world_asphalt_fallback_draws:u64,

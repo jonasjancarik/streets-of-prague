@@ -294,7 +294,7 @@ pub(super) fn push(out: &mut Vec<[[f64; 3]; 3]>, t: [[f64; 3]; 3]) -> Result<()>
     out.push(t);
     Ok(())
 }
-fn polygon(p: &Polygon, emit: &mut dyn FnMut([[f64; 2]; 3]) -> Result<()>) -> Result<()> {
+pub(super) fn polygon(p: &Polygon, emit: &mut dyn FnMut([[f64; 2]; 3]) -> Result<()>) -> Result<()> {
     let points = p.iter().map(Vec::len).sum::<usize>();
     ensure!(points <= 262_144, "R1 polygon input bound");
     let mut coords = Vec::new();
@@ -320,7 +320,7 @@ fn polygon(p: &Polygon, emit: &mut dyn FnMut([[f64; 2]; 3]) -> Result<()>) -> Re
     }
     Ok(())
 }
-fn coverage<'a>(
+pub(super) fn coverage<'a>(
     polys: impl Iterator<Item = &'a Polygon>,
     extra: &[[[f64; 3]; 3]],
     cancel: Option<&dyn Fn() -> bool>,
@@ -382,7 +382,7 @@ fn coverage<'a>(
     )?;
     Ok((mask, scans))
 }
-fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: bool) -> Result<()> {
+pub(super) fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: bool) -> Result<()> {
     let cap = 16 * 1024 * 1024 / std::mem::size_of::<crate::Vertex>();
     ensure!(mesh.vertices.len() + 3 <= cap, "R1 render output budget");
     if mesh.vertices.capacity() < mesh.vertices.len() + 3 {
@@ -404,6 +404,7 @@ fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: bool) -> Resul
     Ok(())
 }
 pub(super) struct Ground {
+    pub work:u64,
     pub terrain: Mesh,
     pub road: Mesh,
     pub kerb: Mesh,
@@ -526,6 +527,7 @@ impl World {
         }
         let provenance=if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice};
         let mut out = Ground {
+            work:0,
             terrain: Mesh::default(),
             road: Mesh::default(),
             kerb: Mesh::default(),
@@ -588,9 +590,11 @@ impl World {
             )
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
             let color = match *name {
-                "road" => [0.13, 0.145, 0.16],
-                "sett" => [0.23, 0.24, 0.25],
-                "pavement" | "pavement_asphalt" => [0.43, 0.42, 0.39],
+                "road" => [98,98,100].map(crate::linear),
+                "sett" => [138,132,122].map(crate::linear),
+                "pavement" => [0.43,0.42,0.39],
+                "pavement_asphalt" => [146,144,140].map(crate::linear),
+                "parking"=>[106,105,104].map(crate::linear),
                 _ => [0.30, 0.29, 0.26],
             };
             let render_first = out.road.vertices.len();
@@ -600,9 +604,9 @@ impl World {
                 render(&mut out.road, t, color, true)
             })
             .with_context(|| format!("R1 {name} subtraction {i}"))?;
-            if matches!(*name,"road"|"pavement") && out.road.vertices.len() > render_first {
+            if matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking") && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
-                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:if *name=="road"{crate::MaterialFamily::Asphalt}else{crate::MaterialFamily::Pavement}});
+                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:match *name {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt}});
             }
             work += scans + mask.work();
         }
@@ -642,6 +646,7 @@ impl World {
             },
         )?;
         c.complete(Kind::Kerb)?;
+        out.work=work;
         Ok(out)
     }
 }

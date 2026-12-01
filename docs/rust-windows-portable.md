@@ -919,3 +919,9 @@ launchers. Fetch and the shade renderer are later integration work and are not
 qualified by this ZIP. Twenty missing-installed-text findings, corresponding
 source, signing, clean-machine/platform and full release gates stay open. The
 earlier smaller qualified ZIPs and both failed full-city attempts remain intact.
+
+The mapped paved-ground bundle adds the existing genuine `street-setts.webp`
+to the normal world-assets whitelist. Its canonical decoder and shared GRIT bank
+need no new launcher option. Existing frozen ZIPs remain unchanged; a future
+qualified executable/package and extracted-launcher check must qualify this
+bundle separately. See [mapped paved surfaces](rust-native-paved-ground.md).

@@ -379,6 +379,11 @@ pub enum MaterialFamily {
     TunnelSoffit,
     Asphalt,
     Pavement,
+    Setts,
+    AreaAsphalt,
+    AreaSetts,
+    ShelteredAsphalt,
+    AreaFlatLit,
 }
 #[derive(Debug)]
 pub struct MaterialRange {

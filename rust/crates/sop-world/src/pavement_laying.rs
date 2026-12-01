@@ -144,6 +144,15 @@ pub fn apply(
     limits: Limits,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Stats, Error> {
+    apply_family(mesh, box_, limits, cancel, MaterialFamily::Pavement)
+}
+pub(crate) fn apply_family(
+    mesh: &mut Mesh,
+    box_: [f64; 4],
+    limits: Limits,
+    cancel: &dyn Fn() -> bool,
+    family: MaterialFamily,
+) -> Result<Stats, Error> {
     let max = Limits::default();
     if limits.corners > max.corners || limits.bytes > max.bytes || limits.work > max.work {
         return Err(Error::Limit);
@@ -155,7 +164,7 @@ pub fn apply(
     let n = mesh
         .materials
         .iter()
-        .filter(|r| r.family == MaterialFamily::Pavement)
+        .filter(|r| r.family == family)
         .try_fold(0usize, |n, r| {
             n.checked_add(r.vertices.len()).ok_or(Error::Limit)
         })?;
@@ -173,11 +182,7 @@ pub fn apply(
     let mut at = Vec::<u32>::new();
     meter.vec(&mut at, n)?;
     let mut points = HashMap::<u64, u32>::new();
-    for r in mesh
-        .materials
-        .iter()
-        .filter(|r| r.family == MaterialFamily::Pavement)
-    {
+    for r in mesh.materials.iter().filter(|r| r.family == family) {
         for v in &mesh.vertices[r.vertices.clone()] {
             meter.tick(1)?;
             let k = key(v.position)?;
@@ -198,11 +203,7 @@ pub fn apply(
     let mut lookup = HashMap::<u64, u32>::new();
     let mut edges = Vec::<Edge>::new();
     let mut local = 0;
-    for r in mesh
-        .materials
-        .iter()
-        .filter(|r| r.family == MaterialFamily::Pavement)
-    {
+    for r in mesh.materials.iter().filter(|r| r.family == family) {
         for first in (r.vertices.start..r.vertices.end).step_by(3) {
             for e in 0..3 {
                 meter.tick(1)?;
@@ -314,11 +315,7 @@ pub fn apply(
     };
     // Infallible publication after complete preparation. No partial UV on refusal.
     let mut values = at.into_iter();
-    for r in mesh
-        .materials
-        .iter()
-        .filter(|r| r.family == MaterialFamily::Pavement)
-    {
+    for r in mesh.materials.iter().filter(|r| r.family == family) {
         for v in &mut mesh.vertices[r.vertices.clone()] {
             v.uv[0] = f32::from_bits(values.next().expect("validated complete pavement layer"));
         }
@@ -347,6 +344,16 @@ pub fn prepare_optional(
     budget: Option<Result<PreparationBudget, Error>>,
     live: Result<usize, Error>,
     cancel: &dyn Fn() -> bool,
+) -> Receipt {
+    prepare_optional_family(mesh, box_, budget, live, cancel, MaterialFamily::Pavement)
+}
+pub(crate) fn prepare_optional_family(
+    mesh: &mut Mesh,
+    box_: [f64; 4],
+    budget: Option<Result<PreparationBudget, Error>>,
+    live: Result<usize, Error>,
+    cancel: &dyn Fn() -> bool,
+    family: MaterialFamily,
 ) -> Receipt {
     const CAP: usize = 384 * 1024 * 1024;
     let mut receipt = Receipt {
@@ -377,7 +384,7 @@ pub fn prepare_optional(
             .max(receipt.live_before.ok_or(Error::Invalid)?)
             .checked_add(limits.bytes)
             .ok_or(Error::Limit)?;
-        let stats = apply(mesh, box_, limits, cancel)?;
+        let stats = apply_family(mesh, box_, limits, cancel, family)?;
         receipt.observed_peak =
             Some(receipt.live_before.ok_or(Error::Invalid)? + stats.scratch_peak);
         Ok(stats)
@@ -390,8 +397,12 @@ pub fn prepare_optional(
         Err(e) => {
             receipt.error = Some(e);
             for r in &mut mesh.materials {
-                if r.family == MaterialFamily::Pavement {
-                    r.family = MaterialFamily::FlatLit;
+                if r.family == family {
+                    r.family = if family == MaterialFamily::AreaSetts {
+                        MaterialFamily::AreaFlatLit
+                    } else {
+                        MaterialFamily::FlatLit
+                    };
                 }
             }
         }

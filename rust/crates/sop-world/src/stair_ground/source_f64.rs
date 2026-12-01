@@ -86,6 +86,25 @@ impl Mask {
         &mut self,
         input: &[[[f64; 3]; 3]],
         cancel: Option<&dyn Fn() -> bool>,
+        emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Result<()> {
+        self.select_source(input, cancel, false, emit)
+    }
+    /// Intersect genuine authored coverage with an existing completed ground
+    /// surface. The default outside/physical clipping path is unchanged.
+    pub(crate) fn intersect_source_cancellable(
+        &mut self,
+        input: &[[[f64; 3]; 3]],
+        cancel: Option<&dyn Fn() -> bool>,
+        emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Result<()> {
+        self.select_source(input, cancel, true, emit)
+    }
+    fn select_source(
+        &mut self,
+        input: &[[[f64; 3]; 3]],
+        cancel: Option<&dyn Fn() -> bool>,
+        inside: bool,
         mut emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         ensure!(
@@ -169,7 +188,9 @@ impl Mask {
                 emit(t.map(|v| v.0))
             };
             if candidates.is_empty() {
-                output(original, &mut self.budget)?;
+                if !inside {
+                    output(original, &mut self.budget)?;
+                }
                 continue;
             }
             let parts = checked(arrangement::arrange_retained_in(
@@ -191,7 +212,7 @@ impl Mask {
                         break;
                     }
                 }
-                if covered {
+                if covered != inside {
                     continue;
                 }
                 for i in 1..part.len() - 1 {
@@ -258,6 +279,32 @@ mod tests {
             ];
             assert!(!mask.contains(m));
         }
+        Ok(())
+    }
+    #[test]
+    fn ground_intersection_and_outside_partition_keep_the_same_height_plane() -> Result<()> {
+        let at = |x, y| [x, y, 2. * x + 3. * y];
+        let source = [at(0., 0.), at(3., 0.), at(0., 3.)];
+        let cover = [[at(0., 0.), at(1., 0.), at(0., 1.)]];
+        let mut inside = Mask::source_triangles(cover, Limits::default(), None)?;
+        let mut outside = Mask::source_triangles(cover, Limits::default(), None)?;
+        let mut a = 0.;
+        let mut b = 0.;
+        inside.intersect_source_cancellable(&[source], None, |t| {
+            for p in t {
+                assert!((p[2] - (2. * p[0] + 3. * p[1])).abs() < 1e-12);
+            }
+            a += crate::bounded::cross([t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]])
+                / 2.;
+            Ok(())
+        })?;
+        outside.clip_source(&[source], |t| {
+            b += crate::bounded::cross([t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]])
+                / 2.;
+            Ok(())
+        })?;
+        assert!((a - 0.5).abs() < 1e-12);
+        assert!((a + b - 4.5).abs() < 1e-12);
         Ok(())
     }
     #[test]

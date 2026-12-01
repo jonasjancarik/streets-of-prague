@@ -67,6 +67,7 @@ pub mod foot_shade;
 pub mod native_asphalt;
 pub mod pavement_assets;
 pub mod native_pavement;
+pub mod native_setts;
 mod renderer_owner;
 pub use renderer_owner::RendererOwner;
 pub mod native_paint;
@@ -131,6 +132,7 @@ pub struct Renderer {
     foot_shade: Option<foot_shade::Ready>,
     native_asphalt: Option<native_asphalt::Ready>,
     native_pavement:Option<native_pavement::Ready>,
+    native_setts:Option<native_setts::Ready>,
     native_paint: Option<native_paint::ReadyNativePaint>,
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
@@ -359,6 +361,7 @@ impl Renderer {
             foot_shade: None,
             native_asphalt: None,
             native_pavement:None,
+            native_setts:None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,
@@ -1029,7 +1032,7 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement) {
+                            if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
                                         .as_ref()

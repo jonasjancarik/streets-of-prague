@@ -7,6 +7,7 @@ fn point(p: [f64; 2], h: f64) -> [f32; 3] {
     sop_core::render_position(p[0], p[1], h)
 }
 mod physics;
+pub mod paved;
 #[cfg(test)]
 #[path = "bounded/bridge_source_tests.rs"]
 mod bridge_source_tests;
@@ -60,6 +61,7 @@ pub struct World {
     pub building_triangles: usize,
     pub surface_triangles: usize,
     pub pavement:Option<crate::pavement_laying::Receipt>,
+    pub paved:Option<paved::Receipt>,
     pub step_triangles: usize,
     pub structure_triangles: usize,
     pub bounds: [f64; 4],
@@ -337,6 +339,7 @@ impl World {
             building_triangles: counts.1,
             surface_triangles: 0,
             pavement:None,
+            paved:None,
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
@@ -428,6 +431,7 @@ impl World {
         if captured_ground.is_some() {
             cut_index = None;
         }
+        let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
                 std::mem::take(&mut g.terrain)
@@ -445,6 +449,10 @@ impl World {
             if captured_ground.is_none() {
                 terrain = stair_ground.as_mut().unwrap().replace(terrain)?;
             }
+            let area_live=crate::pavement_laying::sum_bytes([world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&terrain),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
+            let (areas,receipt)=world.paved_areas(pavement_budget,area_live,captured,&terrain,captured_ground.as_ref().map(|g|g.work),&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()));
+            ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
+            paved_areas=areas;world.paved=Some(receipt);
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
@@ -625,9 +633,10 @@ impl World {
         for tile in &world.tiles {
             for (name, ps) in &tile.metadata.roads {
                 let (color, lift) = match name.as_str() {
-                    "road" => ([0.13, 0.145, 0.16], 0.045),
-                    "sett" => ([0.23, 0.24, 0.25], 0.045),
-                    "pavement" | "pavement_asphalt" => ([0.43, 0.42, 0.39], 0.065),
+                    "road" => ([98,98,100].map(crate::linear), 0.045),
+                    "sett" => ([138,132,122].map(crate::linear), 0.045),
+                    "pavement" => ([0.43,0.42,0.39],0.065),
+                    "pavement_asphalt" => ([146,144,140].map(crate::linear),0.065),
                     _ => ([0.30, 0.29, 0.26], 0.045),
                 };
                 for p in ps {
@@ -670,9 +679,9 @@ impl World {
                     world.surface_triangle(&mut mesh, points, color, lift, &mut cut_index)?;
                 }
             }
-            if matches!(style,"road"|"pavement") && mesh.vertices.len() > first {
+            if matches!(style,"road"|"pavement"|"pavement_asphalt"|"sett") && mesh.vertices.len() > first {
                 mesh.materials.try_reserve(1)?;
-                mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:if style=="road"{crate::MaterialFamily::Asphalt}else{crate::MaterialFamily::Pavement} });
+                mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:match style {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt} });
             }
         }
         if !perimeter && captured_ground.is_none() {
@@ -682,9 +691,22 @@ impl World {
             mesh = stair_ground.as_mut().unwrap().replace(mesh)?;
         }
         drop(stair_ground);
+        if !perimeter {
+            let live=crate::pavement_laying::sum_bytes([world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
+            let mut areas=std::mem::take(&mut paved_areas);let mut receipt=world.paved.unwrap_or_default();
+            ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
+            let areas_live=crate::pavement_laying::sum_bytes([live,crate::pavement_laying::mesh_bytes(&areas)]);
+            if areas.materials.iter().any(|r|r.family==crate::MaterialFamily::AreaSetts){receipt.square_laying=Some(crate::pavement_laying::prepare_optional_family(&mut areas,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::AreaSetts));}
+            if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Setts){receipt.road_laying=Some(crate::pavement_laying::prepare_optional_family(&mut mesh,world.tiles[0].metadata.r#box,pavement_budget,areas_live,&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()),crate::MaterialFamily::Setts));}
+            ensure!(![receipt.road_laying,receipt.square_laying].into_iter().flatten().any(|r|r.error==Some(crate::pavement_laying::Error::Cancelled)),"paved laying cancelled");
+            world.paved=Some(receipt);
+            // Areas retain separate semantic materials, so depth policy never
+            // changes the legacy road/base geometry or their collider receipt.
+            if captured {render_parts.as_deref_mut().context("paved render output missing")?.stage(areas)?;}else{world.mesh.append(areas);}
+        }
         if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
             let live=world.retained_bytes().map_err(|_|crate::pavement_laying::Error::Limit).and_then(|world_bytes|crate::pavement_laying::sum_bytes([
-                world_bytes,crate::pavement_laying::mesh_bytes(&mesh),
+                world_bytes,crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&paved_areas),
                 captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb)),
                 render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
                 capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),
@@ -694,7 +716,7 @@ impl World {
             world.pavement=Some(receipt);
         }
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
-        world.surface_triangles = mesh.vertices.len() / 3;
+        world.surface_triangles = mesh.vertices.len() / 3 + world.paved.filter(|r|r.error.is_none()).map_or(0,|r|r.stats.triangles);
         if captured {
             render_parts.as_deref_mut().context("captured render output missing")?.stage(mesh)?;
         } else {
@@ -1346,6 +1368,7 @@ impl World {
                 height,
                 [crate::linear(70), crate::linear(72), crate::linear(76)],
             )?;
+            if !floor.vertices.is_empty(){floor.materials.push(crate::MaterialRange{vertices:0..floor.vertices.len(),family:crate::MaterialFamily::ShelteredAsphalt});}
             let ways = lines
                 .iter()
                 .filter(|e| e.level == k)

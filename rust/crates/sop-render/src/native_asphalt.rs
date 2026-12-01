@@ -65,14 +65,18 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: [wgpu::RenderPipeline; 2],
+    pipeline: [wgpu::RenderPipeline; 6],
     bind: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     _textures: [wgpu::Texture; 2],
 }
 impl Ready {
-    pub(crate) fn frame_buffer(&self)->&wgpu::Buffer{&self.uniform}
-    pub(crate) fn grit_view(&self)->wgpu::TextureView{self._textures[1].create_view(&Default::default())}
+    pub(crate) fn frame_buffer(&self) -> &wgpu::Buffer {
+        &self.uniform
+    }
+    pub(crate) fn grit_view(&self) -> wgpu::TextureView {
+        self._textures[1].create_view(&Default::default())
+    }
     pub(crate) fn check(&self, owner: &Arc<()>, shared: &Arc<()>, samples: u32) -> Result<()> {
         ensure!(
             Arc::ptr_eq(&self.owner, owner)
@@ -85,8 +89,20 @@ impl Ready {
     pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, eye: [f32; 4]) {
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.bytes(eye)));
     }
-    pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, double: bool) {
-        pass.set_pipeline(&self.pipeline[usize::from(double)]);
+    pub(crate) fn bind_for<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        double: bool,
+        family: sop_world::MaterialFamily,
+    ) {
+        pass.set_pipeline(
+            &self.pipeline[usize::from(double)
+                + match family {
+                    sop_world::MaterialFamily::AreaAsphalt => 2,
+                    sop_world::MaterialFamily::ShelteredAsphalt => 4,
+                    _ => 0,
+                }],
+        );
         pass.set_bind_group(1, &self.bind, &[]);
     }
 }
@@ -285,7 +301,10 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             });
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let pipeline = [false, true].map(|double| {
+        let pipeline = [0, 1, 2, 3, 4, 5].map(|i| {
+            let double = i % 2 == 1;
+            let area = i == 2 || i == 3;
+            let sheltered = i >= 4;
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("asphalt unchanged ground HDR/depth"),
@@ -302,7 +321,13 @@ impl crate::Renderer {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if double {
+                        entry_point: Some(if sheltered {
+                            if double {
+                                "fs_asphalt_sheltered_double"
+                            } else {
+                                "fs_asphalt_sheltered"
+                            }
+                        } else if double {
                             "fs_asphalt_double"
                         } else {
                             "fs_asphalt"
@@ -320,10 +345,22 @@ impl crate::Renderer {
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        depth_write_enabled: Some(!area),
+                        depth_compare: Some(if area {
+                            wgpu::CompareFunction::LessEqual
+                        } else {
+                            wgpu::CompareFunction::Less
+                        }),
                         stencil: Default::default(),
-                        bias: Default::default(),
+                        bias: if area {
+                            wgpu::DepthBiasState {
+                                constant: -8,
+                                slope_scale: -2.,
+                                clamp: 0.,
+                            }
+                        } else {
+                            Default::default()
+                        },
                     }),
                     multisample: wgpu::MultisampleState {
                         count: samples,
@@ -375,7 +412,14 @@ impl crate::Renderer {
             .values()
             .filter(|p| p.ready)
             .flat_map(|p| &p.chunks)
-            .filter(|c| c.material == sop_world::MaterialFamily::Asphalt)
+            .filter(|c| {
+                matches!(
+                    c.material,
+                    sop_world::MaterialFamily::Asphalt
+                        | sop_world::MaterialFamily::AreaAsphalt
+                        | sop_world::MaterialFamily::ShelteredAsphalt
+                )
+            })
             .count()
     }
 }

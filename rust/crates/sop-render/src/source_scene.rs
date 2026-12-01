@@ -88,6 +88,7 @@ pub struct SourceFramePacket {
     metro_ride: bool,
     native_asphalt: Option<crate::native_asphalt::Input>,
     native_pavement:bool,
+    native_setts:bool,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -118,6 +119,7 @@ impl SourceFramePacket {
         self.native_asphalt = Some(input);
         Ok(self)
     }
+    pub fn with_native_setts(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"setts requires actual shared ground-weather frame");self.native_setts=true;Ok(self)}
     pub fn with_native_pavement(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"pavement requires same actual ground-weather frame");self.native_pavement=true;Ok(self)}
     pub fn from_snapshot(
         snapshot: &SourceLightingSnapshot,
@@ -147,6 +149,7 @@ impl SourceFramePacket {
             metro_ride: false,
             native_asphalt: None,
             native_pavement:false,
+            native_setts:false,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -409,6 +412,7 @@ pub struct ReadySourceScene {
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
     world: [wgpu::RenderPipeline; 2],
+    area_world:[wgpu::RenderPipeline;2],
     actor: wgpu::RenderPipeline,
     traffic: Option<wgpu::RenderPipeline>,
     canopy: [wgpu::RenderPipeline; 2],
@@ -475,6 +479,7 @@ struct Pipeline<'a> {
     topology: wgpu::PrimitiveTopology,
     cull: Option<wgpu::Face>,
     depth: Option<(bool, wgpu::CompareFunction)>,
+    bias:wgpu::DepthBiasState,
     blend: Option<wgpu::BlendState>,
 }
 fn pipeline(
@@ -525,7 +530,7 @@ fn pipeline(
             depth_write_enabled: Some(write),
             depth_compare: Some(compare),
             stencil: Default::default(),
-            bias: Default::default(),
+            bias: p.bias,
         }),
         multisample: wgpu::MultisampleState {
             count: p.samples,
@@ -745,6 +750,7 @@ impl Renderer {
                     format: SCENE_FORMAT,
                     cull,
                     depth: Some(depth),
+                    bias:Default::default(),
                     blend,
                     topology,
                 },
@@ -766,6 +772,9 @@ impl Renderer {
                 triangles,
             )
         });
+        // Native forward adaptation for zero-lift, disjoint authored ground
+        // layers: preserve base depth for later genuine contact shade/actors.
+        let area_world=[false,true].map(|double|pipeline(&self.device,&modules[0],&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:if double{"fs_double_sided"}else{"fs_main"},buffers:&[Some(mesh_buffer())],format:SCENE_FORMAT,topology:triangles,cull:if double{None}else{Some(wgpu::Face::Back)},depth:Some((false,le)),bias:wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.},blend:None}));
         let actor = build(
             1,
             actor_layout,
@@ -915,6 +924,7 @@ impl Renderer {
                     topology: triangles,
                     cull: None,
                     depth: None,
+                    bias:Default::default(),
                     blend: None,
                 },
             )
@@ -934,6 +944,7 @@ impl Renderer {
                     topology: triangles,
                     cull: None,
                     depth: None,
+                    bias:Default::default(),
                     blend: None,
                 },
             )
@@ -955,6 +966,7 @@ impl Renderer {
             _empty_layout: empty_layout,
             empty,
             world,
+            area_world,
             actor,
             traffic,
             canopy: canopy_p,
@@ -1316,6 +1328,7 @@ impl Renderer {
             Some((kit,input))
         }else{None};
         let pavement=if packet.native_pavement&&asphalt.is_some(){if let Some(kit)=&self.native_pavement{let shared=self.shared_atmosphere.as_ref().context("pavement atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
+        let setts=if packet.native_setts&&asphalt.is_some(){if let Some(kit)=&self.native_setts{let shared=self.shared_atmosphere.as_ref().context("setts atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1435,10 +1448,11 @@ impl Renderer {
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
                             if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,chunk.double_sided);}
-                            else if chunk.material==sop_world::MaterialFamily::Asphalt && let Some((kit,_))=asphalt{
-                                kit.bind(&mut pass,chunk.double_sided);
-                            } else if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement) {
-                                pass.set_pipeline(&source.world[usize::from(chunk.double_sided)]);
+                            else if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&let Some(kit)=setts{kit.bind(&mut pass,chunk.double_sided,chunk.material==sop_world::MaterialFamily::AreaSetts);}
+                            else if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt) && let Some((kit,_))=asphalt{
+                                kit.bind_for(&mut pass,chunk.double_sided,chunk.material);
+                            } else if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
+                                pass.set_pipeline(if matches!(chunk.material,sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::AreaFlatLit){&source.area_world[usize::from(chunk.double_sided)]}else{&source.world[usize::from(chunk.double_sided)]});
                                 pass.set_bind_group(1, &source.empty, &[]);
                             } else {
                                 pass.set_pipeline(&source.tunnel[usize::from(chunk.double_sided)]);
@@ -1454,8 +1468,10 @@ impl Renderer {
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
-                        if chunk.material==sop_world::MaterialFamily::Asphalt{if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
+                        if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt){if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::Pavement{if pavement.is_some(){stats.world_pavement_draws+=1;}else{stats.world_pavement_fallback_draws+=1;}}
+                        if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts){if setts.is_some(){stats.world_setts_draws+=1;}else{stats.world_setts_fallback_draws+=1;}}
+                        if chunk.material==sop_world::MaterialFamily::AreaFlatLit{stats.world_setts_fallback_draws+=1;}
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }

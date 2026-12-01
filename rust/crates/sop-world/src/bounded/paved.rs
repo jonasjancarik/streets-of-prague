@@ -1,0 +1,379 @@
+//! Optional Source paved area layers. Existing ground/support/IR are never rewritten.
+use super::*;
+mod index;
+use crate::pavement_laying::{PreparationBudget, sum_bytes};
+const OUTPUT: usize = 4 * 1024 * 1024;
+const SCRATCH: usize = 12 * 1024 * 1024;
+const WORK: u64 = 20_000_000;
+/// Source ground.layers ordering, including later currently-unrendered families.
+const AREAS: &[&str] = &[
+    "cover_asphalt",
+    "garden",
+    "lawn",
+    "park",
+    "meadow",
+    "ipr_lawn",
+    "ipr_grove",
+    "ipr_meadow",
+    "ipr_shrubs",
+    "ipr_bed",
+    "plot_dry",
+    "plot_lush",
+    "worn_edge",
+    "worn",
+    "orchard",
+    "wood",
+    "wood_clearing",
+    "pitch_site",
+    "pitch_tartan",
+    "pitch_sand",
+    "pitch_play",
+    "pitch_clay",
+    "pitch_grey",
+    "pitch_blue",
+    "pitch_green",
+    "pitch_red",
+    "pitch_turf",
+    "pitch",
+    "square",
+    "square_setts",
+    "square_asphalt",
+    "square_loose",
+    "pool",
+    "water",
+    "parking",
+];
+const ROADS: &[&str] = &[
+    "dirt",
+    "path",
+    "pavement_asphalt",
+    "pavement",
+    "sett",
+    "road",
+    "trambed",
+];
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Error {
+    Unbudgeted,
+    Limit,
+    Preparation,
+    Cancelled,
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Stats {
+    pub source_triangles: usize,
+    pub index_bytes: usize,
+    pub candidates: usize,
+    pub polygons: usize,
+    pub triangles: usize,
+    pub bytes: usize,
+    pub work: u64,
+    pub work_cap: u64,
+    pub parent_clip_work: Option<u64>,
+    pub combined_clip_work: Option<u64>,
+    pub scratch_bound: usize,
+    pub phase_peak: usize,
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Receipt {
+    pub error: Option<Error>,
+    pub stats: Stats,
+    pub road_laying: Option<crate::pavement_laying::Receipt>,
+    pub square_laying: Option<crate::pavement_laying::Receipt>,
+}
+fn kind(name: &str) -> Option<([f32; 3], crate::MaterialFamily)> {
+    use crate::MaterialFamily::*;
+    let (c, f) = match name {
+        "cover_asphalt" => ([110, 113, 116], AreaAsphalt),
+        "square_setts" => ([156, 149, 138], AreaSetts),
+        "square_asphalt" => ([98, 98, 100], AreaAsphalt),
+        "parking" => ([106, 105, 104], AreaAsphalt),
+        _ => return None,
+    };
+    Some((c.map(crate::linear), f))
+}
+fn area_triangle(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3]) -> Result<()> {
+    const MAX: usize = (OUTPUT - 256 * 1024) / std::mem::size_of::<crate::Vertex>();
+    ensure!(mesh.vertices.len() + 3 <= MAX, "paved output limit");
+    if mesh.vertices.capacity() < mesh.vertices.len() + 3 {
+        let n = (mesh.vertices.capacity().max(64) * 2).min(MAX);
+        let mut next = Vec::new();
+        next.try_reserve_exact(n)?;
+        ensure!(next.capacity() <= MAX, "paved allocation capacity");
+        next.append(&mut mesh.vertices);
+        mesh.vertices = next;
+    }
+    mesh.triangle(t.map(|p| point([p[0], p[1]], p[2])), color);
+    for v in mesh.vertices.iter_mut().rev().take(3) {
+        v.normal = [0., 1., 0.];
+    }
+    Ok(())
+}
+impl World {
+    pub(super) fn paved_areas(
+        &self,
+        budget: Option<Result<PreparationBudget, crate::pavement_laying::Error>>,
+        live: usize,
+        captured: bool,
+        ground: &Mesh,
+        parent_work: Option<u64>,
+        cancel: &dyn Fn() -> bool,
+    ) -> (Mesh, Receipt) {
+        let mut receipt = Receipt::default();
+        let mut phase_admitted = false;
+        let work_cap = WORK.min(100_000_000u64.saturating_sub(parent_work.unwrap_or(0)));
+        receipt.stats.work_cap = work_cap;
+        receipt.stats.parent_clip_work = parent_work;
+        let result = (|| -> Result<Mesh> {
+            let b = budget
+                .ok_or_else(|| anyhow::anyhow!("unbudgeted"))?
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let phase = b
+                .phase_base
+                .max(sum_bytes([live, b.external_bytes]).map_err(|e| anyhow::anyhow!("{e:?}"))?);
+            receipt.stats.phase_peak = phase
+                .checked_add(OUTPUT + SCRATCH)
+                .context("paved phase overflow")?;
+            ensure!(
+                receipt.stats.phase_peak <= 384 * 1024 * 1024,
+                "paved phase limit"
+            );
+            phase_admitted = true;
+            let mut output = Mesh::default();
+            ensure!(
+                ground.vertices.len().is_multiple_of(3) && ground.vertices.len() <= 262144,
+                "paved complete ground bound"
+            );
+            receipt.stats.source_triangles = ground.vertices.len() / 3;
+            let index = index::Index::prepare(ground, &mut receipt.stats.work, work_cap, cancel)?;
+            receipt.stats.index_bytes = index.bytes();
+            let mut nearby = Vec::new();
+            for tile in &self.tiles {
+                for (order, &name) in AREAS.iter().enumerate() {
+                    let Some((color, family)) = kind(name) else {
+                        continue;
+                    };
+                    if captured && name == "parking" {
+                        continue;
+                    }
+                    let polys = tile.metadata.areas.get(name).map_or(&[][..], Vec::as_slice);
+                    for (i, p) in polys.iter().enumerate() {
+                        ensure!(!cancel(), "paved cancelled");
+                        receipt.stats.polygons += 1;
+                        ensure!(
+                            p.iter().map(Vec::len).sum::<usize>() <= 8192,
+                            "paved polygon corners"
+                        );
+                        ensure!(receipt.stats.polygons <= 4096, "paved polygon limit");
+                        let mut bounds = [
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            f64::NEG_INFINITY,
+                            f64::NEG_INFINITY,
+                        ];
+                        for q in p.iter().flatten() {
+                            ensure!(q.iter().all(|v| v.is_finite()), "paved source point");
+                            bounds = [
+                                bounds[0].min(q[0]),
+                                bounds[1].min(q[1]),
+                                bounds[2].max(q[0]),
+                                bounds[3].max(q[1]),
+                            ];
+                        }
+                        let (mut authored, scans) = physics::coverage(
+                            std::iter::once(p),
+                            &[],
+                            Some(cancel),
+                            work_cap - receipt.stats.work,
+                            Some(bounds),
+                        )?;
+                        receipt.stats.work += scans;
+                        let mut candidates = Vec::new();
+                        index.query(bounds, &mut nearby, &mut receipt.stats.work, cancel)?;
+                        receipt.stats.candidates += nearby.len();
+                        for &id in &nearby {
+                            let tri: &[crate::Vertex; 3] = ground.vertices
+                                [id as usize * 3..id as usize * 3 + 3]
+                                .try_into()
+                                .expect("validated ground index");
+                            let t = tri.map(|v| {
+                                [
+                                    f64::from(v.position[0]),
+                                    -f64::from(v.position[2]),
+                                    f64::from(v.position[1]),
+                                ]
+                            });
+                            physics::push(&mut candidates, t)?;
+                        }
+                        let mut input = Vec::new();
+                        authored.intersect_source_cancellable(&candidates, Some(cancel), |t| {
+                            ensure!(input.len() < 16384, "paved intersection triangles");
+                            physics::push(&mut input, t)
+                        })?;
+                        receipt.stats.work = receipt
+                            .stats
+                            .work
+                            .checked_add(authored.work())
+                            .context("paved ground work overflow")?;
+                        ensure!(receipt.stats.work < work_cap, "paved ground work limit");
+                        drop(authored);
+                        drop(candidates);
+                        let mut bounds = [
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            f64::NEG_INFINITY,
+                            f64::NEG_INFINITY,
+                        ];
+                        for p in input.iter().flatten() {
+                            bounds = [
+                                bounds[0].min(p[0]),
+                                bounds[1].min(p[1]),
+                                bounds[2].max(p[0]),
+                                bounds[3].max(p[1]),
+                            ];
+                        }
+                        if input.is_empty() {
+                            continue;
+                        }
+                        // Same-family overlaps are emitted once, in source polygon order. Higher
+                        // Source areas and actual roads win; bridge shadow footprints never erase earth.
+                        let later =
+                            polys[i + 1..]
+                                .iter()
+                                .chain(AREAS[order + 1..].iter().flat_map(|k| {
+                                    tile.metadata.areas.get(*k).into_iter().flatten()
+                                }))
+                                .chain(ROADS.iter().flat_map(|k| {
+                                    tile.metadata.roads.get(*k).into_iter().flatten()
+                                }));
+                        let (mut mask, scans) = physics::coverage(
+                            later,
+                            &[],
+                            Some(cancel),
+                            work_cap - receipt.stats.work,
+                            Some(bounds),
+                        )?;
+                        receipt.stats.work += scans;
+                        let first = output.vertices.len();
+                        mask.clip_source_cancellable(&input, Some(cancel), |t| {
+                            ensure!(
+                                output.vertices.len() + 3
+                                    <= OUTPUT / std::mem::size_of::<crate::Vertex>(),
+                                "paved output limit"
+                            );
+                            area_triangle(&mut output, t, color)
+                        })?;
+                        receipt.stats.work = receipt
+                            .stats
+                            .work
+                            .checked_add(mask.work())
+                            .context("paved work overflow")?;
+                        ensure!(receipt.stats.work <= work_cap, "paved aggregate work limit");
+                        if output.vertices.len() > first {
+                            output.materials.try_reserve(1)?;
+                            output.materials.push(crate::MaterialRange {
+                                vertices: first..output.vertices.len(),
+                                family,
+                            });
+                        }
+                    }
+                }
+            }
+            ensure!(!cancel(), "paved cancelled");
+            receipt.stats.scratch_bound = SCRATCH;
+            receipt.stats.triangles = output.vertices.len() / 3;
+            if !output.vertices.is_empty() {
+                output.double_sided.try_reserve_exact(1)?;
+                output.double_sided.push(0..output.vertices.len());
+            }
+            crate::render_roles::mark(&mut output, crate::render_roles::Role::GroundOverlay)?;
+            receipt.stats.bytes = crate::pavement_laying::mesh_bytes(&output);
+            ensure!(receipt.stats.bytes <= OUTPUT, "paved retained output limit");
+            Ok(output)
+        })();
+        match result {
+            Ok(mesh) => {
+                receipt.stats.combined_clip_work =
+                    parent_work.and_then(|w| w.checked_add(receipt.stats.work));
+                (mesh, receipt)
+            }
+            Err(e) => {
+                receipt.error = Some(if cancel() {
+                    Error::Cancelled
+                } else if budget.is_none() {
+                    Error::Unbudgeted
+                } else if !phase_admitted {
+                    Error::Limit
+                } else {
+                    Error::Preparation
+                });
+                #[cfg(test)]
+                eprintln!("optional Source paved areas refused: {e:#}");
+                let _ = e;
+                (Mesh::default(), receipt)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bridge_source_tests::{Files, ready};
+    use super::*;
+    use crate::{AssetSource, tile_job::TileBytes};
+    #[test]
+    fn actual_area_refusal_keeps_world_and_ground_owned() -> Result<()> {
+        let files = Files(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/data/ujezd_now"),
+        );
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let p = ready(TileBytes::fetch(
+            &files,
+            &index,
+            crate::streaming::TileId(2, 1),
+        ))?
+        .build(index)?;
+        let mut ground = Mesh::default();
+        for c in p
+            .chunks
+            .iter()
+            .filter(|c| c.role == crate::render_roles::Role::GroundBase)
+        {
+            for &i in &c.indices {
+                ground.vertices.push(c.vertices[i as usize]);
+            }
+        }
+        let before = crate::asset_hash::sha256(bytemuck::cast_slice(&ground.vertices));
+        let cells = p.world.cells.clone();
+        for (budget, cancelled) in [
+            (None, false),
+            (
+                Some(Ok(PreparationBudget {
+                    external_bytes: 0,
+                    phase_base: 384 * 1024 * 1024,
+                })),
+                false,
+            ),
+            (
+                Some(Ok(PreparationBudget {
+                    external_bytes: 0,
+                    phase_base: 0,
+                })),
+                true,
+            ),
+        ] {
+            let (out, r) = p
+                .world
+                .paved_areas(budget, 0, false, &ground, None, &|| cancelled);
+            assert!(r.error.is_some() && out.vertices.is_empty());
+            assert_eq!(
+                before,
+                crate::asset_hash::sha256(bytemuck::cast_slice(&ground.vertices))
+            );
+            assert_eq!(cells, p.world.cells);
+        }
+        Ok(())
+    }
+}
