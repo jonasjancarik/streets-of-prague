@@ -1,6 +1,6 @@
 # Native English/Czech gameplay HUD
 
-`native_game_hud::State::rows(Input)` replaces only the final ordinary gameplay
+`native_game_hud::State::rows(Input)` is connected to the final ordinary gameplay
 text branch in Main. It reads no files, clocks, preferences, Game or backend; the
 host passes the already cached pause-menu `status().language` and actual facts.
 It owns no gameplay, save, audio or timer state. Existing menus and stop boards
@@ -19,8 +19,10 @@ real owner. Native resource/debug enum names are not printed as player errors.
 Source `cs.ts` supplies Physical/Fyzikální, camera names, Run/Běh and Jump/Skok.
 The native keyboard instructions, bounded host statuses and save-receipt wording
 are explicitly native translations. Existing Czech bitmap accents are reused.
-No assets, fonts, Main or renderer changes are included here; actual integrated
-picture acceptance remains with the integration owner.
+The host now maps its actual actor, flight, readiness, audio, clock, money, save
+and radio state into the helper. It uses the same canonical language read at
+startup as the menus. No assets, fonts or renderer changes are needed. Strict
+integrated native all-target Clippy passes; actual picture acceptance is pending.
 
 The helper's key uses fixed-size bounded area/station text and displayed numeric
 buckets. Identical and display-equivalent frames reuse row storage and skip

@@ -13,11 +13,8 @@ use tokio::io::AsyncReadExt;
 pub struct Prepared {
     pub bodies: Arc<PreparedNearTraffic>,
     pub drivers: Result<Arc<PreparedTrafficDrivers>, String>,
-    /// Complete cold geometry only. It never replaces bodies in the Phong bank.
-    #[allow(
-        dead_code,
-        reason = "CPU preparation staged for the explicit future formed material family"
-    )]
+    /// Complete geometry and genuine source instrument pixels, retained for
+    /// cold GPU preparation and recovery. No resource work on ordinary frames.
     pub formed_sedan_cpu: Result<Arc<PreparedFormedSedan>, String>,
 }
 async fn cache_bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
@@ -50,7 +47,12 @@ pub async fn prepare(path: &Path, assets: &impl AssetSource) -> Result<Box<Prepa
         let cache = cache_bytes(&path.with_file_name("formed-sedan-v1.bin"), LIMIT).await?;
         let formed = assets.read("sedan-street.glb").await?;
         let upholstery = assets.read_optional("sedan-upholstery.webp").await?;
-        PreparedFormedSedan::decode(&cache, &cars, &formed, upholstery.as_deref()).map(Arc::new)
+        let mut prepared =
+            PreparedFormedSedan::decode(&cache, &cars, &formed, upholstery.as_deref())?;
+        prepared.attach_instruments(Arc::new(
+            sop_world::models::formed_sedan::textures::InstrumentTexture::from_embedded()?,
+        ))?;
+        Ok::<_, anyhow::Error>(Arc::new(prepared))
     }
     .await
     .map_err(|e| format!("{e:#}"));

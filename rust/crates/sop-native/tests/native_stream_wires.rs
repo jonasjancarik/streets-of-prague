@@ -224,6 +224,21 @@ fn failed_fetch_is_bounded_permanent_and_shared_job_slots_include_pending_fine()
     state.reconcile(&cache).unwrap();
     assert!(state.plan(&cache).unwrap().is_none());
     assert!(state.status()["permanent_errors"].as_u64().unwrap() > 0);
+    // Transport failures stay parked until a real explicit Retry, then the
+    // unchanged actual source can complete against the original home World.
+    assert_eq!(state.retry_failures(&cache), 1);
+    assert_eq!(state.retry_failures(&cache), 0);
+    let plan = state.plan(&cache).unwrap().unwrap();
+    let ticket = plan.ticket();
+    let permit = cache.reserve_temporary_cpu(plan.temporary_bytes()).unwrap();
+    let work = state.start(&cache, plan, permit).unwrap();
+    let bytes = immediate(TileBytes::fetch(&a, &work.index(), ticket.tile)).unwrap();
+    let mut candidate = state.complete(&cache, work.prepare(bytes));
+    assert!(candidate.receipt().is_some());
+    candidate.release_reservation();
+    assert!(cache.add_fine_cpu_bytes(ticket, candidate.bytes()));
+    state.publish(&cache, candidate).unwrap();
+    assert!(state.receipt(&cache, ticket).is_some());
 }
 
 #[test]

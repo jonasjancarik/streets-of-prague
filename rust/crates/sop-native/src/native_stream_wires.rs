@@ -255,7 +255,7 @@ impl<P> Work<P> {
         Arc::clone(&self.plan.index)
     }
     pub fn expected_encoded_limit(&self) -> usize {
-        self.plan.encoded
+        self.plan.expected_encoded_limit()
     }
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancel)
@@ -438,6 +438,26 @@ impl State {
                 message: "shared fine-wire job/CPU budget unavailable".into(),
             });
         }
+    }
+    /// An explicit host Retry may retry a transient transport/worker failure.
+    /// It never loops on malformed immutable source or acknowledges live work.
+    pub fn retry_failures(&mut self, cache: &Cache<PreparedTile>) -> usize {
+        let mut count = 0;
+        for row in &mut self.rows {
+            if row.permanent
+                && row.home.current(cache)
+                && row
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| matches!(e.kind, "fetch" | "worker"))
+            {
+                row.permanent = false;
+                row.error = None;
+                row.attempt = None;
+                count += 1;
+            }
+        }
+        count
     }
     pub fn gpu_reset(&mut self) {
         for r in &mut self.rows {

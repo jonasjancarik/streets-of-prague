@@ -36,6 +36,14 @@ pub struct Streaming {
     ready: bool,
     sources: Option<Arc<sop_world::tile_sources::TileSources>>,
     joined: u64,
+    wires: crate::native_stream_wires::State,
+    wire_revision: u64,
+    wire_backpressure: Option<&'static str>,
+}
+impl Drop for Streaming {
+    fn drop(&mut self) {
+        self.wires.cancel_all();
+    }
 }
 impl Streaming {
     pub fn joined(&self) -> u64 {
@@ -176,6 +184,8 @@ impl Streaming {
         cache.finish(ticket, Ok((seed, bytes)));
         let mut navigation = crate::navigation::Navigation::default();
         navigation.queue(ticket);
+        let mut wires = crate::native_stream_wires::State::new()?;
+        wires.reconcile(&cache)?;
         Ok(Self {
             cache,
             coverage,
@@ -200,6 +210,9 @@ impl Streaming {
             ready: false,
             sources,
             joined: 1,
+            wires,
+            wire_revision: 1,
+            wire_backpressure: None,
         })
     }
     pub fn invalidate(&mut self) {
@@ -247,20 +260,35 @@ impl Streaming {
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
         {
-            let demand = actor_demands(
+            let mut demand = actor_demands(
                 &self.coverage,
                 game,
                 StreamView { eye, load_target },
                 city,
                 options,
             )?;
+            // Optional wall anchors can cross a source tile edge. They may use
+            // spare residency only; they never displace actor/camera demand.
+            let mut wanted: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
+            for neighbor in self.wires.neighbor_demands(&self.cache) {
+                if wanted.contains(&neighbor.tile) || wanted.len() >= 49 {
+                    continue;
+                }
+                wanted.insert(neighbor.tile);
+                demand.push(neighbor);
+            }
             for ticket in self.cache.reconcile(demand)? {
                 self.geometry_changed();
                 self.navigation.retire(ticket);
                 self.uploads.remove(&ticket);
+                self.wires.retire(ticket);
                 renderer.retire_tile(ticket);
             }
             self.last_demand = Some(Instant::now());
+        }
+        if self.wire_revision != self.joined {
+            self.wires.reconcile(&self.cache)?;
+            self.wire_revision = self.joined;
         }
         if let Some(ticket) = self.navigation.next_ticket() {
             let began = Instant::now();
@@ -271,7 +299,10 @@ impl Streaming {
                 Some(self.navigation.retained_graph_bytes()),
             );
         }
-        for ticket in self.cache.requests() {
+        for ticket in self
+            .cache
+            .requests_with_external_jobs(self.wires.pending_jobs())
+        {
             let source = self.source.clone();
             let index = self.index.clone();
             let proxy = proxy.clone();
@@ -303,6 +334,7 @@ impl Streaming {
                 ));
             });
         }
+        self.start_wire_job(runtime, proxy)?;
         let mut bytes_left = 4 * 1024 * 1024;
         let mut ready: Vec<_> = self
             .cache
@@ -366,6 +398,7 @@ impl Streaming {
                 break;
             }
         }
+        self.upload_wires(renderer, &mut bytes_left)?;
         let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {
             game.camera.fresh = true;
@@ -402,6 +435,8 @@ impl Streaming {
     }
     pub fn retry(&mut self) {
         self.navigation.retry();
+        self.wires.retry_failures(&self.cache);
+        self.wire_backpressure = None;
         let ids: Vec<_> = self
             .cache
             .residents()
@@ -424,7 +459,136 @@ impl Streaming {
     }
     pub fn device_reset(&mut self) {
         self.uploads.clear();
+        self.wires.gpu_reset();
         self.cache.reset_render();
+    }
+    pub fn wire_status(&self) -> serde_json::Value {
+        serde_json::json!({"cpu":self.wires.status(), "backpressure":self.wire_backpressure})
+    }
+    fn start_wire_job(
+        &mut self,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &EventLoopProxy<Event>,
+    ) -> Result<()> {
+        // Fine work starts after the existing coarse queue drains, sharing its
+        // two-worker limit. New coarse demand can still use the remaining slot.
+        if self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
+            return Ok(());
+        }
+        let Some(plan) = self.wires.plan(&self.cache)? else {
+            return Ok(());
+        };
+        let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes()) else {
+            self.wires.budget_refused(plan.ticket());
+            self.wire_backpressure = Some("shared CPU budget");
+            return Ok(());
+        };
+        let work = self.wires.start(&self.cache, plan, permit)?;
+        self.wire_backpressure = None;
+        let key = work.completion_key();
+        let source = self.source.clone();
+        let proxy = proxy.clone();
+        runtime.spawn(async move {
+            let fetched = async {
+                anyhow::ensure!(!work.cancelled(), "fine-wire fetch cancelled");
+                let bounded = crate::native_wire_assets::Bounded::new(
+                    &source,
+                    work.ticket().tile,
+                    work.expected_encoded_limit(),
+                    work.cancel_flag(),
+                )?;
+                TileBytes::fetch(&bounded, &work.index(), work.ticket().tile).await
+            }
+            .await;
+            let result = match fetched {
+                Ok(bytes) => tokio::task::spawn_blocking(move || work.prepare(bytes))
+                    .await
+                    .map_err(|e| format!("fine-wire worker: {e}")),
+                Err(error) => Ok(work.fetch_failed(error)),
+            };
+            let event = match result {
+                Ok(done) => Event::StreamWires(Box::new(done)),
+                Err(error) => Event::StreamWiresFailed(key, error),
+            };
+            let _ = proxy.send_event(event);
+        });
+        Ok(())
+    }
+    pub fn complete_wires(
+        &mut self,
+        done: crate::native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>,
+    ) -> Result<bool> {
+        let mut candidate = self.wires.complete(&self.cache, done);
+        let ticket = candidate.ticket();
+        let bytes = candidate.bytes();
+        let ready = candidate.receipt().is_some();
+        if let Some(error) = candidate.error() {
+            tracing::debug!(?ticket, kind=error.kind, message=%error.message, "standing wire preparation refused");
+        }
+        // A single event owns this publication. Release temporary pins/staging
+        // before charging its retained CPU receipt under the same cache cap.
+        candidate.release_reservation();
+        let accepted = ready && self.cache.add_fine_cpu_bytes(ticket, bytes);
+        if accepted {
+            self.wires.publish(&self.cache, candidate)?;
+            self.wire_backpressure = None;
+        } else if ready {
+            self.wire_backpressure = Some("shared retained CPU budget");
+        }
+        self.invalidate(); // A coverage refusal may have discovered a neighbor.
+        Ok(accepted)
+    }
+    pub fn wire_worker_failed(
+        &mut self,
+        key: crate::native_stream_wires::CompletionKey,
+        error: String,
+    ) -> bool {
+        self.wires.worker_failed(&self.cache, key, error)
+    }
+    fn upload_wires(&mut self, renderer: &mut Renderer, bytes_left: &mut usize) -> Result<()> {
+        if !renderer.native_wires_ready() {
+            return Ok(());
+        }
+        loop {
+            let next = self
+                .wires
+                .uploads(&self.cache)
+                .find(|(ticket, _)| {
+                    self.cache
+                        .resident(ticket.tile)
+                        .is_some_and(|r| r.ticket == *ticket && r.readiness == Readiness::Coarse)
+                })
+                .map(|(ticket, receipt)| (ticket, Arc::clone(receipt)));
+            let Some((ticket, receipt)) = next else {
+                break;
+            };
+            let g = &receipt.geometry;
+            let geometry = sop_render::tram_wires::Geometry {
+                wires: &g.wires,
+                poles: &g.poles,
+                bounds: g.bounds,
+            };
+            let bytes = g.wires.len() * sop_render::tram_wires::WIRE_STRIDE as usize
+                + g.poles.len() * sop_render::tram_wires::POLE_STRIDE as usize;
+            if bytes > *bytes_left {
+                break;
+            }
+            if renderer.can_install_wire_tile(ticket, geometry).is_err() {
+                self.wire_backpressure = Some("standing wire GPU bank");
+                break;
+            }
+            if !self.cache.fine_ready(ticket, bytes) {
+                self.wire_backpressure = Some("shared GPU budget");
+                break;
+            }
+            renderer.install_wire_tile(ticket, geometry)?;
+            anyhow::ensure!(
+                self.wires.mark_uploaded(&self.cache, ticket),
+                "wire upload lost CPU owner"
+            );
+            *bytes_left -= bytes;
+        }
+        Ok(())
     }
 }
 

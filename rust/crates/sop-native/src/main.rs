@@ -21,6 +21,7 @@ mod native_departures;
 mod native_departures_io;
 mod native_follow;
 mod native_four_wheel_scene;
+mod native_game_hud;
 mod native_minimap;
 mod native_motion;
 mod native_motion_bridge;
@@ -36,9 +37,11 @@ mod native_restore_readiness;
 mod native_saved_games;
 mod native_stop_placement;
 mod native_stop_view;
+mod native_stream_wires;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
+mod native_wire_assets;
 mod navigation;
 mod presentation;
 mod profiling;
@@ -198,6 +201,8 @@ enum Event {
         sop_world::streaming::Ticket,
         Result<sop_world::tile_job::PreparedTile, String>,
     ),
+    StreamWires(Box<native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>>),
+    StreamWiresFailed(native_stream_wires::CompletionKey, String),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
@@ -239,6 +244,7 @@ struct CityView<'a> {
     height: u32,
     street: bool,
     lamps_on: bool,
+    weather: sop_core::weather::Conditions,
     player: Option<&'a sop_render::near_city_cars::player::DrivenInstance>,
 }
 struct Gpu {
@@ -251,6 +257,7 @@ struct Gpu {
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     near_traffic_error: Option<String>,
+    formed_sedan_error: Option<String>,
     traffic_driver_error: Option<String>,
 }
 impl Gpu {
@@ -347,6 +354,7 @@ struct App {
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_settings: native_audio_settings::Panel,
     pause_menu: native_pause_menu::Menu,
+    game_hud: native_game_hud::State,
     saved_games: native_saved_games::Panel,
     saved_io: Option<(u64, native_saved_games::Operation)>,
     saved_serial: u64,
@@ -386,6 +394,8 @@ struct App {
     city_ids: Option<sop_core::city_identity::CityIds>,
     near_traffic_source: Option<Arc<sop_world::models::near_traffic::PreparedNearTraffic>>,
     near_traffic_error: Option<String>,
+    formed_sedan_source: Option<Arc<sop_world::models::formed_sedan::PreparedFormedSedan>>,
+    formed_sedan_error: Option<String>,
     traffic_driver_source: Option<Arc<sop_world::models::traffic_drivers::PreparedTrafficDrivers>>,
     traffic_driver_error: Option<String>,
     near_instances: Vec<sop_render::near_city_cars::Instance>,
@@ -2906,6 +2916,7 @@ impl App {
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
+        let formed_sedan_source = self.formed_sedan_source.clone();
         let traffic_driver_source = self.traffic_driver_source.clone();
         let stop_sign_source = self.stop_sign_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
@@ -3154,6 +3165,13 @@ impl App {
                 } else {
                     None
                 };
+                if streamed {
+                    // Pipelines share this renderer's actual scene/light target.
+                    // Tile workers publish standing geometry only after coverage
+                    // and the unchanged cache budgets admit it.
+                    let ready = renderer.prepare_native_wires().await?;
+                    renderer.install_native_wires(ready)?;
+                }
                 if let Some(source) = stop_sign_source {
                     let ready = renderer.prepare_stop_signs(&source).await?;
                     renderer.install_stop_signs(ready, &source)?;
@@ -3172,6 +3190,7 @@ impl App {
                     renderer.install_ground_bags(ready, &source.parts)?;
                 }
                 let mut near_traffic_error=None;
+                let mut formed_sedan_error=None;
                 let mut traffic_driver_error=None;
                 if let Some(source)=near_traffic_source {
                     match renderer.prepare_near_city_cars(&source).await
@@ -3191,6 +3210,19 @@ impl App {
                             traffic_driver_error=Some(format!("{error:#}"));
                             tracing::warn!(%error,"near traffic drivers unavailable");
                         },
+                    }
+                }
+                if source_lighting && renderer.near_city_cars_ready()
+                    && let Some(source) = formed_sedan_source
+                {
+                    match renderer.prepare_formed_sedan(&source).await
+                        .and_then(|ready| renderer.install_formed_sedan(source, ready))
+                    {
+                        Ok(()) => {},
+                        Err(error) => {
+                            formed_sedan_error=Some(format!("{error:#}"));
+                            tracing::warn!(%error,"formed Sedan unavailable; retaining prepared source body");
+                        }
                     }
                 }
                 if immediate {
@@ -3228,6 +3260,7 @@ impl App {
                     display_source,
                     facade_atlas_source,
                     near_traffic_error,
+                    formed_sedan_error,
                     traffic_driver_error,
                 })
             }
@@ -3336,6 +3369,7 @@ impl App {
                     heading: p.h,
                     forward_speed: p.vx * p.h.cos() + p.vy * p.h.sin(),
                     angular_velocity: p.angular_velocity,
+                    occupied: !p.loose,
                     wheel_picture: p.wheel_picture.map(|p| {
                         sop_render::near_city_cars::WheelPicture {
                             steering: p.steering,
@@ -3346,7 +3380,7 @@ impl App {
                     }),
                 });
             }
-            gpu.renderer.update_city_cars_with_player(
+            gpu.renderer.update_city_cars_with_player_and_weather(
                 camera,
                 aspect,
                 sop_render::near_city_cars::NearView {
@@ -3355,6 +3389,10 @@ impl App {
                 },
                 scratch,
                 view.player,
+                sop_render::formed_sedan::Weather::new(
+                    view.weather.wet as f32,
+                    view.weather.snow as f32,
+                )?,
             )?;
             if gpu.renderer.near_city_drivers_ready() {
                 driver_roles.clear();
@@ -3399,6 +3437,7 @@ impl App {
             &mut self.near_instances,
             &mut self.traffic_driver_roles,
             CityView {
+                weather: self.progress.weather.conditions(),
                 player: self.controlled_view.packet(),
                 camera: self.camera,
                 width: dimensions.0,
@@ -3614,6 +3653,7 @@ impl App {
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
         record["hatch_active"] = r.hatch_active().into();
         record["detailed_avatar"] = self.detailed_avatar_status();
+        record["game_hud"] = self.game_hud_status();
         record["shared_lighting"] = self.lighting_status();
         record["retained_texture_bytes"] = r.retained_texture_bytes().into();
         record["capture_hdr_texture_bytes"] = source_capture_target
@@ -3650,6 +3690,7 @@ impl App {
             record["streaming"] = serde_json::to_value(stream.cache.counts())?;
             record["tile_sound"] = stream.sound_status();
             record["facades"] = stream.facade_status();
+            record["wires"] = self.wires_status();
             record["tiles"] = stream.cache.counts().coarse_ready.into();
             record["world_triangles"] = r.world_triangles().into();
         }
@@ -3707,9 +3748,36 @@ impl App {
             "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_buffer_bytes()),
             "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_texture_bytes())})
     }
+    fn game_hud_status(&self) -> serde_json::Value {
+        serde_json::json!({"language":self.pause_menu.status().language,
+            "revision":self.game_hud.revision(),"rows":native_game_hud::ROWS,"columns":native_game_hud::WIDTH,
+            "visible":self.mvp.is_some() && !self.audio_settings.is_open() && !self.saved_games.is_open()
+                && !self.pause_menu.is_open() && self.departures_hud.is_empty()})
+    }
+    fn wires_status(&self) -> serde_json::Value {
+        let mut status = self
+            .streaming
+            .as_ref()
+            .map_or_else(|| serde_json::json!({}), |s| s.wire_status());
+        status["requested"] = self.streaming.is_some().into();
+        status["gpu"] = serde_json::json!(
+            self.gpu
+                .as_ref()
+                .and_then(|g| g.renderer.native_wire_status())
+        );
+        status
+    }
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
             "prepared_cpu_bytes":self.near_traffic_source.as_ref().map(|p|p.retained_bytes()),
+            "formed_sedan":{"cache_error":self.formed_sedan_error,
+                "prepared_cpu_bytes":self.formed_sedan_source.as_ref().map(|p|p.retained_bytes()),
+                "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.formed_sedan_ready()),
+                "owns_source":self.gpu.as_ref().zip(self.formed_sedan_source.as_ref()).is_some_and(|(g,s)|g.renderer.formed_sedan_owns(s)),
+                "instances":self.gpu.as_ref().map(|g|g.renderer.formed_sedan_instance_count()),
+                "gpu_error":self.gpu.as_ref().and_then(|g|g.formed_sedan_error.as_deref()),
+                "gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_bytes()),
+                "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
             "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.near_city_cars_ready()),
             "gpu_error":self.gpu.as_ref().and_then(|g|g.near_traffic_error.as_deref()),
@@ -4200,122 +4268,75 @@ impl App {
             gpu.renderer
                 .hud(&self.departures_hud, gpu.config.width, gpu.config.height);
         } else {
-            gpu.renderer.hud(
-                &[
-                    format!(
-                        "{} - {}  {}",
-                        mvp.world.index.area.to_uppercase(),
-                        if self
-                            .streaming
-                            .as_ref()
-                            .is_some_and(|s| !s.can_tick_with_options(g, play_options))
-                        {
-                            "LOADING"
-                        } else if self.recovery.pending.is_some() {
-                            "HOSPITAL"
-                        } else if g.paused {
-                            "PAUSED"
-                        } else if self.recovery.state.wasted_t > 0. {
-                            "WASTED"
-                        } else if g.driving {
-                            "PHYSICAL"
-                        } else if g.walker.flight.is_some() {
-                            "FLY"
-                        } else {
-                            "WALK"
-                        },
-                        if g.driving {
-                            format!("{:03.0} KM/H", c.speed() * 3.6)
-                        } else {
-                            String::new()
-                        }
-                    ),
-                    if let Some(f) = g.walker.flight {
-                        if f.open {
-                            "W/S DIVE/FLARE   A/D TURN".into()
-                        } else {
-                            "WASD AIR CONTROL   SPACE OPEN PARACHUTE".into()
-                        }
-                    } else if g.driving && g.car.two_wheel().is_some() {
-                        if g.car.logical_key() == "bike" {
-                            "W/S PEDAL   A/D STEER   SPACE BRAKE".into()
-                        } else {
-                            "W/S THROTTLE   A/D STEER   SPACE BRAKE".into()
-                        }
-                    } else {
-                        format!(
-                            "WASD MOVE   SHIFT RUN   SPACE {}",
-                            if g.driving { "HANDBRAKE" } else { "JUMP" }
-                        )
+            use native_game_hud::{Actor, Audio, Input, Phase, Radio, Save};
+            let phase = if self
+                .streaming
+                .as_ref()
+                .is_some_and(|s| !s.can_tick_with_options(g, play_options))
+            {
+                Phase::Loading
+            } else if self.recovery.pending.is_some() {
+                Phase::Hospital
+            } else if g.paused {
+                Phase::Paused
+            } else if self.recovery.state.wasted_t > 0. {
+                Phase::Wasted
+            } else {
+                Phase::Active
+            };
+            let actor = if !g.driving {
+                Actor::Foot
+            } else if c.logical_key() == "bike" {
+                Actor::Bike
+            } else if c.logical_key() == "moto" {
+                Actor::Moto
+            } else {
+                Actor::Car
+            };
+            let audio = if self.options.mute || !self.audio_preferences.effective_on() {
+                Audio::Muted
+            } else if self.audio_error.is_some() {
+                Audio::Unavailable
+            } else if self.sound.is_some() {
+                Audio::Ready
+            } else if self.audio_pending.is_some() {
+                Audio::AwaitingGesture
+            } else {
+                Audio::Loading
+            };
+            let radio_status = self.radio.as_ref().map(|live| live.status());
+            let radio = match radio_status.as_ref() {
+                None => Radio::Unavailable { can_tune: false },
+                Some(r) if r.native_gate.is_some() => Radio::Unavailable { can_tune: true },
+                Some(r) if r.failed_station.is_some() => Radio::Failed,
+                Some(r) => match r.station_id {
+                    Some(name) => Radio::Station {
+                        name,
+                        loading: r.loading_static,
                     },
-                    if g.walker.flight.is_some() {
-                        "P PAUSE   R RESET".into()
-                    } else if g.driving && g.car.two_wheel().is_some() {
-                        format!(
-                            "E DISMOUNT {}   P PAUSE",
-                            g.car.logical_key().to_uppercase()
-                        )
-                    } else {
-                        format!(
-                            "E {}   P PAUSE   R {}",
-                            if g.driving {
-                                "EXIT CAR"
-                            } else if self.options.cycles {
-                                "ENTER VEHICLE"
-                            } else {
-                                "ENTER CAR"
-                            },
-                            if g.driving && self.radio.is_some() {
-                                "RADIO"
-                            } else {
-                                "RESET"
-                            }
-                        )
-                    },
-                    if self.streaming.is_some() {
-                        "Q HORN   M MUTE   F10 AUDIO   1 TPV  2 TOP  3 EYE".into()
-                    } else {
-                        "RIGHT MOUSE ORBIT   C CENTRE   1 TPV  2 TOP  3 EYE".into()
-                    },
-                    format!(
-                        "{} {:02.0}:{:02.0}   {:.0} KC{}",
-                        ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][clock.day() as usize],
-                        clock.hour(),
-                        clock.minute(),
-                        progress_hud.rounded_money,
-                        if progress_hud.health_visible {
-                            format!("   HP {:.0}", progress_hud.hp)
-                        } else {
-                            String::new()
-                        }
-                    ),
-                    self.saves.message.clone(),
-                    if g.driving && g.car.two_wheel().is_none() {
-                        if let Some(live) = &self.radio {
-                            let radio = live.status();
-                            if let Some(gate) = radio.native_gate {
-                                format!("RADIO UNAVAILABLE {gate:?}").to_uppercase()
-                            } else if radio.failed_station.is_some() {
-                                "RADIO FAILED   R NEXT".into()
-                            } else if let Some(station) = radio.station_id {
-                                format!(
-                                    "RADIO {}{}   SHIFT R PREV",
-                                    station.to_uppercase(),
-                                    if radio.loading_static { " LOADING" } else { "" }
-                                )
-                            } else {
-                                "RADIO OFF   R NEXT".into()
-                            }
-                        } else {
-                            "RADIO UNAVAILABLE".into()
-                        }
-                    } else {
-                        String::new()
-                    },
-                ],
-                gpu.config.width,
-                gpu.config.height,
-            );
+                    None => Radio::Off,
+                },
+            };
+            let rows = self.game_hud.rows(Input {
+                lang: self.pause_menu.status().language,
+                area: &mvp.world.index.area,
+                phase,
+                actor,
+                flight: g.walker.flight.map(|f| f.open),
+                speed_kmh: c.speed() * 3.6,
+                enter_vehicle: self.options.cycles,
+                streaming: self.streaming.is_some(),
+                view: g.view,
+                audio,
+                day: clock.day() as u8,
+                hour: clock.hour() as u8,
+                minute: clock.minute() as u8,
+                rounded_money: progress_hud.rounded_money,
+                hp: progress_hud.health_visible.then_some(progress_hud.hp),
+                save: Save::from_message(&self.saves.message),
+                radio,
+            });
+            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
@@ -4505,6 +4526,8 @@ impl App {
             value["hud"] = self.gpu.as_ref().map(|g|serde_json::json!({"state":g.renderer.hud_status(),"cpu_bytes":g.renderer.retained_hud_cpu_bytes()})).into();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
+            value["wires"] = self.wires_status();
+            value["game_hud"] = self.game_hud_status();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_displays_ready(),"gpu_bytes":gpu.renderer.retained_native_display_bytes(),"chunks":gpu.renderer.world_display_chunks(),
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
@@ -5166,6 +5189,10 @@ impl ApplicationHandler<Event> for App {
                     match source {
                         Ok(source) => {
                             self.near_traffic_source = Some(source.bodies);
+                            match source.formed_sedan_cpu {
+                                Ok(formed) => self.formed_sedan_source = Some(formed),
+                                Err(error) => self.formed_sedan_error = Some(error),
+                            }
                             match source.drivers {
                                 Ok(drivers) => self.traffic_driver_source = Some(drivers),
                                 Err(error) => {
@@ -5239,6 +5266,27 @@ impl ApplicationHandler<Event> for App {
                     self.audio_request(self.audio_clock.start());
                 }
                 self.initialize();
+            }
+            Event::StreamWires(done) => {
+                if let Some(stream) = &mut self.streaming {
+                    match stream.complete_wires(*done) {
+                        Ok(accepted) => self
+                            .profiler
+                            .marker("wire_result", serde_json::json!({"accepted":accepted})),
+                        Err(error) => {
+                            self.fail(event_loop, format!("wire publication: {error:#}"));
+                        }
+                    }
+                }
+            }
+            Event::StreamWiresFailed(key, error) => {
+                if let Some(stream) = &mut self.streaming {
+                    let accepted = stream.wire_worker_failed(key, error);
+                    self.profiler.marker(
+                        "wire_worker_failure",
+                        serde_json::json!({"ticket":key.ticket(),"accepted":accepted}),
+                    );
+                }
             }
             Event::StreamTile(ticket, result) => {
                 if let Some(stream) = &mut self.streaming {
@@ -5846,6 +5894,7 @@ impl ApplicationHandler<Event> for App {
                     &mut self.near_instances,
                     &mut self.traffic_driver_roles,
                     CityView {
+                        weather: self.progress.weather.conditions(),
                         player: self.controlled_view.packet(),
                         camera: self.camera,
                         width: dimensions.0,
@@ -6484,6 +6533,7 @@ fn main() -> Result<()> {
         audio_preference_receipt: None,
         audio_settings: Default::default(),
         pause_menu: native_pause_menu::Menu::default(),
+        game_hud: Default::default(),
         saved_games: Default::default(),
         saved_io: None,
         saved_serial: 0,
@@ -6523,6 +6573,8 @@ fn main() -> Result<()> {
         city_ids: None,
         near_traffic_source: None,
         near_traffic_error: None,
+        formed_sedan_source: None,
+        formed_sedan_error: None,
         traffic_driver_source: None,
         traffic_driver_error: None,
         near_instances: Vec::with_capacity(1024),
@@ -6569,6 +6621,9 @@ fn main() -> Result<()> {
         ready_ms: None,
         frame_times: Vec::new(),
     };
+    let language = native_pause_menu::language::read(app.audio_preferences.radio_store());
+    app.pause_menu.set_language(language);
+    app.saved_games.set_language(language);
     event_loop.run_app(&mut app)?;
     if let Some(path) = &app.options.metrics_out {
         if let Some(gpu) = &app.gpu {
@@ -6594,6 +6649,7 @@ fn main() -> Result<()> {
         if let Some(stream) = &app.streaming {
             metadata["streaming"] = serde_json::to_value(stream.cache.counts())?;
             metadata["tile_sound"] = stream.sound_status();
+            metadata["wires"] = app.wires_status();
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
         metadata["detailed_avatar"] = detailed_avatar;

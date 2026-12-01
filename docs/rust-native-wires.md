@@ -2,8 +2,9 @@
 
 This is the Rust port of `src/wires.ts`: contact wires, sagging span wires, traction poles
 and wall rosettes, built for each tile from its real tram tracks and buildings. The slice
-covers only the standing wires and poles. Root still has to wire it into tile preparation,
-streaming and the renderer, then run the device scenario.
+covers only the standing wires and poles. Native tile preparation, bounded fine-job
+coordination and retained renderer installation are connected in source. Strict
+native application checks pass; the integrated release/device scenario is pending.
 
 ## Files
 
@@ -99,7 +100,11 @@ let wires = tram_wires::prepare(&source, &decks /* impl Decks */, |x, y| h_at(x,
   resources and allocates nothing; the carrier checks the `visit` path with a counting
   allocator.
 
-## Integration hunks for Root, in order
+## Initial component integration sketch (historical)
+
+This records the original component handoff. The actual native implementation
+uses the `NativeKnown` adapter and generation-owned host described below, rather
+than treating an analytic test sampler as the live world's height provider.
 
 1. `sop-world/src/lib.rs`: add `pub mod tram_wires;`. In
    `sop-world/tests/tram_wires.rs`, replace the `#[path]` module with
@@ -244,3 +249,40 @@ only the same home World owner already present in its cache payload; neighbor
 Worlds are never retained by the output.
 The focused regression confirms equal geometry over the same original World and
 refuses changed encoded heights or a foreign map owner without any coarse loss.
+
+## Native host and resource lifecycle
+
+The host retains one fine CPU receipt per actual tile ticket. A retry pins only
+the existing home World and the needed adjacent coverage; it does not rebuild
+or copy the coarse mesh. Publication checks home/neighbor tickets, component
+digests and World ownership. Retirement cancels the worker, while its slot and
+temporary memory stay charged until its completion or acknowledged failure.
+Only changed actual coverage retries a coverage refusal. Permanent source
+failures remain visible in diagnostics without a repeated IO loop. The ordinary
+explicit Retry action can retry transport/worker failures once; malformed
+immutable source is not silently retried. The real-cache lifecycle regression
+checks a failed fetch followed by explicit retry and successful same-World
+publication.
+
+Fine work shares the existing two-worker limit and 768 MiB native cache CPU cap.
+Its conservative temporary reservation covers the kernel's 256 MiB envelope,
+pinned inputs and bounded refetch allocation; it is released before charging the
+retained receipt. Refetch permits only the original tile's five possible encoded
+components, checking total length/capacity against its original admission. The
+standing bank additionally caps geometry at 64 MiB. Uploads share the existing
+4 MiB per-frame allowance and 512 MiB tile GPU cap. Missing detail keeps the
+collision/coarse tile usable. The cache's current fine marker certifies this
+connected family, rather than completion of every future world detail builder.
+
+The renderer prepares pipelines and shared light/fog bindings cold for the actual
+device, scene and sample count. Each ticket installs both streams together;
+retirement removes that exact ticket. GPU loss keeps the CPU receipts and
+reinstalls coarse pages and wires on the new renderer. Draw selection uses the
+camera frustum, and status/captures expose actual wire draws and triangles.
+Standing placement does not yet implement pole collision, knockdown or shadows.
+
+Four actual-cache lifecycle tests pass for same-World preparation, cancellation
+and memory in transit, stale/panic acknowledgments, shared worker limits and
+neighbor revalidation. Strict integrated native all-target Clippy also passes.
+The practical route observer has `--wire-check`; release/device evidence remains
+pending until that real rendered run completes.

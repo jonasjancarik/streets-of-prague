@@ -11,6 +11,7 @@ import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
+import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -21,6 +22,10 @@ const deviceLoss = process.argv.includes('--device-loss');
 const fast = process.argv.includes('--fast');
 const radioCheck = process.argv.includes('--radio-check');
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
+const wireCheck = process.argv.includes('--wire-check');
+const menuLang = option('menu-lang');
+const seedProfile = option('seed-profile');
+assert(!menuLang || menuLang === 'cs', 'this observer supports a canonical Czech menu preference');
 assert(!(fast && radioCheck), 'live radio requires real output and wall time');
 assert(!(radioCheck && occupiedRestoreCheck), 'select one occupied restore scenario');
 const expectedSamples = Number(option('samples') ?? 4);
@@ -28,6 +33,21 @@ const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${pro
 assert(!existsSync(out), 'fresh evidence only');
 mkdirSync(out, {recursive: true});
 const profile = join(out, 'profile');
+if(menuLang) {
+  mkdirSync(profile);
+  writeFileSync(join(profile,'kv-6c616e67.json'),menuLang); // Actual localStorage lang string, in this fresh owned profile only.
+}
+let seedHash;
+if(seedProfile) {
+  const raw=readFileSync(join(resolve(root,seedProfile),'kv-736176653a68616e643a31.json'));
+  assert(raw.length<=1024*1024,'source seed byte bound');
+  const seed=(await sourceValidator()).upgrade(JSON.parse(raw));
+  assert(seed&&seed.v===2&&seed.area==='ujezd'&&seed.car===null&&seed.clock===43200,
+    'supply a genuine noon on-foot Újezd hand:1 seed');
+  mkdirSync(profile,{recursive:true});
+  writeFileSync(join(profile,'kv-736176653a68616e643a31.json'),raw);
+  seedHash=createHash('sha256').update(raw).digest('hex');
+}
 const index = JSON.parse(readFileSync(join(root, 'public/data/ujezd_now/index.json')));
 const tileAt = (x, y) => `${Math.floor((x + index.origin[0]) / index.tile)}_${Math.floor((y + index.origin[1]) / index.tile)}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -46,7 +66,7 @@ function record(label, s = last) {
     ground: {ready: s.ground_ready, blocked: s.blocked, height: s.ground},
     follow: s.follow_camera, settings: s.audio_settings, audio: {device: s.audio.device,
       on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
-    preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material,
+    preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material, wires: s.wires,
     save: s.save, progress: s.progress});
 }
 const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walker.x, s.game.walker.y];
@@ -77,12 +97,20 @@ async function ready(label) {
     assert(!active.exited, active.log);
     const s = await call({op: 'status'});
     if (s.ready && s.graphics?.ready && !s.graphics.initializing && !s.restoring && s.ground_ready
-      && !s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted && !s.save.busy) {
+      && !s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted && !s.save.busy
+      && (!wireCheck || wireReady(s))) {
       valid(s); record(label, s); return s;
     }
     await sleep(50);
   }
   throw Error(`native readiness timeout: ${label}`);
+}
+function wireReady(s) {
+  const wire=s.wires, cpu=wire?.cpu;
+  const row=cpu?.rows?.find(r=>r.ticket.tile[0]===2&&r.ticket.tile[1]===2);
+  return wire?.gpu?.ready&&cpu?.profile==='NativeKnown'&&!cpu.pending_jobs
+    &&cpu.rows.every(r=>r.permanent||(r.cpu_ready&&r.uploaded))
+    &&row?.cpu_ready&&row.uploaded&&row.geometry?.wire_vertices>0&&row.geometry?.standing>0;
 }
 async function start(extra = []) {
   assert(!active, 'old owned child must retire before reload');
@@ -94,7 +122,8 @@ async function start(extra = []) {
   const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
     '--save-dir', profile, '--test-port', String(port), '--width', '960', '--height', '640',
-    ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []), ...extra];
+    ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []),
+    ...(seedProfile&&children.length===0?['--resume','hand:1']:[]), ...extra];
   const child = spawn(binary, args, {cwd: root, windowsHide: true,
     env: {...process.env, NO_COLOR: '1', RUST_LOG: 'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
   const a = active = {child, port, args, number: children.length, confirmed: false, exited: false, log: ''};
@@ -174,6 +203,11 @@ async function capture(name, view) {
     assert.equal(captured.capture_draw.world_stone_fallback_draws,0,'stone material unexpectedly used FlatLit');
   }
   if(view==='overhead')assert.equal(captured.capture_draw.world_stone_draws,0,'fine stone leaked into overhead');
+  if(wireCheck) {
+    assert(wireReady(captured),'standing source wires lost their real prepared tile/GPU owner');
+    if(name==='wire-third')assert(captured.capture_draw.tram_wire_draws>0
+      &&captured.capture_draw.tram_wire_triangles>0,'route capture has no actual wire draws');
+  }
 }
 async function saved(name) {
   await call({op: 'save', slot: name});
@@ -187,6 +221,24 @@ async function saved(name) {
     await sleep(30);
   }
   throw Error('manual save did not complete');
+}
+async function menuPreview() {
+  let s=await call({op:'pause_menu',action:'toggle'});
+  assert(s.game.paused&&s.pause_menu.state.language===menuLang);
+  await capture('pause-menu-cs');
+  for(let i=0;i<5&&s.pause_menu.state.selected!==2;i++)s=await call({op:'pause_menu',action:'down'});
+  assert.equal(s.pause_menu.state.selected,2);
+  await call({op:'pause_menu',action:'activate'});
+  const until=Date.now()+15000;
+  do {s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);
+  assert(s.saved_games?.state.open&&s.saved_games.operation==='Idle');
+  assert.equal(s.saved_games.state.language,menuLang);
+  assert(s.saved_games.state.entries>0,'actual saved-game summary absent');
+  await capture('saved-games-cs');
+  await call({op:'saved_games',action:'back'});
+  s=await call({op:'pause_menu',action:'close'});
+  assert(!s.game.paused&&!s.pause_menu.state.open&&!s.saved_games.state.open);
+  record('czech-menus-ordinary-actions',s);
 }
 // Actual connected directed drive edges: Zborovska S -> Petrinska E ->
 // Janackovo N -> Vitezna W -> Zborovska S. The old benchmark rectangle
@@ -370,6 +422,7 @@ try {
     peakSpeed = Math.max(peakSpeed, speed(s));
     if (frame % 600 === 0) { record(`drive-step-${frame}`, s); console.log(`route ${frame / 60}s: segment ${segment}, ${s.game.car.x.toFixed(1)},${s.game.car.y.toFixed(1)}`); }
     if (s.game.car.y > -48 && s.game.car.x > 55 && !existsSync(join(out, 'drive-eye.png'))) {
+      if(wireCheck)await capture('wire-third','third');
       await capture('drive-eye', 'eye'); await capture('drive-top', 'overhead');
       await call({op: 'view', view: 'third'}); s = await steps({}, 30);
     }
@@ -408,6 +461,7 @@ try {
   s = await steps();
   const foot = [...actor(s)];
   s = await saved('hand:1'); record('manual-hand1', s);
+  if(menuLang)await menuPreview();
   const progress = s.progress;
   const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
   const savedData = JSON.parse(readFileSync(savePath, 'utf8'));
@@ -426,7 +480,7 @@ try {
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
-    binary, binary_sha256: binaryHash, route, device_loss:deviceLoss, hdr_samples:expectedSamples,
+    binary, binary_sha256: binaryHash, route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
   console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);
