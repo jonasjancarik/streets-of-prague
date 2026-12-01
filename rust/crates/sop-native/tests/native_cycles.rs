@@ -28,6 +28,7 @@ use sop_core::{
     play::{Game, Ground, PlayOptions},
     traffic::traffic_wanted,
 };
+use std::cell::Cell;
 struct World {
     edge: bool,
 }
@@ -40,6 +41,25 @@ impl Ground for World {
     }
     fn ready(&self, x: f64, _: f64) -> bool {
         !self.edge || x < 20.
+    }
+}
+struct BagProbe<'a> {
+    world: &'a World,
+    bag: [f64; 2],
+    sampled: Cell<bool>,
+}
+impl Ground for BagProbe<'_> {
+    fn ready(&self, x: f64, y: f64) -> bool {
+        self.world.ready(x, y)
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.world.solid(x, y)
+    }
+    fn height(&self, x: f64, y: f64) -> f64 {
+        if [x, y] == self.bag {
+            self.sampled.set(true);
+        }
+        self.world.height(x, y)
     }
 }
 struct PresentationUnavailable;
@@ -84,6 +104,13 @@ fn frame<'a>(
 }
 #[test]
 fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases() {
+    cycle_contact_order(false);
+}
+#[test]
+fn after_bags_hook_failure_skips_both_passes_and_cannot_replay_the_partial_step() {
+    cycle_contact_order(true);
+}
+fn cycle_contact_order(fail_hook: bool) {
     let f: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cycle_admission.json"
     ))
@@ -216,7 +243,7 @@ fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases()
         )
         .unwrap();
     bridge
-        .collide_with_cycles(
+        .collide_owned_with_cycles_after_bags(
             &mut motion,
             &mut traffic,
             &mut game,
@@ -228,6 +255,15 @@ fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases()
                 wardrobe,
                 random: &mut r,
                 ready: &mut |_| true,
+            },
+            |input, host, traffic, motion| {
+                assert!(traffic.vehicle(id).unwrap().car.rider.is_some());
+                assert!(motion.loose().is_empty());
+                assert!(motion.events().is_empty());
+                assert_eq!(input.crowd.poses().len(), 1);
+                assert_eq!(input.crowd.poses()[0].id, civilian);
+                assert!(host.driving);
+                Ok(())
             },
         )
         .unwrap();
@@ -277,11 +313,47 @@ fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases()
     let available = ids.available();
     // The same CPU objects/leases survive pause/GPU-resource-only recreation.
     let before = serde_json::to_value(state.bag_poses()).unwrap();
+    let stamp = state.stamp();
+    game.paused = true;
     assert!(
         !motion
             .advance_loose_guarded(&world, 1. / 60., true)
             .unwrap()
     );
+    let receipt = bridge
+        .step_traffic_with_vehicles(
+            &drive,
+            &world,
+            &mut traffic,
+            &motion,
+            &mut frame(&game, &edges, &mut off),
+            &[],
+            &mut r,
+            admission,
+            &mut |_| true,
+        )
+        .unwrap();
+    assert!(!receipt.updated);
+    bridge
+        .collide_owned_with_cycles_after_bags(
+            &mut motion,
+            &mut traffic,
+            &mut game,
+            &world,
+            &mut state,
+            &mut cycles::Inputs {
+                crowd: &mut crowd,
+                graph: &walk,
+                wardrobe,
+                random: &mut r,
+                ready: &mut |_| true,
+            },
+            |_, _, _, _| panic!("held/initialization must not invoke the mission hook"),
+        )
+        .unwrap();
+    assert_eq!(state.stamp(), stamp);
+    assert_eq!(state.bags()[0].age, 0.);
+    game.paused = false;
     bridge
         .refresh_poses_with_cycles(&motion, &mut traffic, &world, &mut state)
         .unwrap();
@@ -298,6 +370,117 @@ fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases()
         json!({"traffic":traffic.status(),"bridge":bridge.status(&motion),"contacts":state.status(),"crowd":crowd.status(),"ids":ids.available()}),
         retained
     );
+    // The existing source bag samples real height BEFORE the mission boundary.
+    // No special Bag constructor is used: it came from the contact above.
+    let bag = state.bags()[0];
+    let probe = BagProbe {
+        world: &world,
+        bag: [bag.x, bag.y],
+        sampled: Cell::new(false),
+    };
+    motion
+        .advance_loose_guarded(&probe, 1. / 60., false)
+        .unwrap();
+    bridge
+        .step_traffic_with_vehicles(
+            &drive,
+            &probe,
+            &mut traffic,
+            &motion,
+            &mut frame(&game, &edges, &mut off),
+            &[],
+            &mut r,
+            admission,
+            &mut |_| true,
+        )
+        .unwrap();
+    crowd
+        .update_before_contacts(
+            &walk,
+            &probe,
+            &game,
+            &traffic,
+            &motion,
+            1. / 60.,
+            true,
+            1.,
+            false,
+            &mut r,
+            &mut |_, _| true,
+        )
+        .unwrap();
+    probe.sampled.set(false);
+    let mut calls = 0;
+    let result = bridge.collide_owned_with_cycles_after_bags(
+        &mut motion,
+        &mut traffic,
+        &mut game,
+        &probe,
+        &mut state,
+        &mut cycles::Inputs {
+            crowd: &mut crowd,
+            graph: &walk,
+            wardrobe,
+            random: &mut r,
+            ready: &mut |_| true,
+        },
+        |input, _, traffic, motion| {
+            calls += 1;
+            assert!(
+                probe.sampled.get(),
+                "actual bag height update precedes mission callback"
+            );
+            assert!(traffic.agents().is_empty());
+            assert_eq!(motion.loose()[0].vehicle().id(), id);
+            assert!(input.crowd.poses().iter().any(|p| p.id == event.person));
+            if fail_hook {
+                Err(native_motion_bridge::Error::BeforeContacts)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert_eq!(calls, 1);
+    assert_eq!(state.bags()[0].age, 1. / 60.);
+    assert!(state.events().is_empty(), "previous ejection not replayed");
+    if fail_hook {
+        assert!(matches!(
+            result,
+            Err(native_motion_bridge::Error::BeforeContacts)
+        ));
+        assert!(motion.events().is_empty());
+        assert!(bridge.fault().is_some());
+        let age = state.bags()[0].age;
+        let result = bridge.collide_owned_with_cycles_after_bags(
+            &mut motion,
+            &mut traffic,
+            &mut game,
+            &probe,
+            &mut state,
+            &mut cycles::Inputs {
+                crowd: &mut crowd,
+                graph: &walk,
+                wardrobe,
+                random: &mut r,
+                ready: &mut |_| true,
+            },
+            |_, _, _, _| {
+                calls += 1;
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(native_motion_bridge::Error::BeforeContacts)
+        ));
+        assert_eq!(calls, 1);
+        assert_eq!(state.bags()[0].age, age);
+        assert_eq!(motion.loose()[0].vehicle().id(), id);
+        assert!(ids.is_live(id) && ids.is_live(event.person));
+        return;
+    }
+    result.unwrap();
+    assert!(!motion.frame_pending());
     assert_eq!(
         bridge
             .presentation_readiness(&motion, &mut traffic, &world)

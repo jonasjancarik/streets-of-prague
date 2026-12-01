@@ -34,6 +34,13 @@ pub enum Error {
     Sequence,
     Ownership,
     Cycle(cycles::Error),
+    /// The caller retains its actual typed error/receipt. Bags may already have
+    /// advanced, so this boundary is fused and neither body pass may be retried.
+    #[allow(
+        dead_code,
+        reason = "Host installs the additive before-contact hook separately"
+    )]
+    BeforeContacts,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code, reason = "Host adopts presentation guard separately")]
@@ -85,6 +92,7 @@ impl std::fmt::Display for Error {
             Self::Sequence => f.write_str("native motion bridge phase mismatch"),
             Self::Ownership => f.write_str("duplicate native body ownership"),
             Self::Cycle(e) => write!(f, "{e}"),
+            Self::BeforeContacts => f.write_str("native before-contact callback failed"),
         }
     }
 }
@@ -481,7 +489,7 @@ impl NativeMotionBridge {
         game: &mut Game,
         world: &impl Ground,
     ) -> Result<(), Error> {
-        self.collide_impl(motion, traffic, game, world, None)
+        self.collide_impl(motion, traffic, game, world, None, |_, _, _, _| Ok(()))
     }
     #[allow(
         dead_code,
@@ -496,7 +504,14 @@ impl NativeMotionBridge {
         state: &mut cycles::NativeCycleContacts,
         input: &mut cycles::Inputs<'_>,
     ) -> Result<(), Error> {
-        self.collide_impl(motion, traffic, game, world, Some((state, input)))
+        self.collide_impl(
+            motion,
+            traffic,
+            game,
+            world,
+            Some((state, input)),
+            |_, _, _, _| Ok(()),
+        )
     }
     #[allow(clippy::too_many_arguments, dead_code)]
     pub fn collide_owned_with_cycles(
@@ -508,15 +523,59 @@ impl NativeMotionBridge {
         state: &mut cycles::NativeCycleContacts,
         input: &mut cycles::Inputs<'_>,
     ) -> Result<(), Error> {
-        self.collide_impl(motion, traffic, host, world, Some((state, input)))
+        self.collide_impl(
+            motion,
+            traffic,
+            host,
+            world,
+            Some((state, input)),
+            |_, _, _, _| Ok(()),
+        )
     }
-    fn collide_impl(
+    /// Source Crowd -> Bags -> missions -> both body passes. Only an actual
+    /// updated matching Traffic receipt runs the hook. Initialization/Held does
+    /// not age bags or call it; Root can update mission timers separately there.
+    /// Body owners are read-only during this callback, while the actual input
+    /// Crowd/RNG are exclusively reborrowed until the call returns.
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn collide_owned_with_cycles_after_bags<H: native_motion::HostBodies>(
         &mut self,
         motion: &mut NativeMotion,
         traffic: &mut NativeTraffic,
-        game: &mut impl native_motion::HostBodies,
+        host: &mut H,
+        world: &impl Ground,
+        state: &mut cycles::NativeCycleContacts,
+        input: &mut cycles::Inputs<'_>,
+        after_bags: impl FnOnce(
+            &mut cycles::Inputs<'_>,
+            &H,
+            &NativeTraffic,
+            &NativeMotion,
+        ) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.collide_impl(
+            motion,
+            traffic,
+            host,
+            world,
+            Some((state, input)),
+            after_bags,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn collide_impl<H: native_motion::HostBodies>(
+        &mut self,
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        game: &mut H,
         world: &impl Ground,
         cycles: Option<(&mut cycles::NativeCycleContacts, &mut cycles::Inputs<'_>)>,
+        after_bags: impl FnOnce(
+            &mut cycles::Inputs<'_>,
+            &H,
+            &NativeTraffic,
+            &NativeMotion,
+        ) -> Result<(), Error>,
     ) -> Result<(), Error> {
         if let Some(e) = self.fault {
             return Err(e);
@@ -538,17 +597,21 @@ impl NativeMotionBridge {
                     [g.walker.x, g.walker.y]
                 };
                 match state.begin_step(sequence, dt, eye, world, input) {
-                    Ok(mut effects) => motion
-                        .collide_owned(game, &mut Access(traffic), world, &mut effects)
+                    Ok(mut effects) => effects
+                        .with_inputs(|input| after_bags(input, game, traffic, motion))
                         .and_then(|()| {
-                            motion.collide_standing_owned(
-                                game,
-                                &mut Access(traffic),
-                                world,
-                                &mut effects,
-                            )
-                        })
-                        .map_err(Error::Motion),
+                            motion
+                                .collide_owned(game, &mut Access(traffic), world, &mut effects)
+                                .and_then(|()| {
+                                    motion.collide_standing_owned(
+                                        game,
+                                        &mut Access(traffic),
+                                        world,
+                                        &mut effects,
+                                    )
+                                })
+                                .map_err(Error::Motion)
+                        }),
                     Err(e) => Err(Error::Cycle(e)),
                 }
             } else {

@@ -60,6 +60,51 @@ NativeMotion CycleEffects receives the actual Key and owned Car. Both active and
 
 native_motion_bridge::cycles (child file native_cycle_contacts.rs) owns NativeCycleContacts, the genuine Bags and ThrowRider state. Inputs borrows NativeCrowd, WalkGraph, Wardrobe, gameplay RNG and actual person readiness. This is a source-effect adapter, not an always-Unready placeholder. Bridge.collide_with_cycles starts its strictly stamped begin_step after Crowd update, ages existing bags immediately before the body passes, executes actual ejections and latches failures. New bags stay age0. Event{car,person,bag} maps actual cycle ID to its new person lease for the host's once-only visual handoff. No audio, health, crime or police event is fabricated. bag_poses returns actual local bag_id/colour/model and source age/position; ground height is sampled only through the real NativeKnown world.
 
+### Mission boundary inside a cycle step
+
+Source `main.ts:2742–2745` orders Crowd, Bags, missions, then shooting and the
+body collision section. `collide_owned_with_cycles_after_bags` supplies the
+missing installed mission boundary without a second Bags clock:
+
+```rust,ignore
+bridge.collide_owned_with_cycles_after_bags(
+    motion, traffic, host, ground, cycle_contacts, cycle_inputs,
+    |inputs, host, traffic, motion| {
+        // Same real Crowd/RNG; these body owners are read-only for cargo lookup.
+        // Observe/acknowledge a runtime receipt even if the host call fails.
+        mission_host.update(inputs, host, traffic, motion)
+            .map_err(|original_error| { /* retain/log original error */
+                native_motion_bridge::Error::BeforeContacts
+            })
+    },
+)?;
+```
+
+Only an updated matching Traffic receipt calls this hook: successful Bags update
+first, callback once, active body pass, standing body pass. The callback borrows
+the original `Inputs` Crowd/RNG and receives shared HostBodies/Traffic/Motion
+references, so this seam does not authorize a body handoff or create a lease.
+All existing collision overloads delegate the same algorithm with a no-op hook.
+The static generic callback/reborrow adds no allocation, actor scan or RNG draw.
+
+Initialization/Held receipts neither age Bags nor call the hook. If the player's
+clock still advances on an optional traffic hold, Main runs the mission host
+once outside this function for `!cycles || !receipt.updated`, and inside the
+hook only for `cycles && receipt.updated`. A paused Game does not get a mission
+clock merely because this API exists. Root owns these application conditions.
+
+A callback error latches the Bridge and skips **both** body passes. Bags or a
+mission prefix may already have changed; the same step cannot be resumed or
+replayed, and its original typed mission error/receipt remains with the caller.
+Later calls return the latched error before Bags/callback execution. Whole-scene
+recovery retains the established explicit owner teardown contract.
+
+The focused CPU carriers use an actual existing cycle shunt to create the bag,
+observe its next real height query before the callback and exactly one age
+increment, then check genuine rider ejection after the first callback. They
+also cover the standing-car pass, held-frame suppression, same leases, and
+callback failure/no replay. They introduce no new source corpus or GPU claim.
+
 Host order (no main edit in this lane):
 
 1. Construct NativeCrowd ambient1/capacity8 and cycles::NativeCycleContacts from the actual shared graph budget; keep both across GPU recreation.

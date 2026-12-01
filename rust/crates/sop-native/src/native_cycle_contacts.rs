@@ -68,6 +68,13 @@ pub struct Step<'a, 'b, G> {
     world: &'a G,
     input: &'a mut Inputs<'b>,
 }
+impl<'b, G> Step<'_, 'b, G> {
+    /// Reborrow the same real Crowd/RNG only after begin_step completed Bags.
+    /// Bridge ends this borrow before either body pass can eject a rider.
+    pub(super) fn with_inputs<T>(&mut self, f: impl FnOnce(&mut Inputs<'b>) -> T) -> T {
+        f(self.input)
+    }
+}
 impl NativeCycleContacts {
     pub fn new(budget: &GraphBudget) -> Result<Self, Error> {
         fn reserve<T>(n: usize) -> Result<Vec<T>, Error> {

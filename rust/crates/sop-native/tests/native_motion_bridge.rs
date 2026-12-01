@@ -639,9 +639,46 @@ fn standing_contact(kind: &str, expect_empty: bool) {
             &mut |_| true,
         )
         .unwrap();
-    bridge
-        .collide(&mut motion, &mut traffic, &mut game, &Flat)
-        .unwrap();
+    if expect_empty {
+        use native_motion_bridge::cycles;
+        use sop_core::{crowd::Wardrobe, network::WalkGraph};
+        let walk = WalkGraph::with_budget(graph.budget().clone());
+        let mut crowd =
+            native_crowd::NativeCrowd::new_with_capacity(&walk, ids.clone(), 0, 8).unwrap();
+        let mut state = cycles::NativeCycleContacts::new(graph.budget()).unwrap();
+        let mut called = false;
+        bridge
+            .collide_owned_with_cycles_after_bags(
+                &mut motion,
+                &mut traffic,
+                &mut game,
+                &Flat,
+                &mut state,
+                &mut cycles::Inputs {
+                    crowd: &mut crowd,
+                    graph: &walk,
+                    wardrobe: Wardrobe::default(),
+                    random: &mut random,
+                    ready: &mut |_| false,
+                },
+                |_, host, traffic, motion| {
+                    called = true;
+                    assert!(!host.driving);
+                    assert_eq!(host.car.x, before);
+                    assert!(traffic.vehicle(p.id).is_some());
+                    assert_eq!(motion.counters().standing_resolved, 0);
+                    assert!(motion.events().is_empty());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(called);
+        assert!(state.events().is_empty());
+    } else {
+        bridge
+            .collide(&mut motion, &mut traffic, &mut game, &Flat)
+            .unwrap();
+    }
     bridge.refresh_poses(&motion, &mut traffic, &Flat).unwrap();
     assert!(game.car.x > before);
     assert!(game.car.vx > 0.);
