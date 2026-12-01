@@ -191,3 +191,49 @@ then installs only the captured Home into Rapier. It also proves adding an
 unsealed neighbor as required support refuses without advancing time. This is
 CPU lifecycle evidence, not a new successful live-contact receipt. The failed
 Root receipt remains intact.
+
+## First live contact and separated rest
+
+Root receipt `rust-playable-route/1796149314223-39116`, immutable61fe6d4d /
+sourcef1a83fdf, passed cold restore and accepted a genuine row906 knock at
+3.673849611m/s. Game/Rapier both reached6,382 steps, no legacy collisions,
+one actual Home source chunk and no reported physics/source errors. It then
+failed the sleep observer: after braking the original Hatch centre was only
+about0.17m from the detached bin origin. That in-contact stop did not establish
+an isolated rest condition. This receipt is partial, not R1 qualification.
+
+A focused debug CPU reproduction also exposed an adapter sequencing defect.
+`PhysicsWorld::detect_collisions` invokes the separate CollisionPipeline, whose
+user-change handler runs without island registration and then clears modified
+body flags. Mixing that pass with the same live PhysicsPipeline can consume
+newly-enabled kinematic/type changes before the simulation processes them; the
+reproduction reaches Rapier's active-island assertion. Unchanged
+`RigidBody::set_position` itself is guarded by exact pose equality, so it was
+incorrect to infer unconditional wakeup solely from its `true` argument.
+
+The game-owned standing-bin knock preflight now uses Rapier's re-exported Parry
+geometric `query::contact`, at most once per admitted standing prop (≤32).
+It queries the actual cuboid shapes and composes each current body pose with
+its actual collider-local transform; it does not depend on a potentially stale
+collider world pose or mutate the simulation. Unsupported queries fail closed.
+The source threshold, real world contact point/normal and angular point velocity
+stay intact. Fixed→dynamic transition still occurs only after acceptance and
+before the one real PhysicsPipeline step. That pipeline exclusively manages
+simulation contacts/islands; no solver settings or sleep thresholds change.
+
+Focused CPU checks cover newly-enabled proxy + accepted dynamic boundary,
+proper collider-local transforms, natural sleep with an exactly stationary
+touching proxy, and wakeup from genuine subsequent motion. Primitive support in
+these tests is explicitly a fixture, not a Prague receipt. Actual prepared2_1
+capture/cook/ownership tests remain separate.
+
+The ordinary observer records a post-brake capture, then reverses along its
+just-driven street toward the real earlier car anchor. It requires actual
+proxy-contact=false plus clearance, brakes ordinarily, and only then observes
+bounded natural rest/sleep. Reverse steps/displacement are reported. Existing
+32-slot poses additionally report actual linear/angular velocity and current
+simulation proxy-contact, so a failed rest retains useful diagnostics. No
+sleep, impulse, pose, velocity, clock or geometry command is introduced.
+
+Facade coexistence remains parked on a separate unfinished private branch until
+the contact/support/save/GPU lifecycle is actually qualified by Root.

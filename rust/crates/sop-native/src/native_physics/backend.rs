@@ -19,7 +19,6 @@ pub(super) struct Contact {
     pub point: [f64; 3],
     /// Points from the first requested collider toward the second.
     pub normal: [f64; 3],
-    pub impulse: f64,
 }
 impl Backend {
     pub fn new() -> Self {
@@ -64,8 +63,24 @@ impl Backend {
     pub fn disable_proxy(&mut self, proxy: Body) {
         self.world.bodies[proxy.body].set_enabled(false);
     }
-    pub fn detect(&mut self) {
-        self.world.detect_collisions(&(), &());
+    /// Game-rule preflight only. Never run CollisionPipeline against the live
+    /// PhysicsWorld here: it consumes modified-body/type/enable flags without
+    /// registering those bodies in PhysicsPipeline's active islands.
+    pub fn standing_contact(&self, first: Body, second: Body) -> Result<Option<Contact>, ()> {
+        let a = &self.world.colliders[first.collider];
+        let b = &self.world.colliders[second.collider];
+        // Compose actual current body and collider-local transforms. The
+        // cached collider world pose may predate the just-set proxy snapshot.
+        let at = *self.world.bodies[first.body].position() * *a.position_wrt_parent().ok_or(())?;
+        let bt = *self.world.bodies[second.body].position() * *b.position_wrt_parent().ok_or(())?;
+        rapier3d_f64::parry::query::contact(&at, a.shape(), &bt, b.shape(), 0.)
+            .map(|c| {
+                c.filter(|c| c.dist <= 0.).map(|c| Contact {
+                    point: c.point1.to_array(),
+                    normal: c.normal1.to_array(),
+                })
+            })
+            .map_err(|_| ())
     }
     pub fn contact(&self, first: Body, second: Body) -> Option<Contact> {
         let pair = self
@@ -88,7 +103,6 @@ impl Backend {
         Some(Contact {
             point: point.to_array(),
             normal: normal.to_array(),
-            impulse: pair.total_impulse_magnitude(),
         })
     }
     pub fn detach(&mut self, prop: Body) {
@@ -103,6 +117,9 @@ impl Backend {
     }
     pub fn velocity(&self, prop: Body) -> [f64; 3] {
         self.world.bodies[prop.body].linvel().to_array()
+    }
+    pub fn angular_velocity(&self, prop: Body) -> [f64; 3] {
+        self.world.bodies[prop.body].angvel().to_array()
     }
     pub fn sleeping(&self, prop: Body) -> bool {
         self.world.bodies[prop.body].is_sleeping()
@@ -199,14 +216,68 @@ mod tests {
             ([-1.2, 0.5, 0.], [0., 0., 0., 1.]),
             ([-1.2 + DT, 0.5, 0.], [0., 0., 0., 1.]),
         );
-        world.detect();
         let contact = world
-            .contact(proxy, prop)
+            .standing_contact(proxy, prop)
+            .unwrap()
             .expect("explicit kinematic/fixed collision case");
         assert!(contact.normal[0] > 0.9);
         assert!(!super::super::bins::detaches(1.));
         world.step();
         assert_eq!(world.pose(prop), original);
         assert!(!super::super::bins::detaches(super::super::bins::TOUGH));
+    }
+    #[test]
+    fn unchanged_proxy_does_not_prevent_natural_sleep_or_motion_wakeup() {
+        let mut world = Backend::new();
+        floor(&mut world); // Explicit fixture, not a Prague support claim.
+        let proxy = world.insert_hatch_proxy([1., 0.5, 0.5]);
+        let prop = world.insert_bin([0.3, 0.5, 0.3], [0., 0.5, 0.], [0., 0., 0., 1.]);
+        let parked = ([-1.3, 0.5, 0.], [0., 0., 0., 1.]);
+        world.proxy(proxy, parked, parked);
+        assert!(world.standing_contact(proxy, prop).unwrap().is_some());
+        // Same boundary as Scene: pure query first, fixed→dynamic, then one
+        // PhysicsPipeline step consumes enable/type flags and owns islands.
+        world.detach(prop);
+        world.step();
+        for _ in 0..600 {
+            world.proxy(proxy, parked, parked);
+            world.step();
+        }
+        assert!(world.finite());
+        assert!(
+            world.sleeping(prop),
+            "exact quiescent proxy must permit natural sleep"
+        );
+        let clear = ([-5., 0.5, 0.], [0., 0., 0., 1.]);
+        for _ in 0..600 {
+            world.proxy(proxy, clear, clear);
+            world.step();
+        }
+        assert!(
+            world.sleeping(prop),
+            "clear quiescent proxy must permit natural sleep"
+        );
+        world.proxy(proxy, parked, ([-1.1, 0.5, 0.], [0., 0., 0., 1.]));
+        world.step();
+        assert!(
+            !world.sleeping(prop),
+            "genuine moving proxy must wake contacting body"
+        );
+    }
+    #[test]
+    fn pure_knock_query_uses_current_body_and_collider_local_pose() {
+        let mut world = Backend::new();
+        floor(&mut world);
+        let proxy = world.insert_hatch_proxy([1., 0.5, 0.5]);
+        let prop = world.insert_bin([0.3, 0.5, 0.3], [0., 0.5, 0.], [0., 0., 0., 1.]);
+        let parked = ([-3., 0.5, 0.], [0., 0., 0., 1.]);
+        world.proxy(proxy, parked, parked);
+        assert!(world.standing_contact(proxy, prop).unwrap().is_none());
+        world.world.colliders[proxy.collider].set_translation_wrt_parent(Vector::new(2., 0., 0.));
+        let contact = world.standing_contact(proxy, prop).unwrap().unwrap();
+        assert!(contact.normal[0] > 0.9 && contact.point.iter().all(|v| v.is_finite()));
+        let before = world.pose(prop);
+        world.step(); // Actual enabled/type/local-pose changes still reach physics.
+        assert_eq!(before, world.pose(prop)); // Query did not detach/move standing prop.
     }
 }

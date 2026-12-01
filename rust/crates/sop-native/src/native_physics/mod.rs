@@ -82,6 +82,9 @@ pub struct Pose {
     pub model: [[f64; 4]; 4],
     pub detached: bool,
     pub sleeping: bool,
+    pub linear_velocity: [f64; 3],
+    pub angular_velocity: [f64; 3],
+    pub proxy_contact: bool,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Knock {
@@ -635,6 +638,11 @@ impl Scene {
                 model: self.assets.model_pose(c, q).map_err(|_| Error::Backend)?,
                 detached: p.detached,
                 sleeping: self.backend.sleeping(p.body),
+                linear_velocity: self.backend.velocity(p.body),
+                angular_velocity: self.backend.angular_velocity(p.body),
+                proxy_contact: self
+                    .proxy
+                    .is_some_and(|(proxy, _)| self.backend.contact(proxy, p.body).is_some()),
             });
         }
         Ok(())
@@ -654,10 +662,12 @@ impl Step<'_> {
         if let Some(p) = self.proxy {
             let handle = s.proxy.ok_or(Error::ForeignSource)?.0;
             s.backend.proxy(handle, p.from.pair(), p.to.pair());
-            s.backend.detect();
             for prop in &mut s.props {
                 if !prop.detached
-                    && let Some(contact) = s.backend.contact(handle, prop.body)
+                    && let Some(contact) = s
+                        .backend
+                        .standing_contact(handle, prop.body)
+                        .map_err(|_| Error::Backend)?
                 {
                     let speed = p.closing_speed(contact.point, contact.normal);
                     if bins::detaches(speed) {
