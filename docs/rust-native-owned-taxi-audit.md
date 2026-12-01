@@ -72,6 +72,36 @@ Taxi save, quick cold seat, timed E exit/walk/cancel/remount, short Physical
 drive, source capture/menu/fresh load and GPU recovery. NativeCockpit remains
 unsupported and uses chase. Parent owns live visuals/audio/GPU acceptance.
 
+## Prepared owned-Taxi observer
+
+The existing observer now accepts `--vehicle=taxi`, with exact
+`Schade|Avanta|1.5 T`, engine ID `taxi`, near class6 and Source-forced paint
+`#e9c62f`. Its isolated source-compatible test seed changes only the car subtree
+and saved heading; undefined ram/box fields stay absent. It retains the original
+Hatch, actual City lease and ordinary timed E/walk/cancel/remount, Physical drive,
+pause, save/menu/fresh-process reload and GPU recovery sequence. Seated Eye
+requires the unsupported-cockpit chase policy. `--formed-check` remains limited
+to the genuine Sedan/Coupe families; no formed Taxi readiness is invented.
+
+CPU-only checks (no game/device):
+
+```powershell
+node scripts/rust-sedan-smoke.mjs --self-test
+node scripts/check-rust-owned-suv-source.mjs --class=taxi
+```
+
+The first executes the original Taxi constructor with deliberately different
+requested paint and checks the actual source save validator. The second executes
+the original constructor/setVariant plus main.capture car expression, checking
+the sole admitted named Taxi case and the omitted source fields.
+
+After real production mission/offer/passenger prerequisites are connected, Root
+can run the existing command with `--vehicle=taxi`, the genuine noon foot seed
+profile and actual near-traffic cache. This script change does not enable native
+Taxi admission and does not qualify booking, automatic offers, acceptance,
+passengers, fares, wallet or job completion. Its receipt explicitly leaves
+`taxi_mission_qualified` false; connected mission observation is separate.
+
 ## Connected cold job places, 1 December
 
 The native crowd startup now prepares the job catalogue from the actual map's

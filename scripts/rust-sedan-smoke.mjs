@@ -14,9 +14,10 @@ import {fixedStepper} from './rust-fixed-steps.mjs';
 import {checkIn} from './game-lock.mjs';
 const root=resolve(import.meta.dirname,'..');
 export const NAME='Schade|Avanta|1.4 T';
-export const SOURCE_NAMES=Object.freeze({sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8'});
-const NEAR_CLASS=Object.freeze({sedan:1,suv:2,van:3,coupe:4,estate:5,pickup:7});
-const SOURCE_ENGINE_IDS=Object.freeze({sedan:'sedan',suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8'});
+export const SOURCE_NAMES=Object.freeze({sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8',taxi:'Schade|Avanta|1.5 T'});
+const NEAR_CLASS=Object.freeze({sedan:1,suv:2,van:3,coupe:4,estate:5,taxi:6,pickup:7});
+const SOURCE_ENGINE_IDS=Object.freeze({sedan:'sedan',suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8',taxi:'taxi'});
+export const TAXI_PAINT='#e9c62f';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const option=n=>process.argv.slice(2).find(a=>a.startsWith(`--${n}=`))?.slice(n.length+3);
@@ -31,7 +32,7 @@ export function deriveSeed(seed,vehicle='sedan'){
   assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null,'supply a genuine on-foot seed');
   assert.equal(seed.clock,43200,'supply genuine noon seed; no clock patch');
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
-  const result={...structuredClone(seed),car:{type:vehicle,paint:'#12AbEF',variant:SOURCE_NAMES[vehicle],damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
+  const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:'#12AbEF',variant:SOURCE_NAMES[vehicle],damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
   if(vehicle!=='sedan')delete result.car.ram;
   const unowned=s=>{const c=structuredClone(s);delete c.car;delete c.heading;return c;};
   assert.deepEqual(unowned(result),unowned(seed),'seed changed fields besides source car/heading');return result;
@@ -40,6 +41,7 @@ export function validateSeated(s,vehicle='sedan'){
   const p=s.player_vehicle,c=s.game.car;
   assert(s.game.driving&&p?.controlled&&p.phase==='Seated','actual seated owner unavailable');
   assert.equal(p.kind,vehicle);assert.equal(c.class,vehicle);assert(!c.two,'four-wheel body substituted a cycle');
+  if(vehicle==='taxi')assert.equal(p.paint,TAXI_PAINT,'Source Taxi forced paint was not retained');
   if(vehicle==='van')assert(c.variant==null,'base Van acquired an invented named variant');
   else{assert.equal(c.variant?.name,SOURCE_NAMES[vehicle]);assert.equal(c.variant?.id,SOURCE_ENGINE_IDS[vehicle]);}
   assert(p.id&&Number.isInteger(p.id.slot)&&p.id.generation>0&&Number.isSafeInteger(p.key)&&p.key>2,'real City lease absent');
@@ -135,6 +137,21 @@ export async function selfTest(){
   const pickup=deriveSeed(seed,'pickup');assert.equal(pickup.car.variant,SOURCE_NAMES.pickup);assert(!('ram'in pickup.car));assert((await sourceValidator()).upgrade(pickup),'actual save.ts rejects named Pickup seed');
   const actualPickup={...s,game:{driving:true,car:{class:'pickup',variant:{id:'v8',name:SOURCE_NAMES.pickup}}},player_vehicle:{...s.player_vehicle,kind:'pickup'}};
   validateSeated(actualPickup,'pickup');assert.throws(()=>validateSeated({...actualPickup,game:{driving:true,car:{class:'pickup',variant:{id:'pickup',name:SOURCE_NAMES.pickup}}}},'pickup'));assert.throws(()=>validateSeated({...actualPickup,game:{driving:true,car:{class:'pickup',variant:null}}},'pickup'));assert.equal(NEAR_CLASS.pickup,7);
+  const taxi=deriveSeed(seed,'taxi');assert.equal(taxi.car.variant,SOURCE_NAMES.taxi);assert.equal(taxi.car.paint,TAXI_PAINT);assert(!('ram'in taxi.car)&&!('box'in taxi.car));assert((await sourceValidator()).upgrade(taxi),'actual save.ts rejects named yellow Taxi seed');
+  const actualTaxi={...s,game:{driving:true,car:{class:'taxi',variant:{id:'taxi',name:SOURCE_NAMES.taxi}}},player_vehicle:{...s.player_vehicle,kind:'taxi',paint:TAXI_PAINT}};
+  validateSeated(actualTaxi,'taxi');assert.equal(NEAR_CLASS.taxi,6);
+  assert.throws(()=>validateSeated({...actualTaxi,player_vehicle:{...actualTaxi.player_vehicle,paint:'#12AbEF'}},'taxi'));
+  assert.throws(()=>validateSeated({...actualTaxi,game:{driving:true,car:{class:'taxi',variant:{id:'sedan',name:SOURCE_NAMES.taxi}}}},'taxi'));
+  assert.throws(()=>validateSeated({...actualTaxi,game:{driving:true,car:{class:'taxi',variant:null}}},'taxi'));
+  assert.throws(()=>validateFormedCapture({},'taxi','third'));
+  const missingTaxiPaint=structuredClone(taxi);delete missingTaxiPaint.car.paint;assert(!(await sourceValidator()).upgrade(missingTaxiPaint));
+  // Execute the original constructor with a deliberately different requested
+  // colour: Source TYPES.taxi, not the test seed, must force the yellow paint.
+  const {loadModels,carModule:C}=await import('./offline-city.mjs');await loadModels();let draws=0;
+  const sourceTaxi=new C.Car('taxi',()=>{draws++;return .5},1,-179,.7,'#12AbEF');sourceTaxi.setVariant(SOURCE_NAMES.taxi);
+  assert.equal(draws,2);assert.equal(sourceTaxi.paint,TAXI_PAINT);assert.equal(sourceTaxi.variant.id,'taxi');
+  assert.equal([sourceTaxi.variant.make,sourceTaxi.variant.model,sourceTaxi.variant.engine].join('|'),SOURCE_NAMES.taxi);
+  assert.equal(sourceTaxi.ram,undefined);assert.equal(sourceTaxi.courier,undefined);
   assert.equal(NEAR_CLASS.suv,2);assert.equal(NEAR_CLASS.estate,5);assert.equal(NAME,SOURCE_NAMES.sedan);
   const formed={near_traffic:{formed_coupe:{ready:true,owns_source:true,gpu_error:null,cache_error:null,gpu_bytes:2317368,prepared_cpu_bytes:2394540,renderer_cpu_bytes:256,instances:1,status:{active:true,instances:1,samples:4,profile:'NativeSunHemi',source_profile:'BaseLightingAtmosphereNoPost',shared_registration_bytes:4096}},render:{class_counts:[0,0,0,0,1]}},capture_draw:{formed_coupe_draws:2,formed_coupe_instances:1,near_city_car_instances:1}};
   validateFormedCapture(formed,'coupe','eye');validateFormedCapture(formed,'coupe','third');
@@ -280,7 +297,7 @@ async function main(){
       if(coupeCache&&hash(read(coupeCache,16*1024*1024))!==coupeHash){error??=Error('formed Coupe cache changed');passed=false;}
       if(hash(read(savePath(seedProfile,seedSlot),1024*1024))!==seedHash){error??=Error('supplied seed profile changed');passed=false;}
       passed=passed&&!error&&!aborted&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-      json(join(out,'result.json'),{passed,vehicle,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'source-valid actual owned four-wheel restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/variants reroll/dents',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,formed_cache:coupeCache,formed_cache_sha256:coupeHash,registration_geometry:plateGeometry,registration_review:plateGeometry?'actual source glyph anchors; front/rear eye plus third/normal top PNGs require human readability review':null,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
+      json(join(out,'result.json'),{passed,vehicle,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,taxi_mission_qualified:false,scope:'source-valid actual owned four-wheel restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/variants reroll/dents',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,formed_cache:coupeCache,formed_cache_sha256:coupeHash,registration_geometry:plateGeometry,registration_review:plateGeometry?'actual source glyph anchors; front/rear eye plus third/normal top PNGs require human readability review':null,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
     }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
   }
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source native ${vehicle} lifecycle smoke: ${out}`);
