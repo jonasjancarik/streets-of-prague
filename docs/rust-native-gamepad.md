@@ -179,3 +179,15 @@ node scripts/rust-route-smoke.mjs --fast --gamepad-check --viewport=1280x800 --b
 
 The viewport option is bounded to those two actual window extents, defaults to
 the unchanged960×640, and is recorded with the observer-source hash in the result.
+
+The first live zoom observer receipt `1796157221059-12756` is preserved as a failed
+observer assertion. Its real neutral parked Hatch had `vy=-0.008109592266082736`;
+during 18 actual fixed ticks it coasted from y=-179.08158725530265 to
+-179.08402013298232 while the walker stayed exactly still. Right-stick controls
+were genuinely neutral (`throttle=steer=0`, no jump/run/handbrake). The corrected
+observer compares instantaneous Wheel actor/clock snapshots exactly, but compares
+identity/profile/Wallet and neutral controls across pad ticks, verifies their
+actual 18/60 elapsed/source seconds, and records the real coast without freezing
+or resetting a body. Captures also advance ordinary fixed ticks, so the final
+lifecycle check preserves identities and walker position rather than requiring
+all neutral loose-car coordinates to equal their earlier value.
