@@ -85,3 +85,10 @@ after the existing GPU-loss route. The route continues ordinary walking,
 Physical driving and streamed-boundary checks. No lane GPU/game/performance run
 has occurred. Visible seams, normals, lighting and readable texture scale still
 require Root's image review; no performance/release qualification is implied.
+
+The first real material run, receipt1796145289368-30240 on frozen3a55e522,
+remains failed: the raw mask destination was RGBA8Unorm while the copied mip
+pipeline still targeted RGBA8UnormSrgb. Geometry remained present through the
+explicit FlatLit fallback. MASK_FORMAT now binds capability checks, texture
+allocation and mip-pipeline output to the same Source NoColorSpace format. CPU
+checks cannot replace the subsequent real device preparation and image review.

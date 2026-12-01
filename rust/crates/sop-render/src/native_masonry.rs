@@ -7,6 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
+/// One format for raw-mask capability, allocation and every mip destination.
+pub const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Logical GPU/upload overlap; driver/compiler allocations are device-owned.
 pub const PREPARATION_BYTES: u64 = 12 * 1024 * 1024;
 pub const PREPARATION_PAYLOAD_BYTES: u64 =
@@ -87,7 +89,7 @@ impl ReadyNativeMasonry {
         windows.check(owner, shared, stone, display)?;
         loss.poll_and_check(device, owner)?;
         crate::building_plaster_mips::validate_format(
-            adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm),
+            adapter.get_texture_format_features(MASK_FORMAT),
             adapter.get_downlevel_capabilities().flags,
         )?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -306,7 +308,7 @@ fn prepare_image(
         mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format: MASK_FORMAT,
         usage: crate::building_plaster_mips::USAGES,
         view_formats: &[],
     });
@@ -356,7 +358,7 @@ fn prepare_image(
             entry_point: Some("main_2d_array"),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                format: MASK_FORMAT,
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],

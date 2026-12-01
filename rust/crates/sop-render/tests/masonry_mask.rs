@@ -116,6 +116,11 @@ fn actual_source_masonry_shader_and_aggregate_caps_validate_without_device() {
                 <= sop_render::native_masonry::PREPARATION_BYTES
         );
     }
+    assert_eq!(
+        sop_render::native_masonry::MASK_FORMAT,
+        wgpu::TextureFormat::Rgba8Unorm,
+        "Source mask NoColorSpace applies to allocation AND mip render target"
+    );
     let code = sop_render::native_masonry::shader();
     let module = wgpu::naga::front::wgsl::parse_str(&code)
         .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
