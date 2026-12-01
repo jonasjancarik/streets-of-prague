@@ -128,6 +128,10 @@ pub struct Car {
     pub skid_front: f64,
     pub skid_back: f64,
     pub damage: f64,
+    /// Source transient Car.burnt property. Constructors leave it undefined;
+    /// a real burn transition owns setting it. It is not a damage threshold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burnt: Option<bool>,
     pub steer: f64,
     pub roll: f64,
     pub pitch: f64,
@@ -330,6 +334,7 @@ impl Car {
             skid_front: 0.,
             skid_back: 0.,
             damage: 0.,
+            burnt: None,
             steer: 0.,
             roll: 0.,
             pitch: 0.,

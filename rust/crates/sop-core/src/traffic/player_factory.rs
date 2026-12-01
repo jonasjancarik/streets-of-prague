@@ -21,7 +21,8 @@ impl CityVehicle {
         let Some(c) = car.four_wheel() else {
             return false;
         };
-        if c.body_style != BodyStyle::Default
+        if car.burnt == Some(true)
+            || c.body_style != BodyStyle::Default
             || !match c.class {
                 FourWheelClass::Sedan => c.variant.as_ref().is_none_or(|v| v.id == "sedan"),
                 FourWheelClass::Van => c.variant.is_none(),

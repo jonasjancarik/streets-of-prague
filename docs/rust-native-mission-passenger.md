@@ -1,5 +1,14 @@
 # Native Source Taxi passenger provider
 
+The host can now resolve Source's optional transient `Car.burnt` property on the
+actual retained body, instead of inferring it from damage or treating a missing
+car as unburnt. Constructors leave it undefined; runtime body snapshots preserve
+undefined/false/true. Burnt bodies are refused by current player admission and
+occupied-car/cycle saves until their actual Source exit is represented. This is
+body-state support, not implementation or qualification of fire, explosions,
+burned materials or fire-driven control transitions. A focused snapshot/admission
+check and strict native/Wasm checks pass.
+
 This checkpoint supplies `native_mission_passenger.rs` and narrow NativeCrowd
 ownership seams. Native Taxi admission remains closed until Main connects the
 real mission offer/J/K/dialog/money/faction consumers and generic all-Look figure

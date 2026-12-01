@@ -222,6 +222,8 @@ pub(super) struct BodyWire {
     skid_front: f64,
     skid_back: f64,
     damage: f64,
+    #[serde(default)]
+    burnt: Option<bool>,
     steer: f64,
     roll: f64,
     pitch: f64,
@@ -274,6 +276,7 @@ impl TryFrom<BodyWire> for super::Car {
         let mut c = Self::body(w.chassis, geometry, w.x, w.y, w.h);
         c.rider = w.rider;
         c.courier = w.courier;
+        c.burnt = w.burnt;
         c.door = w.door;
         c.vx = w.vx;
         c.vy = w.vy;

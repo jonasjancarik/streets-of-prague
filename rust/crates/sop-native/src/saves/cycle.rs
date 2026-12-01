@@ -102,6 +102,10 @@ impl Session {
         );
         ensure!(!progress.health.dead(), "cannot save while dead");
         ensure!(
+            game.car.burnt != Some(true),
+            "burnt cycle requires its actual source exit transition"
+        );
+        ensure!(
             matches!(game.car.kind(), VehicleKind::TwoWheel(_)),
             "cycle owner does not control a cycle"
         );

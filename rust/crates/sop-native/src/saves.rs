@@ -189,6 +189,10 @@ impl Session {
         key: u64,
     ) -> Result<Snapshot> {
         ensure!(!progress.health.dead(), "cannot save while dead");
+        ensure!(
+            !game.driving || game.car.burnt != Some(true),
+            "burnt occupied car requires its actual source exit transition"
+        );
         let (pose, car) = if game.driving {
             ensure!(
                 game.car
