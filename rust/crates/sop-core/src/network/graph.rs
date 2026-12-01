@@ -402,12 +402,21 @@ pub struct DriveGraph {
     edges: Vec<Arc<DriveEdge>>,
     count: u64,
 }
+/// Shared graph-owner proof; contains no graph/World clone.
+#[derive(Clone, Debug)]
+pub struct DriveGraphIdentity(Arc<()>);
 impl Default for DriveGraph {
     fn default() -> Self {
         Self::with_budget(GraphBudget::new(GraphLimits::default()))
     }
 }
 impl DriveGraph {
+    pub fn identity(&self) -> DriveGraphIdentity {
+        DriveGraphIdentity(self.owner.clone())
+    }
+    pub fn owns_identity(&self, identity: &DriveGraphIdentity) -> bool {
+        Arc::ptr_eq(&self.owner, &identity.0)
+    }
     pub fn owns_batch(&self, batch: &DriveBatch) -> bool {
         Arc::ptr_eq(&self.owner, &batch.owner)
     }

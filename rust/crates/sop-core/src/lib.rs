@@ -13,6 +13,7 @@ pub mod foot_courier;
 pub mod footfall;
 pub mod health;
 pub mod interaction;
+pub mod lane_assist;
 pub mod money;
 pub mod metro_trip;
 pub mod network;

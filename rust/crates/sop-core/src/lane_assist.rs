@@ -1,0 +1,438 @@
+//! Source assist.ts lane choice/pure pursuit. Produces ordinary normalized input;
+//! owns no car, solver, movement, clock, RNG, saved field or Satnav goal.
+use crate::network::{
+    DriveEdge, DriveGraph, DriveGraphIdentity, GraphMemory, NetworkError, PathPoint, Projection,
+    project,
+};
+use std::{mem::size_of, sync::Arc};
+pub type Error = NetworkError;
+pub const ACQUIRE_RADIUS: f64 = 40.;
+const MAX_WORK: usize = 100_000;
+const MAX_CANDIDATES: usize = 4096;
+const MAX_TRANSITIONS: usize = 64;
+pub type Visitor<'a> = dyn FnMut(&Arc<DriveEdge>) -> Result<(), Error> + 'a;
+#[derive(Clone, Copy, Debug)]
+pub struct Driver {
+    pub x: f64,
+    pub y: f64,
+    pub h: f64,
+    pub forward_speed: f64,
+    pub wheelbase: f64,
+    pub radius: f64,
+}
+/// Source PhysicalHandling247: same steering travel as ordinary player input.
+/// Pure body-parameter math, also usable by a subsequent Rapier movement owner.
+pub fn steer_for_curvature(
+    curvature: f64,
+    speed: f64,
+    wheelbase: f64,
+    radius: f64,
+) -> Result<f64, Error> {
+    if ![curvature, speed, wheelbase, radius]
+        .into_iter()
+        .all(f64::is_finite)
+        || speed < 0.
+        || wheelbase <= 0.
+        || radius <= 0.
+    {
+        return Err(Error::Invalid("lane steering parameters"));
+    }
+    let range = (wheelbase / radius)
+        .atan()
+        .min(0.065 + (wheelbase * 12. / (speed * speed + 1.)).atan());
+    let angle = (wheelbase * curvature).atan() + 0.0027 * speed * speed * curvature;
+    let value = (angle / range).clamp(-1., 1.);
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(Error::Invalid("lane steering result"))
+    }
+}
+#[derive(Clone, Default)]
+struct Cursor {
+    edge: Option<Arc<DriveEdge>>,
+    next: Option<Arc<DriveEdge>>,
+    station: f64,
+    intent: f64,
+    limit: Option<f64>,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Output {
+    pub steer: f64,
+    pub cap: f64,
+    pub limit_kmh: f64,
+    pub station: f64,
+    pub intent: f64,
+    pub target: PathPoint,
+    pub work: usize,
+    pub candidates: usize,
+    pub transitions: usize,
+}
+pub struct State {
+    owner: DriveGraphIdentity,
+    cursor: Cursor,
+    _memory: GraphMemory,
+}
+#[derive(Default)]
+struct Work {
+    points: usize,
+    candidates: usize,
+    transitions: usize,
+}
+impl Work {
+    fn charge(&mut self, n: usize) -> Result<(), Error> {
+        self.points = self
+            .points
+            .checked_add(n)
+            .filter(|n| *n <= MAX_WORK)
+            .ok_or(Error::Limit("lane assist work"))?;
+        Ok(())
+    }
+    fn project(
+        &mut self,
+        e: &DriveEdge,
+        car: Driver,
+        s0: f64,
+        s1: f64,
+    ) -> Result<Projection, Error> {
+        self.charge(e.path().pts().len())?;
+        Ok(project(e.path(), car.x, car.y, s0, s1))
+    }
+}
+fn turn(a: f64, b: f64) -> f64 {
+    (b - a).sin().atan2((b - a).cos())
+}
+fn live(g: &DriveGraph, e: &Arc<DriveEdge>) -> bool {
+    g.owns_edge(e) && g.get(&e.raw().id).is_some_and(|p| Arc::ptr_eq(p, e))
+}
+impl State {
+    pub fn new(graph: &DriveGraph) -> Result<Self, Error> {
+        let memory = graph
+            .budget()
+            .reserve_memory(size_of::<Self>() + 2 * size_of::<usize>())?;
+        Ok(Self {
+            owner: graph.identity(),
+            cursor: Cursor::default(),
+            _memory: memory,
+        })
+    }
+    pub fn belongs_to(&self, graph: &DriveGraph) -> bool {
+        graph.owns_identity(&self.owner)
+    }
+    pub fn reset(&mut self) {
+        self.cursor = Cursor::default();
+    }
+    pub fn edge(&self) -> Option<&DriveEdge> {
+        self.cursor.edge.as_deref()
+    }
+    pub fn next(&self) -> Option<&DriveEdge> {
+        self.cursor.next.as_deref()
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>() + 2 * size_of::<usize>()
+    }
+    /// Near visits the actual source-ordered loaded candidate references only
+    /// when acquisition is needed. No per-step Vec/graph scan is required.
+    /// Errors commit neither cursor nor partial input; bodies remain caller-owned.
+    pub fn steer(
+        &mut self,
+        graph: &DriveGraph,
+        car: Driver,
+        player_steer: f64,
+        near: &mut impl FnMut(&mut Visitor<'_>) -> Result<(), Error>,
+    ) -> Result<Option<Output>, Error> {
+        if !self.belongs_to(graph) {
+            return Err(Error::Invalid("foreign lane assist graph"));
+        }
+        if ![car.x, car.y, car.h, car.forward_speed, player_steer]
+            .into_iter()
+            .all(f64::is_finite)
+            || car.x.abs() > 1e7
+            || car.y.abs() > 1e7
+            || car.forward_speed.abs() > 1e4
+            || player_steer.abs() > 1.
+        {
+            return Err(Error::Invalid("lane assist driver"));
+        }
+        steer_for_curvature(0., car.forward_speed.abs(), car.wheelbase, car.radius)?;
+        let mut cursor = self.cursor.clone();
+        if cursor.edge.as_ref().is_some_and(|e| !live(graph, e)) {
+            cursor = Cursor::default();
+        }
+        if cursor.next.as_ref().is_some_and(|e| !live(graph, e)) {
+            cursor.next = None;
+        }
+        let mut work = Work::default();
+        let out = steer(&mut cursor, graph, car, player_steer, near, &mut work)?;
+        self.cursor = cursor;
+        Ok(out)
+    }
+}
+fn acquire(
+    cursor: &mut Cursor,
+    graph: &DriveGraph,
+    car: Driver,
+    near: &mut impl FnMut(&mut Visitor<'_>) -> Result<(), Error>,
+    work: &mut Work,
+) -> Result<bool, Error> {
+    let mut best = None;
+    let mut score = f64::INFINITY;
+    near(&mut |e| {
+        work.candidates += 1;
+        if work.candidates > MAX_CANDIDATES {
+            return Err(Error::Limit("lane assist candidates"));
+        }
+        if !live(graph, e) {
+            return Err(Error::Invalid("foreign/stale lane candidate"));
+        }
+        let p = work.project(e, car, 0., e.path().length())?;
+        if p.d > 5. {
+            return Ok(());
+        }
+        let off = turn(car.h, p.ang).abs();
+        if off > 0.8 {
+            return Ok(());
+        }
+        let sc = p.d + off * 4.;
+        if sc < score {
+            score = sc;
+            best = Some((e.clone(), p.s));
+        }
+        Ok(())
+    })?;
+    let Some((e, s)) = best else {
+        return Ok(false);
+    };
+    cursor.edge = Some(e);
+    cursor.station = s;
+    cursor.next = None;
+    Ok(true)
+}
+fn choose(
+    cursor: &Cursor,
+    graph: &DriveGraph,
+    work: &mut Work,
+) -> Result<Option<Arc<DriveEdge>>, Error> {
+    let Some(e) = &cursor.edge else {
+        return Ok(None);
+    };
+    let all = graph.outgoing(&e.raw().v);
+    work.charge(all.len())?;
+    if all.len() > MAX_CANDIDATES {
+        return Err(Error::Limit("lane assist junction"));
+    }
+    let end = e.path().at(e.path().length()).ang;
+    let mut best: Option<(&Arc<DriveEdge>, f64)> = None;
+    for f in all {
+        if Some(f.serial()) == e.twin() {
+            continue;
+        }
+        if !live(graph, f) {
+            return Err(Error::Invalid("stale lane junction"));
+        }
+        let t = turn(end, f.path().at(8f64.min(f.path().length())).ang);
+        if best.is_none_or(|(_, old)| {
+            if cursor.intent > 0.3 {
+                t > old
+            } else if cursor.intent < -0.3 {
+                t < old
+            } else {
+                t.abs() < old.abs()
+            }
+        }) {
+            best = Some((f, t));
+        }
+    }
+    // Source prefer defaults to null. A read-only route query is never a goal.
+    Ok(best.map(|(e, _)| e.clone()))
+}
+fn steer(
+    cursor: &mut Cursor,
+    graph: &DriveGraph,
+    car: Driver,
+    mut player_steer: f64,
+    near: &mut impl FnMut(&mut Visitor<'_>) -> Result<(), Error>,
+    work: &mut Work,
+) -> Result<Option<Output>, Error> {
+    loop {
+        if cursor.edge.is_none() && !acquire(cursor, graph, car, near, work)? {
+            return Ok(None);
+        }
+        let edge = cursor.edge.as_ref().unwrap();
+        let mut p = work.project(edge, car, cursor.station - 15., cursor.station + 40.)?;
+        if p.d > 7. {
+            if !acquire(cursor, graph, car, near, work)? {
+                return Ok(None);
+            }
+            let e = cursor.edge.as_ref().unwrap();
+            p = work.project(e, car, 0., e.path().length())?;
+        }
+        cursor.station = p.s;
+        let e = cursor.edge.as_ref().unwrap();
+        let limit = e.raw().maxspeed.filter(|n| *n != 0.).unwrap_or_else(|| {
+            if e.raw().hw.starts_with("motorway") {
+                80.
+            } else if e.raw().hw.starts_with("trunk") {
+                70.
+            } else {
+                50.
+            }
+        });
+        cursor.limit = Some(limit);
+        let speed = car.forward_speed.abs();
+        let look = 6. + speed * 0.8;
+        let left = e.path().length() - cursor.station;
+        if player_steer.abs() > 0.3 && player_steer.signum() != cursor.intent {
+            cursor.intent = player_steer.signum();
+            cursor.next = None;
+        }
+        if left < look + 15. && cursor.next.is_none() {
+            cursor.next = choose(cursor, graph, work)?;
+        }
+        if left < 0.5 && cursor.next.is_some() {
+            work.transitions += 1;
+            if work.transitions > MAX_TRANSITIONS {
+                return Err(Error::Limit("lane assist transitions"));
+            }
+            cursor.edge = cursor.next.take();
+            cursor.intent = 0.;
+            cursor.station = 0.;
+            player_steer = 0.;
+            continue;
+        }
+        let target = if left >= look || cursor.next.is_none() {
+            e.path().at(cursor.station + look)
+        } else {
+            cursor.next.as_ref().unwrap().path().at(look - left)
+        };
+        let alpha = turn(car.h, (target.y - car.y).atan2(target.x - car.x));
+        let dist = (target.x - car.x).hypot(target.y - car.y);
+        let dist = if dist == 0. { 1. } else { dist };
+        let wheel = steer_for_curvature(2. * alpha.sin() / dist, speed, car.wheelbase, car.radius)?;
+        return Ok(Some(Output {
+            steer: wheel
+                * if car.forward_speed == 0. {
+                    1.
+                } else {
+                    car.forward_speed.signum()
+                },
+            cap: limit / 3.6,
+            limit_kmh: limit,
+            station: cursor.station,
+            intent: cursor.intent,
+            target,
+            work: work.points,
+            candidates: work.candidates,
+            transitions: work.transitions,
+        }));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::{GraphBudget, GraphLimits, RawStreetEdge};
+    fn raw(id: &str, u: &str, v: &str, pts: [[f64; 2]; 2]) -> RawStreetEdge {
+        serde_json::from_value(serde_json::json!({"id":id,"u":u,"v":v,"pts":pts,"hw":"residential","width":6,"lanes":2})).unwrap()
+    }
+    #[test]
+    fn source_intent_retained_input_and_owner_retirement_are_bounded() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let mut g = DriveGraph::with_budget(budget.clone());
+        let batch = g
+            .add_batch(vec![
+                raw("in", "a", "b", [[0., 0.], [100., 0.]]),
+                raw("straight", "b", "c", [[100., 0.], [200., 0.]]),
+                raw("left", "b", "d", [[100., 0.], [100., 100.]]),
+                raw("right", "b", "e", [[100., 0.], [100., -100.]]),
+            ])
+            .unwrap();
+        let base = budget.usage().bytes;
+        let mut s = State::new(&g).unwrap();
+        let car = Driver {
+            x: 96.,
+            y: g.get("in").unwrap().path().at(96.).y,
+            h: 0.,
+            forward_speed: 5.,
+            wheelbase: 2.42,
+            radius: 5.28,
+        };
+        let near = |visit: &mut Visitor<'_>| {
+            for e in batch.edges() {
+                visit(e)?;
+            }
+            Ok(())
+        };
+        let out = s.steer(&g, car, 1., &mut { near }).unwrap().unwrap();
+        assert_eq!(s.next().unwrap().raw().id, "left");
+        assert_eq!(out.intent, 1.);
+        assert_eq!(out.limit_kmh, 50.);
+        assert_eq!(out.cap, 50. / 3.6);
+        assert!(out.steer > 0. && out.steer <= 1.);
+        let before = budget.usage();
+        let out = s
+            .steer(&g, car, 0., &mut |_| {
+                panic!("retained lane must not requery candidates")
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.candidates, 0);
+        assert_eq!(s.next().unwrap().raw().id, "left");
+        assert_eq!(budget.usage().bytes, before.bytes);
+        assert_eq!(budget.usage().edges, before.edges);
+        assert_eq!(budget.usage().references, before.references);
+        s.steer(&g, car, -1., &mut |_| panic!()).unwrap();
+        assert_eq!(s.next().unwrap().raw().id, "right");
+        let foreign = DriveGraph::with_budget(budget.clone());
+        assert!(s.steer(&foreign, car, 0., &mut |_| panic!()).is_err());
+        assert_eq!(s.next().unwrap().raw().id, "right");
+        s.reset();
+        assert!(s.edge().is_none() && s.next().is_none());
+        drop(s);
+        assert_eq!(budget.usage().bytes, base);
+        g.release(batch).unwrap();
+        assert_eq!(budget.usage().edges, 0);
+    }
+    #[test]
+    fn missing_provider_and_foreign_edges_do_not_commit_partial_cursor() {
+        let mut g = DriveGraph::default();
+        let b = g
+            .add_batch(vec![raw("a", "0", "1", [[0., 0.], [10., 0.]])])
+            .unwrap();
+        let mut other = DriveGraph::default();
+        let f = other
+            .add_batch(vec![raw("foreign", "0", "1", [[0., 0.], [10., 0.]])])
+            .unwrap();
+        let mut s = State::new(&g).unwrap();
+        let c = Driver {
+            x: 1.,
+            y: 0.,
+            h: 0.,
+            forward_speed: 0.,
+            wheelbase: 2.42,
+            radius: 5.28,
+        };
+        assert!(
+            s.steer(&g, c, 0., &mut |visit| {
+                visit(&b.edges()[0])?;
+                Err(Error::Invalid("missing actual receipt"))
+            })
+            .is_err()
+        );
+        assert!(s.edge().is_none());
+        assert!(
+            s.steer(&g, c, 0., &mut |visit| visit(&f.edges()[0]))
+                .is_err()
+        );
+        assert!(s.edge().is_none());
+        assert!(
+            s.steer(&g, Driver { x: 200., ..c }, 0., &mut |visit| visit(
+                &b.edges()[0]
+            ))
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(steer_for_curvature(0., 5., 2.42, 5.28).unwrap(), 0.);
+        assert!(steer_for_curvature(0.1, 10., 2.42, 5.28).unwrap() > 0.);
+        assert!(steer_for_curvature(0., 1., 0., 5.).is_err());
+    }
+}
