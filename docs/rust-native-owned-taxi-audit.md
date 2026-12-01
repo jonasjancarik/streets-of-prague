@@ -102,6 +102,47 @@ Taxi admission and does not qualify booking, automatic offers, acceptance,
 passengers, fares, wallet or job completion. Its receipt explicitly leaves
 `taxi_mission_qualified` false; connected mission observation is separate.
 
+## Practical offer and waiting-person checkpoint
+
+The same observer has optional `--vehicle=taxi --taxi-mission-check`. Root runs it
+only after the real runtime, mission progress, complete places, Crowd and all-Look
+render consumers are connected. Every owned Taxi run now requests `--crowd`, even
+without the optional check, because those consumers are actual admission needs.
+The genuine supplied foot profile must have zero Taxi completions for its first
+briefing; the script never patches job progress, place, spawn, clock or RNG.
+
+It observes the automatic offer after more than2.5 advancing seconds, ordinary K
+replacement, J acceptance and both explicit Enter/briefing advances. Captures
+preserve the actual view while the conversation is modal; the world clock keeps
+moving and each line stays until its ordinary advance. K need not produce a
+different plan: its actual sequence and reset20-second offer prove handling while
+both source plans are retained. The wrapper is exactly `taxi_mission.runtime`;
+there are no guessed field aliases or fake completion commands.
+
+The bounded next stage waits for a genuine Pickup person after support/appearance
+readiness, retaining actual pending/hold diagnostics. It checks the real reserved
+run, new full City ID, original Look, Source stand/floor and independent simple
+cohort. A normal-overhead image and submitted counters are retained, but do not
+prove that a remote waiting actor covers pixels. Pause holds the actual person,
+car, clock and source pickup timer. Missing support stays pending and eventually
+fails this bounded observer; it never rerolls or teleports to manufacture success.
+
+J warning followed by J gives up using the actual source path. The direct
+`passenger.last_release` callback must witness the same person, Flee/time0 and
+existence; its reservation is released, but the actor remains in Crowd with the
+same lease/Look. Later Rejoin/Walk is valid source progression. Spawned1/retired0,
+wallet and done/failed/earned checks refuse a false payment, retirement or failure.
+The ordinary E/save/menu/fresh/GPU lifecycle then continues on the same runner.
+
+This checkpoint does not drive to the customer, approach/board them, transfer
+cargo, spawn the dropoff actor, pay a fare, or qualify mission completion. Those
+need a later genuine Physical road-following scenario using the recorded actual
+plan/stand, with no warp or invented passenger action. The existing receipt keeps
+`taxi_mission_qualified:false`, records the narrower checkpoint and hashes its
+helper. `--self-test` includes only focused DTO/error/identity/release-witness
+observer tests plus the existing actual source constructor/save checks; it does
+not execute a game, GPU, build or fabricated native mission.
+
 ## Connected cold job places, 1 December
 
 The native crowd startup now prepares the job catalogue from the actual map's
