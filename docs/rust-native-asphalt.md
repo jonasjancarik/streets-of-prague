@@ -99,3 +99,13 @@ and recreated views. No cross-backend pixel identity or performance claim.
 The Windows runtime whitelist includes the real scan; GRIT is embedded in the
 future executable. Existing frozen packages are unchanged and gain no retroactive
 closure/qualification claim. No new launcher flag is needed.
+
+The first asphalt observer receipt `1796159204024-7632` remains failed: its Eye
+height assertion read a nonexistent top-level capture `ground` field. Actual
+capture support was present (`game.walker_support.gz` 12.4596310011948,
+walker.z 0, camera Y 14.2096310011948: ordinary Eye height 1.75 m). The observer
+now requires finite captured support, walker offset and eye height, as well as
+actual on-foot Eye view; missing fields refuse rather than defaulting to zero.
+No native or shader change is needed for this correction. The actual run had
+48 asphalt Eye draws and zero fallback; full visual/lifecycle review remains
+Root-owned and the earlier failed receipt is preserved.

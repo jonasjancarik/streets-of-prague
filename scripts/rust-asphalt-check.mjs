@@ -14,11 +14,17 @@ export function auditAsphalt(root){
 }
 export function checkAsphaltStatus(s){const a=s.asphalt_material;assert(a?.requested&&a.ready&&!a.error&&a.input_ready,'actual asphalt kit/input unavailable');assert(a.chunks>0&&a.gpu_bytes===8388654);assert.equal(a.relief_skyview_ready,false);assert.equal(a.scene_lamp_mirrors_ready,false);return a;}
 export function checkAsphaltCapture(s){checkAsphaltStatus(s);assert(s.capture_draw?.world_asphalt_draws>0,'ready asphalt has no actual draw');assert.equal(s.capture_draw.world_asphalt_fallback_draws,0);}
+export function checkAsphaltEye(s){
+ assert.equal(s.game.view,'eye');assert(!s.game.driving&&!s.game.boarding.play,'not ordinary on-foot Eye view');
+ const base=s.game.walker_support?.gz,z=s.game.walker?.z,eye=s.camera?.eye?.[1];
+ assert([base,z,eye].every(Number.isFinite),'captured support/walker/camera height unavailable');
+ const height=eye-base-z;assert(height>.8&&height<2.4,'not ordinary pedestrian eye height');return height;
+}
 export async function checkAsphalt({call,step,shot,mark,source}){
  let s=await call({op:'status'});checkAsphaltStatus(s);assert(!s.game.driving&&!s.game.paused&&!s.game.boarding.play);const actor=[s.game.walker.x,s.game.walker.y],heading=s.game.walker.h;assert(Math.hypot(actor[0]-2.7,actor[1]+184)<.1,'asphalt observer needs actual unchanged default on-foot route start');
  async function aim(view){await call({op:'view',view});await step({},24);for(let n=0;n<2;n++){s=await call({op:'status'});const w=s.game.walker,e=s.camera.eye;await call({op:'orbit',yaw:wrap(Math.atan2(source.point[1]-w.y,source.point[0]-w.x)-w.h),pitch:Math.atan2(s.ground-e[1],Math.hypot(source.point[0]-e[0],source.point[1]+e[2]))});await step({},12);}}
  async function picture(name,view){const m=await shot(name,view);checkAsphaltCapture(m);return m;}
- await aim('third');await picture('asphalt-third','third');await aim('eye');s=await picture('asphalt-eye','eye');assert(s.camera.eye[1]-s.ground>.8&&s.camera.eye[1]-s.ground<2.4,'not ordinary pedestrian eye height');s=await picture('asphalt-top','overhead');assert(Math.abs(s.camera.eye[1]-s.camera.target[1]-100)<1e-4);
+ await aim('third');await picture('asphalt-third','third');await aim('eye');s=await picture('asphalt-eye','eye');checkAsphaltEye(s);s=await picture('asphalt-top','overhead');assert(Math.abs(s.camera.eye[1]-s.camera.target[1]-100)<1e-4);
  await call({op:'view',view:'eye'});await step({},24);s=await call({op:'status'});await call({op:'orbit',yaw:wrap(heading-s.game.walker.h),pitch:0});await step({},12);await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});await step({},24);s=await call({op:'status'});assert(Math.abs(wrap(s.game.walker.h-heading))<1e-8);assert(Math.hypot(s.game.walker.x-actor[0],s.game.walker.y-actor[1])<.001);
  mark('source-asphalt-inspected');return{source,views:['third','eye','overhead'],actual_status:s.asphalt_material,heading_before:heading,heading_after:s.game.walker.h,visual_review_required:true,precision_parity_claim:false,performance_qualified:false};
 }
