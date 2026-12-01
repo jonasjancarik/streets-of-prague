@@ -151,6 +151,7 @@ struct CellEntry {
 }
 pub struct Catalogue {
     map: Weak<MapIndex>,
+    budget: GraphBudget,
     digest: [u8; 32],
     systems: Vec<System>,
     stations: Vec<Station>,
@@ -307,6 +308,7 @@ impl Catalogue {
         let memory = budget.reserve_memory(bytes).map_err(Error::Graph)?;
         let result = Arc::new(Self {
             map: Arc::downgrade(index),
+            budget: budget.clone(),
             digest: sha256(encoded),
             systems,
             stations,
@@ -325,6 +327,9 @@ impl Catalogue {
     }
     pub fn owns_map(&self, index: &Arc<MapIndex>) -> bool {
         self.map.ptr_eq(&Arc::downgrade(index)) && self.map.strong_count() > 0
+    }
+    pub fn owns_budget(&self, budget: &GraphBudget) -> bool {
+        self.budget.same_owner(budget)
     }
     pub fn retained_bytes(&self) -> usize {
         self.bytes

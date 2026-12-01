@@ -307,6 +307,9 @@ impl NativePlayerVehicle {
                     .iter()
                     .find(|v| v.vehicle().id() == id)
                     .ok_or(Error::Occupied)?;
+                if v.vehicle().car.share.is_some() {
+                    return Err(Error::RentalRequired);
+                }
                 if v.held() {
                     return Err(Error::Unready);
                 }
@@ -333,7 +336,7 @@ impl NativePlayerVehicle {
             None => Ok(MountAction::None),
         }
     }
-    fn validate_seat(
+    pub(super) fn validate_seat(
         &self,
         game: &Game,
         vehicle: &CityVehicle,

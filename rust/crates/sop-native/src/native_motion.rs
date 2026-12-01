@@ -20,6 +20,12 @@ use std::sync::{
     reason = "Player mounting host waits for movement, render and save integration"
 )]
 mod reservations;
+#[path = "native_motion_shared_bikes.rs"]
+#[allow(
+    dead_code,
+    reason = "Source shared-bike host is installed with its complete rental boundary"
+)]
+mod shared_bikes;
 #[allow(
     unused_imports,
     reason = "Private metadata also follows the actual controlled owner"

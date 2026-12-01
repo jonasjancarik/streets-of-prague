@@ -127,3 +127,40 @@ figures kit, no renderer) for constructor draw/sample order, interrupted footpri
 continuation, resource refusal and exact lease retirement. Native station
 stocking, rent/leave, application admission and the ordinary observer remain the
 next required integration slices; this checkpoint alone admits no live bikes.
+
+## Native stock, bill and ownership boundary
+
+The optional catalogue and mutable `NativeSharedBikes` owner share the actual
+Navigation budget. The owner reserves4MiB there for all station state, source
+reference groups, complete bounded rental history, pending constructor and fixed
+scratch/event capacities; body leases retain their separate existing charges.
+Only the existing sealed `CityLife` trigger can run its maintenance. Duplicate
+life receipts refuse before mutation. New stock checks actual frame/crank/SELF
+resources and protected rider-ejection IDs; missing resources hold the exact
+pending constructor/body without a second clock or reroll.
+
+The actual native Ground/cells/carriageway and same Navigation walk receipts feed
+the unchanged source station-placement rules. A real complete initial-scope CPU
+check loads12 prepared World receipts under the existing768MiB cache bound. Its
+28 station rows yield30 accepted bikes,146 heading/paint draws and96,656 actual
+query/path-sample operations with explicitly fixed `.5` CPU draws. This is a
+placement diagnostic, not native admission or a prediction of the live game RNG.
+Nearest `rekola1368` yields zero there; nearby other real racks have stock. The
+ordinary observer must discover and pin an actually stocked body in the game.
+
+Ordinary E uses `try_interact_loose_with_rental` and the same selector, bag priority,
+return-slot reservation and source seat. A sealed book quote precedes real handoff;
+rent/charge then operate on the exact share/body before `takeSeat`. Legacy entry
+refuses share-bearing bikes without this hook. Actual leave publishes that same
+loose body, then `leave(key,car,clock,wallet)` charges and resolves Source's first
+same-system strict25m station, before subsequent hurt/banner processing. Off-station
+leave retains the rental; remount keeps its elapsed time and paid amount.
+
+Life maintenance removes genuinely far shared loose bodies, charges active
+rentals, filters actual station references, stocks Source-ordered nearby rows,
+then resolves actual removed/burnt/parked-far abandonment in rental insertion
+order. Unknown lookup is an identity error, never a fake abandonment witness.
+CPU ownership checks exercise actual NativePlayer E/exit/remount with one city
+lease, private stock provenance, unaffordable/foreign refusal, missing-picture
+hold/no RNG, and Source partial-fund/return accounting. Rendering/Main/ordinary
+observer installation remains required before live rental admission.

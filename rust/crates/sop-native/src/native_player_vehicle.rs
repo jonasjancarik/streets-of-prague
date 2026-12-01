@@ -24,6 +24,8 @@ pub enum Error {
     Occupied,
     BagInteractionRequired,
     CourierCarryUnavailable,
+    RentalRequired,
+    RentalRefused,
     Unreachable,
     Motion(crate::native_motion::Error),
 }
@@ -328,8 +330,19 @@ mod bodies;
     reason = "Shared owner view is also used by path-imported harnesses"
 )]
 pub use bodies::Bodies;
+#[path = "native_player_rental.rs"]
+#[allow(
+    dead_code,
+    reason = "Source rental hook is installed with the complete shared-bike host"
+)]
+mod rental;
 #[path = "native_player_seat.rs"]
 mod seat;
+#[allow(
+    unused_imports,
+    reason = "Additive source rental hook for the application owner"
+)]
+pub use rental::CycleRent;
 #[allow(
     unused_imports,
     reason = "Host adopts the source interaction path separately"

@@ -82,7 +82,7 @@ impl NativeMotion {
     pub fn reserved_returns(&self) -> usize {
         usize::from(self.return_slot.load(Ordering::Acquire) != 0)
     }
-    fn return_phase(&self) -> Result<(), Error> {
+    pub(super) fn return_phase(&self) -> Result<(), Error> {
         if let Some(error) = self.fatal {
             return Err(error);
         }

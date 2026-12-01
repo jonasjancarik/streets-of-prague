@@ -229,6 +229,17 @@ impl NativePlayerVehicle {
         ready: &mut impl FnMut(&CityVehicle) -> bool,
     ) -> Result<CabinAction, Error> {
         let best = super::seat::select_loose(game, motion, traffic, world, bags)?;
+        self.interact_selected_cabin(game, motion, world, best, look, ready)
+    }
+    pub(super) fn interact_selected_cabin(
+        &mut self,
+        game: &mut Game,
+        motion: &mut NativeMotion,
+        world: &impl Ground,
+        best: Option<Key>,
+        look: Look,
+        ready: &mut impl FnMut(&CityVehicle) -> bool,
+    ) -> Result<CabinAction, Error> {
         let Some(Key::City(id)) = best else {
             return self
                 .mount_selected_cycle(game, motion, world, best, look)
