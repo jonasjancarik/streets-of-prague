@@ -77,6 +77,16 @@ Eight selected views were reviewed. Commands run about9.4×; far coarse facades,
 local lighting/shadows, cockpit framing, audio/performance and full-stage gates
 remain open. The intervening failed heading-observer receipt is preserved too.
 
+Authentic [brass/iron/frame metalwork](rust-native-metalwork.md#connected-native-qualification-1-december)
+also passes at `1796146218315-25784` on frozen `564d2475` (source `7726a4b2`):
+actual Eye7 material draws/0 fallback, overview exclusion, GPU recovery and the
+zero-collision streamed walking/Physical/save/fresh route. Five selected views
+were reviewed. Existing bounded six-step cruise input reduces command overhead
+to212.38 simulated seconds in9.38 command-wall seconds (22.6×); fixed physics
+remains1/60s and sharp turns/interactions single-step. It is correctness evidence,
+with held-input sampling recorded, not identical trajectories or frame times.
+The content lane now connects actual Source Czech shop-sign lettering.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and

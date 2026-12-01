@@ -1,5 +1,31 @@
 # Native Source facade metalwork
 
+## Connected native qualification, 1 December
+
+Frozen `564d2475` (source `7726a4b2`) completes the ordinary route at
+`docs/evidence/rust-playable-route/1796146218315-25784`. Actual authored
+metalwork renders with7 Eye draws and0 fallback, while normal100m overhead
+submits0 fine metal draws. The bank retains75 chunks,40 inline CPU bytes and
+no additional GPU buffer/texture payload, sharing the existing Window material.
+GPU recreation and fresh resume retain material readiness and real draws.
+
+Five selected TPV, actual pedestrian Eye, normal overhead, recreated and resumed
+views were reviewed. Dark iron, brass fittings and frames read against the real
+facade; no missing geometry or visible new seams appear in these views. Ordinary
+walk/entry/Physical2_1→2_2/return/exit/settings/save/fresh route passes with zero
+collisions. Full local lighting/shadows, coarse far facades and the other visual,
+audio, device and performance gates remain separate.
+
+This correctness run uses the existing bounded six-step cruise-input option:
+fixed1/60s physics/camera still run each step, with single-step feedback for
+sharp turns, endpoint approaches and interactions. Inputs can be held for0.1s
+during eligible cruise, so identical trajectories are not claimed. Source audit,
+observer hash, actual unchanged heading/position receipt and control sampling
+are retained in result JSON. Across12,773 completed fixed steps,212.383 simulated
+seconds take9.383 command-wall seconds (22.6×); startup/captures are excluded and
+this is not a render-performance measurement. Combined strict native bin,
+release and shared App/Render Wasm checks pass; unchanged lane evidence is reused.
+
 This bounded presentation slice connects actual opaque facade brass6, iron8 and
 metalFrame15 to their Source material. It uses existing geometry/caches and never
 places new furniture, changes collision/support or claims full visual parity.

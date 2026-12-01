@@ -26,6 +26,17 @@ ownership/cancellation and resource-bound checks. Broad platform/device,
 long-session and performance qualification belong to their completion checkpoints.
 Frozen binaries remain immutable; GPU/performance runs remain serialized.
 
+Practical correctness uses accelerated fixed1/60s, muted execution with bounded
+preview/event turns. For the ordinary route, prefer the existing
+`--fast --fast-control-batch=6` option after its focused observer checks: eligible
+cruise holds input for at most0.1s; sharp turns, endpoint approaches and
+interactions keep single-step feedback. Preserve the existing readiness and
+collision guards, record changed control sampling, and reduce batching when a
+failure needs finer observation. Do not silently apply held-input sampling to
+timed money/event scenarios. The real metalwork route passes at22.6× command
+throughput with zero collisions; this excludes startup/captures and is not a
+render-performance or audio result. Those measurements use their own timing.
+
 Preserve content and observable gameplay, including rewards, deadlines,
 interactions, progression and Source-format saves. Useful internal modernization
 is allowed. Internal/RNG ordering remains exact when it affects those outcomes,
