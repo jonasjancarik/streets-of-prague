@@ -1,0 +1,379 @@
+{
+  "source": "actual Missions + JOBS.taxi + Wallet; original passenger step returns recorded",
+  "hashes": {
+    "src/missions.ts": "8274f72784ff6736da409cddc70feb507e6d007e2c8419e66ad42bbe39bd1ec8",
+    "src/jobs.ts": "5b739a988ab351f5cabc5a09caa6b2b75f07010f568d12b6b83ebf6a28724a06",
+    "src/money.ts": "51c793e51dd1dd1470c58dde63b5cea78c2c8d89550ce7a64d265abdfb2c4646"
+  },
+  "trace": [
+    {
+      "action": {
+        "update": 2.5,
+        "label": "exact auto boundary"
+      },
+      "state": "idle",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": null,
+      "away": 0,
+      "pay": 0,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 0,
+      "failed": 0,
+      "earned": 0,
+      "balance": 10000,
+      "draws": 0
+    },
+    {
+      "action": {
+        "update": 0.001,
+        "label": "auto offer"
+      },
+      "state": "offer",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": 20,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 0,
+      "failed": 0,
+      "earned": 0,
+      "balance": 10000,
+      "draws": 2
+    },
+    {
+      "action": {
+        "key": "KeyK"
+      },
+      "state": "offer",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": 20,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 0,
+      "failed": 0,
+      "earned": 0,
+      "balance": 10000,
+      "draws": 4
+    },
+    {
+      "action": {
+        "key": "KeyJ"
+      },
+      "state": "on",
+      "step": 0,
+      "steps": 3,
+      "left": null,
+      "offer_left": null,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 0,
+      "failed": 0,
+      "earned": 0,
+      "balance": 10000,
+      "draws": 4
+    },
+    {
+      "action": {
+        "update": 0.1,
+        "label": "dialog completed"
+      },
+      "state": "on",
+      "step": 1,
+      "steps": 3,
+      "left": 103,
+      "offer_left": null,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 0,
+      "failed": 0,
+      "earned": 0,
+      "balance": 10000,
+      "draws": 4
+    },
+    {
+      "action": {
+        "update": 1,
+        "label": "pickup begins"
+      },
+      "state": "on",
+      "step": 1,
+      "steps": 3,
+      "left": 102,
+      "offer_left": null,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 0,
+      "failed": 0,
+      "earned": 0,
+      "balance": 10000,
+      "draws": 4
+    },
+    {
+      "action": {
+        "update": 1,
+        "label": "pickup completes"
+      },
+      "state": "on",
+      "step": 2,
+      "steps": 3,
+      "left": 175,
+      "offer_left": null,
+      "away": 0,
+      "pay": 90,
+      "cargo": 2,
+      "sure": 0,
+      "note_left": 0,
+      "done": 0,
+      "failed": 0,
+      "earned": 0,
+      "balance": 10000,
+      "draws": 4
+    },
+    {
+      "action": {
+        "update": 1,
+        "label": "dropoff/reward"
+      },
+      "state": "idle",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": null,
+      "away": 0,
+      "pay": 0,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 6,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 4
+    },
+    {
+      "action": {
+        "update": 4,
+        "label": "repeat offer"
+      },
+      "state": "offer",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": 20,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 5
+    },
+    {
+      "action": {
+        "key": "KeyJ"
+      },
+      "state": "on",
+      "step": 0,
+      "steps": 2,
+      "left": 190,
+      "offer_left": null,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 5
+    },
+    {
+      "action": {
+        "key": "KeyJ"
+      },
+      "state": "on",
+      "step": 0,
+      "steps": 2,
+      "left": 190,
+      "offer_left": null,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 4,
+      "note_left": 0,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 5
+    },
+    {
+      "action": {
+        "key": "KeyJ"
+      },
+      "state": "idle",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": null,
+      "away": 0,
+      "pay": 0,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 6,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 5
+    },
+    {
+      "action": {
+        "key": "KeyJ"
+      },
+      "state": "offer",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": 20,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 6
+    },
+    {
+      "action": {
+        "key": "KeyJ"
+      },
+      "state": "on",
+      "step": 0,
+      "steps": 2,
+      "left": 190,
+      "offer_left": null,
+      "away": 0,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 6
+    },
+    {
+      "action": {
+        "update": 20,
+        "label": "exact away boundary"
+      },
+      "state": "on",
+      "step": 0,
+      "steps": 2,
+      "left": 170,
+      "offer_left": null,
+      "away": 20,
+      "pay": 90,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 0,
+      "done": 1,
+      "failed": 0,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 6
+    },
+    {
+      "action": {
+        "update": 0.001,
+        "label": "away failure"
+      },
+      "state": "idle",
+      "step": null,
+      "steps": 0,
+      "left": null,
+      "offer_left": null,
+      "away": 0,
+      "pay": 0,
+      "cargo": null,
+      "sure": 0,
+      "note_left": 6,
+      "done": 1,
+      "failed": 1,
+      "earned": 169,
+      "balance": 10169,
+      "draws": 6
+    }
+  ],
+  "returns": [
+    {
+      "step": 0,
+      "outcome": "pending",
+      "cargo": null
+    },
+    {
+      "step": 0,
+      "outcome": "done",
+      "cargo": 2
+    },
+    {
+      "step": 1,
+      "outcome": "done",
+      "cargo": null
+    },
+    {
+      "step": 0,
+      "outcome": "pending",
+      "cargo": null
+    }
+  ],
+  "earn": [
+    {
+      "what": "taxi",
+      "amount": 169,
+      "balance": 10169,
+      "done": 0,
+      "earned": 0
+    }
+  ],
+  "calls": [
+    [
+      "Job done · Taxi fare: +169 Kč"
+    ],
+    [
+      "Job failed · You were out of the vehicle too long",
+      true
+    ]
+  ]
+}

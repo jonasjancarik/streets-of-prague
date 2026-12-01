@@ -21,6 +21,7 @@ pub mod routing;
 pub mod season;
 pub mod signals;
 pub mod support;
+pub mod taxi_mission;
 pub mod timetables;
 pub mod traffic;
 pub mod tree_escape;

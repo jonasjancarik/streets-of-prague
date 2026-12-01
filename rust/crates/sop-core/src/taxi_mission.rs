@@ -1,0 +1,803 @@
+//! Source missions.ts + JOBS.taxi scheduler. This is not a passenger/booking
+//! implementation. A real host must supply dialog and passenger step consumers;
+//! their absence is Unready, never a successful imaginary passenger.
+use crate::{
+    interaction::distance,
+    money::{MoneyEvent, Wallet, js_round},
+};
+use std::{mem::size_of, sync::Arc};
+
+pub const MAX_PLACES: usize = 4096;
+pub const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024 - 16 * 1024;
+pub const MAX_WORK: usize = 100_000;
+const MAX_EVENTS: usize = 16;
+pub const TITLE: &str = "Taxi fare";
+pub const OFFER: &str = "Someone at {from} wants a ride to {to}.";
+pub const CONTACT: (&str, &str) = ("driver", "Taxi dispatch");
+pub const BRIEFING: [&str; 2] = [
+    "So you’ve got one of our cars. Fine. Then you drive for us.",
+    "Pick the fare up at {from} and take them to {to}. What the meter says is yours. Most of it.",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Unready(&'static str),
+    Invalid(&'static str),
+    Limit(&'static str),
+    Faulted,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Debug)]
+pub struct Place {
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+}
+#[derive(Debug)]
+pub struct Places {
+    items: Vec<Place>,
+    bytes: usize,
+}
+impl Places {
+    /// Complete ordered source places, not a truncated local approximation.
+    pub fn new(items: Vec<Place>) -> Result<Arc<Self>, Error> {
+        if items.len() > MAX_PLACES {
+            return Err(Error::Limit("complete places count"));
+        }
+        let mut bytes = size_of::<Self>() + 64;
+        bytes = bytes
+            .checked_add(
+                items
+                    .capacity()
+                    .checked_mul(size_of::<Place>())
+                    .ok_or(Error::Limit("places capacity"))?,
+            )
+            .ok_or(Error::Limit("places bytes"))?;
+        for p in &items {
+            if !point([p.x, p.y]) {
+                return Err(Error::Invalid("place coordinates"));
+            }
+            bytes = bytes
+                .checked_add(p.name.capacity())
+                .ok_or(Error::Limit("place names"))?;
+        }
+        if bytes > MAX_SNAPSHOT_BYTES {
+            return Err(Error::Limit("complete places bytes"));
+        }
+        Ok(Arc::new(Self { items, bytes }))
+    }
+    pub fn items(&self) -> &[Place] {
+        &self.items
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.bytes
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vehicle {
+    Taxi,
+    Fire,
+    Ambulance,
+    Tram,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Car<K> {
+    pub key: K,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Input<K> {
+    pub me: [f64; 2],
+    pub vehicle: Option<Vehicle>,
+    pub car: Option<Car<K>>,
+    pub busy: bool,
+    pub allowed: bool,
+}
+#[derive(Clone, Debug)]
+struct Selected {
+    places: Arc<Places>,
+    index: usize,
+}
+impl Selected {
+    fn get(&self) -> &Place {
+        &self.places.items[self.index]
+    }
+}
+#[derive(Debug)]
+pub struct Plan {
+    from: Selected,
+    to: Selected,
+    pub pay: f64,
+    pub bonus: f64,
+    pub pickup_limit: f64,
+    pub dropoff_limit: f64,
+}
+impl Plan {
+    pub fn from(&self) -> &Place {
+        self.from.get()
+    }
+    pub fn to(&self) -> &Place {
+        self.to.get()
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.from.places.bytes + self.to.places.bytes
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Progress {
+    pub done: f64,
+    pub failed: f64,
+    pub earned: f64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassengerStep {
+    Pickup,
+    Dropoff,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    PassengerKnocked,
+    CarWreck,
+    Away,
+    Timeout,
+    Wasted,
+    Busted,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome<K> {
+    Pending,
+    Done { cargo: Option<K> },
+    Failed(Failure),
+}
+/// No default implementations: production acceptance requires actual consumers.
+/// Passenger methods must implement source pickUp/dropOff using the same real
+/// Crowd/Car owners. They must not move/board a second player or invent actors.
+pub trait Host<K: Copy + Eq> {
+    type Dialog;
+    fn places(&mut self) -> Result<Arc<Places>, Error>;
+    fn rng(&mut self) -> Result<f64, Error>;
+    /// Prove dialog/passenger/reward consumers before accepting/mutating a run.
+    fn preflight_accept(&mut self, plan: &Plan, briefing: bool) -> Result<(), Error>;
+    fn cargo_burnt(&mut self, key: K) -> Result<bool, Error>;
+    /// Actual source lines with plan variables, not a timer or inferred text.
+    fn begin_dialog(
+        &mut self,
+        run: u64,
+        plan: &Plan,
+        lines: &[&str],
+    ) -> Result<Self::Dialog, Error>;
+    fn dialog_finished(&mut self, dialog: &Self::Dialog) -> Result<bool, Error>;
+    /// Equivalent to talk.end: cancel only if still pending/active.
+    fn end_dialog(&mut self, dialog: Self::Dialog) -> Result<(), Error>;
+    fn passenger_tick(
+        &mut self,
+        run: u64,
+        step: PassengerStep,
+        plan: &Plan,
+        cargo: Option<K>,
+        dt: f64,
+    ) -> Result<Outcome<K>, Error>;
+    /// Called in source step order on stop, for every begun passenger step.
+    fn passenger_end(&mut self, run: u64, step: PassengerStep) -> Result<(), Error>;
+    /// Source Wallet.onEarn observes already-mutated wallet BEFORE job progress.
+    fn on_earn(&mut self, wallet: &Wallet, event: MoneyEvent<'_>, progress_before: Progress);
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event<K> {
+    Offered,
+    OfferCleared,
+    Started { run: u64, briefing: bool },
+    StepBegun(PassengerStep),
+    Cargo(Option<K>),
+    NoWork,
+    GiveUpWarning,
+    GaveUp,
+    Failed(Failure),
+    BannerFailed(Failure),
+    BannerDone { paid: f64 },
+    Done { paid: f64, taxi_rep: f64 },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    J,
+    K,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Offer,
+    On,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Snapshot<K> {
+    pub state: State,
+    pub offer_left: Option<f64>,
+    pub step: Option<usize>,
+    pub steps: usize,
+    pub left: Option<f64>,
+    pub away: f64,
+    pub pay: f64,
+    pub cargo: Option<K>,
+    pub sure: f64,
+    pub note_left: f64,
+}
+struct Run<K, D> {
+    id: u64,
+    plan: Plan,
+    briefing: bool,
+    dialog: Option<D>,
+    step: usize,
+    cargo: Option<K>,
+    away: f64,
+    left: Option<f64>,
+    limit: f64,
+    spare: [f64; 2],
+    spare_len: usize,
+}
+pub struct TaxiMission<K: Copy + Eq, D> {
+    pub auto: bool,
+    progress: Progress,
+    offer: Option<(Plan, f64)>,
+    run: Option<Run<K, D>>,
+    was_in: Option<Vehicle>,
+    in_for: f64,
+    asked_in: bool,
+    next: Option<f64>,
+    sure: f64,
+    note_left: f64,
+    serial: u64,
+    events: [Option<Event<K>>; MAX_EVENTS],
+    event_len: usize,
+    fault: Option<Error>,
+}
+fn point(p: [f64; 2]) -> bool {
+    p.into_iter()
+        .all(|v| v.is_finite() && v.abs() <= 10_000_000.)
+}
+impl<K: Copy + Eq, D> TaxiMission<K, D> {
+    pub fn new(progress: Progress) -> Result<Self, Error> {
+        if size_of::<Self>() > 32 * 1024 {
+            return Err(Error::Limit("mission key/dialog representation"));
+        }
+        if [progress.done, progress.failed, progress.earned]
+            .into_iter()
+            .any(|v| !v.is_finite() || v < 0.)
+        {
+            return Err(Error::Invalid("job progress"));
+        }
+        Ok(Self {
+            auto: true,
+            progress,
+            offer: None,
+            run: None,
+            was_in: None,
+            in_for: 0.,
+            asked_in: false,
+            next: None,
+            sure: 0.,
+            note_left: 0.,
+            serial: 0,
+            events: [None; MAX_EVENTS],
+            event_len: 0,
+            fault: None,
+        })
+    }
+    pub fn progress(&self) -> Progress {
+        self.progress
+    }
+    /// Source resume calls stop(), then replaces saved progress on the existing
+    /// Missions owner. It does NOT reset wasIn/askedIn/next or persist a run.
+    pub fn replace_progress_after_stop(&mut self, progress: Progress) -> Result<(), Error> {
+        if self.fault.is_some() {
+            return Err(Error::Faulted);
+        }
+        if self.run.is_some() || self.offer.is_some() {
+            return Err(Error::Invalid("progress replacement requires source stop"));
+        }
+        if [progress.done, progress.failed, progress.earned]
+            .into_iter()
+            .any(|v| !v.is_finite() || v < 0.)
+        {
+            return Err(Error::Invalid("job progress"));
+        }
+        self.progress = progress;
+        Ok(())
+    }
+    pub fn fault(&self) -> Option<Error> {
+        self.fault
+    }
+    pub fn events(&self) -> impl Iterator<Item = &Event<K>> {
+        self.events[..self.event_len].iter().flatten()
+    }
+    pub fn plan(&self) -> Option<&Plan> {
+        self.run
+            .as_ref()
+            .map(|r| &r.plan)
+            .or_else(|| self.offer.as_ref().map(|v| &v.0))
+    }
+    pub fn snapshot(&self) -> Snapshot<K> {
+        let r = self.run.as_ref();
+        Snapshot {
+            state: if r.is_some() {
+                State::On
+            } else if self.offer.is_some() {
+                State::Offer
+            } else {
+                State::Idle
+            },
+            offer_left: self.offer.as_ref().map(|v| v.1),
+            step: r.map(|v| v.step),
+            steps: r.map_or(0, |v| if v.briefing { 3 } else { 2 }),
+            left: r.and_then(|v| v.left),
+            away: r.map_or(0., |v| v.away),
+            pay: r.map_or_else(
+                || self.offer.as_ref().map_or(0., |v| v.0.pay),
+                |v| v.plan.pay,
+            ),
+            cargo: r.and_then(|v| v.cargo),
+            sure: self.sure,
+            note_left: self.note_left,
+        }
+    }
+    /// Conservative logical bound: at most two snapshots per plan, one current
+    /// plan plus one replacement candidate; no per-update dynamic event buffer.
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>() + self.plan().map_or(0, Plan::retained_bytes)
+    }
+    fn begin_call(&mut self, input: Input<K>) -> Result<(), Error> {
+        if self.fault.is_some() {
+            return Err(Error::Faulted);
+        }
+        if !point(input.me) {
+            return Err(Error::Invalid("mission player coordinates"));
+        }
+        self.events.fill(None);
+        self.event_len = 0;
+        Ok(())
+    }
+    fn emit(&mut self, e: Event<K>) -> Result<(), Error> {
+        if self.event_len == MAX_EVENTS {
+            return Err(Error::Limit("mission events"));
+        }
+        self.events[self.event_len] = Some(e);
+        self.event_len += 1;
+        Ok(())
+    }
+    fn guard(&mut self, r: Result<(), Error>) -> Result<(), Error> {
+        if let Err(e) = r {
+            self.fault = Some(e);
+            Err(e)
+        } else {
+            Ok(())
+        }
+    }
+    pub fn update<H: Host<K, Dialog = D>>(
+        &mut self,
+        dt: f64,
+        input: Input<K>,
+        host: &mut H,
+        wallet: &mut Wallet,
+    ) -> Result<(), Error> {
+        if !dt.is_finite() || dt < 0. || !(self.in_for + dt).is_finite() {
+            return Err(Error::Invalid("mission dt"));
+        }
+        self.begin_call(input)?;
+        let r = self.update_inner(dt, input, host, wallet);
+        self.guard(r)
+    }
+    fn update_inner<H: Host<K, Dialog = D>>(
+        &mut self,
+        dt: f64,
+        input: Input<K>,
+        host: &mut H,
+        wallet: &mut Wallet,
+    ) -> Result<(), Error> {
+        if self.note_left > 0. {
+            self.note_left = (self.note_left - dt).max(0.)
+        }
+        if self.sure > 0. {
+            self.sure -= dt
+        }
+        if input.vehicle != self.was_in {
+            self.was_in = input.vehicle;
+            self.in_for = 0.;
+            self.asked_in = false
+        }
+        self.in_for += dt;
+        if let Some((_, left)) = &mut self.offer {
+            *left -= dt;
+            if *left <= 0. || input.vehicle != Some(Vehicle::Taxi) {
+                self.offer = None;
+                self.emit(Event::OfferCleared)?
+            }
+            return Ok(());
+        }
+        if self.run.is_none() {
+            if !self.auto || input.busy {
+                return Ok(());
+            }
+            if let Some(t) = &mut self.next {
+                *t -= dt;
+                if *t <= 0. {
+                    self.next = None;
+                    if input.vehicle == Some(Vehicle::Taxi) {
+                        self.propose(input, host, true)?
+                    }
+                    return Ok(());
+                }
+            }
+            if input.vehicle == Some(Vehicle::Taxi) && !self.asked_in && self.in_for > 2.5 {
+                self.asked_in = true;
+                self.propose(input, host, true)?;
+            }
+            return Ok(());
+        }
+        let r = self.run.as_mut().expect("checked run");
+        // The cargo may be a different live body after the player changes cars.
+        if let Some(key) = r.cargo
+            && host.cargo_burnt(key)?
+        {
+            return self.fail(Failure::CarWreck, host, true);
+        }
+        let out = r.cargo.map_or(input.vehicle != Some(Vehicle::Taxi), |key| {
+            input.car.is_none_or(|c| c.key != key)
+        });
+        r.away = if out { r.away + dt } else { 0. };
+        if r.away > 20. {
+            return self.fail(Failure::Away, host, true);
+        }
+        if let Some(left) = &mut r.left {
+            *left -= dt;
+            if *left <= 0. {
+                return self.fail(Failure::Timeout, host, true);
+            }
+        }
+        let briefing = r.briefing && r.step == 0;
+        let outcome = if briefing {
+            if host.dialog_finished(
+                r.dialog
+                    .as_ref()
+                    .ok_or(Error::Invalid("missing dialog lease"))?,
+            )? {
+                Outcome::Done { cargo: r.cargo }
+            } else {
+                Outcome::Pending
+            }
+        } else {
+            host.passenger_tick(r.id, passenger(r.step, r.briefing), &r.plan, r.cargo, dt)?
+        };
+        match outcome {
+            Outcome::Pending => Ok(()),
+            Outcome::Failed(why) => self.fail(why, host, true),
+            Outcome::Done { cargo } => {
+                if cargo != r.cargo {
+                    r.cargo = cargo;
+                    self.emit(Event::Cargo(cargo))?
+                }
+                let r = self.run.as_mut().expect("run");
+                if r.limit > 0.
+                    && let Some(left) = r.left
+                {
+                    r.spare[r.spare_len] = (left / r.limit).max(0.);
+                    r.spare_len += 1;
+                }
+                r.step += 1;
+                if r.step == if r.briefing { 3 } else { 2 } {
+                    self.finish(host, wallet)
+                } else {
+                    self.begin_step()
+                }
+            }
+        }
+    }
+    pub fn key<H: Host<K, Dialog = D>>(
+        &mut self,
+        key: Key,
+        input: Input<K>,
+        host: &mut H,
+    ) -> Result<bool, Error> {
+        self.begin_call(input)?;
+        // Other job definitions are not ported by this scoped controller.
+        if self.run.is_none() && input.vehicle != Some(Vehicle::Taxi) && key == Key::J {
+            return Err(Error::Unready("other job definitions"));
+        }
+        if key == Key::K && self.offer.is_some() && input.vehicle != Some(Vehicle::Taxi) {
+            return Err(Error::Unready("other job definitions"));
+        }
+        if key == Key::J
+            && let Some((plan, _)) = &self.offer
+        {
+            host.preflight_accept(plan, self.progress.done == 0.)?;
+            self.serial
+                .checked_add(1)
+                .ok_or(Error::Limit("mission run serial"))?;
+        }
+        let r = self.key_inner(key, input, host);
+        match r {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                self.fault = Some(e);
+                Err(e)
+            }
+        }
+    }
+    fn key_inner<H: Host<K, Dialog = D>>(
+        &mut self,
+        key: Key,
+        input: Input<K>,
+        host: &mut H,
+    ) -> Result<bool, Error> {
+        if key == Key::K {
+            if self.offer.is_none() {
+                return Ok(false);
+            }
+            // Source decline clears the current offer then ask() makes a new plan.
+            self.offer = None;
+            self.propose(input, host, false)?;
+            return Ok(true);
+        }
+        if self.offer.is_some() {
+            let briefing = self.progress.done == 0.;
+            let id = self
+                .serial
+                .checked_add(1)
+                .ok_or(Error::Limit("mission run serial"))?;
+            let (plan, _) = self.offer.take().expect("offer");
+            self.serial = id;
+            self.note_left = 0.;
+            self.sure = 0.;
+            self.run = Some(Run {
+                id,
+                plan,
+                briefing,
+                dialog: None,
+                step: 0,
+                cargo: None,
+                away: 0.,
+                left: None,
+                limit: 0.,
+                spare: [0.; 2],
+                spare_len: 0,
+            });
+            if briefing {
+                let dialog =
+                    host.begin_dialog(id, &self.run.as_ref().expect("run").plan, &BRIEFING)?;
+                self.run.as_mut().expect("run").dialog = Some(dialog);
+            }
+            self.emit(Event::Started { run: id, briefing })?;
+            if !briefing {
+                self.begin_step()?
+            }
+        } else if self.run.is_some() {
+            if self.sure > 0. {
+                self.stop_inner(host)?;
+                self.note_left = 6.;
+                self.emit(Event::GaveUp)?
+            } else {
+                self.sure = 4.;
+                self.emit(Event::GiveUpWarning)?
+            }
+        } else {
+            self.propose(input, host, false)?
+        }
+        Ok(true)
+    }
+    fn propose<H: Host<K, Dialog = D>>(
+        &mut self,
+        input: Input<K>,
+        host: &mut H,
+        quiet: bool,
+    ) -> Result<(), Error> {
+        let plan = if input.allowed {
+            make_plan(input.me, host)?
+        } else {
+            None
+        };
+        if let Some(plan) = plan {
+            self.offer = Some((plan, 20.));
+            self.note_left = 0.;
+            self.emit(Event::Offered)
+        } else {
+            if !quiet {
+                self.note_left = 6.;
+                self.emit(Event::NoWork)?
+            }
+            Ok(())
+        }
+    }
+    fn begin_step(&mut self) -> Result<(), Error> {
+        let r = self.run.as_mut().expect("run");
+        let step = passenger(r.step, r.briefing);
+        r.limit = match step {
+            PassengerStep::Pickup => r.plan.pickup_limit,
+            PassengerStep::Dropoff => r.plan.dropoff_limit,
+        };
+        r.left = Some(r.limit);
+        self.emit(Event::StepBegun(step))
+    }
+    fn stop_inner<H: Host<K, Dialog = D>>(&mut self, host: &mut H) -> Result<(), Error> {
+        if let Some(r) = &mut self.run {
+            if let Some(dialog) = r.dialog.take() {
+                host.end_dialog(dialog)?
+            }
+            let count = if r.briefing { r.step } else { r.step + 1 }.min(2);
+            for i in 0..count {
+                host.passenger_end(
+                    r.id,
+                    if i == 0 {
+                        PassengerStep::Pickup
+                    } else {
+                        PassengerStep::Dropoff
+                    },
+                )?
+            }
+        }
+        self.run = None;
+        self.offer = None;
+        self.sure = 0.;
+        Ok(())
+    }
+    pub fn stop<H: Host<K, Dialog = D>>(&mut self, host: &mut H) -> Result<(), Error> {
+        if self.fault.is_some() {
+            return Err(Error::Faulted);
+        }
+        self.events.fill(None);
+        self.event_len = 0;
+        let r = self.stop_inner(host);
+        self.guard(r)
+    }
+    /// Source wasted/busted reset offers and fail an active run without a banner.
+    pub fn interrupted<H: Host<K, Dialog = D>>(
+        &mut self,
+        host: &mut H,
+        wasted: bool,
+    ) -> Result<(), Error> {
+        if self.fault.is_some() {
+            return Err(Error::Faulted);
+        }
+        self.events.fill(None);
+        self.event_len = 0;
+        let r = if self.run.is_some() {
+            self.fail(
+                if wasted {
+                    Failure::Wasted
+                } else {
+                    Failure::Busted
+                },
+                host,
+                false,
+            )
+        } else {
+            self.offer = None;
+            Ok(())
+        };
+        self.guard(r)
+    }
+    fn fail<H: Host<K, Dialog = D>>(
+        &mut self,
+        why: Failure,
+        host: &mut H,
+        banner: bool,
+    ) -> Result<(), Error> {
+        self.stop_inner(host)?;
+        self.progress.failed += 1.;
+        self.note_left = 6.;
+        if banner {
+            self.emit(Event::BannerFailed(why))?
+        }
+        self.emit(Event::Failed(why))
+    }
+    fn finish<H: Host<K, Dialog = D>>(
+        &mut self,
+        host: &mut H,
+        wallet: &mut Wallet,
+    ) -> Result<(), Error> {
+        let r = self.run.as_ref().expect("run");
+        let spare = if r.spare_len == 0 {
+            0.
+        } else {
+            r.spare[..r.spare_len].iter().sum::<f64>() / r.spare_len as f64
+        };
+        let paid = js_round(r.plan.pay + r.plan.bonus * spare);
+        self.stop_inner(host)?;
+        let progress_before = self.progress;
+        wallet.give_with(paid, "taxi", |w, e| host.on_earn(w, e, progress_before));
+        self.progress.done += 1.;
+        self.progress.earned += paid;
+        self.note_left = 6.;
+        self.emit(Event::BannerDone { paid })?;
+        self.emit(Event::Done { paid, taxi_rep: 4. })?;
+        self.next = Some(4.);
+        Ok(())
+    }
+}
+fn passenger(step: usize, briefing: bool) -> PassengerStep {
+    if step == usize::from(briefing) {
+        PassengerStep::Pickup
+    } else {
+        PassengerStep::Dropoff
+    }
+}
+fn select<K: Copy + Eq, H: Host<K>>(
+    host: &mut H,
+    from: [f64; 2],
+    min: f64,
+    max: f64,
+    not: Option<&str>,
+    work: &mut usize,
+) -> Result<Option<Selected>, Error> {
+    let places = host.places()?;
+    let mut ring = 0usize;
+    let mut best = None;
+    let mut best_off = f64::INFINITY;
+    for (i, p) in places.items.iter().enumerate() {
+        *work += 1;
+        if *work > MAX_WORK {
+            return Err(Error::Limit("mission planning work"));
+        }
+        let d = distance(p.x - from[0], p.y - from[1]);
+        if Some(p.name.as_str()) == not || d <= 80. {
+            continue;
+        }
+        if d >= min && d <= max {
+            ring += 1
+        }
+        let off = if d < min { min - d } else { d - max };
+        if off < best_off {
+            best = Some(i);
+            best_off = off
+        }
+    }
+    let index = if ring == 0 {
+        best
+    } else {
+        let roll = host.rng()?;
+        if !roll.is_finite() || !(0. ..1.).contains(&roll) {
+            return Err(Error::Invalid("mission RNG"));
+        }
+        let mut nth = (roll * ring as f64).floor() as usize;
+        let mut found = None;
+        for (i, p) in places.items.iter().enumerate() {
+            *work += 1;
+            if *work > MAX_WORK {
+                return Err(Error::Limit("mission planning work"));
+            }
+            let d = distance(p.x - from[0], p.y - from[1]);
+            if Some(p.name.as_str()) != not && d > 80. && d >= min && d <= max {
+                if nth == 0 {
+                    found = Some(i);
+                    break;
+                }
+                nth -= 1
+            }
+        }
+        found
+    };
+    Ok(index.map(|index| Selected { places, index }))
+}
+fn make_plan<K: Copy + Eq, H: Host<K>>(me: [f64; 2], host: &mut H) -> Result<Option<Plan>, Error> {
+    let mut work = 0;
+    let Some(from) = select(host, me, 120., 450., None, &mut work)? else {
+        return Ok(None);
+    };
+    let a = from.get();
+    let Some(to) = select(host, [a.x, a.y], 400., 1500., Some(&a.name), &mut work)? else {
+        return Ok(None);
+    };
+    let d = distance(a.x - to.get().x, a.y - to.get().y);
+    Ok(Some(Plan {
+        pickup_limit: js_round(60. + distance(me[0] - a.x, me[1] - a.y) * 1.3 / 6.),
+        dropoff_limit: js_round(45. + d * 1.3 / 6.),
+        pay: js_round((60. + d * 1.3 / 1000. * 36.) / 10.) * 10.,
+        bonus: 80.,
+        from,
+        to,
+    }))
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,372 @@
+use super::*;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+
+// Test-only scripted consumer. Replays recorded ORIGINAL passenger returns to
+// qualify scheduler ordering, not a second passenger algorithm or live readiness.
+struct TestHost {
+    places: Arc<Places>,
+    draws: usize,
+    results: VecDeque<Outcome<u64>>,
+    dialog_done: bool,
+    ready: bool,
+    burnt: Option<u64>,
+    fail_tick: bool,
+    log: Vec<String>,
+    earn: Vec<Value>,
+}
+impl TestHost {
+    fn new() -> Self {
+        Self {
+            places: Places::new(vec![
+                Place {
+                    name: "A".into(),
+                    x: 200.,
+                    y: 0.,
+                },
+                Place {
+                    name: "B".into(),
+                    x: 800.,
+                    y: 0.,
+                },
+                Place {
+                    name: "C".into(),
+                    x: 0.,
+                    y: 250.,
+                },
+            ])
+            .unwrap(),
+            draws: 0,
+            results: VecDeque::new(),
+            dialog_done: false,
+            ready: true,
+            burnt: None,
+            fail_tick: false,
+            log: Vec::new(),
+            earn: Vec::new(),
+        }
+    }
+}
+impl Host<u64> for TestHost {
+    type Dialog = u64;
+    fn places(&mut self) -> Result<Arc<Places>, Error> {
+        Ok(self.places.clone())
+    }
+    fn rng(&mut self) -> Result<f64, Error> {
+        self.draws += 1;
+        Ok(0.)
+    }
+    fn preflight_accept(&mut self, _: &Plan, _: bool) -> Result<(), Error> {
+        if self.ready {
+            Ok(())
+        } else {
+            Err(Error::Unready("real passenger consumer"))
+        }
+    }
+    fn cargo_burnt(&mut self, key: u64) -> Result<bool, Error> {
+        self.log.push(format!("burnt:{key}"));
+        Ok(self.burnt == Some(key))
+    }
+    fn begin_dialog(&mut self, run: u64, _plan: &Plan, lines: &[&str]) -> Result<u64, Error> {
+        assert_eq!(lines, BRIEFING);
+        self.log.push("dialog.begin".into());
+        Ok(run)
+    }
+    fn dialog_finished(&mut self, _: &u64) -> Result<bool, Error> {
+        Ok(self.dialog_done)
+    }
+    fn end_dialog(&mut self, _: u64) -> Result<(), Error> {
+        self.log.push("dialog.end".into());
+        Ok(())
+    }
+    fn passenger_tick(
+        &mut self,
+        _: u64,
+        step: PassengerStep,
+        _: &Plan,
+        _: Option<u64>,
+        _: f64,
+    ) -> Result<Outcome<u64>, Error> {
+        self.log.push(format!("tick:{step:?}"));
+        if self.fail_tick {
+            return Err(Error::Unready("runtime actor retired unexpectedly"));
+        }
+        Ok(self.results.pop_front().unwrap_or(Outcome::Pending))
+    }
+    fn passenger_end(&mut self, _: u64, step: PassengerStep) -> Result<(), Error> {
+        self.log.push(format!("end:{step:?}"));
+        Ok(())
+    }
+    fn on_earn(&mut self, w: &Wallet, e: MoneyEvent<'_>, p: Progress) {
+        self.log.push("wallet.earn".into());
+        self.earn.push(json!({"what":e.what,"amount":e.amount,"balance":w.balance,"done":p.done,"earned":p.earned}))
+    }
+}
+fn input() -> Input<u64> {
+    Input {
+        me: [0., 0.],
+        vehicle: Some(Vehicle::Taxi),
+        car: Some(Car { key: 2 }),
+        busy: false,
+        allowed: true,
+    }
+}
+fn controller(done: f64) -> TaxiMission<u64, u64> {
+    TaxiMission::new(Progress {
+        done,
+        ..Default::default()
+    })
+    .unwrap()
+}
+fn accept(m: &mut TaxiMission<u64, u64>, h: &mut TestHost) {
+    m.key(Key::J, input(), h).unwrap();
+    m.key(Key::J, input(), h).unwrap();
+}
+
+#[test]
+fn actual_original_source_trace_and_recorded_passenger_returns() {
+    let f: Value =
+        serde_json::from_str(include_str!("../../../../tests/fixtures/taxi-mission.json")).unwrap();
+    let mut h = TestHost::new();
+    h.results = f["returns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| match r["outcome"].as_str().unwrap() {
+            "pending" => Outcome::Pending,
+            "done" => Outcome::Done {
+                cargo: r["cargo"].as_u64(),
+            },
+            _ => panic!("fixture failure needs explicit source reason"),
+        })
+        .collect();
+    let mut m = controller(0.);
+    let mut w = Wallet::default();
+    let mut i = input();
+    for row in f["trace"].as_array().unwrap() {
+        let a = &row["action"];
+        match a["label"].as_str() {
+            Some("dialog completed") => h.dialog_done = true,
+            Some("pickup begins") => i.me = [200., 0.],
+            Some("dropoff/reward") => i.me = [800., 0.],
+            Some("exact away boundary") => {
+                i.car = None;
+                i.vehicle = None
+            }
+            _ => {}
+        }
+        if let Some(dt) = a["update"].as_f64() {
+            m.update(dt, i, &mut h, &mut w).unwrap()
+        } else {
+            m.key(if a["key"] == "KeyJ" { Key::J } else { Key::K }, i, &mut h)
+                .unwrap();
+        }
+        let s = m.snapshot();
+        let p = m.progress();
+        let actual = json!({"state":match s.state{State::Idle=>"idle",State::Offer=>"offer",State::On=>"on"},"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"done":p.done,"failed":p.failed,"earned":p.earned,"balance":w.balance,"draws":h.draws});
+        for (key, value) in actual.as_object().unwrap() {
+            if value.is_number() && row[key].is_number() {
+                assert!(
+                    (value.as_f64().unwrap() - row[key].as_f64().unwrap()).abs() < 1e-10,
+                    "{a}: {key}: {value} vs {}",
+                    row[key]
+                );
+            } else {
+                assert_eq!(value, &row[key], "{a}: {key}")
+            }
+        }
+        if s.state == State::Idle && p.done == 1. && a["label"] == "dropoff/reward" {
+            assert_eq!(
+                m.events().copied().collect::<Vec<_>>(),
+                vec![
+                    Event::Cargo(None),
+                    Event::BannerDone { paid: 169. },
+                    Event::Done {
+                        paid: 169.,
+                        taxi_rep: 4.
+                    }
+                ]
+            );
+        }
+    }
+    assert!(h.results.is_empty());
+    assert_eq!(h.earn.len(), 1);
+    assert_eq!(h.earn[0]["what"], f["earn"][0]["what"]);
+    for k in ["amount", "balance", "done", "earned"] {
+        assert_eq!(h.earn[0][k].as_f64(), f["earn"][0][k].as_f64())
+    }
+    let position = h.log.iter().position(|v| v == "wallet.earn").unwrap();
+    assert_eq!(
+        &h.log[position - 3..position],
+        ["dialog.end", "end:Pickup", "end:Dropoff"]
+    );
+}
+
+#[test]
+fn offer_boundaries_busy_once_exit_and_missing_acceptance_are_real() {
+    let mut m = controller(0.);
+    let mut h = TestHost::new();
+    let mut w = Wallet::default();
+    let mut i = input();
+    i.busy = true;
+    m.update(3., i, &mut h, &mut w).unwrap();
+    assert_eq!(h.draws, 0);
+    i.busy = false;
+    m.update(0., i, &mut h, &mut w).unwrap();
+    assert_eq!(m.snapshot().state, State::Offer);
+    h.ready = false;
+    assert_eq!(
+        m.key(Key::J, i, &mut h),
+        Err(Error::Unready("real passenger consumer"))
+    );
+    assert!(m.fault().is_none());
+    assert_eq!(m.snapshot().state, State::Offer);
+    assert!(h.log.is_empty());
+    m.update(20., i, &mut h, &mut w).unwrap();
+    assert_eq!(m.snapshot().state, State::Idle);
+    assert_eq!(
+        m.events().copied().collect::<Vec<_>>(),
+        vec![Event::OfferCleared]
+    );
+    m.update(3., i, &mut h, &mut w).unwrap();
+    assert_eq!(h.draws, 2); // asked once in this logical vehicle role
+    m.stop(&mut h).unwrap();
+    m.replace_progress_after_stop(Progress {
+        done: 4.,
+        failed: 2.,
+        earned: 99.,
+    })
+    .unwrap();
+    m.update(0., i, &mut h, &mut w).unwrap();
+    assert_eq!(h.draws, 2); // resume does not reset askedIn or fabricate a new offer
+    assert_eq!(m.progress().done, 4.);
+    i.vehicle = None;
+    i.car = None;
+    m.update(0., i, &mut h, &mut w).unwrap();
+    i = input();
+    m.update(2.501, i, &mut h, &mut w).unwrap();
+    assert_eq!(h.draws, 4);
+    i.vehicle = None;
+    m.update(0., i, &mut h, &mut w).unwrap();
+    assert_eq!(m.snapshot().state, State::Idle);
+    m.auto = false;
+    i = input();
+    m.update(100., i, &mut h, &mut w).unwrap();
+    assert_eq!(h.draws, 4);
+}
+
+#[test]
+fn true_cargo_identity_burn_order_and_latched_partial_error() {
+    let mut m = controller(1.);
+    let mut h = TestHost::new();
+    let mut w = Wallet::default();
+    accept(&mut m, &mut h);
+    h.results.push_back(Outcome::Done { cargo: Some(2) });
+    m.update(0.1, input(), &mut h, &mut w).unwrap();
+    let mut changed = input();
+    changed.car = Some(Car { key: 99 });
+    h.burnt = Some(2);
+    m.update(25., changed, &mut h, &mut w).unwrap();
+    assert!(m.events().any(|e| *e == Event::Failed(Failure::CarWreck)));
+    assert_eq!(m.progress().failed, 1.);
+    assert_eq!(w.balance, 10000.);
+    assert!(h.log.iter().any(|v| v == "burnt:2"));
+    let mut m = controller(1.);
+    accept(&mut m, &mut h);
+    h.fail_tick = true;
+    assert!(matches!(
+        m.update(0.1, input(), &mut h, &mut w),
+        Err(Error::Unready(_))
+    ));
+    let count = h.log.len();
+    assert_eq!(m.update(0.1, input(), &mut h, &mut w), Err(Error::Faulted));
+    assert_eq!(h.log.len(), count);
+}
+
+#[test]
+fn first_dialog_lease_timeout_stop_interruption_and_no_false_money() {
+    let mut m = controller(0.);
+    let mut h = TestHost::new();
+    let mut w = Wallet::default();
+    accept(&mut m, &mut h);
+    m.update(1., input(), &mut h, &mut w).unwrap();
+    assert_eq!(m.snapshot().step, Some(0));
+    assert_eq!(m.snapshot().left, None);
+    assert!(!h.log.iter().any(|v| v.starts_with("tick:")));
+    m.interrupted(&mut h, true).unwrap();
+    assert_eq!(m.progress().failed, 1.);
+    assert_eq!(
+        m.events().copied().collect::<Vec<_>>(),
+        vec![Event::Failed(Failure::Wasted)]
+    );
+    assert_eq!(h.log.last().unwrap(), "dialog.end");
+    assert_eq!(w.balance, 10000.);
+    let mut m = controller(1.);
+    accept(&mut m, &mut h);
+    let limit = m.snapshot().left.unwrap();
+    m.update(limit, input(), &mut h, &mut w).unwrap();
+    assert!(m.events().any(|v| *v == Event::Failed(Failure::Timeout)));
+    assert_eq!(m.progress().failed, 1.);
+    let mut m = controller(1.);
+    accept(&mut m, &mut h);
+    m.stop(&mut h).unwrap();
+    assert_eq!(m.progress().failed, 0.);
+    assert_eq!(m.snapshot().state, State::Idle);
+}
+
+#[test]
+fn complete_places_caps_fallback_ties_name_exclusions_and_budget() {
+    let mut h = TestHost::new();
+    h.places = Places::new(vec![
+        Place {
+            name: "same".into(),
+            x: 100.,
+            y: 0.,
+        },
+        Place {
+            name: "same".into(),
+            x: -100.,
+            y: 0.,
+        },
+        Place {
+            name: "other".into(),
+            x: 700.,
+            y: 0.,
+        },
+    ])
+    .unwrap();
+    let plan = make_plan([0., 0.], &mut h).unwrap().unwrap();
+    assert_eq!(plan.from().x, 100.);
+    assert_eq!(plan.to().name, "other");
+    assert_eq!(h.draws, 1); // fallback stable first; only second ring samples RNG
+    let too_many = (0..MAX_PLACES + 1)
+        .map(|_| Place {
+            name: String::new(),
+            x: 0.,
+            y: 0.,
+        })
+        .collect();
+    assert!(matches!(Places::new(too_many), Err(Error::Limit(_))));
+    let huge = vec![Place {
+        name: "a".repeat(MAX_SNAPSHOT_BYTES),
+        x: 0.,
+        y: 0.,
+    }];
+    assert!(matches!(Places::new(huge), Err(Error::Limit(_))));
+    assert!(matches!(
+        Places::new(vec![Place {
+            name: String::new(),
+            x: f64::NAN,
+            y: 0.
+        }]),
+        Err(Error::Invalid(_))
+    ));
+    drop(plan);
+    let mut m = controller(1.);
+    m.key(Key::J, input(), &mut h).unwrap();
+    assert!(m.retained_bytes() < 4 * 1024 * 1024);
+    let holds = Arc::strong_count(&h.places);
+    assert!(holds > 1);
+    m.stop(&mut h).unwrap();
+    assert_eq!(Arc::strong_count(&h.places), 1);
+}
