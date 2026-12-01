@@ -1,6 +1,7 @@
 //! Opt-in R1 host integration. Default/no-feature is explicitly unrequested;
 //! requesting R1 without its compiled engine is refused before loading a scene.
 #[path = "native_physics_main/clock.rs"]
+#[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Default host uses only the scripted DT validator; scheduler is R1-only"))]
 pub mod clock;
 use anyhow::{Result, ensure};
 pub use clock::DT;

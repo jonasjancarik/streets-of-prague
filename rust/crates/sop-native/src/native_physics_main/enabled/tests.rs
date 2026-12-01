@@ -43,14 +43,7 @@ fn tile() -> PreparedTile {
     let source = Arc::new(ready(TileSources::fetch(&files)).unwrap());
     ready(TileBytes::fetch(&files, &index, HOME))
         .unwrap()
-        .build_with_sources_and_coverage_and_bins_and_physics(
-            index,
-            Some(source),
-            &[],
-            Some(catalogue),
-            true,
-            || false,
-        )
+        .build_r1(index, Some(source), Some(catalogue), || false)
         .unwrap()
 }
 fn setup() -> (
@@ -64,11 +57,8 @@ fn setup() -> (
     let index = world.index.clone();
     let mut game = sop_core::play::Game::default();
     game.car = Car::new(1., -179., std::f64::consts::FRAC_PI_2);
-    // The genuine legacy constructor initializes actual physical pose without
-    // advancing the Game, progress clock or RNG.
-    game.car.physical = Some(Box::new(
-        sop_core::physical::Physics::new(&mut game.car, world.as_ref()).unwrap(),
-    ));
+    // Cold parked pose is produced by actual Source support, never logical z0.
+    assert!(game.car.physical.is_none());
     assert_eq!(game.elapsed, 0.);
     let mut cache = Cache::new(Budget {
         tiles: 49,
@@ -232,4 +222,42 @@ fn retired_cook_retains_charged_source_and_cannot_install_a_stale_ticket() {
     assert!(!state.complete(&cache, work.prepare()).unwrap());
     assert_eq!(state.scene.as_ref().unwrap().status().chunks, 0);
     assert_eq!(cache.counts().cpu_bytes, SCENE_RESERVATION);
+}
+#[test]
+fn scene_reset_keeps_cancelled_real_job_and_shape_reservation_until_acknowledged() {
+    let (mut state, cache, game, world) = setup();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    let charged = cache.counts().cpu_bytes;
+    state.reset();
+    assert_eq!(state.pending_jobs(), 1);
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        charged,
+        "live cancelled cook must retain its old scene/source charge"
+    );
+    let model = Arc::new(PreparedBins::prepare().unwrap());
+    state
+        .configure(
+            2,
+            world.index.clone(),
+            model,
+            &game.car,
+            LegacyHatchRole::NullControl,
+            &cache,
+        )
+        .unwrap();
+    assert_eq!(cache.counts().cpu_bytes, charged + SCENE_RESERVATION);
+    assert!(
+        state.plan(&cache, 0).unwrap().is_none(),
+        "cancelled work still consumes its real job slot"
+    );
+    assert!(!state.complete(&cache, work.prepare()).unwrap());
+    assert_eq!(state.pending_jobs(), 0);
+    assert_eq!(state.scene.as_ref().unwrap().status().chunks, 0);
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        cache.resident(HOME).unwrap().cpu_bytes + SCENE_RESERVATION
+    );
+    assert!(state.plan(&cache, 0).unwrap().is_some());
 }

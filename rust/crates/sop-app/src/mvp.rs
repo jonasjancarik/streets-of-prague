@@ -161,17 +161,12 @@ pub async fn load_streamed_with_facades_and_bins_and_physics<
     } else {
         None
     };
-    let mut tile = bytes.build_with_sources_and_coverage_and_bins_and_physics(
-        index,
-        Some(Arc::new(sources)),
-        &[],
-        catalogue
-            .as_ref()
-            .and_then(|result| result.as_ref().ok())
-            .cloned(),
-        capture_physics,
-        || false,
-    )?;
+    let catalogue_owner = catalogue.as_ref().and_then(|r| r.as_ref().ok()).cloned();
+    let mut tile = if capture_physics {
+        bytes.build_r1(index, Some(Arc::new(sources)), catalogue_owner, || false)?
+    } else {
+        bytes.build_with_sources_and_coverage_and_bins(index, Some(Arc::new(sources)), &[], catalogue_owner, || false)?
+    };
     if let Some(Err(error)) = catalogue {
         tile.bins = Err(error);
     }

@@ -399,6 +399,9 @@ impl Renderer {
             .as_ref()
             .is_some_and(|b| b.check(self).is_ok())
     }
+    pub fn furniture_bins_owns(&self, source: &PreparedBins, atlas: &CanonicalBinAtlas) -> bool {
+        self.furniture_bins.as_ref().is_some_and(|b| b.check(self).is_ok() && b.owns(source, atlas))
+    }
     pub fn furniture_bin_status(&self) -> Status {
         self.furniture_bins
             .as_ref()

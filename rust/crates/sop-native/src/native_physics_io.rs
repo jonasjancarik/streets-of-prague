@@ -1,0 +1,190 @@
+//! R1 worker envelopes retain their reservation through event/stale completion.
+use crate::{Event, native_physics_main, profiling::TrackedAssets};
+use anyhow::Result;
+use sop_world::{
+    AssetSource,
+    streaming::{TemporaryCpu, Ticket},
+    tile_job::PreparedTile,
+};
+use std::{sync::Arc, time::Instant};
+use winit::event_loop::EventLoopProxy;
+
+pub struct Capped<'a>(pub &'a TrackedAssets);
+pub async fn load_seed(
+    data: &TrackedAssets,
+    assets: &TrackedAssets,
+    at: [f64; 2],
+    facades: Option<&crate::assets::Assets>,
+    requested: bool,
+) -> Result<(sop_app::mvp::Mvp, PreparedTile)> {
+    if requested {
+        sop_app::mvp::load_streamed_with_facades_and_bins_and_physics(
+            &Capped(data),
+            assets,
+            at,
+            facades,
+            true,
+            true,
+        )
+        .await
+    } else {
+        sop_app::mvp::load_streamed_with_facades_and_bins(data, assets, at, facades, true).await
+    }
+}
+impl AssetSource for Capped<'_> {
+    async fn read(&self, path: &str) -> Result<Vec<u8>> {
+        let began = Instant::now();
+        let tile_json = path.starts_with("tiles/") && path.ends_with(".json");
+        let result = self
+            .0
+            .inner
+            .read_bounded(
+                path,
+                if tile_json {
+                    256 * 1024
+                } else {
+                    sop_world::tile_job::physics_budget::READ_BYTES
+                },
+            )
+            .await;
+        self.0.trace.span(
+            format!("r1:{path}"),
+            began,
+            result.as_ref().ok().map(Vec::len),
+        );
+        let bytes = result?;
+        anyhow::ensure!(
+            !tile_json || !bytes.starts_with(&[0x1f, 0x8b, 8]),
+            "R1 tile metadata requires bounded actual plain JSON"
+        );
+        Ok(bytes)
+    }
+    async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        match self.read(path).await {
+            Ok(v) => Ok(Some(v)),
+            Err(e)
+                if e.chain().any(|c| {
+                    c.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        || c.downcast_ref::<reqwest::Error>()
+                            .is_some_and(|e| e.status() == Some(reqwest::StatusCode::NOT_FOUND))
+                }) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+pub struct TileFinished {
+    pub ticket: Ticket,
+    pub result: Result<PreparedTile, String>,
+    permit: TemporaryCpu,
+}
+impl TileFinished {
+    pub fn new(ticket: Ticket, result: Result<PreparedTile, String>, permit: TemporaryCpu) -> Self {
+        Self {
+            ticket,
+            result,
+            permit,
+        }
+    }
+    pub fn publish(self, cache: &mut sop_world::streaming::Cache<PreparedTile>) -> (Ticket, bool) {
+        // Keep the worker/input envelope charged through checked publication,
+        // including stale/refused payload destruction. Cache admission counts
+        // the new retained owner too: intentionally conservative overlap, no
+        // temporary release or reentrant uncharged admission window.
+        let accepted = publish_with_permit(
+            cache,
+            self.ticket,
+            self.result.map(|p| {
+                let bytes = p.cpu_budget_bytes;
+                (p, bytes)
+            }),
+            self.permit,
+        );
+        (self.ticket, accepted)
+    }
+}
+#[cfg(feature="rapier-physics")]
+pub fn start_cook(
+    work: native_physics_main::Work,
+    runtime: &tokio::runtime::Runtime,
+    proxy: &EventLoopProxy<Event>,
+) {
+    let proxy = proxy.clone();
+    let key = work.key();
+    runtime.spawn(async move {
+        match tokio::task::spawn_blocking(move || work.prepare()).await {
+            Ok(done) => {
+                let _ = proxy.send_event(Event::PhysicsCook(Box::new(done)));
+            }
+            Err(e) => {
+                let _ = proxy.send_event(Event::PhysicsCookFailed(
+                    key,
+                    format!("R1 cook worker: {e}"),
+                ));
+            }
+        }
+    });
+}
+#[cfg(not(feature="rapier-physics"))]
+pub fn start_cook(work:native_physics_main::Work,_runtime:&tokio::runtime::Runtime,_proxy:&EventLoopProxy<Event>){match work {}}
+fn publish_with_permit<T>(
+    cache: &mut sop_world::streaming::Cache<T>,
+    ticket: Ticket,
+    result: Result<(T, usize), String>,
+    permit: TemporaryCpu,
+) -> bool {
+    let accepted = cache.finish(ticket, result.map_err(anyhow::Error::msg));
+    drop(permit);
+    accepted
+}
+pub type Cancel = Arc<std::sync::atomic::AtomicBool>;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::streaming::{Budget, Cache, Demand, TileId};
+    #[test]
+    fn publication_holds_actual_reservation_through_refusal_and_stale_drop() {
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 1,
+            jobs: 1,
+            cpu_bytes: 128,
+            gpu_bytes: 128,
+        })
+        .unwrap();
+        let demand = Demand {
+            tile: TileId(2, 1),
+            priority: 0,
+            required: true,
+        };
+        cache.reconcile([demand]).unwrap();
+        let ticket = cache.requests()[0];
+        let permit = cache.reserve_temporary_cpu(64).unwrap();
+        assert!(publish_with_permit(&mut cache,ticket,Ok(((),80)),permit));
+        let refused=cache.resident(demand.tile).unwrap();
+        assert!(refused.payload.is_none()&&refused.readiness==sop_world::streaming::Readiness::Failed,
+            "premature permit release would incorrectly admit80");
+        assert_eq!(cache.counts().cpu_bytes, 0);
+        cache.retry(demand.tile);
+        let ticket = cache.requests()[0];
+        let permit = cache.reserve_temporary_cpu(64).unwrap();
+        assert!(publish_with_permit(
+            &mut cache,
+            ticket,
+            Ok(((), 32)),
+            permit
+        ));
+        assert_eq!(cache.counts().cpu_bytes, 32);
+        cache.reconcile([]).unwrap();
+        let permit = cache.reserve_temporary_cpu(64).unwrap();
+        assert!(!publish_with_permit(
+            &mut cache,
+            ticket,
+            Ok(((), 32)),
+            permit
+        ));
+        assert_eq!(cache.counts().cpu_bytes, 0);
+    }
+}

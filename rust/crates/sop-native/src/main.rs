@@ -10,6 +10,12 @@ mod native_audio_preferences;
 mod native_audio_settings;
 mod native_first_person_settings;
 mod native_bin_assets;
+#[cfg(feature="rapier-physics")]
+#[allow(dead_code, reason="Strict legacy contracts also remain covered by standalone CPU checks")]
+mod native_physics;
+mod native_physics_main;
+mod native_physics_host;
+mod native_physics_io;
 mod native_contact_audio;
 mod native_controlled_view;
 mod native_crowd;
@@ -183,6 +189,9 @@ struct Options {
     /// Opt-in source fog/dome plus base lighting (view 400); remaining effects are separate.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_atmosphere: bool,
+    /// Temporary R1 qualification admission, not a handling mode.
+    #[arg(long, requires_all=["stream","source_atmosphere"], conflicts_with="facade_cache")]
+    rapier_r1: bool,
     #[arg(long, default_value = "../public")]
     assets: String,
     #[arg(long)]
@@ -241,6 +250,11 @@ enum Event {
         Option<Result<Arc<sop_world::models::signal_heads::PreparedSignalHeads>, String>>,
         Option<Result<Arc<native_metro::Prepared>, String>>,
     ),
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
+    PhysicsCook(Box<native_physics_main::Finished>),
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
+    PhysicsCookFailed(native_physics_main::Key,String),
+    StreamPhysicsTile(Box<native_physics_io::TileFinished>),
     StreamTile(
         sop_world::streaming::Ticket,
         Result<sop_world::tile_job::PreparedTile, String>,
@@ -482,6 +496,7 @@ struct App {
     formed_sedan_error: Option<String>,
     formed_coupe_source: Option<Arc<sop_world::models::formed_coupe::PreparedFormedCoupe>>,
     formed_coupe_error: Option<String>,
+    physics: native_physics_main::State,
     bin_source: Option<Arc<native_bin_assets::Prepared>>,
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
@@ -1664,6 +1679,7 @@ impl App {
         self.progress = prepared.progress;
         self.poses = Some(poses);
         self.scene_epoch = epoch;
+        self.physics.reset();
         self.controlled_appearance = appearance;
         self.controlled_view = controlled_view;
         self.foreground_bodies = bodies;
@@ -1750,6 +1766,7 @@ impl App {
         self.camera = None;
         self.follow_error = None;
         self.scene_epoch = next_epoch;
+        self.physics.reset();
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
         if let (Some(poses), Some(mvp)) = (&mut self.poses, &self.mvp) {
@@ -2223,6 +2240,12 @@ impl App {
         }
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        if self.options.rapier_r1 && self.game.paused {
+            native_physics_main::clock::FixedClock::scripted(dt)?;
+            self.physics.discard_wall_debt();
+            return Ok(true); // Consume the ordinary paused command, not simulation debt.
+        }
+        if !self.begin_r1_fixed(dt)? {return Ok(false);}
         if let Some(error) = &self.cycle_error {
             anyhow::bail!("native cycle view: {error}");
         }
@@ -2283,6 +2306,7 @@ impl App {
                 .map_err(|e| anyhow::anyhow!("cabin step: {e:?}"))?;
         }
         self.game.tick_with_options(&world, ctl, dt, play_options);
+        if self.options.rapier_r1 {native_physics_host::initialize_driven_original(&self.player_vehicle,&mut self.game,&world)?;}
         // Bind genuine notifications to the occupied actor before a fall/exit
         // returns that same body to loose ownership and restores the hatch.
         let impacts = self.game.take_native_impacts();
@@ -2394,6 +2418,7 @@ impl App {
         self.progress.wallet.update(dt);
         self.mission_updated=false;
         self.update_city_traffic(dt)?;
+        self.finish_r1_after_contacts()?;
         // Optional city graph/bank waits do not stop the source job clock.
         // Existing CPU owners can update an accepted job while new acceptance
         // still requires actual GPU pictures through RenderReady.preflight.
@@ -2556,22 +2581,6 @@ impl App {
             self.options.cycles || self.options.traffic && self.near_traffic_source.is_some(),
         );
         let mut bodies = self.player_vehicle.bodies(&mut self.game);
-        let mut frame = native_traffic::Frame {
-            game: bodies.game(),
-            dt,
-            clock: self.progress.clock.t,
-            density: native_traffic::Density {
-                graphics: 1.,
-                country: 1.,
-                quiet: false,
-            },
-            edges: match &initial_edges {
-                Some(edges) => native_traffic::Candidates::Ready(edges),
-                None => native_traffic::Candidates::Query(&mut query),
-            },
-            offscreen: &mut offscreen,
-            profile: native_traffic::Profile::NativeKnownActors,
-        };
         let mut random = || self.random.draw();
         let mut body_ready = |class| {
             mvp.traffic_bodies
@@ -2597,17 +2606,40 @@ impl App {
             spare_ejections: self.city_crowd.as_ref().map_or(0, |c| c.spare_ejections()),
         };
         let mut vehicle_ready = |need: sop_core::traffic::VehicleNeed| match need.kind {
-            sop_core::driving::VehicleKind::FourWheel(class) => body_ready(class),
+            sop_core::driving::VehicleKind::FourWheel(class) => mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(class).is_some()),
             sop_core::driving::VehicleKind::TwoWheel(_) => cycle_ready,
         };
         if let Some(crowd) = &mut self.city_crowd {
             crowd.prepare_frame(&world)?;
         }
-        let receipt = if initialized {
+        let mut population=None;
+        let receipt = {
+        let mut frame = native_traffic::Frame {
+            game: bodies.game(),
+            dt,
+            clock: self.progress.clock.t,
+            density: native_traffic::Density {
+                graphics: 1.,
+                country: 1.,
+                quiet: false,
+            },
+            edges: match &initial_edges {
+                Some(edges) => native_traffic::Candidates::Ready(edges),
+                None => native_traffic::Candidates::Query(&mut query),
+            },
+            offscreen: &mut offscreen,
+            profile: native_traffic::Profile::NativeKnownActors,
+        };
+        if initialized {
             motion
                 .advance_loose_guarded(&world, dt, bodies.game().paused)
                 .map_err(|e| anyhow::anyhow!("native loose movement: {e:?}"))?;
-            if self.options.cycles {
+            if self.physics.requested() {
+                let mut deferred=bridge.step_traffic_owned_deferred(graph,&world,traffic,motion,&bodies,&mut frame,
+                    self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic()),&mut random,admission,&mut vehicle_ready)
+                    .map_err(|e|anyhow::anyhow!("R1 deferred traffic: {e:?}"))?;
+                let receipt=deferred.receipt();population=deferred.take_population();receipt
+            } else if self.options.cycles {
                 bridge
                     .step_traffic_owned_with_vehicles(
                         graph,
@@ -2650,6 +2682,7 @@ impl App {
             } else {
                 traffic.initialize(graph, &world, &mut frame, &mut random, &mut body_ready)?
             }
+        }
         };
         if receipt.updated {
             let stamp = sop_app::sound::EventStamp {
@@ -2880,6 +2913,20 @@ impl App {
                 }
             }
             crowd.refresh(&world)?;
+        }
+        // Actual correction is complete; props publish BEFORE the deferred
+        // Source life/refill tail. The caller fallback is once-only for early exits.
+        native_physics_host::finish_owned(&mut self.physics,u64::from(self.scene_epoch),&bodies,&world)?;
+        if let Some(population)=population {
+            let mut random=||self.random.draw();
+            let mut query=||stream.navigation.traffic_edges(&stream.coverage,at,&mut self.city_nearby);
+            let mut post_frame=native_traffic::Frame {game:bodies.game(),dt,clock:self.progress.clock.t,
+                density:native_traffic::Density{graphics:1.,country:1.,quiet:false},
+                edges:native_traffic::Candidates::Query(&mut query),offscreen:&mut offscreen,
+                profile:native_traffic::Profile::NativeKnownActors};
+            bridge.finish_population(traffic,motion,population,graph,&world,&mut post_frame,
+                &mut random,native_traffic::VehicleAdmission{wardrobe,spare_ejections:self.city_crowd.as_ref().map_or(0,|c|c.spare_ejections())},
+                &mut vehicle_ready,|_,_,_|Ok(())).map_err(|e|anyhow::anyhow!("R1 deferred population: {e:?}"))?;
         }
         if let Some(contacts) = &mut self.cycle_contacts {
             bridge
@@ -4209,6 +4256,7 @@ impl App {
             record["facades"] = stream.facade_status();
             record["wires"] = self.wires_status();
             record["bins"] = self.bins_status();
+            record["physics"] = self.physics_status();
             record["save_transfer"] = self.transfer.status();
             record["tiles"] = stream.cache.counts().coarse_ready.into();
             record["world_triangles"] = r.world_triangles().into();
@@ -4394,14 +4442,15 @@ impl App {
                         receipt,
                     })
             });
-        // Actual source wear.ts default; native graphics wear selection is separate.
-        gpu.renderer.update_furniture_bins(
+        // Same standing catalogue rows are replaced once by the CPU rigid owner.
+        self.physics.with_render_poses(u64::from(self.scene_epoch), |rigid| gpu.renderer.update_furniture_bins_with_rigid(
             camera,
             gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
             self.game.view != View::Overhead,
             1.,
             tiles,
-        )?;
+            rigid,
+        ))??;
         Ok(())
     }
     fn near_traffic_status(&self) -> serde_json::Value {
@@ -5820,6 +5869,7 @@ impl App {
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["wires"] = self.wires_status();
             value["bins"] = self.bins_status();
+        value["physics"] = self.physics_status();
             value["save_transfer"] = self.transfer.status();
             value["game_hud"] = self.game_hud_status();
             value["cockpit"] = self.cockpit_status();
@@ -5861,6 +5911,8 @@ impl App {
             error = Some("application audio/simulation clock is held".into());
         } else if !(1..=120).contains(&count) || (count > 1 && !self.options.mute) {
             error = Some("batch count must be1..120; multiple steps require --mute".into());
+        } else if self.options.rapier_r1 && native_physics_main::clock::FixedClock::scripted(dt).is_err() {
+            error=Some("R1 scripted steps require exactly1/60s".into());
         } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
             if count > 1 || self.options.test_render_hz.is_some() || pad.is_some() {
                 let at = Instant::now();
@@ -6742,7 +6794,7 @@ impl ApplicationHandler<Event> for App {
                 if resume.is_some() {
                     self.game.paused = true;
                 } else {
-                    self.game.tick(&mvp.world, Controls::default(), 1. / 60.);
+                    if !self.options.rapier_r1 { self.game.tick(&mvp.world, Controls::default(), 1. / 60.); }
                 }
                 self.pending_restore = resume;
                 match presentation::ForegroundPoses::new(
@@ -6821,6 +6873,22 @@ impl ApplicationHandler<Event> for App {
                         "wire_worker_failure",
                         serde_json::json!({"ticket":key.ticket(),"accepted":accepted}),
                     );
+                }
+            }
+            Event::PhysicsCook(done) => {
+                if let Some(stream)=&self.streaming
+                    && let Err(e)=self.physics.complete(&stream.cache,*done){self.fail(event_loop,format!("R1 cook publication: {e:#}"));}
+            }
+            Event::PhysicsCookFailed(key,error) => {self.physics.worker_failed(key,error);}
+            Event::StreamPhysicsTile(done) => {
+                if let Some(stream)=&mut self.streaming {
+                    let (ticket,accepted)=(*done).publish(&mut stream.cache);
+                    stream.physics_tile_complete(ticket);
+                    if accepted {
+                        if stream.cache.resident(ticket.tile).is_some_and(|r|r.payload.is_some()){stream.geometry_changed();}
+                        stream.navigation.queue(ticket);
+                    }
+                    self.profiler.marker("r1_tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));
                 }
             }
             Event::StreamTile(ticket, result) => {
@@ -7152,6 +7220,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 sample.driver_ms = elapsed(driver_clock);
                 let stream_clock = self.profiler.clock();
+                if let Err(e)=self.synchronize_r1(){self.fail(event_loop,format!("R1 source admission: {e:#}"));return;}
                 let play_options = self.play_options();
                 if let Some(stream) = &mut self.streaming {
                     let target = (!self.exit_requested)
@@ -7173,7 +7242,7 @@ impl ApplicationHandler<Event> for App {
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]])
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
-                    if let Err(e) = stream.update_with_options(
+                    if let Err(e) = stream.update_with_physics(
                         &mut self.game,
                         StreamView {
                             eye,
@@ -7222,6 +7291,7 @@ impl ApplicationHandler<Event> for App {
                         &mut gpu.renderer,
                         &self.runtime,
                         &self.proxy,
+                        Some(&mut self.physics),
                     ) {
                         self.fail(event_loop, format!("{e:#}"));
                         return;
@@ -7232,7 +7302,9 @@ impl ApplicationHandler<Event> for App {
                 self.maybe_prepare_hospital();
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
-                if !self.options.scripted
+                if !self.options.scripted && self.options.rapier_r1 {
+                    if let Err(e)=self.advance_r1_frame(dt){self.fail(event_loop,format!("R1 fixed step: {e:#}"));return;}
+                } else if !self.options.scripted
                     && !self.suspended
                     && !self.occluded
                     && self
@@ -7624,6 +7696,7 @@ fn main() -> Result<()> {
         )
         .init();
     let mut options = Options::parse();
+    native_physics_main::validate_request(options.rapier_r1)?;
     if options.source_atmosphere {
         options.source_lighting = true;
     }
@@ -7709,6 +7782,7 @@ fn main() -> Result<()> {
     let foundation = options.foundation;
     let mute = options.mute;
     let streamed = options.stream;
+    let capture_physics=options.rapier_r1;
     let prepare_crowd = options.crowd;
     let prepare_cycles = options.cycles;
     let departures_dir = options.departures.clone();
@@ -7786,12 +7860,12 @@ fn main() -> Result<()> {
                 };
                 let start = resume.as_ref().map_or(start, |r| r.target);
                 let (mvp, seed) = if streamed {
-                    let (mvp, seed) = sop_app::mvp::load_streamed_with_facades_and_bins(
+                    let (mvp, seed) = native_physics_io::load_seed(
                         &assets,
                         &model_assets,
                         start,
                         facade_cache.as_ref(),
-                        true,
+                        capture_physics,
                     )
                     .await?;
                     (mvp, Some(Box::new(seed)))
@@ -7943,6 +8017,7 @@ fn main() -> Result<()> {
         "native civil clock ready"
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
+    let rapier_r1 = options.rapier_r1;
     let mut app = App {
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
@@ -8037,6 +8112,7 @@ fn main() -> Result<()> {
         formed_sedan_error: None,
         formed_coupe_source: None,
         formed_coupe_error: None,
+        physics: native_physics_main::State::new(rapier_r1),
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,
@@ -8143,6 +8219,7 @@ fn main() -> Result<()> {
             metadata["tile_sound"] = stream.sound_status();
             metadata["wires"] = app.wires_status();
             metadata["bins"] = app.bins_status();
+            metadata["physics"] = app.physics_status();
             metadata["save_transfer"] = app.transfer.status();
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();

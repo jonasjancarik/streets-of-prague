@@ -50,11 +50,13 @@ pub struct Streaming {
     wires: crate::native_stream_wires::State,
     wire_revision: u64,
     wire_backpressure: Option<&'static str>,
+    physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
 }
 impl Drop for Streaming {
     fn drop(&mut self) {
         self.navigation.cancel_metadata();
         self.wires.cancel_all();
+        for cancel in self.physics_jobs.values(){cancel.store(true,std::sync::atomic::Ordering::Release);}
     }
 }
 impl Streaming {
@@ -375,7 +377,15 @@ impl Streaming {
             wires,
             wire_revision: 1,
             wire_backpressure: None,
+            physics_jobs: BTreeMap::new(),
         })
+    }
+    pub fn physics_tile_complete(&mut self,ticket:Ticket) {self.physics_jobs.remove(&ticket);}
+    pub fn physics_io_status(&self)->serde_json::Value {
+        serde_json::json!({"captured_jobs":self.physics_jobs.len(),
+            "captured_worker_reservation_bytes":self.physics_jobs.len()*sop_world::tile_job::physics_budget::WORKER_BYTES,
+            "cache_cpu_bytes_including_temporary":self.cache.counts().cpu_bytes,
+            "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count()})
     }
     pub fn invalidate(&mut self) {
         self.last_demand = None;
@@ -417,6 +427,20 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
+        self.update_with_physics(game,view,city,options,renderer,runtime,proxy,None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_physics(
+        &mut self,
+        game: &mut sop_core::play::Game,
+        view: StreamView,
+        city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
+        options: sop_core::play::PlayOptions,
+        renderer: &mut Renderer,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &EventLoopProxy<Event>,
+        mut physics: Option<&mut crate::native_physics_main::State>,
+    ) -> Result<()> {
         let StreamView {
             eye,
             load_target,
@@ -437,6 +461,11 @@ impl Streaming {
                 city,
                 options,
             )?;
+            if let Some(p)=physics.as_deref() {
+                for needed in p.demands() {
+                    if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(*needed);}
+                }
+            }
             // Optional wall anchors can cross a source tile edge. They may use
             // spare residency only; they never displace actor/camera demand.
             let mut wanted: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
@@ -448,6 +477,8 @@ impl Streaming {
                 demand.push(neighbor);
             }
             for ticket in self.cache.reconcile(demand)? {
+                if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}
+                if let Some(cancel)=self.physics_jobs.get(&ticket){cancel.store(true,std::sync::atomic::Ordering::Release);}
                 self.geometry_changed();
                 self.navigation.retire(ticket);
                 self.uploads.remove(&ticket);
@@ -469,49 +500,45 @@ impl Streaming {
                 Some(self.navigation.retained_graph_bytes()),
             );
         }
-        for ticket in self
-            .cache
-            .requests_with_external_jobs(self.wires.pending_jobs())
-        {
-            let source = self.source.clone();
-            let index = self.index.clone();
-            let proxy = proxy.clone();
-            let sources = self.sources.clone();
-            let bin_catalogue = self.bin_catalogue.clone();
-            let facades = self.facades.clone();
+        let requested=physics.as_deref().is_some_and(|p|p.requested());
+        if let Some(p)=physics.as_deref_mut()
+            && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs())? {
+            crate::native_physics_io::start_cook(work,runtime,proxy);
+        }
+        let external=self.wires.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
+        let room=2usize.saturating_sub(self.cache.counts().pending_jobs+external);
+        let mut permits:[Option<sop_world::streaming::TemporaryCpu>;2]=[None,None];
+        let mut reserved=0;
+        if requested {
+            for slot in permits.iter_mut().take(room) {
+                let Some(permit)=self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES) else {break;};
+                *slot=Some(permit);reserved+=1;
+            }
+        }
+        let withheld=if requested {room-reserved}else{0};
+        for (i,ticket) in self.cache.requests_with_external_jobs(external+withheld).into_iter().enumerate() {
+            let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
+            let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
+            let permit=permits[i].take();
+            let cancel=requested.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
             runtime.spawn(async move {
-                let result = async {
-                    let mut bytes = TileBytes::fetch(&*source, &index, ticket.tile).await?;
-                    if let Some(cache) = facades {
-                        bytes.fetch_facades(&*cache, &*source).await;
-                    }
-                    let trace = source.trace.clone();
-                    tokio::task::spawn_blocking(move || {
-                        let begin = Instant::now();
-                        let result = bytes.build_with_sources_and_coverage_and_bins(
-                            index,
-                            sources,
-                            &[],
-                            bin_catalogue,
-                            || false,
-                        );
-                        trace.span(
-                            format!("tile_build_{}_{}", ticket.tile.0, ticket.tile.1),
-                            begin,
-                            result.as_ref().ok().map(|p| p.cpu_budget_bytes),
-                        );
-                        result
-                    })
-                    .await?
-                }
-                .await;
-                let _ = proxy.send_event(Event::StreamTile(
-                    ticket,
-                    result.map_err(|e: anyhow::Error| format!("{e:#}")),
-                ));
+                let result=async {
+                    let mut bytes=if requested {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
+                    if let Some(cache)=facades {bytes.fetch_facades(&*cache,&*source).await;}
+                    let trace=source.trace.clone();
+                    tokio::task::spawn_blocking(move|| {
+                        let begin=Instant::now();
+                        let result=if requested {bytes.build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||false)};
+                        trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));result
+                    }).await?
+                }.await;
+                let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
+                let event=if let Some(permit)=permit {Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new(ticket,result,permit)))}else{Event::StreamTile(ticket,result)};
+                let _=proxy.send_event(event);
             });
         }
-        self.start_wire_job(runtime, proxy)?;
+        if external==0 {self.start_wire_job(runtime,proxy)?;}
         let mut bytes_left = 4 * 1024 * 1024;
         let mut ready: Vec<_> = self
             .cache

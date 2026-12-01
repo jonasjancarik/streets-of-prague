@@ -141,7 +141,7 @@ nonrigid/nonphysical proxy refusal, angular contact speed, fixed sub-threshold
 contact, Rapier fall/sleep and kinematic authority, plus sleeping support pins.
 The floor/map fixtures are explicitly primitive tests, not Prague/live receipts.
 
-## Native host checkpoint (not yet installed)
+## Native host checkpoint
 
 `native_physics_main::State` owns one CPU scene outside GPU lifetime. `configure`
 reserves **64MiB total inside the existing cache CPU budget**, including1MiB for
@@ -165,10 +165,10 @@ Scripted steps require1/60s explicitly. `frame_alpha` is scheduler remainder,
 The actual source CPU carrier cooks the real2_1 IR, registers905/906, advances the
 real Game boundary through Source's planted→null-control transition, and checks
 single-step, support retention and GPU-cache reset independence. A second check
-proves stale completion/charge release. These checks do not install the module
-into Main or qualify live prop contact. The follow-on host patch still needs
-captured-worker reservation/cancellation, Streaming demand union, actual pose
-publication and ordinary-control acceptance.
+proves stale completion/charge release. These checks do not qualify live contact.
+The concrete opt-in Main/Streaming consumer, worker reservations and ordinary-
+control observer are described in `rust-native-rapier-r1-live.md`. Root device
+acceptance remains required.
 
 ```powershell
 cargo test -p sop-native --test native_physics_main --features rapier-physics --offline

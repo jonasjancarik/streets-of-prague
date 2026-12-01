@@ -5,6 +5,27 @@ use super::*;
 use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
 use crate::stair_ground::{Limits, Mask};
 pub(super) const TRIANGLES: usize = 131_072;
+/// Bound the simultaneous source Mesh and its reallocation/partition copies.
+/// Default builds still use their original append path and capacities.
+pub(super) fn append(target: &mut Mesh, source: Mesh, captured: bool) -> Result<()> {
+    if captured {
+        let n = target
+            .vertices
+            .len()
+            .checked_add(source.vertices.len())
+            .context("R1 render vertex overflow")?;
+        ensure!(n <= 262_144, "R1 aggregate render vertex limit");
+        target
+            .vertices
+            .try_reserve_exact(n.saturating_sub(target.vertices.len()))?;
+        ensure!(
+            target.vertices.capacity() <= 524_288,
+            "R1 render allocation limit"
+        );
+    }
+    target.append(source);
+    Ok(())
+}
 pub(super) fn push(out: &mut Vec<[[f64; 3]; 3]>, t: [[f64; 3]; 3]) -> Result<()> {
     ensure!(out.len() < TRIANGLES, "R1 source triangle scratch limit");
     if out.len() == out.capacity() {

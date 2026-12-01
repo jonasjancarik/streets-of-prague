@@ -211,6 +211,7 @@ impl World {
         surfaces: TileSurfaces,
         mut capture: Option<&mut crate::physics_source::Collector<'_>>,
     ) -> Result<Self> {
+        let captured = capture.is_some();
         ensure!(
             bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
             "invalid collision bounds"
@@ -369,7 +370,7 @@ impl World {
                 |x, y| Ok(world.ground(x, y)),
             )?
         };
-        let mut stair_ground = crate::stair_ground::Mask::prepare(&stairs)?;
+        let mut stair_ground = if captured { None } else { Some(crate::stair_ground::Mask::prepare(&stairs)?) };
         let mut cut_index = if !perimeter && world.tin.is_none() {
             let t = &world.tiles[0].metadata;
             crate::steps::Sides::new(
@@ -402,10 +403,10 @@ impl World {
                 vertex.normal = [0., 1., 0.];
             }
             if captured_ground.is_none() {
-                terrain = stair_ground.replace(terrain)?;
+                terrain = stair_ground.as_mut().unwrap().replace(terrain)?;
             }
             world.terrain_triangles = terrain.vertices.len() / 3;
-            world.mesh.append(terrain);
+            physics::append(&mut world.mesh, terrain, captured)?;
         }
         let mut polys = Vec::new();
         for tile in &world.tiles {
@@ -533,9 +534,9 @@ impl World {
             }
         }
         if let Some(props) = &mut buildings {
-            props.append(barriers);
+            physics::append(props, barriers, captured)?;
         } else {
-            world.mesh.append(barriers);
+            physics::append(&mut world.mesh, barriers, captured)?;
         }
         if !perimeter {
             for tile in &world.tiles {
@@ -561,7 +562,7 @@ impl World {
                         Ok(())
                     },
                 )?;
-                buildings.as_mut().unwrap().append(walls);
+                physics::append(buildings.as_mut().unwrap(), walls, captured)?;
             }
         }
         if let Some(c) = capture.as_deref_mut() {
@@ -626,14 +627,14 @@ impl World {
             for vertex in &mut mesh.vertices {
                 vertex.normal = [0., 1., 0.];
             }
-            mesh = stair_ground.replace(mesh)?;
+            mesh = stair_ground.as_mut().unwrap().replace(mesh)?;
         }
         drop(stair_ground);
         world.surface_triangles = mesh.vertices.len() / 3;
-        world.mesh.vertices.extend(mesh.vertices);
+        if captured { physics::append(&mut world.mesh, mesh, true)?; } else { world.mesh.vertices.extend(mesh.vertices); }
         if let Some(g) = captured_ground {
             world.surface_triangles += g.kerb.vertices.len() / 3;
-            world.mesh.append(g.kerb);
+            physics::append(&mut world.mesh, g.kerb, captured)?;
         }
         if !perimeter {
             world.add_steps(capture.as_deref_mut())?;
@@ -652,7 +653,7 @@ impl World {
                     c.absent(kind)?;
                 }
             }
-            world.mesh.append(buildings.unwrap());
+            physics::append(&mut world.mesh, buildings.unwrap(), captured)?;
             // The source draws the surveyed treads over the underlying ground
             // sampler. Keep the same real native sampler used by gameplay; the
             // appearance of stairs does not flatten or replace collision height.
@@ -662,7 +663,7 @@ impl World {
             ] {
                 let mesh = arrays.mesh(color)?;
                 world.surface_triangles += mesh.vertices.len() / 3;
-                world.mesh.append(mesh);
+                physics::append(&mut world.mesh, mesh, captured)?;
             }
         }
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
@@ -994,8 +995,8 @@ impl World {
             crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
                 [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.]
             })?;
-            self.mesh.append(walls.faces);
-            self.mesh.append(parapets);
+            physics::append(&mut self.mesh, walls.faces, capture.is_some())?;
+            physics::append(&mut self.mesh, parapets, capture.is_some())?;
             if !walls.door_fills.vertices.is_empty() {
                 walls.door_fills.visibility.push(crate::VisibilityRange {
                     vertices: 0..walls.door_fills.vertices.len(),
@@ -1004,7 +1005,7 @@ impl World {
                         ..Default::default()
                     },
                 });
-                self.mesh.append(walls.door_fills);
+                physics::append(&mut self.mesh, walls.door_fills, capture.is_some())?;
             }
         }
         if let Some(c) = capture {

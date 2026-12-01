@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
+pub mod physics_budget;
 
 pub struct TileBytes {
     pub id: TileId,

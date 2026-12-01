@@ -1,0 +1,141 @@
+# R1 mapped-bin integration, awaiting device acceptance
+
+This is the first opt-in Rapier foundation slice, not another handling mode or a
+completed driving migration. Physical remains the sole mode. Source/Game retains
+the original Hatch and its controller; its temporary Rapier body is kinematic.
+Only accepted, detached mapped bins are moved by Rapier. R2 must migrate driving;
+this boundary is not a permanent debris-only architecture.
+
+## Actual inputs and admission
+
+The first qualification is real Újezd tile2_1 and eligible mapped rows905/906.
+Their catalogue/map/model identities, pristine encoded tile inputs, f64 producer
+capture, current cache ticket and exact World/IR owners are checked. Row826 remains
+ineligible. No render mesh is cooked, and no primitive floor fills missing input.
+
+`--rapier-r1` requires `--stream --source-atmosphere` and a build with feature
+`rapier-physics`. A build without that feature refuses before loading. This first
+resource profile explicitly refuses `--facade-cache`: the separate facade256MiB
+preparation overlap is not yet admitted. Genuine pristine IPR buildings remain.
+TIN/structures, oversized or missing producers refuse; no fallback changes the
+solver. Optional neighboring tile refusals remain visible in evidence. This does
+not qualify all future World support or the complete Prague map.
+
+The additive `TileBytes::build_r1` checks decoded metadata≤256KiB, lattice≤65,536
+samples, IPR≤1MiB/32,768triangles/4,096buildings, required source capture and final
+retained tile≤96MiB. Native reads are capped before allocation (2MiB/file;
+tile JSON256KiB/plain). Gzip decoded-length preflight precedes the same existing
+decoders. Source capture caps remain: IR32MiB/262,144vertices, f64 scratch131,072
+triangles, footprint masks8MiB each, survey stairs32MiB including native copies,
+and source ground Mesh16MiB per component. Aggregate captured render append is
+checked **before reserve** at262,144vertices with a524,288capacity ceiling.
+The unused legacy f32 stair mask is not also built on the captured path.
+
+## Logical budgets and worker lifetime
+
+The cache budget remains768MiB CPU,512MiB GPU,49tiles and **two shared jobs**.
+The CPU Scene reserves64MiB total: at most1MiB for bounded owner/pin/coverage
+records and63MiB for installed plus converted/cooking shapes. Cold record bounds
+are checked before allocating the pin grid/coverage set. Actual2_1 previously
+measured33,213,472B shape reservation, so it fits. Backend solver/BVH allocator
+scratch and process RSS remain unknown; these are logical owner reservations.
+
+Each captured tile job reserves **384MiB per job**, inside that existing768MiB
+budget, before claiming a cache job or fetching. The envelope is deliberately
+conservative and normally admits one such job beside resident content. Its
+phase accounting is:
+
+The initial cold seed precedes creation of the Streaming cache. It executes the
+same bounded384MiB preparation recipe, then transfers its actual retained bytes
+into the new cache; it does not pretend a not-yet-existing cache issued a permit.
+Existing cold model/audio asset preparation is separate. No aggregate cold-process
+RSS bound is claimed. Every subsequent streamed capture uses the actual cache
+permit described below, including its event lifetime.
+
+| Phase | Existing checked bound included in the envelope |
+| --- | --- |
+| Encoded/decode and metadata/source receipts |48MiB allowance; native input caps above,16× metadata allowance, bounded IPR/roof/lattice inputs |
+| Geometry capture |64MiB IR/growth allowance,32MiB f64/triangulation scratch,32MiB clipping/raster allowance,32MiB surveyed-stair preparation,64MiB simultaneous component/aggregate Mesh buffers |
+| Chunk publication |64MiB grouping/index/vertex/lookup allowance under the aggregate262,144vertex cap; capture intermediates are gone before receipts are prepared |
+| Final wires/bins receipts | Existing wires256MiB combined staging preflight and bounded wire output, followed by existing bins64MiB preparation; these run after source Mesh/clip scratch is released |
+
+The geometry/partition categories total336MiB, leaving48MiB of the384MiB logical
+envelope. Final receipt work is a later phase, not added to all earlier scratch.
+Opaque upstream allocator overhead is not advertised as a measured/enforced RSS
+ceiling. Larger inputs refuse; no allowance was raised to accommodate neighbors.
+
+The permit survives worker, event, stale result and checked cache publication.
+`TileFinished::publish` keeps it held during `Cache::finish`, including refused
+payload destruction, then drops it. Admission conservatively counts both the
+worker envelope and new retained payload during that synchronous boundary.
+
+A physics cook separately pins the actual `PreparedTile.cpu_budget_bytes` while
+borrowing its World/IR. The Scene reservation is shared by an Arc with its work
+and completion. Reset cancels but does not erase the real outstanding job slot;
+the old source **and old Scene reservation** survive until acknowledgement.
+Epoch/ticket/IR identity checks discard stale results before install. No reset or
+teleport creates an uncounted third job. Shared bin model bytes are reported
+separately and counted once by `NativeBinAssets`, not again as physics geometry.
+
+## Tick, residency and render boundary
+
+`native_physics_host` derives the original body through actual
+`NativePlayerVehicle` ownership. Cold parked `car_transform` uses the real ready
+four-support producer, not logical z0. `NullControl` permits Source's genuine
+planted state with no Physical controller. The original strict `from_car` still
+refuses missing Physical. On a genuine driven/seat transition only, the actual
+legacy `Physics::new` initializes a missing controller once, after support checks.
+
+R1 admits exactly1/60s for both Game and Rapier. Realtime pause/hidden/suspend or
+required-source holds discard wall-time debt. Scripted dt other than1/60 refuses.
+Paused commands consume command steps without advancing Game, clock or Rapier.
+There is no second calendar clock, RNG stream or car movement authority.
+
+The order is existing controller → Crowd/missions/body/person contacts → R1 prop
+publication → deferred city-life/population refill → pose publication. The
+disjoint helper is `native_physics_host::finish_owned(&mut State,epoch,&bodies,
+&world)`. The default branch keeps the original inline traffic API. The rental
+lane may add its real city-life callback at this same deferred tail.
+
+Standing props remain fixed until actual contact-point relative speed strictly
+exceeds2.5m/s. Angular velocity contributes. Only accepted Knock receipts are
+implemented, at most one/prop/step and32 preallocated slots. Generic damage,
+landing, spill/audio and reciprocal legacy-car response remain later consumers.
+
+Required support demand includes standing, detached and sleeping props and the
+actual original-Hatch footprint. Streaming unions it before reconcile, retaining
+the charged actual World/IR; shape ownership alone does not count as residency.
+Missing support holds admission instead of sampling fresh false ground. GPU loss
+does not recreate the CPU Scene. New logical Source load/reset reconstructs props;
+Rapier internals/prop poses are not invented as Source-save fields.
+
+The existing bin bank consumes stack-bounded owner-checked rigid overrides. Each
+standing row is replaced once, both source LODs use the same pose, and the same
+model/atlas/scene owner is required before simulation writes. No pipeline, bind
+group, per-object resource or per-frame Arc allocation is added. Render alpha is
+currently scheduler remainder only; interpolation is not claimed implemented.
+
+## Root-only practical acceptance
+
+Build using the normal native toolchain with the extra feature, then run one
+serialized device scenario:
+
+```powershell
+cargo build -p sop-native --release --features rapier-physics
+node scripts/rust-route-smoke.mjs --rapier-r1-check --fast --seed-profile=docs/evidence/rust-traffic-smoke/1796071307065-18068/profile --binary=rust/target/release/sop-native.exe
+```
+
+The existing harness owns a fresh local profile, exclusive game lock, executable
+hash, dynamic confirmed port, bounded child and cleanup. It copies the genuine
+noon hand:1 unchanged. Normal walking/E/timed Hatch entry, the existing three-point
+turn and actual directed street approach precede a pedestrian inspection. Ordinary
+Physical inputs then target the actual mapped row906; no Place, spawn, impulse,
+clock or velocity command is used. It must observe a real accepted knock,
+detachment/rest/sleep, exact Game/Rapier step cadence, paused hold, real GPU loss
+continuity, TPV/pedestrian Eye/normal overhead draws, and Source save/menu-load
+reconstruction. Optional unsupported neighbors are recorded, not called ready.
+
+The output pins source inputs/producer and observer hashes alongside the actual
+binary and seed hashes. Images still require Root review. No live R1 run, visual
+acceptance, FPS, PCM quality or complete-stage qualification is claimed by this
+CPU preparation patch.

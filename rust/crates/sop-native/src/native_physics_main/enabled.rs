@@ -34,6 +34,7 @@ pub struct Key {
 struct Pending {
     key: Key,
     cancel: Arc<AtomicBool>,
+    source_bytes: usize,
 }
 pub struct Work {
     key: Key,
@@ -41,12 +42,14 @@ pub struct Work {
     limits: CookLimits,
     cancel: Arc<AtomicBool>,
     _pin: TemporaryCpu,
+    _scene_charge: Arc<TemporaryCpu>,
 }
 pub struct Finished {
     key: Key,
     source: Arc<sop_world::physics_source::Prepared>,
     result: Result<Cooked, String>,
     _pin: TemporaryCpu,
+    _scene_charge: Arc<TemporaryCpu>,
 }
 impl Work {
     pub fn key(&self) -> Key {
@@ -62,6 +65,7 @@ impl Work {
             source: self.source,
             result,
             _pin: self._pin,
+            _scene_charge: self._scene_charge,
         }
     }
 }
@@ -73,7 +77,7 @@ pub struct State {
     assets: Option<Arc<bins::Assets>>,
     map: Option<Arc<MapIndex>>,
     coverage: Option<Coverage>,
-    _charge: Option<TemporaryCpu>,
+    _charge: Option<Arc<TemporaryCpu>>,
     required: Vec<Demand>,
     nearby: Option<NearbyTiles>,
     pending: Option<Pending>,
@@ -83,6 +87,7 @@ pub struct State {
     before: Option<[[f64; 4]; 4]>,
     ready: bool,
     knocks: u64,
+    last_knocks: Vec<crate::native_physics::Knock>,
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -111,10 +116,22 @@ impl State {
             before: None,
             ready: false,
             knocks: 0,
+            last_knocks: Vec::new(),
         }
     }
     pub fn requested(&self) -> bool {
         self.requested
+    }
+    pub fn reset(&mut self) {
+        // A cancelled worker still occupies a real shared job slot until its
+        // completion is acknowledged, even across a logical scene reset.
+        let pending = self.pending.take();
+        if let Some(p) = &pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+        let mut next = Self::new(self.requested);
+        next.pending = pending;
+        *self = next;
     }
     pub fn configure(
         &mut self,
@@ -142,6 +159,14 @@ impl State {
             "R1 first mapped-bin qualification requires real Ujezd2_1"
         );
         // All actual consumers preflight before replacing the old CPU owner.
+        // Two pin grids plus conservative cold Coverage tree/owner records.
+        let records = (index.cols as usize)
+            .checked_mul(index.rows as usize)
+            .and_then(|n| n.checked_mul(2))
+            .and_then(|n| n.checked_add(index.tiles.len().checked_mul(256)?))
+            .and_then(|n| n.checked_add(128 * 1024))
+            .context("R1 owner-record bound overflow")?;
+        ensure!(records <= 1024 * 1024, "R1 owner-record reservation limit");
         let charge = cache
             .reserve_temporary_cpu(SCENE_RESERVATION)
             .context("R1 shared CPU reservation unavailable")?;
@@ -164,14 +189,16 @@ impl State {
         required.try_reserve_exact(64)?;
         let mut failed = Vec::new();
         failed.try_reserve_exact(64)?;
-        if let Some(p) = self.pending.take() {
+        let mut last_knocks = Vec::new();
+        last_knocks.try_reserve_exact(32)?;
+        if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release);
         }
         self.coverage = Some(Coverage::new(&index));
         self.scene = Some(scene);
         self.assets = Some(assets);
         self.map = Some(index);
-        self._charge = Some(charge);
+        self._charge = Some(Arc::new(charge));
         self.nearby = Some(nearby);
         self.required = required;
         self.failed = failed;
@@ -180,6 +207,7 @@ impl State {
         self.before = None;
         self.ready = false;
         self.knocks = 0;
+        self.last_knocks = last_knocks;
         self.clock = Default::default();
         self.add_demand(HOME)?;
         Ok(())
@@ -374,6 +402,7 @@ impl State {
             self.pending = Some(Pending {
                 key,
                 cancel: cancel.clone(),
+                source_bytes:p.cpu_budget_bytes,
             });
             return Ok(Some(Work {
                 key,
@@ -384,15 +413,19 @@ impl State {
                 },
                 cancel,
                 _pin: pin,
+                _scene_charge: self._charge.as_ref().unwrap().clone(),
             }));
         }
         Ok(None)
     }
     pub fn complete(&mut self, cache: &Cache<PreparedTile>, done: Finished) -> Result<bool> {
-        if self.pending.as_ref().is_none_or(|p| p.key != done.key) || done.key.epoch != self.epoch {
+        if self.pending.as_ref().is_none_or(|p| p.key != done.key) {
             return Ok(false);
         }
         self.pending = None;
+        if done.key.epoch != self.epoch {
+            return Ok(false);
+        }
         let current = cache
             .resident(done.key.ticket.tile)
             .filter(|r| r.ticket == done.key.ticket)
@@ -423,6 +456,9 @@ impl State {
     pub fn worker_failed(&mut self, key: Key, message: String) {
         if self.pending.as_ref().is_some_and(|p| p.key == key) {
             self.pending = None;
+            if key.epoch != self.epoch {
+                return;
+            }
             self.error = Some(message.chars().take(1024).collect());
             self.ready = false;
             self.clock.discard();
@@ -502,6 +538,10 @@ impl State {
             .knocks
             .checked_add(scene.knocks().len() as u64)
             .context("R1 knock sequence exhausted")?;
+        if !scene.knocks().is_empty() {
+            self.last_knocks.clear();
+            self.last_knocks.extend_from_slice(scene.knocks());
+        }
         self.refresh_demands(hatch)?;
         Ok(true)
     }
@@ -535,6 +575,6 @@ impl State {
         !self.requested || self.ready
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"knocks":self.knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

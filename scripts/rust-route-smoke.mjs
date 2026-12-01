@@ -20,17 +20,20 @@ import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mj
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {padStepper,observePadFoot,observePadDriving} from './rust-gamepad-check.mjs';
+import {observe as observeR1,audit as auditR1,selfTest as selfTestR1} from './rust-rapier-r1-check.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
 if(process.argv.includes('--self-test-control-batch')) { await selfTestControlBatch(); process.exit(0); }
+if(process.argv.includes('--self-test-rapier-r1')) {selfTestR1();process.exit(0);}
 if(process.argv.includes('--self-test-bins')) { selfTestBins(); process.exit(0); }
 if(process.argv.includes('--self-test-recovery')) { selfTestRecovery(); process.exit(0); }
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
 const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
-const fast = process.argv.includes('--fast');
+const rapierCheck=process.argv.includes('--rapier-r1-check');
+const fast = process.argv.includes('--fast')||rapierCheck;
 const gamepadCheck=process.argv.includes('--gamepad-check');
 assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
 let gamepadReceipt;
@@ -66,7 +69,10 @@ assert(!firstPersonCheck||(!radioCheck&&!occupiedRestoreCheck),
   '--first-person-check uses the complete walking/driving route');
 assert(!binsCheck || (seedProfile && !radioCheck && !occupiedRestoreCheck),
   '--bins-check requires a genuine noon --seed-profile and the complete route branch');
-const binReference = binsCheck ? readBinReference() : null;
+assert(!rapierCheck||(seedProfile&&!facadeCache&&!binsCheck&&!radioCheck&&!occupiedRestoreCheck&&!gamepadCheck&&!masonryCheck&&!firstPersonCheck&&!wireCheck),
+  "first --rapier-r1-check requires a genuine noon seed and its bounded standalone physics branch");
+const binReference = binsCheck||rapierCheck ? readBinReference() : null;
+const r1Inputs=rapierCheck?auditR1(root):null;
 const binCaptures = [];
 const expectedSamples = Number(option('samples') ?? 4);
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
@@ -103,7 +109,8 @@ function record(label, s = last) {
     follow: s.follow_camera, settings: s.audio_settings, first_person:firstPersonCheck?s.first_person_settings:undefined, audio: {device: s.audio.device,
       on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
     preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material, wires: s.wires, cockpit:s.cockpit,
-    bins: binsCheck ? s.bins : undefined,
+    bins: binsCheck||rapierCheck ? s.bins : undefined,
+    physics: rapierCheck?s.physics:undefined, tile_errors:rapierCheck?s.tile_errors:undefined,
     save: s.save, progress: s.progress});
 }
 const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walker.x, s.game.walker.y];
@@ -116,9 +123,12 @@ function valid(s) {
   assert(s.follow_camera, 'current native follow-camera diagnostics are required');
   assert.equal(s.follow_camera.error, null, 'native chase camera failed');
   assert(!s.camera_blocked, 'native camera entered blocked ground');
-  assert.equal(s.game.collisions, 0, 'unintended route collision');
+  if(!rapierCheck)assert.equal(s.game.collisions, 0, 'unintended route collision');
   assert(s.detailed_avatar.gpu_ready, 'detailed avatar disappeared');
-  if (s.tile_errors?.length) assert.fail(`streamed tile errors: ${JSON.stringify(s.tile_errors)}`);
+  if(rapierCheck){
+    if(s.physics?.error)assert.fail(`R1: ${s.physics.error}`);
+    for(const error of s.tile_errors??[])if(s.physics?.required?.some(t=>t[0]===error.ticket.tile[0]&&t[1]===error.ticket.tile[1]))assert.fail(`required R1 surface failed: ${JSON.stringify(error)}`);
+  }else if (s.tile_errors?.length) assert.fail(`streamed tile errors: ${JSON.stringify(s.tile_errors)}`);
   if(binsCheck) checkBinErrors(s);
   const tile = tileAt(...actor(s));
   if (!tiles.has(tile)) { tiles.add(tile); record(`entered-${tile}`, s); }
@@ -135,11 +145,12 @@ async function ready(label) {
     assert(!active.exited, active.log);
     const s = await call({op: 'status'});
     if (s.ready && s.graphics?.ready && !s.graphics.initializing && !s.restoring && s.ground_ready
-      && !s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted && !s.save.busy
+      && (rapierCheck?s.physics?.ready:!s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted) && !s.save.busy
       && (!wireCheck || wireReady(s)) && (!binsCheck || binsReady(s))) {
       valid(s); record(label, s); return s;
     }
     if(binsCheck) checkBinErrors(s);
+    if(rapierCheck&&s.physics?.error)throw Error(`R1 preparation failed: ${s.physics.error}`);
     await sleep(50);
   }
   throw Error(`native readiness timeout: ${label}`);
@@ -264,6 +275,7 @@ async function start(extra = []) {
   await new Promise((r, j) => reservation.close(e => e ? j(e) : r()));
   const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
+    ...(rapierCheck?['--rapier-r1']:[]),
     '--save-dir', profile, '--test-port', String(port), '--width', '960', '--height', '640',
     ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []),
     ...(seedProfile&&children.length===0?['--resume','hand:1']:[]), ...extra];
@@ -402,7 +414,7 @@ async function capture(name, view) {
     }
     assert(ready,'standing wire capture readiness did not converge');
   }
-  const binStatus=binsCheck?valid(await call({op:'status'})):null;
+  const binStatus=binsCheck||rapierCheck?valid(await call({op:'status'})):null;
   await call({op: 'capture', path: join(out, `${name}.png`)});
   const captured=JSON.parse(readFileSync(join(out,`${name}.json`)));
   assert.equal(captured.capture_samples,expectedSamples,'capture used a different HDR sample count');
@@ -422,6 +434,10 @@ async function capture(name, view) {
     assert.equal(c.render.original_hatch,active);assert.equal(c.render.self_hidden,active);
     assert.equal(c.render.city,null,'original Hatch view selected a city body');
     if(active){assert.equal(captured.camera.fov,55);assert.equal(captured.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(Math.abs(c.local_eye[0]+.04)<1e-6&&Math.abs(c.local_eye[1]-1.28)<1e-6&&Math.abs(c.local_eye[2]+.42)<1e-6,'source Hatch VR-seat anchor changed');}
+  }
+  if(rapierCheck){
+    assert.deepEqual(captured.game,binStatus.game,"R1 draw/status game coherence");
+    return {...binStatus,...captured};
   }
   if(binsCheck) {
     // Capture JSON is a draw record. Bind it to actual live status, rather than
@@ -654,7 +670,12 @@ try {
   assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
   record('occupied-physical-hatch', s);
   if(gamepadCheck)s=await padFixed.step({});
-  if (occupiedRestoreCheck) {
+  if (rapierCheck) {
+    const result=await observeR1({call,step:steps,shot:capture,mark:record,ready,parkingTurn,inspectBins:inspectMappedBins,walkTo:walkBinsTo,turnTo:turnBinsTo,saved,menuReload,source:binReference});
+    await stop();
+    writeFileSync(join(out,"result.json"),JSON.stringify({passed:true,correctness_only:true,performance_qualified:false,binary,binary_sha256:binaryHash,source_seed_sha256:seedHash,source:binReference,r1_inputs:r1Inputs,fixed_steps:fixed.stats,r1:result,trace},null,2));
+    console.log(`Passed bounded mapped-bin R1 ordinary controls: ${out}`);
+  } else if (occupiedRestoreCheck) {
     s=await saved('hand:1');
     const file=slot=>join(profile,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
     const raw=readFileSync(file('hand:1'),'utf8'),savedData=JSON.parse(raw);
@@ -887,6 +908,11 @@ try {
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
   console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);
   }
+} catch(error) {
+  if(rapierCheck)writeFileSync(join(out,'result.json'),JSON.stringify({passed:false,correctness_only:true,
+    performance_qualified:false,error:String(error?.stack??error),binary,binary_sha256:binaryHash,
+    source_seed_sha256:seedHash,r1_inputs:r1Inputs,trace},null,2));
+  throw error;
 } finally {
   if (active) {
     const a = active;
@@ -898,5 +924,11 @@ try {
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
   writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
+  if(rapierCheck&&existsSync(join(out,'result.json'))) {
+    const result=JSON.parse(readFileSync(join(out,'result.json')));
+    result.cleanup=children.map(a=>({run:a.number,exited:a.exited}));
+    if(children.some(a=>!a.exited)){result.passed=false;result.cleanup_error='owned child exit was not observed';}
+    writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2));
+  }
   slot.out();
 }

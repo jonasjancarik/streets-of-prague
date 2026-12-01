@@ -3,6 +3,7 @@
 //! Logical saves and GPU/device recovery do not serialize/recreate this owner.
 mod backend;
 mod cook;
+#[allow(unused_imports)] // Public CPU carrier error type also remains usable by independent cook callers.
 pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
 pub mod pins;

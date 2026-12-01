@@ -16,14 +16,6 @@ pub enum Work {}
 pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
-impl Work {
-    pub fn key(&self) -> Key {
-        match *self {}
-    }
-    pub fn prepare(self) -> Finished {
-        match self {}
-    }
-}
 impl State {
     pub fn new(requested: bool) -> Self {
         Self { requested }
@@ -31,6 +23,7 @@ impl State {
     pub fn requested(&self) -> bool {
         self.requested
     }
+    pub fn reset(&mut self) {}
     pub fn configure(
         &mut self,
         _epoch: u64,
