@@ -289,3 +289,7 @@ must be corrected in the next compatible shared candidate. No paid trip,
 arrival, current-scene performance or contact audio is accepted by these runs.
 The package fixture also now supplies newly required `metro.json`; both affected
 closure/tamper checks pass after preserving their original missing-file failure.
+
+### Admission wait diagnosis
+
+The checkpoint failure `1796167220973-18140` retained an initial traffic batch: seven mounted riders reserved all seven spare ejection slots, so the next genuine Bike remained `BodyNotReady`. Status-only polling advanced no controllers. `metro_trip.readiness` now reports the exact existing entry proof; the observer advances at most 3,600 neutral fixed steps / 60 wall seconds and retains the actual population/Crowd blockers. No admission, density, pending-candidate or ownership rule is relaxed. Failure to clear remains an explicit availability failure, not paid-journey acceptance.

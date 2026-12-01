@@ -73,6 +73,10 @@ impl App {
         self.metro_trip.gpu_error = result.err().map(|e| format!("{e:#}"));
     }
     pub(super) fn metro_trip_ready(&self) -> bool {
+        self.metro_trip_readiness().is_ok()
+    }
+    /// The diagnostic is derived from the exact entry proof, never a second gate.
+    fn metro_trip_readiness(&self) -> std::result::Result<(), &'static str> {
         let (
             Some(p),
             Some(metro),
@@ -93,18 +97,35 @@ impl App {
             self.city_motion.as_ref(),
         )
         else {
-            return false;
+            return Err("owners_unavailable");
         };
-        p.owns(
+        if !p.owns(
             &mvp.world.index,
             &stream.navigation.walk,
             &metro.prepared().catalogue,
-        ) && gpu.renderer.metro_ride_admission(&p.geometry).is_ok()
-            && crowd.preflight_arrival(&stream.navigation.walk) == Ok(true)
-            && traffic.preflight_arrival_release() == Ok(true)
-            && bridge
-                .retained_transform(native_motion::Key::Foreground)
-                .is_some()
+        ) {
+            return Err("prepared_owner");
+        }
+        if gpu.renderer.metro_ride_admission(&p.geometry).is_err() {
+            return Err("renderer_admission");
+        }
+        match crowd.preflight_arrival(&stream.navigation.walk) {
+            Ok(true) => {}
+            Ok(false) => return Err("crowd_pending"),
+            Err(_) => return Err("crowd_fault"),
+        }
+        match traffic.preflight_arrival_release() {
+            Ok(true) => {}
+            Ok(false) => return Err("traffic_population_pending"),
+            Err(_) => return Err("traffic_fault"),
+        }
+        if bridge
+            .retained_transform(native_motion::Key::Foreground)
+            .is_none()
+        {
+            return Err("original_body_pose");
+        }
+        Ok(())
     }
     pub(super) fn try_metro_entry(&mut self) -> Result<bool> {
         if self.metro_trip.active()
@@ -365,7 +386,9 @@ impl App {
     pub(super) fn metro_trip_status(&self) -> serde_json::Value {
         let mut status = self.metro_trip.status();
         status["requested"] = self.streaming.is_some().into();
-        status["ready"] = self.metro_trip_ready().into();
+        let readiness = self.metro_trip_readiness();
+        status["ready"] = readiness.is_ok().into();
+        status["readiness"] = readiness.err().into();
         status["render"] = self
             .gpu
             .as_ref()

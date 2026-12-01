@@ -18,6 +18,15 @@ const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 // Source presentation may ease door angles while street bodies are held.
 export function heldBody(car){const {door,...body}=car;return body;}
 export const ENTRANCE=[-4022,3466.9],DESTINATION=[-3536.7,3222.4];
+// Optional city population can retain an authentic candidate while existing
+// riders consume ejection capacity. Status polling cannot advance its owners.
+export async function awaitMetroReady({call,step,mark}){let s=await call({op:'status'}),ticks=0;const until=Date.now()+60000,rows=[];
+  try{while(!s.metro_trip.ready){assert(!s.metro_trip.error&&!s.metro_trip.fault);assert(!s.game.paused&&!s.game.driving&&!s.game.boarding.play&&!s.metro_trip.active);
+    const row={ticks,reason:s.metro_trip.readiness??null,traffic:s.traffic?.state,crowd:s.crowd?.state};
+    if(rows.length===64)rows.shift();rows.push(row);
+    assert(Date.now()<until&&ticks<3600,`Metro real resources unavailable: ${JSON.stringify({reason:row.reason,pending:row.traffic?.pending,mounted:row.traffic?.mounted_riders,spare:row.crowd?.spare_ejections,ticks})}`);
+    s=await step({},6);ticks+=6;await sleep(10);
+  }return s;}finally{mark('metro-admission-wait',{...s,metro_admission:{ticks,rows}});}}
 export function metro(s){const m=s.metro_trip;assert(m?.requested&&m.source_ready,'actual Metro source unavailable');
   assert.equal(m.profile,'native_known_paid_source_metro');assert.equal(m.fault,null);assert.equal(m.error,null);assert.equal(m.gpu_error,null);
   assert.equal(m.epoch,s.pause_menu.scene_epoch);return m;}
@@ -108,7 +117,7 @@ export async function observeMetro(c,{data,index,approachCheckpoint=null}){const
   assert(!s.game.driving&&!s.game.boarding.play);let hatch=structuredClone(s.game.car);const hatchKey=s.player_vehicle.key;
   const rows=s.metro_markers?.placements;assert(Array.isArray(rows),'actual retained entrance placements absent');let entrance=rows.filter(p=>p.placed&&!p.gone&&Math.hypot(p.point[0]-ENTRANCE[0],p.point[1]-ENTRANCE[1])<=31).sort((a,b)=>Math.hypot(a.point[0]-ENTRANCE[0],a.point[1]-ENTRANCE[1])-Math.hypot(b.point[0]-ENTRANCE[0],b.point[1]-ENTRANCE[1]))[0];assert(entrance,'genuine Malostranska entrance placement is unready');
   const walk=await foot(entrance.point,'metro-entrance',v=>Math.hypot(v.game.walker.x-entrance.point[0],v.game.walker.y-entrance.point[1])<3,2.5);await shot('metro-entrance-eye','eye');await shot('metro-entrance-top','overhead');
-  const until=Date.now()+60000;do{s=await call({op:'status'});assert(!s.metro_trip.error&&!s.metro_trip.fault);if(s.metro_trip.ready)break;assert(Date.now()<until,'Metro real resources unavailable');await sleep(30);}while(true);
+  s=await awaitMetroReady(c);
   s=await call({op:'interact'});assert.equal(metro(s).phase,'ticket');assert.equal(metro(s).from,'Malostranská');const held=structuredClone({car:s.game.car,walker:s.game.walker,clock:s.progress.clock,money:s.progress.money,epoch:s.pause_menu.scene_epoch});
   hatch=structuredClone(held.car);await shot('metro-ticket','overhead');s=await call({op:'metro',key:'without'});assert.equal(metro(s).phase,'ticket');assert.equal(s.progress.money,money);assert.equal(metro(s).ticket_purchases,0);
   s=await step({throttle:1,steer:1},60);assert.deepEqual(heldBody(s.game.car),heldBody(held.car));assert.deepEqual(s.game.walker,held.walker);assert.equal(s.progress.clock,held.clock,'ticket menu must hold actual StreetSim');
@@ -122,6 +131,8 @@ export async function observeMetro(c,{data,index,approachCheckpoint=null}){const
   await shot('metro-arrival-eye','eye');await shot('metro-arrival-top','overhead');return{completed:true,expected_money:money-46,source,roads,approach_checkpoint:approachCheckpoint,original_road_approach_replayed:!approachCheckpoint,walk,plan,held,hatch,hatch_key:hatchKey,arrival:metro(s).last_arrival,clock:s.progress.clock};
 }
 export async function selfTest(){const m={profile:'native_known_paid_source_metro',requested:true,source_ready:true,fault:null,error:null,gpu_error:null,epoch:1};assert.equal(metro({metro_trip:m,pause_menu:{scene_epoch:1}}),m);assert.throws(()=>metro({metro_trip:{...m,fault:'actual'},pause_menu:{scene_epoch:1}}));
+  let neutral=0,waitReceipt;const waitState={game:{paused:false,driving:false,boarding:{}},metro_trip:{ready:false,active:false,readiness:'traffic_population_pending'},traffic:{state:{pending:{kind:'bike'},mounted_riders:7}},crowd:{state:{spare_ejections:7}}};
+  await awaitMetroReady({call:async()=>waitState,step:async(input,count)=>{assert.deepEqual(input,{});assert.equal(count,6);neutral+=count;return{...waitState,metro_trip:{...waitState.metro_trip,ready:neutral===12}};},mark:(_label,value)=>waitReceipt=value.metro_admission});assert.equal(neutral,12);assert.equal(waitReceipt.ticks,12);assert.equal(waitReceipt.rows[0].reason,'traffic_population_pending');
   // Actual failed1796166149358 handoff: a new short opposite-facing curve9m
   // ahead is not an authorized local cursor. Never drive it for600bad steps.
   const failed={game:{car:{x:-4126.9908478411335,y:2396.5886349800585,h:-1.5015888924391192}}},bad={points:[[-4128.503092082485,2405.48061980756],[-4128.407857452982,2405.020410188483],[-4124.174489383392,2403.67835565631]],stations:[0,.4699601346364025,5.168555632282115]};assert.throws(()=>incomingCursor(failed,bad),/no genuine local driving corridor/);
