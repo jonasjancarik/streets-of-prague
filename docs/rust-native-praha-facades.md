@@ -49,9 +49,41 @@ details live in `profile.tin`. No cache schema change is required.
 
 Root owns the small runtime check: use TileBytes' actual `self.tin` encoded bytes
 with `prepared.check_input("tiles/<i>_<j>.tin.bin.gz",tin)` before family adoption.
-Optional cache failure must retain the complete coarse tile. The observer's
-existing non-Újezd blanket refusal needs a separate authenticated-map amendment
-before it passes this cache to a real broader-map scene.
+Optional cache failure must retain the complete coarse tile. The observer now
+permits a non-Újezd cache only after the separate pre-launch consistency check
+below; it does not weaken the native geometry or readiness checks.
+
+## Broader-map observer authentication
+
+Pass the cache directory with `--facade-cache=DIR` to the existing owned-car
+observer. For a non-Újezd map, it requires a nonempty actual cache for the genuine
+seed's initial tile. Before either child launch it checks SOPFACA1/version1,
+payload length/reserved/padding/SHA256, selected area/build/size/origin/bounds/ref,
+tile JSON, original IPR count/decoded SHA and every recorded input byte hash,
+including the actual required encoded TIN. Neighbor JSON inputs are checked too.
+The cache and source inputs must remain identical between the two launches.
+The old optional Újezd path remains unchanged.
+
+The check is bounded to64MiB cache/individual source inputs,32 input entries,
+128MiB aggregate encoded inputs,64KiB metadata and64MiB IPR inflation. It accepts
+only the existing index/tile input path shapes. This is data consistency, not a
+signed asset or whole-directory certificate; native validation and GPU readiness
+remain required. The receipt includes `facade_cache_proof`, its exact file SHA and
+the observer helper hash, explicitly marking geometry/GPU readiness false.
+
+Check the actual artifact without launching:
+
+```powershell
+node scripts/check-rust-facade-cache-auth.mjs --data=public/data/praha_now --cache=.codex-attachments/cache/praha-facade-start-tin-v2
+```
+
+The local source file for Root's copy is:
+`C:/Users/janca/projects/streets-of-prague/.claude/worktrees/rust-presentation/.codex-attachments/cache/praha-facade-start-tin-v2/tiles/52_61.facades.bin`.
+Copy only that file into a fresh `<cache>/tiles/52_61.facades.bin`; verify its
+16776848B length and SHA above. Pointing `--facade-cache` directly at the existing
+lane cache directory also avoids any copy. These local generated files remain
+ignored working data. Root's next actual captures must judge TPV/foot-eye detail
+and normal-overhead readability; no appearance claim follows from this check.
 
 CPU checks (local cache path is explicit; no data is committed):
 
