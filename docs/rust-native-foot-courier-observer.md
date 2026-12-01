@@ -24,6 +24,15 @@ The fixed-step commands cover38.58 simulated seconds in3.28 command-wall seconds
 The solver remains the interim custom Physical baseline. Audio, frame times,
 Rapier and platform/stage release gates are not qualified by this run.
 
+Image review identified the downward contact framing as an observer error:
+`aim` used the preceding overhead camera eye. The observer now uses the genuine
+retained pedestrian lens height/ahead. Repeat `1796139113491-46608` on the same
+immutable binary passes the full lifecycle for174 Kč again; sender/recipient
+Eye now frame the complete real figures and both corrected Eye images plus TPV
+and fresh lifecycle were reviewed. The original receipt/images remain intact.
+Its commands cover38.58s in3.82s (10.1×). Close lifecycle chase framing remains
+a separate camera-acceptance limitation.
+
 The same immutable executable also passes affected classic Courier receipt
 `1796138842967-6084` (exact444 Kč, bag putdown/take, original Hatch return,
 pause, F5/menu/fresh/GPU) and traffic-only Taxi receipt `1796138935492-33276`

@@ -46,8 +46,13 @@ function contact(s,pickup){
   assert(Math.hypot(p.x-h.target[0],p.y-h.target[1])<1e-6,'contact pose not at Source spot');
   return p;
 }
-function aim(s,p){const w=s.game.walker,e=s.camera.eye;return{yaw:wrap(Math.atan2(p.y-w.y,p.x-w.x)-w.h),
-  pitch:Math.max(-.65,Math.min(.2,Math.atan2(p.height+.9-e[1],Math.hypot(p.x-e[0],p.y+e[2]))))};}
+function aim(s,p){const w=s.game.walker,lens=s.eye_camera;
+  // The preceding capture is overhead. Use the actual retained pedestrian lens,
+  // whose height follows every street view, rather than that camera's 100m eye.
+  assert(lens&&Number.isFinite(lens.height)&&Number.isFinite(lens.ahead),'actual pedestrian lens unavailable');
+  const ex=w.x+Math.cos(w.h)*lens.ahead,ey=w.y+Math.sin(w.h)*lens.ahead;
+  return{yaw:wrap(Math.atan2(p.y-w.y,p.x-w.x)-w.h),
+    pitch:Math.max(-.65,Math.min(.2,Math.atan2(p.height+.9-lens.height,Math.hypot(p.x-ex,p.y-ey))))};}
 function release(s,who,pickup){
   const m=pedestrianPlan(s),h=m.handoff,r=h?.last_release;
   assert(h?.exchanged&&h.pickup===pickup&&r&&key(r.person)===key(who.id),'actual same-call contact release witness absent');
