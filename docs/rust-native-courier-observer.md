@@ -112,3 +112,36 @@ The focused CPU self-check executes the unmodified Source `goTo` function at its
 radius/speed/carry/end boundaries and tests observer payout, projection, owner,
 metadata-block and one-step-arrival checks. This is not a new image/precision
 corpus, a footCourier/contact qualification or a live Courier completion receipt.
+
+## First live approach correction
+
+Failed receipt `1796127859559-23152` remains unchanged. Cold foot walking,
+ordinary Hatch entry, offer and both briefing lines passed on binary
+`56126faa49d54ff2e38397917b0daf205ba4840a855c3497a3a9946b2c0d8d2f`.
+Its actual first road tangent was -1.53522 radians (south), while the Hatch faced
++1.57080 (north). The authoritative 591.17m route was reached, with endpoint gap
+1.93m. Actual source tile `52_61` identifies this first Zborovská edge as one-way,
+width3.75m; its following Petřínská edge heads east. The forward-only pursuit
+commanded positive throttle into an attempted U-turn. The final car had moved
+north/west instead, with 23 actual collisions and no useful route progress.
+This is an external control defect, not evidence that the route was missing.
+
+The Courier driver now chooses forward or reverse from each genuine queried
+route's first tangent and the actual body heading. Reverse pursuit uses a
+virtual heading offset only inside the test calculation, negative throttle and
+inverted steering; no actual heading/velocity/path point is modified. It uses
+ordinary 6m/s straight and 2m/s turn targets (1m/s near a Source goal), compared
+with the unchanged forward 9/3 targets. A direction change first brakes through
+ordinary steps if needed. No invented U-turn/clearance point or reverse-distance
+cap is introduced: part or all of a legal road route may be backed along, under
+the unchanged Source deadlines, leg bounds and obstruction checks.
+
+Each leg's `motion` receipt records `forward_control_steps`,
+`reverse_control_steps`, `direction_change_brake_steps`, direction decisions and
+`observed_forward_distance`/`observed_reverse_distance`. These distances sum
+actual RPC-endpoint center chords, signed by the mean actual body heading;
+unobserved substep paths are not reconstructed. Tiny stationary numerical jitter
+is excluded only from the evidence tally. Forward driving is not claimed for
+reverse travel. A CPU replay of the preserved first input changes throttle from
++1 to -1 with the same actual steering magnitude .43606; this is a control
+calculation check, not a Physics or live-game qualification.

@@ -15,15 +15,37 @@ export function originalHatch(s,{occupied=true}={}){
 function station(s,way,i){const a=way.points[i-1],b=way.points[i],c=s.game.car,dx=b[0]-a[0],dy=b[1]-a[1];
   const t=Math.max(0,Math.min(1,((c.x-a[0])*dx+(c.y-a[1])*dy)/(dx*dx+dy*dy)));
   return way.stations[i-1]+t*(way.stations[i]-way.stations[i-1]);}
+export function routeDirection(s,points){
+  const [a,b]=points,c=s.game.car,angle=Math.atan2(b[1]-a[1],b[0]-a[0]);
+  assert([c.h,angle].every(Number.isFinite)&&Math.hypot(b[0]-a[0],b[1]-a[1])>0);
+  return Math.cos(angle-c.h)<0?-1:1;
+}
+export function routeControl(s,segment,points,direction,close){
+  assert([1,-1].includes(direction));const c=s.game.car,wheelbase=c.axles?.front-c.axles?.rear,radius=c.physical_spec?.radius;
+  assert(Number.isFinite(wheelbase)&&wheelbase>.1&&Number.isFinite(radius)&&radius>0);
+  // A virtual travel heading changes only the external test-driver calculation.
+  // The actual car pose, velocity, DriveWay points and runtime are untouched.
+  const travel=direction===-1?{...s,game:{...s.game,car:{...c,h:c.h+Math.PI}}}:s;
+  const control=pursuit(travel,segment,[c.x,c.y],points,{wheelbase,radius,cruise:close?1:direction===-1?6:9,turnSpeed:close?1:direction===-1?2:3,arrival:close?1:2,earlyCornerBrake:true});
+  return control.reached?control:{input:{throttle:control.input.throttle*direction,steer:control.input.steer*direction}};
+}
 export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep=()=>{}},{stage,goal}){
   assert([1,2].includes(stage)&&goal?.length===2&&goal.every(Number.isFinite));
   let s=await call({op:'status'}),m=mission(s),way,segment=1,best=0,stalled=0,steps=0,queries=0;
   const body=originalHatch(s),run=m.run,done=m.progress.courier_done,start=Date.now(),directions=[],wait={polls:0,steps:0,wall_ms:0};
+  let direction=0,stopping=false;
+  const motion={forward_control_steps:0,reverse_control_steps:0,direction_change_brake_steps:0,observed_forward_distance:0,observed_reverse_distance:0,decisions:[],
+    distance_method:'RPC-endpoint center chords signed by mean actual body heading; substeps not reconstructed'};
   const complete=()=>{m=mission(s);return m.state==='idle'||m.step!==stage;};
   const guard=()=>{assert(Date.now()-start<180000&&steps<36000,'bounded Courier approach exhausted');
     assert.equal(originalHatch(s),body);assert(!s.game.paused);m=mission(s);
     assert(m.id==='courier'&&m.state==='on'&&m.run===run&&m.step===stage,'Courier ended before genuine arrival');};
-  async function advance(input,count){const before=s;s=await step(input,count);steps+=count;onStep(before,s,count);}
+  async function advance(input,count,controlledDirection=0){const before=s;s=await step(input,count);steps+=count;
+    if(controlledDirection===1)motion.forward_control_steps+=count;else if(controlledDirection===-1)motion.reverse_control_steps+=count;
+    const a=before.game.car,b=s.game.car,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),h=a.h+Math.atan2(Math.sin(b.h-a.h),Math.cos(b.h-a.h))/2;
+    // Ignore only stationary numerical jitter in evidence, never in controls.
+    if(d>1e-8){if(dx*Math.cos(h)+dy*Math.sin(h)<0)motion.observed_reverse_distance+=d;else motion.observed_forward_distance+=d;}
+    onStep(before,s,count);}
   try{
     while(!complete()){
       guard();
@@ -47,29 +69,37 @@ export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep
         way=usableWay(s,goal,10);segment=1;
         const stored=recordRoute(way);assert(stored.bytes<=2*1024*1024&&stored.sha256);
         directions.push({revision:way.revision,from:way.from,goal:way.goal,gap:way.gap,length:way.length,edges:way.edges.length,points:way.points.length,...stored});
+        const chosen=routeDirection(s,way.points),c=s.game.car,along=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);
+        stopping=(direction!==0&&chosen!==direction&&Math.hypot(c.vx,c.vy)>.1)||chosen*along<-.1;
+        direction=chosen;motion.decisions.push({query:queries,revision:way.revision,point:[c.x,c.y],body_heading:c.h,first_tangent:Math.atan2(way.points[1][1]-way.points[0][1],way.points[1][0]-way.points[0][0]),direction:chosen===-1?'reverse':'forward',stop_before_change:stopping});
         best=station(s,way,segment);stalled=0;
         if(directions.length===1)mark(`courier-${stage}-actual-route`,s);
       }
       assert(segment<way.points.length,`actual road endpoint remains outside Courier 12m range (${distance(s,goal)}m); no off-road shortcut`);
-      const c=s.game.car,wheelbase=c.axles?.front-c.axles?.rear,radius=c.physical_spec?.radius;
-      assert(Number.isFinite(wheelbase)&&wheelbase>.1&&Number.isFinite(radius)&&radius>0);
-      const input=pursuit(s,segment,[c.x,c.y],way.points,{wheelbase,radius,cruise:close?1:9,turnSpeed:close?1:3,arrival:close?1:2,earlyCornerBrake:true});
+      if(stopping){await advance({handbrake:true},1);motion.direction_change_brake_steps++;stopping=Math.hypot(s.game.car.vx,s.game.car.vy)>.1;continue;}
+      const input=routeControl(s,segment,way.points,direction,close);
       if(input.reached){segment++;continue;}
       const count=cruiseStepCount(s,way.points[segment],input.input,close?1:6);
-      await advance(input.input,count);
+      await advance(input.input,count,direction);
       const at=station(s,way,segment);if(at>best+.1){best=at;stalled=0;}else stalled+=count;
       assert(stalled<600,'ordinary Courier Physical approach is obstructed');
     }
     m=mission(s);assert(stage===1?m.state==='on'&&m.run===run&&m.step===2:m.state==='idle'&&m.progress.courier_done===done+1,`actual Courier ended without the requested Source transition: ${JSON.stringify(m)}`);
     mark(`courier-${stage}-source-transition`,s);
-  }finally{mark(`courier-${stage}-route-summary`,{...s,courier_route:{stage,goal,steps,queries,wait,directions}});}
-  return {stage,goal,steps,queries,wait,directions,point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
+  }finally{mark(`courier-${stage}-route-summary`,{...s,courier_route:{stage,goal,steps,queries,wait,directions,motion}});}
+  return {stage,goal,steps,queries,wait,directions,motion,point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
 }
 export async function selfTest(){
   const s={game:{car:{class:'hatch'},driving:true,boarding:{play:null}},player_vehicle:{id:null,controlled:false,key:2**32+2},pause_menu:{scene_epoch:1}};
   assert.equal(originalHatch(s),2**32+2);
   for(const p of [{...s.player_vehicle,id:{slot:0,generation:1}},{...s.player_vehicle,key:2}])assert.throws(()=>originalHatch({...s,player_vehicle:p}));
   assert.throws(()=>originalHatch({...s,game:{...s.game,driving:false}}));
+  const north={game:{car:{x:1,y:0,h:Math.PI/2,vx:0,vy:0,axles:{front:1.15,rear:-1.27},physical_spec:{radius:5.28}}}},south=[[0,0],[0,-30],[20,-30]];
+  assert.equal(routeDirection(north,south),-1);
+  const backing=routeControl(north,1,south,-1,false);assert(backing.input.throttle<0&&backing.input.steer>0,'opposed road needs actual reverse, steering toward its center');
+  const slow=routeControl({game:{car:{...north.game.car,vy:-5}}},1,south,-1,true);assert(slow.input.throttle>0,'reverse slowing needs ordinary opposite pedal');
+  const aligned={game:{car:{...north.game.car,h:-Math.PI/2}}};assert.equal(routeDirection(aligned,south),1);
+  assert.deepEqual(routeControl(aligned,1,south,1,false),pursuit(aligned,1,[1,0],south,{wheelbase:2.42,radius:5.28,cruise:9,turnSpeed:3,arrival:2,earlyCornerBrake:true}),'existing forward pursuit changed');
   assert.equal(station({game:{car:{x:4,y:3}}},{points:[[0,0],[10,0]],stations:[0,10]},1),4);
   const near={...s,game:{...s.game,paused:false,car:{...s.game.car,x:0,y:0}},m:{id:'courier',run:1,state:'on',step:1,progress:{courier_done:0}},progress:{clock:0}};
   const counts=[];let current=near;
