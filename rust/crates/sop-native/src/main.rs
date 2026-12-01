@@ -1024,6 +1024,7 @@ impl App {
                     let language = next(self.pause_menu.status().language);
                     self.pause_menu.set_language(language);
                     self.saved_games.set_language(language);
+                    self.audio_settings.set_language(language);
                     // Source language selection applies in memory even when
                     // its independent canonical preference cannot be written.
                     let receipt = match self.audio_preferences.profile_mode() {
@@ -6796,6 +6797,7 @@ fn main() -> Result<()> {
     let language = native_pause_menu::language::read(app.audio_preferences.radio_store());
     app.pause_menu.set_language(language);
     app.saved_games.set_language(language);
+    app.audio_settings.set_language(language);
     event_loop.run_app(&mut app)?;
     if let Some(path) = &app.options.metrics_out {
         if let Some(gpu) = &app.gpu {

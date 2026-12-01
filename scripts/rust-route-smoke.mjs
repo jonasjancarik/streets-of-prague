@@ -24,6 +24,7 @@ const radioCheck = process.argv.includes('--radio-check');
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 const wireCheck = process.argv.includes('--wire-check');
 const cockpitCheck = process.argv.includes('--cockpit-check');
+const audioRangeCheck = process.argv.includes('--audio-range-check');
 const menuLang = option('menu-lang');
 const seedProfile = option('seed-profile');
 assert(!menuLang || menuLang === 'cs', 'this observer supports a canonical Czech menu preference');
@@ -486,9 +487,20 @@ try {
   assert.deepEqual({pose: actor(s), car: s.game.car, elapsed: s.game.elapsed, clock: s.progress.clock}, paused, 'settings pause advanced gameplay');
   await call({op: 'audio_settings', action: 'down'});
   s = await call({op: 'audio_settings', action: 'left'});
-  const engineAfter = Math.max(0, engineBefore - .05);
+  let engineAfter = Math.max(0, engineBefore - .05);
   assert(Math.abs(s.audio_preferences.volumes[0] - engineAfter) < 1e-12);
   assert.equal(s.audio_preferences.last.persistence, 'Stored');
+  if(audioRangeCheck) {
+    for(let i=0;i<32;i++)s=await call({op:'audio_settings',action:'right'});
+    assert.equal(s.audio_preferences.volumes[0],2,'source 200% upper bound unavailable');
+    s=await call({op:'audio_settings',action:'left'});
+    assert.equal(s.audio_preferences.volumes[0],1.95,'source five-percent step unavailable');
+    for(let i=0;i<9;i++)s=await call({op:'audio_settings',action:'left'});
+    engineAfter=1.5;
+    assert.equal(s.audio_preferences.volumes[0],engineAfter);
+    assert.equal(JSON.parse(readFileSync(join(profile,'kv-6d6978.json'),'utf8')).engine,engineAfter);
+    assert.deepEqual({pose:actor(s),car:s.game.car,elapsed:s.game.elapsed,clock:s.progress.clock},paused);
+  }
   await capture('audio-settings'); record('f10-settings-edited', s);
   s = await call({op: 'audio_settings', action: 'close'});
   assert(!s.audio_settings.open && !s.game.paused && (fast || s.audio_context.running), 'closing settings failed to restore prior pause/clock');
@@ -509,10 +521,19 @@ try {
   assert.equal(s.game.walker.h, Math.PI / 2);
   for (const field of ['clock', 'money', 'health', 'season']) assert.equal(s.progress[field], progress[field], `resume ${field}`);
   assert(Math.abs(s.audio_preferences.volumes[0] - engineAfter) < 1e-12, 'live Engine edit did not survive process reload');
+  if(audioRangeCheck) {
+    s=await call({op:'audio_settings',action:'toggle'});
+    await call({op:'audio_settings',action:'down'});
+    s=await call({op:'audio_settings',action:'right'});
+    assert.equal(s.audio_preferences.volumes[0],1.55,'loaded gain above 100% collapsed on Right');
+    assert.equal(s.audio_preferences.last.persistence,'Stored');
+    await capture('reloaded-audio-range');
+    s=await call({op:'audio_settings',action:'close'});
+  }
   await capture('resumed-third', 'third'); record('resumed-foot-and-settings', s);
   await stop();
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
-    fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,
+    fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     tiles: [...tiles], peak_speed: peakSpeed,
