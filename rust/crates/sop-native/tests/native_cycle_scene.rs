@@ -10,6 +10,9 @@ mod native_cycle_view;
 mod native_motion;
 #[path = "../src/native_motion_bridge.rs"]
 mod native_motion_bridge;
+#[allow(dead_code)]
+#[path = "../src/native_people_view.rs"]
+mod native_people_view;
 #[path = "../src/native_player_vehicle.rs"]
 mod native_player_vehicle;
 #[path = "../src/native_traffic.rs"]

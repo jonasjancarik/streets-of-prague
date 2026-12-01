@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+#[path = "../src/native_people_view.rs"]
+mod native_people_view;
 // Compile only the additive child; integration owner wires Main separately.
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]

@@ -2,7 +2,10 @@
 // ejection and bags. This owner survives GPU recreation and never creates GPU
 // resources on a frame. Main supplies actual view/quality/night and aggregates
 // the single detailed packet with the walking civilian in one renderer update.
-use crate::native_traffic::CyclePose;
+use crate::{
+    native_people_view::{source_look, source_person},
+    native_traffic::CyclePose,
+};
 use anyhow::{Context, Result, ensure};
 use sop_core::{
     Camera,
@@ -120,17 +123,8 @@ pub struct Claim {
     pub ordinal: u64,
     pub seed: u64,
 }
-/// Copy the actual additional Crowd pose. Ambient group1/person0 remains with
-/// CivilianView; all other source people have an honest fallback here.
-#[derive(Clone, Copy)]
-pub struct PersonPose {
-    pub id: CityActorId,
-    pub appearance: sop_core::crowd::Appearance,
-    pub rider_seed: Option<u64>,
-    pub animation: sop_core::player::AnimationState,
-    pub transform: sop_core::presentation::Transform,
-    pub held: bool,
-}
+// Keep the existing public caller path while sharing the ordinary person DTO.
+pub use crate::native_people_view::PersonPose;
 struct Pending {
     claim: Claim,
     look: SourceLook,
@@ -469,7 +463,7 @@ impl CycleView {
         let input = self.input.context("plan actual cycle view before update")?;
         self.people.clear();
         for p in people {
-            if p.appearance.group == 1 && p.appearance.person == 0 {
+            if p.is_ambient() {
                 continue;
             }
             ensure!(
@@ -561,16 +555,7 @@ impl CycleView {
             let slot = self.slots[p.id.slot() as usize]
                 .as_mut()
                 .context("native rider slot missing")?;
-            let look = if let Some((source, look)) =
-                slot.look.filter(|(source, _)| *source == rider.look)
-            {
-                let _ = source;
-                look
-            } else {
-                let look = AvatarLook::from_hex(rider.look.hex, rider.look.sleeves)?;
-                slot.look = Some((rider.look, look));
-                look
-            };
+            let look = source_look(&mut slot.look, rider.look)?;
             let distance = (p.x - input.camera.eye[0]).hypot(p.y + input.camera.eye[2]);
             let known = self.detailed.visible && self.first_rider == Some(p.id);
             let near = distance <= input.avatar_reach + if known { 6. } else { 0. }
@@ -671,15 +656,7 @@ impl CycleView {
                     look: None,
                 };
             }
-            let look = if let Some((_, look)) =
-                slot.look.filter(|(source, _)| *source == p.appearance.look)
-            {
-                look
-            } else {
-                let look = AvatarLook::from_hex(p.appearance.look.hex, p.appearance.look.sleeves)?;
-                slot.look = Some((p.appearance.look, look));
-                look
-            };
+            let look = source_look(&mut slot.look, p.appearance.look)?;
             let target = p.transform.render_matrix_f64();
             let distance = (target.w_axis.x - input.camera.eye[0])
                 .hypot(target.w_axis.z - input.camera.eye[2]);
@@ -765,19 +742,8 @@ impl CycleView {
                     self.simple.len() < MAX_MOUNTED,
                     "native simple/ejected reservation capacity"
                 );
-                self.simple.push(simple_people::Instance {
-                    id: p.id,
-                    frame: target.as_mat4().to_cols_array_2d(),
-                    sample: model.action_sample(ActionSample {
-                        clip: a.name.as_str(),
-                        time: a.t,
-                        from: a.from.map(|c| c.as_str()),
-                        from_time: a.ft,
-                        weight: a.w,
-                    })?,
-                    look,
-                    figure_size: input.size(),
-                });
+                self.simple
+                    .push(source_person(model, p, look, input.size())?);
             }
         }
         if !detailed && self.detailed.visible {

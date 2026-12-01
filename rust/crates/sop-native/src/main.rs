@@ -18,6 +18,8 @@ mod native_cycle_scene;
     reason = "Coordinator also exposes focused no-Crowd entry points"
 )]
 mod native_cycle_view;
+#[allow(dead_code)] // Integration owner wires the independent extra-Crowd stream.
+mod native_people_view;
 mod native_departures;
 mod native_departures_io;
 mod native_follow;
