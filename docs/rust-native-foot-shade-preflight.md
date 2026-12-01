@@ -36,7 +36,7 @@ therefore do not lack their Source lift. Stronger depth bias, an invented
 translation, height clamping or per-vertex draping would hide the dependency
 rather than establish faithful ground contact. No such change is made.
 
-## Producer seam to qualify next
+## Initial producer hypothesis
 
 Source `streetFacades.ts` executes `refoot(w)` immediately before submitting
 the detailed wall. It queries the actual world's ground at each source
@@ -48,11 +48,57 @@ The existing offline `rust-prepare-facade-route.mjs` directly passes its worker'
 wall facade coordinates to `buildStreetWall`; it does not execute this runtime
 refoot against the complete actual world ground. This is the concrete missing
 producer seam to investigate, alongside the ordinary pavement depth basis.
-The current measurements alone do not prove that omission explains the whole
-gap: the same-source full-world ground/refoot must be compared before choosing
-a correction. Any future cache/producer change must preserve the prior cache,
-bind its actual inputs, and regenerate authentic Source geometry rather than
-patching these shade positions in the consumer. R1 producers are unchanged.
+Those measurements alone did not prove that omission explains the gap. The
+follow-up below executes the actual Source behavior before choosing a correction.
+R1 producers and the original cache remain unchanged.
+
+## Refined Source result: ground depth, not this wall's refoot
+
+`scripts/rust-check-facade-foot-ground.mjs` reuses the actual cold Source wall
+exporter up to its read-only construction seam. It truncates the program before
+cache serialization/output, finds the exact reported strip and executes the
+original `StreetFacades.refoot` method on its two real source wall triangles.
+The sampler uses the actual Source tile-worker ground function plus the actual
+`tiles.ts` kerb caller and `kerbDrop` implementation. Canvas runs only in a blank,
+GPU-disabled Chrome 158.0.8127.89, with requests blocked and owned shutdown.
+This Ujezd index has **no TIN**; the named tile has no magistrala or bridge
+underpass. All queried source vertices lie within the real ready tile; outside
+coverage is an error. No missing ground becomes zero. This is the ordinary
+Source profile without experimental road-profile/surface overrides.
+
+The Source kerb drop is zero at these paving points. Source and native support
+match exactly at all three shade vertices, and the original runtime `refoot`
+changes **zero** facade-coordinate values. The before/after shade geometry is
+bit-for-bit identical. Its low affine foot comes from the source wall triangles'
+minimum ground over a roughly 32 m frontage; the paving rises under this part
+of its straight strip. Missing runtime refoot in the exporter is therefore
+**not the cause at this target**, and regenerating it would not fix this strip.
+
+The relevant Source rendering contract is in `surface.ts`: ordinary visual
+ground layers do not write depth; their original base mesh writes depth .3 m
+lower at render order -3001, and `onceAPixel` orders/stencils their coverage.
+At the target centre that Source depth is about 12.113585, so the unchanged
+shade at 12.351725 remains about .238 m above depth, although below the visible
+paving. Native ordinary and R1 paving currently write depth at their visible
+surface. That difference blocks this contact shade. It does not demonstrate
+incorrect native support, collider heights or a missing .03 m Source lift.
+
+The refined JSON is separate from the initial native probe and initial Source
+audit. It records source/kernel/refoot/depth hashes, actual query values and
+the unchanged triangles. It also checks the actual native encoded-input source
+digest and exact per-vertex support, refusing a stale/foreign native report.
+
+```powershell
+node scripts/rust-check-facade-foot-ground.mjs
+```
+
+Run the native diagnostic below first with its report path set to
+`.codex-attachments/facade-foot-shade/ground-probe.json`. The Source checker writes
+`source-ground-depth-audit.json` beside it. Old caches and source/public inputs
+are never written. This is one actual regression investigation, not a general
+render or numerical corpus. A separately reviewed native conforming-ground
+decal adaptation may preserve the visible Source contact shade without importing
+the whole private depth/stencil pass; no such renderer is admitted here.
 
 ## Reproduce the CPU-only diagnostic
 
