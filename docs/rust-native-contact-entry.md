@@ -91,3 +91,53 @@ That is a scenario possibility, not guaranteed clearance or a new collision rule
 Step feedback individually near actors so the release event is observed in its real
 frame. Stop/report on unavailable support, unsupported profile, retired target,
 wrong contact or generated blows instead of injecting, rerolling or changing state.
+
+## Ordinary-input smoke attempt
+
+After building the current qualified release, Root runs this under the shared game
+lock with no other GPU check active:
+
+```powershell
+node scripts/rust-contact-entry-smoke.mjs `
+  --seed-profile=docs/evidence/rust-traffic-smoke/1796071307065-18068/profile `
+  --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin `
+  --facade-cache=.codex-attachments/cache/facade-route
+```
+
+The seed's `hand:1` bytes are validated by the actual source save validator and
+copied unchanged into a new evidence profile. No car, clock, radio, heading or other
+field is patched. Public map/assets/cache inputs remain read-only. The first
+supported actual Sedan in the initial profile/pose snapshot is selected once and
+pinned by full ID; the optional `--target=slot:generation` selects an explicit
+existing actor instead. Neither mode replaces a retired/unavailable actor or
+rerolls a population. Actor IDs can differ between a foot seed and an owned-car
+seed because the latter already allocated a City slot.
+
+The smoke uses fixed 1/60 s simulation steps, muted audio and 5 Hz preview rendering.
+It walks to and enters the real original Hatch, makes the proven ordinary three-point
+turn, and follows connected directed paths from actual local drive JSON through the
+original `DriveGraph`, lane offsets and junction helpers. It does not use the
+approximate offline-city collision raster. A bounded harness route search is test
+navigation, not a claim about source satnav cost/tie policy. Before a near parallel
+glance, the declared actual road width/lane offset and source Sedan width must fit
+both body footprints. Otherwise it follows behind until space exists or times out.
+
+Driving feedback is single-step so actual release events cannot disappear inside
+an idle batch. After a genuine release, it checks the actual private vacancy and
+native dent snapshot, brakes/coasts through real updates, exits normally, walks to
+the actual authored door, and exercises ordinary E approach/cancel/re-entry with
+the same lease. It captures TPV, actual pedestrian Eye and overhead, then checks
+pause and GPU recreation preserve the controlled ID. Shutdown's actual captured
+save must still pass the source validator with the same class/variant. No station
+is assigned or assumed; the source radio state remains whatever that actual body
+owns.
+
+The attempt is bounded by map/edge/point/route, 300 s wall-clock, step, evidence and
+4 MiB child-log limits. Only its confirmed dynamically-port-owned child receives
+commands; cleanup targets only that child and observes pipe closure. Evidence
+records input/binary/source/harness hashes, actual arguments/PID, selected profile,
+event/owner snapshots, captures and failure. Wrong contact, generated dents,
+missing support/cabin readiness, target retirement, a narrow/unreachable route or
+failed cleanup is a failed attempt with retained receipts, never a weakened gate.
+`node scripts/rust-contact-entry-smoke.mjs --self-test` only checks bounded observer
+identity/dent refusal; it launches no game and is not live acceptance.
