@@ -120,16 +120,14 @@ fn cold_cabin_refusal_keeps_full_transfer_and_does_not_replace_original() {
 }
 
 fn owned_sedan() -> (NativePlayerVehicle, Game, NativeMotion, CityIds) {
+    owned_cabin(sedan())
+}
+fn owned_cabin(car: Car) -> (NativePlayerVehicle, Game, NativeMotion, CityIds) {
     let budget = GraphBudget::new(GraphLimits::default());
     let ids = CityIds::new(&budget, 8).unwrap();
-    let vehicle = CityVehicle::from_restored_four_wheel(
-        &budget,
-        &ids,
-        sedan(),
-        Support::default(),
-        "#123456",
-    )
-    .unwrap();
+    let vehicle =
+        CityVehicle::from_restored_four_wheel(&budget, &ids, car, Support::default(), "#123456")
+            .unwrap();
     let mut game = Game::default();
     let mut player = NativePlayerVehicle::default();
     player.prepare_original(&mut game, &Flat).unwrap();
@@ -156,8 +154,24 @@ fn owner_tick(
 }
 #[test]
 fn actual_shared_timed_exit_remount_and_cancel_preserve_one_body_and_return_slot() {
+    timed_exit_remount_cancel(sedan());
+}
+#[test]
+fn actual_base_van_uses_same_timed_exit_cancel_remount_and_physical_controller() {
+    timed_exit_remount_cancel(
+        Car::from_profile(
+            vehicle::profile(FourWheelClass::Van, None).unwrap(),
+            0.,
+            0.,
+            0.,
+        )
+        .unwrap(),
+    );
+}
+fn timed_exit_remount_cancel(car: Car) {
     use native_player_vehicle::{CabinAction, CabinProgress};
-    let (mut player, mut game, mut motion, ids) = owned_sedan();
+    let expected_class = car.four_wheel().unwrap().class;
+    let (mut player, mut game, mut motion, ids) = owned_cabin(car);
     let id = player.city_id().unwrap();
     let original = serde_json::to_value(&player.parked().unwrap().car).unwrap();
     assert!(
@@ -242,6 +256,26 @@ fn actual_shared_timed_exit_remount_and_cancel_preserve_one_body_and_return_slot
         serde_json::to_value(&player.parked().unwrap().car).unwrap(),
         original
     );
+    assert_eq!(game.car.four_wheel().unwrap().class, expected_class);
+    let x = game.car.x;
+    for _ in 0..30 {
+        player.prepare_boarding_step(&game, &motion).unwrap();
+        game.tick_with_options(
+            &Flat,
+            sop_core::driving::Controls {
+                throttle: 0.5,
+                ..Default::default()
+            },
+            1. / 60.,
+            player.play_options(Default::default()),
+        );
+        player.reconcile_boarding(&mut game, &mut motion).unwrap();
+    }
+    assert!(game.car.physical.is_some());
+    assert!(game.car.x > x + 0.001);
+    assert_eq!(player.controlled_key(), Key::City(id));
+    assert_eq!(ids.available(), 7);
+    assert_eq!(motion.reserved_returns(), 1);
 }
 #[test]
 fn cancelled_middle_entry_restores_real_loose_order_without_a_new_lease() {
