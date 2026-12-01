@@ -17,6 +17,7 @@ mod hatch_cabin;
 mod hatch_geometry;
 mod hatch_wheels;
 pub mod near_traffic;
+pub mod metro_markers;
 pub mod signal_heads;
 pub mod stop_signs;
 pub mod traffic;
