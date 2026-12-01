@@ -1,0 +1,123 @@
+# Offline Windows dependency notice inventory
+
+`scripts/rust-windows-notices.mjs` prepares a **separate notices-only folder**
+from the installed Rust dependency sources. It neither changes nor invokes the
+Windows packager. No game executable is read, built, launched or redistributed.
+It does not fetch dependencies or contact registry/station services.
+
+From a checkout with the existing portable Rust toolchain/cache, Node and
+PowerShell 7 (`pwsh.exe`) available:
+
+```powershell
+node scripts/rust-windows-notices.mjs --out .codex-attachments/windows-notices-new
+node --test scripts/rust-windows-notices.test.mjs
+```
+
+The output parent must already exist and the destination must be new. A
+directory name containing spaces or `&` works when quoted. Existing output is
+never replaced or deleted. Admission reads and validates all inputs before
+creating output; an I/O failure during publication can leave a partial folder,
+which is not a successful bundle and is never reused on the next invocation.
+
+## Inventory scope
+
+The script runs the existing `scripts/rust.ps1` wrapper with exactly:
+
+```text
+cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-pc-windows-gnullvm
+```
+
+The Windows-host profile follows reachable **normal and build** dependencies
+from workspace `sop-native`, excluding dev-only edges. Cargo performs platform
+filtering; the script does not reinterpret `cfg` expressions. Proc macros and
+their dependencies are marked build-time; crates reached in both contexts keep
+both labels. Workspace feature resolution makes this a conservative source
+inventory, not an assertion that every item is linked into a particular binary.
+The script does not inspect compiler, sysroot or PE/system-DLL dependencies.
+
+Each public crates.io package is matched to its locked name/version/checksum.
+Other registries, Git sources and nonworkspace local packages refuse rather
+than exporting unreviewed URLs or host paths. Workspace crates are listed
+separately. Their absent Cargo license declarations are retained as absent;
+the existing project `LICENSE` and release obligations are not replaced.
+
+The bounded scan covers each installed crate tree, selecting
+LICENSE/LICENCE/UNLICENSE, COPYING, NOTICE, COPYRIGHT and AUTHORS filenames,
+legal-directory contents and declared `license_file`. It includes nested vendor
+notices when present. Selected bytes are copied verbatim; source code and
+README files are not automatically copied. The scan does **not** invent license
+text from a declared expression, source comment, README or another crate.
+Absent selected text is reported in `missing_licenses` and per-crate diagnostics.
+
+## Output, provenance and limits
+
+- `notices-manifest.json`: schema/target, collection command, Cargo.lock and
+  metadata SHA-256, public crate identities/versions, declared license
+  expressions, runtime/build roles, locked archive checksums, public source
+  archive URLs, copied relative paths/byte counts/SHA-256 and release gaps.
+- `INDEX.txt`: human-readable inventory and explicit review items.
+- `crates/<name>-<version>/…`: selected original notice files.
+
+Raw metadata, absolute manifest/cache/source paths, registry credentials,
+profiles, caches and configuration files are not published. Selected links,
+path escapes, Windows path collisions, private-path strings and credential or
+configuration filenames refuse; text is never redacted or silently rewritten.
+The explicitly selected cache root may be reached through the project's shared
+toolchain junction, but links **within** a crate are refused. Output overlapping
+source inputs is refused. This is a bounded inventory, not a general secret
+scanner for arbitrary untrusted license prose.
+
+Limits: metadata 32 MiB, Cargo.lock 4 MiB, 1,024 packages, 32,768 dependency
+edges; 32,768 scanned entries per crate / 262,144 overall and depth 16; 8,192
+copied files, 1 MiB per file, 32 MiB copied bytes. Collection has a 60-second
+subprocess timeout. Buffers for metadata, lock, selected texts and formatted
+inventory coexist; these are admission bounds, **not** a hard bound on Node or
+Cargo's internal process heap. No compilation or per-frame work is involved.
+
+The lock checksum identifies the published archive. The generated SHA-256
+identifies each copied installed file; it does not prove that the installed
+file was authenticated against the archive. This cache does not contain
+`.cargo-checksum.json` for the inspected packages. No authenticity or legal
+compliance conclusion is inferred from those two hashes.
+
+## Actual offline checkpoint
+
+At integration base `06ae2f5d`, the installed Windows graph produced:
+
+| Item | Result |
+| --- | ---: |
+| Registry crates | 267 |
+| Workspace crates | 5 |
+| Scanned source entries | 15,679 |
+| Copied notice files | 477 |
+| Copied notice bytes | 2,306,644 |
+| Crates without selected notice text | 15 |
+
+Missing texts: dasp_sample 0.11.0, gl_generator 0.14.0, khronos_api 3.1.0,
+meshopt 0.7.0, profiling 1.0.18, spirv 0.4.0+sdk-1.4.341.0 and nine Symphonia
+0.5.5 crates (symphonia, bundle-mp3, codec-aac, codec-pcm, core, format-isomp4,
+format-riff, metadata, utils-xiph). These are **open findings**, not exemptions.
+
+Five focused CPU tests cover graph roles, dev/unreachable exclusion, verbatim
+nested/declared notices, checksums/byte accounting, deterministic sanitized
+manifests, missing text, private registry/path/config refusal, output preservation,
+input overlap, caps, Windows case collisions and junction refusal. Junction
+fixtures need local Windows link permissions. The initial sandbox junction
+permission failure is retained in local evidence; the permitted local rerun
+passes all five tests. Actual output files were independently rehashed and
+checked against the manifest; local evidence remains uncommitted.
+
+## Remaining packaging/release work
+
+The current preview packager is unchanged and does not yet consume this folder.
+An integration change must first keep its asset/source/privacy closure checks
+and explicitly install/verify a chosen notice bundle. No new preview ZIP was
+created by this work.
+
+Keep the existing project credits, asset/audio provenance and manually ported
+Chromium/Three/Skia/V8 notices, including `docs/rust-audio-notices.txt`; this
+crate inventory cannot discover those code copies. Missing license text,
+source obligations (including corresponding source/build/install information),
+toolchain/runtime redistribution and final binary dependency qualification
+remain release gates. The output records these gaps and makes no compliance or
+completed-release claim.
