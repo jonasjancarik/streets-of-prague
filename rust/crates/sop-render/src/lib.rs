@@ -63,6 +63,8 @@ pub mod native_masonry;
 pub mod native_metals;
 pub mod native_finish;
 pub mod foot_shade;
+mod renderer_owner;
+pub use renderer_owner::RendererOwner;
 pub mod native_paint;
 pub mod native_shop_signs;
 pub mod native_stone;
