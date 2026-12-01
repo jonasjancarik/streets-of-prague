@@ -141,3 +141,49 @@ missing support/cabin readiness, target retirement, a narrow/unreachable route o
 failed cleanup is a failed attempt with retained receipts, never a weakened gate.
 `node scripts/rust-contact-entry-smoke.mjs --self-test` only checks bounded observer
 identity/dent refusal; it launches no game and is not live acceptance.
+## Genuine occupied-source start
+
+The first ordinary foot-seed attempt is preserved as failed in local receipt
+`1796099571296-9668` (binary `fc612471dd4546ad8a591102427669fb1b97e6e02feb306c5c3e4ca31c1700be`).
+The target reached `(22.81466,-548.13799)` and was correctly held when its real
+8 m support footprint crossed the southern map boundary. All required foreground
+tiles were ready; the script refused that target rather than bypassing its hold.
+The ordinary parking turn had already consumed about 40 simulated seconds. This
+receipt is not successful contact-entry or source-capture acceptance.
+
+Its actual shutdown `auto` is a source-validator-compatible, undamaged occupied
+original Hatch capture: clock `43278.66666692309`, local
+`(16.7468354101,-508.6127492039)`, heading `171.36914702410354` degrees, exact SHA-256
+`65bb9d6808921a35a1c30143330d09bae78aa9eb1963e1c9e8c0036d84173928`.
+The file is accepted unchanged with an explicit occupied start:
+
+```powershell
+node scripts/rust-contact-entry-smoke.mjs `
+  --start=occupied --seed-slot=auto `
+  --seed-profile=docs/evidence/rust-contact-entry-smoke/1796099571296-9668/profile `
+  --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin `
+  --facade-cache=.codex-attachments/cache/facade-route
+```
+
+This copies the original raw bytes into the new isolated `hand:1` slot. It does not
+patch geography, heading, clock, damage, car or radio. Cold resume must quick-seat
+the actual original Hatch at the saved position/heading/clock before any step.
+Only this mode omits the already-completed foot entry and three-point manoeuvre.
+The old foot mode and its strict noon/geographic seed checks remain available.
+
+A fresh ordinary scene creates its natural traffic population. Before pinning any
+actor, occupied mode qualifies the initial real supported Sedan profiles/poses in
+source order: nonheld, aligned ahead within 160 m, actual directed graph route no
+longer than 160 m, and declared tile/world coverage of the real 8 m footprint along
+that route and at the current-velocity three-second lookahead. Declared coverage
+is only an additional observer refusal; it never replaces actual Native support
+or `held_actors`. Profile/pose integrity and resource errors abort. If no initial
+candidate qualifies, the attempt exits once with diagnostics; it does not wait for
+a new spawn, restart, reroll or replace its target. The optional explicit full ID
+must pass the same checks. Subsequent retirement/hold/contact/deformation refusals
+and same-step event/lease/save/GPU assertions remain unchanged.
+
+The auto seed itself has only 47.51 m of southern map room. Passing its input checks
+therefore does not promise a reachable initial target or successful contact. The
+new receipt records start mode, original clock/geography/hash and bounded initial
+candidate refusal reasons. No live retry is performed by the implementation lane.

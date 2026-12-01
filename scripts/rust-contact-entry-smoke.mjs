@@ -23,15 +23,52 @@ const option=n=>process.argv.slice(2).find(a=>a.startsWith(`--${n}=`))?.slice(n.
 const savePath=(p,s)=>join(p,`kv-${Buffer.from(`save:${s}`).toString('hex')}.json`);
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,v){const s=JSON.stringify(v,null,2);assert(Buffer.byteLength(s)<=16*1024*1024,'evidence exceeds16MiB');writeFileSync(p,s);}
-export function chooseTarget(s,requested){
+export function chooseTarget(s,requested,qualify){
   const rows=s.traffic?.state?.profiles;assert(Array.isArray(rows)&&rows.length<=1024,'actual bounded profiles required');
   const poses=s.traffic.poses??[];assert(poses.length<=1024);
-  const row=requested?rows.find(p=>key(p.id)===requested):rows.find(p=>p.class==='sedan'&&p.supported_player_four_wheel);
-  assert(row,'no supported Sedan in the initial genuine cohort');
-  assert(row.class==='sedan'&&row.body_style==='default'&&row.supported_player_four_wheel&&row.variant?.id==='sedan','unsupported actual source Sedan profile');
-  const pose=poses.find(p=>key(p.id)===key(row.id));assert(pose,'actual profile has no same-generation pose');
-  assert(!(s.traffic.state.held_actors??[]).some(id=>key(id)===key(row.id)),'initial target support unavailable');
-  return {id:structuredClone(row.id),profile:structuredClone(row),initial:structuredClone(pose)};
+  const candidates=requested?[rows.find(p=>key(p.id)===requested)]:rows.filter(p=>p.class==='sedan'&&p.supported_player_four_wheel);
+  assert(candidates.length&&candidates[0],'no supported Sedan in the initial genuine cohort');
+  for(const row of candidates){
+    assert(row.class==='sedan'&&row.body_style==='default'&&row.supported_player_four_wheel&&row.variant?.id==='sedan','unsupported actual source Sedan profile');
+    const pose=poses.find(p=>key(p.id)===key(row.id));assert(pose,'actual profile has no same-generation pose');
+    const held=(s.traffic.state.held_actors??[]).some(id=>key(id)===key(row.id));
+    const qualification=qualify?.(row,pose,held);
+    if(qualification&&!qualification.eligible)continue;
+    assert(!held,'initial target support unavailable');
+    return {id:structuredClone(row.id),profile:structuredClone(row),initial:structuredClone(pose),...(qualification?{qualification}:{})};
+  }
+  assert.fail('no initial ahead/reachable/nonheld Sedan in the genuine cohort; no reseed or retarget');
+}
+export function validateStartSeed(seed,start,initial){
+  assert(start==='foot'||start==='occupied','--start must be foot or occupied');
+  assert(seed.v===2&&seed.area==='ujezd'&&seed.heat===0&&seed.weather?.kind==='clear'&&seed.weather.fixed,'use unchanged actual clear Source seed');
+  if(start==='foot'){
+    assert(seed.car===null&&seed.clock===43200,'foot start requires unchanged actual noon on-foot seed');
+    assert(Math.hypot(initial[0]-2.7,initial[1]+184)<.003,'actual foot seed geography changed');
+  }else{
+    assert(seed.car?.type==='hatch'&&seed.car.variant===null&&!seed.car.ram&&!('box'in seed.car),'occupied start requires genuine supported original Hatch save');
+    assert(Number.isFinite(seed.clock)&&seed.clock>=43200,'occupied seed must retain its actual noon-or-later Source clock');
+  }
+}
+export function qualifyAhead(car,pose,held,roads){
+  const f=[Math.cos(car.h),Math.sin(car.h)],dx=pose.x-car.x,dy=pose.y-car.y;
+  assert([car.x,car.y,car.h,pose.x,pose.y,pose.h,pose.vx,pose.vy].every(Number.isFinite),'invalid actual initial body pose');
+  const ahead=dx*f[0]+dy*f[1],distance=Math.hypot(dx,dy),predicted=[pose.x+3*pose.vx,pose.y+3*pose.vy];
+  const proof={eligible:false,ahead,distance,three_second_position:predicted};
+  if(held)return {...proof,reason:'native-held'};
+  if(ahead<=2||distance>160||Math.abs(wrap(pose.h-car.h))>=.8)return {...proof,reason:'not-close-aligned-ahead'};
+  // Declared coverage is an additional conservative observer check; actual Native
+  // heldActors/step readiness remain authoritative, never replaced by this box.
+  if(!roads.covered([car.x,car.y])||!roads.covered([pose.x,pose.y])||!roads.covered(predicted))return {...proof,reason:'declared-8m-footprint-or-lookahead'};
+  let plan;
+  try{plan=roads.plan(car,pose);}catch(e){if(!['no aligned actual directed road within15m','no connected directed route to the pinned real target'].includes(e.message))throw e;return {...proof,reason:e.message};}
+  let length=0;
+  for(let i=0;i<plan.pts.length;i++){
+    if(!roads.covered(plan.pts[i]))return {...proof,reason:'directed-route-leaves-declared-8m-coverage'};
+    if(i)length+=Math.hypot(plan.pts[i][0]-plan.pts[i-1][0],plan.pts[i][1]-plan.pts[i-1][1]);
+  }
+  if(length>160)return {...proof,reason:'directed-route-over160m',route_length:length};
+  return {...proof,eligible:true,reason:'initial-native-ready-and-declared-route',route_length:length,roads:plan.ids};
 }
 function owners(s,id){const k=key(id);return (s.traffic?.poses??[]).filter(p=>key(p.id)===k).length+(s.motion?.poses??[]).filter(p=>key(p.id)===k).length+Number(key(s.player_vehicle?.id)===k);}
 export function observeRelease(before,after,target){
@@ -77,23 +114,46 @@ export async function sourceRoads(){
     return {pts,ids:edges.map(e=>e.id),cursor:0};
   }
   function glance(target,playerWidth){const q=nearest([target.x,target.y],target.h),e=q.e;assert(Number.isFinite(playerWidth)&&playerWidth>0);for(const lateral of [1.6,-1.6])if(Math.abs(e.laneOffset)+targetWidth/2<=e.width/2&&Math.abs(e.laneOffset-lateral)+playerWidth/2<=e.width/2)return {lateral,road:e.id,width:e.width,lane_offset:e.laneOffset,target_width:targetWidth,player_width:playerWidth};return null;}
-  return {plan,glance,provenance:{network_sha256:hash(source),road_levels_sha256:hash(levels),car_source_sha256:hash(carSource),index_sha256:hash(indexRaw),inputs,edges:g.edges.length},index};
+  const declared=new Set(index.tiles.map(([i,j])=>i+'_'+j));
+  const covered=point=>[-8,0,8].every(dx=>[-8,0,8].every(dy=>{const x=point[0]+dx,y=point[1]+dy;return Number.isFinite(x)&&Number.isFinite(y)&&x>=-index.origin[0]&&y>=-index.origin[1]&&x<=index.size[0]-index.origin[0]&&y<=index.size[1]-index.origin[1]&&declared.has(Math.floor((x+index.origin[0])/index.tile)+'_'+Math.floor((y+index.origin[1])/index.tile));}));
+  return {plan,glance,covered,provenance:{network_sha256:hash(source),road_levels_sha256:hash(levels),car_source_sha256:hash(carSource),index_sha256:hash(indexRaw),inputs,edges:g.edges.length},index};
 }
 export function selfTest(){
   const id={slot:1,generation:1},other={slot:1,generation:2},profile={id,class:'sedan',body_style:'default',variant:{id:'sedan',name:'actual source name'},supported_player_four_wheel:true},pose={id,x:0,y:0};
   const s={traffic:{state:{profiles:[profile],held_actors:[]},poses:[pose]},motion:{poses:[],events:[]}};assert.deepEqual(chooseTarget(s).id,id);assert.throws(()=>chooseTarget({...s,traffic:{...s.traffic,poses:[{id:other}]}}));assert.throws(()=>chooseTarget({...s,traffic:{...s.traffic,state:{...s.traffic.state,held_actors:[id]}}}));
   const after={traffic:{poses:[]},motion:{poses:[pose],events:[{a:'Foreground',b:'City',detached:id,hit:1.5}]}};assert(observeRelease(s,after,{id}));assert.throws(()=>observeRelease(s,{...after,motion:{...after.motion,events:[{...after.motion.events[0],detached:other}]}},{id}));assert.throws(()=>observeRelease(s,{...after,traffic:{poses:[pose]}},{id}));
   assert.throws(()=>noDents({player_vehicle:{loose_cabins:[{id,empty:true,car:{class:'sedan',dents:{blows:[{depth:.02}]}}}]}},id));
+  const seed={v:2,area:'ujezd',clock:43200,car:null,heat:0,weather:{kind:'clear',fixed:true}};
+  validateStartSeed(seed,'foot',[2.7,-184]);
+  const occupied={...seed,clock:43278.66666692309,car:{type:'hatch',variant:null,ram:false,paint:'#a03f3f'}};
+  const before=JSON.stringify(occupied);validateStartSeed(occupied,'occupied',[16.7,-508.6]);assert.equal(JSON.stringify(occupied),before);
+  assert.throws(()=>validateStartSeed(occupied,'foot',[2.7,-184]));
+  assert.throws(()=>validateStartSeed({...occupied,clock:0},'occupied',[16.7,-508.6]));
+  assert.throws(()=>validateStartSeed({...occupied,car:{type:'sedan',variant:null}},'occupied',[16.7,-508.6]));
+  const car={x:0,y:0,h:0},ahead={x:20,y:0,h:0,vx:2,vy:0};
+  const roads={covered:()=>true,plan:()=>({pts:[[0,0],[20,0]],ids:['observer-only']})};
+  assert(qualifyAhead(car,ahead,false,roads).eligible);
+  assert.equal(qualifyAhead(car,ahead,true,roads).reason,'native-held');
+  assert(!qualifyAhead(car,{...ahead,x:-20},false,roads).eligible);
+  assert(!qualifyAhead(car,{...ahead,h:Math.PI},false,roads).eligible);
+  assert(!qualifyAhead(car,ahead,false,{...roads,covered:p=>p[0]<25}).eligible,'three-second lookahead must refuse declared boundary');
+  assert(!qualifyAhead(car,ahead,false,{...roads,plan:()=>{throw Error('no connected directed route to the pinned real target')}}).eligible);
+  assert.throws(()=>qualifyAhead(car,ahead,false,{...roads,plan:()=>{throw Error('routing node cap')}}),'resource errors cannot become candidate absence');
+  const second={slot:2,generation:1},cohort={traffic:{state:{profiles:[profile,{...profile,id:second}],held_actors:[id]},poses:[pose,{...pose,id:second}]}};
+  assert.deepEqual(chooseTarget(cohort,undefined,(_r,_p,held)=>({eligible:!held})).id,second);
+  assert.throws(()=>chooseTarget(cohort,key(id),()=>({eligible:true})),'requested held actor cannot be overridden');
+  assert.throws(()=>chooseTarget(cohort,undefined,()=>({eligible:false})),'no fallback population/retarget');
+
 }
 async function main(){
-  assert(process.argv.slice(2).every(a=>/^--(?:seed-profile|seed-slot|near-traffic-cache|facade-cache|binary|target)=/.test(a)),'unsupported argument; fixed fast-muted correctness only');
+  assert(process.argv.slice(2).every(a=>/^--(?:seed-profile|seed-slot|near-traffic-cache|facade-cache|binary|target|start)=/.test(a)),'unsupported argument; fixed fast-muted correctness only');
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required');
-  const seedProfile=resolve(root,option('seed-profile')??'docs/evidence/rust-traffic-smoke/1796071307065-18068/profile'),seedSlot=option('seed-slot')??'hand:1';assert(/^hand:\d+$/.test(seedSlot));
-  const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed),'actual save.ts rejected seed');assert(seed.v===2&&seed.area==='ujezd'&&seed.car===null&&seed.clock===43200&&seed.heat===0&&seed.weather?.kind==='clear'&&seed.weather.fixed,'use unchanged actual noon on-foot seed');
-  const roads=await sourceRoads(),[w,s,e,n]=roads.index.bbox_wgs84,projection=`+proj=tmerc +lat_0=${(s+n)/2} +lon_0=${(w+e)/2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`,initial=proj4('EPSG:4326',projection,[seed.lon,seed.lat]);assert(Math.hypot(initial[0]-2.7,initial[1]+184)<.003,'actual seed geography changed');
+  const seedProfile=resolve(root,option('seed-profile')??'docs/evidence/rust-traffic-smoke/1796071307065-18068/profile'),seedSlot=option('seed-slot')??'hand:1',start=option('start')??'foot';assert(start==='foot'||start==='occupied');assert(/^hand:\d+$/.test(seedSlot)||(start==='occupied'&&seedSlot==='auto'));
+  const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed),'actual save.ts rejected seed');
+  const roads=await sourceRoads(),[w,s,e,n]=roads.index.bbox_wgs84,projection=`+proj=tmerc +lat_0=${(s+n)/2} +lon_0=${(w+e)/2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`,initial=proj4('EPSG:4326',projection,[seed.lon,seed.lat]);validateStartSeed(seed,start,initial);assert(roads.covered(initial),'initial saved body lacks declared8m footprint; no fallback placement');
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024)),near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024)),seedHash=hash(seedRaw),requested=option('target');assert(!requested||/^\d{1,4}:[1-9]\d{0,9}$/.test(requested),'target is slot:generation');
   const out=join(root,'docs/evidence/rust-contact-entry-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(join(out,'profile'),{recursive:true});const profile=join(out,'profile');writeFileSync(savePath(profile,'hand:1'),seedRaw,{flag:'wx'});
-  let child,done,port,confirmed=false,exited=false,closed=false,overflow=false,log='',logBytes=0,last,deadline,aborted=false,error,passed=false,target,release,plans=0;const trace=[],captures=[];
+  let child,done,port,confirmed=false,exited=false,closed=false,overflow=false,log='',logBytes=0,last,deadline,aborted=false,error,passed=false,target,release,plans=0;const trace=[],captures=[],selection=[];
   const signals=['SIGINT','SIGTERM','SIGHUP'],before=new Map(signals.map(s=>[s,process.listeners(s)])),lease=await checkIn('bench','Exclusive native ordinary same-lease traffic contact entry (not performance)');for(const sig of signals)for(const l of process.listeners(sig))if(!before.get(sig).includes(l))process.removeListener(sig,l);
   const interrupt=()=>{aborted=true;if(child&&!exited)child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted awaiting exclusive device; no child launched'});lease.out();process.exit(130);}};for(const sig of signals)process.on(sig,interrupt);
   function bounded(){assert(!aborted,'interrupted');assert(Date.now()<deadline,'whole scenario deadline');assert(!overflow,'owned log exceeded4MiB');assert(!exited,'owned child exited');}
@@ -112,10 +172,12 @@ async function main(){
     const args=['--stream','--traffic','--source-atmosphere','--near-traffic-cache',near,'--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,'--resume','hand:1','--test-port',String(port),'--width','960','--height','640',...(option('facade-cache')?['--facade-cache',resolve(root,option('facade-cache'))]:[])];
     child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});let launchError;done=new Promise(r=>{child.on('error',e=>{exited=true;launchError=String(e);});child.on('exit',()=>{exited=true;});child.on('close',(code,signal)=>{closed=true;r({code,signal,error:launchError});});});const append=b=>{logBytes+=b.length;if(logBytes>4*1024*1024){overflow=true;child.kill();}else log+=b.toString();};child.stdout.on('data',append);child.stderr.on('data',append);
     const until=Date.now()+20000;while(Date.now()<until){bounded();if(log.replace(/\x1b\[[0-9;]*m/g,'').split('\n').some(l=>l.includes('native test API listening')&&l.includes(String(port)))){confirmed=true;break;}await sleep(30);}assert(confirmed,'owned dynamic API port not confirmed');
-    let s=await ready('cold-noon-foot');assert(!s.game.driving&&!s.game.boarding.play);for(let i=0;i<60&&!s.traffic.state?.initialized;i++)s=await step({},1);target=chooseTarget(s,requested);assert(s.motion,'actual contact owner not installed');mark('initial-real-profile-pinned',s);json(join(out,'target.json'),target);
+    let s=await ready(start==='occupied'?'genuine-occupied-cold-source':'cold-noon-foot');assert(!s.game.boarding.play&&s.game.driving===(start==='occupied'));assert.equal(s.progress.clock,seed.clock,'cold resume changed actual Source clock before any step');if(start==='occupied'){assert(s.game.car.class==='hatch'&&!s.player_vehicle?.id);assert(Math.hypot(s.game.car.x-initial[0],s.game.car.y-initial[1])<.003,'occupied resume changed actual saved geography');assert(Math.abs(wrap(s.game.car.h-(90-seed.heading)*Math.PI/180))<1e-8,'occupied resume changed actual saved heading');}for(let i=0;i<60&&!s.traffic.state?.initialized;i++)s=await step({},1);assert.equal(s.game.collisions,0,'unqualified contact occurred before initial target selection');mark('initial-real-cohort',s);target=chooseTarget(s,requested,start==='occupied'?((row,pose,held)=>{bounded();const check=qualifyAhead(s.game.car,pose,held,roads);selection.push({id:row.id,...check});return check;}):undefined);assert(s.motion,'actual contact owner not installed');mark('initial-real-profile-pinned',s);json(join(out,'target.json'),target);
+    if(start==='foot'){
     s=await step({throttle:1},45);s=await call({op:'interact'});assert(s.game.boarding.play,'ordinary hatch entry did not start');for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await step({},1);assert(s.game.driving&&!s.game.boarding.play);mark('original-hatch-occupied',s);
     // Proven ordinary three-point manoeuvre; no heading/position assignment.
     const h=s.game.car.h;let turned=0,prior=h;for(const [angle,direction,turn]of[[1.2,1,1],[2.5,-1,-1],[Math.PI,1,1]]){for(let i=0;i<2400&&turned<angle&&!release;i++){const c=s.game.car,f=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);s=await drive({throttle:clamp((direction*.75-f)*1.2,-.5,.5),steer:turn});turned+=wrap(s.game.car.h-prior);prior=s.game.car.h;}assert(!release,'contact during parking manoeuvre, not the planned intercept');assert(turned>=angle,'parking turn failed');for(let i=0;i<180;i++)s=await drive({handbrake:true});turned+=wrap(s.game.car.h-prior);prior=s.game.car.h;}assert(Math.abs(wrap(s.game.car.h-h-Math.PI))<.2);mark('ordinary-south-parking-turn',s);
+    }else{assert(s.game.driving&&!s.game.boarding.play&&s.game.car.class==='hatch'&&!s.player_vehicle?.id,'occupied Source resume must keep actual original Hatch, quick-seat and foreground role');mark('genuine-occupied-start-without-parking-turn',s);}
     let plan;
     for(let i=0;i<30000&&!release;i++){
       const p=actor(s);assert(p,'pinned target retired');const c=s.game.car,d=Math.hypot(p.x-c.x,p.y-c.y);let aim,want;
@@ -153,7 +215,7 @@ async function main(){
     try{
       writeFileSync(join(out,'native.log'),log);
       json(join(out,'last.json'),{last,trace,captures});
-      json(join(out,'result.json'),{passed:passed&&!error&&!aborted,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'one actual initial supported Sedan, source contact-release and same-lease ordinary E; no theft/parking/population claim',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_fields:[],source_validator_sha256:validator.sha256,harness_sha256:hash(read(new URL(import.meta.url),128*1024)),roads:roads.provenance,target,release,plans,fixed_steps:fixed.stats,pid:child?.pid,args:child?.spawnargs?.slice(1),cleanup_observed:closed,interrupted:aborted,trace,captures,error:error?.stack??null});
+      json(join(out,'result.json'),{passed:passed&&!error&&!aborted,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'one actual initial supported Sedan, source contact-release and same-lease ordinary E; no theft/parking/population claim',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,start,source_seed_clock:seed.clock,initial,selection,patched_fields:[],source_validator_sha256:validator.sha256,harness_sha256:hash(read(new URL(import.meta.url),128*1024)),roads:roads.provenance,target,release,plans,fixed_steps:fixed.stats,pid:child?.pid,args:child?.spawnargs?.slice(1),cleanup_observed:closed,interrupted:aborted,trace,captures,error:error?.stack??null});
     }finally{for(const sig of signals)process.removeListener(sig,interrupt);lease.out();}
   }
   if(error)throw error;assert(passed,'scenario did not complete');console.log(`Passed native ordinary contact entry: ${out}`);
