@@ -22,6 +22,7 @@ const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
 if(process.argv.includes('--self-test-control-batch')) { await selfTestControlBatch(); process.exit(0); }
 if(process.argv.includes('--self-test-bins')) { selfTestBins(); process.exit(0); }
+if(process.argv.includes('--self-test-recovery')) { selfTestRecovery(); process.exit(0); }
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
 const facadeCache = option('facade-cache');
@@ -309,6 +310,43 @@ async function stop() {
 }
 const fixed=fixedStepper({call,validate:valid,fast});
 const steps=fixed.step;
+function retainedRecovery(before, after) {
+  assert.deepEqual(after.game,before.game,'GPU recreation changed retained Game');
+  assert.deepEqual(after.progress,before.progress,'GPU recreation changed retained progress');
+  if(before.facades==null) {
+    assert.deepEqual(after.facades,before.facades,'GPU recreation changed facade ownership');
+    return;
+  }
+  const {tiles:oldTiles,...oldMeta}=before.facades;
+  const {tiles:newTiles,...newMeta}=after.facades??{};
+  assert.deepEqual(newMeta,oldMeta,'GPU recreation changed facade request/error metadata');
+  assert(Array.isArray(oldTiles)&&Array.isArray(newTiles));
+  assert.equal(newTiles.length,oldTiles.length,'GPU recreation changed facade ticket count');
+  for(let i=0;i<oldTiles.length;i++) {
+    const {readiness:oldReady,...oldOwner}=oldTiles[i];
+    const {readiness:newReady,...newOwner}=newTiles[i];
+    assert.deepEqual(newOwner,oldOwner,'GPU recreation changed facade tickets/resources');
+    assert(oldReady===newReady||(oldReady==='coarse'&&newReady==='fine'),
+      'GPU recreation regressed or unexpectedly changed facade readiness');
+  }
+}
+function selfTestRecovery() {
+  const before={game:{elapsed:0},progress:{clock:43200},facades:{requested:true,errors:[],tiles:[
+    {ticket:{tile:[2,1],generation:1},readiness:'fine',prepared_cpu_bytes:44104212,facade_gpu_bytes:12403656},
+    {ticket:{tile:[2,2],generation:11},readiness:'coarse',prepared_cpu_bytes:44152608,facade_gpu_bytes:12398952},
+  ]}};
+  const after=structuredClone(before);after.facades.tiles[1].readiness='fine';
+  retainedRecovery(before,before);retainedRecovery(before,after);
+  assert.throws(()=>retainedRecovery(after,before));
+  for(const mutate of [s=>s.game.elapsed++,s=>s.progress.clock++,
+    s=>s.facades.tiles[1].ticket.generation++,s=>s.facades.tiles[1].facade_gpu_bytes++,
+    s=>s.facades.tiles.push(structuredClone(s.facades.tiles[1])),s=>s.facades.errors.push('failed')]) {
+    const bad=structuredClone(after);mutate(bad);assert.throws(()=>retainedRecovery(before,bad));
+  }
+  const bad=structuredClone(before);bad.facades.tiles[1].readiness='collision';
+  assert.throws(()=>retainedRecovery(before,bad));
+  console.log('Passed CPU recovery ownership and monotonic facade readiness checks; no game/device.');
+}
 async function menuReload(label) {
   await call({op:'pause_menu',action:'toggle'});
   let s;
@@ -568,7 +606,7 @@ try {
     s=await ready('recreated-pages-and-material');
     assert.equal(s.graphics.generation,generation+1);
     assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
-    assert.deepEqual({game:s.game,progress:s.progress,facades:s.facades},before,'GPU recreation changed retained gameplay/world');
+    retainedRecovery(before,s);
     if(binsCheck)assert.deepEqual(binResources(s),binsBefore,'device recreation changed retained bin source/bank budgets');
     assert(s.stone_material.ready && (fast || (s.audio.device && s.audio_context.running)));
     await capture('recreated-third');
