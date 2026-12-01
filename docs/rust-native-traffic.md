@@ -10,14 +10,27 @@ complete-city performance qualification.
 
 The host-body identity path is required for a controlled city car even when
 `--cycles` is absent. Use the existing
-`step_traffic_owned_with_vehicles(..., &host, ...)` to freeze the real controlled
-City key and parked original Hatch separately, with actual cycle readiness
-still false when those consumers are absent. Then call
+`step_traffic_owned_with_people(..., &host, ...)` to freeze the real controlled
+City key and parked original Hatch separately while keeping the **Legacy**
+four-wheel admission policy. Then call
 `bridge.collide_owned_without_cycles(motion, traffic, &mut host, ground)`.
 It uses the same no-effects active and standing algorithms, stamped pending
 receipt, individual holds and failure latch as the legacy Game wrapper. It
 does not install cycle effects or grant cycle admission. A missing required NPC
 rider effect still refuses through the existing no-effects contract.
+
+Do not substitute `step_traffic_owned_with_vehicles` with a false cycle-ready
+callback for this no-cycle path. That overload deliberately uses the distinct
+source cycle constructor, rider/wardrobe RNG and ejection reserve policy before
+its body gate. The additive `NativeTraffic::step_owned_with_people` delegates
+the exact old `Readiness::Legacy` algorithm with `Some(actual HostSnapshot)`;
+Bridge shares private extraction of the same host snapshot and borrowed-loose
+ordering with its Vehicles overload. The population algorithm is not copied.
+The focused compatibility check runs existing hatch, Bike and Moto inputs
+through old/new Legacy entry points and compares actual RNG draws, full status,
+receipts, events, poses and available IDs. Unsupported cycles stay at the same
+`UnsupportedProfile` gate without allocating a vehicle ID or constructing a
+rider. No new readiness flag or implicit cycle permission is introduced.
 
 `Key::Foreground` continues to mean the original Hatch body, while the actual
 controlled Sedan/Taxi retains its leased `Key::City`. Passing `host.game_mut()`

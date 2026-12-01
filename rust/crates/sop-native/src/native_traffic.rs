@@ -1003,6 +1003,32 @@ impl NativeTraffic {
             None,
         )
     }
+    /// Genuine owned host keys with the unchanged four-wheel-only admission
+    /// path. Do not select Vehicles merely to provide a HostSnapshot.
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn step_owned_with_people(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        bodies: impl IntoIterator<Item = ExternalBody>,
+        people: &[PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut impl FnMut(FourWheelClass) -> bool,
+        hosts: &HostSnapshot,
+    ) -> Result<Receipt, NetworkError> {
+        self.step_impl(
+            graph,
+            world,
+            frame,
+            bodies,
+            people,
+            random,
+            &mut Readiness::Legacy(ready),
+            true,
+            Some(hosts),
+        )
+    }
     #[allow(clippy::too_many_arguments)]
     #[allow(
         dead_code,

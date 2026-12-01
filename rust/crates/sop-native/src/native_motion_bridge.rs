@@ -318,6 +318,34 @@ impl NativeMotionBridge {
             None,
         )
     }
+    /// Legacy population/RNG/readiness policy with genuine owned host bodies.
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn step_traffic_owned_with_people(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        traffic: &mut NativeTraffic,
+        motion: &NativeMotion,
+        host: &impl native_motion::HostBodies,
+        frame: &mut Frame<'_>,
+        people: &[native_traffic::PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut impl FnMut(FourWheelClass) -> bool,
+    ) -> Result<Receipt, Error> {
+        let (snapshot, borrowed) = Self::owned_snapshot(host, frame)?;
+        self.step_traffic_impl(
+            graph,
+            world,
+            traffic,
+            motion,
+            frame,
+            people,
+            random,
+            &mut BodyReadiness::Legacy(ready),
+            Some(&snapshot),
+            borrowed,
+        )
+    }
     #[allow(clippy::too_many_arguments)]
     #[allow(
         dead_code,
@@ -362,6 +390,24 @@ impl NativeMotionBridge {
         admission: VehicleAdmission,
         ready: &mut impl FnMut(VehicleNeed) -> bool,
     ) -> Result<Receipt, Error> {
+        let (snapshot, borrowed) = Self::owned_snapshot(host, frame)?;
+        self.step_traffic_impl(
+            graph,
+            world,
+            traffic,
+            motion,
+            frame,
+            people,
+            random,
+            &mut BodyReadiness::Vehicles(admission, ready),
+            Some(&snapshot),
+            borrowed,
+        )
+    }
+    fn owned_snapshot(
+        host: &impl native_motion::HostBodies,
+        frame: &Frame<'_>,
+    ) -> Result<(native_traffic::HostSnapshot, Option<(usize, ExternalBody)>), Error> {
         if !std::ptr::eq(host.game(), frame.game) {
             return Err(Error::Ownership);
         }
@@ -391,18 +437,7 @@ impl NativeMotionBridge {
             }
         }
         let snapshot = native_traffic::HostSnapshot::from_values(values).map_err(Error::Traffic)?;
-        self.step_traffic_impl(
-            graph,
-            world,
-            traffic,
-            motion,
-            frame,
-            people,
-            random,
-            &mut BodyReadiness::Vehicles(admission, ready),
-            Some(&snapshot),
-            borrowed,
-        )
+        Ok((snapshot, borrowed))
     }
     #[allow(clippy::too_many_arguments)]
     fn step_traffic_impl(
@@ -442,6 +477,16 @@ impl NativeMotionBridge {
                 self.external.insert(position, body);
             }
             let receipt = match ready {
+                BodyReadiness::Legacy(ready) if hosts.is_some() => traffic.step_owned_with_people(
+                    graph,
+                    world,
+                    frame,
+                    self.external.iter().copied(),
+                    people,
+                    random,
+                    &mut |k| ready(k),
+                    hosts.expect("matched owned snapshot"),
+                ),
                 BodyReadiness::Legacy(ready) => traffic.step_with_people(
                     graph,
                     world,

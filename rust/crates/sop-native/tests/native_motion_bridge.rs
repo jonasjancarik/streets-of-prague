@@ -44,7 +44,6 @@ fn owned_four_wheel_and_parked_original_keep_actual_keys_without_cycle_effects()
 fn owned_host_contact(cycle: bool) {
     use native_motion::Key;
     use native_player_vehicle::NativePlayerVehicle;
-    use native_traffic::VehicleAdmission;
     use sop_core::{
         crowd::Look,
         support::Support,
@@ -113,7 +112,7 @@ fn owned_host_contact(cycle: bool) {
     let mut f = input(bodies.game(), &[], &mut offscreen, false);
     f.density.graphics = 0.;
     let receipt = bridge
-        .step_traffic_owned_with_vehicles(
+        .step_traffic_owned_with_people(
             &graph,
             &Flat,
             &mut traffic,
@@ -122,10 +121,6 @@ fn owned_host_contact(cycle: bool) {
             &mut f,
             &[],
             &mut || 0.5,
-            VehicleAdmission {
-                wardrobe: Default::default(),
-                spare_ejections: 7,
-            },
             &mut |_| false,
         )
         .unwrap();

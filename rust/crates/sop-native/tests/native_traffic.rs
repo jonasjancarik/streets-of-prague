@@ -64,6 +64,140 @@ fn source_case(f: &serde_json::Value) -> &serde_json::Value {
         .unwrap()
 }
 #[test]
+fn owned_legacy_step_preserves_source_population_rng_and_unsupported_cycle_gate() {
+    let ordinary = fixture();
+    let cycles: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/cycle_admission.json"
+    ))
+    .unwrap();
+    for (f, c) in [
+        (&ordinary, source_case(&ordinary)),
+        (
+            &cycles,
+            cycles["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["kind"] == "bike")
+                .unwrap(),
+        ),
+        (
+            &cycles,
+            cycles["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["kind"] == "moto")
+                .unwrap(),
+        ),
+    ] {
+        let mut graph = DriveGraph::default();
+        let _batch = graph
+            .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+            .unwrap();
+        let ids0 = CityIds::new(graph.budget(), 1024).unwrap();
+        let ids1 = CityIds::new(graph.budget(), 1024).unwrap();
+        let mut old = NativeTraffic::new(&graph, ids0.clone(), Limits::default()).unwrap();
+        let mut owned = NativeTraffic::new(&graph, ids1.clone(), Limits::default()).unwrap();
+        let draws0 = Cell::new(0usize);
+        let draws1 = Cell::new(0usize);
+        let mut r0 = || {
+            let n = draws0.get();
+            draws0.set(n + 1);
+            c["random"][n].as_f64().unwrap_or(0.5)
+        };
+        let mut r1 = || {
+            let n = draws1.get();
+            draws1.set(n + 1);
+            c["random"][n].as_f64().unwrap_or(0.5)
+        };
+        let mut g = Game::default();
+        let world = Flat { ready: true };
+        g.refresh_support(&world);
+        let edges = [graph.edges()[0].clone()];
+        let mut off = |_, _| false;
+        old.initialize(
+            &graph,
+            &world,
+            &mut frame(&g, &edges, &mut off),
+            &mut r0,
+            &mut |_| true,
+        )
+        .unwrap();
+        owned
+            .initialize(
+                &graph,
+                &world,
+                &mut frame(&g, &edges, &mut off),
+                &mut r1,
+                &mut |_| true,
+            )
+            .unwrap();
+        let host = HostSnapshot::from_values([
+            Some(
+                ExternalBody::from_car(
+                    BodyKey::Foreground,
+                    &g.car,
+                    &g.car_support,
+                    false,
+                    false,
+                    false,
+                )
+                .unwrap(),
+            ),
+            None,
+        ])
+        .unwrap();
+        for _ in 0..12 {
+            let a = old
+                .step_with_people(
+                    &graph,
+                    &world,
+                    &mut frame(&g, &edges, &mut off),
+                    std::iter::empty(),
+                    &[],
+                    &mut r0,
+                    &mut |_| true,
+                )
+                .unwrap();
+            let b = owned
+                .step_owned_with_people(
+                    &graph,
+                    &world,
+                    &mut frame(&g, &edges, &mut off),
+                    std::iter::empty(),
+                    &[],
+                    &mut r1,
+                    &mut |_| true,
+                    &host,
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(a).unwrap(),
+                serde_json::to_value(b).unwrap()
+            );
+            old.refresh_poses(&world).unwrap();
+            owned.refresh_poses(&world).unwrap();
+            assert_eq!(draws0.get(), draws1.get());
+            assert_eq!(ids0.available(), ids1.available());
+            assert_eq!(old.status(), owned.status());
+            assert_eq!(
+                serde_json::to_value(old.poses()).unwrap(),
+                serde_json::to_value(owned.poses()).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(old.events()).unwrap(),
+                serde_json::to_value(owned.events()).unwrap()
+            );
+            if matches!(c["kind"].as_str(), Some("bike" | "moto")) {
+                assert_eq!(owned.status()["pending"]["gate"], "UnsupportedProfile");
+                assert_eq!(ids1.available(), 1024);
+                assert!(owned.cycle_poses().is_empty());
+            }
+        }
+    }
+}
+#[test]
 fn actual_source_initial_spawn_and_motion_feed_current_owned_render_poses() {
     let f = fixture();
     let c = source_case(&f);
