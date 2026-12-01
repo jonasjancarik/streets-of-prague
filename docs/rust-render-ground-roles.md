@@ -56,3 +56,9 @@ independent World retirement and final chunk reclamation after the last worker
 pin drops. Whole-footprint neighbor selection and shared-budget admission remain
 required for the subsequent decal job; these one-tile figures do not assert that
 all nine neighboring residents are affordable.
+
+Existing direct navigation fixtures retain their actual decoded metadata bytes
+and construct WorldPin::prepare from the real produced World. Its private byte
+value cannot be supplied as an arbitrary ready receipt. The two empty fixture
+chunk vectors use their genuine empty Arc owners. This fixes all-target callers,
+not only the production native binary.

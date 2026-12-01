@@ -23,11 +23,26 @@ pub struct TileBytes {
     facade_staging_bytes: usize,
     pub encoded_bytes: usize,
 }
+/// Bounded retained-World allowance computed from the actual produced World and
+/// its decoded source metadata size. This is accounting, not ground readiness.
+pub struct WorldPin(usize);
+impl WorldPin {
+    pub fn prepare(world: &World, decoded_metadata_bytes: usize) -> Result<Self> {
+        Ok(Self(checked_bytes([
+            world.retained_bytes()?,
+            decoded_metadata_bytes
+                .checked_mul(16)
+                .context("metadata pin overflow")?,
+            std::mem::size_of::<World>(),
+            2 * std::mem::size_of::<usize>(),
+        ])?))
+    }
+}
 pub struct PreparedTile {
     pub world: Arc<World>,
     pub source_digest: [u8; 32],
     pub chunks: Arc<Vec<crate::chunks::Chunk>>,
-    world_pin_bytes: usize,
+    pub world_pin: WorldPin,
     /// Immutable CPU cache survives GPU loss; the host prepares GPU resources.
     pub facades: Option<Arc<crate::facade_route::PreparedTile>>,
     pub facade_chunks: Vec<crate::facade_route::FacadeChunk>,
@@ -57,7 +72,7 @@ pub struct PreparedTile {
 impl PreparedTile {
     /// Genuine retained World/metadata owner, excluding separately shared MapIndex.
     pub fn ground_world_pin_bytes(&self) -> usize {
-        self.world_pin_bytes
+        self.world_pin.0
     }
     /// This immutable chunk allocation is counted once in residency, and reserved
     /// separately while a worker can outlive that resident. No geometry clone.
@@ -566,12 +581,7 @@ impl TileBytes {
             facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
-        let world_pin_bytes = checked_bytes([
-            world.retained_bytes()?,
-            metadata_budget,
-            std::mem::size_of::<World>(),
-            2 * std::mem::size_of::<usize>(),
-        ])?;
+        let world_pin = WorldPin::prepare(&world, decoded_metadata.len())?;
         let world = Arc::new(world);
         let physics = match capture {
             Ok(Some(c)) => c
@@ -641,7 +651,7 @@ impl TileBytes {
             world,
             source_digest,
             chunks: Arc::new(chunks),
-            world_pin_bytes,
+            world_pin,
             facades,
             facade_chunks,
             facade_error,

@@ -98,44 +98,38 @@ fn index() -> Arc<MapIndex> {
 }
 fn tile(index: Arc<MapIndex>, id: TileId, connected: bool) -> PreparedTile {
     let x = id.0 as f64 * 250.;
-    let metadata = TileMetadata::decode(
-        serde_json::json!({"i":id.0,"j":0,"box":[x,0.,x+250.,250.]})
-            .to_string()
-            .as_bytes(),
-        &index,
-        id.0,
-        0,
-    )
-    .unwrap();
+    let metadata_bytes = serde_json::json!({"i":id.0,"j":0,"box":[x,0.,x+250.,250.]}).to_string();
+    let metadata = TileMetadata::decode(metadata_bytes.as_bytes(), &index, id.0, 0).unwrap();
     let raw = if id.0 == 0 {
         serde_json::json!({"id":"first","u":"a","v":"b","hw":"residential","pts":[[20,50],[250,50]],"width":4,"oneway":true})
     } else {
         serde_json::json!({"id":"second","u":if connected{"b"}else{"other"},"v":"c","hw":"residential","pts":[[250,50],[480,50]],"width":4,"oneway":true})
     };
+    let world = World::streamed_tile(
+        index,
+        Tile {
+            metadata,
+            grid: HeightGrid {
+                n: 2,
+                step: 250.,
+                heights: vec![0.; 4],
+                labels: None,
+            },
+        },
+        Mesh::default(),
+        0,
+        0,
+    )
+    .unwrap();
+    let world_pin = sop_world::tile_job::WorldPin::prepare(&world, metadata_bytes.len()).unwrap();
     PreparedTile {
+        world: Arc::new(world),
+        world_pin,
         bins: Ok(None),
         physics: Ok(None),
         bin_catalogue: None,
-        world: Arc::new(
-            World::streamed_tile(
-                index,
-                Tile {
-                    metadata,
-                    grid: HeightGrid {
-                        n: 2,
-                        step: 250.,
-                        heights: vec![0.; 4],
-                        labels: None,
-                    },
-                },
-                Mesh::default(),
-                0,
-                0,
-            )
-            .unwrap(),
-        ),
         source_digest: [0; 32],
-        chunks: vec![],
+        chunks: Arc::new(vec![]),
         facades: None,
         facade_chunks: vec![],
         facade_error: None,
