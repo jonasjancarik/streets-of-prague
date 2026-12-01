@@ -126,3 +126,39 @@ reports obstruction before complete Fetch delivery; no reward/lifecycle or visua
 qualification is claimed. The pinned quote, source routes, actor/body states and
 failure are preserved. The gameplay owner diagnoses that same ordinary scenario;
 no reroll, new car, target, time or rule relaxation is authorized by this result.
+
+## Recorded connector diagnosis and observer correction
+
+Failed receipt `1796155699740-44456` is preserved on immutable binary
+`0a0cd0d0c388e03172310b5b41037e151fbb5fe745eaf4bb22eb6e0f8b290de5`.
+Its genuine quote was Národní divadlo → Újezd, base510/bonus200, pickup341s.
+Driving/timed exit reached Hatch `(-3646.1616,2417.1071)`, heading0.10159,
+damage0.6444. The actual static Core walk connector went from the real exit
+`(-3646.5821,2418.4966)` to `(-3646.4151,2411.8852)`, crossing that live body.
+The final Source contact receipt explicitly records `PlayerPush` from
+`Foreground`; requested walking velocity was about6m/s south, while the actual
+body remained against the north side. Mission fault was null, pickup time157.53s,
+and the failed child exited cleanly. This was an ordinary dynamic obstacle, not
+permission to remove collision or reinterpret static `start_access` as car clearance.
+
+The script-only correction first inspects that real Core connector. If it crosses
+the same stationary Hatch, it derives two short front/rear perimeter candidates
+from the actual length/width/heading and exact Source capsule/player radii. It
+checks each short segment's centre and four footprint samples using the actual
+read-only Surface/level/ready/height/cell provider before moving, then walks the
+first genuinely supported candidate with slow single-step ordinary controls.
+Actual world/contact rules remain authoritative; displaced body, unavailable or
+blocked floor, knock/fall, stall or mission timeout refuses with a bounded contact
+and control witness. No floor/actor is manufactured and no runtime rule changes.
+
+It then requests a new Core WalkRoute from the actual reached foot position to
+the exact pinned Source goal. The recorded route has authentic25.05..25.67m
+excursion vertices although its final endpoint is only22.63m from the Hatch.
+The outgoing observer requires a real vertex that remains beyond25m after its
+unchanged0.2m waypoint tolerance; it never replaces that excursion with a direct
+endpoint shortcut or an invented away point. Only the actual Source mark ends
+the walk. New route summaries retain bounded controls/real person-contact records
+on failure. The correction's focused CPU checks use the actual failed connector,
+clearance/perimeter geometry, clear-connector no-op and true excursion/endpoint
+distinction. The same binary can qualify the corrected ordinary sequence; no live
+repeat result is claimed here.

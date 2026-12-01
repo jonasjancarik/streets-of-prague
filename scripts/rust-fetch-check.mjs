@@ -6,6 +6,7 @@ import {routeProgress} from './rust-tour-check.mjs';
 import {routeReadiness,usableWay} from './rust-taxi-route-check.mjs';
 import {cruiseStepCount} from './rust-driving-controls.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
+import {leaveParkedConnector,qualifyMarkExcursion,selfTest as parkedTest} from './rust-fetch-parked-walk.mjs';
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const gap=(s,p)=>Math.hypot(s.game.car.x-p[0],s.game.car.y-p[1]);
@@ -127,8 +128,9 @@ export async function observeFetch({call,step,shot,mark,recordRoute,recordWalkRo
   s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await advance({},1);
   assert(!s.game.driving&&!s.game.boarding.play,'actual timed exit blocked');guard(s);
   const parked={point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,body,damage:s.game.car.damage};assert(parked.damage<30,'actual Hatch no longer Source-eligible');
+  const detour=await leaveParkedConnector(context,{goal:[plan.from.x,plan.from.y],guard});
   const outgoing=await walkSourceRoute(context,{goal:[plan.from.x,plan.from.y],label:'fetch-mark-existing-hatch',endpointGap:4,guard,
-    arrived:v=>mission(v).fetch.mark==='Foreground'});
+    qualifyWay:qualifyMarkExcursion,arrived:v=>mission(v).fetch.mark==='Foreground'});
   assert(boundaries.mark,'actual Source mark publication absent');
   s=await call({op:'status'});const door=nearestFrontDoor(s);
   const returning=await walkSourceRoute(context,{goal:door,label:'fetch-return-marked-hatch',endpointGap:.4,guard,arrived:v=>originalCarGap(v)<=1.8});
@@ -146,10 +148,10 @@ export async function observeFetch({call,step,shot,mark,recordRoute,recordWalkRo
   s=await call({op:'status'});assert(boundaries.delivery);assert.equal(originalHatch(s),body);
   const reward=payout(s,before,plan,ratios,boundaries.delivery.damage);mark('fetch-real-damage-adjusted-payout',s);
   await shot('fetch-delivered-same-hatch-third','third');await shot('fetch-delivered-same-hatch-top','overhead');
-  return{completed:true,run,plan,before,body,approach,parked,outgoing,returning,delivery,boundaries,spawn_holds:holds,
+  return{completed:true,run,plan,before,body,approach,parked,detour,outgoing,returning,delivery,boundaries,spawn_holds:holds,
     spawning_qualified:false,source_existing_car_only:true,body_retained_after_delivery:true,...reward};
 }
-export async function selfTest(){const p={recipe:'fetch',from:{name:'A',x:300,y:0},to:{name:'B',x:1300,y:0},pay:560,bonus:220,pickup_limit:231,dropoff_limit:277};sourcePlan(p,[0,0]);
+export async function selfTest(){parkedTest();const p={recipe:'fetch',from:{name:'A',x:300,y:0},to:{name:'B',x:1300,y:0},pay:560,bonus:220,pickup_limit:231,dropoff_limit:277};sourcePlan(p,[0,0]);
   const progress={done:0,courier_done:0,tour_done:0,fetch_done:1,failed:0,earned:390},m={state:'idle',id:null,plan:null,cargo:null,epoch:1,sequence:2,fault:null,last_error:null,awaiting_receipt:false,dialog:{active:false},passenger:{reserved:false},fetch:{mark:null},progress};
   const s={pause_menu:{scene_epoch:1},progress:{money:10390},taxi_mission:{requested:true,available:true,ready:true,unavailable:null,runtime:m,progress:{...progress,sequence:2,dirty:true,taxis:7,couriers:-3,pubs:6}}};
   const proof=payout(s,{money:10000,progress:{...progress,fetch_done:0,earned:0},projection:{taxis:7,couriers:-3,pubs:2}},p,[.5,.5],60);assert.equal(proof.base,280);assert.equal(proof.paid,390);
