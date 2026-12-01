@@ -53,3 +53,32 @@ The integration owner tags actual tunnel surfaces, reads assets, calls preparati
 before native readiness, records diagnostics and checks actual pipelines and UV
 orientation in overhead and eye-height/TPV scenes. No GPU run, native timing or
 release/stage completion is claimed by these component checks.
+
+## Bounded tunnel preparation on real streamed tiles
+
+The Courier delivery run exposed a cold-build refusal on Praha tile `49_58`:
+`tunnel sections exceed preparation budget`. Its actual tunnel has 50 polygon
+edges, 20 guide segments and 280,578 expanded floor vertices. The old estimate
+multiplied all three counts (280,578,000), although `Guide::slice` scans guides
+and polygon edges independently, just as `src/map/tunnelInterior.ts::slice`
+does. Those two scans require 19,640,460 visits, before other section work.
+
+The work cap remains **134,217,728**. One cumulative meter now charges the
+independent scans, four height calls per sample, a conservative squared allowance
+for the actual cross-section intersections being sorted, the pair search,
+additional wall midpoint/endpoint samples and emitted vertices. Roof work and
+wall work share the allowance. Refusal discards the complete local shell; it
+never substitutes empty geometry. Vertex-capacity growth is checked before
+allocation against the existing 256 MiB tile byte envelope, with the final full
+tile accounting still enforced separately. No sampler, source math, geometry
+order, portal clipping, UV, normal, material or visibility rule changes.
+
+`cargo test -p sop-world --test tunnel_tile --test tunnel_interior` builds the
+actual installed `public/data/praha_now` tile through `TileBytes::fetch/build`,
+checks that both real lining families survive partitioning with finite geometry
+and the correct sides/visibility, and retains the original Source lining fixture.
+The observed complete tile has 99 chunks, 212,795 encoded bytes and a conservative
+23,934,775-byte CPU receipt. Focused unit checks also exercise cumulative refusal
+before height callbacks and refusal before output-capacity growth. These are CPU
+builder checks; the repeated ordinary Courier route remains the integration
+owner's device check.

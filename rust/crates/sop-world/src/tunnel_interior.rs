@@ -3,6 +3,45 @@
 //! in the uploaded vertices for the later tunnel finish materials.
 use crate::{Mesh, Vertex, Visibility, VisibilityRange, bounded::Polygon};
 use anyhow::{Result, ensure};
+
+const MAX_WORK: usize = 134_217_728;
+const MAX_OUTPUT_BYTES: usize = crate::MAX_ASSET_BYTES * 4;
+
+struct Work {
+    left: usize,
+}
+impl Work {
+    fn charge(&mut self, amount: usize) -> Result<()> {
+        ensure!(
+            amount <= self.left,
+            "tunnel preparation exceeds work budget"
+        );
+        self.left -= amount;
+        Ok(())
+    }
+}
+
+// Bound both retained vertex capacities, including Vec growth, before allocating.
+// The shell is local until the whole operation succeeds.
+fn append(mesh: &mut Mesh, other_capacity: usize, vertices: &[Vertex]) -> Result<()> {
+    let max = MAX_OUTPUT_BYTES / std::mem::size_of::<Vertex>();
+    let required = mesh.vertices.len().saturating_add(vertices.len());
+    let available = max.saturating_sub(other_capacity);
+    ensure!(required <= available, "tunnel mesh exceeds byte budget");
+    if required > mesh.vertices.capacity() {
+        let capacity = required
+            .max(mesh.vertices.capacity().saturating_mul(2))
+            .min(available);
+        mesh.vertices
+            .try_reserve_exact(capacity - mesh.vertices.len())?;
+        ensure!(
+            mesh.vertices.capacity() <= available,
+            "tunnel mesh exceeds byte budget"
+        );
+    }
+    mesh.vertices.extend_from_slice(vertices);
+    Ok(())
+}
 #[derive(Clone, Copy)]
 struct Frame {
     x: f64,
@@ -104,6 +143,7 @@ fn clip(points: &[Slice]) -> Vec<Slice> {
 }
 struct Guide<'a, G, F> {
     polys: &'a [Polygon],
+    edges: usize,
     axes: Vec<Frame>,
     fallback: Frame,
     ground: G,
@@ -123,7 +163,10 @@ impl<G: Fn(f64, f64) -> f64, F: Fn(f64, f64) -> f64> Guide<'_, G, F> {
         }
         guide
     }
-    fn slice(&self, x: f64, y: f64) -> Result<Slice> {
+    fn slice(&self, x: f64, y: f64, work: &mut Work) -> Result<Slice> {
+        // nearest and the cross-section walk are independent scans, not nested.
+        // Four actual height calls follow the cut/width search below.
+        work.charge(self.axes.len().saturating_add(self.edges).saturating_add(4))?;
         let a = self.nearest(x, y);
         let ux = a.dx;
         let uy = a.dy;
@@ -147,6 +190,14 @@ impl<G: Fn(f64, f64) -> f64, F: Fn(f64, f64) -> f64> Guide<'_, G, F> {
                 }
             }
         }
+        // A deliberately conservative local sort allowance uses the ACTUAL
+        // intersections, not every polygon edge. Charge before sorting; preserve
+        // the existing stable total ordering and all source math/callback order.
+        work.charge(
+            cuts.len()
+                .saturating_mul(cuts.len())
+                .saturating_add(cuts.len() / 2),
+        )?;
         cuts.sort_by(f64::total_cmp);
         let mut offset = 0.;
         let mut across = 0.5;
@@ -247,15 +298,20 @@ pub fn interior(
         .flat_map(|p| p.iter())
         .map(Vec::len)
         .sum::<usize>();
+    // Refuse the minimum roof work before allocating any shell output. The
+    // cumulative meter also covers actual sorts and the later wall pass.
     ensure!(
         count
+            .saturating_add(axes.len())
+            .saturating_add(4)
             .saturating_mul(floor_mesh.vertices.len())
-            .saturating_mul(axes.len().max(1))
-            <= 134_217_728,
+            <= MAX_WORK,
         "tunnel sections exceed preparation budget"
     );
+    let mut work = Work { left: MAX_WORK };
     let guide = Guide {
         polys,
+        edges: count,
         axes,
         fallback,
         ground,
@@ -266,18 +322,18 @@ pub fn interior(
     for tri in floor_mesh.vertices.as_chunks::<3>().0 {
         let samples = tri
             .iter()
-            .map(|v| guide.slice(v.position[0] as f64, -v.position[2] as f64))
+            .map(|v| guide.slice(v.position[0] as f64, -v.position[2] as f64, &mut work))
             .collect::<Result<Vec<_>>>()?;
         let cut = clip(&samples);
         for j in 1..cut.len().saturating_sub(1) {
-            for k in [0, j + 1, j] {
-                out.roof
-                    .vertices
-                    .push(vertex(cut[k], true, [0., -1., 0.], roof_color));
-            }
+            work.charge(3)?;
+            append(
+                &mut out.roof,
+                out.walls.vertices.capacity(),
+                &[0, j + 1, j].map(|k| vertex(cut[k], true, [0., -1., 0.], roof_color)),
+            )?;
         }
     }
-    let mut work = 0_usize;
     for poly in polys {
         for ring in poly {
             for i in 0..ring.len() {
@@ -293,6 +349,7 @@ pub fn interior(
                 }
                 let mx = (a[0] + b[0]) / 2.;
                 let my = (a[1] + b[1]) / 2.;
+                work.charge(guide.axes.len().saturating_add(1))?;
                 let near = guide.nearest(mx, my);
                 if (mx - bounds[0])
                     .abs()
@@ -309,22 +366,16 @@ pub fn interior(
                     continue;
                 }
                 let n = (len / 2.).ceil() as usize;
-                work = work.saturating_add(n);
-                ensure!(
-                    work.saturating_mul(count)
-                        .saturating_mul(guide.axes.len().max(1))
-                        <= 134_217_728,
-                    "tunnel walls exceed preparation budget"
-                );
-                let s = guide.slice(mx, my)?;
+                let s = guide.slice(mx, my, &mut work)?;
                 let side = if s.across < 0.5 { 1. } else { -1. };
                 let nx = -near.dy * side;
                 let ny = near.dx * side;
-                let mut first = guide.slice(a[0], a[1])?;
+                let mut first = guide.slice(a[0], a[1], &mut work)?;
                 for j in 1..=n {
                     let next = guide.slice(
                         a[0] + (b[0] - a[0]) * j as f64 / n as f64,
                         a[1] + (b[1] - a[1]) * j as f64 / n as f64,
+                        &mut work,
                     )?;
                     let ends = clip(&[first, next]);
                     if let Some(&l) = ends.first()
@@ -350,9 +401,12 @@ pub fn interior(
                                 ],
                             }
                         });
-                        for k in [0, 1, 2, 0, 2, 3] {
-                            out.walls.vertices.push(ps[k]);
-                        }
+                        work.charge(6)?;
+                        append(
+                            &mut out.walls,
+                            out.roof.vertices.capacity(),
+                            &[0, 1, 2, 0, 2, 3].map(|k| ps[k]),
+                        )?;
                     }
                     first = next;
                 }
@@ -374,4 +428,99 @@ pub fn interior(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn independent_scans_and_actual_cut_sort_share_one_budget_before_callbacks() {
+        let polys = vec![vec![vec![[0., 0.], [10., 0.], [10., 10.], [0., 10.]]]];
+        let axes = frames(&[vec![[0., 5.], [10., 5.]]], None).unwrap();
+        let calls = Cell::new(0);
+        let guide = Guide {
+            polys: &polys,
+            edges: 4,
+            fallback: axes[0],
+            axes,
+            ground: |_, _| {
+                calls.set(calls.get() + 1);
+                10.
+            },
+            floor: |_, _| {
+                calls.set(calls.get() + 1);
+                0.
+            },
+        };
+        // One axis + four edges + four height calls + two cuts squared +
+        // one pair. Another slice cannot reset the shared allowance.
+        let mut work = Work { left: 14 };
+        guide.slice(5., 5., &mut work).unwrap();
+        assert_eq!(work.left, 0);
+        assert_eq!(calls.get(), 4);
+        assert!(guide.slice(5., 5., &mut work).is_err());
+        assert_eq!(calls.get(), 4);
+
+        let mut before_sort = Work { left: 13 };
+        assert!(guide.slice(5., 5., &mut before_sort).is_err());
+        assert_eq!(calls.get(), 4, "sort refusal precedes all height calls");
+    }
+
+    #[test]
+    fn real_scan_budget_still_refuses_dense_input_before_height_or_shell_output() {
+        let ring = (0..50_000)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / 50_000.;
+                [1000. * a.cos(), 1000. * a.sin()]
+            })
+            .collect();
+        let floor = Mesh {
+            vertices: vec![
+                Vertex {
+                    position: [0.; 3],
+                    normal: [0.; 3],
+                    color: [0.; 3],
+                    uv: [0.; 2]
+                };
+                3000
+            ],
+            ..Default::default()
+        };
+        let error = interior(
+            &[vec![ring]],
+            &floor,
+            &[],
+            [-1000., -1000., 1000., 1000.],
+            |_, _| panic!("budget refusal must precede heights"),
+            |_, _| panic!("budget refusal must precede heights"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "tunnel sections exceed preparation budget"
+        );
+    }
+
+    #[test]
+    fn output_capacity_refusal_does_not_append_or_allocate() {
+        let mut mesh = Mesh::default();
+        let vertex = Vertex {
+            position: [0.; 3],
+            normal: [0.; 3],
+            color: [0.; 3],
+            uv: [0.; 2],
+        };
+        let cap = MAX_OUTPUT_BYTES / std::mem::size_of::<Vertex>();
+        assert!(append(&mut mesh, cap, &[vertex]).is_err());
+        assert_eq!(mesh.vertices.capacity(), 0);
+        assert!(mesh.vertices.is_empty());
+        append(&mut mesh, 0, &[vertex; 3]).unwrap();
+        let before = mesh.vertices.capacity();
+        assert!(append(&mut mesh, cap - before, &[vertex]).is_err());
+        assert_eq!(mesh.vertices.len(), 3);
+        assert_eq!(mesh.vertices.capacity(), before);
+    }
 }
