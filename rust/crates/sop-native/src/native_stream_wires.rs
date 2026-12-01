@@ -1,0 +1,830 @@
+//! Bounded optional NativeKnown standing-wire jobs. Root owns the scheduler,
+//! shared Cache reservations/publication and renderer. Call reconcile only on
+//! residency/completion changes; this module has no frame clock or IO loop.
+use sop_world::{
+    MapIndex,
+    bounded::World,
+    native_wires::{Coverage, Error as WireError, Provenance, Receipt},
+    streaming::{Cache, Demand, Ticket, TileId},
+    tile_job::{PreparedTile, TileBytes},
+    tile_sources::TileSources,
+};
+use std::{
+    fmt,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
+pub const MAX_HOMES: usize = 49;
+pub const MAX_FETCHES: usize = 5;
+const MAX_NEIGHBORS: usize = 8;
+static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Limit,
+    Allocation,
+    Sequence,
+    Stale,
+    Foreign,
+    Reservation,
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Limit => "fine-wire coordinator resource limit",
+            Self::Allocation => "fine-wire coordinator allocation failed",
+            Self::Sequence => "fine-wire coordinator job/publication sequence",
+            Self::Stale => "stale fine-wire owner",
+            Self::Foreign => "foreign fine-wire owner",
+            Self::Reservation => "fine-wire CPU reservation must be released before publication",
+        })
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Failure {
+    pub kind: &'static str,
+    pub message: String,
+}
+fn message(e: impl fmt::Display) -> String {
+    struct Bounded(String);
+    impl fmt::Write for Bounded {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            let mut n = (1024 - self.0.len()).min(s.len());
+            while !s.is_char_boundary(n) {
+                n -= 1;
+            }
+            self.0.push_str(&s[..n]);
+            Ok(())
+        }
+    }
+    let mut b = Bounded(String::with_capacity(1024));
+    let _ = fmt::write(&mut b, format_args!("{e}"));
+    b.0
+}
+#[derive(Clone)]
+struct Seen {
+    value: Provenance,
+    world: Weak<World>,
+}
+impl Seen {
+    fn new(ticket: Ticket, p: &PreparedTile) -> Self {
+        Self {
+            value: Provenance {
+                ticket,
+                source_digest: p.source_digest,
+            },
+            world: Arc::downgrade(&p.world),
+        }
+    }
+    fn current(&self, cache: &Cache<PreparedTile>) -> bool {
+        cache
+            .resident(self.value.ticket.tile)
+            .filter(|r| r.ticket == self.value.ticket)
+            .and_then(|r| r.payload.as_ref())
+            .is_some_and(|p| {
+                p.source_digest == self.value.source_digest
+                    && self
+                        .world
+                        .upgrade()
+                        .is_some_and(|w| Arc::ptr_eq(&w, &p.world))
+            })
+    }
+    fn same(&self, b: &Self) -> bool {
+        self.value == b.value && Weak::ptr_eq(&self.world, &b.world)
+    }
+}
+#[derive(Clone)]
+struct Signature {
+    home: Seen,
+    neighbors: Vec<Seen>,
+}
+impl Signature {
+    fn same(&self, b: &Self) -> bool {
+        self.home.same(&b.home)
+            && self.neighbors.len() == b.neighbors.len()
+            && self
+                .neighbors
+                .iter()
+                .zip(&b.neighbors)
+                .all(|(a, b)| a.same(b))
+    }
+    fn current(&self, c: &Cache<PreparedTile>) -> bool {
+        self.home.current(c) && self.neighbors.iter().all(|n| n.current(c))
+    }
+    fn contains(&self, t: Ticket) -> bool {
+        self.home.value.ticket == t || self.neighbors.iter().any(|n| n.value.ticket == t)
+    }
+}
+struct Picture {
+    wires: usize,
+    poles: usize,
+    standing: usize,
+    work: u64,
+}
+impl Picture {
+    fn from(w: &Receipt) -> Self {
+        Self {
+            wires: w.geometry.wires.len(),
+            poles: w.geometry.poles.len(),
+            standing: w.geometry.standing.len(),
+            work: w.work,
+        }
+    }
+}
+struct Row {
+    base: Option<Picture>,
+    home: Seen,
+    needed: Vec<TileId>,
+    attempt: Option<Signature>,
+    permanent: bool,
+    error: Option<Failure>,
+    ready: Option<Arc<Receipt>>,
+    uploaded: bool,
+}
+fn mapped_neighbor(p: &PreparedTile, point: [f64; 2]) -> Option<TileId> {
+    let i = &p.world.index;
+    let x = ((point[0] + i.origin[0]) / i.tile).floor();
+    let y = ((point[1] + i.origin[1]) / i.tile).floor();
+    if !x.is_finite()
+        || !y.is_finite()
+        || x < 0.
+        || y < 0.
+        || x >= f64::from(i.cols)
+        || y >= f64::from(i.rows)
+    {
+        return None;
+    }
+    let tile = TileId(x as u32, y as u32);
+    let m = &p.world.tiles.first()?.metadata;
+    if tile == TileId(m.i, m.j) || tile.0.abs_diff(m.i) > 1 || tile.1.abs_diff(m.j) > 1 {
+        return None;
+    }
+    i.tiles
+        .iter()
+        .any(|v| v[0] == tile.0 && v[1] == tile.1)
+        .then_some(tile)
+}
+fn failed(row: &mut Row, p: &PreparedTile, e: WireError) {
+    row.error = Some(Failure {
+        kind: "source",
+        message: message(e),
+    });
+    if let WireError::UnreadyCoverage(point) = e
+        && let Some(tile) = mapped_neighbor(p, point)
+        && !row.needed.contains(&tile)
+        && row.needed.len() < MAX_NEIGHBORS
+    {
+        row.needed.push(tile);
+        row.permanent = false;
+        return;
+    }
+    row.permanent = true;
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompletionKey {
+    scope: u64,
+    serial: u64,
+    ticket: Ticket,
+}
+impl CompletionKey {
+    pub fn ticket(self) -> Ticket {
+        self.ticket
+    }
+}
+#[derive(Clone)]
+struct Token {
+    scope: Arc<()>,
+    serial: u64,
+    key: CompletionKey,
+}
+struct Pending {
+    token: Token,
+    cancel: Arc<AtomicBool>,
+    signature: Signature,
+}
+pub struct Plan {
+    scope: Arc<()>,
+    home: Coverage,
+    neighbors: Vec<Coverage>,
+    signature: Signature,
+    index: Arc<MapIndex>,
+    sources: Option<Arc<TileSources>>,
+    encoded: usize,
+    temporary: usize,
+}
+impl Plan {
+    pub fn ticket(&self) -> Ticket {
+        self.signature.home.value.ticket
+    }
+    pub fn temporary_bytes(&self) -> usize {
+        self.temporary
+    }
+    pub fn expected_encoded_limit(&self) -> usize {
+        self.encoded
+    }
+}
+pub struct Work<P> {
+    token: Token,
+    cancel: Arc<AtomicBool>,
+    plan: Plan,
+    permit: P,
+}
+enum Outcome {
+    Ready(Arc<Receipt>),
+    Native(WireError),
+    Fetch(String),
+}
+pub struct Finished<P> {
+    token: Token,
+    cancel: Arc<AtomicBool>,
+    plan: Plan,
+    permit: P,
+    result: Outcome,
+}
+impl<P> Work<P> {
+    pub fn completion_key(&self) -> CompletionKey {
+        self.token.key
+    }
+
+    pub fn ticket(&self) -> Ticket {
+        self.plan.ticket()
+    }
+    pub fn index(&self) -> Arc<MapIndex> {
+        Arc::clone(&self.plan.index)
+    }
+    pub fn expected_encoded_limit(&self) -> usize {
+        self.plan.encoded
+    }
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+    /// Root fetched through its bounded five-read, NO-facades AssetSource.
+    pub fn prepare(self, bytes: TileBytes) -> Finished<P> {
+        let result = bytes.prepare_wires_for_existing_world(
+            Arc::clone(&self.plan.index),
+            self.plan.sources.clone(),
+            &self.plan.home,
+            &self.plan.neighbors,
+            || self.cancelled(),
+        );
+        let result = match result {
+            Ok(v) => Outcome::Ready(v),
+            Err(e) => Outcome::Native(e),
+        };
+        Finished {
+            token: self.token,
+            cancel: self.cancel,
+            plan: self.plan,
+            permit: self.permit,
+            result,
+        }
+    }
+    pub fn fetch_failed(self, e: impl fmt::Display) -> Finished<P> {
+        Finished {
+            token: self.token,
+            cancel: self.cancel,
+            plan: self.plan,
+            permit: self.permit,
+            result: Outcome::Fetch(message(e)),
+        }
+    }
+}
+/// Keeps the reservation through event transit/validation. Root releases it,
+/// adds bytes() to the same cache, then publishes synchronously without yielding.
+pub struct Candidate<P> {
+    scope: Arc<()>,
+    home: Seen,
+    neighbors: Vec<Seen>,
+    permit: Option<P>,
+    receipt: Option<Arc<Receipt>>,
+    error: Option<Failure>,
+}
+impl<P> Candidate<P> {
+    pub fn ticket(&self) -> Ticket {
+        self.home.value.ticket
+    }
+    pub fn receipt(&self) -> Option<&Arc<Receipt>> {
+        self.receipt.as_ref()
+    }
+    pub fn error(&self) -> Option<&Failure> {
+        self.error.as_ref()
+    }
+    pub fn bytes(&self) -> usize {
+        self.receipt.as_ref().map_or(0, |r| r.retained_bytes())
+    }
+    pub fn release_reservation(&mut self) {
+        drop(self.permit.take());
+    }
+}
+#[derive(serde::Serialize)]
+pub struct Status {
+    pub homes: usize,
+    pub pending: usize,
+    pub cancelled_pending: bool,
+    pub cpu_overrides: usize,
+    pub uploaded: usize,
+    pub permanent_errors: usize,
+    pub needed_neighbors: usize,
+    pub metadata_bytes: usize,
+}
+pub struct State {
+    scope: Arc<()>,
+    scope_id: u64,
+    rows: Vec<Row>,
+    pending: Option<Pending>,
+    serial: u64,
+}
+impl State {
+    pub fn new() -> Result<Self, Error> {
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(MAX_HOMES)
+            .map_err(|_| Error::Allocation)?;
+        Ok(Self {
+            scope: Arc::new(()),
+            scope_id: NEXT_SCOPE
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1))
+                .map_err(|_| Error::Limit)?,
+            rows,
+            pending: None,
+            serial: 0,
+        })
+    }
+    pub fn pending_jobs(&self) -> usize {
+        usize::from(self.pending.is_some())
+    }
+    fn counts(&self) -> Status {
+        Status {
+            homes: self.rows.len(),
+            pending: self.pending_jobs(),
+            cancelled_pending: self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.cancel.load(Ordering::Acquire)),
+            cpu_overrides: self.rows.iter().filter(|r| r.ready.is_some()).count(),
+            uploaded: self.rows.iter().filter(|r| r.uploaded).count(),
+            permanent_errors: self.rows.iter().filter(|r| r.permanent).count(),
+            needed_neighbors: self.rows.iter().map(|r| r.needed.len()).sum(),
+            metadata_bytes: std::mem::size_of::<Self>()
+                + self.rows.capacity() * std::mem::size_of::<Row>()
+                + self
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        r.needed.capacity() * std::mem::size_of::<TileId>()
+                            + r.attempt
+                                .as_ref()
+                                .map_or(0, |s| s.neighbors.capacity() * std::mem::size_of::<Seen>())
+                            + r.error.as_ref().map_or(0, |e| e.message.capacity())
+                            + (1 + r.attempt.as_ref().map_or(0, |s| s.neighbors.len()))
+                                * (std::mem::size_of::<World>() + 2 * std::mem::size_of::<usize>())
+                    })
+                    .sum::<usize>(),
+        }
+    }
+    /// Explicit diagnostics/capture only: this allocation is never a frame update.
+    pub fn status(&self) -> serde_json::Value {
+        let c = self.counts();
+        let mut result = serde_json::to_value(c).expect("bounded wire counts");
+        result["profile"] = serde_json::json!("NativeKnown");
+        result["pending_jobs"] = serde_json::json!(self.pending_jobs());
+        result["retained_fine_cpu_bytes"] = serde_json::json!(
+            self.rows
+                .iter()
+                .filter_map(|r| r.ready.as_ref())
+                .map(|r| r.retained_bytes())
+                .sum::<usize>()
+        );
+        result["rows"]=serde_json::Value::Array(self.rows.iter().map(|r|{
+            let picture=r.ready.as_ref().map(|w|Picture::from(w)).or_else(||r.base.as_ref().map(|p|Picture{wires:p.wires,poles:p.poles,standing:p.standing,work:p.work}));
+            serde_json::json!({"ticket":r.home.value.ticket,"source_digest":r.home.value.source_digest,"cpu_ready":picture.is_some(),"uploaded":r.uploaded,"needed_neighbors":r.needed,"last_error":r.error,"permanent":r.permanent,
+                "attempted":r.attempt.as_ref().map(|s|serde_json::json!({"home":s.home.value.ticket,"neighbors":s.neighbors.iter().map(|n|serde_json::json!({"ticket":n.value.ticket,"source_digest":n.value.source_digest})).collect::<Vec<_>>()})),
+                "geometry":picture.map(|p|serde_json::json!({"wire_vertices":p.wires,"pole_vertices":p.poles,"standing":p.standing,"work":p.work}))})
+        }).collect());
+        result
+    }
+    pub fn worker_failed(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        key: CompletionKey,
+        error: impl fmt::Display,
+    ) -> bool {
+        if self.pending.as_ref().is_none_or(|p| p.token.key != key) {
+            return false;
+        }
+        let p = self.pending.take().expect("matched actual pending worker");
+        if p.signature.home.current(cache)
+            && let Some(row) = self
+                .rows
+                .iter_mut()
+                .find(|r| r.home.same(&p.signature.home))
+        {
+            row.permanent = true;
+            row.error = Some(Failure {
+                kind: "worker",
+                message: message(error),
+            });
+        }
+        true
+    }
+    pub fn budget_refused(&mut self, ticket: Ticket) {
+        if let Some(row) = self.rows.iter_mut().find(|r| r.home.value.ticket == ticket) {
+            row.error = Some(Failure {
+                kind: "budget",
+                message: "shared fine-wire job/CPU budget unavailable".into(),
+            });
+        }
+    }
+    pub fn gpu_reset(&mut self) {
+        for r in &mut self.rows {
+            r.uploaded = false;
+        }
+    }
+    pub fn retire(&mut self, ticket: Ticket) {
+        if let Some(p) = &self.pending
+            && p.signature.contains(ticket)
+        {
+            p.cancel.store(true, Ordering::Release);
+        }
+        self.rows.retain(|r| r.home.value.ticket != ticket);
+    }
+    pub fn cancel_all(&mut self) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+        self.rows.clear();
+    }
+    pub fn reconcile(&mut self, cache: &Cache<PreparedTile>) -> Result<(), Error> {
+        if cache.residents().filter(|r| r.payload.is_some()).count() > MAX_HOMES {
+            return Err(Error::Limit);
+        }
+        if let Some(p) = &self.pending
+            && !p.signature.current(cache)
+        {
+            p.cancel.store(true, Ordering::Release);
+        }
+        self.rows.retain(|r| r.home.current(cache));
+        for r in cache.residents() {
+            let Some(p) = &r.payload else { continue };
+            if self.rows.iter().any(|v| v.home.value.ticket == r.ticket) {
+                continue;
+            }
+            let mut needed = Vec::new();
+            needed
+                .try_reserve_exact(MAX_NEIGHBORS)
+                .map_err(|_| Error::Allocation)?;
+            let mut row = Row {
+                home: Seen::new(r.ticket, p),
+                base: p
+                    .wires
+                    .as_ref()
+                    .ok()
+                    .filter(|w| w.owns_world(&p.world) && w.source_digest == p.source_digest)
+                    .map(|w| Picture::from(w)),
+                needed,
+                attempt: None,
+                permanent: false,
+                error: None,
+                ready: None,
+                uploaded: false,
+            };
+            match &p.wires {
+                Ok(w) if w.owns_world(&p.world) && w.source_digest == p.source_digest => {}
+                Ok(_) => failed(&mut row, p, WireError::Invalid("cached wire identity")),
+                Err(e) => failed(&mut row, p, *e),
+            }
+            self.rows.push(row);
+        }
+        self.rows.sort_by_key(|r| r.home.value.ticket);
+        Ok(())
+    }
+    /// Optional demand only; no unknown mapped tile ever becomes a required gate.
+    pub fn neighbor_demands(&self, cache: &Cache<PreparedTile>) -> Vec<Demand> {
+        let mut out = Vec::new();
+        for r in &self.rows {
+            if r.permanent || self.receipt(cache, r.home.value.ticket).is_some() {
+                continue;
+            }
+            for &tile in &r.needed {
+                if !out.iter().any(|d: &Demand| d.tile == tile) && out.len() < MAX_HOMES {
+                    out.push(Demand {
+                        tile,
+                        priority: u64::MAX - 1,
+                        required: false,
+                    });
+                }
+            }
+        }
+        out
+    }
+    pub fn plan(&self, cache: &Cache<PreparedTile>) -> Result<Option<Plan>, Error> {
+        if self.pending.is_some() || cache.counts().pending_jobs >= 2 {
+            return Ok(None);
+        }
+        for row in &self.rows {
+            if row.permanent
+                || !row.home.current(cache)
+                || self.receipt(cache, row.home.value.ticket).is_some()
+            {
+                continue;
+            }
+            if row.attempt.as_ref().is_some_and(|s| {
+                s.home.same(&row.home)
+                    && s.neighbors.len() == row.needed.len()
+                    && s.neighbors
+                        .iter()
+                        .zip(&row.needed)
+                        .all(|(s, id)| s.value.ticket.tile == *id && s.current(cache))
+            }) {
+                continue;
+            }
+            let p = cache
+                .resident(row.home.value.ticket.tile)
+                .and_then(|r| r.payload.as_ref())
+                .ok_or(Error::Stale)?;
+            let mut neighbors = Vec::new();
+            let mut seen = Vec::new();
+            let mut complete = true;
+            neighbors
+                .try_reserve_exact(row.needed.len())
+                .map_err(|_| Error::Allocation)?;
+            seen.try_reserve_exact(row.needed.len())
+                .map_err(|_| Error::Allocation)?;
+            for &id in &row.needed {
+                let Some(r) = cache.resident(id).filter(|r| r.payload.is_some()) else {
+                    complete = false;
+                    break;
+                };
+                let n = r.payload.as_ref().unwrap();
+                if !Arc::ptr_eq(&p.world.index, &n.world.index) {
+                    return Err(Error::Foreign);
+                }
+                neighbors.push(Coverage::from_prepared(r.ticket, n).map_err(|_| Error::Foreign)?);
+                seen.push(Seen::new(r.ticket, n));
+            }
+            if !complete {
+                continue;
+            }
+            let signature = Signature {
+                home: row.home.clone(),
+                neighbors: seen,
+            };
+            if row.attempt.as_ref().is_some_and(|s| s.same(&signature)) {
+                continue;
+            }
+            let home =
+                Coverage::from_prepared(row.home.value.ticket, p).map_err(|_| Error::Foreign)?;
+            let pins = neighbors
+                .iter()
+                .try_fold(home.temporary_bytes(), |a, n| {
+                    a.checked_add(n.temporary_bytes())
+                })
+                .ok_or(Error::Limit)?;
+            let io = p
+                .encoded_bytes
+                .checked_mul(2)
+                .and_then(|v| v.checked_add(1024))
+                .ok_or(Error::Limit)?;
+            let temporary = pins
+                .checked_add(io)
+                .and_then(|v| v.checked_add(128 * 1024 * 1024))
+                .ok_or(Error::Limit)?
+                .max(256 * 1024 * 1024);
+            return Ok(Some(Plan {
+                scope: Arc::clone(&self.scope),
+                home,
+                neighbors,
+                signature,
+                index: Arc::clone(&p.world.index),
+                sources: p.source_context.clone(),
+                encoded: p.encoded_bytes,
+                temporary,
+            }));
+        }
+        Ok(None)
+    }
+    pub fn start<P>(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        plan: Plan,
+        permit: P,
+    ) -> Result<Work<P>, Error> {
+        if !Arc::ptr_eq(&self.scope, &plan.scope) {
+            return Err(Error::Foreign);
+        }
+        if self.pending.is_some() || cache.counts().pending_jobs >= 2 {
+            return Err(Error::Sequence);
+        }
+        if !plan.signature.current(cache) {
+            return Err(Error::Stale);
+        }
+        let row = self
+            .rows
+            .iter_mut()
+            .find(|r| r.home.same(&plan.signature.home))
+            .ok_or(Error::Stale)?;
+        if row.ready.is_some()
+            || row.permanent
+            || row
+                .attempt
+                .as_ref()
+                .is_some_and(|a| a.same(&plan.signature))
+        {
+            return Err(Error::Sequence);
+        }
+        self.serial = self.serial.checked_add(1).ok_or(Error::Limit)?;
+        let token = Token {
+            scope: Arc::clone(&self.scope),
+            serial: self.serial,
+            key: CompletionKey {
+                scope: self.scope_id,
+                serial: self.serial,
+                ticket: plan.ticket(),
+            },
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        row.attempt = Some(plan.signature.clone());
+        self.pending = Some(Pending {
+            token: token.clone(),
+            cancel: Arc::clone(&cancel),
+            signature: plan.signature.clone(),
+        });
+        Ok(Work {
+            token,
+            cancel,
+            plan,
+            permit,
+        })
+    }
+    pub fn complete<P>(&mut self, cache: &Cache<PreparedTile>, done: Finished<P>) -> Candidate<P> {
+        let Finished {
+            token,
+            cancel,
+            plan,
+            permit,
+            result,
+        } = done;
+        let acknowledged = self.pending.as_ref().is_some_and(|p| {
+            p.token.serial == token.serial && Arc::ptr_eq(&p.token.scope, &token.scope)
+        });
+        if acknowledged {
+            self.pending = None;
+        }
+        let mut candidate = Candidate {
+            scope: token.scope,
+            home: plan.signature.home.clone(),
+            neighbors: plan.signature.neighbors.clone(),
+            permit: Some(permit),
+            receipt: None,
+            error: None,
+        };
+        if !acknowledged || cancel.load(Ordering::Acquire) || !plan.signature.current(cache) {
+            candidate.error = Some(Failure {
+                kind: "stale",
+                message: "cancelled, foreign or stale fine-wire completion".into(),
+            });
+            return candidate;
+        }
+        let p = cache
+            .resident(plan.ticket().tile)
+            .and_then(|r| r.payload.as_ref())
+            .expect("validated home");
+        let row = self
+            .rows
+            .iter_mut()
+            .find(|r| r.home.same(&plan.signature.home));
+        match result {
+            Outcome::Ready(w)
+                if w.owns_world(&p.world)
+                    && plan.home.owns_world(&p.world)
+                    && w.tile == plan.ticket().tile
+                    && w.source_digest == p.source_digest
+                    && w.neighbors().iter().copied().eq(plan
+                        .signature
+                        .neighbors
+                        .iter()
+                        .map(|n| n.value)) =>
+            {
+                candidate.receipt = Some(w)
+            }
+            Outcome::Ready(_) => {
+                let error = Failure {
+                    kind: "identity",
+                    message: "fine-wire output identity mismatch".into(),
+                };
+                if let Some(row) = row {
+                    row.permanent = true;
+                    row.error = Some(error.clone());
+                }
+                candidate.error = Some(error);
+            }
+            Outcome::Native(e) => {
+                if let Some(r) = row {
+                    failed(r, p, e);
+                    candidate.error = r.error.clone();
+                }
+            }
+            Outcome::Fetch(e) => {
+                let f = Failure {
+                    kind: "fetch",
+                    message: e,
+                };
+                if let Some(r) = row {
+                    r.permanent = true;
+                    r.error = Some(f.clone());
+                }
+                candidate.error = Some(f);
+            }
+        }
+        candidate
+    }
+    pub fn publish<P>(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        candidate: Candidate<P>,
+    ) -> Result<(), Error> {
+        if candidate.permit.is_some() {
+            return Err(Error::Reservation);
+        }
+        if !Arc::ptr_eq(&candidate.scope, &self.scope)
+            || !candidate.home.current(cache)
+            || !candidate.neighbors.iter().all(|n| n.current(cache))
+        {
+            return Err(Error::Stale);
+        }
+        let ticket = candidate.ticket();
+        let receipt = candidate.receipt.ok_or(Error::Sequence)?;
+        let p = cache
+            .resident(ticket.tile)
+            .and_then(|r| r.payload.as_ref())
+            .ok_or(Error::Stale)?;
+        if !receipt.owns_world(&p.world) {
+            return Err(Error::Foreign);
+        }
+        let row = self
+            .rows
+            .iter_mut()
+            .find(|r| r.home.same(&candidate.home))
+            .ok_or(Error::Stale)?;
+        if row.ready.is_some() {
+            return Err(Error::Sequence);
+        }
+        row.ready = Some(receipt);
+        row.error = None;
+        row.uploaded = false;
+        Ok(())
+    }
+    pub fn receipt<'a>(
+        &'a self,
+        cache: &'a Cache<PreparedTile>,
+        ticket: Ticket,
+    ) -> Option<&'a Arc<Receipt>> {
+        let row = self
+            .rows
+            .iter()
+            .find(|r| r.home.value.ticket == ticket && r.home.current(cache))?;
+        row.ready.as_ref().or_else(|| {
+            cache
+                .resident(ticket.tile)?
+                .payload
+                .as_ref()?
+                .wires
+                .as_ref()
+                .ok()
+        })
+    }
+    pub fn uploads<'a>(
+        &'a self,
+        cache: &'a Cache<PreparedTile>,
+    ) -> impl Iterator<Item = (Ticket, &'a Arc<Receipt>)> + 'a {
+        self.rows
+            .iter()
+            .filter(|r| !r.uploaded)
+            .filter_map(move |r| {
+                self.receipt(cache, r.home.value.ticket)
+                    .map(|w| (r.home.value.ticket, w))
+            })
+    }
+    pub fn mark_uploaded(&mut self, cache: &Cache<PreparedTile>, ticket: Ticket) -> bool {
+        if self.receipt(cache, ticket).is_none() {
+            return false;
+        }
+        if let Some(r) = self.rows.iter_mut().find(|r| r.home.value.ticket == ticket) {
+            r.uploaded = true;
+            true
+        } else {
+            false
+        }
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+    }
+}

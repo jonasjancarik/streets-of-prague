@@ -61,6 +61,9 @@ impl Coverage {
     pub(crate) fn world(&self) -> &Arc<World> {
         &self.world
     }
+    pub fn owns_world(&self, world: &Arc<World>) -> bool {
+        Arc::ptr_eq(&self.world, world)
+    }
     pub fn temporary_bytes(&self) -> usize {
         self.bytes
     }
