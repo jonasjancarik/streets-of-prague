@@ -588,6 +588,7 @@ impl NativeMissionRuntime {
                 target,
                 busy: c.busy,
                 note: self.note,
+                handoff: None,
             })
             .map_err(ui)?;
         Ok(())
@@ -606,6 +607,7 @@ impl NativeMissionRuntime {
                 target: v.target,
                 busy: v.busy,
                 note: self.note,
+                handoff: None,
             })
             .map_err(ui)
     }

@@ -45,10 +45,12 @@ static ALLOC: Alloc = Alloc;
 /// Only asks the actual scheduler to make a plan. Never admits fake passengers.
 struct Host {
     places: Arc<taxi::Places>,
+    walk: Option<sop_core::foot_courier::Walk>,
 }
 impl Host {
     fn new(a: &str, b: &str) -> Self {
         Self {
+            walk: None,
             places: taxi::Places::new(vec![
                 taxi::Place {
                     name: a.into(),
@@ -78,6 +80,9 @@ impl taxi::Host<u64> for Host {
     }
     fn classic_courier(&mut self) -> Result<(), taxi::Error> {
         Ok(())
+    }
+    fn courier_walk(&mut self) -> Result<Option<sop_core::foot_courier::Walk>, taxi::Error> {
+        Ok(self.walk.take())
     }
     fn preflight_accept(&mut self, _: &taxi::Plan, _: bool) -> Result<(), taxi::Error> {
         Err(taxi::Error::Unready(
@@ -153,6 +158,7 @@ fn input<'a>(
         target: None,
         busy: false,
         note: None,
+        handoff: None,
     }
 }
 fn on() -> taxi::Snapshot<u64> {
@@ -578,4 +584,171 @@ fn cached_courier_card_and_dialog_reads_do_not_allocate_or_rebuild() {
     let allocations = ALLOCS.with(|a| a.replace(None)).unwrap();
     assert_eq!(allocations, 0);
     assert_eq!(h.rebuilds(), before);
+}
+
+/// Genuine Core plan selection on a controlled straight graph, not a forged Plan
+/// or a claim that native sender/recipient actor readiness has been admitted.
+fn pedestrian_offer() -> taxi::TaxiMission<u64, ()> {
+    use sop_core::{
+        foot_courier,
+        network::{Point, WalkGraph},
+    };
+    struct Foot;
+    impl foot_courier::Host for Foot {
+        fn preflight(&mut self, _: Point, _: f64) -> Result<(), taxi::Error> {
+            Ok(())
+        }
+        fn accessible(&mut self, _: Point, _: Point, _: i32) -> Result<bool, taxi::Error> {
+            Ok(true)
+        }
+        fn street(&mut self, _: Point) -> Result<Option<&str>, taxi::Error> {
+            unreachable!()
+        }
+        fn random(&mut self) -> Result<f64, taxi::Error> {
+            Ok(0.)
+        }
+    }
+    let mut graph = WalkGraph::default();
+    let batch=graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"foot","u":"a","v":"b","pts":[[0.,0.],[400.,0.]],"hw":"footway","width":1.,"name":"Újezd"}
+    ])).unwrap()).unwrap();
+    let mut h = Host::new("Újezd", "Újezd");
+    h.walk = foot_courier::plan(&graph, batch.edges(), [100., 0.], &mut Foot).unwrap();
+    assert!(h.walk.is_some());
+    let mut m = taxi::TaxiMission::new(Default::default()).unwrap();
+    m.enable_classic_courier_after_stop(0.).unwrap();
+    m.key(
+        taxi::Key::J,
+        taxi::Input {
+            me: [100., 0.],
+            vehicle: None,
+            car: None,
+            busy: false,
+            allowed: true,
+        },
+        &mut h,
+    )
+    .unwrap();
+    assert!(m.plan().unwrap().pedestrian().is_some());
+    m
+}
+#[test]
+fn pedestrian_briefing_is_one_actual_line_one_ack_and_never_completes_from_reading() {
+    let m = pedestrian_offer();
+    let p = m.plan().unwrap();
+    for lang in [Lang::En, Lang::Cs] {
+        let mut d = dialog::State::default();
+        let lease = d.play(dialog::Prepared::job(1, p, lang).unwrap()).unwrap();
+        assert_eq!(d.current_line().unwrap().who, "courier");
+        assert_eq!(
+            d.current_line().unwrap().text,
+            if lang == Lang::En {
+                p.briefing()[0]
+            } else {
+                "Odesílatele poznáš podle zelené šipky. Až si zásilku vyzvedneš, šipka ti ukáže příjemce."
+            }
+        );
+        assert_eq!(
+            d.rows()[13],
+            if lang == Lang::En {
+                "E  Continue"
+            } else {
+                "E  Pokračovat"
+            }
+        );
+        for _ in 0..10 {
+            fitted(d.rows());
+            assert_eq!(d.completion(&lease), Ok(dialog::Completion::Pending));
+        }
+        d.handle(dialog::Key::Other);
+        assert_eq!(d.completion(&lease), Ok(dialog::Completion::Pending));
+        d.handle(dialog::Key::E);
+        assert_eq!(d.completion(&lease), Ok(dialog::Completion::Finished));
+        assert!(d.current_line().is_none());
+        let next = d.play(dialog::Prepared::job(2, p, lang).unwrap()).unwrap();
+        assert_eq!(d.end(lease), Err(dialog::Error::Stale));
+        assert_eq!(d.completion(&next), Ok(dialog::Completion::Pending));
+        assert_eq!(d.end(next), Ok(dialog::Completion::Cancelled));
+    }
+    assert_eq!(m.snapshot().state, taxi::State::Offer);
+}
+#[test]
+fn pedestrian_cards_use_source_goals_explicit_handoff_and_same_family_cache_identity() {
+    let foot = pedestrian_offer();
+    let p = foot.plan().unwrap();
+    let classic = offer_family("Újezd", "Karlovo náměstí", taxi::Family::Courier);
+    let mut h = hud::State::default();
+    for lang in [Lang::En, Lang::Cs] {
+        let rows = h.rows(input(&foot.snapshot(), Some(p), lang)).unwrap();
+        fitted(rows);
+        let body = rows[1..6].join(" ");
+        assert!(body.contains(if lang == Lang::En {
+            "A parcel for someone a short walk away."
+        } else {
+            "Krátká pochůzka se zásilkou."
+        }));
+        assert!(!body.contains(" min"));
+        let mut s = on();
+        s.steps = 2;
+        s.step = Some(0);
+        h.rows(input(&s, classic.plan(), lang)).unwrap();
+        let rows = h.rows(input(&s, Some(p), lang)).unwrap();
+        fitted(rows);
+        assert!(rows[1].starts_with(if lang == Lang::En {
+            "Meet the sender at "
+        } else {
+            "Vyzvedni zásilku u odesílatele: "
+        }));
+        assert!(rows[6].is_empty(), "UI invented handoff eligibility");
+        let mut i = input(&s, Some(p), lang);
+        i.handoff = Some(hud::Handoff::TakeParcel);
+        let rows = h.rows(i).unwrap();
+        assert_eq!(
+            rows[6],
+            if lang == Lang::En {
+                "E  Take parcel"
+            } else {
+                "E  Převzít zásilku"
+            }
+        );
+        let mut invalid = input(&s, Some(p), lang);
+        invalid.handoff = Some(hud::Handoff::HandOverParcel);
+        assert!(h.rows(invalid).is_err());
+        s.step = Some(1);
+        let mut i = input(&s, Some(p), lang);
+        i.handoff = Some(hud::Handoff::HandOverParcel);
+        let rows = h.rows(i).unwrap();
+        fitted(rows);
+        assert!(rows[1].starts_with(if lang == Lang::En {
+            "Meet the recipient at "
+        } else {
+            "Předej zásilku příjemci: "
+        }));
+        assert_eq!(
+            rows[6],
+            if lang == Lang::En {
+                "E  Hand over parcel"
+            } else {
+                "E  Předat zásilku"
+            }
+        );
+        h.rows(input(&s, Some(p), lang)).unwrap();
+        let builds = h.rebuilds();
+        ALLOCS.with(|a| a.set(Some(0)));
+        for _ in 0..100 {
+            h.rows(input(&s, Some(p), lang)).unwrap();
+        }
+        assert_eq!(ALLOCS.with(|a| a.replace(None)), Some(0));
+        assert_eq!(h.rebuilds(), builds);
+        s.state = taxi::State::Idle;
+        s.note_left = 6.;
+        let mut i = input(&s, None, lang);
+        i.note = Some(hud::Note::Failed(taxi::Failure::HandoffInterrupted));
+        let body = h.rows(i).unwrap().join(" ");
+        assert!(body.contains(if lang == Lang::En {
+            "The handoff was interrupted"
+        } else {
+            "Předání se přerušilo"
+        }));
+    }
 }

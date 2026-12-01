@@ -1,4 +1,4 @@
-//! Source missions.ts card() for the actual Taxi/classic Courier scheduler.
+//! Source missions.ts card() for the actual Taxi/classic/pedestrian Courier scheduler.
 use super::native_mission_dialog::{Error, MAX_NAME, empty_rows, place_name, text, wrap};
 use sop_app::persistence::preferences::Lang;
 use sop_core::{
@@ -9,6 +9,11 @@ use sop_core::{
 use std::fmt::{self, Write};
 pub const ROWS: usize = 8;
 pub const WIDTH: usize = 64;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handoff {
+    TakeParcel,
+    HandOverParcel,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Note {
     NoWork,
@@ -37,6 +42,9 @@ pub struct Input<'a, K> {
     pub target: Option<[f64; 2]>,
     pub busy: bool,
     pub note: Option<Note>,
+    /// Only the actual runtime's pure eligibility query may supply this prompt.
+    /// The UI neither finds actors nor computes range/availability.
+    pub handoff: Option<Handoff>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Name {
@@ -79,6 +87,8 @@ struct Cache {
     lang: Lang,
     state: MissionState,
     family: Option<Family>,
+    pedestrian: bool,
+    handoff: Option<Handoff>,
     from: Name,
     to: Name,
     offer: Option<i64>,
@@ -183,7 +193,21 @@ impl State {
                         "Dispečink Fofru - nabídka práce",
                     ),
                 });
-                if family == Family::Courier {
+                if k.pedestrian {
+                    if cs {
+                        write!(
+                            self.text,
+                            "Krátká pochůzka se zásilkou. Místo vyzvednutí: {}.",
+                            k.from
+                        )
+                    } else {
+                        write!(
+                            self.text,
+                            "A parcel for someone a short walk away. Meet the sender at {}.",
+                            k.from
+                        )
+                    }
+                } else if family == Family::Courier {
                     let minutes = k.minutes.ok_or(Error::Invalid)?;
                     if cs {
                         write!(
@@ -235,6 +259,20 @@ impl State {
                 let step = k.step.ok_or(Error::Invalid)?;
                 if k.steps == 3 && step == 0 {
                     self.text.push_str(title);
+                } else if k.pedestrian {
+                    let pickup = step == k.steps - 2;
+                    write!(
+                        self.text,
+                        "{}{}",
+                        match (cs, pickup) {
+                            (false, true) => "Meet the sender at ",
+                            (false, false) => "Meet the recipient at ",
+                            (true, true) => "Vyzvedni zásilku u odesílatele: ",
+                            (true, false) => "Předej zásilku příjemci: ",
+                        },
+                        if pickup { k.from } else { k.to }
+                    )
+                    .expect("String write");
                 } else if step == k.steps - 2 {
                     write!(
                         self.text,
@@ -289,6 +327,18 @@ impl State {
                     )
                     .expect("String write");
                 }
+                if let Some(handoff) = k.handoff {
+                    write!(
+                        self.scratch[6],
+                        "E  {}",
+                        match handoff {
+                            Handoff::TakeParcel => text(k.lang, "Take parcel", "Převzít zásilku"),
+                            Handoff::HandOverParcel =>
+                                text(k.lang, "Hand over parcel", "Předat zásilku"),
+                        }
+                    )
+                    .expect("String write");
+                }
                 self.scratch[7].push_str(if k.sure {
                     text(
                         k.lang,
@@ -321,15 +371,29 @@ impl Cache {
         } else {
             Some(i.plan.ok_or(Error::Invalid)?.family())
         };
-        let minutes = if s.state == MissionState::Offer && family == Some(Family::Courier) {
-            let limit = i.plan.ok_or(Error::Invalid)?.dropoff_limit;
-            if !limit.is_finite() || limit < 0. {
+        let pedestrian =
+            s.state != MissionState::Idle && i.plan.ok_or(Error::Invalid)?.pedestrian().is_some();
+        if let Some(handoff) = i.handoff {
+            let step = s.step.ok_or(Error::Invalid)?;
+            if !pedestrian
+                || s.state != MissionState::On
+                || s.steps < 2
+                || !matches!((handoff,step), (Handoff::TakeParcel,n) if n==s.steps-2)
+                    && !matches!((handoff,step), (Handoff::HandOverParcel,n) if n==s.steps-1)
+            {
                 return Err(Error::Invalid);
             }
-            Some(seconds(limit / 60., true)?)
-        } else {
-            None
-        };
+        }
+        let minutes =
+            if s.state == MissionState::Offer && family == Some(Family::Courier) && !pedestrian {
+                let limit = i.plan.ok_or(Error::Invalid)?.dropoff_limit;
+                if !limit.is_finite() || limit < 0. {
+                    return Err(Error::Invalid);
+                }
+                Some(seconds(limit / 60., true)?)
+            } else {
+                None
+            };
         let (from, to, pay) = if s.state == MissionState::Idle {
             (empty, empty, 0)
         } else {
@@ -394,6 +458,8 @@ impl Cache {
             lang: i.lang,
             state: s.state,
             family,
+            pedestrian,
+            handoff: i.handoff,
             from,
             to,
             offer,
@@ -479,5 +545,8 @@ fn failure(lang: Lang, f: Failure) -> &'static str {
         Failure::Timeout => text(lang, "You ran out of time", "Došel ti čas"),
         Failure::Wasted => text(lang, "You ended up in hospital", "Skončilo to v nemocnici"),
         Failure::Busted => text(lang, "You were arrested", "Zatkli tě"),
+        Failure::HandoffInterrupted => {
+            text(lang, "The handoff was interrupted", "Předání se přerušilo")
+        }
     }
 }

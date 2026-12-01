@@ -1,6 +1,6 @@
 //! Source portraits.ts Dialog/talk ownership; text only, not portrait readiness.
 use sop_app::persistence::preferences::Lang;
-use sop_core::taxi_mission::{BRIEFING, COURIER_BRIEFING, Family, Plan};
+use sop_core::taxi_mission::{Family, Plan};
 use std::sync::Arc;
 
 pub const ROWS: usize = 14;
@@ -61,8 +61,8 @@ pub struct Line {
 pub struct Prepared {
     run: u64,
     lang: Lang,
-    lines: [Line; 2],
-    rows: [[String; ROWS]; 2],
+    lines: Vec<Line>,
+    rows: Vec<[String; ROWS]>,
 }
 impl Prepared {
     pub fn taxi(run: u64, plan: &Plan, lang: Lang) -> Result<Self, Error> {
@@ -85,9 +85,8 @@ impl Prepared {
         }
         Self::job_text(plan, lang)
     }
-    /// Actual Taxi/classic Courier family supplied by the existing scheduler,
-    /// never inferred from pictures or used to select/accept a job here. The
-    /// separate pedestrian handParcel briefing is not admitted by this Plan.
+    /// Actual family/recipe supplied by the scheduler, never inferred from
+    /// pictures or used to select/accept a job here. One or two Source lines.
     pub fn job_text(plan: &Plan, lang: Lang) -> Result<Self, Error> {
         for name in [&plan.from().name, &plan.to().name] {
             if name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
@@ -96,54 +95,73 @@ impl Prepared {
         }
         let from = place_name(lang, &plan.from().name);
         let to = place_name(lang, &plan.to().name);
-        let (who, name, lines) = match (plan.family(), lang) {
-            (Family::Taxi, Lang::En) => (
-                "driver",
-                "Taxi dispatch",
-                [
-                    BRIEFING[0].to_owned(),
-                    format!(
-                        "Pick the fare up at {from} and take them to {to}. What the meter says is yours. Most of it."
-                    ),
-                ],
-            ),
-            (Family::Taxi, Lang::Cs) => (
-                "driver",
-                "Dispečink taxi",
-                [
-                    "Tak ty máš jedno z našich aut. Dobře. Tak budeš jezdit pro nás.".into(),
-                    format!(
-                        "Zákazník čeká tady: {from}. Chce sem: {to}. Co ukáže taxametr, je tvoje. Většina."
-                    ),
-                ],
-            ),
-            (Family::Courier, Lang::En) => (
+        let foot = plan.pedestrian().is_some();
+        if plan.briefing().len() != if foot { 1 } else { 2 } {
+            return Err(Error::Invalid);
+        }
+        let (who, name, lines) = if foot {
+            if plan.family() != Family::Courier {
+                return Err(Error::Invalid);
+            }
+            (
                 "courier",
-                "Fofr dispatch",
-                [
-                    COURIER_BRIEFING[0].to_owned(),
-                    format!(
-                        "Pick the parcel up at {from} and get it to {to}. On foot, by bike, by car: your business. Late is ours."
-                    ),
-                ],
-            ),
-            (Family::Courier, Lang::Cs) => (
-                "courier",
-                "Dispečink Fofru",
-                [
-                    "Nová tvář? To nevadí. Fofr doveze cokoli kamkoli a nikdo se neptá jak.".into(),
-                    format!(
-                        "Balík čeká tady: {from}. Patří sem: {to}. Pěšky, na kole, autem, to je tvoje věc. Zpoždění je naše."
-                    ),
-                ],
-            ),
+                text(lang, "Fofr dispatch", "Dispečink Fofru"),
+                vec![text(lang, plan.briefing()[0], "Odesílatele poznáš podle zelené šipky. Až si zásilku vyzvedneš, šipka ti ukáže příjemce.").to_owned()],
+            )
+        } else {
+            match (plan.family(), lang) {
+                (Family::Taxi, Lang::En) => (
+                    "driver",
+                    "Taxi dispatch",
+                    vec![
+                        plan.briefing()[0].to_owned(),
+                        format!(
+                            "Pick the fare up at {from} and take them to {to}. What the meter says is yours. Most of it."
+                        ),
+                    ],
+                ),
+                (Family::Taxi, Lang::Cs) => (
+                    "driver",
+                    "Dispečink taxi",
+                    vec![
+                        "Tak ty máš jedno z našich aut. Dobře. Tak budeš jezdit pro nás.".into(),
+                        format!(
+                            "Zákazník čeká tady: {from}. Chce sem: {to}. Co ukáže taxametr, je tvoje. Většina."
+                        ),
+                    ],
+                ),
+                (Family::Courier, Lang::En) => (
+                    "courier",
+                    "Fofr dispatch",
+                    vec![
+                        plan.briefing()[0].to_owned(),
+                        format!(
+                            "Pick the parcel up at {from} and get it to {to}. On foot, by bike, by car: your business. Late is ours."
+                        ),
+                    ],
+                ),
+                (Family::Courier, Lang::Cs) => (
+                    "courier",
+                    "Dispečink Fofru",
+                    vec![
+                        "Nová tvář? To nevadí. Fofr doveze cokoli kamkoli a nikdo se neptá jak."
+                            .into(),
+                        format!(
+                            "Balík čeká tady: {from}. Patří sem: {to}. Pěšky, na kole, autem, to je tvoje věc. Zpoždění je naše."
+                        ),
+                    ],
+                ),
+            }
         };
-        let lines = lines.map(|text| Line { who, name, text });
-        let mut rows = std::array::from_fn(|_| empty_rows());
+        let lines: Vec<_> = lines
+            .into_iter()
+            .map(|text| Line { who, name, text })
+            .collect();
+        let mut rows: Vec<_> = (0..lines.len()).map(|_| empty_rows()).collect();
         for (i, line) in lines.iter().enumerate() {
             rows[i][0].push_str(line.name);
             wrap(&line.text, &mut rows[i][2..12])?;
-            rows[i][13].push_str(footer(lang, i == 0));
+            rows[i][13].push_str(footer(lang, i + 1 < lines.len()));
         }
         Ok(Self {
             run: 0,
@@ -231,7 +249,7 @@ impl State {
         }
         if key != Key::Other {
             self.line += 1;
-            if self.line == 2 {
+            if self.line == self.prepared.as_ref().expect("active prepared").lines.len() {
                 self.completion = Completion::Finished;
             } else {
                 self.refresh_footer();
@@ -244,7 +262,7 @@ impl State {
         if let Some(p) = &mut self.prepared {
             let row = &mut p.rows[self.line][13];
             row.clear();
-            row.push_str(footer(self.lang, self.line == 0));
+            row.push_str(footer(self.lang, self.line + 1 < p.lines.len()));
         }
     }
     fn check(&self, lease: &Lease) -> Result<(), Error> {
@@ -310,6 +328,7 @@ pub(crate) fn place_name(lang: Lang, name: &str) -> &str {
         "Main Station" => "Hlavní nádraží",
         "Charles Square" => "Karlovo náměstí",
         "Prague Castle" => "Pražský hrad",
+        "the marked footpath" => "vyznačená pěší cesta",
         _ => name,
     }
 }

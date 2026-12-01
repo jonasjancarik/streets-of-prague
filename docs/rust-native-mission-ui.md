@@ -1,5 +1,37 @@
 # Native taxi conversation and mission card
 
+## Pedestrian Courier presentation
+
+The generic `Prepared::job_text` / `job` path also consumes the scheduler's
+private pedestrian Courier recipe. `Plan::briefing()` is authoritative: Taxi and
+classic Courier have two actual lines; pedestrian Courier has exactly one. Cold
+preparation allocates only those one or two line/row records (no padded second
+line). The foot footer immediately says Continue/Pokračovat; one explicit
+advance finishes it. Reading/Other keys never finish a conversation, and stale
+leases still cannot close a new conversation. No dialog timer was added.
+
+The same Courier family card distinguishes `Plan::pedestrian()`, including in
+its cache key. It uses Source's short-walk offer, Meet the sender/recipient goals
+and actual Czech translations from `jobs.ts` / `cs.ts`. It keeps Core's actual
+step/time/pay/note values and accepts `Failure::HandoffInterrupted` as Source's
+interrupted-handoff outcome. This creates no actor, parcel or movement rule.
+
+`Input::handoff: Option<Handoff>` is explicit caller input, initially None in the
+two existing Runtime row adapters. Only the actual runtime's eligibility query
+may supply `TakeParcel` or `HandOverParcel`; the presentation leaf does no
+distance, actor, mode or visibility query. A supplied prompt must match an
+active pedestrian pickup/dropoff step, otherwise the row update refuses without
+changing the last display. No eligibility input produces no E prompt. Actual E
+consumption must resample eligibility at the runtime owner.
+
+Focused CPU checks use a genuine Core foot-contact plan selected on one
+controlled graph, not a forged Plan or native-world-readiness assertion. They
+cover one explicit acknowledgement, Source EN/CZ text, stale lease protection,
+same-family card cache switching, missing/wrong handoff prompt inputs, outcome
+text and allocation-free retained reads. Existing Taxi/classic two-line checks
+remain unchanged. Root owns actual sender/recipient/parcel/Main integration and
+serialized visual/game acceptance; portrait artwork remains a separate gap.
+
 This checkpoint prepares two presentation leaves for the real
 `sop_core::taxi_mission` controller. It does not install a mission host, passenger,
 movement, reward, save or Main consumer. Portrait artwork, source skyline/dialog
@@ -76,8 +108,8 @@ HTML offer progress bar, colors, portrait/skyline or touch/gamepad layout.
 
 Preparation admits at most 128 Unicode scalars per place name, no control
 characters, and the complete accepted text must fit its rows; it never silently
-truncates a mission briefing. Dialog owns two prepared 14-row buffers (256 bytes
-per row), the two bounded full-text strings, and one context Arc/lease. Full
+truncates a mission briefing. Dialog owns one or two prepared 14-row buffers (256
+bytes per row), the matching bounded full-text strings, and one context Arc/lease. Full
 text construction is cold/preflight work. Ordinary reads, non-advancing keys
 and acknowledgement/footer changes use retained storage. A finished dialog's
 bounded prepared text is retired on replacement/context drop.
