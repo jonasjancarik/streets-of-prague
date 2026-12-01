@@ -191,6 +191,7 @@ impl App {
         let picture = self.photo.picture();
         let free = |p: native_photo::Free| serde_json::json!({"x":p.x,"y":p.y,"height":p.height,"tilt":p.tilt,"heading":p.heading});
         serde_json::json!({"profile":"native_source_photo","active":self.photo.active(),"available":self.photo_available(),
+            "window_input":{"focused":self.input_focused,"occluded":self.occluded,"suspended":self.suspended,"exit_requested":self.exit_requested},
             "waiting":self.photo.waiting(),"hidden":self.photo.hidden(),"wanted":p.map(free),"picture":picture.map(free),
             "detail":self.render_detail(),"sky":picture.is_some_and(|p|p.sky()),"life_size":self.render_life_size(),
             "fov":native_photo::FOV,"near":1.,"last_export":self.photo_export,"error":self.photo_error,

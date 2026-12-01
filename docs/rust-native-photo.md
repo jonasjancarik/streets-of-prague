@@ -152,3 +152,9 @@ retry, and requires unchanged actors, Source time, scene and GPU owner throughou
 Persistent unavailability still fails. The returned receipt records the poll
 count; future persistent failures need actual window-guard diagnostics rather
 than relaxing production admission. CPU checks: `node --test scripts/rust-photo-check.test.mjs`.
+
+The next combined native build also publishes the actual focus, occlusion,
+suspension and exit-request flags under `photo.window_input`, so a persistent
+refusal can identify those live conditions. These are read-only diagnostics;
+no admission, focus, camera or gameplay behavior changes. The frozen `2a3230ba`
+does not contain these fields and is not rebuilt for this diagnostic alone.
