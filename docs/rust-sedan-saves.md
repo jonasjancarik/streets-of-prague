@@ -41,8 +41,9 @@ It uses the same source vitals/clock/season/weather and remembered-radio helpers
 Source `main.ts` resume calls `enterOrExit()` with its default `quick=true`.
 Ordinary E calls it with false. Thus the later reserved owner adoption must
 quick-seat on cold restore and use the actual timed transition for subsequent
-ordinary E/exit. The existing native default-Hatch resume still uses timed entry;
-that prior compatibility gap is separate and is not changed by this slice.
+ordinary E/exit. The earlier native default-Hatch resume used timed entry;
+its separate quick-seat correction is owned by integration and is not part of
+this helper's edits to the ordinary apply path.
 
 The full scene transaction must qualify real destination/original ground,
 preformed Sedan body, cabin/door fittings, SELF resources and the genuine reserved
@@ -58,3 +59,38 @@ original-Hatch preservation, exact loaded auto ordering and unsupported profile/
 box/paint/ram or missing-ground refusal. Live E, model/seat drawing, Physical
 driving, menu/fresh reload and GPU recovery need Root's serialized device receipt.
 No live native, GPU, browser, network or audio run is claimed here.
+
+## Owned scene candidate
+
+`native_four_wheel_scene::Ready::from_renderer(renderer, near_source)` checks the
+actual renderer/device/source-generation state and CPU near-bank identity. Its
+private identity proof is checked again against `Inputs.near`; matching numeric
+class flags alone cannot certify another prepared source. Inputs also provide
+the real Mvp, destination Ground and separate original-Hatch Ground. The actual
+DriveGraph and host CityIds supply the same budget for fresh Traffic and the
+restored player body.
+
+Preparation qualifies actual source far/near Sedan geometry, SELF rig/get-in clip
+and driver-donor bounds. A pure cabin preflight checks both source donor parities
+against the real body transform without inventing a camera or visual registration.
+The first preformed-body slice accepts scalar damage and supported lamp masks,
+and refuses nonempty blows/ram before lease allocation or auto write: dent
+deformation and dent-adjusted roof/seat fitting are not implemented for this bank.
+Typed reads and later captures still retain all those real damage fields.
+
+The helper preserves the original real Hatch and retained transform, prepares
+fresh Motion/Bridge/Traffic, constructs the genuine restored-player factory body,
+reserves its actual return slot and invokes `adopt_restored_four_wheel` with
+SOURCE_SELF. It returns one Candidate containing prepared save state, native
+owners, presentation/body inputs, retained ControlledMotion and immutable near
+source ownership. There is no storage call. Root runs only its exact auto job,
+checks the acknowledgement and resource readiness again, then installs the whole
+scene with that fresh city save/audio identity.
+
+The optional actual-asset CPU tests are ignored by default because the near bank
+is an explicit external `--near-traffic-cache` input. Run them with
+`SOP_NEAR_TRAFFIC_CACHE` pointing to the qualified bank and
+`cargo test -p sop-native --test native_four_wheel_scene --locked --offline -- --ignored`.
+Their cfg(test) CPU readiness constructor does not claim GPU readiness. Actual
+Prague assets/ground exercise one owned lease/return, no duplicate loose body,
+original Hatch, source raw/auto ordering and resource/ground/dent/identity refusal.
