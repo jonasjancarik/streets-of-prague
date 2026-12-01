@@ -1,0 +1,461 @@
+//! Source signal add/forget/gather on actual live graph owners. No render, posts,
+//! replacement world, file IO or phase clock is created here.
+use anyhow::{Result, ensure};
+use glam::{DMat4, DVec3};
+use sop_core::{
+    network::{DriveEdge, DriveGraph, Polyline, offset_line},
+    play::Ground,
+    signals::Light,
+};
+use sop_world::{MapIndex, signals::Source};
+use std::{collections::BTreeMap, mem::size_of, sync::Arc};
+const MAX_HEADS: usize = 65_536;
+const MAX_EDGES: usize = 32_768;
+const MAX_WORK: usize = 1_000_000;
+const MAX_DRAW: usize = 800;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct HeadKey {
+    pub edge: u64,
+    pub walk: bool,
+    pub ordinal: u32,
+}
+impl HeadKey {
+    pub fn render_key(self) -> Result<u64> {
+        ensure!(
+            self.edge != 0 && self.ordinal <= 65_535,
+            "signal key domain"
+        );
+        self.edge
+            .checked_mul(1 << 17)
+            .and_then(|n| n.checked_add((u64::from(self.walk) << 16) + u64::from(self.ordinal)))
+            .ok_or_else(|| anyhow::anyhow!("signal key overflow"))
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub root: [[f64; 4]; 4],
+    pub phase: Light,
+    pub walk: bool,
+    pub key: HeadKey,
+}
+#[derive(Clone, Copy)]
+pub struct View {
+    pub eye: [f64; 3],
+    /// Actual Source view radius +10, not a new placement radius policy.
+    pub radius: f64,
+    pub now_ms: f64,
+    pub clock_t: f64,
+}
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Status {
+    pub revision: Option<u64>,
+    pub edges: usize,
+    pub heads: usize,
+    pub near: usize,
+    pub drawn: usize,
+    pub pending_road: usize,
+    pub pending_height: usize,
+    pub gathers: u64,
+    pub retained_bytes: usize,
+}
+#[derive(Clone, Copy)]
+struct Head {
+    key: HeadKey,
+    point: [f64; 2],
+    heading: f64,
+    bridge: bool,
+    junction: usize,
+    phase: u8,
+    road: bool,
+}
+#[derive(Clone, Copy)]
+struct Near {
+    head: usize,
+    root: Option<[[f64; 4]; 4]>,
+}
+pub struct State {
+    source: Arc<Source>,
+    edges: BTreeMap<u64, Arc<DriveEdge>>,
+    heads: Vec<Head>,
+    staging: Vec<Head>,
+    staged_edges: Vec<Arc<DriveEdge>>,
+    near: Vec<Near>,
+    outputs: Vec<Placed>,
+    at: Option<View>,
+    gathered_radius: f64,
+    dirty: bool,
+    status: Status,
+    edge_cap: usize,
+    head_cap: usize,
+}
+fn work(work: &mut usize, n: usize) -> Result<()> {
+    *work = work
+        .checked_add(n)
+        .filter(|n| *n <= MAX_WORK)
+        .ok_or_else(|| anyhow::anyhow!("signal placement work cap"))?;
+    Ok(())
+}
+impl State {
+    pub fn new(source: Arc<Source>, index: &Arc<MapIndex>, graph: &DriveGraph) -> Result<Self> {
+        ensure!(
+            source.owns(index) && source.uses_budget(graph.budget()),
+            "signal placement map/budget owner"
+        );
+        let d = source.catalogue().definitions();
+        let head_cap = d
+            .walks
+            .iter()
+            .map(|w| w.heads.len())
+            .sum::<usize>()
+            .checked_add(d.cars.iter().map(|c| c.poles.len().max(1)).sum())
+            .ok_or_else(|| anyhow::anyhow!("signal head count overflow"))?;
+        let edge_cap = d.cars.len() + d.walks.len();
+        ensure!(
+            head_cap <= MAX_HEADS && edge_cap <= MAX_EDGES,
+            "signal placement counts"
+        );
+        let mut heads = Vec::new();
+        heads.try_reserve_exact(head_cap)?;
+        let mut staging = Vec::new();
+        staging.try_reserve_exact(head_cap)?;
+        let mut staged_edges = Vec::new();
+        staged_edges.try_reserve_exact(edge_cap)?;
+        let mut near = Vec::new();
+        near.try_reserve_exact(MAX_DRAW)?;
+        let mut outputs = Vec::new();
+        outputs.try_reserve_exact(MAX_DRAW)?;
+        let state = Self {
+            source,
+            edges: BTreeMap::new(),
+            heads,
+            staging,
+            staged_edges,
+            near,
+            outputs,
+            at: None,
+            gathered_radius: 0.,
+            dirty: true,
+            status: Status::default(),
+            edge_cap,
+            head_cap,
+        };
+        ensure!(
+            state.retained_bytes() <= MAX_BYTES,
+            "signal placement storage cap"
+        );
+        Ok(state)
+    }
+    fn check(&self, graph: &DriveGraph, index: &Arc<MapIndex>) -> Result<()> {
+        ensure!(
+            self.source.owns(index) && self.source.uses_budget(graph.budget()),
+            "signal placement foreign map/budget"
+        );
+        Ok(())
+    }
+    /// Cold actual Navigation revision. Existing heads keep Source arrival order.
+    pub fn sync_graph(&mut self, graph: &DriveGraph, revision: u64) -> Result<()> {
+        ensure!(
+            self.source.uses_budget(graph.budget()),
+            "signal placement foreign budget"
+        );
+        if self.status.revision == Some(revision) {
+            return Ok(());
+        }
+        // Retirement releases only our actual Arc owners, not graph references.
+        self.edges.retain(|_, edge| {
+            graph
+                .get(&edge.raw().id)
+                .is_some_and(|live| Arc::ptr_eq(live, edge))
+        });
+        self.heads.retain(|h| self.edges.contains_key(&h.key.edge));
+        self.near.clear();
+        self.outputs.clear();
+        self.dirty = true;
+        self.register(graph, graph.edges())?;
+        self.status.revision = Some(revision);
+        Ok(())
+    }
+    /// Explicit receipt seam, if the caller already owns actual install order.
+    pub fn register(&mut self, graph: &DriveGraph, edges: &[Arc<DriveEdge>]) -> Result<()> {
+        let result = self.register_inner(graph, edges);
+        if result.is_err() {
+            self.staging.clear();
+            self.staged_edges.clear();
+        }
+        result
+    }
+    fn register_inner(&mut self, graph: &DriveGraph, edges: &[Arc<DriveEdge>]) -> Result<()> {
+        ensure!(
+            self.source.uses_budget(graph.budget()),
+            "signal placement foreign budget"
+        );
+        self.staging.clear();
+        self.staged_edges.clear();
+        let mut effort = 0;
+        for e in edges {
+            work(&mut effort, 1)?;
+            ensure!(
+                graph.owns_edge(e) && graph.get(&e.raw().id).is_some_and(|v| Arc::ptr_eq(v, e)),
+                "signal placement non-live edge"
+            );
+            let id = e.serial().0;
+            if e.raw().tunnel || self.edges.contains_key(&id) {
+                continue;
+            }
+            let cat = self.source.catalogue();
+            let car = cat.signal(&e.raw().id);
+            let walks = cat.walk(&e.raw().id);
+            if car.is_none() && walks.is_none() {
+                continue;
+            }
+            work(&mut effort, self.staged_edges.len())?;
+            if self.staged_edges.iter().any(|v| Arc::ptr_eq(v, e)) {
+                continue;
+            }
+            let start = self.staging.len();
+            let needed =
+                walks.map_or(0, |w| w.heads.len()) + car.map_or(0, |c| c.poles.len().max(1));
+            work(&mut effort, needed)?;
+            ensure!(
+                self.heads.len() + start + needed <= self.head_cap,
+                "signal head cap"
+            );
+            ensure!(
+                self.edges.len() + self.staged_edges.len() < self.edge_cap,
+                "signal edge cap"
+            );
+            if let Some(w) = walks {
+                for (ordinal, h) in w.heads.iter().enumerate() {
+                    self.staging.push(Head {
+                        key: HeadKey {
+                            edge: id,
+                            walk: true,
+                            ordinal: ordinal as u32,
+                        },
+                        point: h.point,
+                        heading: h.heading,
+                        bridge: e.raw().bridge,
+                        junction: h.junction,
+                        phase: h.phase,
+                        road: false,
+                    });
+                }
+            }
+            if let Some(c) = car {
+                ensure!(e.raw().pts.len() <= 16_384, "signal offset point cap");
+                work(&mut effort, e.raw().pts.len() * 4)?;
+                let line = Polyline::new(offset_line(&e.raw().pts, e.raw().width / 2. + 0.6))?;
+                let p = line.at(line.length() - c.stop);
+                for ordinal in 0..c.poles.len().max(1) {
+                    self.staging.push(Head {
+                        key: HeadKey {
+                            edge: id,
+                            walk: false,
+                            ordinal: ordinal as u32,
+                        },
+                        point: c.poles.get(ordinal).copied().unwrap_or([p.x, p.y]),
+                        heading: p.ang,
+                        bridge: e.raw().bridge,
+                        junction: c.junction,
+                        phase: c.phase,
+                        road: c.poles.is_empty() && !e.raw().bridge,
+                    });
+                }
+            }
+            ensure!(
+                self.heads.len() + self.staging.len() <= self.head_cap,
+                "signal head cap"
+            );
+            for h in &self.staging[start..] {
+                h.key.render_key()?;
+            }
+            self.staged_edges.push(e.clone());
+        }
+        for e in self.staged_edges.drain(..) {
+            self.edges.insert(e.serial().0, e);
+        }
+        if !self.staging.is_empty() {
+            self.heads.append(&mut self.staging);
+            self.dirty = true;
+        }
+        Ok(())
+    }
+    pub fn forget(&mut self, edges: &[Arc<DriveEdge>]) {
+        for e in edges {
+            if self
+                .edges
+                .get(&e.serial().0)
+                .is_some_and(|v| Arc::ptr_eq(v, e))
+            {
+                self.edges.remove(&e.serial().0);
+                self.dirty = true;
+            }
+        }
+        self.heads.retain(|h| self.edges.contains_key(&h.key.edge));
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>() + (self.heads.capacity()+self.staging.capacity())*size_of::<Head>()
+            + self.staged_edges.capacity()*size_of::<Arc<DriveEdge>>()
+            // Conservative BTreeMap node/control/allocator reservation, not the
+            // already-charged graph edge allocations or shared Source table.
+            + self.edge_cap*128 + self.near.capacity()*size_of::<Near>()
+            + self.outputs.capacity()*size_of::<Placed>()
+    }
+    pub fn status(&self) -> Status {
+        Status {
+            edges: self.edges.len(),
+            heads: self.heads.len(),
+            retained_bytes: self.retained_bytes(),
+            ..self.status
+        }
+    }
+    pub fn update(
+        &mut self,
+        graph: &DriveGraph,
+        index: &Arc<MapIndex>,
+        ground: &impl Ground,
+        view: View,
+        emit: &mut dyn FnMut(&Placed),
+    ) -> Result<Status> {
+        self.check(graph, index)?;
+        ensure!(
+            view.eye.iter().all(|n| n.is_finite())
+                && view.radius.is_finite()
+                && view.radius >= 0.
+                && view.radius <= 1e6
+                && view.now_ms.is_finite()
+                && view.clock_t.is_finite(),
+            "signal view/time domain"
+        );
+        let [x, _, z] = view.eye;
+        let y = -z;
+        let keep = self.at.is_some_and(|a| {
+            sop_core::interaction::distance(x - a.eye[0], y + a.eye[2]) < 25.
+                && view.radius + 25. <= self.gathered_radius
+                && view.radius > a.radius * 0.6
+                && view.now_ms - a.now_ms < 3000.
+        });
+        self.status.pending_height = 0;
+        let mut effort = 0;
+        if self.dirty || !keep || self.near.iter().any(|n| n.root.is_none()) {
+            self.status.pending_road = 0;
+            self.near.clear();
+            let r = view.radius * 1.25 + 40.;
+            // Source cars filter followed by walks filter, then slice(0,800).
+            for walk in [false, true] {
+                for (i, h) in self.heads.iter_mut().enumerate() {
+                    work(&mut effort, 1)?;
+                    if h.key.walk != walk {
+                        continue;
+                    }
+                    if h.road {
+                        let (nx, ny) = (h.heading.sin(), -h.heading.cos());
+                        let mut last = -1.;
+                        let mut s = 0.;
+                        let mut missing = false;
+                        while s < 16. && s - last <= 4. {
+                            work(&mut effort, 1)?;
+                            match ground.road_at(h.point[0] + nx * s, h.point[1] + ny * s) {
+                                Some(true) => last = s,
+                                Some(false) => {}
+                                None => {
+                                    missing = true;
+                                    break;
+                                }
+                            }
+                            s += 0.5;
+                        }
+                        if missing {
+                            self.status.pending_road += 1;
+                            continue;
+                        }
+                        if last >= 0. {
+                            h.point[0] += nx * (last + 1.);
+                            h.point[1] += ny * (last + 1.);
+                        }
+                        h.road = false;
+                    }
+                    if (h.point[0] - x).abs() >= r
+                        || (h.point[1] - y).abs() >= r
+                        || self.near.len() == MAX_DRAW
+                    {
+                        continue;
+                    }
+                    self.near.push(Near {
+                        head: i,
+                        root: None,
+                    });
+                }
+            }
+            self.at = Some(view);
+            self.gathered_radius = r;
+            self.dirty = self.status.pending_road > 0;
+            self.status.gathers = self.status.gathers.saturating_add(1);
+            for n in &mut self.near {
+                let h = self.heads[n.head];
+                if !ground.ready(h.point[0], h.point[1]) {
+                    continue;
+                }
+                let height = if h.bridge {
+                    ground.height(h.point[0], h.point[1])
+                } else {
+                    ground.terrain_height(h.point[0], h.point[1])
+                };
+                if !height.is_finite() {
+                    continue;
+                }
+                let angle = (-h.heading.cos()).atan2(h.heading.sin());
+                n.root = Some(
+                    DMat4::from_rotation_translation(
+                        glam::DQuat::from_rotation_y(angle),
+                        DVec3::new(h.point[0], height, -h.point[1]),
+                    )
+                    .to_cols_array_2d(),
+                );
+            }
+        }
+        self.outputs.clear();
+        for n in &self.near {
+            let Some(root) = n.root else {
+                self.status.pending_height += 1;
+                continue;
+            };
+            let h = self.heads[n.head];
+            if !ground.ready(h.point[0], h.point[1]) {
+                self.status.pending_height += 1;
+                self.dirty = true;
+                continue;
+            }
+            let current_height = if h.bridge {
+                ground.height(h.point[0], h.point[1])
+            } else {
+                ground.terrain_height(h.point[0], h.point[1])
+            };
+            // A changed/retired CPU surface invalidates the cached placement;
+            // never display a remembered finite matrix over unavailable data.
+            if !current_height.is_finite() || current_height != root[3][1] {
+                self.status.pending_height += 1;
+                self.dirty = true;
+                continue;
+            }
+            let phase = self
+                .source
+                .catalogue()
+                .light(h.junction, h.phase, view.clock_t)?;
+            self.outputs.push(Placed {
+                root,
+                phase,
+                walk: h.key.walk,
+                key: h.key,
+            });
+        }
+        self.status.near = self.near.len();
+        self.status.drawn = self.outputs.len();
+        for p in &self.outputs {
+            emit(p);
+        }
+        Ok(self.status())
+    }
+}
