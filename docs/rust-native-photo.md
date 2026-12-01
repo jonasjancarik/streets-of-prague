@@ -89,3 +89,35 @@ retire/reload after becoming ready. Load/restore and mission interests remain
 separate. Current-scene authentication refuses stale Photo interests before
 publication; outside-map target terrain remains waiting instead of becoming
 invented support. No resident/CPU allowance or radius is increased.
+## Connected native route, 1 December
+
+Immutable `2bb49d77` (source `a34f7b09`) passes the combined ordinary route at
+`rust-playable-route/1796159295728-27320`. Seven selected Photo sky-threshold,
+oblique bar, clean export, hidden bar, recreated clean frame, restored100m
+overhead and returned pedestrian-eye views were reviewed. Genuine detailed
+facades remain visible in the oblique image; the full960×640 PNG has no HUD or
+minimap, no diagnostic sidecar and refuses overwrite without changing its bytes.
+The recorded path is Windows' canonical extended path to that same actual file.
+
+Real controls preserve actors/Wallet/mission sequence while held, restore Source
+HH:mm and prior pause, retain the active Photo over GPU recreation, and return to
+ordinary walking/Physical2_1→2_2 driving/settings/save/fresh resume. The full
+combined route has zero collisions. Source radius2/far-camera coverage, active
+BikeShare minute-rewind billing, physical keyboard/dialog and broader Source
+appearance remain separate limits.
+
+Visual review found a real UI defect: the shared bitmap font did not draw the
+selected row's `>` chevron. Runtime fix `6a8cb313` is integrated with affected
+HUD/strict checks, but this frozen executable predates it. Photo controls/export
+and lifecycle pass; final cursor-visible UI acceptance awaits a new candidate.
+
+The earlier same-binary receipts remain failed observer evidence:
+`1796159066253-34888` expected a returned refusal although the command client
+rejects error responses; `1796159135987-29420` compared a literal path against
+its Windows extended-path form; `1796159204024-7632` passes Photo but fails the
+following asphalt observer's absent capture-ground field. The script corrections
+keep native admission, canonical ownership and overwrite protection intact.
+
+The combined check advances219.367 simulated seconds in11.751 command seconds,
+about18.7×, with fixed1/60s physics and explicit held Photo commands. It is muted
+correctness evidence, not FPS/audio or complete Photo/platform qualification.

@@ -212,6 +212,21 @@ preserved. Focused native, strict native and shared Wasm checks pass. Physical
 hardware and complete input parity remain open; the Courier/Taxi receipts above
 predate this controller change.
 
+The compatible [Photo controls/export](rust-native-photo.md#connected-native-route-1-december)
+and [Source road asphalt](rust-native-asphalt.md#connected-native-qualification-1-december)
+pass together on immutable `2bb49d77`/source `a34f7b09`, receipt
+`1796159295728-27320`: clean full960×640 PNG, actual camera/time restoration,
+ordinary streamed Physical return, GPU recovery and save/fresh resume, with zero
+collisions. Fifteen unique selected images were reviewed: seven Photo, three
+asphalt, three Home shade and two shared lifecycle views. Missing Photo selection
+chevron is a real UI defect; the small shared-font fix is integrated for the next
+candidate, so cursor-visible Photo sign-off remains open. Actual asphalt Eye
+submits48 draws/0 fallback; clear-noon appearance is accepted within the documented
+partial ground-pass scope. Wet/snow, wider coverage, hardware, audio and expanded
+performance gates stay open. Commands run about18.7×; three observer failures
+remain preserved. Next independent lanes are paid Metro/arrival foundations,
+surveyed pavement mosaic, and held R1 neighbor publication/retirement.
+
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
 | R1: streamed colliders and loose bodies | Bounded Home contact/sleep, GPU retention, Source reconstruction and larger fine-facade profile qualified; real2_2 indexed bridge producer prepared | Live held atomic neighbor replacement/independent retirement, sleeping support across traversal, TIN/tunnels, broader contacts and interpolation |

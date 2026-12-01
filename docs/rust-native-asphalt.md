@@ -109,3 +109,26 @@ actual on-foot Eye view; missing fields refuse rather than defaulting to zero.
 No native or shader change is needed for this correction. The actual run had
 48 asphalt Eye draws and zero fallback; full visual/lifecycle review remains
 Root-owned and the earlier failed receipt is preserved.
+## Connected native qualification, 1 December
+
+Combined receipt `rust-playable-route/1796159295728-27320` passes on immutable
+`2bb49d77`/source `a34f7b09`. Five selected actual-road TPV/Eye/normal overhead,
+GPU-recreated TPV and fresh-resumed TPV images were reviewed. Aggregate/wear is
+visible at pedestrian height and normal TPV, with the far branch at100m. No
+missing road, visible seam or broken normal appears in these selected views.
+Plain paving, coarse distant geometry, local lighting and the documented
+relief/sky-view/scene-lamp mirror gaps remain unqualified.
+
+Actual submitted asphalt draws are44 TPV,48 Eye,8 overhead and51 each after GPU
+recreation/fresh resume, all zero fallback. The ready bank reports208 resident
+asphalt chunks,6,291,504B retained CPU and8,388,654B GPU. Counts are actual work,
+not performance gains. The Photo image/export uses its separate Source street
+policy while retaining real fine facade detail; the Home contact shade regression
+also passes in five reviewed views, with the neighboring optional refusal intact.
+
+The full ordinary walking/timed boarding/Physical streamed return/settings/
+GPU/save/fresh route has zero collisions. Commands advance219.367 simulated
+seconds in11.751 command seconds, about18.7×; this muted fixed-step run qualifies
+neither audio nor frame time. Source wet/snow/rain appearances need their own
+visible checks; the accepted images are the genuine clear-noon profile. Earlier
+observer failures remain unchanged rather than being relabeled passes.
