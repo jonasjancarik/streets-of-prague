@@ -14,6 +14,7 @@ import {cruiseStepCount} from './rust-driving-controls.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
+const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 // Source presentation may ease door angles while street bodies are held.
 export function heldBody(car){const {door,...body}=car;return body;}
 export const ENTRANCE=[-4022,3466.9],DESTINATION=[-3536.7,3222.4];
@@ -42,24 +43,64 @@ export async function approachGoals(data,index,car){
   const goals=[];for(let d=150;d<way.line.length;d+=150){const p=way.line.at(d);goals.push([p.x,p.y]);}goals.push(way.line.pts.at(-1));assert(goals.length<=64);
   return{goals,inputs,length:way.line.length,edges:way.edges.map(e=>e.id),endpoint:way.line.pts.at(-1)};
 }
-async function drive(c,goal,ordinal){const {call,step,mark,recordRoute}=c;let s=await call({op:'status'}),way,segment=1,cursor,best=0,stalled=0,steps=0,queries=0,direction=0,stop=false;const began=Date.now(),records=[],controls=[];
+// Requeries can start behind the actual car after Source junction trimming.
+// Bind to the actual local prefix, never reset blindly onto a tiny first cusp
+// or jump to a later loop. The existing7m corridor remains unchanged.
+export function incomingCursor(s,way){let best;
+  for(let i=1;i<way.points.length&&way.stations[i-1]<=30;i++){
+    const a=way.points[i-1],b=way.points[i],dx=b[0]-a[0],dy=b[1]-a[1],den=dx*dx+dy*dy;if(!den)continue;
+    const t=Math.max(0,Math.min(1,((s.game.car.x-a[0])*dx+(s.game.car.y-a[1])*dy)/den)),station=way.stations[i-1]+t*(way.stations[i]-way.stations[i-1]),point=[a[0]+dx*t,a[1]+dy*t],cross_track=Math.hypot(s.game.car.x-point[0],s.game.car.y-point[1]);
+    if(station<=30&&(!best||cross_track<best.cross_track))best={segment:i,station,cross_track,point,corridor:cross_track<=7};
+  }
+  assert(best?.corridor,`new native route has no genuine local driving corridor: ${JSON.stringify(best)}`);return best;
+}
+export function incomingDirection(s,way,cursor){let left=6,point=cursor.point;
+  for(let i=cursor.segment;i<way.points.length;i++){const end=way.points[i],d=Math.hypot(end[0]-point[0],end[1]-point[1]);if(d>=left){point=point.map((v,k)=>v+(end[k]-v)*left/d);break;}left-=d;point=end;}
+  assert(Math.hypot(point[0]-cursor.point[0],point[1]-cursor.point[1])>1e-8,'actual route has no forward local tangent');
+  return{direction:routeDirection(s,[cursor.point,point]),heading:Math.atan2(point[1]-cursor.point[1],point[0]-cursor.point[0])};
+}
+async function alignOrdinary(s,heading,first,{advance,mark,ordinal}){
+  originalHatch(s);const initial={x:s.game.car.x,y:s.game.car.y,h:s.game.car.h},dx=first[0]-initial.x,dy=first[1]-initial.y;
+  // Turn toward the actual lane, rather than into the opposite roadside. This
+  // reuses the already-qualified playable-route three-point feedback: ordinary
+  // throttle/steer/brake only, with each real1/60 body state observed.
+  const side=Math.cos(initial.h)*dy-Math.sin(initial.h)*dx,sign=Math.abs(side)>.2?Math.sign(side):Math.sign(wrap(heading-initial.h))||1;
+  const total=(sign*wrap(heading-initial.h)+Math.PI*2)%(Math.PI*2);assert(total>Math.PI/2&&total<Math.PI*1.25,'bounded initial lane-alignment angle');
+  let turned=0,last=initial.h,steps=0;const rows=[];
+  async function move(input){const before=s;s=await advance(input,1);steps++;originalHatch(s);assert(!s.game.paused&&s.ground_ready&&!s.blocked);assert(Math.hypot(s.game.car.x-initial.x,s.game.car.y-initial.y)<12,'ordinary alignment left its bounded initial support area');turned+=sign*wrap(s.game.car.h-last);last=s.game.car.h;assert(turned>-.2,'ordinary alignment turned against actual lane');if(rows.length<96&&(steps%30===0||s.game.collisions!==before.game.collisions))rows.push({steps,input,point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,turned,speed:speed(s),collisions:s.game.collisions});}
+  for(const [target,direction]of[[total*1.2/Math.PI,1],[total*2.5/Math.PI,-1],[total,1]]){
+    let best=turned,stalled=0;for(let n=0;n<2400&&turned<target;n++){
+      const car=s.game.car,forward=car.vx*Math.cos(car.h)+car.vy*Math.sin(car.h);
+      await move({throttle:Math.max(-.5,Math.min(.5,(direction*.75-forward)*1.2)),steer:sign*direction});
+      if(turned>best+.005){best=turned;stalled=0;}else stalled++;assert(stalled<600,'ordinary lane-alignment manoeuvre obstructed');
+    }
+    assert(turned>=target,'bounded ordinary lane alignment did not turn');
+    for(let n=0;n<180;n++)await move({handbrake:true});assert(speed(s)<.1,'ordinary lane-alignment stop incomplete');
+  }
+  assert(Math.abs(wrap(s.game.car.h-heading))<.15,'ordinary lane alignment did not face the genuine native tangent');
+  const result={initial,heading,first,sign,total,turned,steps,rows,finish:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h}};mark(`metro-road-${ordinal}-ordinary-alignment`,{...s,metro_approach:result});return{s,result};
+}
+async function drive(c,goal,ordinal){const {call,step,mark,recordRoute}=c;let s=await call({op:'status'}),way,segment=1,cursor,best=0,stalled=0,steps=0,queries=0,direction=0,stop=false;const began=Date.now(),records=[],controls=[],alignments=[];
+  const advance=async(input,count)=>{s=await step(input,count);steps+=count;return s;};
   try{while(true){assert(Date.now()-began<120000&&steps<18000&&queries<256,'bounded ordinary Metro road approach');originalHatch(s);assert(!s.game.paused&&!s.metro_trip.active);
     if(!way||s.navigation.revision!==way.revision){const clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});queries++;records.push({...routeSummary(s.drive_route),...recordRoute(s.drive_route)});assert.equal(s.progress.clock,clock);
       if(['missing','unready'].includes(s.drive_route?.state)){s=await step({handbrake:true},6);steps+=6;await sleep(10);continue;}
-      way=usableWay(s,goal,12);segment=1;direction=routeDirection(s,way.points);const b=s.game.car;stop=direction*(b.vx*Math.cos(b.h)+b.vy*Math.sin(b.h))<-.1;cursor=routeProgress(s,way,segment);segment=cursor.segment;best=cursor.station;stalled=0;}
+      way=usableWay(s,goal,12);cursor=incomingCursor(s,way);segment=cursor.segment;const handoff=incomingDirection(s,way,cursor);direction=handoff.direction;
+      if(ordinal===0&&direction===-1&&alignments.length===0){const turned=await alignOrdinary(s,handoff.heading,cursor.point,{advance,mark,ordinal});s=turned.s;alignments.push(turned.result);way=undefined;continue;}
+      const b=s.game.car;stop=direction*(b.vx*Math.cos(b.h)+b.vy*Math.sin(b.h))<-.1;best=cursor.station;stalled=0;}
     cursor=routeProgress(s,way,segment);segment=cursor.segment;
     if(way.length-cursor.station<1.6&&Math.hypot(s.game.car.x-way.points.at(-1)[0],s.game.car.y-way.points.at(-1)[1])<2){if(speed(s)<.1)break;s=await step({handbrake:true},1);steps++;continue;}
     if(stop){s=await step({handbrake:true},1);steps++;stop=speed(s)>.1;continue;}
     const control=routeControl(s,segment,way.points,direction,way.length-cursor.station<30);if(control.reached){assert(segment+1<way.points.length,'actual road ended before accepted stop');segment++;continue;}
     const count=cruiseStepCount(s,way.points[segment],control.input,way.length-cursor.station<30?1:6);s=await step(control.input,count);steps+=count;
     cursor=routeProgress(s,way,segment);segment=cursor.segment;if(cursor.station>best+.1){best=cursor.station;stalled=0;}else stalled+=count;
-    if(controls.length<48&&steps%60<count)controls.push({steps,segment,cursor,input:control.input,point:[s.game.car.x,s.game.car.y],speed:speed(s)});
+    if(steps%60<count){if(controls.length===48)controls.shift();controls.push({steps,segment,direction,cursor,input:control.input,point:[s.game.car.x,s.game.car.y],speed:speed(s),collisions:s.game.collisions});}
     assert(stalled<600,`ordinary Metro approach obstructed ${JSON.stringify({ordinal,cursor,point:[s.game.car.x,s.game.car.y],speed:speed(s)})}`);
-  }}finally{mark(`metro-road-${ordinal}`,{...s,metro_approach:{goal,steps,queries,records,cursor,controls}});}return{goal,steps,queries,records};}
+  }}finally{mark(`metro-road-${ordinal}`,{...s,metro_approach:{goal,steps,queries,records,cursor,controls,alignments}});}return{goal,steps,queries,records,alignments};}
 export async function observeMetro(c,{data,index}){const {call,step,mark,shot,recordWalkRoute,recover}=c;let s=await call({op:'status'});assert(!s.game.driving);const money=s.progress.money;
   const foot=(goal,label,arrived,endpointGap=1.5)=>walkSourceRoute(c,{goal,label,arrived,endpointGap,guard:v=>{assert(!v.metro_trip.active);}});
   const door=nearestFrontDoor(s);await foot(door,'metro-original-door',v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45);s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);originalHatch(s);
-  const source=await approachGoals(data,index,s.game.car),roads=[];for(let i=0;i<source.goals.length;i++)roads.push(await drive(c,source.goals[i],i));
+  const source=await approachGoals(data,index,s.game.car),roads=[];mark('metro-pinned-actual-road-goals',{...s,metro_approach:{source}});for(let i=0;i<source.goals.length;i++)roads.push(await drive(c,source.goals[i],i));
   s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);assert(!s.game.driving&&!s.game.boarding.play);let hatch=structuredClone(s.game.car);const hatchKey=s.player_vehicle.key;
   const rows=s.metro?.placements;assert(Array.isArray(rows),'actual retained entrance placements absent');let entrance=rows.filter(p=>p.placed&&!p.gone&&Math.hypot(p.point[0]-ENTRANCE[0],p.point[1]-ENTRANCE[1])<=31).sort((a,b)=>Math.hypot(a.point[0]-ENTRANCE[0],a.point[1]-ENTRANCE[1])-Math.hypot(b.point[0]-ENTRANCE[0],b.point[1]-ENTRANCE[1]))[0];assert(entrance,'genuine Malostranska entrance placement is unready');
   const walk=await foot(entrance.point,'metro-entrance',v=>Math.hypot(v.game.walker.x-entrance.point[0],v.game.walker.y-entrance.point[1])<3,2.5);await shot('metro-entrance-eye','eye');await shot('metro-entrance-top','overhead');
@@ -77,4 +118,9 @@ export async function observeMetro(c,{data,index}){const {call,step,mark,shot,re
   await shot('metro-arrival-eye','eye');await shot('metro-arrival-top','overhead');return{completed:true,expected_money:money-46,source,roads,walk,plan,held,hatch,hatch_key:hatchKey,arrival:metro(s).last_arrival,clock:s.progress.clock};
 }
 export async function selfTest(){const m={profile:'native_known_paid_source_metro',requested:true,source_ready:true,fault:null,error:null,gpu_error:null,epoch:1};assert.equal(metro({metro_trip:m,pause_menu:{scene_epoch:1}}),m);assert.throws(()=>metro({metro_trip:{...m,fault:'actual'},pause_menu:{scene_epoch:1}}));
+  // Actual failed1796166149358 handoff: a new short opposite-facing curve9m
+  // ahead is not an authorized local cursor. Never drive it for600bad steps.
+  const failed={game:{car:{x:-4126.9908478411335,y:2396.5886349800585,h:-1.5015888924391192}}},bad={points:[[-4128.503092082485,2405.48061980756],[-4128.407857452982,2405.020410188483],[-4124.174489383392,2403.67835565631]],stations:[0,.4699601346364025,5.168555632282115]};assert.throws(()=>incomingCursor(failed,bad),/no genuine local driving corridor/);
+  const current={game:{car:{x:0,y:8,h:Math.PI/2}}},prefix={points:[[0,0],[0,2],[0,20]],stations:[0,2,20]},anchor=incomingCursor(current,prefix);assert.equal(anchor.segment,2);assert.equal(anchor.station,8);assert.equal(incomingDirection(current,prefix,anchor).direction,1);
+  const backwards={game:{car:{x:0,y:0,h:Math.PI/2}}},south={points:[[0,0],[0,-30]],stations:[0,30]};assert.equal(incomingDirection(backwards,south,incomingCursor(backwards,south)).direction,-1);
   const index=JSON.parse(readFileSync(join(root,'public/data/praha_now/index.json')));const p=await approachGoals(join(root,'public/data/praha_now'),index,{x:-4191.7086831193865,y:2248.0276864637276,h:0});assert(p.goals.length>1&&p.length>1000&&p.inputs.length<=128);assert(Math.hypot(...p.endpoint.map((v,i)=>v-ENTRANCE[i]))<200);return p;}

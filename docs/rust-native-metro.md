@@ -228,3 +228,37 @@ The actual-data observer preflight passes without starting a game/device. Paid
 live journey/arrival, audio, off-map destinations, no-ticket inspection, full
 Source Crowd density and complete Source world parity remain unqualified until
 their corresponding real consumers/device evidence exist.
+
+## First live approach failure and observer repair
+
+Preserved receipt1796166149358-16328 on immutable db312198/sourcea277 stops
+before ticket entry. It records8186 fixed steps/136.4333simulation seconds,
+83actual contact notifications and zero damage. Ground was ready; the car was
+moving0.849m/s when the station-based obstruction guard fired. No Metro ticket,
+ride or arrival acceptance is claimed by this failed attempt.
+
+The genuine parked Hatch faces north on the actual one-way southbound Zborovská
+record25674673>25674684>0 (Praha52_61, width3.75m). The external driver had backed
+along its first two legs. Revision41 then returned a tiny south-facing junction
+curve whose first point was9m ahead of the actual reversing car. Resetting to
+segment1 and switching direction from that tiny tangent steered away, while the
+cursor remained at station0.47. This is observer control/handoff behavior, not
+evidence of an unavailable terrain tile or a broken Metro runtime.
+
+The observer now uses the established playable-route low-speed three-point
+feedback to align the SAME Hatch with the actual first native route tangent,
+then reissues the SAME picked goal with the genuinely changed physical heading.
+Only ordinary throttle/steer/brake are sent; every1/60 state is observed and real
+support, bounded displacement, heading progress and stopping remain guarded.
+The original picked Source road goals are pinned before this manoeuvre.
+
+Every subsequent incoming native Way is anchored to the actual car's closest
+local prefix (Source30m start-query window), retaining the existing7m corridor.
+Direction comes from its real forward6m polyline lookahead, not an arbitrary
+tiny first cusp. A path without that real local corridor now refuses before
+steering. The2m real-road-end stop, endpoint gap, query/step bounds and600step
+true-stall guard are unchanged. A focused check uses the actual failed short
+curve, prefix reacquisition and initial opposite-facing lane. Diagnostics retain
+the pinned road goals, actual alignment trajectory and the LAST48 control rows,
+so a subsequent failure includes its real handoff instead of only early rows.
+Root owns the same-binary rerun; this repair alone is not device qualification.
