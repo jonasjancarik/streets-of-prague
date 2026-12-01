@@ -47,3 +47,32 @@ requests nor changes the audio context clock. This proves parameter submission,
 not audible device output. The integration owner still owns ordinary pause →
 edit/mute → resume → fresh-launch persistence and actual listening/readability.
 No device, GPU, performance measurement or expanded precision corpus was run.
+
+## Installed native checkpoint, 1 December
+
+Root supplies the cached panel language at startup and through the ordinary paused
+Language action. Release executable
+`44d8edd9e344af443b2d86e1013471ff950738aeeae977193fcfb04c8eb07292`
+from `5f3e0597` passes local route receipt
+`docs/evidence/rust-playable-route/1796097758082-37324` with
+`--fast --audio-range-check --menu-lang=cs --wire-check --cockpit-check --device-loss`.
+Ordinary F10/arrow controls reach the 200% cap, step down by five points and store
+150% without advancing the paused game. A fresh process reads 150%, then Right
+changes it to 155% rather than collapsing it to 100%. Canonical mix storage and
+the previous pause state are retained. The complete walking/Physical driving,
+streamed tiles, wire views, cockpit, language/save/menu/reload and GPU checks pass.
+
+Czech settings and actual `150 %`/`155 %` glyphs were visually reviewed. The font
+previously omitted percent; Root added that glyph while preserving the original
+frozen fixture for all preexisting glyphs. The four affected HUD checks, strict
+native all-target Clippy and release build pass. This run uses forced mute and
+accelerated fixed steps; it does not qualify audible output or performance.
+
+Earlier receipt `1796097405945-37516` remains failed: its stable-view wire assertion
+ran while a view switch was requesting additional optional tiles. The observer now
+waits, with a bounded deadline, for actual requested collision/coarse work and wire
+uploads to converge before a qualification capture. It does not mark unready rows
+ready, skip physics or remove the wire assertion. The next receipt
+`1796097485975-47924` passes on the unchanged earlier executable; its semantic
+settings checks predate the visible percent correction above. Existing failures
+and artifacts remain unchanged.

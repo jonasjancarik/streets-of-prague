@@ -340,3 +340,32 @@ launch, browser, GPU run, build, download or release claim accompanies this slic
 At that component handoff the 59cb ZIP and its receipts were unchanged and no
 new binary was used. The integration owner subsequently completed the separate
 ffc0 artifact and launcher check recorded above; the earlier ZIP remains intact.
+
+## Van, cockpit and sound-settings preview, 1 December
+
+The next local preview freezes executable
+`44d8edd9e344af443b2d86e1013471ff950738aeeae977193fcfb04c8eb07292`
+from `5f3e0597fe3e315b50e482905e6c8200127a146d`. It includes the genuine owned
+base Van, Hatch/Sedan native cockpit adaptation, ordinary language selection and
+English/Czech sound settings with the source 0–200% range and visible percent
+glyph. Van remains on the existing chase camera. The separate Van/Sedan lifecycle
+and full streamed-route receipts are linked in their feature documents; this
+launcher check does not claim that every class is naturally available in traffic.
+
+Local ZIP: `.codex-attachments/portable-native-20261201-44d8/Streets of Prague (native 44d8) & Van.zip`.
+It is 37,960,305 bytes, SHA-256
+`184645e86e751ff27c4940aa363d645a80ac1efb64c00a4502404b2160d313f1`.
+The 182 payload files total 138,147,469 bytes; manifest SHA-256 is
+`eeb4a3b2e1da018877feb29a2cbe4122c02e989c323b0798bcaa1de637bde453`.
+The same facade, near-traffic and complete formed-Sedan inputs are included.
+
+Actual extracted-folder receipt
+`docs/evidence/rust-portable-smoke/1796097861415-26096` passes real quoted
+`play.cmd`/`play-city-life.cmd` launches from a fresh path containing spaces,
+parentheses and an ampersand, with only packaged assets/profile and a narrow PATH.
+Walking, ordinary timed E, Physical driving/braking, local manual save and the same
+launcher's quick resume pass. All three owned launcher processes exit0 cleanly;
+five TPV/overhead captures were reviewed. Manifest and payload verify unchanged
+after play. This muted accelerated run is not audible/FPS, clean-machine or public
+release qualification. Existing licence/source/signing/platform gaps remain;
+older ZIPs and failed receipts are preserved.

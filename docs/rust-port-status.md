@@ -57,6 +57,16 @@ Native cockpit is available only for the supported Hatch/Sedan; Van Eye retains
 chase. Ordinary pause-menu L now selects and persists English/Czech. These muted
 accelerated checks establish correctness, not sound, FPS or release qualification.
 
+The next checkpoint connects genuine [base Van ownership and saves](rust-native-owned-van.md),
+[native Hatch/Sedan cockpit views](rust-native-vehicle-eye.md) and ordinary
+[localized 0–200% sound controls](rust-native-audio-settings.md). The Van and
+affected Sedan lifecycle checks pass on `01bafc24`; the later `44d8edd9` executable
+passes the full streamed route with persisted gain above 100%, actual Czech/percent
+glyphs and GPU recovery. Its frozen Windows ZIP also passes real extracted
+launchers, local saves and fresh resume (`1796097861415-26096`). These remain
+bounded native slices: other classes, interiors, natural parking/theft and full
+settings/platform/browser parity are required work.
+
 The [live traffic preview](rust-native-traffic.md) now connects ten actual source
 cars, shared eight-class instancing, individual terrain holds, pause and real GPU
 recovery. Live passing sound uses the actual shared audio output and preferences;
