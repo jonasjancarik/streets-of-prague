@@ -25,4 +25,15 @@ impl RenderReady for Pictures<'_> {
             && AvatarLook::from_hex(look.hex, look.sleeves)
                 .is_ok_and(|converted| converted.validate().is_ok())
     }
+    fn preflight_people(&mut self, required: usize) -> Result<(), Error> {
+        self.preflight()?;
+        let actual = self
+            .renderer
+            .and_then(Renderer::simple_people_status)
+            .ok_or(Error::Unready("aggregate people renderer capacity"))?;
+        if required > actual.capacity {
+            return Err(Error::Unready("aggregate people renderer capacity"));
+        }
+        Ok(())
+    }
 }

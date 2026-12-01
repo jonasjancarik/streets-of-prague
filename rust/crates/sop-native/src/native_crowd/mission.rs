@@ -11,6 +11,9 @@ pub(super) struct Reservation {
     serial: u64,
     pub(super) active: Option<CityActorId>,
     lease: Option<ActorLease>,
+    spare: Option<ActorLease>,
+    request: Option<([f64; 2], Option<bool>)>,
+    look: Option<sop_core::driving::cycle::RiderLook>,
     pub(super) parked: Option<crowd::ParkedPerson>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -20,8 +23,20 @@ pub(crate) struct MissionPerson {
     pub y: f64,
     pub state: crowd::State,
     pub held: bool,
+    pub look: crowd::Look,
+    pub time: f64,
+}
+impl Reservation {
+    pub(super) fn future_count(&self) -> usize {
+        usize::from(self.lease.is_some()) + usize::from(self.spare.is_some())
+    }
 }
 impl NativeCrowd {
+    /// Full configured Crowd envelope includes vacant ambient/contact slots,
+    /// retained people and pending constructors; never just last-frame poses.
+    pub(crate) fn picture_capacity_bound(&self) -> usize {
+        self.capacity
+    }
     fn check_mission(&self, t: &MissionToken) -> Result<(), NetworkError> {
         self.check_mission_owner(t)?;
         if let Some(e) = self.fault() {
@@ -42,9 +57,27 @@ impl NativeCrowd {
         graph: &WalkGraph,
         protected_ejections: usize,
     ) -> Result<MissionToken, NetworkError> {
+        self.reserve_mission_count(graph, protected_ejections, 1)
+    }
+    pub(crate) fn reserve_contact_mission(
+        &mut self,
+        graph: &WalkGraph,
+        protected_ejections: usize,
+    ) -> Result<MissionToken, NetworkError> {
+        self.reserve_mission_count(graph, protected_ejections, 2)
+    }
+    fn reserve_mission_count(
+        &mut self,
+        graph: &WalkGraph,
+        protected_ejections: usize,
+        count: usize,
+    ) -> Result<MissionToken, NetworkError> {
+        let required = protected_ejections
+            .checked_add(count)
+            .ok_or(NetworkError::Limit("mission capacity sum"))?;
         if self.mission.is_some()
-            || self.spare_ejections() <= protected_ejections
-            || self.ids.available() <= protected_ejections
+            || self.spare_ejections() < required
+            || self.ids.available() < required
         {
             return Err(NetworkError::Limit("mission/ejection capacity"));
         }
@@ -54,11 +87,19 @@ impl NativeCrowd {
             .checked_add(1)
             .ok_or(NetworkError::Limit("mission reservation serial"))?;
         let lease = self.ids.allocate()?;
+        let spare = if count == 2 {
+            Some(self.ids.allocate()?)
+        } else {
+            None
+        };
         self.mission_serial = serial;
         self.mission = Some(Reservation {
             serial,
             active: None,
             lease: Some(lease),
+            spare,
+            request: None,
+            look: None,
             parked: None,
         });
         Ok(MissionToken {
@@ -88,6 +129,8 @@ impl NativeCrowd {
                     y: p.y,
                     state: p.state,
                     held: self.held[i],
+                    look: p.appearance.look,
+                    time: p.time,
                 }
             }))
     }
@@ -104,7 +147,50 @@ impl NativeCrowd {
         ready: &mut dyn FnMut(&Person) -> bool,
         work: usize,
     ) -> Result<Option<CityActorId>, NetworkError> {
+        self.spawn_mission_impl(t, graph, ground, point, wardrobe, random, ready, work, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn spawn_contact_mission(
+        &mut self,
+        t: &MissionToken,
+        graph: &WalkGraph,
+        ground: &impl Ground,
+        point: [f64; 2],
+        pickup: bool,
+        wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut dyn FnMut(&Person) -> bool,
+        work: usize,
+    ) -> Result<Option<CityActorId>, NetworkError> {
+        self.spawn_mission_impl(
+            t,
+            graph,
+            ground,
+            point,
+            wardrobe,
+            random,
+            ready,
+            work,
+            Some(pickup),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_mission_impl(
+        &mut self,
+        t: &MissionToken,
+        graph: &WalkGraph,
+        ground: &impl Ground,
+        point: [f64; 2],
+        wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut dyn FnMut(&Person) -> bool,
+        work: usize,
+        pickup: Option<bool>,
+    ) -> Result<Option<CityActorId>, NetworkError> {
         self.check_mission(t)?;
+        if !point.into_iter().all(|v| v.is_finite() && v.abs() < 1e8) {
+            return Err(NetworkError::Invalid("mission spawn point"));
+        }
         if self.mission.as_ref().is_some_and(|r| r.active.is_some()) {
             return Err(NetworkError::Invalid("mission already has actor"));
         }
@@ -120,6 +206,36 @@ impl NativeCrowd {
             // Retain the mission receipt; never replace the other constructor.
             return Ok(None);
         }
+        let request = (point, pickup);
+        if self
+            .mission
+            .as_ref()
+            .and_then(|r| r.request)
+            .is_some_and(|r| r != request)
+        {
+            return Err(NetworkError::Invalid("foreign pending mission request"));
+        }
+        if self.mission.as_ref().is_some_and(|r| r.request.is_none()) {
+            let look = if let Some(pickup) = pickup {
+                let mut draws = [0.; 5];
+                for v in &mut draws {
+                    *v = random();
+                }
+                Some(sop_core::driving::cycle::RiderLook {
+                    look: crowd::courier_look(
+                        draws,
+                        wardrobe,
+                        if pickup { 0xdf921e } else { 0x31858c },
+                    )?,
+                    seed: None,
+                })
+            } else {
+                None
+            };
+            let r = self.mission.as_mut().expect("validated reservation");
+            r.request = Some(request);
+            r.look = look;
+        }
         if self.mission.as_ref().is_some_and(|r| r.parked.is_some()) {
             self.core
                 .restore_parked(&mut self.mission.as_mut().expect("reservation").parked)?;
@@ -130,8 +246,15 @@ impl NativeCrowd {
             velocities: &[],
             foreground: [0.; 2],
         };
-        self.core
-            .prepare_spawn_at_with_work_limit(graph, &env, point, None, wardrobe, random, work)?;
+        self.core.prepare_spawn_at_with_work_limit(
+            graph,
+            &env,
+            point,
+            self.mission.as_ref().and_then(|r| r.look),
+            wardrobe,
+            random,
+            work,
+        )?;
         self.pending_mission = Some(t.serial);
         let Some(s) = support(ground, self.core.pending().expect("candidate"))? else {
             self.mission.as_mut().expect("reservation").parked = self.core.park_pending()?;
@@ -165,11 +288,100 @@ impl NativeCrowd {
             && r.active == Some(id)
         {
             r.active = None;
-            match self.ids.allocate() {
+            r.request = None;
+            r.look = None;
+            match r
+                .spare
+                .take()
+                .map(Ok)
+                .unwrap_or_else(|| self.ids.allocate())
+            {
                 Ok(l) => r.lease = Some(l),
                 Err(e) => self.fault = Some(e),
             }
         }
+    }
+    /// Renew only genuinely spare future capacity after Source releases a
+    /// contact. It never evicts people or consumes protected rider obligations.
+    pub(crate) fn ensure_contact_capacity(
+        &mut self,
+        t: &MissionToken,
+        graph: &WalkGraph,
+        remaining: usize,
+        protected: usize,
+    ) -> Result<bool, NetworkError> {
+        self.check_mission(t)?;
+        if !(1..=2).contains(&remaining) {
+            return Err(NetworkError::Invalid("contact obligations"));
+        }
+        let held = self.mission.as_ref().expect("reservation").future_count();
+        let extra = remaining.saturating_sub(held);
+        let required = extra
+            .checked_add(protected)
+            .ok_or(NetworkError::Limit("contact capacity sum"))?;
+        if extra == 0 {
+            return Ok(true);
+        }
+        if self.spare_ejections() < required
+            || self.ids.available() < required
+            || self.core.pending().is_some()
+        {
+            return Ok(false);
+        }
+        self.core.preflight_spawn_at(graph, &self.ids)?;
+        for _ in 0..extra {
+            let l = self.ids.allocate()?;
+            let r = self.mission.as_mut().expect("reservation");
+            if r.lease.is_none() {
+                r.lease = Some(l)
+            } else if r.spare.is_none() {
+                r.spare = Some(l)
+            } else {
+                return Err(NetworkError::Invalid("contact reservation accounting"));
+            }
+        }
+        Ok(true)
+    }
+    pub(crate) fn hold_contact_mission(
+        &mut self,
+        t: &MissionToken,
+        point: [f64; 2],
+        me: [f64; 2],
+        world: &impl Ground,
+    ) -> Result<(), NetworkError> {
+        self.check_mission(t)?;
+        let id = self
+            .mission
+            .as_ref()
+            .and_then(|r| r.active)
+            .ok_or(NetworkError::Invalid("missing contact actor"))?;
+        self.core.source_hand_parcel_hold(id, point, me)?;
+        self.prepared = false;
+        self.refresh(world)
+    }
+    /// Same actor remains in Crowd; only its Source contact role is released.
+    pub(crate) fn release_contact_mission(
+        &mut self,
+        t: &MissionToken,
+    ) -> Result<Option<MissionPerson>, NetworkError> {
+        self.check_mission(t)?;
+        if self.pending_mission == Some(t.serial) {
+            return Err(NetworkError::Invalid(
+                "pending contact needs actual admission",
+            ));
+        }
+        if let Some(id) = self.mission.as_ref().and_then(|r| r.active) {
+            self.core.source_passenger_release(id)?;
+        }
+        let actual = self.mission_person(t)?;
+        let r = self.mission.as_mut().expect("reservation");
+        r.active = None;
+        r.request = None;
+        r.look = None;
+        if r.lease.is_none() {
+            r.lease = r.spare.take();
+        }
+        Ok(actual)
     }
     pub(crate) fn retire_mission(&mut self, t: &MissionToken) -> Result<(), NetworkError> {
         self.check_mission(t)?;

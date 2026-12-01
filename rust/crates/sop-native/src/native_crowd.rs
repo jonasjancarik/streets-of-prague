@@ -232,9 +232,7 @@ impl NativeCrowd {
         let ambient = self.limit.saturating_sub(self.ambient_actors.len());
         self.core
             .available()
-            .saturating_sub(usize::from(
-                self.mission.as_ref().is_some_and(|r| r.active.is_none()),
-            ))
+            .saturating_sub(self.mission.as_ref().map_or(0, |r| r.future_count()))
             .min(self.ids.available())
             .saturating_sub(ambient)
     }

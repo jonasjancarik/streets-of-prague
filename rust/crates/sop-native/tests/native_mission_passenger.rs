@@ -2,6 +2,9 @@
 #[path = "../src/native_crowd.rs"]
 mod native_crowd;
 #[allow(dead_code)]
+#[path = "../src/native_mission_handoff.rs"]
+mod native_mission_handoff;
+#[allow(dead_code)]
 #[path = "../src/native_mission_passenger.rs"]
 mod native_mission_passenger;
 #[allow(dead_code)]
@@ -51,6 +54,14 @@ struct Ready {
     person: bool,
 }
 impl RenderReady for Ready {
+    fn preflight_people(&mut self, required: usize) -> Result<(), Error> {
+        self.preflight()?;
+        if required > 16 {
+            Err(Error::Unready("fixture aggregate picture capacity"))
+        } else {
+            Ok(())
+        }
+    }
     fn preflight(&mut self) -> Result<(), Error> {
         if self.accept {
             Ok(())
@@ -62,7 +73,7 @@ impl RenderReady for Ready {
         self.person
     }
 }
-struct PlanHost(Arc<Places>);
+struct PlanHost(Arc<Places>, Option<sop_core::foot_courier::Walk>);
 impl Host<Key> for PlanHost {
     type Dialog = ();
     fn places(&mut self) -> Result<Arc<Places>, Error> {
@@ -70,6 +81,15 @@ impl Host<Key> for PlanHost {
     }
     fn rng(&mut self) -> Result<f64, Error> {
         Ok(0.)
+    }
+    fn pubs_standing(&mut self) -> Result<f64, Error> {
+        Ok(0.)
+    }
+    fn classic_courier(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn courier_walk(&mut self) -> Result<Option<sop_core::foot_courier::Walk>, Error> {
+        Ok(self.1.take())
     }
     fn preflight_accept(&mut self, _: &tm::Plan, _: bool) -> Result<(), Error> {
         Err(Error::Unready("test only prepares plan"))
@@ -119,6 +139,7 @@ fn plan() -> TaxiMission<Key, ()> {
             },
         ])
         .unwrap(),
+        None,
     );
     m.key(
         JobKey::J,
@@ -153,6 +174,390 @@ fn car() -> Car {
         0.,
     )
     .unwrap()
+}
+
+fn pedestrian_plan(g: &WalkGraph, world: &World) -> TaxiMission<Key, ()> {
+    struct Foot<'a>(&'a World);
+    impl sop_core::foot_courier::Host for Foot<'_> {
+        fn preflight(&mut self, p: [f64; 2], _: f64) -> Result<(), Error> {
+            if self.0.ready(p[0], p[1]) {
+                Ok(())
+            } else {
+                Err(Error::Unready("fixture coverage"))
+            }
+        }
+        fn accessible(&mut self, a: [f64; 2], b: [f64; 2], _: i32) -> Result<bool, Error> {
+            native_mission_handoff::accessible(self.0, a, b, &mut 100000)
+        }
+        fn street(&mut self, _: [f64; 2]) -> Result<Option<&str>, Error> {
+            panic!("fixture edge is named")
+        }
+        fn random(&mut self) -> Result<f64, Error> {
+            Ok(0.)
+        }
+    }
+    let walk = sop_core::foot_courier::plan(g, g.edges(), [100., 0.], &mut Foot(world))
+        .unwrap()
+        .unwrap();
+    let mut host = PlanHost(Places::new(Vec::new()).unwrap(), Some(walk));
+    let mut m = TaxiMission::new(Progress::default()).unwrap();
+    m.enable_classic_courier_after_stop(0.).unwrap();
+    m.key(
+        JobKey::J,
+        Input {
+            me: [100., 0.],
+            vehicle: None,
+            car: None,
+            busy: false,
+            allowed: true,
+        },
+        &mut host,
+    )
+    .unwrap();
+    m
+}
+#[test]
+#[allow(
+    clippy::field_reassign_with_default,
+    reason = "Game retains private transient owners; the carrier must start from its real Default constructor"
+)]
+fn actual_hand_parcel_uses_same_eligibility_overlay_actor_release_and_pending_cleanup() {
+    use native_mission_handoff::{Context as ContactContext, NativeMissionHandoff};
+    use sop_core::{
+        driving::{
+            CourierColour,
+            cycle::bags::{BagColour, Carried},
+        },
+        play::{Game, View},
+    };
+    let mut g = WalkGraph::default();
+    let _batch=g.add_batch(serde_json::from_value(serde_json::json!([{"id":"foot","u":"a","v":"b","pts":[[0.,0.],[400.,0.]],"hw":"footway","width":1.,"name":"foot"}])).unwrap()).unwrap();
+    let world = World {
+        missing: Cell::new(false),
+        blocked: Cell::new(false),
+    };
+    let owner = pedestrian_plan(&g, &world);
+    let p = owner.plan().unwrap();
+    let ids = CityIds::new(g.budget(), 32).unwrap();
+    let mut crowd = NativeCrowd::new_with_capacity(&g, ids.clone(), 0, 8).unwrap();
+    crowd.sync_graph(&g, 1).unwrap();
+    let mut game = Game::default();
+    game.view = View::Eye;
+    game.walker = sop_core::player::Walker {
+        x: 100.,
+        y: 0.,
+        h: 0.,
+        ..Default::default()
+    };
+    let mut ready = Ready {
+        accept: true,
+        person: false,
+    };
+    let draws = Cell::new(0);
+    let mut rng = || {
+        draws.set(draws.get() + 1);
+        0.5
+    };
+    let mut h = NativeMissionHandoff::new();
+    let mut carried = Carried::default();
+    carried.carry(Some(BagColour::Courier(CourierColour::Blue)));
+    macro_rules! ctx {
+        () => {
+            ContactContext {
+                graph: &g,
+                ground: &world,
+                crowd: &mut crowd,
+                game: &game,
+                busy: false,
+                wardrobe: Wardrobe::default(),
+                random: &mut rng,
+                render: &mut ready,
+                protected: Ok(2),
+            }
+        };
+    }
+    h.reserve(p, &mut ctx!()).unwrap();
+    assert_eq!(
+        h.tick(1, PassengerStep::Pickup, p, &mut ctx!()).unwrap(),
+        Outcome::Pending
+    );
+    let appearance = crowd.pending().unwrap().appearance;
+    let before = draws.get();
+    assert_eq!(appearance.look.hex[0], 0xdf921e);
+    assert!(matches!(
+        h.end_step(1, PassengerStep::Pickup, &mut ctx!(), &mut carried),
+        Err(Error::Unready(_))
+    ));
+    assert!(h.owns());
+    assert_eq!(draws.get(), before);
+    ready.person = true;
+    h.tick(1, PassengerStep::Pickup, p, &mut ctx!()).unwrap();
+    assert_eq!(draws.get(), before);
+    assert!(crowd.pending().is_none());
+    game.walker.x = p.from().x - 1.5;
+    game.walker.y = p.from().y;
+    game.walker.h = std::f64::consts::PI;
+    assert!(
+        !h.availability(PassengerStep::Pickup, p, &game, &world, &crowd, false)
+            .unwrap()
+            .near
+    );
+    game.walker.h = 0.;
+    let a = h
+        .availability(PassengerStep::Pickup, p, &game, &world, &crowd, false)
+        .unwrap();
+    assert!(a.near);
+    let sender = a.person.unwrap();
+    world.blocked.set(true);
+    assert!(
+        !h.availability(PassengerStep::Pickup, p, &game, &world, &crowd, false)
+            .unwrap()
+            .near
+    );
+    world.blocked.set(false);
+    world.missing.set(true);
+    assert!(matches!(
+        h.availability(PassengerStep::Pickup, p, &game, &world, &crowd, false),
+        Err(Error::Unready(_))
+    ));
+    world.missing.set(false);
+    assert!(
+        h.exchange(1, PassengerStep::Pickup, p, &mut ctx!(), &mut carried)
+            .unwrap()
+    );
+    assert!(carried.parcel());
+    assert_eq!(
+        carried.carried(),
+        Some(BagColour::Courier(CourierColour::Blue))
+    );
+    assert_eq!(carried.back(), Some(BagColour::Parcel));
+    let a = h
+        .availability(PassengerStep::Pickup, p, &game, &world, &crowd, false)
+        .unwrap();
+    assert!(!a.near && a.exchanged);
+    let released = a.last_release.unwrap();
+    assert_eq!(released.person, sender);
+    assert_eq!(
+        (released.state, released.time),
+        (sop_core::crowd::State::Flee, 0.)
+    );
+    assert_eq!(released.look, appearance.look);
+    assert!(
+        !h.exchange(1, PassengerStep::Pickup, p, &mut ctx!(), &mut carried)
+            .unwrap()
+    );
+    assert_eq!(
+        h.tick(1, PassengerStep::Pickup, p, &mut ctx!()).unwrap(),
+        Outcome::Done { cargo: None }
+    );
+    game.walker.x = p.to().x - 1.5;
+    game.walker.y = p.to().y;
+    assert_eq!(
+        h.tick(1, PassengerStep::Dropoff, p, &mut ctx!()).unwrap(),
+        Outcome::Pending
+    );
+    let recipient = h
+        .availability(PassengerStep::Dropoff, p, &game, &world, &crowd, false)
+        .unwrap()
+        .person
+        .unwrap();
+    assert_ne!(sender, recipient);
+    assert!(
+        h.exchange(1, PassengerStep::Dropoff, p, &mut ctx!(), &mut carried)
+            .unwrap()
+    );
+    assert!(!carried.parcel());
+    assert_eq!(carried.back(), carried.carried());
+    h.end_step(1, PassengerStep::Pickup, &mut ctx!(), &mut carried)
+        .unwrap();
+    h.end_step(1, PassengerStep::Dropoff, &mut ctx!(), &mut carried)
+        .unwrap();
+    h.release(&mut crowd).unwrap();
+    assert!(!h.owns());
+    assert_eq!(crowd.poses().len(), 2);
+    assert!(ids.is_live(sender) && ids.is_live(recipient));
+    drop(crowd);
+    assert_eq!(ids.available(), 32);
+}
+
+#[test]
+fn two_contact_obligations_retain_exact_pending_look_and_protected_ejection() {
+    let (g, _batch) = graph();
+    let ids = CityIds::new(g.budget(), 32).unwrap();
+    let mut crowd = NativeCrowd::new_with_capacity(&g, ids.clone(), 0, 8).unwrap();
+    crowd.sync_graph(&g, 1).unwrap();
+    let world = World {
+        missing: Cell::new(false),
+        blocked: Cell::new(false),
+    };
+    assert!(crowd.reserve_contact_mission(&g, 7).is_err());
+    assert_eq!(ids.available(), 32);
+    let token = crowd.reserve_contact_mission(&g, 6).unwrap();
+    assert_eq!(ids.available(), 30);
+    assert_eq!(crowd.spare_ejections(), 6);
+    let draws = Cell::new(0);
+    let mut r = || {
+        draws.set(draws.get() + 1);
+        0.5
+    };
+    assert!(
+        crowd
+            .spawn_contact_mission(
+                &token,
+                &g,
+                &world,
+                [0., 0.],
+                true,
+                Wardrobe::default(),
+                &mut r,
+                &mut |_| false,
+                100000
+            )
+            .unwrap()
+            .is_none()
+    );
+    let pending = crowd.pending().unwrap().appearance;
+    assert_eq!(pending.look.hex[0], 0xdf921e);
+    let before = draws.get();
+    assert!(
+        crowd
+            .spawn_contact_mission(
+                &token,
+                &g,
+                &world,
+                [0., 0.],
+                true,
+                Wardrobe::default(),
+                &mut r,
+                &mut |_| false,
+                100000
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(draws.get(), before);
+    assert!(
+        crowd
+            .spawn_contact_mission(
+                &token,
+                &g,
+                &world,
+                [1., 0.],
+                true,
+                Wardrobe::default(),
+                &mut r,
+                &mut |_| false,
+                100000
+            )
+            .is_err()
+    );
+    assert_eq!(crowd.pending().unwrap().appearance, pending);
+    let mut foreign = NativeCrowd::new_with_capacity(&g, ids.clone(), 0, 8).unwrap();
+    assert!(foreign.release_contact_mission(&token).is_err());
+    assert_eq!(ids.available(), 30);
+
+    // Same existing real throwRider definition as the Taxi pending regression.
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/throw-rider.json")).unwrap();
+    let recorded = f["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["definition"]["kind"] == "bike" && v["definition"]["box"] == false)
+        .unwrap();
+    let mut bike = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, 4., 0., 0.4).unwrap();
+    let look = &recorded["person"]["look"];
+    bike.rider = Some(sop_core::crowd::Look {
+        hex: ["shirt", "trousers", "skin", "hair"].map(|key| {
+            u32::from_str_radix(look[key].as_str().unwrap().trim_start_matches('#'), 16).unwrap()
+        }),
+        sleeves: look["sleeves"].as_bool().unwrap(),
+    });
+    bike.rider_seed = recorded["definition"]["seed"].as_u64();
+    let mut eject = sop_core::driving::cycle::ejection::ThrowRider::default();
+    let mut bags = sop_core::driving::cycle::bags::Bags::new(g.budget(), 128).unwrap();
+    let ejected = crowd
+        .throw_cycle_rider(
+            &world,
+            &mut bike,
+            [8., 2.],
+            0,
+            &mut native_crowd::EjectionInput {
+                graph: &g,
+                owner: &mut eject,
+                bags: &mut bags,
+                wardrobe: Wardrobe::default(),
+                random: &mut r,
+                ready: &mut |_| true,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .person;
+    assert!(ids.is_live(ejected));
+    assert_eq!(crowd.spare_ejections(), 5);
+    let before = draws.get();
+    let sender = crowd
+        .spawn_contact_mission(
+            &token,
+            &g,
+            &world,
+            [0., 0.],
+            true,
+            Wardrobe::default(),
+            &mut r,
+            &mut |_| true,
+            100000,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        draws.get(),
+        before,
+        "pending courier Look/constructor rerolled after real ejection"
+    );
+    crowd
+        .hold_contact_mission(&token, [0.1, 0.2], [1., 0.2], &world)
+        .unwrap();
+    let release = crowd.release_contact_mission(&token).unwrap().unwrap();
+    assert_eq!(release.id, sender);
+    assert_eq!(
+        (release.state, release.time),
+        (sop_core::crowd::State::Flee, 0.)
+    );
+    assert_eq!(release.look, pending.look);
+    assert_eq!(crowd.spare_ejections(), 5);
+    assert!(crowd.ensure_contact_capacity(&token, &g, 1, 5).unwrap());
+    let recipient = crowd
+        .spawn_contact_mission(
+            &token,
+            &g,
+            &world,
+            [10., 0.],
+            false,
+            Wardrobe::default(),
+            &mut r,
+            &mut |_| true,
+            100000,
+        )
+        .unwrap()
+        .unwrap();
+    assert_ne!(sender, recipient);
+    assert_eq!(
+        crowd.mission_person(&token).unwrap().unwrap().look.hex[0],
+        0x31858c
+    );
+    crowd
+        .hold_contact_mission(&token, [10., 0.], [9., 0.], &world)
+        .unwrap();
+    let released = crowd.release_contact_mission(&token).unwrap().unwrap();
+    assert_eq!(released.id, recipient);
+    assert_eq!(released.time, 0.);
+    crowd.finish_mission(&token).unwrap();
+    assert_eq!(crowd.poses().len(), 3);
+    assert!(ids.is_live(sender) && ids.is_live(recipient) && ids.is_live(ejected));
+    drop(crowd);
+    assert_eq!(ids.available(), 32);
 }
 
 #[test]

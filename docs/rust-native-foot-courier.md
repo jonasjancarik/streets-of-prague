@@ -53,6 +53,31 @@ while permitting genuine contact failure/cleanup. `HandoffInterrupted` is the
 Source Down-contact outcome, not a fictional passenger injury or successful
 exchange. Native UI and actor integration are still required before admission.
 
+`native_mission_handoff::NativeMissionHandoff` now owns the bounded actor half.
+It reserves two genuine future City leases and Crowd slots after checking the
+installed aggregate people-picture capacity, including actual mounted rider
+obligations. The ordinary Crowd cap remains eight. A parked pending constructor
+keeps its exact request/Look/serial across appearance unavailability and genuine
+protected rider ejections. Sender and recipient use the actual Source jacket
+colours; no NPC visual seed is claimed.
+
+`availability` is the same pure predicate used by `exchange`: a real non-Down
+contact, not already exchanged, actual on-foot eligibility, strict 2.8m reach,
+the Source Eye-facing cone, and real NativeKnown foot access. Missing support
+is typed Unready. Successful E changes only the shared parcel overlay and
+releases the same contact to Flee time zero; the following mission tick returns
+Done. The underlying carried bag is retained. The bounded `last_release` receipt
+contains the real person ID, state, time and Look. Cancellation completes a real
+pending appearance before releasing its source role, never discards/rerolls it.
+Only whole-epoch teardown may abandon construction.
+
+The Source 75m distant-contact release leaves its person in Crowd. A later
+constructor may reserve only genuinely spare capacity after protected ejections;
+otherwise it remains honestly Pending while the mission clock continues. It
+does not evict people or lower density. Runtime/Host composition and ordinary E
+wiring remain the integration owner's work; these actor APIs alone do not open
+pedestrian job admission.
+
 The intended ordinary check uses a genuine same-map foot save, Eye view,
 J/accept/one-line briefing, actual walking directions to the sender, E pickup,
 the real connected neighbourhood walk and recipient E. It then verifies the

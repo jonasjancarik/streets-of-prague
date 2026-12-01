@@ -21,6 +21,11 @@ const NATIVE_OVERHEAD: usize = 4096;
 /// optional/default implementation or cycle-gameplay flag authorizes admission.
 pub trait RenderReady {
     fn preflight(&mut self) -> Result<(), Error>;
+    /// Actual aggregate people pictures, including mounted/retained/pending
+    /// obligations. Legacy single-passenger proofs do not authorize two contacts.
+    fn preflight_people(&mut self, _required: usize) -> Result<(), Error> {
+        Err(Error::Unready("aggregate people renderer capacity"))
+    }
     fn person(&mut self, person: &Person) -> bool;
 }
 pub struct ActualCar<'a> {
