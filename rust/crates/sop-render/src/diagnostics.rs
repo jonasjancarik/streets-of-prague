@@ -42,6 +42,8 @@ pub struct DrawStats {
     pub simple_person_instances: u64,
     pub ground_bag_draws: u64,
     pub ground_bag_instances: u64,
+    pub furniture_bin_draws: u64,
+    pub furniture_bin_instances: u64,
     pub stop_sign_draws: u64,
     pub stop_sign_transparent_draws: u64,
     pub stop_sign_instances: u64,

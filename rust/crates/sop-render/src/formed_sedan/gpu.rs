@@ -58,7 +58,7 @@ fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 /// Same literal Three187 previous-array-layer mip shader as the qualified
 /// plaster helper, for the actual rectangular sRGB/linear source formats.
-fn upload_mips(
+pub(crate) fn upload_mips(
     r: &Renderer,
     encoder: &mut wgpu::CommandEncoder,
     rgba: &[u8],

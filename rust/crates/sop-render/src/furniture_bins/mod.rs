@@ -1,0 +1,401 @@
+//! Retained original mapped bins, NativeSunHemi, source view LOD and real tile owners.
+use crate::{
+    CameraUniform, Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::Camera;
+use sop_world::{
+    models::{ModelIdentity, furniture_bins::PreparedBins},
+    native_bins::{Catalogue, Receipt},
+    streaming::Ticket,
+};
+use std::{mem::size_of, sync::Arc};
+mod gpu;
+#[cfg(test)]
+mod tests;
+mod textures;
+pub use textures::CanonicalBinAtlas;
+pub const MAX_INSTANCES: usize = 1024;
+pub const MAX_TILES: usize = 64;
+const MAX_CANDIDATES: usize = 65536;
+pub const OWNED_GPU_BYTES: u64 = 179184 + textures::GPU_BYTES + (MAX_INSTANCES * 64) as u64 + 16;
+#[derive(Clone, Copy)]
+pub struct TileView<'a> {
+    pub ticket: Ticket,
+    pub receipt: &'a Arc<Receipt>,
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub visible: usize,
+    pub candidates: usize,
+    pub culled: usize,
+    pub tiles: usize,
+    pub street: bool,
+    pub rows: [u32; 8],
+}
+struct Pin {
+    ticket: Ticket,
+    receipt: Arc<Receipt>,
+}
+struct Frame {
+    pins: Vec<Pin>,
+    next_pins: Vec<Pin>,
+    ids: Vec<u32>,
+    next: Vec<[[f32; 4]; 4]>,
+    catalogue: Option<Arc<Catalogue>>,
+    status: Status,
+    camera: Option<CameraUniform>,
+    options: Option<[f32; 4]>,
+}
+impl Frame {
+    fn new() -> Self {
+        Self {
+            pins: Vec::with_capacity(MAX_TILES),
+            next_pins: Vec::with_capacity(MAX_TILES),
+            ids: Vec::with_capacity(MAX_CANDIDATES),
+            next: Vec::with_capacity(MAX_INSTANCES),
+            catalogue: None,
+            status: Status::default(),
+            camera: None,
+            options: None,
+        }
+    }
+    fn clear(&mut self) {
+        self.pins.clear();
+        self.next_pins.clear();
+        self.next.clear();
+        self.ids.clear();
+        self.status = Status::default();
+        self.camera = None;
+    }
+    fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + (self.pins.capacity() + self.next_pins.capacity()) * size_of::<Pin>()
+            + self.ids.capacity() * 4
+            + self.next.capacity() * 64
+    }
+    fn push(
+        &mut self,
+        row: u32,
+        model: [[f32; 4]; 4],
+        bounds: [[f32; 3]; 2],
+        clip: glam::Mat4,
+        status: &mut Status,
+    ) -> Result<()> {
+        ensure!(self.ids.len() < MAX_CANDIDATES, "bin candidate cap");
+        let m = crate::city_cycles::affine(model)?;
+        ensure!(
+            m.y_axis == glam::Vec4::Y
+                && m.x_axis.y == 0.
+                && m.z_axis.y == 0.
+                && (m.x_axis.length_squared() - 1.).abs() < 0.001
+                && (m.z_axis.length_squared() - 1.).abs() < 0.001
+                && m.x_axis.dot(m.z_axis).abs() < 0.001,
+            "bin source unscaled T*Ry required"
+        );
+        self.ids.push(row);
+        status.candidates += 1;
+        if !crate::city_cars::visible(bounds, clip * m) {
+            status.culled += 1;
+            return Ok(());
+        }
+        ensure!(self.next.len() < MAX_INSTANCES, "bin visible instance cap");
+        if status.visible < 8 {
+            status.rows[status.visible] = row;
+        }
+        self.next.push(model);
+        status.visible += 1;
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)] // A complete cold-validated view/receipt transaction.
+    fn prepare<'a>(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        bounds: [[f32; 3]; 2],
+        tiles: impl IntoIterator<Item = TileView<'a>>,
+        page: impl Fn(Ticket) -> bool,
+    ) -> Result<(CameraUniform, Status, [f32; 4])> {
+        ensure!(
+            wear.is_finite() && (0. ..=1.).contains(&wear),
+            "bin actual source WEAR invalid"
+        );
+        let checked = crate::formed_sedan::Frame::new(camera, aspect, 0., 0.)?;
+        let camera = *checked.camera();
+        let clip = glam::Mat4::from_cols_array_2d(&camera.view_projection);
+        self.next.clear();
+        self.next_pins.clear();
+        self.ids.clear();
+        let mut status = Status {
+            street,
+            ..Default::default()
+        };
+        for t in tiles {
+            ensure!(self.next_pins.len() < MAX_TILES, "bin tile view cap");
+            ensure!(
+                t.ticket.generation > 0 && t.ticket.tile == t.receipt.tile() && page(t.ticket),
+                "bin actual committed tile ticket required"
+            );
+            ensure!(
+                self.next_pins
+                    .iter()
+                    .all(|p| p.ticket.tile != t.ticket.tile),
+                "duplicate bin tile view"
+            );
+            let c = t.receipt.catalogue();
+            if let Some(old) = self
+                .catalogue
+                .as_ref()
+                .or_else(|| self.next_pins.first().map(|p| p.receipt.catalogue()))
+            {
+                ensure!(Arc::ptr_eq(old, c), "bin foreign map/catalogue owner");
+            }
+            for i in t.receipt.instances() {
+                self.push(i.row, bytemuck::cast(i.matrix), bounds, clip, &mut status)?;
+            }
+            self.next_pins.push(Pin {
+                ticket: t.ticket,
+                receipt: Arc::clone(t.receipt),
+            });
+            status.tiles += 1;
+        }
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|p| p[0] != p[1]),
+            "duplicate source bin row"
+        );
+        Ok((camera, status, [wear, f32::from(street), 0., 0.]))
+    }
+    fn publish(&mut self, camera: CameraUniform, status: Status, options: [f32; 4]) {
+        std::mem::swap(&mut self.pins, &mut self.next_pins);
+        self.next_pins.clear();
+        if self.catalogue.is_none() {
+            self.catalogue = self.pins.first().map(|p| Arc::clone(p.receipt.catalogue()));
+        }
+        self.camera = Some(camera);
+        self.status = status;
+        self.options = Some(options);
+    }
+}
+pub struct ReadyBins {
+    model: ModelIdentity,
+    atlas: Arc<()>,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Arc<()>,
+    lighting: Arc<()>,
+    profile: SourceProfile,
+    samples: u32,
+    vertices: [wgpu::Buffer; 2],
+    poses: wgpu::Buffer,
+    options: wgpu::Buffer,
+    pose_bind: wgpu::BindGroup,
+    material_bind: wgpu::BindGroup,
+    _texture: wgpu::Texture,
+    pipelines: [wgpu::RenderPipeline; 2],
+    bounds: [[[f32; 3]; 2]; 2],
+    frame: Frame,
+}
+impl ReadyBins {
+    pub fn owns(&self, s: &PreparedBins, a: &CanonicalBinAtlas) -> bool {
+        s.owns(&self.model) && Arc::ptr_eq(&self.atlas, &a.owner)
+    }
+    pub fn sample_count(&self) -> u32 {
+        self.samples
+    }
+    pub fn status(&self) -> Status {
+        self.frame.status
+    }
+    pub fn retained_gpu_bytes(&self) -> u64 {
+        self.buffer_bytes() + textures::GPU_BYTES
+    }
+    fn buffer_bytes(&self) -> u64 {
+        self.vertices.iter().map(wgpu::Buffer::size).sum::<u64>()
+            + self.poses.size()
+            + self.options.size()
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() - size_of::<Frame>() + self.frame.bytes()
+    }
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
+            "bin renderer/generation mismatch"
+        );
+        let s = r
+            .source_scene
+            .as_ref()
+            .context("bin source scene removed")?;
+        r.check_source_owner(s)?;
+        ensure!(
+            Arc::ptr_eq(&self.scene, s.city_token())
+                && self.profile == s.profile()
+                && self.samples == s.sample_count(),
+            "bin scene/profile/samples mismatch"
+        );
+        let l = r
+            .shared_lighting
+            .as_ref()
+            .context("bin source light removed")?;
+        ensure!(
+            Arc::ptr_eq(&self.lighting, l.atmosphere_resources().3),
+            "bin shared lighting replaced"
+        );
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        if self.frame.status.visible == 0 {
+            return;
+        }
+        let index = usize::from(!self.frame.status.street);
+        p.set_pipeline(&self.pipelines[index]);
+        p.set_bind_group(1, &self.pose_bind, &[]);
+        p.set_bind_group(2, &self.material_bind, &[]);
+        p.set_vertex_buffer(0, self.vertices[index].slice(..));
+        let count = if self.frame.status.street { 3984 } else { 108 };
+        p.draw(0..count, 0..self.frame.status.visible as u32);
+        stats.actor_draws += 1;
+        stats.furniture_bin_draws += 1;
+        stats.furniture_bin_instances += self.frame.status.visible as u64;
+        stats.triangles += u64::from(count / 3) * self.frame.status.visible as u64;
+    }
+    pub(crate) fn clear(&mut self) {
+        self.frame.clear();
+    }
+    pub(crate) fn retire(&mut self, ticket: Ticket) {
+        if self.frame.pins.iter().any(|p| p.ticket == ticket) {
+            self.clear();
+        }
+    }
+}
+impl Renderer {
+    pub fn clear_furniture_bins(&mut self) {
+        self.furniture_bins = None;
+    }
+    pub fn clear_furniture_bin_draws(&mut self) {
+        if let Some(b) = &mut self.furniture_bins {
+            b.clear();
+        }
+    }
+    pub fn install_furniture_bins(
+        &mut self,
+        s: &PreparedBins,
+        a: &CanonicalBinAtlas,
+        ready: ReadyBins,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(ready.owns(s, a), "bin model/atlas source owner mismatch");
+        self.furniture_bins = Some(ready);
+        Ok(())
+    }
+    pub fn furniture_bins_ready(&self) -> bool {
+        self.furniture_bins
+            .as_ref()
+            .is_some_and(|b| b.check(self).is_ok())
+    }
+    pub fn furniture_bin_status(&self) -> Status {
+        self.furniture_bins
+            .as_ref()
+            .map_or_else(Status::default, ReadyBins::status)
+    }
+    pub fn retained_furniture_bin_gpu_bytes(&self) -> u64 {
+        self.furniture_bins
+            .as_ref()
+            .map_or(0, ReadyBins::retained_gpu_bytes)
+    }
+    pub fn retained_furniture_bin_buffer_bytes(&self) -> u64 {
+        self.furniture_bins
+            .as_ref()
+            .map_or(0, ReadyBins::buffer_bytes)
+    }
+    pub fn retained_furniture_bin_texture_bytes(&self) -> u64 {
+        self.furniture_bins
+            .as_ref()
+            .map_or(0, |_| textures::GPU_BYTES)
+    }
+    pub fn retained_furniture_bin_cpu_bytes(&self) -> usize {
+        self.furniture_bins
+            .as_ref()
+            .map_or(0, ReadyBins::retained_cpu_bytes)
+    }
+    pub fn update_furniture_bins<'a>(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        tiles: impl IntoIterator<Item = TileView<'a>>,
+    ) -> Result<Status> {
+        self.furniture_bins
+            .as_ref()
+            .context("bin kit unprepared")?
+            .check(self)?;
+        let bank = self.furniture_bins.as_mut().unwrap();
+        let pages = &self.pages;
+        let (camera, status, options) = bank.frame.prepare(
+            camera,
+            aspect,
+            street,
+            wear,
+            bank.bounds[usize::from(!street)],
+            tiles,
+            |t| pages.get(&t).is_some_and(|p| p.ready),
+        )?;
+        self.device_loss.check_owner(&self.lighting_owner)?;
+        if !bank.frame.next.is_empty() {
+            self.queue
+                .write_buffer(&bank.poses, 0, bytemuck::cast_slice(&bank.frame.next));
+        }
+        let dirty = bank.frame.options != Some(options);
+        if dirty {
+            self.queue
+                .write_buffer(&bank.options, 0, bytemuck::cast_slice(&options));
+        }
+        if self.profiling {
+            let mut u = self.uploads.lock().unwrap();
+            u.0 += (bank.frame.next.len() * 64) as u64 + if dirty { 16 } else { 0 };
+            u.1 += u64::from(!bank.frame.next.is_empty()) + u64::from(dirty);
+        }
+        bank.frame.publish(camera, status, options);
+        Ok(status)
+    }
+    pub(crate) fn check_furniture_bins_source(&self, camera: &CameraUniform) -> Result<()> {
+        if let Some(b) = &self.furniture_bins {
+            b.check(self)?;
+            if b.frame.status.visible > 0 {
+                ensure!(
+                    b.frame
+                        .camera
+                        .as_ref()
+                        .is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(camera)),
+                    "bin frame/camera mismatch"
+                );
+                for p in &b.frame.pins {
+                    ensure!(
+                        self.pages.get(&p.ticket).is_some_and(|p| p.ready),
+                        "bin published tile retired"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+pub fn shader(profile: SourceProfile) -> String {
+    let fog = if profile == SourceProfile::BaseLightingAtmosphereNoPost {
+        include_str!("../formed_sedan/atmosphere.wgsl").replace("formed_fog", "bins_fog")
+    } else {
+        "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}".into()
+    };
+    format!(
+        "{}\n{}\n{}\n{fog}",
+        crate::material_closure::WGSL,
+        crate::light_models::WGSL,
+        include_str!("bins.wgsl")
+    )
+}

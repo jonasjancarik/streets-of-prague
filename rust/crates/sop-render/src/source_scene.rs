@@ -446,6 +446,7 @@ impl Renderer {
         self.source_scene.as_ref()
     }
     pub fn deactivate_source_scene(&mut self) {
+        self.furniture_bins = None;
         self.original_hatch_cockpit = false;
         self.clear_formed_sedan();
         self.source_scene = None;
@@ -855,6 +856,7 @@ impl Renderer {
     }
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
         self.check_source_owner(&scene)?;
+        self.furniture_bins = None;
         self.original_hatch_cockpit = false;
         self.clear_formed_sedan_draws();
         self.source_scene = Some(scene);
@@ -1021,6 +1023,7 @@ impl Renderer {
             target.extent.width as f32 / target.extent.height as f32,
         );
         self.check_near_city_cars_source(&camera)?;
+        self.check_furniture_bins_source(&camera)?;
         self.check_cockpit_visibility(true)?;
         self.check_formed_sedan_source(&camera)?;
         self.check_near_city_drivers_source()?;
@@ -1292,6 +1295,11 @@ impl Renderer {
             }
             if let Some(wires) = &self.native_wires {
                 wires.draw(&mut pass, true, camera.view_projection, &mut stats);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if let Some(bins) = &self.furniture_bins {
+                bins.draw(&mut pass, &mut stats);
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }

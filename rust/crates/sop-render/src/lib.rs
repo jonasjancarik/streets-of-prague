@@ -15,6 +15,7 @@ mod canonical_hash;
 mod cockpit_visibility;
 pub use cockpit_visibility::CockpitVisibility;
 pub mod formed_sedan;
+pub mod furniture_bins;
 pub mod hatch;
 mod hud;
 pub mod minimap;
@@ -92,6 +93,7 @@ pub struct Renderer {
     detailed_avatar: Option<avatar::ReadyAvatar>,
     detailed_avatar_visible: bool,
     original_hatch_cockpit: bool,
+    furniture_bins: Option<furniture_bins::ReadyBins>,
     lighting_owner: std::sync::Arc<()>,
     device_loss: device_loss::DeviceLossState,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
@@ -295,6 +297,7 @@ impl Renderer {
             detailed_avatar: None,
             detailed_avatar_visible: false,
             original_hatch_cockpit: false,
+            furniture_bins: None,
             city_avatars: None,
             near_city_cars: None,
             formed_sedan: None,
@@ -847,6 +850,7 @@ impl Renderer {
             + self.retained_ground_bag_buffer_bytes()
             + self.retained_stop_sign_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
+            + self.retained_furniture_bin_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -876,6 +880,7 @@ impl Renderer {
             + self.retained_native_window_texture_bytes()
             + self.retained_near_city_car_texture_bytes()
             + self.retained_stop_sign_texture_bytes()
+            + self.retained_furniture_bin_texture_bytes()
     }
     pub fn draw_frame(
         &self,

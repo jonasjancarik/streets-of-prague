@@ -1,4 +1,4 @@
-# Mapped bins: cold source data and geometry
+# Mapped bins: source placement and retained presentation
 
 Native streamed startup now uses the catalogue-aware loader with its existing
 index owner. It reads the two actual source map-wide inputs once, retains catalogue
@@ -12,8 +12,8 @@ qualify a visible bin. Required ground and the existing standing-wire readiness
 remain independently available.
 
 This checkpoint prepares one actual street-furniture family, kind 1. It is not
-inferred furniture, solid stamping, knock-loose behavior, shadows or GPU-ready
-material admission. The original source includes an explicit survey-readiness
+inferred furniture, solid stamping, knock-loose behavior or shadows.
+The original source includes an explicit survey-readiness
 gate; an absent/rejected catalogue never becomes an enabled empty layer.
 
 `native_bins::Catalogue::decode(index: Arc<MapIndex>, json, lamp_survey)` consumes
@@ -75,10 +75,65 @@ Regenerate with `node scripts/rust-generate-furniture-bins.mjs` (CPU only).
 
 The genuine `public/furniture-surfaces.webp` remains host-loaded: 62,696 encoded
 bytes, 512x512 sRGB, source flipY, clamp S/T, linear mip sampling and anisotropy 4.
-No texture pixels, GPU kit or active renderer installation is claimed here.
-The first retained renderer will keep source overhead/street LODs and the shared
-current NativeSunHemi/fog profile; full source environment/material acceptance
-remains separate from having the authored geometry and placements.
+`furniture_bins::CanonicalBinAtlas::decode` authenticates the exact encoded length
+and SHA before decoding the canonical image. It retains 1,048,576 RGBA upload
+bytes, including authored alpha, with the source row reversal once. Decoder image
+output and expanded upload can overlap by at most 2,097,152 B plus the caller's
+62,696 encoded bytes; decoder internals are not described as an arbitrary-input
+scratch ceiling. The host retains the encoded and decoded owners separately.
+
+After installing SourceScene, the host calls
+`Renderer::prepare_furniture_bins(&PreparedBins, &CanonicalBinAtlas).await`, then
+`install_furniture_bins(model, atlas, ready)`. Preparation derives the actual
+scene profile and 1x/4x sample count, validates limits/formats, uploads both LODs,
+and generates the atlas mip chain through the existing literal Three mip helper.
+Real device loss/error scopes and a bounded 30-second submission wait precede
+Ready. Renderer/device, generation, scene, lighting, model and atlas owners must
+match; a prepared bank from another owner cannot be installed. Browser GPU
+admission remains independently unqualified, while the shared crate compiles.
+
+Each window or capture calls
+`update_furniture_bins(camera, aspect, street, wear, tiles)` with that actual
+camera/aspect and `TileView { ticket, receipt: &Arc<Receipt> }`. Only committed
+resident page tickets are accepted. Duplicate tiles/source rows, mixed catalogue
+owners, non-source transforms, invalid cameras, invalid wear and capacity
+overflow fail before GPU writes or publication. Complete batches use one
+contiguous matrix write and a 16-byte options write only when changed. Fixed
+storage admits 64 tile views, 65,536 candidate row IDs and 1,024 visible bins;
+actual model bounds are conservatively culled against the current camera.
+Repeated packing allocates no heap storage. Published receipt Arcs pin the actual
+World/catalogue; their underlying data is already charged to streaming, not again
+to the renderer's handle/staging bytes.
+
+Street rendering uses actual atlas/vertex colors and source Standard roughness
+0.86; overhead uses its original separate geometry/colors and roughness 0.92.
+The street wear port uses the source local geometry, derivative face normal,
+fine-pattern attenuation and `{foot:.45, grime:.7, streaks:.35, dust:.3,
+mottle:.12}`. Wear is explicitly `src/wear.ts`'s `WEAR = { value: 1 }` until an
+owned native setting exists. It is not inferred from rain or snow. Both LODs use
+the existing actual shared sun/hemi/DFG/cloud and view-depth fog, with a single
+output encoding left to SourceScene. This is the current NativeSunHemi profile:
+source environment probes, cutaway, local/geometric shadows, collision stamping
+and knock-loose behavior remain separate gaps.
+
+Owned GPU bytes are exactly 1,642,836: geometry 179,184; complete atlas mips
+1,398,100; matrix capacity 65,536; options 16. The temporary cold mip uniform is
+4 B. A replacement can overlap one old and one new bank (3,285,672 logical GPU
+bytes, plus that temporary uniform); no resource replacement occurs per frame.
+Shared camera/lighting/DFG/cloud/atmosphere resources are counted once elsewhere.
+The buffer/texture line items are included in global renderer totals; the GPU
+getter must not be added again. `retained_furniture_bin_cpu_bytes` reports only
+the bank's retained staging/handles, separately from canonical CPU assets.
+
+`furniture_bins_ready`, `furniture_bin_status` (visible/candidates/culled/tiles,
+street, first eight source rows), and split byte getters expose readiness and
+usage. DrawStats adds `furniture_bin_draws` and `furniture_bin_instances`.
+`begin_streaming` clears published draws, retiring a pinned ticket clears the
+batch before the next repack, and SourceScene replacement drops the bank.
+`clear_furniture_bin_draws` retains cold resources; `clear_furniture_bins` drops
+them. Source-frame camera equality and page liveness are checked before draw
+uploads or timestamp mutations. Actual placed TPV/pedestrian-eye/overhead views
+and device recreation are still integration-owner acceptance, not CPU test claims.
 
 Focused CPU checks cover both canonical LODs/UVs/owners, source polygon holes,
 road exclusion, duplicate retention, ordered fallible heights, caps, cancellation,

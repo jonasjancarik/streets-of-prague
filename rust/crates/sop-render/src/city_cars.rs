@@ -75,7 +75,7 @@ fn validate_instance(i: Instance) -> Result<glam::Mat4> {
     );
     Ok(m)
 }
-fn visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
+pub(crate) fn visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
     let mut outside = [true; 6];
     for k in 0..8 {
         let p = matrix

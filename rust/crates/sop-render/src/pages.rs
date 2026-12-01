@@ -125,12 +125,18 @@ impl Renderer {
         self.pages.clear();
         self.clear_formed_sedan_draws();
         self.original_hatch_cockpit = false;
+        if let Some(bins) = &mut self.furniture_bins {
+            bins.clear();
+        }
         if let Some(wires) = &mut self.native_wires {
             wires.clear();
         }
     }
     pub fn retire_tile(&mut self, ticket: Ticket) {
         self.pages.remove(&ticket);
+        if let Some(bins) = &mut self.furniture_bins {
+            bins.retire(ticket);
+        }
         if let Some(wires) = &mut self.native_wires {
             wires.retire(ticket);
         }
