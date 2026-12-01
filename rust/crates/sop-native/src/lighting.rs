@@ -100,6 +100,7 @@ pub fn sky_frame(
         .with_native_windows(true)?
         .with_native_masonry()?
         .with_native_metals()?
+        .with_native_finish()?
         .with_native_shop_signs()
 }
 

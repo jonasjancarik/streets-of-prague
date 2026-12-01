@@ -36,6 +36,7 @@ mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
+mod native_finish_main;
 mod native_paint_main;
 mod native_shop_signs_main;
 mod native_metro;
@@ -341,6 +342,7 @@ struct Gpu {
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
     metals_error: Option<String>,
+    finish_error: Option<String>,
     paint_error: Option<String>,
     shop_signs_error: Option<String>,
     formed_sedan_error: Option<String>,
@@ -3503,6 +3505,7 @@ impl App {
                 let mut masonry_source = cached_masonry;
                 let mut masonry_error = None;
                 let mut metals_error = None;
+                let mut finish_error = None;
                 let mut paint_error = None;
                 let mut shop_signs_source = cached_shop_signs;
                 let mut shop_signs_error = None;
@@ -3618,6 +3621,12 @@ impl App {
                         {
                             metals_error = Some(format!("{error:#}"));
                             tracing::warn!(%error,"native metalwork unavailable; retaining FlatLit source geometry");
+                        }
+                        if renderer.native_windows_ready()
+                            && let Err(error) = renderer.prepare_native_finish().await
+                        {
+                            finish_error = Some(format!("{error:#}"));
+                            tracing::warn!(%error,"native facade finish unavailable; retaining FlatLit source geometry");
                         }
                         if renderer.native_windows_ready()
                             && let Err(error) = native_shop_signs_main::prepare(
@@ -3804,6 +3813,7 @@ impl App {
                     masonry_source,
                     masonry_error,
                     metals_error,
+                    finish_error,
                     paint_error,
                     shop_signs_source,
                     shop_signs_error,
@@ -4226,6 +4236,7 @@ impl App {
             "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["masonry_material"] = self.masonry_status();
         record["metal_material"] = self.metals_status();
+        record["finish_material"] = self.finish_status();
         record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
@@ -5910,6 +5921,7 @@ impl App {
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
             value["masonry_material"] = self.masonry_status();
             value["metal_material"] = self.metals_status();
+            value["finish_material"] = self.finish_status();
             value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
