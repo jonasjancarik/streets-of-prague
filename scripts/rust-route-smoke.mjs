@@ -40,6 +40,9 @@ const radioCheck = process.argv.includes('--radio-check');
 const masonryCheck=process.argv.includes('--masonry-check');
 assert(!masonryCheck||(facadeCache&&option('seed-profile')),'--masonry-check requires genuine noon --seed-profile and --facade-cache');
 const masonrySource=masonryCheck?auditMasonry(resolve(root,facadeCache)):null;
+const masonryObserverSha=masonryCheck?createHash('sha256').update(readFileSync(new URL('./rust-masonry-check.mjs',import.meta.url))).digest('hex'):null;
+let masonryReceipt=null;
+const masonryEvidence=()=>masonryCheck?{source:masonrySource,observer_sha256:masonryObserverSha,receipt:masonryReceipt}:undefined;
 const firstPersonCheck = process.argv.includes('--first-person-check');
 let firstPersonReceipt;
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
@@ -607,7 +610,7 @@ try {
   assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,
     seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');
   if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
-  if(masonryCheck){await checkMasonry({call,step:steps,shot:capture,mark:record,source:masonrySource});s=await call({op:'status'}); }
+  if(masonryCheck){masonryReceipt=await checkMasonry({call,step:steps,shot:capture,mark:record,source:masonrySource});s=await call({op:'status'}); }
   await capture('cold-third');
   if(deviceLoss) {
     const before={game:s.game,progress:s.progress,facades:s.facades};
@@ -666,7 +669,7 @@ try {
     await capture('quick-restored-pedestrian-eye','eye');
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
-      performance_qualified:false,audio_output_checked:!fast,fast_correctness:fast,
+      performance_qualified:false,masonry_check:masonryEvidence(),audio_output_checked:!fast,fast_correctness:fast,
       scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
       binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
@@ -715,7 +718,7 @@ try {
     assert.equal(s.audio_preferences.radio_station_index,station);
     await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
     await stop();
-    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,
+    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,masonry_check:masonryEvidence(),
       scope:'native real source radio PCM, R/F10, hold/mute, exit/reentry, exact save, menu audio-context recreation and fresh occupied resume',
       binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
@@ -863,7 +866,7 @@ try {
   }
   await capture('resumed-third', 'third'); record('resumed-foot-and-settings', s);
   await stop();
-  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
+  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,masonry_check:masonryEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
@@ -884,6 +887,6 @@ try {
     }
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
-  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,masonry_check:masonryEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
   slot.out();
 }

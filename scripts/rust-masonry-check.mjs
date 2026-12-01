@@ -27,5 +27,5 @@ export async function checkMasonry({call,step,shot,mark,source}){
  state=await call({op:'status'});assert(Math.abs(wrap(state.game.walker.h-heading))<1e-8,'material inspection did not restore actual route heading');
  await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});await step({},24);
  state=await call({op:'status'});assert(Math.abs(wrap(state.game.walker.h-heading))<1e-8);assert(Math.hypot(state.game.walker.x-actor[0],state.game.walker.y-actor[1])<.001);
- mark('source-masonry-inspected');return{source,views:['third','eye','overhead'],visual_review_required:true};
+ mark('source-masonry-inspected');return{source,views:['third','eye','overhead'],heading_before:heading,heading_after:state.game.walker.h,actor_before:actor,actor_after:[state.game.walker.x,state.game.walker.y],visual_review_required:true};
 }
