@@ -33,6 +33,19 @@ crowds. That profile currently prepares the actual shared bag owner and all
 Ground/Foot meshes; traffic plus near-car assets alone does not prepare them.
 Missing consumers must refuse acceptance rather than be treated as ready.
 
+## First live attempt
+
+Frozen executable `56126faa…8d2f` (source `bb778877`) reaches the genuine cold
+foot state, walks to the nearby original Hatch, enters through ordinary E and
+shows the real Courier offer and two briefing lines. Receipt
+`docs/evidence/rust-courier-smoke/1796127859559-23152` then fails the bounded
+pickup approach. The actual legal road path initially heads south while the
+parked car faces north. The pursuit controller attempts a forward turn into
+the street edge, records 23 small collisions and trips its obstruction bound.
+No pickup, reward or completed Courier job is qualified. The owned process
+exits cleanly. The failed receipt remains unchanged; ordinary control must
+handle the initial heading reversal without moving the body or inventing a road.
+
 1. Restore the actual foot seed. Read the actual original Hatch and its authored
    front-door geometry, then walk to the nearer front door using ordinary Eye
    steering and enter with E/timed boarding. A car more than 25m away, blocked
