@@ -120,10 +120,21 @@ pub struct Mount<'a> {
     wallet: &'a mut Wallet,
     now: f64,
     error: Option<Error>,
+    price: Option<f64>,
+}
+#[derive(Clone, Copy)]
+pub struct Hint<'a> {
+    pub name: &'a str,
+    pub seconds: f64,
+    pub paid: f64,
+    pub parked: bool,
 }
 impl Mount<'_> {
     pub fn error(&self) -> Option<Error> {
         self.error
+    }
+    pub fn first_cost(&self) -> Option<f64> {
+        self.price
     }
 }
 impl crate::native_player_vehicle::CycleRent for Mount<'_> {
@@ -132,6 +143,12 @@ impl crate::native_player_vehicle::CycleRent for Mount<'_> {
         &mut self,
         vehicle: &CityVehicle,
     ) -> Result<Self::Prepared, crate::native_player_vehicle::Error> {
+        self.price = vehicle
+            .car
+            .share
+            .as_ref()
+            .and_then(|share| self.owner.catalogue.systems().get(share.system))
+            .and_then(|s| sop_core::pricing::rental_cost(s.plan(), 0.).ok());
         self.owner
             .prepare_mount(vehicle, self.now, self.wallet)
             .map_err(|e| {
@@ -200,12 +217,49 @@ fn temporary(e: Error) -> Option<&'static str> {
     }
 }
 impl NativeSharedBikes {
+    /// Source current rental, otherwise first rented actual loose body. Constant
+    /// slot lookups keep this bounded by rental count, with no graph/world scan.
+    pub fn hint<'a>(
+        &'a self,
+        motion: &NativeMotion,
+        player: &crate::native_player_vehicle::NativePlayerVehicle,
+        game: &sop_core::play::Game,
+    ) -> Option<Hint<'a>> {
+        let (rental, parked) = if game.driving {
+            (self.book.rental(player.city_id()?)?, false)
+        } else {
+            let mut first = None;
+            for (id, rental) in self.book.active() {
+                if let Some(order) = motion.loose_order(id)
+                    && first.is_none_or(|(old, _)| order < old)
+                {
+                    first = Some((order, rental))
+                }
+            }
+            (first?.1, true)
+        };
+        Some(Hint {
+            name: &self.catalogue.systems().get(rental.system)?.name,
+            seconds: rental.seconds,
+            paid: rental.paid,
+            parked,
+        })
+    }
+    pub fn status_owned(
+        &self,
+        motion: &NativeMotion,
+        player: &crate::native_player_vehicle::NativePlayerVehicle,
+        game: &sop_core::play::Game,
+    ) -> serde_json::Value {
+        self.status_values(motion, game, player.controlled_key())
+    }
     pub fn mount_hook<'a>(&'a mut self, now: f64, wallet: &'a mut Wallet) -> Mount<'a> {
         Mount {
             owner: self,
             wallet,
             now,
             error: None,
+            price: None,
         }
     }
     pub fn new(
@@ -263,6 +317,11 @@ impl NativeSharedBikes {
     }
     pub fn events(&self) -> &[Event] {
         &self.events
+    }
+    /// Transport receipt only, not a game clock. A failed pure preflight keeps
+    /// the previous sequence/events, so presentation must not replay them.
+    pub fn event_sequence(&self) -> u64 {
+        self.revision
     }
     pub fn rentals(&self) -> &Rentals<CityActorId> {
         &self.book
@@ -435,6 +494,13 @@ impl NativeSharedBikes {
             return Ok(None);
         }
         let share = car.share.as_ref().ok_or(Error::Identity)?;
+        if self
+            .book
+            .rental(key)
+            .is_some_and(|r| r.system != share.system)
+        {
+            return Err(Error::Identity);
+        }
         if !matches!(
             car.kind(),
             sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)
@@ -803,18 +869,34 @@ impl NativeSharedBikes {
     }
     /// Explicit diagnostic/capture only. No status allocation or graph scan is
     /// performed during simulation or proximity queries.
+    #[allow(
+        dead_code,
+        reason = "Legacy borrowed-host diagnostic API retained for focused CPU callers"
+    )]
     pub fn status(&self, motion: &NativeMotion, hosts: &impl HostBodies) -> serde_json::Value {
+        self.status_values(motion, hosts.game(), hosts.controlled_key())
+    }
+    fn status_values(
+        &self,
+        motion: &NativeMotion,
+        game: &sop_core::play::Game,
+        controlled: Key,
+    ) -> serde_json::Value {
         let rows:Vec<_>=motion.loose().iter().filter(|v|v.vehicle().is_source_shared_bike()).map(|v|{let b=v.vehicle();serde_json::json!({"id":b.id(),"system":b.car.share.as_ref().map(|s|s.system),"station_id":b.car.share.as_ref().and_then(|s|s.station.as_deref()),"rented":self.book.rental(b.id()).is_some(),"x":b.car.x,"y":b.car.y,"h":b.car.h,"height":b.support.height,"paint":b.paint(),"held":v.held()})}).collect();
-        let active:Vec<_>=self.book.active().map(|(key,rental)|serde_json::json!({"key":key,"rental":rental,"controlled":hosts.controls(Key::City(key))})).collect();
+        let active:Vec<_>=self.book.active().map(|(key,rental)|serde_json::json!({"key":key,"rental":rental,"controlled":game.driving&&controlled==Key::City(key)})).collect();
         let mut return_error = None;
-        let near_return = if hosts.game().driving
-            && let Key::City(id) = hosts.controlled_key()
+        let near_return = if game.driving
+            && let Key::City(id) = controlled
         {
-            hosts.body(Key::City(id)).and_then(|b|{self.book.rental(id)?;match self.return_station(b.car){Ok(st)=>st.map(|s|serde_json::json!({"id":s.id,"system":s.system,"name":s.name,"x":s.x,"y":s.y})),Err(e)=>{return_error=Some(format!("{e}"));None}}})
+            if self.book.rental(id).is_some() {
+                match self.return_station(&game.car){Ok(st)=>st.map(|s|serde_json::json!({"id":s.id,"system":s.system,"name":s.name,"x":s.x,"y":s.y})),Err(e)=>{return_error=Some(format!("{e}"));None}}
+            } else {
+                None
+            }
         } else {
             None
         };
-        serde_json::json!({"profile":"native_known_source_shared_bikes","systems":self.catalogue.systems().iter().map(|s|serde_json::json!({"id":s.id,"name":s.name,"colour":s.colour})).collect::<Vec<_>>(),"station_count":self.stations.len(),"stocked_stations":self.stations.iter().filter(|s|s.stocked).count(),"bikes":rows,"active":active,"done":self.book.done(),"events":self.events,"near_return":near_return,"return_error":return_error,"pending":self.pending.as_ref().map(|p|p.row),"hold":self.hold,"fault":self.fault.map(|e|format!("{e}")),"last_life":self.last_life,"work":self.work,"reserved_bytes":STATE_BYTES,"retained_bytes":self.retained_bytes()})
+        serde_json::json!({"profile":"native_known_source_shared_bikes","systems":self.catalogue.systems().iter().map(|s|serde_json::json!({"id":s.id,"name":s.name,"colour":s.colour})).collect::<Vec<_>>(),"station_count":self.stations.len(),"stocked_stations":self.stations.iter().filter(|s|s.stocked).count(),"near_stations":self.near.iter().take(64).map(|&row|{let s=&self.catalogue.stations()[row];serde_json::json!({"row":row,"system":s.system,"id":s.id,"name":s.name,"x":s.x,"y":s.y,"capacity":s.capacity,"left":self.stations[row].left,"stocked":self.stations[row].stocked})}).collect::<Vec<_>>(),"near_stations_truncated":self.near.len()>64,"bikes":rows,"active":active,"done":self.book.done(),"events":self.events,"near_return":near_return,"return_error":return_error,"pending":self.pending.as_ref().map(|p|p.row),"has_pending":self.pending(),"hold":self.hold,"fault":self.fault().map(|e|format!("{e}")),"last_life":self.last_life,"work":self.work,"reserved_bytes":STATE_BYTES,"retained_bytes":self.retained_bytes()})
     }
     pub fn return_station(&self, car: &Car) -> Result<Option<&data::Station>, Error> {
         let Some(share) = &car.share else {

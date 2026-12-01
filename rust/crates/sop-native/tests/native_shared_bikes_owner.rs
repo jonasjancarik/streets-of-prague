@@ -11,6 +11,9 @@ mod native_shared_bikes;
 #[path = "../src/native_shared_bikes_data.rs"]
 mod native_shared_bikes_data;
 #[allow(dead_code)]
+#[path = "../src/native_shared_bikes_ui.rs"]
+mod native_shared_bikes_ui;
+#[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
 #[allow(dead_code)]
@@ -252,6 +255,37 @@ fn actual_catalogue_rent_refusal_partial_funds_park_remount_return_keep_one_leas
     assert_eq!(owner.rentals().done()[done].seconds, 61.);
     assert_eq!(owner.rentals().done()[done].paid, 2.);
     assert!(owner.rentals().done()[done].to.is_some());
+    let mut ui = native_shared_bikes_ui::State::default();
+    ui.observe(owner.events(), 10.).unwrap();
+    assert!(
+        ui.line(
+            Some(&owner),
+            sop_app::persistence::preferences::Lang::En,
+            10.
+        )
+        .unwrap()
+        .unwrap()
+        .contains("returned after 1 min, 2 Kč in all")
+    );
+    assert!(
+        ui.line(
+            Some(&owner),
+            sop_app::persistence::preferences::Lang::Cs,
+            12.
+        )
+        .unwrap()
+        .unwrap()
+        .contains("vráceno po 1 min, celkem 2 Kč")
+    );
+    assert!(
+        ui.line(
+            Some(&owner),
+            sop_app::persistence::preferences::Lang::Cs,
+            12.61
+        )
+        .unwrap()
+        .is_none()
+    );
     assert!(owner.rentals().active().next().is_none());
     assert_eq!(motion.vehicle(key).unwrap().id(), key);
     assert!(motion.vehicle(key).unwrap().is_source_shared_bike());

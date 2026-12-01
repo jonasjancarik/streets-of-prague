@@ -91,3 +91,67 @@ fn actual_praha_stations_tariffs_seed_scope_and_source_owner_retire() {
     );
     assert_eq!(budget.usage().bytes, before);
 }
+#[allow(dead_code)]
+#[path = "../src/assets.rs"]
+mod assets;
+#[allow(dead_code)]
+#[path = "../src/native_shared_bikes_io.rs"]
+mod native_shared_bikes_io;
+#[tokio::test]
+async fn bounded_actual_feed_io_releases_staging_and_cancelled_or_absent_input_publishes_nothing() {
+    use std::sync::atomic::AtomicBool;
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let index = Arc::new(
+        sop_world::MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap(),
+    );
+    let budget = GraphBudget::new(GraphLimits::default());
+    let source = assets::Assets::Local(data.clone());
+    let cancelled = Arc::new(AtomicBool::new(true));
+    assert!(matches!(
+        native_shared_bikes_io::load(&source, index.clone(), budget.clone(), cancelled).await,
+        Err(native_shared_bikes_io::Error::Cancelled)
+    ));
+    assert_eq!(budget.usage().bytes, 0);
+    let absent = assets::Assets::Local(data.join("missing-shared-bike-feed"));
+    assert!(
+        native_shared_bikes_io::load(
+            &absent,
+            index.clone(),
+            budget.clone(),
+            Arc::new(AtomicBool::new(false))
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(budget.usage().bytes, 0);
+    let retained = native_shared_bikes_io::load(
+        &source,
+        index.clone(),
+        budget.clone(),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(retained.owns_map(&index) && retained.owns_budget(&budget));
+    assert_eq!(retained.stations().len(), 3191);
+    assert_eq!(budget.usage().bytes, retained.retained_bytes());
+    drop(retained);
+    assert_eq!(budget.usage().bytes, 0);
+    let tiny = GraphBudget::new(GraphLimits {
+        bytes: 1024,
+        ..Default::default()
+    });
+    assert!(matches!(
+        native_shared_bikes_io::load(
+            &source,
+            index,
+            tiny.clone(),
+            Arc::new(AtomicBool::new(false))
+        )
+        .await,
+        Err(native_shared_bikes_io::Error::Budget(_))
+    ));
+    assert_eq!(tiny.usage().bytes, 0);
+}

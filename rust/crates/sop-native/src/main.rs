@@ -74,6 +74,12 @@ mod native_person_contacts;
     reason = "Owner also exposes focused transition and body APIs for standalone regressions"
 )]
 mod native_player_vehicle;
+mod native_shared_bikes;
+mod native_shared_bikes_data;
+mod native_shared_bikes_host;
+mod native_shared_bikes_io;
+mod native_shared_bikes_ready;
+mod native_shared_bikes_ui;
 mod native_restore_readiness;
 mod native_save_dialog;
 mod native_save_transfer;
@@ -270,6 +276,7 @@ enum Event {
     MetroPrint(native_metro::Completion),
     MissionPlacesReady(Result<Arc<sop_core::taxi_mission::Places>, String>),
     MissionSightsReady(Result<Arc<sop_core::taxi_mission::Places>,String>),
+    SharedBikesPrepared(Result<Option<Arc<native_shared_bikes_data::Catalogue>>,String>),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
@@ -303,6 +310,7 @@ struct MenuCandidate {
     controlled_view: native_controlled_view::State,
     car_key: Option<u64>,
     cycles: Option<native_cycle_view::CycleView>,
+    shared_bikes:Option<Box<native_shared_bikes::NativeSharedBikes>>,
     startup: bool,
     epoch: u32,
     written: bool,
@@ -523,6 +531,14 @@ struct App {
     mission_places_error: Option<String>,
     mission_sights:Option<Arc<sop_core::taxi_mission::Places>>,
     mission_sights_error:Option<String>,
+    shared_bikes:Option<Box<native_shared_bikes::NativeSharedBikes>>,
+    shared_bikes_source:Option<Arc<native_shared_bikes_data::Catalogue>>,
+    shared_bikes_loading:bool,
+    shared_bikes_loaded:bool,
+    shared_bikes_error:Option<String>,
+    shared_bikes_cancel:Arc<std::sync::atomic::AtomicBool>,
+    shared_bikes_budget_attempt:Option<usize>,
+    shared_bikes_ui:native_shared_bikes_ui::State,
     missions: Option<native_mission_runtime::NativeMissionRuntime>,
     mission_progress: Option<native_mission_progress::State>,
     mission_unavailable: Option<String>,
@@ -869,6 +885,10 @@ impl App {
                 let near = self.near_traffic_source.as_ref();
                 let seats = mvp.driver_seats.as_ref();
                 let mut cabin_ready = |vehicle: &sop_core::traffic::CityVehicle| -> bool {
+                    if vehicle.car.two_wheel().is_some(){
+                        return ready.basic()&&ready.detailed&&gpu.renderer.detailed_avatar_active()
+                            && self.cycle_visuals.as_ref().is_some_and(|v|v.assets.owns(&mvp.avatar));
+                    }
                     let result = (|| -> Result<_> {
                         controlled_view.can_adopt(self.scene_epoch)?;
                         let source = near.context("near body source absent")?;
@@ -917,18 +937,25 @@ impl App {
                         }
                     }
                 };
-                let action = self
-                    .player_vehicle
-                    .try_interact_loose_with_cabins(
+                let bags=if self.carried_bag.carried().is_some(){&[][..]}else{self.cycle_contacts.as_ref().map_or(&[][..],|c|c.bags())};
+                let action = if let Some(book)=self.shared_bikes.as_mut(){
+                    let mut rent=book.mount_hook(self.progress.clock.t,&mut self.progress.wallet);
+                    let result=self.player_vehicle.try_interact_loose_with_rental(&mut self.game,motion,traffic,&world,bags,sop_core::crowd::Look::SOURCE_SELF,&mut cabin_ready,&mut rent);
+                    let error=rent.error();let price=rent.first_cost();
+                    if matches!(result,Err(native_player_vehicle::Error::RentalRefused))&&error==Some(native_shared_bikes::Error::Unaffordable){
+                        self.shared_bikes_ui.unaffordable(price.context("actual bike price absent")?,self.game.elapsed).map_err(|e|anyhow::anyhow!("bike notice: {e:?}"))?;
+                        return Ok(true);
+                    }
+                    result
+                }else{self.player_vehicle.try_interact_loose_with_cabins(
                         &mut self.game,
                         motion,
                         traffic,
                         &world,
-                        if self.carried_bag.carried().is_some() { &[] }
-                        else { self.cycle_contacts.as_ref().map_or(&[], |c| c.bags()) },
+                        bags,
                         sop_core::crowd::Look::SOURCE_SELF,
                         &mut cabin_ready,
-                    )
+                    )}
                     .map_err(|e| anyhow::anyhow!("cycle interaction: {e:?}"))?;
                 match action {
                     native_player_vehicle::CabinAction::Progress(_)
@@ -973,6 +1000,7 @@ impl App {
             .player_vehicle
             .quick_exit(&mut self.game, motion, &world, cause)
             .map_err(|e| anyhow::anyhow!("cycle exit: {e:?}"))?;
+        native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
         if outcome.hurt_points > 0. {
             self.recovery.hurt(
                 &mut self.game,
@@ -1386,6 +1414,9 @@ impl App {
         resume: saves::restore::Resume,
         foot: [f64; 2],
     ) -> Result<()> {
+        // Reserve the fresh non-persisted book before candidate body adoption
+        // and exact auto write. Refusal preserves the complete live rental scene.
+        let fresh_shared_bikes=self.fresh_shared_book()?;
         let mission_seed = resume.mission_seed();
         if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Taxi) {
             self.require_taxi_missions(mission_seed)?;
@@ -1595,6 +1626,7 @@ impl App {
             controlled_view,
             car_key,
             cycles,
+            shared_bikes:fresh_shared_bikes,
             startup: !self.menu_loading,
             epoch,
             written: false,
@@ -1660,6 +1692,7 @@ impl App {
             controlled_view,
             car_key,
             cycles,
+            shared_bikes,
             ..
         } = *candidate;
         let follow = native_follow::NativeFollow::new(u64::from(epoch))
@@ -1674,10 +1707,13 @@ impl App {
             self.city_crowd.take(),
             self.cycle_contacts.take(),
             std::mem::replace(&mut self.cycle_visuals, cycles),
+            std::mem::replace(&mut self.shared_bikes,shared_bikes),
         );
         // Source load creates a new Bags owner; saves do not persist a carried
         // bag. Clear only after the qualified candidate and writes commit.
         self.carried_bag = Default::default();
+        self.shared_bikes_ui.reset();
+        self.shared_bikes_budget_attempt=None;
         if let Some(people) = &mut self.people_visuals {
             people.reset();
         }
@@ -2358,6 +2394,7 @@ impl App {
                     native_player_vehicle::ExitCause::ControllerFall(fall),
                 )
                 .map_err(|e| anyhow::anyhow!("cycle fall: {e:?}"))?;
+            native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
             if outcome.hurt_points > 0. {
                 self.recovery.hurt(
                     &mut self.game,
@@ -2452,6 +2489,7 @@ impl App {
         if !self.options.traffic || self.game.paused {
             return Ok(());
         }
+        self.ensure_shared_book();
         let foreground_key = self.car_key();
         let hatch_key = self.hatch_key();
         let listener = traffic_listener(&self.game, self.camera, foreground_key);
@@ -2642,7 +2680,7 @@ impl App {
             motion
                 .advance_loose_guarded(&world, dt, bodies.game().paused)
                 .map_err(|e| anyhow::anyhow!("native loose movement: {e:?}"))?;
-            if self.physics.requested() {
+            if self.physics.requested() || self.shared_bikes.is_some() {
                 let mut deferred=bridge.step_traffic_owned_deferred(graph,&world,traffic,motion,&bodies,&mut frame,
                     self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic()),&mut random,admission,&mut vehicle_ready)
                     .map_err(|e|anyhow::anyhow!("R1 deferred traffic: {e:?}"))?;
@@ -2847,6 +2885,7 @@ impl App {
                     native_player_vehicle::ExitCause::ContactThrow,
                 )
                 .map_err(|e| anyhow::anyhow!("cycle contact throw: {e:?}"))?;
+            native_shared_bikes_host::left(&mut self.shared_bikes,&mut self.shared_bikes_ui,outcome.vehicle,motion,self.progress.clock.t,self.game.elapsed,&mut self.progress.wallet)?;
             if outcome.hurt_points > 0. {
                 self.recovery.hurt(
                     &mut self.game,
@@ -2926,6 +2965,7 @@ impl App {
         // Source life/refill tail. The caller fallback is once-only for early exits.
         native_physics_host::finish_owned(&mut self.physics,u64::from(self.scene_epoch),&bodies,&world)?;
         if let Some(population)=population {
+            let protected=if traffic.initialized()&&traffic.fault().is_none()&&motion.fatal().is_none(){traffic.mounted_riders().checked_add(motion.mounted_riders()).ok_or(native_shared_bikes::Error::Limit)}else{Err(native_shared_bikes::Error::Unready)};
             let mut random=||self.random.draw();
             let mut query=||stream.navigation.traffic_edges(&stream.coverage,at,&mut self.city_nearby);
             let mut post_frame=native_traffic::Frame {game:bodies.game(),dt,clock:self.progress.clock.t,
@@ -2934,7 +2974,16 @@ impl App {
                 profile:native_traffic::Profile::NativeKnownActors};
             bridge.finish_population(traffic,motion,population,graph,&world,&mut post_frame,
                 &mut random,native_traffic::VehicleAdmission{wardrobe,spare_ejections:self.city_crowd.as_ref().map_or(0,|c|c.spare_ejections())},
-                &mut vehicle_ready,|_,_,_|Ok(())).map_err(|e|anyhow::anyhow!("R1 deferred population: {e:?}"))?;
+                &mut vehicle_ready,|life,random,motion|{
+                    if let Some(book)=self.shared_bikes.as_mut(){
+                        let source=self.cycle_visuals.as_ref().ok_or(sop_core::network::NetworkError::Invalid("actual bike source absent"))?;
+                        let mut pictures=native_shared_bikes_ready::Pictures{renderer:Some(&gpu.renderer),assets:&source.assets,model:&mvp.avatar};
+                        let before=book.event_sequence();
+                        let result=book.on_city_life(life,&mvp.world.index,&stream.navigation,&stream.coverage,&world,&bodies,motion,&mut self.progress.wallet,random,protected,&mut pictures);
+                        if book.event_sequence()!=before{self.shared_bikes_ui.observe(book.events(),bodies.game().elapsed).map_err(|_|sop_core::network::NetworkError::Invalid("actual bike notice receipt"))?;}
+                        result.map_err(|error|{tracing::error!(%error,"shared-bike maintenance failed");sop_core::network::NetworkError::Invalid("actual shared-bike maintenance")})?;
+                    }Ok(())
+                }).map_err(|e|anyhow::anyhow!("deferred city population: {e:?}"))?;
         }
         if let Some(contacts) = &mut self.cycle_contacts {
             bridge
@@ -3065,6 +3114,7 @@ impl App {
         self.sync_audio_state();
     }
     fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
+        self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
         if self.transfer.busy() {
             self.transfer.cancel_read();
             self.exit_requested = true;
@@ -4260,6 +4310,7 @@ impl App {
         record["hatch_active"] = r.hatch_active().into();
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
+        record["shared_bikes"]=self.shared_bikes_status();
         record["cockpit"] = self.cockpit_status();
         record["shared_lighting"] = self.lighting_status();
         record["retained_texture_bytes"] = r.retained_texture_bytes().into();
@@ -5657,6 +5708,10 @@ impl App {
                     None => Radio::Off,
                 },
             };
+            let notice=match self.shared_bikes_ui.line(self.shared_bikes.as_deref(),self.pause_menu.status().language,g.elapsed){
+                Ok(line)=>line,
+                Err(error)=>{self.shared_bikes_error=Some(format!("shared-bike notice: {error:?}"));None}
+            };
             let rows = self.game_hud.rows(Input {
                 lang: self.pause_menu.status().language,
                 area: &mvp.world.index.area,
@@ -5676,6 +5731,8 @@ impl App {
                 save: Save::from_message(&self.saves.message),
                 jobs_available: jobs_available && phase==Phase::Active && self.recovery.state.frozen<=0.,
                 radio,
+                rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
+                notice,
             });
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         }
@@ -5915,6 +5972,7 @@ impl App {
         value["physics"] = self.physics_status();
             value["save_transfer"] = self.transfer.status();
             value["game_hud"] = self.game_hud_status();
+            value["shared_bikes"]=self.shared_bikes_status();
             value["cockpit"] = self.cockpit_status();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_displays_ready(),"gpu_bytes":gpu.renderer.retained_native_display_bytes(),"chunks":gpu.renderer.world_display_chunks(),
@@ -6692,6 +6750,13 @@ impl ApplicationHandler<Event> for App {
                 self.ambience.attach(self.sound.as_mut());
             }
             Event::MissionSightsReady(result)=>{match result {Ok(sights)=>self.mission_sights=Some(sights),Err(error)=>self.mission_sights_error=Some(error)}}
+            Event::SharedBikesPrepared(result)=>{
+                self.shared_bikes_loading=false;self.shared_bikes_loaded=true;
+                match result{
+                    Ok(Some(source))=>{if self.mvp.as_ref().zip(self.streaming.as_ref()).is_some_and(|(m,s)|source.owns_map(&m.world.index)&&source.owns_budget(s.navigation.drive.budget())){self.shared_bikes_source=Some(source);self.shared_bikes_error=None;}else{self.shared_bikes_error=Some("shared-bike source owner changed".into());}}
+                    Ok(None)=>{},Err(error)=>self.shared_bikes_error=Some(error),
+                }
+            }
             Event::MetroPrint(completed) => {
                 if let Some(metro) = &mut self.metro
                     && let Err(error) = metro.complete(completed)
@@ -6869,6 +6934,7 @@ impl ApplicationHandler<Event> for App {
                     );
                 }
                 self.mvp = Some(mvp);
+                self.request_shared_bikes();
                 if !self.options.mute {
                     self.audio_source = Some(clips.clone());
                     self.audio_pending = Some(clips);
@@ -8182,6 +8248,14 @@ fn main() -> Result<()> {
         mission_places_error: None,
         mission_sights:None,
         mission_sights_error:None,
+        shared_bikes:None,
+        shared_bikes_source:None,
+        shared_bikes_loading:false,
+        shared_bikes_loaded:false,
+        shared_bikes_error:None,
+        shared_bikes_cancel:Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        shared_bikes_budget_attempt:None,
+        shared_bikes_ui:Default::default(),
         missions: None,
         mission_progress: None,
         mission_unavailable: None,

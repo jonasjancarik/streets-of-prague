@@ -164,3 +164,29 @@ CPU ownership checks exercise actual NativePlayer E/exit/remount with one city
 lease, private stock provenance, unaffordable/foreign refusal, missing-picture
 hold/no RNG, and Source partial-fund/return accounting. Rendering/Main/ordinary
 observer installation remains required before live rental admission.
+## Native host installation and observer boundary
+
+The host loads optional `bikes.json` only for `--cycles`, using the actual bounded
+1MiB reader and an overlapping4MiB GraphBudget IO lease. The complete ordered
+catalogue and mutable book bind to the same map and graph-budget identity. A
+missing feed remains absent; malformed input is diagnostic, never an empty stock
+substitute. New bikes require installed actual frame/crank/SELF resources.
+
+The application defers the existing population tail when this book or R1 is
+active. The inherited R1 `finish_owned` remains before the one source-life
+callback, which bills/stocks/abandons before refill. All three genuine controlled
+exit paths charge after same-body loose publication and before hurt. Ordinary E
+uses the same selector and sealed rental preflight; operator bikes never receive
+an NPC rider seed. Notices and rental hints use actual records, actual Wallet
+receipts and existing Game.elapsed expiry; no billing clock is added.
+
+Successful scene candidates reserve a fresh book before auto-write/publication.
+The outgoing book is dropped only on successful commit, without a final fee.
+Failed preparation retains the old owner. GPU recovery and presentation reset
+retain it. Status `shared_bikes.runtime` exposes bounded actual bikes, active and
+completed rentals, current ordered events, and nearby source rows. Diagnostic row
+truncation is explicit and never truncates the producer.
+
+This host checkpoint still requires Root's ordinary-control live qualification;
+CPU protocol fixtures and the fixed-.5 placement diagnostic do not certify live
+stock, rentals, visibility, performance or device recovery.

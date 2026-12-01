@@ -28,7 +28,15 @@ pub enum Error {
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "shared-bike catalogue: {self:?}")
+        match self {
+            Self::Cancelled => f.write_str("shared-bike catalogue cancelled"),
+            Self::Limit(s) => write!(f, "shared-bike catalogue limit: {s}"),
+            Self::Unsupported(s) => write!(f, "shared-bike catalogue unsupported: {s}"),
+            Self::Graph(e) => write!(f, "shared-bike catalogue budget: {e}"),
+            Self::Json { line, column } => {
+                write!(f, "shared-bike catalogue JSON at {line}:{column}")
+            }
+        }
     }
 }
 impl std::error::Error for Error {}

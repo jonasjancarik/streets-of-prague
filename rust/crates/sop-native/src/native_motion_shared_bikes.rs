@@ -1,6 +1,9 @@
 //! Only genuine completed Source station stock enters this actual loose owner.
 use super::*;
 impl NativeMotion {
+    pub fn loose_order(&self, id: sop_core::city_identity::CityActorId) -> Option<usize> {
+        self.index(id)
+    }
     pub fn stock_room(&self) -> Result<(), Error> {
         self.return_phase()?;
         if self.loose.len() + self.reserved_returns() >= self.limits.loose {

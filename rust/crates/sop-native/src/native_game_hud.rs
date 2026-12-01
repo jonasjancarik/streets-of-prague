@@ -58,6 +58,13 @@ pub enum Radio<'a> {
     Station { name: &'a str, loading: bool },
 }
 #[derive(Clone, Copy, Debug)]
+pub struct Rental<'a> {
+    pub name: &'a str,
+    pub seconds: f64,
+    pub paid: f64,
+    pub parked: bool,
+}
+#[derive(Clone, Copy, Debug)]
 pub struct Input<'a> {
     pub lang: Lang,
     pub area: &'a str,
@@ -79,6 +86,8 @@ pub struct Input<'a> {
     pub hp: Option<f64>,
     pub save: Save,
     pub radio: Radio<'a>,
+    pub rental: Option<Rental<'a>>,
+    pub notice: Option<&'a str>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Text<const N: usize> {
@@ -164,6 +173,8 @@ struct Key {
     hp: Option<Number>,
     save: Save,
     radio: RadioKey,
+    rental: Option<(Text<16>, Number, Number, bool)>,
+    notice: Option<Text<64>>,
 }
 pub struct State {
     key: Option<Key>,
@@ -212,6 +223,15 @@ impl State {
                 Radio::Off => RadioKey::Off,
                 Radio::Station { name, loading } => RadioKey::Station(Text::new(name), loading),
             },
+            rental: input.rental.map(|r| {
+                (
+                    Text::new(r.name),
+                    Number::new(sop_core::money::js_round(r.seconds / 60.).max(1.)),
+                    Number::new(r.paid),
+                    r.parked,
+                )
+            }),
+            notice: input.notice.map(Text::new),
         };
         if self.key == Some(k) {
             return &self.lines;
@@ -364,7 +384,33 @@ impl State {
         if k.jobs_available {
             self.lines[6].push_str(t("   J JOBS", "   J ZAKÁZKY"));
         }
-        if k.actor == Actor::Car {
+        if let Some(notice) = k.notice {
+            write!(self.lines[7], "{notice}").unwrap();
+        } else if let Some((name, minutes, paid, parked)) = k.rental {
+            if parked {
+                if cs {
+                    write!(
+                        self.lines[7],
+                        "KOLO {name} MÁŠ STÁLE PŮJČENÉ: {minutes} MIN, ZATÍM {paid} Kč"
+                    )
+                    .unwrap()
+                } else {
+                    write!(
+                        self.lines[7],
+                        "YOUR {name} BIKE IS STILL RENTED: {minutes} MIN, {paid} Kč SO FAR"
+                    )
+                    .unwrap()
+                }
+            } else if cs {
+                write!(self.lines[7], "KOLO {name}: {minutes} MIN, ZATÍM {paid} Kč").unwrap()
+            } else {
+                write!(
+                    self.lines[7],
+                    "{name} BIKE: {minutes} MIN, {paid} Kč SO FAR"
+                )
+                .unwrap()
+            }
+        } else if k.actor == Actor::Car {
             match k.radio {
                 RadioKey::Unavailable(_) => {
                     self.lines[7].push_str(t("RADIO UNAVAILABLE", "RÁDIO NEDOSTUPNÉ"))

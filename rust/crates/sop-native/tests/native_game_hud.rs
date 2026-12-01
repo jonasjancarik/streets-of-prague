@@ -55,7 +55,40 @@ fn input() -> Input<'static> {
         hp: Some(95.),
         save: Save::Ready,
         radio: Radio::Unavailable { can_tune: false },
+        rental: None,
+        notice: None,
     }
+}
+
+#[test]
+fn source_rental_hint_retains_paid_value_rounds_minutes_and_caches_without_allocation() {
+    let mut state = State::default();
+    let mut i = input();
+    i.actor = Actor::Bike;
+    i.rental = Some(Rental {
+        name: "Šlapeto",
+        seconds: 61.,
+        paid: 2.,
+        parked: false,
+    });
+    assert!(state.rows(i)[7].contains("ŠLAPETO: 1 MIN, ZATÍM 2 Kč"));
+    let revision = state.revision();
+    ALLOCS.with(|v| v.set(Some(0)));
+    for _ in 0..100 {
+        i.rental.as_mut().unwrap().seconds = 70.;
+        state.rows(i);
+    }
+    let allocations = ALLOCS.with(|v| v.replace(None).unwrap());
+    assert_eq!(allocations, 0);
+    assert_eq!(state.revision(), revision);
+    i.actor = Actor::Foot;
+    i.rental.as_mut().unwrap().parked = true;
+    assert!(state.rows(i)[7].contains("STÁLE PŮJČENÉ"));
+    i.notice = Some("Šlapeto: vráceno po 1 min, celkem 2 Kč");
+    assert!(state.rows(i)[7].contains("VRÁCENO"));
+    i.notice = None;
+    i.rental = None;
+    assert!(state.rows(i)[7].is_empty());
 }
 #[test]
 fn genuine_control_modes_do_not_offer_run_jump_radio_or_handbrake_to_wrong_actor() {
