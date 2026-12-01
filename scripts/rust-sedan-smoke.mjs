@@ -5,7 +5,7 @@ import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
-import {join,resolve} from 'node:path';
+import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import proj4 from 'proj4';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
@@ -48,6 +48,69 @@ export function validateSeated(s,vehicle='sedan'){
   for(const a of [...(s.traffic?.poses??[]),...(s.motion?.poses??[])])assert.notEqual(key(a.id),key(p.id),'controlled ID also published as AI/loose body');
   return p;
 }
+// Aggregate family observations, never a per-ID GPU visibility proof.
+export function validateFormedCapture(s,vehicle,view){
+  assert(['sedan','coupe'].includes(vehicle),'no formed observer for this family');
+  const f=s.near_traffic?.[`formed_${vehicle}`],d=s.capture_draw;
+  assert(f?.ready&&f.owns_source&&!f.gpu_error&&!f.cache_error,`complete formed ${vehicle} family not ready`);
+  if(vehicle==='sedan'){
+    if(view==='overhead')assert.equal(d.formed_sedan_draws,0,'formed close body leaked into overhead');
+    else assert(d.formed_sedan_draws>0&&d.formed_sedan_instances>0,'complete coachwork/glazing was not drawn');
+    return f;
+  }
+  assert.equal(f.gpu_error,null);assert.equal(f.cache_error,null);
+  assert.equal(f.gpu_bytes,2317368,'actual Coupe geometry/weather resources absent');
+  assert(Number.isSafeInteger(f.prepared_cpu_bytes)&&f.prepared_cpu_bytes>0&&f.prepared_cpu_bytes<=16*1024*1024);
+  assert(Number.isSafeInteger(f.renderer_cpu_bytes)&&f.renderer_cpu_bytes>0);
+  const r=f.status;assert(r&&Number.isInteger(f.instances)&&f.instances>=0&&f.instances<=1024);
+  assert.equal(r.instances,f.instances);assert.equal(r.samples,4);assert.equal(r.profile,'NativeSunHemi');
+  assert.equal(r.source_profile,'BaseLightingAtmosphereNoPost');assert(r.shared_registration_bytes>0);
+  if(view==='overhead'){
+    assert.equal(r.active,false);assert.equal(f.instances,0);assert.equal(d.formed_coupe_draws,0);assert.equal(d.formed_coupe_instances,0);
+  }else{
+    assert(r.active&&f.instances>0,'formed Coupe cohort was not published');
+    assert.equal(f.instances,s.near_traffic.render.class_counts[4]);
+    assert.equal(d.formed_coupe_draws,2,'actual opaque and glazing submissions required');
+    assert.equal(d.formed_coupe_instances,f.instances);assert(d.near_city_car_instances>=f.instances);
+  }
+  return f;
+}
+export function coupePlateGeometry(raw){
+  assert(raw.length>=64&&raw.length<=16*1024*1024&&raw.toString('ascii',0,8)==='SOPCOUP1');
+  const meta=raw.readUInt32LE(12),n=raw.readUInt32LE(16);
+  assert.equal(raw.readUInt32LE(8),1);assert(meta<=256*1024);assert.equal(n,33578);
+  assert.equal(raw.readUInt32LE(20),142824);assert.equal(raw.readUInt32LE(24),52);
+  assert.equal(raw.readUInt32LE(28),2317352);assert.equal(raw.length,64+meta+2317352);
+  assert.equal(hash(raw.subarray(64)),raw.subarray(32,64).toString('hex'));
+  const provenance=JSON.parse(raw.subarray(64,64+meta)),payload=raw.subarray(64+meta);
+  assert.equal(provenance.coupe_sha256,'6a29aa769b7fea7c302947a6150f52ce84db6b9608943c1d6d4f5556e280ae26');
+  assert.equal(hash(payload),'eb7e283161d5595742b08c2c16d80ff53e6d118b7a8ba0f4efc8865b790a5b79');
+  const sides=[{sum:[0,0,0],count:0},{sum:[0,0,0],count:0}];
+  for(let i=0;i<n;i++){
+    const at=i*52,tag=payload.readFloatLE(at+44);if(tag<5||tag>11)continue;
+    const xyz=[0,4,8].map(o=>payload.readFloatLE(at+o));assert(xyz.every(Number.isFinite));
+    const side=sides[xyz[0]>0?0:1];side.count++;xyz.forEach((v,k)=>side.sum[k]+=v);
+  }
+  sides.forEach(v=>assert.equal(v.count,28,'actual front/rear registration geometry missing'));
+  return {front:sides[0].sum.map(v=>v/28),rear:sides[1].sum.map(v=>v/28),bounds:provenance.bounds};
+}
+export function plateMap(transform,p){
+  assert(transform?.origin?.length===3&&transform.axes?.length===3);
+  const result=transform.origin.map((o,k)=>o+transform.axes[0][k]*p[0]+transform.axes[2][k]*p[1]-transform.axes[1][k]*p[2]);
+  assert(result.every(Number.isFinite));return result;
+}
+// Select between two around-body alternatives; this is not a navigation planner.
+export function segmentHitsCar(a,b,car,margin=.35){
+  const f=[Math.cos(car.h),Math.sin(car.h)],l=[Math.sin(car.h),-Math.cos(car.h)];
+  const xy=p=>[f[0]*(p[0]-car.x)+f[1]*(p[1]-car.y),l[0]*(p[0]-car.x)+l[1]*(p[1]-car.y)];
+  const start=xy(a),end=xy(b),half=[car.interaction_geometry.length/2+margin,car.interaction_geometry.width/2+margin];
+  assert(half.every(v=>Number.isFinite(v)&&v>margin));let lo=0,hi=1;
+  for(let k=0;k<2;k++){
+    const delta=end[k]-start[k];if(Math.abs(delta)<1e-12){if(Math.abs(start[k])>half[k])return false;continue;}
+    let x=(-half[k]-start[k])/delta,y=(half[k]-start[k])/delta;if(x>y)[x,y]=[y,x];lo=Math.max(lo,x);hi=Math.min(hi,y);if(lo>hi)return false;
+  }
+  return true;
+}
 export async function selfTest(){
   const seed={v:2,area:'ujezd',at:1,car:null,clock:43200,heading:0,lat:50.079845779217706,lon:14.407037721644969,street:null,money:400,ticket:null,health:100,heat:0,weather:{kind:'clear',fixed:true},jobs:{done:{},failed:0,earned:0},rep:{},future:{keep:'\ud800'}};
   const before=JSON.stringify(seed),d=deriveSeed(seed);assert.equal(JSON.stringify(seed),before);assert.equal(d.car.variant,NAME);assert.equal(d.future.keep,'\ud800');
@@ -73,12 +136,29 @@ export async function selfTest(){
   const actualPickup={...s,game:{driving:true,car:{class:'pickup',variant:{id:'v8',name:SOURCE_NAMES.pickup}}},player_vehicle:{...s.player_vehicle,kind:'pickup'}};
   validateSeated(actualPickup,'pickup');assert.throws(()=>validateSeated({...actualPickup,game:{driving:true,car:{class:'pickup',variant:{id:'pickup',name:SOURCE_NAMES.pickup}}}},'pickup'));assert.throws(()=>validateSeated({...actualPickup,game:{driving:true,car:{class:'pickup',variant:null}}},'pickup'));assert.equal(NEAR_CLASS.pickup,7);
   assert.equal(NEAR_CLASS.suv,2);assert.equal(NEAR_CLASS.estate,5);assert.equal(NAME,SOURCE_NAMES.sedan);
+  const formed={near_traffic:{formed_coupe:{ready:true,owns_source:true,gpu_error:null,cache_error:null,gpu_bytes:2317368,prepared_cpu_bytes:2394540,renderer_cpu_bytes:256,instances:1,status:{active:true,instances:1,samples:4,profile:'NativeSunHemi',source_profile:'BaseLightingAtmosphereNoPost',shared_registration_bytes:4096}},render:{class_counts:[0,0,0,0,1]}},capture_draw:{formed_coupe_draws:2,formed_coupe_instances:1,near_city_car_instances:1}};
+  validateFormedCapture(formed,'coupe','eye');validateFormedCapture(formed,'coupe','third');
+  for(const field of ['ready','owns_source']){const bad=structuredClone(formed);bad.near_traffic.formed_coupe[field]=false;assert.throws(()=>validateFormedCapture(bad,'coupe','eye'));}
+  for(const field of ['cache_error','gpu_error']){const bad=structuredClone(formed);bad.near_traffic.formed_coupe[field]='real failure';assert.throws(()=>validateFormedCapture(bad,'coupe','eye'));}
+  const missingStatus=structuredClone(formed);delete missingStatus.near_traffic.formed_coupe.status;assert.throws(()=>validateFormedCapture(missingStatus,'coupe','third'));
+  const top=structuredClone(formed);Object.assign(top.near_traffic.formed_coupe,{instances:0});Object.assign(top.near_traffic.formed_coupe.status,{active:false,instances:0});Object.assign(top.capture_draw,{formed_coupe_draws:0,formed_coupe_instances:0});validateFormedCapture(top,'coupe','overhead');
+  top.capture_draw.formed_coupe_draws=2;assert.throws(()=>validateFormedCapture(top,'coupe','overhead'));
+  const incomplete=structuredClone(formed);incomplete.capture_draw.formed_coupe_draws=1;assert.throws(()=>validateFormedCapture(incomplete,'coupe','third'));
+  validateFormedCapture({near_traffic:{formed_sedan:{ready:true,owns_source:true}},capture_draw:{formed_sedan_draws:2,formed_sedan_instances:1}},'sedan','third');
+  validateFormedCapture({near_traffic:{formed_sedan:{ready:true,owns_source:true}},capture_draw:{formed_sedan_draws:0}},'sedan','overhead');
+  assert.deepEqual(plateMap({origin:[2,3,4],axes:[[1,0,0],[0,1,0],[0,0,1]]},[5,6,7]),[7,-4,10]);
+  const hatch={x:1,y:-179,h:Math.PI/2,interaction_geometry:{length:3.9,width:1.75}};
+  assert(segmentHitsCar([.9,-190],[.9,-176],hatch),'west return path must notice actual original Hatch');
+  assert(!segmentHitsCar([4.6,-190],[4.6,-176],hatch),'east alternative incorrectly blocked');
+  assert(segmentHitsCar([1,-179],[1,-179],hatch));assert(!segmentHitsCar([4,-179],[4,-179],hatch));
+  assert.throws(()=>coupePlateGeometry(Buffer.alloc(64)));
 }
 async function main(){
   const vehicle=option('vehicle')??'sedan';assert(Object.hasOwn(SOURCE_NAMES,vehicle));
   const formedCheck=process.argv.includes('--formed-check');
   const cockpitCheck=process.argv.includes('--cockpit-check');
-  assert(vehicle==='sedan'||(!formedCheck&&!cockpitCheck),'non-Sedan use their actual preformed cabins and existing chase policy');
+  assert(!formedCheck||['sedan','coupe'].includes(vehicle),'formed observer supports Sedan and Coupe only');
+  assert(!cockpitCheck||vehicle==='sedan','non-Sedan keep their existing chase policy');
   assert(process.argv.slice(2).every(a=>a==='--formed-check'||a==='--cockpit-check'||/^--(?:seed-profile|seed-slot|near-traffic-cache|facade-cache|binary|vehicle)=/.test(a)),'unsupported argument; fixed fast correctness only');
   assert(option('seed-profile')&&option('near-traffic-cache'),'--seed-profile=DIR and --near-traffic-cache=FILE required');
   const seedProfile=resolve(root,option('seed-profile')),seedSlot=option('seed-slot')??'hand:1';assert(/^hand:\d+$/.test(seedSlot));
@@ -90,9 +170,11 @@ async function main(){
   assert(Math.hypot(initial[0]-2.7,initial[1]+184)<.003,'supply known-safe actual noon Újezd foot seed at2.7,-184');
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024));
   const near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
+  const coupeCache=formedCheck&&vehicle==='coupe'?join(dirname(near),'formed-coupe-v1.bin'):null;
+  const coupeRaw=coupeCache?read(coupeCache,16*1024*1024):null,plateGeometry=coupeRaw?coupePlateGeometry(coupeRaw):null,coupeHash=coupeRaw?hash(coupeRaw):null;
   const out=join(root,'docs/evidence/rust-'+vehicle+'-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});
   const profile=join(out,'profile');mkdirSync(profile);const derivedRaw=JSON.stringify(derived),derivedHash=hash(derivedRaw);writeFileSync(savePath(profile,'hand:1'),derivedRaw,{flag:'wx'});
-  const runs=[],trace=[],captures=[];let active,last,error,passed=false,deadline,aborted=false;
+  const runs=[],trace=[],captures=[];let active,last,error,passed=false,deadline,aborted=false,registrationExpected;
   const signals=['SIGINT','SIGTERM','SIGHUP'],before=new Map(signals.map(s=>[s,process.listeners(s)]));
   const lease=await checkIn('bench',`Exclusive native source ${vehicle} save/empty-cabin lifecycle correctness (no timing)`);
   for(const signal of signals)for(const listener of process.listeners(signal))if(!before.get(signal).includes(listener))process.removeListener(signal,listener);
@@ -101,11 +183,11 @@ async function main(){
   function bounded(){assert(!aborted,'owned smoke interrupted');assert(Date.now()<deadline,'whole smoke deadline');assert(!active?.overflow,'owned log exceeded4MiB');}
   async function call(command){bounded();assert(active?.confirmed&&!active.exited,'only confirmed owned child may receive commands');const s=await send(command,active.port);if(s.game)last=s;return s;}
   function valid(s){bounded();assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length);assert(s.detailed_avatar.gpu_ready&&s.shared_lighting.hdr_samples===4);if(s.player_vehicle?.phase==='Seated')validateSeated(s,vehicle);return s;}
-  function mark(label,s=last){assert(trace.length<56);trace.push({label,run:active.number,game:s.game,player_vehicle:s.player_vehicle,clock:s.progress.clock,graphics:s.graphics,save:s.save});}
+  function mark(label,s=last){assert(trace.length<56);trace.push({label,run:active.number,game:s.game,player_vehicle:s.player_vehicle,clock:s.progress.clock,graphics:s.graphics,save:s.save,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined});}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy){valid(s);validateSeated(s,vehicle);mark(label,s);return s;}await sleep(30);}throw Error(`owned readiness timeout: ${label}`);}
   async function startChild(slot,label){
-    bounded();assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
+    bounded();assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);if(coupeCache)assert.equal(hash(read(coupeCache,16*1024*1024)),coupeHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
     const args=['--stream','--traffic','--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(option('facade-cache')?['--facade-cache',resolve(root,option('facade-cache'))]:[])];
     const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
@@ -128,10 +210,10 @@ async function main(){
       if(active){assert.equal(key(c.render.city),key(s.player_vehicle.id));assert.equal(s.camera.fov,55);assert.equal(s.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(Math.abs(c.local_eye[0]-.165)<1e-6&&Math.abs(c.local_eye[1]-1.28)<1e-6&&Math.abs(c.local_eye[2]+.4368)<1e-6,'source Sedan VR-seat anchor changed');}
       else assert.equal(c.render.city,null,'city cockpit mask survived another view or exit');
     }
-    if(formedCheck){const f=s.near_traffic.formed_sedan;assert(f?.ready&&f.owns_source&&!f.gpu_error&&!f.cache_error,'complete formed Sedan family not ready');if(view==='overhead')assert.equal(d.formed_sedan_draws,0,'formed close body leaked into overhead');else assert(d.formed_sedan_draws>0&&d.formed_sedan_instances>0,'complete coachwork/glazing was not drawn');}
+    if(formedCheck)validateFormedCapture(s,vehicle,view);
     if(seated){const p=validateSeated(s,vehicle),v=p.presentation;assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[NEAR_CLASS[vehicle]]>0,'actual source close vehicle cohort absent');}}
-    else {assert(!s.game.driving&&!s.player_vehicle.controlled&&view==='eye');const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}
-    assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',player_vehicle:s.player_vehicle,draw:d});mark(label,s);return s;
+    else {assert(!s.game.driving&&!s.player_vehicle.controlled);assert(view==='eye'||(formedCheck&&vehicle==='coupe'),'extra foot views are scoped to formed Coupe review');if(view==='eye'){const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}}
+    assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',player_vehicle:s.player_vehicle,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,camera:s.camera,walker:seated?undefined:s.game.walker,expected_registration:plateGeometry?(seated?s.player_vehicle.presentation.registration:registrationExpected):undefined,draw:d});mark(label,s);return s;
   }
   function cabin(s,id){return s.player_vehicle?.loose_cabins?.find(c=>key(c.id)===id);}
   async function waitFoot(id,label){let s=last;for(let n=0;n<360&&(s.game.driving||s.player_vehicle.id);n+=6)s=await step({},6);valid(s);assert(!s.game.driving&&!s.game.boarding.play&&!s.player_vehicle.id,'actual timed exit did not return body');assert.equal(s.game.car.class,'hatch');assert.equal(s.player_vehicle.key,s.pause_menu.scene_epoch*2**32+2);assert.equal(s.player_vehicle.restored_station_for_active_body,null,'original Hatch inherited the other body station');const c=cabin(s,id);assert(c?.empty&&c.car?.class===vehicle,'same genuinely empty leased four-wheel body missing');mark(label,s);return s;}
@@ -146,19 +228,47 @@ async function main(){
       s=await step({throttle:.65},6);
     }
     s=await step({},24);valid(s);
-    assert(Math.hypot(point[0]-s.game.walker.x,point[1]-s.game.walker.y)<.3,'ordinary walking could not reach the bounded review point');
+    assert(Math.hypot(point[0]-s.game.walker.x,point[1]-s.game.walker.y)<.3,`ordinary walking could not reach review point ${JSON.stringify(point)} from ${JSON.stringify([s.game.walker.x,s.game.walker.y])}`);
     return s;
+  }
+  async function reviewCoupePlates(id,returnPoint){
+    const car=cabin(last,id)?.car,pose=last.motion.poses.find(p=>key(p.id)===id),parked=last.player_vehicle.parked?.car??last.game.car;
+    assert(car?.class==='coupe'&&pose?.transform&&parked?.class==='hatch');
+    const f=[Math.cos(car.h),Math.sin(car.h)],left=[Math.sin(car.h),-Math.cos(car.h)];
+    const frontPlate=plateMap(pose.transform,plateGeometry.front),rearPlate=plateMap(pose.transform,plateGeometry.rear);
+    const front=frontPlate.slice(0,2).map((v,i)=>v+f[i]*2.6),rear=rearPlate.slice(0,2).map((v,i)=>v-f[i]*2.6);
+    const margin=Math.max(car.interaction_geometry.width/2+.9,Math.max(...plateGeometry.bounds.map(v=>Math.abs(v[2])))+.65);
+    const offset=(p,side)=>p.map((v,i)=>v+left[i]*margin*side);
+    const initialSide=(returnPoint[0]-car.x)*left[0]+(returnPoint[1]-car.y)*left[1]>=0?1:-1;
+    const first=offset(front,initialSide);
+    const alternatives=[initialSide,-initialSide].map(side=>[front,offset(front,side),offset(rear,side),rear]);
+    const path=alternatives.find(p=>p.slice(1).every((v,i)=>!segmentHitsCar(p[i],v,parked)&&!segmentHitsCar(p[i],v,car)));
+    assert(path,'both ordinary plate-review paths intersect actual parked body footprints');
+    await walkTo(first);await walkTo(front);
+    async function plateShot(label,plate){
+      const s=last,dx=plate[0]-s.game.walker.x,dy=plate[1]-s.game.walker.y;
+      await shot(label,'eye',{seated:false,aim:{yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:Math.max(-1.1,Math.min(.1,Math.atan2(plate[2]-s.camera.eye[1],Math.hypot(dx,dy))))}});
+    }
+    await plateShot('registration-front-pedestrian-eye',frontPlate);
+    const look=()=>{const w=last.game.walker;return {yaw:wrap(Math.atan2(car.y-w.y,car.x-w.x)-w.h),pitch:0};};
+    await shot('registration-front-third','third',{seated:false,aim:look()});
+    await shot('registration-normal-top','overhead',{seated:false,aim:look()});
+    await call({op:'view',view:'eye'});for(const point of path.slice(1))await walkTo(point);
+    await plateShot('registration-rear-pedestrian-eye',rearPlate);
+    assert(Math.hypot(cabin(last,id).car.x-car.x,cabin(last,id).car.y-car.y)<.1,'actual reviewed Coupe moved away from its source plate anchors');
+    for(const point of path.slice(0,-1).reverse())await walkTo(point);
+    await walkTo(first);await walkTo(returnPoint);await call({op:'view',view:'third'});
   }
   async function save({onFoot=false}={}){const available=Date.now()+15000;let s;do{s=await call({op:'status'});if(!s.save.busy)break;await sleep(30);}while(Date.now()<available);assert(!s.save.busy,'prior writer did not drain');const prior=s.save.completed;await call({op:'save'});const until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>prior)break;await sleep(30);}while(Date.now()<until);assert(!s.save.busy&&s.save.completed>prior);assert(/^hand:\d+$/.test(s.save.last_slot)&&s.save.last_slot!=='hand:1');const raw=read(savePath(profile,s.save.last_slot),1024*1024),d=validator.upgrade(JSON.parse(raw));assert(d,'source save.ts rejected actual native capture');const actor=onFoot?s.game.walker:s.game.car;if(onFoot){assert(!s.game.driving&&['Entering','Exiting'].includes(s.player_vehicle.phase));assert.equal(d.car,null,'timed entry incorrectly saved pending body as occupied');}else{assert(s.game.driving);assert.equal(d.car.type,vehicle);assert.equal(d.car.variant,SOURCE_NAMES[vehicle]);assert.equal(d.car.paint,s.player_vehicle.paint);assert.equal(d.car.damage,s.game.car.damage);assert.equal(d.car.radio,3,'known logical station disappeared without an audio device');assert.equal(d.car.broken,s.vehicle_damage.broken);assert.deepEqual(d.car.blows,[],'first cold restore scope does not admit real dent deformation');assert(!d.car.ram&&!('box'in d.car));if(vehicle!=='sedan')assert(!('ram'in JSON.parse(raw).car),'capture added ram absent from the source non-Sedan');}assert(Math.hypot(...local(d).map((v,i)=>v-[actor.x,actor.y][i]))<.003);assert(Math.abs(wrap((90-d.heading)*Math.PI/180-actor.h))<1e-8);mark(onFoot?'source-boarding-foot-saved':'source-occupied-saved',s);return{slot:s.save.last_slot,raw,data:d,sha256:hash(raw)};}
   async function menuLoad(saved){let s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused&&s.pause_menu.state.open);for(let i=0;i<5&&s.pause_menu.state.selected!==2;i++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games?.state.open&&s.saved_games.operation==='Idle');assert(s.saved_games.state.entries<=64);for(let i=0;i<s.saved_games.state.entries&&s.saved_games.state.selected_slot!==saved.slot;i++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,saved.slot);const epoch=s.pause_menu.scene_epoch;s=await call({op:'saved_games',action:'activate'});assert(s.saved_games.state.confirming&&!s.restoring);await call({op:'saved_games',action:'activate'});s=await ready('menu-reloaded');assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(s.progress.clock,saved.data.clock);assert.equal(hash(read(savePath(profile,'auto'),1024*1024)),saved.sha256,'load changed exact source auto');return s;}
   try{
     await lease.take();deadline=Date.now()+600000;
-    let s=await startChild('hand:1','source-quick-cold-seat');assert(!s.game.boarding.play,'cold source resume was wrongly timed');assert.equal(s.progress.clock,derived.clock);assert.equal(s.player_vehicle.restored_radio?.station,3,'actual restored logical radio field absent');assert(Math.hypot(s.game.car.x-initial[0],s.game.car.y-initial[1])<.003);const id=key(s.player_vehicle.id),parked=structuredClone(s.player_vehicle.parked.car);
+    let s=await startChild('hand:1','source-quick-cold-seat');assert(!s.game.boarding.play,'cold source resume was wrongly timed');assert.equal(s.progress.clock,derived.clock);assert.equal(s.player_vehicle.restored_radio?.station,3,'actual restored logical radio field absent');assert(Math.hypot(s.game.car.x-initial[0],s.game.car.y-initial[1])<.003);const id=key(s.player_vehicle.id),parked=structuredClone(s.player_vehicle.parked.car);if(plateGeometry){registrationExpected=s.player_vehicle.presentation.registration;assert(Number.isInteger(registrationExpected)&&registrationExpected>=100000&&registrationExpected<=999999,'actual registration identity unavailable');}
     await shot('cold-third','third');await shot('cold-eye','eye');if(cockpitCheck)await shot('dashboard-eye','eye',{aim:{yaw:0,pitch:-.45}});await shot('cold-top','overhead');await call({op:'view',view:'third'});
-    s=await call({op:'interact'});valid(s);assert(s.game.driving&&s.game.boarding.play?.kind==='out'&&s.player_vehicle.phase==='Exiting','ordinary E exit was quick/substituted');assert.equal(key(s.player_vehicle.id),id);mark('actual-timed-exit-begun',s);await save();for(let n=0;n<18&&s.game.driving;n++)s=await step({},1);assert(!s.game.driving&&s.game.boarding.play?.phase==='rise'&&s.player_vehicle.phase==='Exiting','source left must precede completed rise');await save({onFoot:true});s=await waitFoot(id,'actual-same-id-vacant');assert(Math.hypot(s.game.car.x-parked.x,s.game.car.y-parked.y)<.01,'original Hatch replaced');s=await call({op:'view',view:'eye'});s=await step({throttle:-.8},60);const empty=cabin(s,id).car,drawn=s.motion.poses.find(p=>key(p.id)===id);assert(drawn?.transform?.origin,'actual returned body transform missing');const reviewReturn=[s.game.walker.x,s.game.walker.y];if(vehicle!=="sedan")s=await walkTo([s.game.walker.x,empty.y-6]);const dx=empty.x-s.game.walker.x,dy=empty.y-s.game.walker.y;await shot('pedestrian-eye-empty-'+vehicle,'eye',{seated:false,aim:{yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:Math.max(-1.1,Math.min(.1,Math.atan2(drawn.transform.origin[2]+.8-s.camera.eye[1],Math.max(.1,Math.hypot(dx,dy)))))}});await call({op:'view',view:'third'});if(vehicle!=="sedan")s=await walkTo(reviewReturn);
+    s=await call({op:'interact'});valid(s);assert(s.game.driving&&s.game.boarding.play?.kind==='out'&&s.player_vehicle.phase==='Exiting','ordinary E exit was quick/substituted');assert.equal(key(s.player_vehicle.id),id);mark('actual-timed-exit-begun',s);await save();for(let n=0;n<18&&s.game.driving;n++)s=await step({},1);assert(!s.game.driving&&s.game.boarding.play?.phase==='rise'&&s.player_vehicle.phase==='Exiting','source left must precede completed rise');await save({onFoot:true});s=await waitFoot(id,'actual-same-id-vacant');assert(Math.hypot(s.game.car.x-parked.x,s.game.car.y-parked.y)<.01,'original Hatch replaced');s=await call({op:'view',view:'eye'});s=await step({throttle:-.8},60);const empty=cabin(s,id).car,drawn=s.motion.poses.find(p=>key(p.id)===id);assert(drawn?.transform?.origin,'actual returned body transform missing');const reviewReturn=[s.game.walker.x,s.game.walker.y];if(plateGeometry){await reviewCoupePlates(id,reviewReturn);s=last;}else if(vehicle!=="sedan")s=await walkTo([s.game.walker.x,empty.y-6]);const dx=empty.x-s.game.walker.x,dy=empty.y-s.game.walker.y;await shot('pedestrian-eye-empty-'+vehicle,'eye',{seated:false,aim:{yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:Math.max(-1.1,Math.min(.1,Math.atan2(drawn.transform.origin[2]+.8-s.camera.eye[1],Math.max(.1,Math.hypot(dx,dy)))))}});await call({op:'view',view:'third'});if(vehicle!=="sedan"&&!plateGeometry)s=await walkTo(reviewReturn);
     s=await call({op:'interact'});valid(s);assert(!s.game.driving&&s.game.boarding.play?.kind==='in'&&s.player_vehicle.phase==='Entering','ordinary E entry skipped source transition');assert.equal(key(s.player_vehicle.id),id);mark('actual-entering-before-cancel',s);await save({onFoot:true});
     s=await call({op:'interact'});valid(s);assert(!s.game.driving&&!s.game.boarding.play&&!s.player_vehicle.id,'cancel failed to return whole owner');assert(cabin(s,id)?.empty,'cancel lost real vacant body');mark('actual-entry-cancelled',s);
-    await step({throttle:-.2},6);s=await call({op:'interact'});assert(s.player_vehicle.phase==='Entering'&&!s.game.driving);s=await waitSeat(id,'timed-same-id-remounted');await shot('remounted-third','third');
+    await step({throttle:-.2},6);s=await call({op:'interact'});assert(s.player_vehicle.phase==='Entering'&&!s.game.driving);s=await waitSeat(id,'timed-same-id-remounted');if(plateGeometry)assert.equal(s.player_vehicle.presentation.registration,registrationExpected,'ordinary remount lost same-ID plate history');await shot('remounted-third','third');
     const origin=[s.game.car.x,s.game.car.y];for(let n=0;n<240&&Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])<3;n+=4)s=await step({throttle:.25},4);assert(speed(s)>.2&&Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])>=3,'Physical throttle produced no motion');assert(s.game.car.travel.length===4&&s.game.car.travel.every(Number.isFinite)&&s.game.car.travel.some(v=>Math.abs(v)>.01),'actual driven wheel travel absent');const h=s.game.car.h;s=await step({throttle:.1,steer:.12},12);assert(Math.abs(wrap(s.game.car.h-h))>1e-5,'Physical steering produced no yaw');s=await stopBody();assert(Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])<9);await shot('physical-driven-third','third');
     s=await call({op:'pause_menu',action:'toggle'});const frozen={car:s.game.car,clock:s.progress.clock,id:s.player_vehicle.id};s=await step({throttle:1},120);assert.deepEqual({car:s.game.car,clock:s.progress.clock,id:s.player_vehicle.id},frozen,'pause changed retained body/clock');await call({op:'pause_menu',action:'close'});mark('pause-retained',s);
     const saved=await save();if(vehicle!=='sedan')assert(!('ram'in JSON.parse(saved.raw).car),'native non-Sedan capture added an optional field absent from source');s=await menuLoad(saved);await shot('menu-reloaded-third','third');s=await call({op:'status'});const gen=s.graphics.generation,kept={car:s.game.car,id:s.player_vehicle.id,parked:s.player_vehicle.parked,clock:s.progress.clock,registration:s.player_vehicle.presentation.registration};await call({op:'gpu_destroy'});s=await ready('gpu-recreated');assert(s.graphics.generation>gen&&s.graphics.last_fault.callback.reason==='Destroyed');assert.deepEqual({car:s.game.car,id:s.player_vehicle.id,parked:s.player_vehicle.parked,clock:s.progress.clock,registration:s.player_vehicle.presentation.registration},kept,'GPU reset changed CPU owner/visual history');await shot('gpu-recreated-third','third');await retire();
@@ -167,9 +277,10 @@ async function main(){
   finally{
     try{
       for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);}}
+      if(coupeCache&&hash(read(coupeCache,16*1024*1024))!==coupeHash){error??=Error('formed Coupe cache changed');passed=false;}
       if(hash(read(savePath(seedProfile,seedSlot),1024*1024))!==seedHash){error??=Error('supplied seed profile changed');passed=false;}
       passed=passed&&!error&&!aborted&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-      json(join(out,'result.json'),{passed,vehicle,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'source-valid actual owned four-wheel restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/variants reroll/dents',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
+      json(join(out,'result.json'),{passed,vehicle,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'source-valid actual owned four-wheel restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/variants reroll/dents',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,formed_cache:coupeCache,formed_cache_sha256:coupeHash,registration_geometry:plateGeometry,registration_review:plateGeometry?'actual source glyph anchors; front/rear eye plus third/normal top PNGs require human readability review':null,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
     }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
   }
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source native ${vehicle} lifecycle smoke: ${out}`);

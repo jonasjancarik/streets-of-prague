@@ -67,7 +67,7 @@ The observer checks exact `flat6` rather than inferring the engine from class
 `coupe`, omittedram, actual near class4 and the established same-ID timed
 exit/walk/cancel/remount, short Physical motion/wheels, source save/menu/fresh load,
 pause and GPU lifecycle. Existing Sedan NAME/default observer behavior is retained;
-formed/cockpit flags remain Sedan-only. The ordinary pedestrian review uses the
+the cockpit flag remains Sedan-only. The ordinary pedestrian review uses the
 existing controls and actual body/door positions. Fast muted correctness does not
 qualify audible flat-six output.
 
@@ -108,6 +108,30 @@ faces. `assets/cars/coupe.py:514` authors the plate and line569 emits the close
 trim. Native formed-Coupe integration is still missing. Source pre-formed blank
 plates therefore do not establish parity with the full source street form. This
 audit changes no geometry, materials, shader, camera or source catalogue.
+
+## Formed-Coupe observer
+
+Add `--formed-check` to the command above to require the actual installed Coupe
+family. The loader's sibling `formed-coupe-v1.bin` is authenticated and hashed;
+its 56 actual source glyph vertices provide front/rear viewing anchors. Ordinary
+walking goes around the actual Coupe and original parked Hatch footprints, then
+returns to the real exit point before timed entry/cancel/remount. Obstructed
+walking fails with its actual target and position; there is no placement command.
+
+The observer saves `registration-front-pedestrian-eye.png`,
+`registration-rear-pedestrian-eye.png`, `registration-front-third.png` and
+`registration-normal-top.png`. Review the front/rear number against the receipt's
+actual runtime registration, including legibility, source trim and glazing.
+Images require human review; no OCR or pixel-identity assertion is implied.
+Normal overhead requires zero close-family draws, preserving the far LOD.
+
+Every lifecycle capture checks source ownership, cache/GPU errors, retained bytes,
+4x samples and actual opaque/glazing counters. Same-ID remount and GPU recovery
+retain the actual registration; menu and fresh-process reload require genuine
+formed resources again. Counts are aggregate, not a per-ID GPU visibility proof.
+The existing Sedan `--formed-check` and ordinary non-formed scenarios are retained.
+CPU-only check: `node scripts/rust-sedan-smoke.mjs --self-test`.
+
 ## CPU result
 
 The sole actual Coupe constructor/capture case passes, preserving source file
