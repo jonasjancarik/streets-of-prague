@@ -30,15 +30,22 @@ use sop_core::{
     vehicle::FourWheelClass,
 };
 use std::{cell::RefCell, sync::Arc};
+#[path = "native_traffic_population.rs"]
+mod population;
 #[path = "native_signals.rs"]
 pub mod signals;
+#[allow(
+    unused_imports,
+    reason = "Additive city phase types also serve path-imported legacy carriers"
+)]
+pub use population::{CityLife, DeferredStep, Population};
 
 const LIFE_RADIUS: f64 = 330.;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub enum Profile {
     NativeKnownActors,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Density {
     pub graphics: f64,
     pub country: f64,
@@ -552,6 +559,9 @@ pub struct NativeTraffic {
     retire: Vec<(CityActorId, Recycle)>,
     held_actors: Vec<CityActorId>,
     held_mask: Vec<Option<CityActorId>>,
+    population_owner: Arc<()>,
+    pending_population: Option<population::Meta>,
+    defer_population: bool,
     life_t: f64,
     spawn_t: f64,
     initial_requested: usize,
@@ -627,6 +637,9 @@ impl NativeTraffic {
             retire: Vec::with_capacity(limits.agents),
             held_actors: Vec::with_capacity(limits.agents),
             held_mask: vec![None; 1024],
+            population_owner: Arc::new(()),
+            pending_population: None,
+            defer_population: false,
             life_t: 0.,
             spawn_t: 0.,
             initial_requested: 0,
@@ -1095,6 +1108,9 @@ impl NativeTraffic {
         defer_extract: bool,
         hosts: Option<&HostSnapshot>,
     ) -> Result<Receipt, NetworkError> {
+        if self.pending_population.is_some() {
+            return Err(NetworkError::Invalid("unfinished native population phase"));
+        }
         ready.validate()?;
         self.honk_origins.clear();
         self.cycle_honk_origins.clear();
@@ -1437,72 +1453,13 @@ impl NativeTraffic {
             updated: true,
             ..Default::default()
         };
-        // A resource/readiness-interrupted batch resumes its remaining attempts.
-        // Population timers freeze while interrupted; real admitted cars still move.
-        if self.batch.is_some() {
-            self.continue_batch(graph, world, frame, random, ready, &mut receipt)?;
-        } else {
-            self.life_t -= frame.dt;
-            if self.life_t < 0. {
-                self.life_t = 0.5;
-                self.life_rounds += 1;
-                let [x, y] = actor(g);
-                self.retire.clear();
-                for a in self.traffic.agents() {
-                    if held(&self.held_mask, a.vehicle().id()) {
-                        continue;
-                    }
-                    let c = &a.vehicle().car;
-                    if (a.source_state().jam > 30.
-                        || distance(c.x - x, c.y - y) > LIFE_RADIUS * 1.3)
-                        && (frame.offscreen)(c.x, c.y)
-                    {
-                        self.retire.push((a.vehicle().id(), Recycle::JamOrDistance));
-                    }
-                }
-                for i in 0..self.retire.len() {
-                    let (id, reason) = self.retire[i];
-                    self.recycle(id, reason, &mut receipt)?;
-                }
-                self.wanted = self.target(frame.clock, frame.density)?;
-                let mut surplus = self.agents().len().saturating_sub(self.wanted).min(3);
-                self.retire.clear();
-                for a in self.traffic.agents() {
-                    if held(&self.held_mask, a.vehicle().id()) {
-                        continue;
-                    }
-                    if surplus == 0 {
-                        break;
-                    }
-                    let c = &a.vehicle().car;
-                    if matches!(c.logical_key(), "bus" | "minibus" | "police" | "garbage")
-                        || !(frame.offscreen)(c.x, c.y)
-                    {
-                        continue;
-                    }
-                    self.retire.push((a.vehicle().id(), Recycle::Surplus));
-                    surplus -= 1;
-                }
-                for i in 0..self.retire.len() {
-                    let (id, reason) = self.retire[i];
-                    self.recycle(id, reason, &mut receipt)?;
-                }
-            }
-            self.spawn_t -= frame.dt;
-            self.wanted = self.target(frame.clock, frame.density)?;
-            if self.spawn_t < 0. && self.agents().len() < self.wanted {
-                self.spawn_t = 0.25;
-                self.refill_rounds += 1;
-                self.batch = Some(Batch {
-                    kind: BatchKind::Refill,
-                    remaining: 10,
-                });
-                self.continue_batch(graph, world, frame, random, ready, &mut receipt)?;
-            }
+        if self.defer_population {
+            self.pending_population = Some(population::Meta::new(graph, frame, self.steps));
+            return Ok(receipt);
         }
-        let mask = &self.held_mask;
-        self.traffic
-            .track_support_guarded(world, &mut |a| !held(mask, a.vehicle().id()))?;
+        self.advance_population(graph, world, frame, random, ready, &mut receipt, |_, _| {
+            Ok(())
+        })?;
         if !defer_extract {
             self.extract(world)?;
         }

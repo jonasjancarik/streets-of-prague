@@ -30,6 +30,26 @@ budget; these caps do not increase that budget. Per-life billing borrows tariff
 data and performs no plan clones or allocations. Actual successful returns move
 their reserved strings/record slots without allocating.
 
+## Deferred city phase
+
+`NativeMotionBridge::step_traffic_owned_deferred` executes the same owned frozen
+snapshot/controller and returns a `DeferredStep`. Its normal receipt still owns
+the matching contact phase. The caller takes the opaque non-Clone `Population`
+token and keeps it through Crowd/missions/body contacts and the optional R1
+prop/contact publication. Then `bridge.finish_population` validates that actual
+body phases have closed and runs the existing population tail. It lends the real
+`&mut NativeMotion` and shared RNG to `on_city_life(&CityLife, rng, motion)` only
+when the existing half-second life trigger fires, before traffic refill.
+
+The token authenticates its actual Traffic owner, controller sequence, unchanged
+clock/dt/density and synchronous graph input. A foreign token has no effect; an
+unfinished/dropped token prevents a second controller/population execution.
+Callback errors retain actual partial owners and latch, rather than retrying
+spends/constructors. Initialization/held frames mint no token. No-op deferred
+execution has the same source life rounds, RNG count, actors and status as the
+legacy inline wrappers, which retain their existing behavior. This is a CPU
+phase prerequisite, not rental admission by itself.
+
 ## Scene and save rules
 
 Source `SaveData` captures car type/paint/damage and ordinary game progress, but

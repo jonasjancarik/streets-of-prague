@@ -35,13 +35,17 @@ impl Ground for Flat {
 
 #[test]
 fn owned_city_control_and_original_hatch_share_one_hash_and_contact_without_identity_alias() {
-    owned_host_contact(true);
+    owned_host_contact(true, false);
 }
 #[test]
 fn owned_four_wheel_and_parked_original_keep_actual_keys_without_cycle_effects() {
-    owned_host_contact(false);
+    owned_host_contact(false, false);
 }
-fn owned_host_contact(cycle: bool) {
+#[test]
+fn deferred_city_life_runs_after_the_actual_owned_body_pass() {
+    owned_host_contact(false, true);
+}
+fn owned_host_contact(cycle: bool, deferred: bool) {
     use native_motion::Key;
     use native_player_vehicle::NativePlayerVehicle;
     use sop_core::{
@@ -111,19 +115,43 @@ fn owned_host_contact(cycle: bool) {
     let mut bodies = player.bodies(&mut game);
     let mut f = input(bodies.game(), &[], &mut offscreen, false);
     f.density.graphics = 0.;
-    let receipt = bridge
-        .step_traffic_owned_with_people(
-            &graph,
-            &Flat,
-            &mut traffic,
-            &motion,
-            &bodies,
-            &mut f,
-            &[],
-            &mut || 0.5,
-            &mut |_| false,
-        )
-        .unwrap();
+    let mut population = None;
+    let admission = native_traffic::VehicleAdmission {
+        wardrobe: Default::default(),
+        spare_ejections: 0,
+    };
+    let receipt = if deferred {
+        let mut step = bridge
+            .step_traffic_owned_deferred(
+                &graph,
+                &Flat,
+                &mut traffic,
+                &motion,
+                &bodies,
+                &mut f,
+                &[],
+                &mut || 0.5,
+                admission,
+                &mut |_| false,
+            )
+            .unwrap();
+        population = step.take_population();
+        step.receipt()
+    } else {
+        bridge
+            .step_traffic_owned_with_people(
+                &graph,
+                &Flat,
+                &mut traffic,
+                &motion,
+                &bodies,
+                &mut f,
+                &[],
+                &mut || 0.5,
+                &mut |_| false,
+            )
+            .unwrap()
+    };
     assert!(receipt.updated);
     let mut keys = Vec::new();
     traffic
@@ -142,6 +170,34 @@ fn owned_host_contact(cycle: bool) {
     bridge
         .collide_owned_without_cycles(&mut motion, &mut traffic, &mut bodies, &Flat)
         .unwrap();
+    if let Some(population) = population {
+        let mut f = input(bodies.game(), &[], &mut offscreen, false);
+        f.density.graphics = 0.;
+        let mut life = false;
+        bridge
+            .finish_population(
+                &mut traffic,
+                &mut motion,
+                population,
+                &graph,
+                &Flat,
+                &mut f,
+                &mut || 0.5,
+                admission,
+                &mut |_| false,
+                |_, _, motion| {
+                    assert_eq!(
+                        motion.events().len(),
+                        1,
+                        "real body contacts precede maintenance"
+                    );
+                    life = true;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(life);
+    }
     assert_eq!(motion.events().len(), 1);
     let event = motion.events()[0];
     assert_eq!((event.a, event.b), (Key::City(id), Key::Foreground));

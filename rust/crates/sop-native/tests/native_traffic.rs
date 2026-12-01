@@ -64,6 +64,191 @@ fn source_case(f: &serde_json::Value) -> &serde_json::Value {
         .unwrap()
 }
 #[test]
+fn deferred_population_keeps_legacy_rng_life_and_rows_with_a_single_real_phase() {
+    let (graph, _batch, ids) = setup();
+    let mut old = NativeTraffic::new(&graph, ids, Limits::default()).unwrap();
+    let mut new = NativeTraffic::new(
+        &graph,
+        CityIds::new(graph.budget(), 1024).unwrap(),
+        Limits::default(),
+    )
+    .unwrap();
+    let world = Flat { ready: true };
+    let mut game = Game::default();
+    game.refresh_support(&world);
+    let edges = [graph.edges()[0].clone()];
+    let mut off = |_, _| false;
+    let d0 = Cell::new(0);
+    let d1 = Cell::new(0);
+    let mut r0 = || {
+        d0.set(d0.get() + 1);
+        0.5
+    };
+    let mut r1 = || {
+        d1.set(d1.get() + 1);
+        0.5
+    };
+    let admission = VehicleAdmission {
+        wardrobe: Default::default(),
+        spare_ejections: 0,
+    };
+    old.initialize_vehicles(
+        &graph,
+        &world,
+        &mut frame(&game, &edges, &mut off),
+        &mut r0,
+        admission,
+        &mut |_| true,
+    )
+    .unwrap();
+    new.initialize_vehicles(
+        &graph,
+        &world,
+        &mut frame(&game, &edges, &mut off),
+        &mut r1,
+        admission,
+        &mut |_| true,
+    )
+    .unwrap();
+    let hosts = HostSnapshot::from_values([
+        Some(
+            ExternalBody::from_car(
+                BodyKey::Foreground,
+                &game.car,
+                &game.car_support,
+                false,
+                false,
+                false,
+            )
+            .unwrap(),
+        ),
+        None,
+    ])
+    .unwrap();
+    let mut callbacks = 0;
+    for _ in 0..70 {
+        let a = old
+            .step_owned_with_vehicles(
+                &graph,
+                &world,
+                &mut frame(&game, &edges, &mut off),
+                [],
+                &[],
+                &mut r0,
+                admission,
+                &mut |_| true,
+                &hosts,
+            )
+            .unwrap();
+        let life_before = new.status()["life_rounds"].as_u64().unwrap();
+        let mut b = new
+            .step_owned_with_vehicles_deferred(
+                &graph,
+                &world,
+                &mut frame(&game, &edges, &mut off),
+                [],
+                &[],
+                &mut r1,
+                admission,
+                &mut |_| true,
+                &hosts,
+            )
+            .unwrap();
+        assert!(b.receipt().updated);
+        assert_eq!(new.status()["life_rounds"], life_before);
+        let population = b.take_population().unwrap();
+        assert!(b.take_population().is_none());
+        let tail = new
+            .finish_population(
+                population,
+                &graph,
+                &world,
+                &mut frame(&game, &edges, &mut off),
+                &mut r1,
+                admission,
+                &mut |_| true,
+                |life, _| {
+                    assert_eq!(life.sequence(), old.step_sequence());
+                    assert_eq!(life.clock(), 0.);
+                    callbacks += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(a).unwrap(),
+            serde_json::to_value(tail).unwrap()
+        );
+        old.refresh_poses(&world).unwrap();
+        new.refresh_poses(&world).unwrap();
+        assert_eq!(d0.get(), d1.get());
+        assert_eq!(old.status(), new.status());
+    }
+    assert_eq!(callbacks, new.status()["life_rounds"].as_u64().unwrap());
+    assert!(callbacks >= 2);
+    // Held frames mint no token and age no timer. A dropped real token keeps its
+    // actual owner pending; another owner cannot consume it or lose a lease.
+    game.paused = true;
+    let mut held = new
+        .step_owned_with_vehicles_deferred(
+            &graph,
+            &world,
+            &mut frame(&game, &edges, &mut off),
+            [],
+            &[],
+            &mut r1,
+            admission,
+            &mut |_| true,
+            &hosts,
+        )
+        .unwrap();
+    assert!(!held.receipt().updated);
+    assert!(held.take_population().is_none());
+    game.paused = false;
+    let mut active = new
+        .step_owned_with_vehicles_deferred(
+            &graph,
+            &world,
+            &mut frame(&game, &edges, &mut off),
+            [],
+            &[],
+            &mut r1,
+            admission,
+            &mut |_| true,
+            &hosts,
+        )
+        .unwrap();
+    let foreign = active.take_population().unwrap();
+    assert!(
+        old.finish_population(
+            foreign,
+            &graph,
+            &world,
+            &mut frame(&game, &edges, &mut off),
+            &mut r0,
+            admission,
+            &mut |_| true,
+            |_, _| panic!("foreign hook")
+        )
+        .is_err()
+    );
+    assert!(old.fault().is_none());
+    assert!(
+        new.step_owned_with_vehicles_deferred(
+            &graph,
+            &world,
+            &mut frame(&game, &edges, &mut off),
+            [],
+            &[],
+            &mut r1,
+            admission,
+            &mut |_| true,
+            &hosts
+        )
+        .is_err()
+    );
+}
+#[test]
 fn owned_legacy_step_preserves_source_population_rng_and_unsupported_cycle_gate() {
     let ordinary = fixture();
     let cycles: serde_json::Value = serde_json::from_slice(include_bytes!(

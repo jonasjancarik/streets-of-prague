@@ -404,6 +404,111 @@ impl NativeMotionBridge {
             borrowed,
         )
     }
+    /// Controller head only. The token must cross actual contacts/R1 before
+    /// finish_population; ordinary legacy wrappers remain inline.
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn step_traffic_owned_deferred(
+        &mut self,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        traffic: &mut NativeTraffic,
+        motion: &NativeMotion,
+        host: &impl native_motion::HostBodies,
+        frame: &mut Frame<'_>,
+        people: &[native_traffic::PersonObstacle],
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+    ) -> Result<native_traffic::DeferredStep, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if self.pending.is_some() {
+            return Err(Error::Sequence);
+        }
+        let result = (|| {
+            let (snapshot, borrowed) = Self::owned_snapshot(host, frame)?;
+            self.prepare_external(motion, borrowed)?;
+            let step = traffic
+                .step_owned_with_vehicles_deferred(
+                    graph,
+                    world,
+                    frame,
+                    self.external.iter().copied(),
+                    people,
+                    random,
+                    admission,
+                    ready,
+                    &snapshot,
+                )
+                .map_err(Error::Traffic)?;
+            self.pending = Some((traffic.step_sequence(), step.receipt(), frame.dt));
+            Ok(step)
+        })();
+        self.latch(result)
+    }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub fn finish_population(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        population: native_traffic::Population,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        on_city_life: impl FnOnce(
+            &native_traffic::CityLife,
+            &mut dyn FnMut() -> f64,
+            &mut NativeMotion,
+        ) -> Result<(), NetworkError>,
+    ) -> Result<Receipt, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if self.pending.is_some() || motion.frame_pending() {
+            return Err(Error::Sequence);
+        }
+        let result = traffic
+            .finish_population(
+                population,
+                graph,
+                world,
+                frame,
+                random,
+                admission,
+                ready,
+                |life, random| on_city_life(life, random, motion),
+            )
+            .map_err(Error::Traffic);
+        self.latch(result)
+    }
+    fn prepare_external(
+        &mut self,
+        motion: &NativeMotion,
+        borrowed: Option<(usize, ExternalBody)>,
+    ) -> Result<(), Error> {
+        self.external.clear();
+        for v in motion.loose() {
+            if self.external.len() == 1024 {
+                return Err(Error::Limit);
+            }
+            self.external.push(
+                ExternalBody::from_vehicle(v.vehicle(), v.active_this_step(), v.held())
+                    .map_err(Error::Traffic)?,
+            );
+        }
+        if let Some((position, body)) = borrowed {
+            if self.external.len() == 1024 || position > self.external.len() {
+                return Err(Error::Ownership);
+            }
+            self.external.insert(position, body);
+        }
+
+        Ok(())
+    }
     fn owned_snapshot(
         host: &impl native_motion::HostBodies,
         frame: &Frame<'_>,
@@ -460,22 +565,7 @@ impl NativeMotionBridge {
             return Err(Error::Sequence);
         }
         let result = (|| {
-            self.external.clear();
-            for v in motion.loose() {
-                if self.external.len() == 1024 {
-                    return Err(Error::Limit);
-                }
-                self.external.push(
-                    ExternalBody::from_vehicle(v.vehicle(), v.active_this_step(), v.held())
-                        .map_err(Error::Traffic)?,
-                );
-            }
-            if let Some((position, body)) = borrowed {
-                if self.external.len() == 1024 || position > self.external.len() {
-                    return Err(Error::Ownership);
-                }
-                self.external.insert(position, body);
-            }
+            self.prepare_external(motion, borrowed)?;
             let receipt = match ready {
                 BodyReadiness::Legacy(ready) if hosts.is_some() => traffic.step_owned_with_people(
                     graph,
@@ -527,7 +617,10 @@ impl NativeMotionBridge {
     }
     /// Call for the matching step_traffic receipt EVEN when updated=false.
     /// A Held receipt closes the loose phase without consulting an old hash.
-    #[allow(dead_code, reason = "Legacy single-foreground harnesses retain this wrapper")]
+    #[allow(
+        dead_code,
+        reason = "Legacy single-foreground harnesses retain this wrapper"
+    )]
     pub fn collide(
         &mut self,
         motion: &mut NativeMotion,
