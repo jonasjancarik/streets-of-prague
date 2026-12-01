@@ -462,7 +462,65 @@ That component check did not build or package a game. The existing **44d8 previe
 and its qualified launch receipt remain unchanged; notices are not retroactively
 claimed for it.
 
-## Frozen db256 Taxi-offer preview, 1 December
+## Updated frozen 3bef preview, 1 December
+
+The newer frozen executable is SHA-256
+`3bef140afec7035039881f247b6083c46a9406ad6313d1e82a6355c698c874a2`,
+from supplied source `7241d5a3f1c404f5a0e5e49ce30d800bff263336`.
+It includes metadata-only route loading beyond render residency and the mission
+reset ownership fix. Root's completed checkpoint records ordinary idle reset
+`1796124803275-1532`, four reviewed Praha facade views `1796125032545-27848`,
+and the repeated full Taxi fare `1796125081930-42948` with all 17 views reviewed.
+That fare pays the actual 135 Kč and passes money, progress, reputation,
+save/fresh reload and GPU recovery checks. These are separate native evidence;
+the packager never runs the executable or independently proves its source commit.
+
+This ZIP deliberately keeps the bounded **25-tile Újezd map**. Some genuine
+Source offers lead outside that area and may not be completable in this archive.
+The broader Praha fare and one-tile detailed TIN/facade evidence do **not**
+qualify this included data; destination/whole-route detailed terrain and facades
+are not claimed. Physical remains the only handling mode, and Taxi Eye remains
+a chase view. Close dropoff-person eye appearance, audio output, FPS and platform
+release qualification remain open. The artifact README and manifest gaps state
+these limitations before the ordinary launch instructions.
+
+`Streets of Prague (native 3bef) & Taxi preview.zip` is **40,466,370 bytes**,
+SHA-256 `b4d01fa524c18591eb4d69d792b3f505ab1bb503d5e8fd04aa0a0e31b29e9c91`.
+Its 665 payload files contain 145,149,047 bytes; package-manifest SHA-256 is
+`3cc8e9138b85fbb5226ab519a6e764945ec62bed7cd7e74c14e41ec31ee37173`.
+The archive and CPU extraction are in this lane's ignored
+`.codex-attachments/portable-native-20261201-3bef` and
+`portable-native-extracted-20261201-3bef` directories. Open `play.cmd` or
+`play-city-life.cmd` from the whole extracted folder; neither requires Node or
+Cargo. The extracted artifact has **not yet been launched** by this packaging
+lane; Root owns the serialized device check.
+
+All data, public asset, prepared-cache and dependency-notice rows match the prior
+db256 artifact byte for byte. The map index is still
+`d908d74d9ab9bdc0ca6be5816a6d41bd8235d0b3992f0fb0087ff4ce7edf7052`,
+and its map-side `lines.json` is still
+`f3b31e6f0ffe60fe3ba0bbbcbac9e48b1227f0149169662c329272c672b31340`.
+The genuine directed-route facade tiles, near-car bank, complete formed Sedan
+and Coupe siblings are retained. The same 477 copied Rust notice texts and all
+15 missing-text findings stay explicit; no licence/compliance completion is
+claimed. No protected plans, profiles, credentials or developer cache directories
+are included. The PE has 34 classified system/API-set imports and zero delay
+imports; no system DLL is redistributed. Developer diagnostic source strings
+remain a recorded release-remapping gap; matched private paths are not copied
+into the manifest.
+
+CPU results: **26/26 pass**, no skips, with all real optional inputs. The first
+sandbox run's four junction-fixture EPERM refusals and the first checkpoint
+assertion refusal (before output creation, as Root completed review) are retained.
+The permitted rerun passes. Build and fresh extraction both pass normal
+verification, with the frozen executable SHA unchanged and no profile directory.
+Local `package-3bef-{build,extract}.mjs` recipes and `package-3bef-*.log` receipts
+record this bounded preparation. Only fresh artifact qualification text and its
+README manifest row/gaps were finalized before normal verification and ZIP creation.
+No Rust build, game/browser/audio/GPU/performance run or network request occurred.
+Prior db256 and 7e41 archives remain byte-identical and are not overwritten.
+
+## Earlier frozen db256 Taxi-offer preview, 1 December
 
 This new CPU package uses Root's frozen executable
 `db256cc9c17e5b4ad5f9d71126f9ad7e58790b9e3fb54ea83bde9b22e697b4d5`
