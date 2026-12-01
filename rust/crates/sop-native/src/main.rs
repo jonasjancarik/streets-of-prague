@@ -7,6 +7,7 @@ mod native_ambience;
 mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
+mod native_first_person_settings;
 mod native_bin_assets;
 mod native_contact_audio;
 mod native_controlled_view;
@@ -85,7 +86,7 @@ use clap::Parser;
 use native_motion::HostBodies;
 use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
-use sop_app::mvp::{AudioSettingsAction, Command, Mvp, PauseMenuAction, SavedGamesAction};
+use sop_app::mvp::{AudioSettingsAction, Command, FirstPersonSettingsAction, Mvp, PauseMenuAction, SavedGamesAction};
 use sop_core::Camera;
 use sop_core::{
     driving::Controls,
@@ -408,6 +409,8 @@ struct App {
     audio_preferences: native_audio_preferences::Session,
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_settings: native_audio_settings::Panel,
+    first_person_settings: native_first_person_settings::Panel,
+    first_person_receipt: Option<native_audio_preferences::Persistence>,
     pause_menu: native_pause_menu::Menu,
     game_hud: native_game_hud::State,
     saved_games: native_saved_games::Panel,
@@ -716,6 +719,7 @@ impl App {
         }
     }
     fn interact_native(&mut self) -> Result<bool> {
+        anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         self.flush_controlled_return()?;
@@ -758,7 +762,12 @@ impl App {
             && !self.game.driving
             && !self.game.boarding.active()
         {
-            if let Some(((motion, _), traffic)) = self.city_motion.as_ref().zip(self.city_traffic.as_ref()) {
+            // A traffic-only profile has no Bags producer. Keep ordinary car
+            // interaction available there, while an enabled or actual carried
+            // bag must still prove its real owner before selection/mutation.
+            if self.options.cycles || self.cycle_contacts.is_some() || self.carried_bag.back().is_some() {
+                let ((motion, _), traffic) = self.city_motion.as_ref().zip(self.city_traffic.as_ref())
+                    .context("bag interaction body owners are preparing")?;
                 let contacts = self.cycle_contacts.as_ref().context("bag owner is preparing")?;
                 let action = self.player_vehicle.bag_action(
                     &self.game, motion, traffic, &world, contacts.bags(), &self.carried_bag,
@@ -1061,6 +1070,13 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) -> Result<()> {
         use native_pause_menu::{Action, Key, Notice, Transition};
+        if self.first_person_settings.is_open() {
+            return match action {
+                PauseMenuAction::Toggle | PauseMenuAction::Close =>
+                    self.first_person_settings_action(FirstPersonSettingsAction::Close),
+                _ => Ok(()),
+            };
+        }
         if self.transfer.is_open() {
             return match action {
                 PauseMenuAction::Toggle | PauseMenuAction::Close => {
@@ -1125,6 +1141,7 @@ impl App {
                     self.pause_menu.set_language(language);
                     self.saved_games.set_language(language);
                     self.audio_settings.set_language(language);
+                    self.first_person_settings.set_language(language);
                     self.transfer.set_language(language);
                     if let Some(runtime)=&mut self.missions
                         && let Err(error)=runtime.set_language(u64::from(self.scene_epoch),language) {
@@ -1648,6 +1665,7 @@ impl App {
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
         self.audio_settings.dismiss();
+        self.first_person_settings.dismiss();
         self.pause_menu.dismiss();
         self.saved_games.dismiss();
         self.pause_menu.report(native_pause_menu::Notice::Loaded);
@@ -1687,6 +1705,7 @@ impl App {
         self.minimap_error = None;
         self.radio_remembered = None;
         self.audio_settings.dismiss();
+        self.first_person_settings.dismiss();
         self.native_follow
             .reset()
             .map_err(|e| anyhow::anyhow!("camera reset: {e:?}"))?;
@@ -1942,6 +1961,7 @@ impl App {
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
     }
     fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
+        anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
         anyhow::ensure!(
             !self.transfer.busy() && !self.transfer.is_open(),
             "save transfer is pending"
@@ -1995,6 +2015,52 @@ impl App {
             Action::Ignored | Action::Consumed => {}
         }
         Ok(())
+    }
+    fn first_person_settings_action(&mut self, action: FirstPersonSettingsAction) -> Result<()> {
+        use native_first_person_settings::{Action, Key, Transition};
+        anyhow::ensure!(
+            !self.exit_requested && self.pending_restore.is_none() && !self.menu_loading
+                && !self.transfer.is_open() && !self.transfer.busy()
+                && !self.saved_games.is_open() && !self.audio_settings.is_open(),
+            "camera settings unavailable during another operation"
+        );
+        let transition = match action {
+            FirstPersonSettingsAction::Toggle => Some(self.first_person_settings.toggle(self.game.paused)),
+            FirstPersonSettingsAction::Close => self.first_person_settings.close()
+                .map(|restore_pause| Transition::Closed { restore_pause }),
+            _ => None,
+        };
+        if let Some(transition) = transition {
+            self.clear_play_input();
+            self.game.paused = match transition {
+                Transition::Opened => true,
+                Transition::Closed { restore_pause } => restore_pause,
+            };
+            self.sync_audio_state();
+            return Ok(());
+        }
+        let key = match action {
+            FirstPersonSettingsAction::Up => Key::Up,
+            FirstPersonSettingsAction::Down => Key::Down,
+            FirstPersonSettingsAction::Left => Key::Left,
+            FirstPersonSettingsAction::Right => Key::Right,
+            FirstPersonSettingsAction::Activate => Key::Activate,
+            _ => return Ok(()),
+        };
+        if let Action::Edit(edit) = self.first_person_settings.input(key, self.audio_preferences.first_person()) {
+            self.first_person_receipt = Some(self.audio_preferences.apply_first_person(edit)
+                .map_err(|error| anyhow::anyhow!("camera preferences: {error:?}"))?);
+        }
+        Ok(())
+    }
+    fn first_person_status(&self) -> serde_json::Value {
+        let prefs = self.audio_preferences.first_person();
+        serde_json::json!({"fov":prefs.fov,"sensitivity":prefs.sensitivity,
+            "profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),
+            "last":self.first_person_receipt.map(|p|format!("{p:?}")),
+            "open":self.first_person_settings.is_open(),
+            "selection":self.first_person_settings.selection(),
+            "revision":self.first_person_settings.revision()})
     }
     fn sync_audio_state(&mut self) {
         let hidden = self.suspended || self.occluded;
@@ -2605,7 +2671,8 @@ impl App {
                     places, wardrobe, random:&mut random,
                     busy:bodies.game().paused || self.menu_loading || self.pending_restore.is_some()
                         || self.recovery.pending.is_some() || self.progress.health.dead()
-                        || self.audio_settings.is_open() || self.pause_menu.is_open() || self.transfer.is_open(),
+                        || self.audio_settings.is_open() || self.first_person_settings.is_open()
+                        || self.pause_menu.is_open() || self.transfer.is_open(),
                     // JOBS.taxi has no minimum-standing requirement.
                     allowed:true,
                 },&mut self.progress.wallet,native_mission_host::CourierResources {
@@ -2647,7 +2714,8 @@ impl App {
                                     places, wardrobe, random:input.random,
                                     busy:host.game().paused || self.menu_loading || self.pending_restore.is_some()
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
-                                        || self.audio_settings.is_open() || self.pause_menu.is_open() || self.transfer.is_open(),
+                                        || self.audio_settings.is_open() || self.first_person_settings.is_open()
+                                        || self.pause_menu.is_open() || self.transfer.is_open(),
                                     allowed:true,
                                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
@@ -3994,6 +4062,7 @@ impl App {
             serde_json::json!({"state":r.hud_status(),"cpu_bytes":r.retained_hud_cpu_bytes()});
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["audio_preferences"] = self.audio_preferences_status();
+        record["first_person_settings"] = self.first_person_status();
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
@@ -4179,7 +4248,7 @@ impl App {
     fn game_hud_status(&self) -> serde_json::Value {
         serde_json::json!({"language":self.pause_menu.status().language,
             "revision":self.game_hud.revision(),"rows":native_game_hud::ROWS,"columns":native_game_hud::WIDTH,
-            "visible":self.mvp.is_some() && !self.audio_settings.is_open() && !self.saved_games.is_open()
+            "visible":self.mvp.is_some() && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.saved_games.is_open()
                 && !self.pause_menu.is_open() && self.departures_hud.is_empty()})
     }
     fn wires_status(&self) -> serde_json::Value {
@@ -4356,7 +4425,7 @@ impl App {
         let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
         let busy = self.game.paused || self.pending_restore.is_some() || self.menu_loading
             || self.recovery.pending.is_some() || self.progress.health.dead()
-            || self.transfer.is_open() || self.audio_settings.is_open() || self.pause_menu.is_open();
+            || self.transfer.is_open() || self.audio_settings.is_open() || self.first_person_settings.is_open() || self.pause_menu.is_open();
         let ground = GroundView::new(&mvp.world,Some(stream));
         let courier_mode = native_mission_carry::mode(&self.game);
         let mut carry_ready = native_mission_carry::Ready::from_owners(
@@ -4393,7 +4462,7 @@ impl App {
     fn mission_input(&mut self, action:sop_app::mvp::MissionAction) -> Result<bool> {
         anyhow::ensure!(!self.game.paused && !self.suspended && !self.occluded
             && !self.menu_loading && self.pending_restore.is_none() && !self.pause_menu.is_open()
-            && !self.audio_settings.is_open() && !self.transfer.is_open(), "job input is currently held");
+            && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.transfer.is_open(), "job input is currently held");
         if matches!(action,sop_app::mvp::MissionAction::Next) {
             return self.mission_dialog_key(native_mission_dialog::Key::Enter);
         }
@@ -4643,7 +4712,10 @@ impl App {
                     },
                 );
                 match result {
-                    Ok(Some(frame)) => self.camera = Some(frame.camera),
+                    Ok(Some(mut frame)) => {
+                        frame.camera.fov = self.audio_preferences.first_person().fov;
+                        self.camera = Some(frame.camera);
+                    }
                     Ok(None) => self.eye_error = Some("invalid first-person camera inputs"),
                     Err(error) => self.eye_error = Some(error),
                 }
@@ -4961,6 +5033,13 @@ impl App {
         if self.transfer.is_open() {
             gpu.renderer
                 .hud(self.transfer.rows(), gpu.config.width, gpu.config.height);
+        } else if self.first_person_settings.is_open() {
+            let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
+                prefs: self.audio_preferences.first_person(),
+                profile: self.audio_preferences.profile_mode(),
+                last: self.first_person_receipt,
+            });
+            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         } else if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
@@ -5272,6 +5351,7 @@ impl App {
             value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
+            value["first_person_settings"] = self.first_person_status();
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || self.pending_restore.is_some()).into();
@@ -5534,6 +5614,11 @@ impl App {
             Command::AudioStart => self.audio_gesture(),
             Command::AudioSettings { action } => {
                 if let Err(e) = self.settings_action(action) {
+                    error = Some(e.to_string());
+                }
+            }
+            Command::FirstPersonSettings { action } => {
+                if let Err(e) = self.first_person_settings_action(action) {
                     error = Some(e.to_string());
                 }
             }
@@ -5987,6 +6072,9 @@ impl ApplicationHandler<Event> for App {
                         if let Some(paused) = self.audio_settings.close() {
                             self.game.paused = paused;
                         }
+                        if let Some(paused) = self.first_person_settings.close() {
+                            self.game.paused = paused;
+                        }
                         self.game.walker.x = x;
                         self.game.walker.y = y;
                         if let Some(mvp) = &self.mvp {
@@ -6330,7 +6418,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::CloseRequested => self.request_exit(event_loop),
             WindowEvent::MouseInput { state:ElementState::Released, button:MouseButton::Left, .. }
                 if self.missions.as_ref().is_some_and(|m|m.dialog_active())
-                    && !self.pause_menu.is_open() && !self.audio_settings.is_open()
+                    && !self.pause_menu.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open()
                     && !self.menu_loading && !self.game.paused => {
                 let hit=self.mouse_position.zip(self.gpu.as_ref()).is_some_and(|((x,y),gpu)|
                     gpu.renderer.hud_status().is_some_and(|hud|hud.contains_pixel(x,y)));
@@ -6386,6 +6474,7 @@ impl ApplicationHandler<Event> for App {
                 if self.exit_requested
                     || self.pending_restore.is_some()
                     || self.audio_settings.is_open()
+                    || self.first_person_settings.is_open()
                     || self.pause_menu.is_open()
                     || self.menu_loading
                 {
@@ -6397,6 +6486,7 @@ impl ApplicationHandler<Event> for App {
                 if self.exit_requested
                     || self.pending_restore.is_some()
                     || self.audio_settings.is_open()
+                    || self.first_person_settings.is_open()
                     || self.pause_menu.is_open()
                     || self.menu_loading
                 {
@@ -6405,9 +6495,12 @@ impl ApplicationHandler<Event> for App {
                 if self.mouse_down
                     && let Some((x, y)) = self.mouse_position
                 {
+                    let scale = if self.game.view == View::Eye && !self.game.driving {
+                        self.audio_preferences.first_person().sensitivity / 100.
+                    } else { 1. };
                     self.game.orbit(
-                        self.game.orbit_yaw - (position.x - x) * 0.005,
-                        self.game.orbit_pitch - (position.y - y) * 0.003,
+                        self.game.orbit_yaw - (position.x - x) * 0.005 * scale,
+                        self.game.orbit_pitch - (position.y - y) * 0.003 * scale,
                     );
                     self.native_follow.looked();
                 }
@@ -6448,6 +6541,26 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                     self.profiler.input("keyboard");
+                    if key == KeyCode::F11 || self.first_person_settings.is_open() {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            let action = match key {
+                                KeyCode::F11 => Some(FirstPersonSettingsAction::Toggle),
+                                KeyCode::Escape => Some(FirstPersonSettingsAction::Close),
+                                KeyCode::ArrowUp => Some(FirstPersonSettingsAction::Up),
+                                KeyCode::ArrowDown => Some(FirstPersonSettingsAction::Down),
+                                KeyCode::ArrowLeft => Some(FirstPersonSettingsAction::Left),
+                                KeyCode::ArrowRight => Some(FirstPersonSettingsAction::Right),
+                                KeyCode::Enter => Some(FirstPersonSettingsAction::Activate),
+                                _ => None,
+                            };
+                            if let Some(action) = action
+                                && let Err(error) = self.first_person_settings_action(action) {
+                                tracing::warn!(%error,"camera setting unavailable");
+                            }
+                        }
+                        self.window.as_ref().unwrap().request_redraw();
+                        return;
+                    }
                     if key == KeyCode::F10 || self.audio_settings.is_open() {
                         if event.state == ElementState::Pressed && !event.repeat {
                             let action = match key {
@@ -7584,6 +7697,8 @@ fn main() -> Result<()> {
         audio_preferences,
         audio_preference_receipt: None,
         audio_settings: Default::default(),
+        first_person_settings: Default::default(),
+        first_person_receipt: None,
         pause_menu: native_pause_menu::Menu::default(),
         game_hud: Default::default(),
         saved_games: Default::default(),
@@ -7699,6 +7814,7 @@ fn main() -> Result<()> {
     app.pause_menu.set_language(language);
     app.saved_games.set_language(language);
     app.audio_settings.set_language(language);
+    app.first_person_settings.set_language(language);
     app.transfer.set_language(language);
     if app.options.stream && app.options.traffic && app.options.crowd {
         app.install_mission_seed(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch))

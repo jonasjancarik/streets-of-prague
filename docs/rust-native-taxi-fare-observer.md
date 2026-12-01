@@ -203,3 +203,12 @@ Focused CPU self-tests cover the old schema, available zero/nonzero Courier coun
 unavailable counters, Source zero omission and real counter/owned-Taxi mutations.
 The aggregate Sedan observer self-test also passes. These checks launch no game or
 GPU; the failed live receipt is not relabelled as a new passing run.
+
+The next live regression `1796132488114-6728` reaches its actual 135 Kč payout,
+then exposes an application bug during ordinary remount: the traffic-only
+profile has no Bags producer, but E incorrectly requires that absent owner.
+The native repair now requires bag/body ownership whenever cycles are enabled,
+a bag owner exists or the player actually carries a bag; an empty traffic-only
+profile proceeds to the existing car selector. The observer retains its original
+profile. A new release executable must pass this full lifecycle; the frozen
+`6f08869b` failure remains unchanged.

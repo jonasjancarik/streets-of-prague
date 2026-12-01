@@ -491,7 +491,3 @@ fn bus_id(bus: preferences::Bus) -> audio::Bus {
 #[cfg(test)]
 #[path = "native_audio_preferences/tests.rs"]
 mod tests;
-// Integration adds the ordinary Main module; remove this carrier at that point.
-#[cfg(test)]
-#[path = "native_first_person_settings.rs"]
-mod first_person_panel;

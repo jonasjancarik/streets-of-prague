@@ -52,3 +52,19 @@ failed-write memory/persisted distinction, disabled-profile behavior, nonfinite
 refusal, prior-pause ownership, range steps, Czech glyph/width and retained-buffer
 allocation checks. No device/game/GPU run was performed for this leaf; Root owns
 ordinary F11 and actual camera/mouse acceptance.
+
+## Connected native controls
+
+Main now installs the panel on F11, with the same actions available to the
+opt-in native scenario runner. It pauses gameplay, clears held play/mouse input,
+and restores the prior pause state when closed. Other modals keep exclusive
+input; language changes, scene replacement and hospital recovery use the same
+panel owner. The pause footer advertises F11 in English and Czech.
+
+The actual on-foot Eye frame takes the canonical saved FOV, and real mouse
+movement scales its look delta by the saved sensitivity. Third person, overhead,
+driving and absolute scripted orbit retain their existing semantics. Status and
+capture expose the actual preference values and storage receipt. Strict native
+all-target Clippy and shared App/Render Wasm checks pass. The release executable
+and integrated settings/reload route still require their device run; no OS mouse
+injection, audio or performance qualification is claimed here.

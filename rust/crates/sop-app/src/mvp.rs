@@ -261,6 +261,10 @@ pub enum Command {
     AudioSettings {
         action: AudioSettingsAction,
     },
+    /// The installed native F11 first-person camera controls.
+    FirstPersonSettings {
+        action: FirstPersonSettingsAction,
+    },
     PauseMenu {
         action: PauseMenuAction,
     },
@@ -359,6 +363,17 @@ pub enum AudioSettingsAction {
     Right,
     Activate,
     Mute,
+}
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstPersonSettingsAction {
+    Toggle,
+    Close,
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
