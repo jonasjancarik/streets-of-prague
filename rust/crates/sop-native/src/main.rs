@@ -600,12 +600,13 @@ impl App {
             dt
         };
         if let Some(stream) = &self.streaming {
-            let result = self.minimap.update(
+            let result = self.minimap.update_with_target(
                 dt,
                 show,
                 actor,
                 stream.navigation.drive.count(),
                 dpr,
+                self.missions.as_ref().and_then(|mission| mission.target()),
                 |centre, radius, builder| {
                     stream.navigation.minimap_edges(
                         &stream.coverage,
@@ -640,7 +641,7 @@ impl App {
         serde_json::json!({"requested":self.streaming.is_some(),"state":self.minimap.status(),
             "state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
             "render":self.gpu.as_ref().and_then(|g|g.renderer.minimap_status()),
-            "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"offset":f.offset,"heading":f.heading}))})
+            "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"offset":f.offset,"heading":f.heading,"goal":f.goal}))})
     }
     fn cycle_resources_ready(&self) -> bool {
         !self.initializing

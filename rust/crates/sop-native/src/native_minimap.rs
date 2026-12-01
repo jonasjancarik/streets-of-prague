@@ -176,6 +176,7 @@ impl State {
     }
     /// Query runs only on a source road-picture rebuild. Failed preparation
     /// retains the old picture and never certifies missing receipts as empty.
+    #[allow(dead_code, reason = "target-free adapter retained for existing CPU carriers")]
     pub fn update(
         &mut self,
         dt: f64,
@@ -189,7 +190,7 @@ impl State {
     }
     /// Actual runtime step.at only; no plan/demand/navigation fallback. Goal
     /// sampling shares the existing look cadence and never rebuilds streets.
-    #[allow(clippy::too_many_arguments, dead_code)]
+    #[allow(clippy::too_many_arguments)]
     pub fn update_with_target(
         &mut self,
         dt: f64,
