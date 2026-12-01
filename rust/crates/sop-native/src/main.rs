@@ -1636,6 +1636,14 @@ impl App {
             self.player_vehicle.city_id().is_none(),
             "controlled vehicle must return through its owner"
         );
+        let next_epoch = self.scene_epoch.checked_add(1).context("native scene lifetime exhausted")?;
+        match (&mut self.missions, &mut self.mission_progress) {
+            (Some(runtime), Some(progress)) => native_mission_host::rebind_after_stop(
+                runtime, progress, u64::from(self.scene_epoch), u64::from(next_epoch),
+            )?,
+            (None, None) => {}
+            _ => anyhow::bail!("mission reset owners are incomplete"),
+        }
         self.player_vehicle = Default::default();
         self.controlled_appearance = None;
         self.controlled_view.reset();
@@ -1655,10 +1663,7 @@ impl App {
             .map_err(|e| anyhow::anyhow!("camera reset: {e:?}"))?;
         self.camera = None;
         self.follow_error = None;
-        self.scene_epoch = self
-            .scene_epoch
-            .checked_add(1)
-            .expect("native scene lifetime exhausted");
+        self.scene_epoch = next_epoch;
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
         if let (Some(poses), Some(mvp)) = (&mut self.poses, &self.mvp) {
@@ -5551,6 +5556,9 @@ impl App {
             },
             Command::Pause { value } => self.game.paused = value.unwrap_or(!self.game.paused),
             Command::Reset => {
+                if let Err(error) = self.stop_missions_for_scene() {
+                    return serde_json::json!({"error":format!("reset mission cleanup: {error:#}")});
+                }
                 self.game.reset();
                 car_replaced = true;
                 self.input = Controls::default();
@@ -5585,6 +5593,9 @@ impl App {
                     }
                 }
                 if h.is_finite() && world.ready(x, y) && !support.view(&world).solid(x, y) {
+                    if let Err(error) = self.stop_missions_for_scene() {
+                        return serde_json::json!({"error":format!("placement mission cleanup: {error:#}")});
+                    }
                     self.game.reset();
                     car_replaced = true;
                     self.game.driving = driving;
@@ -5608,8 +5619,11 @@ impl App {
                 }
             }
             Command::Travel { x, y, h, level } => {
-                if let Some(stream) = &mut self.streaming {
-                    if h.is_finite() && stream.coverage.at([x, y]).is_some() {
+                if self.streaming.is_some() {
+                    if h.is_finite() && self.streaming.as_ref().is_some_and(|s|s.coverage.at([x,y]).is_some()) {
+                        if let Err(error) = self.stop_missions_for_scene() {
+                            return serde_json::json!({"error":format!("travel mission cleanup: {error:#}")});
+                        }
                         self.game.reset();
                         car_replaced = true;
                         self.game.walker.x = x;
@@ -5619,7 +5633,9 @@ impl App {
                         self.game.walker_support.hint = level.map(sop_core::support::Hint::Number);
                         self.game.car_support.hint = level.map(sop_core::support::Hint::Number);
                         self.input = Controls::default();
-                        stream.invalidate();
+                        if let Some(stream) = &mut self.streaming {
+                            stream.invalidate();
+                        }
                     } else {
                         error = Some("destination outside map or nonfinite".into());
                     }
@@ -5790,6 +5806,7 @@ impl ApplicationHandler<Event> for App {
                     let foot = result.map_err(anyhow::Error::msg)?;
                     let had_car = resume.plan.car.is_some();
                     let remembered = resume.remembered_station.source_value();
+                    self.stop_missions_for_scene()?;
                     let mvp = self.mvp.as_ref().context("resume model not ready")?;
                     let world = GroundView::new(&mvp.world, self.streaming.as_ref());
                     let mission_seed=resume.mission_seed();
@@ -6490,9 +6507,13 @@ impl ApplicationHandler<Event> for App {
                                     && self.recovery.pending.is_none()
                                     && self.player_vehicle.city_id().is_none() =>
                             {
-                                self.game.reset();
-                                self.reset_car_presentation()
-                                    .expect("validated fixed hatch reset inputs");
+                                let reset = self.stop_missions_for_scene().and_then(|_| {
+                                    self.game.reset();
+                                    self.reset_car_presentation()
+                                });
+                                if let Err(error) = reset {
+                                    self.fail(event_loop, format!("native reset: {error:#}"));
+                                }
                             }
                             KeyCode::Digit1 => self.game.view = View::Third,
                             KeyCode::Digit2 => self.game.view = View::Overhead,
