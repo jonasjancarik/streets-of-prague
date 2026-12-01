@@ -160,3 +160,18 @@ The established route `1796081735686-18228` also passes the real streamed
 pause/settings and fresh-process save/reload with the minimap connected. This
 route stays within the252m recenter threshold; the source recenter boundary has
 focused CPU coverage but no long-distance device receipt yet.
+
+## Connected mission goal, 1 December
+
+Source `6324c995` / frozen executable `f9ca9ccc…f1192d` passes the ordinary
+Taxi offer/approach/give-up lifecycle at `1796120448697-47808`. All 16 captures
+were reviewed. The waiting-person overhead capture visibly shows the green
+goal at the actual runtime target, with matching world coordinates in native
+state and the expected pixel projection. It clears after give-up and remains
+absent through save/menu/fresh reload and GPU recreation; both processes exit 0.
+The renderer retains its existing 1,048,768 buffer bytes and 2,430,000 mask bytes.
+This is the direct job-target adaptation described above, not a Satnav route or
+individual nearby-passenger appearance qualification. Real-time FPS/audio remain
+open; the muted fixed-step run advances 104.47 unpaused seconds in 4.94 seconds
+of step-command time, with no readiness yields. The downloadable `db256` preview
+predates this marker.
