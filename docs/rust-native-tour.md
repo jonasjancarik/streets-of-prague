@@ -149,3 +149,28 @@ catalogue, map filtering, strict thresholds/ties, genuine null and the Source
 rates/limits. They do not open live Tour admission. The same feature owner
 continues the scheduler, cached meeting point, native adapters, proposed Main
 wiring and ordinary-control observer; no connected Tour receipt exists yet.
+
+## Connected Tour qualification, 1 December
+
+The repeat `docs/evidence/rust-tour-smoke/1796144308517-4932` passes on the
+same immutable `c8ad6b6f` executable (source `2457763f`). The genuine Praha foot
+seed is unchanged: no coordinate, clock, body, RNG or job fields are patched.
+Ordinary J/K selection, both briefing lines, actual tourist pickup, the three
+strict90m same-cargo sight passes and cached original meeting-point return all
+complete. The two timed spare fractions are0.0558232932 and0.7331730769, giving
+exactly1,029 Kč. Saved money is11,029, Tour count1, earnings1,029, failed0,
+taxis+3 and couriers-1; Taxi/Courier completion counters remain0.
+
+F5, menu/fresh reload and GPU recreation retain the genuine saved outcome
+without paying again. Both owned processes exit0. Eight selected offer,
+briefing, pedestrian TPV/Eye, paid TPV/overhead and recovery/fresh views were
+reviewed: the person, instructions and payout are visible/readable. Coarse
+facades, simple tourist presentation and the close cockpit/dashboard framing
+remain visible limits; this does not qualify landmark fidelity or full visuals.
+The journey records six contacts and damage4.2509633080, so no clean-driving
+claim is made. The failed first receipt above is preserved separately.
+
+Fixed1/60s commands cover688.90 simulated seconds in71.794 command-wall seconds
+(about9.6×), excluding startup/capture overhead. This muted correctness run
+does not qualify audio, frame times, physical controller hardware or Rapier.
+The executable keeps the interim legacy Physical solver; R1/R2 remain required.

@@ -34,11 +34,29 @@ pickup records758 collisions, so its successful reward/lifecycle regression
 does not qualify clean driving. Earlier frozen receipts and failures remain.
 
 The [approved execution update](rust-parallel-work.md#execution-update-1-december-end-to-end-feature-ownership)
-assigns complete playable slices, with focused batched validation. The gameplay
-lane now owns a real-data Sightseeing Tour, the R1 owner closes authentic kerb
-and terrain-clipping inputs before collider readiness, and an independent content
-lane preflights metro entrance markers. Their preparation does not establish
-installed gameplay, physics or metro rides.
+assigns complete playable slices, with focused batched validation. Frozen
+`c8ad6b6f` (source `2457763f`) now passes the complete ordinary-control
+[Sightseeing Tour](rust-native-tour.md#connected-tour-qualification-1-december)
+at `1796144308517-4932`: three sights, actual tourist return, exact1,029 Kč,
+save/menu/fresh reload and GPU recovery. Eight selected views were reviewed.
+Six contacts/damage4.25096 preclude a clean-driving claim; coarse-world and
+cockpit appearance limits remain. Commands run about9.6×, not a frame-time test.
+
+The same binary passes the real
+[Malostranská entrance-marker lifecycle](rust-metro-markers.md#connected-marker-qualification-1-december)
+at `1796144242315-44260`; all five TPV/Eye/overhead/pause/recovery views were
+reviewed. This is entrance presentation, not rides/tickets. Original failed Tour
+cursor and metro seed receipts are retained. The normal non-scripted controller
+reader also starts and exits cleanly at `1796143830980-14600`; hardware remains
+unqualified. None of these muted correctness checks qualifies audio/performance.
+
+The gameplay owner now implements actual shared-bike stocking/rental/return;
+its pricing, deferred genuine population phase and bounded real catalogue are
+merged prerequisites, with no live rental admission yet. The R1 owner connects
+fixed stepping, collider/support residency and actual contacts. Complete masonry
+material/startup/observer patches are integrated at `90822cd3` for the next
+compatible build and serial visible check; its owner continues real metalwork.
+No live Rapier, complete visual parity or stage closure is claimed.
 
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`

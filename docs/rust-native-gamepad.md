@@ -97,3 +97,11 @@ After one overwritten-initialization warning was removed in review, its separate
 Cargo output compiles and runs on Windows: constructor succeeds,604 bounded polls
 over5.003s find zero controllers/events, and explicit drop exits0. This verifies
 the isolated backend startup/drop slice, not physical devices or in-game focus.
+
+Normal non-scripted native startup also passes on frozen `c8ad6b6f` at
+`docs/evidence/rust-controller-reader-startup/1796143830980-14600`: the actual
+application reader is enabled with no initialization error, presentation stays
+ready, scripted render-rate override is absent and the owned process exits0.
+This muted startup uses no connected pad and does not qualify hardware input,
+OS focus, audio or performance. The entrance-free Újezd map allocates no metro
+marker GPU bank, preserving the intended cold resource admission.

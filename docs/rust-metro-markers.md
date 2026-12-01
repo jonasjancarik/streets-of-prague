@@ -118,3 +118,23 @@ replacement cold start above passes that exact actual-World five-cell predicate
 and returns unchanged; its genuine Hatch constructor/settled envelope and the
 ordinary northward walking corridor also pass the actual support probe. Only the
 isolated observer start changes; no gameplay/save placement or marker is patched.
+
+## Connected marker qualification, 1 December
+
+Repeat `docs/evidence/rust-metro-smoke/1796144242315-44260` passes on frozen
+`c8ad6b6f` (source `2457763f`). The genuinely Source-resumable cold start above
+is retained unchanged after reload; only the isolated save's noon clock is
+prepared as documented. Ordinary walking reaches the actual Malostranská
+entrance. Pause freezes gameplay and GPU recreation preserves CPU placement,
+clock and ready retained pictures. Both owned processes exit0.
+
+All five TPV, actual pedestrian Eye, normal overhead, paused Eye and recreated
+Eye captures were reviewed. The green M, Czech station name and genuine placard
+are readable; the Eye HUD overlaps part of the highest board while the lower
+station name/placard remain visible. Coarse surrounding facades remain an
+explicit appearance limit. This qualifies bounded entrance pictures, not metro
+boarding, tickets or rides. The first failed seed receipt remains above.
+
+Fixed commands cover6.333 simulated seconds in0.199 command-wall seconds
+(about31.8×); paused ticks do not advance simulated time. These correctness
+numbers do not measure render performance or audible output.
