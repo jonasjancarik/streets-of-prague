@@ -1,11 +1,11 @@
 //! Actual map/graph/ground and camera inputs for the retained source head bank.
 use crate::{App, native_signal_placement, streaming::GroundView};
 use anyhow::{Result, ensure};
-use sop_core::play::View;
 use sop_render::signal_heads::{Frame, Instance, MAX_HEADS};
 
 impl App {
     pub(super) fn update_signal_heads(&mut self) -> Result<()> {
+        let detail=self.render_detail();
         self.signal_head_instances.clear();
         let (Some(camera), Some(gpu)) = (self.camera, self.gpu.as_mut()) else {
             return Ok(());
@@ -75,7 +75,7 @@ impl App {
             let frame = Frame::new(
                 camera,
                 aspect,
-                self.game.view != View::Overhead,
+                detail,
                 1.,
                 self.progress.clock.t,
             )?;

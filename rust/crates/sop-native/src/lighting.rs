@@ -13,6 +13,13 @@ pub fn sample(
     view: View,
     real_seconds: f64,
 ) -> Result<(SourceLightingSnapshot, LightingUniform)> {
+    sample_with_street(progress, view != View::Overhead, real_seconds)
+}
+pub fn sample_with_street(
+    progress: &sop_app::progress::Progress,
+    street: bool,
+    real_seconds: f64,
+) -> Result<(SourceLightingSnapshot, LightingUniform)> {
     let w = progress.weather.conditions();
     let state = source_lighting(
         SourceLightingInput {
@@ -24,7 +31,7 @@ pub fn sample(
                 cover: w.cover,
                 flash: w.flash,
             },
-            street: view != View::Overhead,
+            street,
             real_seconds,
             curve: true,
         },
@@ -42,9 +49,29 @@ pub fn frame(
 }
 /// Explicit partial native atmosphere choice: source High's view=400 and the
 /// source MIST.haze=.06. This does not claim the other High graphics settings.
+#[allow(
+    dead_code,
+    reason = "Legacy view-coupled wrapper retained for existing probes"
+)]
 pub fn sky(
     progress: &sop_app::progress::Progress,
     view: View,
+    real_seconds: f64,
+    camera: sop_core::Camera,
+) -> Result<sop_render::atmosphere::SourceSkyFrame> {
+    sky_with_policy(
+        progress,
+        view != View::Overhead,
+        view != View::Overhead,
+        real_seconds,
+        camera,
+    )
+}
+/// Source Photo independently selects close detail and sky, but is never street/life-size.
+pub fn sky_with_policy(
+    progress: &sop_app::progress::Progress,
+    street: bool,
+    show_sky: bool,
     real_seconds: f64,
     camera: sop_core::Camera,
 ) -> Result<sop_render::atmosphere::SourceSkyFrame> {
@@ -60,21 +87,21 @@ pub fn sky(
                     cover: w.cover,
                     flash: w.flash,
                 },
-                street: view != View::Overhead,
+                street,
                 real_seconds,
                 curve: true,
             },
             rain: w.rain,
             storm: w.storm,
             snow: w.snow,
-            sky_height: if view == View::Overhead {
+            sky_height: if !street {
                 camera.eye[1] - camera.target[1]
             } else {
                 300.
             },
             eye_reach: 400.,
             mist_haze: 0.06,
-            show_dome: view != View::Overhead,
+            show_dome: show_sky,
         },
         LightTune::SOURCE,
         GradeTune::SOURCE,

@@ -99,9 +99,6 @@ impl Input {
         );
         Ok(())
     }
-    fn size(self) -> f32 {
-        if self.street { 1. } else { 1.35 }
-    }
 }
 #[derive(Clone, Copy, Default)]
 pub struct Ready {
@@ -183,6 +180,7 @@ pub struct CycleView {
     pending: Vec<Pending>,
     claims_finished: bool,
     input: Option<Input>,
+    figure_size: f32,
     ready: Ready,
     next_ordinal: u64,
     first_rider: Option<CityActorId>,
@@ -245,6 +243,7 @@ impl CycleView {
             pending: Vec::with_capacity(MAX_MOUNTED),
             claims_finished: true,
             input: None,
+            figure_size: 1.35,
             ready: Ready::default(),
             next_ordinal: 0,
             first_rider: None,
@@ -310,8 +309,19 @@ impl CycleView {
         input: Input,
         ready: Ready,
     ) -> Result<()> {
+        self.plan_claims_with_life_size(poses, input, ready, input.street)
+    }
+    /// Source Photo may request fitted geometry while retaining overhead figure scale.
+    pub fn plan_claims_with_life_size(
+        &mut self,
+        poses: impl IntoIterator<Item = CyclePose>,
+        input: Input,
+        ready: Ready,
+        life_size: bool,
+    ) -> Result<()> {
         ensure!(self.claims_finished, "unfinished native cycle claims");
         input.validate()?;
+        self.figure_size = if life_size { 1. } else { 1.35 };
         self.poses.clear();
         self.ids.clear();
         for p in poses {
@@ -524,7 +534,7 @@ impl CycleView {
                 continue;
             }
             let frame = p.transform.render_matrix_f64();
-            let size = input.size();
+            let size = self.figure_size;
             let cranks = if selected.close && p.kind == Kind::Bike {
                 Some(
                     cycle::crank_matrices(
@@ -618,7 +628,8 @@ impl CycleView {
                 self.detailed.packet = AvatarDrawPacket::new(
                     &prepared.source,
                     self.detailed.controller.evaluator(),
-                    self.detailed.controller.state().root,
+                    self.detailed.controller.state().root
+                        * glam::DMat4::from_scale(glam::DVec3::splat(f64::from(self.figure_size))),
                     prepared.wardrobe.wear(self.detailed.outfit)?,
                     &prepared.phone,
                     self.detailed.controller.state().phone_visible,
@@ -737,7 +748,8 @@ impl CycleView {
                 self.detailed.packet = AvatarDrawPacket::new(
                     &prepared.source,
                     self.detailed.controller.evaluator(),
-                    self.detailed.controller.state().root,
+                    self.detailed.controller.state().root
+                        * glam::DMat4::from_scale(glam::DVec3::splat(f64::from(self.figure_size))),
                     prepared.wardrobe.wear(self.detailed.outfit)?,
                     &prepared.phone,
                     self.detailed.controller.state().phone_visible,
@@ -749,7 +761,7 @@ impl CycleView {
                     "native simple/ejected reservation capacity"
                 );
                 self.simple
-                    .push(source_person(model, p, look, input.size())?);
+                    .push(source_person(model, p, look, self.figure_size)?);
             }
         }
         if !detailed && self.detailed.visible {

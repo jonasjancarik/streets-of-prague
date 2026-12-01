@@ -228,6 +228,40 @@ mod native_cycle_view {
             }
         }
         #[test]
+        fn photo_fitted_cycle_and_actual_m013_picture_keep_source_readability_size() {
+            let a = assets();
+            let mut v = view();
+            let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+            let lease = ids.allocate().unwrap();
+            let mut c = car(Kind::Bike, 3., None);
+            v.plan_claims_with_life_size([pose(lease.id(), &c)], input(), ready(), false)
+                .unwrap();
+            v.commit_claim(lease.id(), &mut c).unwrap();
+            v.finish_claims().unwrap();
+            v.update(&a.model, [pose(lease.id(), &c)], &[], 0.).unwrap();
+            assert_eq!(v.frames[0].key.detail, Detail::Fitted);
+            assert_eq!(v.frames[0].figure_size, 1.35);
+            assert!(v.frames[0].cranks.is_some());
+            assert_eq!(v.status().detailed_riders, 1);
+            let picture = glam::Mat4::from_cols_array_2d(&v.detailed.packet.uniform().body.model);
+            for i in 0..3 {
+                assert!((picture.col(i).truncate().length() - 1.35).abs() < 1e-5);
+            }
+            assert!(
+                (v.detailed
+                    .controller
+                    .state()
+                    .root
+                    .x_axis
+                    .truncate()
+                    .length()
+                    - 1.)
+                    .abs()
+                    < 1e-9,
+                "actual controller/body root must remain rigid"
+            );
+        }
+        #[test]
         fn real_group_order_claims_then_shared_m013_and_simple_riders_survive_view_changes() {
             let a = assets();
             let mut v = view();
@@ -263,6 +297,39 @@ mod native_cycle_view {
             assert_eq!(
                 (v.status().simple_riders, v.status().detailed_riders),
                 (3, 0)
+            );
+            v.plan_claims_with_life_size(
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                input(),
+                Ready {
+                    detailed: false,
+                    ..ready()
+                },
+                false,
+            )
+            .unwrap();
+            v.finish_claims().unwrap();
+            v.update(
+                &a.model,
+                cars.iter()
+                    .enumerate()
+                    .map(|(i, c)| pose(leases[i].id(), c)),
+                &[],
+                0.,
+            )
+            .unwrap();
+            assert!(
+                v.frames
+                    .iter()
+                    .all(|f| f.key.detail == Detail::Fitted && f.figure_size == 1.35)
+            );
+            assert!(
+                v.frames
+                    .iter()
+                    .filter(|f| f.key.kind == Kind::Bike)
+                    .all(|f| f.cranks.is_some())
             );
             v.plan_claims(
                 cars.iter()
@@ -399,7 +466,8 @@ mod native_cycle_view {
             v.update(&a.model, [], bags.list(), 0.).unwrap();
             let picture = glam::Mat4::from_cols_array_2d(&v.bags[0].model);
             assert!(
-                (picture.x_axis.length() - crate::native_bag_placement::BAG_SCALE as f32).abs() < 0.00001
+                (picture.x_axis.length() - crate::native_bag_placement::BAG_SCALE as f32).abs()
+                    < 0.00001
             );
             assert_eq!(v.bags[0].model[3], [3., 5.25, 4., 1.]);
             let unready = Ready {

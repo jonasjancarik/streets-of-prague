@@ -1,7 +1,6 @@
 //! Narrow Main composition: no trip/input/clock or save mutations.
 use crate::{App, Event, native_metro, streaming::GroundView};
 use anyhow::{Context, Result};
-use sop_core::play::View;
 use sop_world::MapIndex;
 use std::sync::Arc;
 
@@ -22,6 +21,7 @@ pub async fn prepare(
 }
 impl App {
     pub(super) fn update_metro_markers(&mut self) -> Result<()> {
+        let detail=self.render_detail();
         let (Some(camera), Some(gpu), Some(mvp), Some(metro)) = (
             self.camera,
             self.gpu.as_mut(),
@@ -34,7 +34,7 @@ impl App {
         let radius =
             100. * (camera.fov.to_radians() / 2.).tan() * 1f64.hypot(f64::from(aspect)) + 15.;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        let street = self.game.view != View::Overhead;
+        let street = detail;
         let dark = if let Some(lighting) = self.lighting_state {
             lighting.dark
         } else {

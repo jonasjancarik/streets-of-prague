@@ -84,6 +84,25 @@ pub struct SourceFramePacket {
     native_finish: bool,
     native_paint: Option<crate::native_paint::NativePaintInput>,
     native_shop_signs: bool,
+    overlays: SourceOverlays,
+}
+/// Native presentation policy after the existing HDR grade/OETF. Photo UI is
+/// outside Source's canvas; a clean exported framebuffer includes neither HUD
+/// nor minimap. No resource/lighting/shader state is replaced or cleared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SourceOverlays {
+    #[default]
+    Game,
+    PanelOnly,
+    None,
+}
+impl SourceOverlays {
+    pub const fn minimap(self) -> bool {
+        matches!(self, Self::Game)
+    }
+    pub const fn hud(self) -> bool {
+        !matches!(self, Self::None)
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AtmosphericFrame {
@@ -115,7 +134,15 @@ impl SourceFramePacket {
             native_finish: false,
             native_paint: None,
             native_shop_signs: false,
+            overlays: SourceOverlays::Game,
         })
+    }
+    pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
+        self.overlays = overlays;
+        self
+    }
+    pub fn overlays(&self) -> SourceOverlays {
+        self.overlays
     }
     /// Shared lighting/grade/atmosphere packet only. Optional material writes
     /// add192B/two calls for ready stone and32B/one call EACH for display/windows in
@@ -1659,10 +1686,14 @@ impl Renderer {
             pass.set_pipeline(&source.output[index]);
             pass.set_bind_group(0, &target.output, &[]);
             pass.draw(0..3, 0..1);
-            if let Some(map) = &self.minimap {
+            if packet.overlays.minimap()
+                && let Some(map) = &self.minimap
+            {
                 stats.minimap_draws += u64::from(map.draw(&mut pass, output.format.format()));
             }
-            if let Some(hud) = &self.hud {
+            if packet.overlays.hud()
+                && let Some(hud) = &self.hud
+            {
                 pass.set_pipeline(&source.hud[index]);
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
                 pass.draw(0..hud.count, 0..1);

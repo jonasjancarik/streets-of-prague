@@ -1,0 +1,80 @@
+# Native Source Photo mode
+
+From the ordinary **overhead** view, press **C**. Drag to move, scroll to zoom,
+right-drag (or Shift-drag) to turn. H hides the bar; C or Escape restores the game.
+The retained native bar uses Up/Down to select Time, Tilt, Rotation, Save picture
+or Back; Left/Right adjusts the three sliders and Enter activates a button.
+The keyboard bar is a native UI adaptation of Source's HTML controls.
+
+Save picture opens Windows Save As owned by the actual game HWND. It writes one
+full-size PNG from the real HDR/grade/output framebuffer, omitting HUD, minimap
+and Photo bar draw calls. Existing files are refused; no diagnostic JSON is
+written by this production action. The scripted equivalent permits only a new
+PNG in the compiled workspace's existing `docs/evidence` directory (canonical
+parent checked, including junction escapes). Ordinary diagnostic Capture retains
+its existing PNG+JSON behavior and can show the Photo bar for visual review.
+
+The controller follows `src/photo.ts:32–119` and the level free-camera pointer,
+wheel and orbit rules in `src/testkit.ts`. Entry uses the actual ready overhead
+camera and actual World terrain. It does not change `Game.view`, actors, seating,
+movement authority, Wallet or gameplay RNG. Simulation is held; Source's saved
+HH:mm and prior pause are restored on exit. Restoring minute precision can lose
+seconds, as Source does. Photo time edits use the existing Clock; the free camera
+and controls add no saved field. Source's render real-time and audio context keep
+running (`main.ts:3276–3307` distinguishes settings/map pause from kit.paused).
+Window hide/focus/audio lifecycle remains authoritative. Successful whole-scene
+commit drops the old Photo owner; failed candidates retain it. Normal in-Photo
+keys are consumed, including load/reset/job/boarding controls. OS shutdown keeps
+the existing final-save behavior; no invented Photo snapshot/extra exit charge.
+
+Source distinguishes close geometry (`main.ts:3429`, tilt **>35°**), visible sky
+(`main.ts:3767`, tilt **>25°**) and street/life-size (`main.ts:3592,3755–3778`).
+Photo always has FOV38, near1 and enlarged figure scale1.35; it never becomes a
+street camera. Native world/near-car/cycle/crank/extra-person LOD inputs are
+separated from figure scale; the original actor/animation clocks stay held.
+The foreground keeps its Source overhead figure policy (`main.ts:3794`), not an
+invented first-person SELF claim. Existing authored models/material and native
+avatar coverage limitations remain; this is not full browser rendering parity.
+FootShade follows actual Renderer world detail, independently of camera.street.
+
+Native availability remains the current bounded radius2 world policy. Unknown
+pan terrain is explicit waiting: keep the previous coherent camera/picture
+policy, request the actual wanted camera target, and sample only ready real
+terrain. There is no zero-height substitute, far terrain preload or wider budget.
+High/tilted/far views can reveal unavailable native geometry; full Source
+free-camera coverage is not claimed. Normal100m overhead behavior is unchanged.
+
+For Root's serialized device qualification, build the integrated release and run:
+
+```powershell
+node scripts/rust-route-smoke.mjs --fast --photo-check --binary=<frozen-exe>
+node scripts/rust-route-smoke.mjs --self-test-photo
+```
+
+The optional observer uses the installed C/bar/pointer/wheel action path via
+`{op:"photo",action:"toggle|back|hide|drag|time|tilt|rotation|save",...}`. It holds
+ordinary attempted input for real fixed1/60 commands without advancing actors,
+checks Source minute/pause restore and unchanged normal overhead zoom, reviews
+sky/detail thresholds, verifies actual PNG extent and zero overlay draw calls,
+refuses overwrite, then exercises GPU recovery and returns to the ordinary full
+walking/driving/save/reload route. It does not claim physical keyboard/OS-dialog
+qualification or frame-rate performance. Live top/oblique/export/pedestrian-Eye
+review belongs to that device receipt; CPU checks do not replace it.
+
+The Photo↔active BikeShare combination is explicitly unqualified. Source Photo
+restores HH:mm (`photo.ts:99–110`), while Source BikeShare computes positive weekly
+elapsed wrap (`bikeshare.ts:145–149`); Core `bike_share.rs::Book::update/elapsed`
+preserves that exact consumer. A fractional-minute rewind can therefore be
+interpreted as almost a week by the existing rental. This slice does not invent
+a pricing guard, reset a rental, charge on Photo exit, or change Source time
+restoration. The fresh-foot observer does not claim that cross-feature money
+edge fixed or qualified.
+
+Checked without game/GPU:4 controller/UI cases (including real terrain waiting,
+Source minute/pause restore, independent thresholds/scale and bounded EN/CS bar),
+3 existing extra-person cases,7 cycle cases (actual M013/cranks/fitted geometry
+retaining1.35 without changing rigid controller root),6 SourceFramePacket cases,
+and the actual owned PNG-path/no-overwrite Main CPU check. Strict Native+Render
+all-target Clippy, strict Native Rapier-feature all-target Clippy, App Wasm and
+Photo/route controller/recovery Node self-checks pass. Device imagery, real OS
+Save As and audible Photo continuity remain Root qualification work.

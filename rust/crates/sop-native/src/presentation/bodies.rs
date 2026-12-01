@@ -272,7 +272,15 @@ impl MountedSelf {
         }
     }
     pub fn cycle_instance(self, street: bool, night: bool) -> Result<CycleInstance> {
-        let size = if street { 1. } else { 1.35 };
+        self.cycle_instance_with_policy(street, street, night)
+    }
+    pub fn cycle_instance_with_policy(
+        self,
+        street: bool,
+        life_size: bool,
+        night: bool,
+    ) -> Result<CycleInstance> {
+        let size = if life_size { 1. } else { 1.35 };
         Ok(CycleInstance {
             id: self.id,
             key: CycleKey {

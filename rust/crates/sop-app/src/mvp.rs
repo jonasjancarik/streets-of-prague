@@ -235,10 +235,20 @@ pub enum SaveTransferAction {
     Confirm,
     Cancel,
 }
+/// Installed native Photo bar/pointer actions. No actor/camera assignment API.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum PhotoAction {
+    Toggle, Back, Hide,
+    Drag { dx: f64, dy: f64, #[serde(default)] turn: bool },
+    Time { minutes: f64 }, Tilt { degrees: f64 }, Rotation { degrees: f64 },
+    Save { path: Option<std::path::PathBuf> },
+}
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
+    Photo { #[serde(flatten)] action: PhotoAction },
     /// Input-only native wheel harness, browser positive-down CSS pixels.
     Wheel { delta_y: f64 },
     /// Input-only native pad harness. The actual native key/action/simulation

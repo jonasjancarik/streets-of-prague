@@ -28,6 +28,24 @@ fn packet() -> SourceFramePacket {
     SourceFramePacket::from_snapshot(&s, true, [0.38, 0.55, 0.72]).unwrap()
 }
 #[test]
+fn photo_overlay_policy_preserves_packet_and_defaults_without_shader_or_resource_changes() {
+    use sop_render::source_scene::SourceOverlays;
+    let p = packet();
+    assert_eq!(p.overlays(), SourceOverlays::Game);
+    assert!(p.overlays().minimap() && p.overlays().hud());
+    let panel = p.with_overlays(SourceOverlays::PanelOnly);
+    assert!(!panel.overlays().minimap() && panel.overlays().hud());
+    let clean = p.with_overlays(SourceOverlays::None);
+    assert!(!clean.overlays().minimap() && !clean.overlays().hud());
+    assert_eq!(p.upload_bytes(), clean.upload_bytes());
+    assert_eq!(p.upload_bytes(), panel.upload_bytes());
+    assert_eq!(
+        p.overlays(),
+        SourceOverlays::Game,
+        "capture policy must not mutate the retained/window packet"
+    );
+}
+#[test]
 fn targets_have_checked_bounds_and_explicit_native_portable_requirements() {
     assert!(SourceExtent::new(0, 720).is_err());
     for l in [

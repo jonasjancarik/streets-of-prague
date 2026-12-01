@@ -160,6 +160,19 @@ fn actual_source_look_action_and_held_roots_need_no_cycle_banks_or_clock() {
     )
     .unwrap();
     assert!(view.instances().iter().all(|p| p.figure_size == 1.35));
+    view.update_with_life_size(
+        &s.model,
+        poses.iter().copied(),
+        Input { street: true },
+        true,
+        false,
+    )
+    .unwrap();
+    assert!(view.status().street);
+    assert!(
+        view.instances().iter().all(|p| p.figure_size == 1.35),
+        "Photo detail must not shrink Source figures"
+    );
     let not_ready = view
         .update(
             &s.model,

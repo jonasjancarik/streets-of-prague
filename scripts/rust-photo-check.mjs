@@ -1,0 +1,49 @@
+// Installed Source Photo actions, no actor/camera assignment or simulation shortcut.
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync} from 'node:fs';
+import {join} from 'node:path';
+const close=(a,b)=>assert(Number.isFinite(a)&&Math.abs(a-b)<1e-7,`${a} != ${b}`);
+function owned(s){return {car:s.game.car,walker:s.game.walker,driving:s.game.driving,elapsed:s.game.elapsed,
+  collisions:s.game.collisions,walked:s.game.distance_walked,driven:s.game.distance_driven,
+  money:s.progress.money,health:s.progress.health,mission_sequence:s.taxi_mission?.runtime?.sequence};}
+export function photoFrame(s){const p=s.photo;assert(p?.active&&p.profile==='native_source_photo'&&!p.error&&!p.waiting);
+  assert.equal(s.game.view,'overhead');assert(s.game.paused);assert(!p.life_size);assert.equal(p.detail,p.picture.tilt>35);assert.equal(p.sky,p.picture.tilt>25);
+  close(s.camera.fov,38);close(s.camera.near,1);close(s.camera.eye[1]-s.camera.target[1],p.picture.height);return p;}
+export function pngExtent(bytes){assert(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));assert.equal(bytes.toString('ascii',12,16),'IHDR');return[bytes.readUInt32BE(16),bytes.readUInt32BE(20)];}
+export async function observePhoto({call,capture,record,out,ready}){
+  let s=await call({op:'view',view:'third'});const refused=await call({op:'photo',action:'toggle'});assert(refused.error&&!refused.photo.active,'Source Photo must not enter from TPV');
+  s=await call({op:'view',view:'overhead'});assert(s.photo.available&&!s.game.paused);
+  const before=owned(s),minute=Math.floor((s.progress.clock%86400)/60)*60,day=Math.floor(s.progress.clock/86400),factor=s.overhead_zoom.factor;
+  s=await call({op:'photo',action:'toggle'});photoFrame(s);assert.deepEqual(owned(s),before,'Photo entry changed actual gameplay');
+  const clock=s.progress.clock;
+  s=await call({op:'step',dt:1/60,input:{throttle:1,steer:1},count:30});
+  assert.deepEqual(owned(s),before,'Photo let ordinary gameplay advance');assert.equal(s.progress.clock,clock);
+  s=await call({op:'photo',action:'time',minutes:855});photoFrame(s);close(s.progress.clock,day*86400+855*60);
+  s=await call({op:'photo',action:'tilt',degrees:26});photoFrame(s);assert(s.photo.sky&&!s.photo.detail);
+  await capture('photo-sky-threshold');
+  s=await call({op:'photo',action:'tilt',degrees:60});photoFrame(s);assert(s.photo.detail);
+  const h=s.photo.picture.height;
+  s=await call({op:'wheel',delta_y:-Math.log(2)/.0012});photoFrame(s);close(s.photo.picture.height,h/2);close(s.overhead_zoom.factor,factor);
+  s=await call({op:'photo',action:'rotation',degrees:25});photoFrame(s);
+  s=await call({op:'photo',action:'drag',dx:7,dy:-4,turn:false});photoFrame(s);
+  const shown=await capture('photo-oblique-bar');assert(shown.capture_draw.hud_draws>0&&shown.capture_draw.minimap_draws===0);
+  const path=join(out,'photo-clean-export.png');s=await call({op:'photo',action:'save',path});photoFrame(s);
+  const exported=s.photo.last_export;assert(exported?.full_framebuffer&&exported.hud_omitted&&exported.minimap_omitted);
+  assert.equal(exported.draw.hud_draws,0);assert.equal(exported.draw.minimap_draws,0);assert.equal(exported.path,path);
+  assert.deepEqual([exported.width,exported.height],shown.size);assert.deepEqual(pngExtent(readFileSync(path)),[exported.width,exported.height]);assert(!existsSync(path.replace(/\.png$/,'.json')),'production Photo export wrote a diagnostic sidecar');
+  const duplicate=await call({op:'photo',action:'save',path});assert(duplicate.error,'Photo overwrote an existing export');
+  s=await call({op:'photo',action:'hide'});const bare=await capture('photo-hidden-bar');assert.equal(bare.capture_draw.hud_draws,0);assert.equal(bare.capture_draw.minimap_draws,0);
+  const generation=s.graphics.generation;s=await call({op:'gpu_destroy'});s=await ready('photo-recreated-device');
+  assert.equal(s.graphics.generation,generation+1);photoFrame(s);assert.deepEqual(owned(s),before);close(s.progress.clock,day*86400+855*60);
+  await capture('photo-recreated-clean');
+  s=await call({op:'photo',action:'back'});assert(!s.photo.active&&!s.game.paused);assert.deepEqual(owned(s),before);close(s.progress.clock,day*86400+minute);close(s.overhead_zoom.factor,factor);
+  s=await call({op:'pause',value:true});s=await call({op:'photo',action:'toggle'});photoFrame(s);s=await call({op:'photo',action:'back'});assert(s.game.paused,'Photo failed to restore prior pause');
+  await call({op:'pause',value:false});await capture('photo-restored-normal-overhead','overhead');await capture('photo-returned-pedestrian-eye','eye');
+  s=await call({op:'view',view:'third'});record('source-photo-controls-clean-export-and-restore',s);
+  return{profile:'native_source_photo',export:exported,source_time_restore:'HH:mm minute precision',
+    controls:'installed C/bar/pointer/wheel path via ordinary input adapters',hardware_dialog_qualified:false,
+    view_unchanged:true,gameplay_held:true,figures_life_size:false,detail_threshold:35,sky_threshold:25,
+    coverage:'unchanged radius2; no full Source free-camera coverage claim',visual_review_required:true};
+}
+export function selfTest(){const bytes=Buffer.alloc(24);Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);bytes.write('IHDR',12);bytes.writeUInt32BE(960,16);bytes.writeUInt32BE(640,20);assert.deepEqual(pngExtent(bytes),[960,640]);assert.throws(()=>pngExtent(Buffer.alloc(24)));
+  const s={game:{view:'overhead',paused:true},camera:{fov:38,near:1,eye:[0,31,0],target:[0,6,0]},photo:{active:true,profile:'native_source_photo',error:null,waiting:false,life_size:false,detail:true,sky:true,picture:{height:25,tilt:60}}};photoFrame(s);s.photo.life_size=true;assert.throws(()=>photoFrame(s));}

@@ -168,6 +168,17 @@ impl PeopleView {
         input: Input,
         simple_ready: bool,
     ) -> Result<Status> {
+        self.update_with_life_size(model, poses, input, simple_ready, input.street)
+    }
+    /// Photo detail is independent of Source figure scale. Legacy update keeps both coupled.
+    pub fn update_with_life_size(
+        &mut self,
+        model: &Model,
+        poses: impl IntoIterator<Item = PersonPose>,
+        input: Input,
+        simple_ready: bool,
+        life_size: bool,
+    ) -> Result<Status> {
         ensure!(
             self.assets.owns(model),
             "extra Crowd source model owner mismatch"
@@ -216,7 +227,7 @@ impl PeopleView {
                 model,
                 p,
                 look,
-                if input.street { 1. } else { 1.35 },
+                if life_size { 1. } else { 1.35 },
             )?);
         }
         if !simple_ready {

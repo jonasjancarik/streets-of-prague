@@ -23,11 +23,13 @@ import {checkRadio} from './rust-smoke-radio.mjs';
 import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
+import {observePhoto,selfTest as selfTestPhoto} from './rust-photo-check.mjs';
 import {padStepper,observePadFoot,observePadDriving} from './rust-gamepad-check.mjs';
 import {observe as observeR1,audit as auditR1,selfTest as selfTestR1,checkFacadeCapture} from './rust-rapier-r1-check.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
+if(process.argv.includes('--self-test-photo')) {selfTestPhoto();process.exit(0);}
 if(process.argv.includes('--self-test-control-batch')) { await selfTestControlBatch(); process.exit(0); }
 if(process.argv.includes('--self-test-rapier-r1')) {selfTestR1();process.exit(0);}
 if(process.argv.includes('--self-test-bins')) { selfTestBins(); process.exit(0); }
@@ -44,6 +46,8 @@ const fast = process.argv.includes('--fast')||rapierCheck;
 const gamepadCheck=process.argv.includes('--gamepad-check');
 assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
 let gamepadReceipt;
+const photoCheck=process.argv.includes('--photo-check');let photoReceipt;
+assert(!photoCheck||fast,'Photo correctness requires --fast silent fixed-step mode');
 const fastControlBatch = controlBatchOption(process.argv.slice(2));
 const cruiseStats={limit:fastControlBatch,control_updates:0,physics_steps:0,rpc_requests:0,simulated_seconds:0,requested_counts:Array(7).fill(0)};
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
@@ -90,6 +94,7 @@ const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 const wireCheck = process.argv.includes('--wire-check');
 const cockpitCheck = process.argv.includes('--cockpit-check');
 const audioRangeCheck = process.argv.includes('--audio-range-check');
+assert(!photoCheck||(!rapierCheck&&!radioCheck&&!occupiedRestoreCheck),'--photo-check uses the complete ordinary route branch');
 const binsCheck = process.argv.includes('--bins-check');
 const menuLang = option('menu-lang');
 const seedProfile = option('seed-profile');
@@ -153,7 +158,7 @@ function valid(s) {
   assert(!s.blocked && Number.isFinite(s.ground), 'active actor entered blocked/invalid ground');
   assert(s.follow_camera, 'current native follow-camera diagnostics are required');
   assert.equal(s.follow_camera.error, null, 'native chase camera failed');
-  assert(!s.camera_blocked, 'native camera entered blocked ground');
+  if(!s.photo?.active)assert(!s.camera_blocked, 'native camera entered blocked ground'); // Source free Photo may look over real buildings.
   if(!rapierCheck)assert.equal(s.game.collisions, 0, 'unintended route collision');
   assert(s.detailed_avatar.gpu_ready, 'detailed avatar disappeared');
   if(rapierCheck){
@@ -665,6 +670,7 @@ try {
   const hatchStart=seedProfile?[s.game.walker.x-2,s.game.walker.y+5]:[1,-179];
   assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,
     seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');
+  if(photoCheck){photoReceipt=await observePhoto({call,capture,record,out,ready});s=await call({op:'status'});}
   if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
   if(footShadeCheck){footShadeReceipt=await checkFootShade({call,step:steps,shot:capture,mark:record,source:footShadeSource});s=await call({op:'status'});}
   if(masonryCheck){masonryReceipt=await checkMasonry({call,step:steps,shot:capture,mark:record,source:masonrySource});s=await call({op:'status'}); }
@@ -953,6 +959,7 @@ try {
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
+    photo_check:photoCheck?{...photoReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-photo-check.mjs',import.meta.url))).digest('hex')}:undefined,
     first_person_check:firstPersonReceipt,
     gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats,zoom_observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-overhead-zoom-check.mjs',import.meta.url))).digest('hex'),observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-gamepad-check.mjs',import.meta.url))).digest('hex')}:undefined,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,

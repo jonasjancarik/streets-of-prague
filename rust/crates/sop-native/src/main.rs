@@ -1,5 +1,7 @@
 mod native_gamepad;
 mod native_overhead_zoom;
+mod native_photo;
+mod native_photo_main;
 mod assets;
 mod audio;
 mod benchmark;
@@ -458,6 +460,10 @@ struct App {
     game: Game,
     input: Controls,
     pad: native_gamepad::State,
+    photo: native_photo::State,
+    photo_drag: Option<bool>,
+    photo_export: Option<serde_json::Value>,
+    photo_error: Option<String>,
     overhead_zoom: native_overhead_zoom::State,
     overhead_zoom_error: Option<native_overhead_zoom::Error>,
     pad_hints: native_gamepad::Hints,
@@ -1173,6 +1179,7 @@ impl App {
         self.pad.suspend();
         self.input = Controls::default();
         self.mouse_down = false;
+        self.photo_drag = None;
         self.mouse_position = None;
         self.audio_events
             .horn(false, &self.game, self.sound.as_mut());
@@ -1749,6 +1756,7 @@ impl App {
             .map(|(key, station)| (key, station, radio_data));
         self.progress = prepared.progress;
         self.poses = Some(poses);
+        self.photo.reset_on_commit();
         self.scene_epoch = epoch;
         self.physics.reset();
         self.controlled_appearance = appearance;
@@ -2110,6 +2118,7 @@ impl App {
             self.pad.suspend();
             self.input = Controls::default();
             self.mouse_down = false;
+            self.photo_drag = None;
             self.mouse_position = None;
             self.audio_events
                 .horn(false, &self.game, self.sound.as_mut());
@@ -2196,7 +2205,9 @@ impl App {
             self.audio_hidden = hidden;
             self.audio_request(self.audio_clock.visibility_changed(hidden));
         }
-        let request = self.audio_clock.sync_game_pause(self.game.paused, hidden);
+        // Source Photo pauses kit simulation, not Sound. Settings/map retain the old hold.
+        let paused = if self.exit_requested {self.game.paused} else {self.photo.original_paused().unwrap_or(self.game.paused)};
+        let request = self.audio_clock.sync_game_pause(paused, hidden);
         self.audio_request(request);
         if let Some(sound) = &self.sound {
             sound.update(&self.game, self.input);
@@ -2311,6 +2322,10 @@ impl App {
         }
     }
     fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        if self.photo.active() {
+            if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
+            return Ok(true); // Source kit.paused: no actor, recovery, Wallet, RNG or mission step.
+        }
         if self.options.rapier_r1 && self.game.paused {
             native_physics_main::clock::FixedClock::scripted(dt)?;
             self.physics.discard_wall_debt();
@@ -3401,9 +3416,9 @@ impl App {
                 self.camera
                     .context("initial atmosphere camera absent")
                     .and_then(|camera| {
-                        lighting::sky(
+                        lighting::sky_with_policy(
                             &self.progress,
-                            self.game.view,
+                            self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
                             self.launched.elapsed().as_secs_f64(),
                             camera,
                         )
@@ -3418,9 +3433,9 @@ impl App {
                         ))
                     })
             } else {
-                lighting::sample(
+                lighting::sample_with_street(
                     &self.progress,
-                    self.game.view,
+                    self.render_life_size(),
                     self.launched.elapsed().as_secs_f64(),
                 )
             };
@@ -4095,7 +4110,11 @@ impl App {
         }
         Ok(())
     }
-    fn capture(&mut self, path: &Path) -> Result<()> {
+    fn capture(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,false) }
+    fn capture_photo(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,true) }
+    fn capture_frame(&mut self, path: &Path, clean: bool) -> Result<()> {
+        let render_detail=self.render_detail();
+        let life_size=self.render_life_size();
         self.update_bins()?;
         self.update_signal_heads()?;
         self.update_metro_markers()?;
@@ -4117,7 +4136,7 @@ impl App {
                 camera: self.camera,
                 width: dimensions.0,
                 height: dimensions.1,
-                street: self.game.view != View::Overhead,
+                street: render_detail,
                 lamps_on: self
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -4131,12 +4150,13 @@ impl App {
             self.mvp.as_deref(),
             self.cycle_error.as_deref(),
             self.foreground_bodies.as_ref(),
-            self.game.view != View::Overhead,
+            render_detail, life_size,
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
         )?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
+        anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
         let (width, height) = (gpu.config.width, gpu.config.height);
         let (texture, capture_format, source_capture_target, capture_draw) = if let Some(scene) =
             r.source_scene()
@@ -4175,6 +4195,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
+            let packet=packet.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()});
             let draw = r.draw_source_frame(
                 &target,
                 OutputAttachment {
@@ -4270,13 +4291,18 @@ impl App {
             std::fs::create_dir_all(parent)?;
         }
         let mut encoder = png::Encoder::new(
-            std::io::BufWriter::new(std::fs::File::create(path)?),
+            std::io::BufWriter::new(if clean {std::fs::OpenOptions::new().write(true).create_new(true).open(path)?}else{std::fs::File::create(path)?}),
             width,
             height,
         );
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.write_header()?.write_image_data(&pixels)?;
+        let mut writer=encoder.write_header()?;
+        writer.write_image_data(&pixels)?;writer.finish()?;
+        if clean {
+            self.photo_export=Some(serde_json::json!({"path":path,"width":width,"height":height,"draw":capture_draw,"hud_omitted":true,"minimap_omitted":true,"full_framebuffer":true}));
+            return Ok(());
+        }
         let camera = self.camera.context("no camera")?;
         let mut record = if let Some(mvp) = &self.mvp {
             serde_json::json!({"area":mvp.world.index.area,"built":mvp.world.index.built,"tiles":mvp.world.tiles.len(),"terrain_triangles":mvp.world.terrain_triangles,"building_triangles":mvp.world.building_triangles,"surface_triangles":mvp.world.surface_triangles,"game":self.game})
@@ -4284,6 +4310,7 @@ impl App {
             let scene = self.scene.as_ref().context("no scene")?;
             serde_json::json!({"area":scene.index.area,"built":scene.index.built,"tile":[scene.tile.i,scene.tile.j],"box":scene.tile.r#box,"terrain_triangles":scene.terrain_triangles,"building_triangles":scene.building_triangles})
         };
+        record["photo"]=self.photo_status();
         record["camera"] = serde_json::json!({"eye":camera.eye,"target":camera.target,"up":camera.up,"fov":camera.fov,"near":camera.near});
         record["size"] = serde_json::json!([width, height]);
         record["frames"] = self.frames.into();
@@ -4575,7 +4602,7 @@ impl App {
         self.physics.with_render_poses(u64::from(self.scene_epoch), |rigid| gpu.renderer.update_furniture_bins_with_rigid(
             camera,
             gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
-            self.game.view != View::Overhead,
+            self.photo.picture().map_or(self.game.view != View::Overhead,|p|p.detail()),
             1.,
             tiles,
             rigid,
@@ -4778,6 +4805,16 @@ impl App {
                 }
             }
             self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
+        if self.photo.active() {
+            if state == ElementState::Pressed && !repeat {
+                self.photo_error=self.photo_key(key).err().map(|e|format!("{e:#}"));
+            }
+            return;
+        }
+        if key == KeyCode::KeyC && state == ElementState::Pressed && !repeat && self.photo_available() {
+            self.photo_error=self.photo_action(sop_app::mvp::PhotoAction::Toggle).err().map(|e|format!("{e:#}"));
             return;
         }
         self.profiler.input(if from_pad {"gamepad"} else {"keyboard"});
@@ -5005,6 +5042,10 @@ impl App {
         if !delta_y.is_finite() { return Err(native_overhead_zoom::Error::Input); }
         if !self.overhead_input_available() { return Ok(false); }
         self.pad.keyboard_used();
+        if self.photo.active() {
+            self.photo.wheel(self.scene_epoch,delta_y).map_err(|_|native_overhead_zoom::Error::Input)?;
+            self.refresh(0.);return Ok(true);
+        }
         self.overhead_zoom.wheel(delta_y)
     }
 
@@ -5047,7 +5088,7 @@ impl App {
                 true,
             );
         }
-        if !panel && focused {
+        if !panel && focused && !self.photo.active() {
             // Source mapping is already computed by the same pad state.
             if self.overhead_input_available() && let Err(error) = self.overhead_zoom.pad(frame.zoom) {
                 tracing::debug!(%error,"pad overhead zoom refused");
@@ -5243,7 +5284,13 @@ impl App {
             self.camera = previous_camera;
             return;
         }
-        if let Some(cockpit) = self.cockpit {
+        if self.photo.active() {
+            match self.photo.frame(self.scene_epoch, |x,y|world.ready(x,y).then(||world.ground(x,y))) {
+                Ok(Some(camera))=>self.camera=Some(camera),
+                Ok(None)=>{self.camera=previous_camera;},
+                Err(error)=>{self.photo_error=Some(error.to_string());self.camera=previous_camera;return;},
+            }
+        } else if let Some(cockpit) = self.cockpit {
             self.native_follow.rest();
             self.camera = Some(cockpit.frame.camera);
         } else if self.game.view == View::Third
@@ -5288,7 +5335,7 @@ impl App {
                 [0.; 2]
             };
         }
-        if self.game.view == View::Overhead
+        if self.game.view == View::Overhead && !self.photo.active()
             && let Some(camera) = &mut self.camera
         {
             camera.eye[0] += self.camera_jitter[0];
@@ -5448,7 +5495,7 @@ impl App {
         };
         self.original_hatch_pose = Some((self.scene_epoch, bodies.frame.actors[1].transform));
         self.foreground_bodies = Some(bodies);
-        let bag_life_size = self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
+        let bag_life_size = !self.photo.active() && self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
             && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.detailed_avatar_active());
         let carried = match presentation::carried_bag_instance(&self.game, &self.carried_bag, &bodies.frame,bag_life_size) {
             Ok(instance) => instance,
@@ -5488,7 +5535,7 @@ impl App {
                                 Some(CockpitBody::City(id)) => Some(id),
                                 _ => None,
                             },
-                            street: self.game.view != View::Overhead,
+                            street: self.photo.picture().map_or(self.game.view != View::Overhead,|p|p.detail()),
                             reach: 30.,
                         },
                     })
@@ -5526,6 +5573,9 @@ impl App {
                 ))
             },
         );
+        let render_detail=self.photo.picture().map_or(self.game.view != View::Overhead,|p|p.detail());
+        let render_life_size=!self.photo.active() && self.game.view != View::Overhead;
+        let show_sky=self.photo.picture().map_or(render_life_size,|p|p.sky());
         let play_options = self.play_options();
         let jobs_available = self.mission_ready() && self.missions.as_ref().is_some_and(|runtime| {
             let taxi = self.game.driving && self.game.car.four_wheel()
@@ -5540,9 +5590,9 @@ impl App {
         };
         if self.streaming.is_some() {
             if self.options.source_atmosphere {
-                let sky = lighting::sky(
+                let sky = lighting::sky_with_policy(
                     &self.progress,
-                    self.game.view,
+                    render_life_size, show_sky,
                     self.launched.elapsed().as_secs_f64(),
                     self.camera.expect("refreshed actual camera"),
                 )
@@ -5550,9 +5600,9 @@ impl App {
                 self.lighting_state = Some(sky.lighting);
                 self.sky_state = Some(sky);
             } else {
-                let (state, uniform) = lighting::sample(
+                let (state, uniform) = lighting::sample_with_street(
                     &self.progress,
-                    self.game.view,
+                    render_life_size,
                     self.launched.elapsed().as_secs_f64(),
                 )
                 .expect("validated source lighting owners");
@@ -5571,7 +5621,7 @@ impl App {
             g.walker_support.level
         };
         gpu.renderer.world_view(
-            g.view != sop_core::play::View::Overhead,
+            render_detail,
             level.is_some_and(|l| l < 0),
         );
         let progress_hud = self.progress.hud();
@@ -5655,7 +5705,7 @@ impl App {
                 &world,
                 self.camera.expect("actual refreshed camera"),
                 gpu.config.width as f32 / gpu.config.height as f32,
-                g.view != View::Overhead,
+                render_detail,
             )
         {
             self.departures
@@ -5670,7 +5720,10 @@ impl App {
             );
         }
         let c = &g.car;
-        if self.transfer.is_open() {
+        if self.photo.active() {
+            let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.photo_error.as_deref());
+            gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+        } else if self.transfer.is_open() {
             gpu.renderer.hud(self.pad_hints.rows(self.transfer.rows(),self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.first_person_settings.is_open() {
             let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
@@ -5797,6 +5850,9 @@ impl App {
             });
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         }
+        if let Some(view)=&mut self.crowd_visuals && let Err(error)=view.picture_scale(if self.photo.active(){1.35}else{1.}) {
+            self.cycle_error=Some(format!("civilian picture scale: {error:#}"));
+        }
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
         }
@@ -5810,21 +5866,23 @@ impl App {
         }
     }
     fn refresh_people_view(&mut self) -> Result<()> {
+        let detail=self.render_detail();let life_size=self.render_life_size();
         let (Some(view), Some(mvp), Some(gpu)) = (
             self.people_visuals.as_mut(), self.mvp.as_ref(), self.gpu.as_ref(),
         ) else { return Ok(()); };
-        view.update(
+        view.update_with_life_size(
             &mvp.avatar,
             self.city_crowd.iter().flat_map(|c|c.poses()).map(|p|native_people_view::PersonPose {
                 id:p.id, appearance:p.appearance, rider_seed:p.rider_seed,
                 animation:p.animation, transform:p.transform, held:p.held,
             }),
-            native_people_view::Input { street:self.game.view != View::Overhead },
-            gpu.renderer.simple_people_ready(),
+            native_people_view::Input { street:detail },
+            gpu.renderer.simple_people_ready(), life_size,
         )?;
         Ok(())
     }
     fn refresh_cycle_view(&mut self, dt: f64) -> Result<()> {
+        let detail=self.render_detail();let life_size=self.render_life_size();
         if !self.options.cycles {
             return self.refresh_people_view();
         }
@@ -5873,11 +5931,11 @@ impl App {
                 contacts,
             )
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
-        view.plan_claims(
+        view.plan_claims_with_life_size(
             bridge.merged_cycle_poses(traffic).copied(),
             native_cycle_view::Input {
                 camera,
-                street: self.game.view != View::Overhead,
+                street: detail,
                 bag_life_size: self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
                     && gpu.renderer.detailed_avatar_active(),
                 car_reach: 30.,
@@ -5886,7 +5944,7 @@ impl App {
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
             },
-            native_cycle_view::Ready::from_renderer(&gpu.renderer),
+            native_cycle_view::Ready::from_renderer(&gpu.renderer), life_size,
         )?;
         let mut claim = |id, car: &mut sop_core::driving::Car| {
             view.commit_claim(id, car)
@@ -5938,6 +5996,7 @@ impl App {
         error: Option<&str>,
         bodies: Option<&presentation::BodyFrame>,
         street: bool,
+        life_size: bool,
         night: bool,
     ) -> Result<()> {
         if let Some(error) = error {
@@ -5952,10 +6011,10 @@ impl App {
         if let Some(view) = cycles {
             let mvp = mvp.context("cycle model absent")?;
             let cycle = bodies.and_then(|b| b.cycle);
-            let cycle_packet = cycle.map(|c| c.cycle_instance(street, night)).transpose()?;
+            let cycle_packet = cycle.map(|c| c.cycle_instance_with_policy(street, life_size, night)).transpose()?;
             let simple_packet = cycle
-                .filter(|_| !street || mvp.detailed_avatar.is_none())
-                .map(|c| c.simple_instance(&mvp.avatar, street))
+                .filter(|_| !life_size || mvp.detailed_avatar.is_none())
+                .map(|c| c.simple_instance(&mvp.avatar, life_size))
                 .transpose()?;
             view.render_with_player(&mut gpu.renderer, &mvp.avatar, cycle_packet, simple_packet)?;
             match (civilian.instance(), view.instance()) {
@@ -5983,6 +6042,7 @@ impl App {
         self.recover_observed_device_loss();
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
+            value["photo"] = self.photo_status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
                 "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true});
@@ -6103,7 +6163,7 @@ impl App {
                         break;
                     }
                     if pad.is_none() {
-                        self.input = input;
+                        self.input = if self.photo.active(){Controls::default()}else{input};
                     }
                     match self.tick_game(dt) {
                         Err(e) => {
@@ -6196,6 +6256,15 @@ impl App {
             )
         {
             return serde_json::json!({"error":"saved game is restoring"});
+        }
+        if let Command::Photo {action} = command {
+            let error=self.photo_action(action).err().map(|e|format!("{e:#}"));
+            self.photo_error=error.clone();
+            let mut value=self.execute_command(Command::Status,event_loop);
+            value["photo"]=self.photo_status();if let Some(error)=error {value["error"]=error.into();}return value;
+        }
+        if self.photo.active() && !matches!(command,Command::Status|Command::Metrics|Command::Surface{..}|Command::Capture{..}|Command::Wheel{..}|Command::GpuDestroy|Command::Step{..}) {
+            return serde_json::json!({"error":"Photo consumes gameplay input; C/Back restores the game","photo":self.photo_status()});
         }
         if let Command::Save { slot } = command {
             return match self.request_save(slot) {
@@ -6338,7 +6407,7 @@ impl App {
             }
             Command::Input { input } => {
                 if valid_controls(&input) {
-                    self.input = input;
+                    self.input = if self.photo.active(){Controls::default()}else{input};
                     self.profiler.input("api");
                 } else {
                     error = Some("controls/aim must be finite and within input ranges".to_string());
@@ -6450,6 +6519,7 @@ impl App {
                     error = Some("invalid step or controls".into());
                 }
             }
+            Command::Photo {..} => unreachable!("handled before ordinary commands"),
             Command::PadStep {..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
                 if !self.options.scripted { error = Some("wheel harness requires scripted mode".into()); }
@@ -6626,6 +6696,7 @@ impl ApplicationHandler<Event> for App {
         self.pad.suspend();
         self.input = Controls::default();
         self.mouse_down = false;
+        self.photo_drag = None;
         self.audio_events
             .horn(false, &self.game, self.sound.as_mut());
         tracing::info!("suspended: surface released");
@@ -7194,6 +7265,16 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::CloseRequested => self.request_exit(event_loop),
+            WindowEvent::MouseInput {state,button:button @ (MouseButton::Left|MouseButton::Right),..} if self.photo.active() => {
+                self.photo_drag=if state==ElementState::Pressed {Some(button==MouseButton::Right || self.keyboard_keys.contains(&KeyCode::ShiftLeft)||self.keyboard_keys.contains(&KeyCode::ShiftRight))}else{None};
+            }
+            WindowEvent::CursorMoved {position,..} if self.photo.active() => {
+                if let Some(turn)=self.photo_drag && let Some((x,y))=self.mouse_position {
+                    let dpr=self.window.as_ref().map_or(1.,|w|w.scale_factor());
+                    self.photo_error=self.photo_action(sop_app::mvp::PhotoAction::Drag{dx:(position.x-x)/dpr,dy:(position.y-y)/dpr,turn}).err().map(|e|format!("{e:#}"));
+                }
+                self.mouse_position=Some((position.x,position.y));
+            }
             WindowEvent::MouseInput { state:ElementState::Released, button:MouseButton::Left, .. }
                 if self.missions.as_ref().is_some_and(|m|m.dialog_active())
                     && !self.pause_menu.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open()
@@ -7232,6 +7313,7 @@ impl ApplicationHandler<Event> for App {
                     self.pad.suspend();
                     self.input = Controls::default();
                     self.mouse_down = false;
+                    self.photo_drag = None;
                     self.audio_events
                         .horn(false, &self.game, self.sound.as_mut());
                 }
@@ -7248,6 +7330,7 @@ impl ApplicationHandler<Event> for App {
                 self.pad.suspend();
                 self.input = Controls::default();
                 self.mouse_down = false;
+                self.photo_drag = None;
                 self.audio_events
                     .horn(false, &self.game, self.sound.as_mut());
                 self.last_frame = Instant::now();
@@ -7434,9 +7517,9 @@ impl ApplicationHandler<Event> for App {
                     );
                 }
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
-                    let eye = self
+                    let eye = self.photo.demand().or_else(||self
                         .camera
-                        .map(|c| [c.eye[0], -c.eye[2]])
+                        .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
@@ -7555,6 +7638,7 @@ impl ApplicationHandler<Event> for App {
                     .as_ref()
                     .map(|g| (g.config.width, g.config.height))
                     .expect("checked GPU");
+                let photo_detail=self.render_detail();let photo_life_size=self.render_life_size();
                 if let Err(error) = Self::update_city_view(
                     self.gpu.as_deref_mut(),
                     self.city_traffic.as_ref(),
@@ -7568,7 +7652,7 @@ impl ApplicationHandler<Event> for App {
                         camera: self.camera,
                         width: dimensions.0,
                         height: dimensions.1,
-                        street: self.game.view != View::Overhead,
+                        street: photo_detail,
                         lamps_on: self
                             .lighting_state
                             .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -7585,7 +7669,7 @@ impl ApplicationHandler<Event> for App {
                     self.mvp.as_deref(),
                     self.cycle_error.as_deref(),
                     self.foreground_bodies.as_ref(),
-                    self.game.view != View::Overhead,
+                    photo_detail, photo_life_size,
                     self.lighting_state
                         .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
                 ) {
@@ -7611,7 +7695,7 @@ impl ApplicationHandler<Event> for App {
                             .and_then(lighting::frame)
                     };
                     match packet {
-                        Ok(packet) => Some(packet),
+                        Ok(packet) => Some(packet.with_overlays(self.photo_overlays())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
                             return;
@@ -8223,6 +8307,10 @@ fn main() -> Result<()> {
         game: Game::default(),
         input: Controls::default(),
         pad: Default::default(),
+        photo: Default::default(),
+        photo_drag: None,
+        photo_export: None,
+        photo_error: None,
         overhead_zoom: Default::default(),
         overhead_zoom_error: None,
         pad_hints: Default::default(),

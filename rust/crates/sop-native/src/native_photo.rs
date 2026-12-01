@@ -1,0 +1,349 @@
+//! Source photo.ts + testkit free-camera controls. Presentation ownership only:
+//! no actor, movement, Wallet, saved field or simulation clock is owned here.
+use sop_core::Camera;
+pub const FOV: f64 = 38.;
+const DAY: f64 = 86400.;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Inactive,
+    Active,
+    Stale,
+    Invalid,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Photo {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Free {
+    pub x: f64,
+    pub y: f64,
+    pub height: f64,
+    pub tilt: f64,
+    pub heading: f64,
+}
+impl Free {
+    pub fn detail(self) -> bool {
+        self.tilt > 35.
+    }
+    pub fn sky(self) -> bool {
+        self.tilt > 25.
+    }
+    pub fn frame(self, terrain: f64) -> Result<Camera, Error> {
+        if !terrain.is_finite()
+            || ![self.x, self.y, self.height, self.tilt, self.heading]
+                .into_iter()
+                .all(f64::is_finite)
+            || self.x.abs() > 10_000_000.
+            || self.y.abs() > 10_000_000.
+            || !(5. ..=1500.).contains(&self.height)
+            || !(0. ..=75.).contains(&self.tilt)
+        {
+            return Err(Error::Invalid);
+        }
+        let hd = (90. - self.heading).to_radians();
+        let back = self.height * self.tilt.to_radians().tan();
+        let camera = Camera {
+            eye: [
+                self.x - hd.cos() * back,
+                terrain + self.height,
+                -(self.y - hd.sin() * back),
+            ],
+            target: [self.x, terrain, -self.y],
+            up: if self.tilt > 45. {
+                [0., 1., 0.]
+            } else {
+                [hd.cos(), 0., -hd.sin()]
+            },
+            fov: FOV,
+            near: 1.,
+        };
+        if !camera
+            .eye
+            .into_iter()
+            .chain(camera.target)
+            .all(f64::is_finite)
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(camera)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Restore {
+    pub seconds_of_day: f64,
+    pub paused: bool,
+}
+#[derive(Clone, Copy, Debug)]
+struct Session {
+    epoch: u32,
+    was: Restore,
+    wanted: Free,
+    picture: Option<Free>,
+    waiting: bool,
+    hidden: bool,
+    selected: usize,
+}
+pub struct State {
+    session: Option<Session>,
+    rows: [String; 8],
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            session: None,
+            rows: std::array::from_fn(|_| String::with_capacity(96)),
+        }
+    }
+}
+impl State {
+    /// Retained native keyboard bar; controls are UI adapters, not Source HTML.
+    pub fn rows(&mut self, minutes: u32, cs: bool, notice: Option<&str>) -> &[String; 8] {
+        use std::fmt::Write;
+        let t = |en, cz| if cs { cz } else { en };
+        for row in &mut self.rows {
+            row.clear();
+        }
+        if let Some(s) = self.session {
+            self.rows[0].push_str(t(
+                "PHOTO | DRAG MOVE | RIGHT-DRAG TURN | WHEEL ZOOM",
+                "FOTO | TAŽENÍ POSUN | PRAVÉ TAŽENÍ OTOČIT | KOLEČKO ZOOM",
+            ));
+            for i in 0..5 {
+                let _ = write!(
+                    self.rows[i + 1],
+                    "{} ",
+                    if i == s.selected { ">" } else { " " }
+                );
+            }
+            let _ = write!(
+                self.rows[1],
+                "{} {:02}:{:02}",
+                t("Time of day", "Denní doba"),
+                minutes / 60,
+                minutes % 60
+            );
+            let _ = write!(
+                self.rows[2],
+                "{} {:.0} deg",
+                t("Tilt", "Sklon"),
+                s.wanted.tilt
+            );
+            let _ = write!(
+                self.rows[3],
+                "{} {:.0} deg",
+                t("Rotation", "Natočení"),
+                s.wanted.heading
+            );
+            self.rows[4].push_str(t("Save picture", "Uložit obrázek"));
+            self.rows[5].push_str(t("Back to the game", "Zpět do hry"));
+            self.rows[6].push_str(t(
+                "UP/DOWN SELECT | LEFT/RIGHT ADJUST | ENTER USE",
+                "NAHORU/DOLŮ VOLBA | VLEVO/VPRAVO ÚPRAVA | ENTER POTVRDIT",
+            ));
+            self.rows[7].push_str(t("H HIDE | C/ESC BACK", "H SKRÝT | C/ESC ZPĚT"));
+            if s.waiting {
+                self.rows[7].clear();
+                self.rows[7].push_str(t(
+                    "WAITING FOR ACTUAL TERRAIN; RETAINING PREVIOUS CAMERA",
+                    "ČEKÁNÍ NA SKUTEČNÝ TERÉN; PŘEDCHOZÍ KAMERA ZACHOVÁNA",
+                ));
+            }
+        }
+        if let Some(notice) = notice {
+            self.rows[7].clear();
+            self.rows[7].extend(notice.chars().take(64));
+        }
+        &self.rows
+    }
+    pub fn active(&self) -> bool {
+        self.session.is_some()
+    }
+    pub fn hidden(&self) -> bool {
+        self.session.is_some_and(|s| s.hidden)
+    }
+    pub fn waiting(&self) -> bool {
+        self.session.is_some_and(|s| s.waiting)
+    }
+    pub fn selected(&self) -> usize {
+        self.session.map_or(0, |s| s.selected)
+    }
+    pub fn original_paused(&self) -> Option<bool> {
+        self.session.map(|s| s.was.paused)
+    }
+    pub fn wanted(&self) -> Option<Free> {
+        self.session.map(|s| s.wanted)
+    }
+    pub fn picture(&self) -> Option<Free> {
+        self.session.and_then(|s| s.picture)
+    }
+    pub fn demand(&self) -> Option<[f64; 2]> {
+        self.wanted().map(|c| [c.x, c.y])
+    }
+    /// App must first prove the actual Source admission and ready renderer/World.
+    /// Initial camera comes from that same actual overhead owner, never a point
+    /// assignment. Source saves HH:mm, not seconds or a full gameplay snapshot.
+    pub fn enter(
+        &mut self,
+        epoch: u32,
+        camera: Camera,
+        now: f64,
+        paused: bool,
+    ) -> Result<(), Error> {
+        if self.active() {
+            return Err(Error::Active);
+        }
+        let height = camera.eye[1] - camera.target[1];
+        if epoch == 0
+            || !now.is_finite()
+            || !(0. ..7. * DAY).contains(&now)
+            || !camera
+                .target
+                .into_iter()
+                .chain(camera.eye)
+                .all(f64::is_finite)
+            || !(5. ..=1500.).contains(&height)
+            || camera.up != [0., 0., -1.]
+            || (camera.eye[0] - camera.target[0]).abs() > 1e-6
+            || (camera.eye[2] - camera.target[2]).abs() > 0.01
+        {
+            return Err(Error::Invalid);
+        }
+        self.session = Some(Session {
+            epoch,
+            was: Restore {
+                seconds_of_day: ((now % DAY) / 60.).floor() * 60.,
+                paused,
+            },
+            wanted: Free {
+                x: camera.target[0],
+                y: -camera.target[2],
+                height,
+                tilt: 0.,
+                heading: 0.,
+            },
+            picture: None,
+            waiting: true,
+            hidden: false,
+            selected: 0,
+        });
+        Ok(())
+    }
+    fn session(&mut self, epoch: u32) -> Result<&mut Session, Error> {
+        let s = self.session.as_mut().ok_or(Error::Inactive)?;
+        if s.epoch != epoch {
+            return Err(Error::Stale);
+        }
+        Ok(s)
+    }
+    pub fn close(&mut self, epoch: u32) -> Result<Restore, Error> {
+        let was = self.session(epoch)?.was;
+        self.session = None;
+        Ok(was)
+    }
+    /// Successful whole-scene commit only. Imported scene values stay authoritative;
+    /// a failed candidate must keep this owner intact instead of calling reset.
+    pub fn reset_on_commit(&mut self) {
+        self.session = None;
+    }
+    pub fn hide(&mut self, epoch: u32) -> Result<(), Error> {
+        let s = self.session(epoch)?;
+        s.hidden = !s.hidden;
+        Ok(())
+    }
+    pub fn select(&mut self, epoch: u32, delta: i32) -> Result<(), Error> {
+        let s = self.session(epoch)?;
+        s.selected = (s.selected as i32 + delta).rem_euclid(5) as usize;
+        Ok(())
+    }
+    pub fn orbit(&mut self, epoch: u32, heading: f64, tilt: f64) -> Result<(), Error> {
+        if !heading.is_finite() || !tilt.is_finite() {
+            return Err(Error::Invalid);
+        }
+        let s = self.session(epoch)?;
+        let next = tilt.clamp(0., 75.);
+        if next != s.wanted.tilt {
+            let distance = s.wanted.height / s.wanted.tilt.to_radians().cos();
+            s.wanted.height = (distance * next.to_radians().cos()).clamp(5., 1500.);
+        }
+        s.wanted.tilt = next;
+        s.wanted.heading = heading.rem_euclid(360.);
+        Ok(())
+    }
+    pub fn wheel(&mut self, epoch: u32, delta_y: f64) -> Result<(), Error> {
+        if !delta_y.is_finite() {
+            return Err(Error::Invalid);
+        }
+        let s = self.session(epoch)?;
+        s.wanted.height = (s.wanted.height * (delta_y * 0.0012).exp()).clamp(5., 1500.);
+        Ok(())
+    }
+    /// Same real CSS-pixel deltas/viewport height as Source testkit pointer drag.
+    /// Source level=true Photo pan equations intentionally remain unchanged.
+    pub fn drag(
+        &mut self,
+        epoch: u32,
+        dx: f64,
+        dy: f64,
+        turn: bool,
+        viewport_height: f64,
+    ) -> Result<(), Error> {
+        if ![dx, dy, viewport_height].into_iter().all(f64::is_finite)
+            || viewport_height <= 0.
+            || dx.abs() > 100000.
+            || dy.abs() > 100000.
+        {
+            return Err(Error::Invalid);
+        }
+        let c = self.session(epoch)?.wanted;
+        if turn {
+            return self.orbit(epoch, c.heading + dx * 0.25, c.tilt - dy * 0.2);
+        }
+        let cos = c.tilt.to_radians().cos();
+        let metres = 2. * c.height * (FOV.to_radians() / 2.).tan() / (viewport_height * cos);
+        let h = c.heading.to_radians();
+        let across = -dx * metres;
+        let forward = dy * metres / cos;
+        let x = c.x + across * h.sin() + forward * h.cos();
+        let y = c.y - across * h.cos() + forward * h.sin();
+        if ![x, y]
+            .into_iter()
+            .all(|n| n.is_finite() && n.abs() <= 10_000_000.)
+        {
+            return Err(Error::Invalid);
+        }
+        let s = self.session(epoch)?;
+        s.wanted.x = x;
+        s.wanted.y = y;
+        Ok(())
+    }
+    /// Returns Source slider's actual time edit; App owns Clock::set_time and
+    /// its existing light consumers. A passive UI read never changes the clock.
+    pub fn time(&mut self, epoch: u32, minutes: f64) -> Result<f64, Error> {
+        if !minutes.is_finite() || !(0. ..=1435.).contains(&minutes) || minutes % 5. != 0. {
+            return Err(Error::Invalid);
+        }
+        self.session(epoch)?;
+        Ok(minutes * 60.)
+    }
+    /// Missing real terrain is explicit waiting. Keep the last coherent picture
+    /// policy/camera while demand targets the requested actual camera point.
+    pub fn frame(
+        &mut self,
+        epoch: u32,
+        mut terrain: impl FnMut(f64, f64) -> Option<f64>,
+    ) -> Result<Option<Camera>, Error> {
+        let s = self.session(epoch)?;
+        let c = s.wanted;
+        let Some(height) = terrain(c.x, c.y) else {
+            s.waiting = true;
+            return Ok(None);
+        };
+        let frame = c.frame(height)?;
+        s.picture = Some(c);
+        s.waiting = false;
+        Ok(Some(frame))
+    }
+}

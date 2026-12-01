@@ -40,6 +40,14 @@ fn selection(ok: bool, error: u32, file: &[u16]) -> Result<Selection, Error> {
 /// host pauses/clears gameplay input before opening and handles the real focus
 /// and audio-clock transitions. Never pass an invented/stale handle.
 pub unsafe fn save_as(owner: *mut c_void, lang: Lang) -> Result<Selection, Error> {
+    unsafe { choose(owner, lang, false) }
+}
+/// # Safety
+/// Same live HWND/event-thread ownership contract as save_as. No file writes.
+pub unsafe fn save_picture_as(owner: *mut c_void, lang: Lang) -> Result<Selection, Error> {
+    unsafe { choose(owner, lang, true) }
+}
+unsafe fn choose(owner: *mut c_void, lang: Lang, picture: bool) -> Result<Selection, Error> {
     if owner.is_null() {
         return Err(Error::InvalidOwner);
     }
@@ -47,20 +55,41 @@ pub unsafe fn save_as(owner: *mut c_void, lang: Lang) -> Result<Selection, Error
     {
         use windows_sys::Win32::UI::Controls::Dialogs::*;
         let mut file = vec![0u16; 32768];
-        let name: Vec<_> = "streets-of-prague-save.json".encode_utf16().collect();
-        file[..name.len()].copy_from_slice(&name);
-        let filter: Vec<_> = "JSON saved games (*.json)\0*.json\0\0"
-            .encode_utf16()
-            .collect();
-        let title: Vec<_> = (if lang == Lang::Cs {
-            "Export uložené hry"
+        let name: Vec<_> = (if picture {
+            "streets-of-prague.png"
         } else {
-            "Export saved game"
+            "streets-of-prague-save.json"
+        })
+        .encode_utf16()
+        .collect();
+        file[..name.len()].copy_from_slice(&name);
+        let filter: Vec<_> = (if picture {
+            "PNG pictures (*.png)\0*.png\0\0"
+        } else {
+            "JSON saved games (*.json)\0*.json\0\0"
+        })
+        .encode_utf16()
+        .collect();
+        let title: Vec<_> = (if lang == Lang::Cs {
+            if picture {
+                "Uložit obrázek"
+            } else {
+                "Export uložené hry"
+            }
+        } else {
+            if picture {
+                "Save picture"
+            } else {
+                "Export saved game"
+            }
         })
         .encode_utf16()
         .chain([0])
         .collect();
-        let extension = [b'j' as u16, b's' as u16, b'o' as u16, b'n' as u16, 0];
+        let extension: Vec<_> = (if picture { "png" } else { "json" })
+            .encode_utf16()
+            .chain([0])
+            .collect();
         let mut options = OPENFILENAMEW {
             lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
             hwndOwner: owner,
@@ -84,7 +113,7 @@ pub unsafe fn save_as(owner: *mut c_void, lang: Lang) -> Result<Selection, Error
     }
     #[cfg(not(windows))]
     {
-        let _ = lang;
+        let _ = (lang, picture);
         Err(Error::Unavailable)
     }
 }

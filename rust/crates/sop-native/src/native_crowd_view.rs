@@ -135,6 +135,25 @@ impl CivilianView {
         )?;
         Ok(())
     }
+    /// Rebuild only the retained picture at Source FIGURE_SIZE. Logical root,
+    /// action/RNG and its controller stay unchanged, including during Photo.
+    pub fn picture_scale(&mut self, scale: f64) -> Result<()> {
+        ensure!(
+            scale == 1. || scale == 1.35,
+            "unsupported Source civilian picture size"
+        );
+        if let Some(actor) = &mut self.actor {
+            actor.packet = AvatarDrawPacket::new(
+                &self.prepared.source,
+                actor.controller.evaluator(),
+                actor.controller.state().root * glam::DMat4::from_scale(glam::DVec3::splat(scale)),
+                self.prepared.wardrobe.wear(actor.outfit)?,
+                &self.prepared.phone,
+                actor.controller.state().phone_visible,
+            )?;
+        }
+        Ok(())
+    }
     pub fn render(&self, renderer: &mut Renderer) -> Result<()> {
         if !renderer.city_avatars_ready() {
             return Ok(());
