@@ -39,7 +39,7 @@ FootShade follows actual Renderer world detail, independently of camera.street.
 
 Native availability remains the current bounded radius2 world policy. Unknown
 pan terrain is explicit waiting: keep the previous coherent camera/picture
-policy, request the actual wanted camera target, and sample only ready real
+policy, request the actual predicted eye and separate target terrain, and sample only ready real
 terrain. There is no zero-height substitute, far terrain preload or wider budget.
 High/tilted/far views can reveal unavailable native geometry; full Source
 free-camera coverage is not claimed. Normal100m overhead behavior is unchanged.
@@ -78,3 +78,14 @@ and the actual owned PNG-path/no-overwrite Main CPU check. Strict Native+Render
 all-target Clippy, strict Native Rapier-feature all-target Clippy, App Wasm and
 Photo/route controller/recovery Node self-checks pass. Device imagery, real OS
 Save As and audible Photo continuity remain Root qualification work.
+
+Photo streaming keeps two distinct interests. The exact horizontal free-eye
+projection (independent of unknown elevation) drives the existing radius2 camera
+visibility demand, even while the target's terrain is pending. A separate
+`StreamView.photo_target` requests only that actual target tile at optional
+priority1800 (`PHOTO_TARGET_PRIORITY`), with no gameplay-required flag. It stays
+requested while active so a target outside the eye disk cannot repeatedly
+retire/reload after becoming ready. Load/restore and mission interests remain
+separate. Current-scene authentication refuses stale Photo interests before
+publication; outside-map target terrain remains waiting instead of becoming
+invented support. No resident/CPU allowance or radius is increased.

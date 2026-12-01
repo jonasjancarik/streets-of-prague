@@ -31,6 +31,27 @@ impl Free {
     pub fn sky(self) -> bool {
         self.tilt > 25.
     }
+    /// Exact horizontal free-eye coordinates need no guessed target elevation.
+    /// They can drive visibility preparation before the real terrain is ready.
+    pub fn eye_xy(self) -> Result<[f64; 2], Error> {
+        if ![self.x, self.y, self.height, self.tilt, self.heading]
+            .into_iter()
+            .all(f64::is_finite)
+            || self.x.abs() > 10_000_000.
+            || self.y.abs() > 10_000_000.
+            || !(5. ..=1500.).contains(&self.height)
+            || !(0. ..=75.).contains(&self.tilt)
+        {
+            return Err(Error::Invalid);
+        }
+        let hd = (90. - self.heading).to_radians();
+        let back = self.height * self.tilt.to_radians().tan();
+        let eye = [self.x - hd.cos() * back, self.y - hd.sin() * back];
+        if !eye.into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid);
+        }
+        Ok(eye)
+    }
     pub fn frame(self, terrain: f64) -> Result<Camera, Error> {
         if !terrain.is_finite()
             || ![self.x, self.y, self.height, self.tilt, self.heading]
@@ -70,6 +91,12 @@ impl Free {
         }
         Ok(camera)
     }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreamInterest {
+    pub epoch: u32,
+    pub eye: [f64; 2],
+    pub terrain: [f64; 2],
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Restore {
@@ -178,6 +205,22 @@ impl State {
     }
     pub fn picture(&self) -> Option<Free> {
         self.session.and_then(|s| s.picture)
+    }
+    /// Only the current scene may request either retained Photo interest. Both
+    /// persist while active: dropping terrain after readiness would make a far
+    /// tilted target repeatedly retire/reload outside the eye's radius2.
+    pub fn streaming(&self, epoch: u32) -> Result<Option<StreamInterest>, Error> {
+        let Some(s) = self.session else {
+            return Ok(None);
+        };
+        if s.epoch != epoch {
+            return Err(Error::Stale);
+        }
+        Ok(Some(StreamInterest {
+            epoch,
+            eye: s.wanted.eye_xy()?,
+            terrain: self.demand().expect("active Photo"),
+        }))
     }
     pub fn demand(&self) -> Option<[f64; 2]> {
         self.wanted().map(|c| [c.x, c.y])

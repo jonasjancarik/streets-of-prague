@@ -20,8 +20,11 @@ use std::{
 };
 use winit::event_loop::EventLoopProxy;
 
+/// Source Photo terrain is optional support interest, never a gameplay gate.
+pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
 pub struct StreamView {
     pub eye: [f64; 2],
+    pub photo_target: Option<[f64; 2]>,
     pub load_target: Option<[f64; 2]>,
     /// Optional real mission support interest, separate from actor identities
     /// and the required destination of an in-progress save restore.
@@ -449,6 +452,7 @@ impl Streaming {
     ) -> Result<()> {
         let StreamView {
             eye,
+            photo_target,
             load_target,
             activity_target,
         } = view;
@@ -461,6 +465,7 @@ impl Streaming {
                 game,
                 StreamView {
                     eye,
+                    photo_target,
                     load_target,
                     activity_target,
                 },
@@ -869,6 +874,7 @@ fn actor_demands(
 ) -> Result<Vec<sop_world::streaming::Demand>> {
     let StreamView {
         eye,
+        photo_target,
         load_target,
         activity_target,
     } = view;
@@ -901,6 +907,12 @@ fn actor_demands(
     // for real destination collision/coarse data. No actor teleport yet.
     if let Some(target) = load_target {
         demand.extend(coverage.demand(target, target, target, 1)?);
+    }
+    if let Some(target) = photo_target {
+        anyhow::ensure!(target.into_iter().all(f64::is_finite),"invalid Photo terrain point");
+        if let Some(tile)=coverage.at(target) {
+            demand.push(sop_world::streaming::Demand{tile,priority:PHOTO_TARGET_PRIORITY,required:false});
+        }
     }
     if let Some(target) = activity_target {
         anyhow::ensure!(
@@ -1225,11 +1237,37 @@ mod tests {
     fn view() -> StreamView {
         StreamView {
             eye: [50., 50.],
+            photo_target: None,
             load_target: None,
             activity_target: None,
         }
     }
 
+    #[test]
+    fn photo_eye_and_target_have_distinct_actual_coverage_and_current_scene_ownership() {
+        let coverage=test_coverage(16,16,250.);
+        let mut game=Game::default();game.walker.x=50.;game.walker.y=50.;game.car.x=50.;game.car.y=50.;
+        let mut photo=crate::native_photo::State::default();
+        photo.enter(7,sop_core::Camera{eye:[1750.,437.5,-1749.999],target:[1750.,37.5,-1750.],up:[0.,0.,-1.],fov:55.,near:1.},43200.,false).unwrap();
+        photo.orbit(7,0.,75.).unwrap();
+        photo.wheel(7,(400./photo.wanted().unwrap().height).ln()/0.0012).unwrap();
+        let interest=photo.streaming(7).unwrap().unwrap();
+        assert_eq!(interest.epoch,7);
+        let camera=photo.wanted().unwrap().frame(37.5).unwrap();
+        assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
+        let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
+        assert_ne!(eye,target);
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:None,load_target:None,activity_target:None},[],local()).unwrap();
+        assert!(!base.iter().any(|d|d.tile==target));
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:Some(interest.terrain),load_target:None,activity_target:Some([850.,50.])},[],local()).unwrap();
+        assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
+        assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
+        assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");
+        let required=|items:&[Demand]|items.iter().filter(|d|d.required).map(|d|d.tile).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(required(&actual),required(&base));
+        assert_eq!(photo.streaming(8),Err(crate::native_photo::Error::Stale));
+        photo.reset_on_commit();assert_eq!(photo.streaming(8),Ok(None));
+    }
     #[test]
     fn mission_interest_is_optional_bounded_and_preserves_required_actor_tiles() {
         let coverage = test_coverage(10, 1, 100.);

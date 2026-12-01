@@ -7532,8 +7532,13 @@ impl ApplicationHandler<Event> for App {
                         &self.proxy,
                     );
                 }
+                let photo_interest=match self.photo.streaming(self.scene_epoch) {
+                    Ok(interest)=>interest,
+                    Err(error)=>{self.photo_error=Some(error.to_string());None},
+                };
+                debug_assert!(photo_interest.iter().all(|p|p.epoch==self.scene_epoch));
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
-                    let eye = self.photo.demand().or_else(||self
+                    let eye = photo_interest.map(|p|p.eye).or_else(||self
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
@@ -7541,6 +7546,7 @@ impl ApplicationHandler<Event> for App {
                         &mut self.game,
                         StreamView {
                             eye,
+                            photo_target:photo_interest.map(|p|p.terrain),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self
                                 .pending_restore
