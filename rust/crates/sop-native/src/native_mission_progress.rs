@@ -38,6 +38,7 @@ pub struct Status {
     pub done: f64,
     pub failed: f64,
     pub earned: f64,
+    pub courier_done: Option<f64>,
     pub taxis: f64,
     pub couriers: f64,
     pub pubs: f64,
@@ -48,6 +49,7 @@ pub struct State {
     progress: Progress,
     standing: Standing,
     changed: Changed,
+    courier_done: Option<f64>,
 }
 /// A checked mutable projection borrow prevents changes between validation and
 /// the same synchronous runtime rotation. Dropping it refuses without mutation.
@@ -69,7 +71,17 @@ impl State {
             progress: seed.progress(),
             standing: seed.standing(),
             changed: Changed::default(),
+            courier_done: None,
         }
+    }
+    pub fn new_with_courier(seed: Seed, scope: Scope) -> Result<Self, Error> {
+        let done = seed.courier_done().map_err(|_| Error::Invalid)?;
+        let mut state = Self::new(seed, scope);
+        state.courier_done = Some(done);
+        Ok(state)
+    }
+    pub fn courier_done(&self) -> Option<f64> {
+        self.courier_done
     }
     pub fn progress(&self) -> Progress {
         self.progress
@@ -84,6 +96,7 @@ impl State {
             done: self.progress.done,
             failed: self.progress.failed,
             earned: self.progress.earned,
+            courier_done: self.courier_done,
             taxis: self.standing.of(Faction::Taxis),
             couriers: self.standing.of(Faction::Couriers),
             pubs: self.standing.of(Faction::Pubs),
@@ -92,7 +105,12 @@ impl State {
     /// Copy scalar dirty ownership, never clear it on an asynchronous save ack.
     /// Newer changes therefore survive an older in-flight write or failed write.
     pub fn capture(&self) -> Option<Capture> {
-        Capture::observed(self.progress, self.standing, self.changed)
+        Capture::observed_with_courier(
+            self.progress,
+            self.standing,
+            self.changed,
+            self.courier_done,
+        )
     }
     pub(crate) fn prepare_rebind(
         &mut self,
@@ -108,6 +126,9 @@ impl State {
             return Err(Error::Stale);
         }
         let current = runtime.progress();
+        if self.courier_done != runtime.courier_done() {
+            return Err(Error::Invalid);
+        }
         if [
             self.progress.done,
             self.progress.failed,
@@ -122,16 +143,27 @@ impl State {
         if !self.scope.same(receipt.scope()) {
             return Err(Error::Foreign);
         }
-        self.observe_events(
+        self.observe_full(
             receipt.sequence(),
             receipt.progress(),
+            Some(receipt.courier_done()),
             receipt.core_events(),
         )
     }
+    #[cfg(test)]
     fn observe_events<'a, K: 'a>(
         &mut self,
         sequence: u64,
         after: Progress,
+        events: impl IntoIterator<Item = &'a Event<K>>,
+    ) -> Result<Observed, Error> {
+        self.observe_full(sequence, after, None, events)
+    }
+    fn observe_full<'a, K: 'a>(
+        &mut self,
+        sequence: u64,
+        after: Progress,
+        after_courier: Option<Option<f64>>,
         events: impl IntoIterator<Item = &'a Event<K>>,
     ) -> Result<Observed, Error> {
         if sequence == 0 {
@@ -149,6 +181,7 @@ impl State {
         let mut progress = self.progress;
         let mut standing = self.standing;
         let mut changed = self.changed;
+        let mut courier_done = self.courier_done;
         for (i, event) in events.into_iter().enumerate() {
             if i >= 32 {
                 return Err(Error::Limit);
@@ -169,6 +202,18 @@ impl State {
                     changed.earned = true;
                     changed.standing = true;
                 }
+                Event::CourierDone { paid, courier_rep } => {
+                    if !paid.is_finite() || paid < 0. || courier_rep != 4. {
+                        return Err(Error::Invalid);
+                    }
+                    let done = courier_done.as_mut().ok_or(Error::Invalid)?;
+                    *done += 1.;
+                    progress.earned += paid;
+                    standing.courier_done(courier_rep);
+                    changed.courier_done = true;
+                    changed.earned = true;
+                    changed.standing = true;
+                }
                 // GaveUp/NoWork do not increment failed; Earn/Wallet mutations
                 // belong to Core/runtime and Banner* duplicates are not awards.
                 _ => {}
@@ -180,12 +225,14 @@ impl State {
             || progress.done != after.done
             || progress.failed != after.failed
             || progress.earned != after.earned
+            || after_courier.is_some_and(|expected| expected != courier_done)
         {
             return Err(Error::Invalid);
         }
         self.progress = progress;
         self.standing = standing;
         self.changed = changed;
+        self.courier_done = courier_done;
         self.sequence = sequence;
         Ok(Observed::Applied)
     }

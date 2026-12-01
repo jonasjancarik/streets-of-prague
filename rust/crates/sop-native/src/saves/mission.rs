@@ -8,6 +8,7 @@ use std::fmt;
 pub enum Unavailable {
     Raw,
     TaxiCounter,
+    CourierCounter,
     FailedCounter,
     EarnedCounter,
 }
@@ -16,6 +17,7 @@ impl fmt::Display for Unavailable {
         f.write_str(match self {
             Self::Raw => "saved mission fields are not readable",
             Self::TaxiCounter => "saved taxi count is not supported by native missions",
+            Self::CourierCounter => "saved courier count is not supported by native missions",
             Self::FailedCounter => "saved failed-job count is not supported by native missions",
             Self::EarnedCounter => "saved job earnings are not supported by native missions",
         })
@@ -54,6 +56,10 @@ impl Standing {
         self.values[0] = Some(normalize(self.of(Faction::Taxis) + gain));
         self.values[1] = Some(normalize(self.of(Faction::Couriers) - gain * 0.5));
     }
+    pub(crate) fn courier_done(&mut self, gain: f64) {
+        self.values[1] = Some(normalize(self.of(Faction::Couriers) + gain));
+        self.values[0] = Some(normalize(self.of(Faction::Taxis) - gain * 0.5));
+    }
 }
 fn normalize(n: f64) -> f64 {
     js_round(n).clamp(-100., 100.)
@@ -62,12 +68,14 @@ fn normalize(n: f64) -> f64 {
 pub struct Seed {
     progress: Progress,
     standing: Standing,
+    courier_done: Result<f64, Unavailable>,
 }
 impl Seed {
     pub fn fresh() -> Self {
         Self {
             progress: Progress::default(),
             standing: Standing { values: [None; 3] },
+            courier_done: Ok(0.),
         }
     }
     /// Worker only. Read individual known fields without UTF-8/Value-decoding
@@ -98,6 +106,11 @@ impl Seed {
                 earned,
             },
             standing: Standing { values },
+            courier_done: match data.field_raw(&["jobs", "done", "courier"]) {
+                Ok(None) => Ok(0.),
+                Ok(Some(raw)) => counter(raw.get()).ok_or(Unavailable::CourierCounter),
+                Err(_) => Err(Unavailable::Raw),
+            },
         })
     }
     pub fn progress(&self) -> Progress {
@@ -105,6 +118,11 @@ impl Seed {
     }
     pub fn standing(&self) -> Standing {
         self.standing
+    }
+    /// Optional worker projection: an unsupported unowned Courier counter must
+    /// not invalidate legacy Taxi missions or rewrite the raw source document.
+    pub fn courier_done(&self) -> Result<f64, Unavailable> {
+        self.courier_done
     }
 }
 fn read_counter(data: &SaveData, path: &[&str], error: Unavailable) -> Result<f64, Unavailable> {
@@ -121,13 +139,14 @@ fn counter(raw: &str) -> Option<f64> {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Changed {
     pub done: bool,
+    pub courier_done: bool,
     pub failed: bool,
     pub earned: bool,
     pub standing: bool,
 }
 impl Changed {
     pub(crate) fn any(self) -> bool {
-        self.done || self.failed || self.earned || self.standing
+        self.done || self.courier_done || self.failed || self.earned || self.standing
     }
 }
 /// A fixed-size copy of genuinely observed mission changes. Opaque baseline
@@ -137,6 +156,7 @@ pub struct Capture {
     progress: Progress,
     standing: Standing,
     changed: Changed,
+    courier_done: Option<f64>,
 }
 impl Capture {
     /// Internal native mission receipt owner only. Main obtains State.capture().
@@ -149,9 +169,24 @@ impl Capture {
             progress,
             standing,
             changed,
+            courier_done: None,
+        })
+    }
+    pub(crate) fn observed_with_courier(
+        progress: Progress,
+        standing: Standing,
+        changed: Changed,
+        courier_done: Option<f64>,
+    ) -> Option<Self> {
+        Self::observed(progress, standing, changed).map(|mut c| {
+            c.courier_done = courier_done;
+            c
         })
     }
     pub(crate) fn validate(&self) -> Result<(), Unavailable> {
+        if self.changed.courier_done && self.courier_done.is_none_or(|v| !v.is_finite() || v < 0.) {
+            return Err(Unavailable::CourierCounter);
+        }
         for (n, e) in [
             (self.progress.done, Unavailable::TaxiCounter),
             (self.progress.failed, Unavailable::FailedCounter),
@@ -174,7 +209,13 @@ impl Capture {
     }
     pub(crate) fn patch(&self, data: SaveData) -> anyhow::Result<SaveData> {
         self.validate()?;
-        let mut patches = Vec::with_capacity(5);
+        let mut patches = Vec::with_capacity(6);
+        if self.changed.courier_done {
+            patches.push(SavePatch::set(
+                &["jobs", "done", "courier"],
+                serde_json::json!(self.courier_done.expect("validated owned courier counter")),
+            ));
+        }
         for (changed, path, value) in [
             (
                 self.changed.done,

@@ -69,3 +69,45 @@ admission boundary, not a claim that those source definitions are absent. The
 unprompted free-time branch remains separate until its genuine police stars and
 complete source done-counter inputs exist; enabling manual Courier does not
 fabricate zero stars or reset the existing Taxi auto/repeat clocks.
+
+## Native application handoff
+
+Construct `NativeMissionRuntime::new_with_courier(epoch, seed.progress(),
+seed.courier_done()?, lang)` and `native_mission_progress::State::new_with_courier`
+for the same private Scope. Legacy constructors remain Taxi-only. Optional
+`Seed::courier_done()` failure does not invalidate legacy `Seed::read`, Taxi or
+the raw document. A later stopped import uses
+`replace_progress_with_courier_after_stop(old, next, progress, Option<f64>)`:
+`None` explicitly disables the unowned Courier capability without inventing
+zero or replacing the Source scheduler. Bind the legacy projection for None.
+
+All actual actions use `native_mission_host::run_with_courier`, the existing
+Frame/Wallet arguments and `CourierResources {carried, ready, mode}`. This
+borrows the one application Carried owner. The host reads actual pub Standing
+from its projection. `CarryReady::preflight(BagColour::Parcel)` must prove the
+real Foot/Ground pictures and ordinary interaction consumers before accepting;
+existing accepted jobs do not recheck GPU readiness merely to advance their
+retained CPU state. `CourierMode::SourceFootEye` refuses new plan creation
+before RNG. A private classic Plan remains that same recipe after later
+view/vehicle changes. Derive mode from the genuine source initial-view and
+on-foot eligibility rule, not a generic missing-path fallback.
+
+The runtime synchronously changes Carried at actual goTo/end callbacks and emits
+bounded `RuntimeEvent::Carry {carried, parcel, back}` observations. **Do not replay
+these as mutations.** Completion records carry cleanup, then the real Earn,
+then Core completion. Existing sealed receipt sequencing/acknowledgement and
+reset rebind cover both counters. Capture patches only the genuinely owned
+`jobs.done.courier`, shared failed/earned and actual faction fields; opaque job
+data and unsupported raw Courier values remain intact. Courier stop/give-up
+clears the begun pickup's carried state exactly as source, without a failure or
+a second payout. It does not impose a new still-holding-the-parcel completion
+condition absent from `goTo`.
+
+Status retains the compatible runtime profile and fields, adding actual
+`id: courier|taxi|null` and `progress.courier_done` (null in legacy-only scope).
+Projection status includes `courier_done`. Classic `target()`/`demand()` are the
+real current plan point; no passenger/cargo/identity is manufactured. The same
+metadata corridor and minimap consume that target. Runtime output remains the
+existing reserved32 records; Core16 +Earn1 +at most2 carry callbacks fit its
+preflight19 allowance. No second update clock, graph scan or per-step JSON parse
+is introduced. Live ordinary-control verification remains the application lane.

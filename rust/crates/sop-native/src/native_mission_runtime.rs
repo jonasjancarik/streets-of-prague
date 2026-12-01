@@ -9,6 +9,7 @@ use crate::{
 use sop_app::persistence::preferences::Lang;
 use sop_core::{
     crowd::Wardrobe,
+    driving::cycle::bags::{BagColour, Carried},
     money::{MoneyEvent, Wallet},
     network::WalkGraph,
     play::Ground,
@@ -20,8 +21,24 @@ use sop_core::{
 };
 use std::sync::Arc;
 const MAX_EVENTS: usize = 32;
-// Core has a fixed sixteen-record output, plus at most one synchronous Earn.
-const MAX_CALL_EVENTS: usize = 17;
+// Core16 +synchronous Earn +at most two actual Courier carry callbacks.
+const MAX_CALL_EVENTS: usize = 19;
+pub trait CarryReady {
+    /// Actual orange Foot+Ground resources and ordinary interaction consumer.
+    /// New-accept proof only; retained accepted jobs keep their CPU owner on GPU loss.
+    fn preflight(&mut self, colour: BagColour) -> Result<(), Error>;
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CourierMode {
+    Classic,
+    SourceFootEye,
+}
+pub struct Courier<'a> {
+    pub carried: &'a mut Carried,
+    pub ready: &'a mut dyn CarryReady,
+    pub mode: CourierMode,
+    pub pubs_standing: f64,
+}
 #[derive(Clone, Debug)]
 pub struct Scope(Arc<()>);
 impl Scope {
@@ -38,12 +55,18 @@ pub enum RuntimeEvent {
         balance: f64,
         progress_before: Progress,
     },
+    Carry {
+        carried: Option<BagColour>,
+        parcel: bool,
+        back: Option<BagColour>,
+    },
 }
 pub struct Receipt<'a> {
     scope: &'a Scope,
     sequence: u64,
     events: &'a [RuntimeEvent],
     progress: Progress,
+    courier_done: Option<f64>,
 }
 impl<'a> Receipt<'a> {
     pub fn scope(&self) -> &Scope {
@@ -66,6 +89,9 @@ impl<'a> Receipt<'a> {
     }
     pub fn progress(&self) -> Progress {
         self.progress
+    }
+    pub fn courier_done(&self) -> Option<f64> {
+        self.courier_done
     }
 }
 /// Must resolve the actual SAME live car body, even when it is no longer driven.
@@ -163,6 +189,18 @@ fn active_step(s: Snapshot<Key>) -> Option<PassengerStep> {
     }
 }
 impl NativeMissionRuntime {
+    pub fn new_with_courier(
+        epoch: u64,
+        progress: Progress,
+        courier_done: f64,
+        lang: Lang,
+    ) -> Result<Self, Error> {
+        let mut runtime = Self::new(epoch, progress, lang)?;
+        runtime
+            .scheduler
+            .enable_classic_courier_after_stop(courier_done)?;
+        Ok(runtime)
+    }
     pub fn new(epoch: u64, progress: Progress, lang: Lang) -> Result<Self, Error> {
         let mut events = Vec::new();
         events
@@ -205,6 +243,9 @@ impl NativeMissionRuntime {
     pub fn progress(&self) -> Progress {
         self.scheduler.progress()
     }
+    pub fn courier_done(&self) -> Option<f64> {
+        self.scheduler.courier_done()
+    }
     pub fn plan(&self) -> Option<&Plan> {
         self.scheduler.plan()
     }
@@ -227,6 +268,14 @@ impl NativeMissionRuntime {
     }
     pub fn demand(&self) -> Option<[f64; 2]> {
         self.scheduler.plan().map(|p| {
+            if p.family() == core::Family::Courier {
+                let point = if active_step(self.snapshot()) == Some(PassengerStep::Dropoff) {
+                    p.to()
+                } else {
+                    p.from()
+                };
+                return [point.x, point.y];
+            }
             self.passenger.demand(
                 active_step(self.snapshot()).unwrap_or(PassengerStep::Pickup),
                 p,
@@ -239,6 +288,7 @@ impl NativeMissionRuntime {
             sequence: self.sequence,
             events: &self.events,
             progress: self.progress(),
+            courier_done: self.courier_done(),
         })
     }
     pub fn acknowledge(&mut self, scope: &Scope, sequence: u64) -> Result<(), Error> {
@@ -298,9 +348,40 @@ impl NativeMissionRuntime {
         c: &mut Context<'_, G>,
         wallet: &mut Wallet,
     ) -> Result<(), Error> {
+        self.update_impl(dt, c, wallet, None)
+    }
+    pub fn update_with_courier<G: Ground>(
+        &mut self,
+        dt: f64,
+        c: &mut Context<'_, G>,
+        wallet: &mut Wallet,
+        courier: &mut Courier<'_>,
+    ) -> Result<(), Error> {
+        self.update_impl(dt, c, wallet, Some(courier))
+    }
+    fn require_courier(&self, present: bool) -> Result<(), Error> {
+        if !present
+            && self
+                .plan()
+                .is_some_and(|p| p.family() == core::Family::Courier)
+        {
+            return Err(Error::Unready(
+                "shared carried owner required for active courier",
+            ));
+        }
+        Ok(())
+    }
+    fn update_impl<G: Ground>(
+        &mut self,
+        dt: f64,
+        c: &mut Context<'_, G>,
+        wallet: &mut Wallet,
+        courier: Option<&mut Courier<'_>>,
+    ) -> Result<(), Error> {
         if !dt.is_finite() || dt < 0. || dt > 0.1 {
             return Err(Error::Invalid("mission actual dt"));
         }
+        self.require_courier(courier.is_some())?;
         self.begin(c)?;
         let input = c.input();
         let mut earn = None;
@@ -312,6 +393,8 @@ impl NativeMissionRuntime {
                 prepared: &mut self.prepared,
                 lang: self.lang,
                 earn: &mut earn,
+                courier,
+                events: &mut self.events,
             };
             self.scheduler.update(dt, input, &mut host, wallet)
         };
@@ -322,6 +405,23 @@ impl NativeMissionRuntime {
         key: core::Key,
         c: &mut Context<'_, G>,
     ) -> Result<bool, Error> {
+        self.key_impl(key, c, None)
+    }
+    pub fn key_with_courier<G: Ground>(
+        &mut self,
+        key: core::Key,
+        c: &mut Context<'_, G>,
+        courier: &mut Courier<'_>,
+    ) -> Result<bool, Error> {
+        self.key_impl(key, c, Some(courier))
+    }
+    fn key_impl<G: Ground>(
+        &mut self,
+        key: core::Key,
+        c: &mut Context<'_, G>,
+        courier: Option<&mut Courier<'_>>,
+    ) -> Result<bool, Error> {
+        self.require_courier(courier.is_some())?;
         self.begin(c)?;
         if self.dialog.active() {
             self.dialog.handle(dialog::Key::Other);
@@ -338,6 +438,8 @@ impl NativeMissionRuntime {
                 prepared: &mut self.prepared,
                 lang: self.lang,
                 earn: &mut earn,
+                courier,
+                events: &mut self.events,
             };
             self.scheduler.key(key, input, &mut host)
         };
@@ -346,20 +448,37 @@ impl NativeMissionRuntime {
         Ok(consumed)
     }
     pub fn stop<G: Ground>(&mut self, c: &mut Context<'_, G>) -> Result<(), Error> {
-        self.end(c, None)
+        self.end(c, None, None)
+    }
+    pub fn stop_with_courier<G: Ground>(
+        &mut self,
+        c: &mut Context<'_, G>,
+        courier: &mut Courier<'_>,
+    ) -> Result<(), Error> {
+        self.end(c, None, Some(courier))
     }
     pub fn interrupted<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         wasted: bool,
     ) -> Result<(), Error> {
-        self.end(c, Some(wasted))
+        self.end(c, Some(wasted), None)
+    }
+    pub fn interrupted_with_courier<G: Ground>(
+        &mut self,
+        c: &mut Context<'_, G>,
+        wasted: bool,
+        courier: &mut Courier<'_>,
+    ) -> Result<(), Error> {
+        self.end(c, Some(wasted), Some(courier))
     }
     fn end<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         interrupted: Option<bool>,
+        courier: Option<&mut Courier<'_>>,
     ) -> Result<(), Error> {
+        self.require_courier(courier.is_some())?;
         self.begin(c)?;
         let mut earn = None;
         let result = {
@@ -370,6 +489,8 @@ impl NativeMissionRuntime {
                 prepared: &mut self.prepared,
                 lang: self.lang,
                 earn: &mut earn,
+                courier,
+                events: &mut self.events,
             };
             if let Some(wasted) = interrupted {
                 self.scheduler.interrupted(&mut host, wasted)
@@ -439,7 +560,16 @@ impl NativeMissionRuntime {
     }
     fn refresh<G: Ground>(&mut self, c: &Context<'_, G>) -> Result<(), Error> {
         let target = if let (Some(step), Some(plan)) = (active_step(self.snapshot()), self.plan()) {
-            self.passenger.step_at(step, plan, c.crowd)?
+            if plan.family() == core::Family::Courier {
+                let p = if step == PassengerStep::Pickup {
+                    plan.from()
+                } else {
+                    plan.to()
+                };
+                Some([p.x, p.y])
+            } else {
+                self.passenger.step_at(step, plan, c.crowd)?
+            }
         } else {
             None
         };
@@ -544,13 +674,41 @@ impl NativeMissionRuntime {
         next_epoch: u64,
         progress: Progress,
     ) -> Result<(), Error> {
+        if self.courier_done().is_some() {
+            return Err(Error::Unready(
+                "Courier scope requires complete owned progress import",
+            ));
+        }
+        self.replace_progress_impl(epoch, next_epoch, progress, None)
+    }
+    pub fn replace_progress_with_courier_after_stop(
+        &mut self,
+        epoch: u64,
+        next_epoch: u64,
+        progress: Progress,
+        courier_done: Option<f64>,
+    ) -> Result<(), Error> {
+        self.replace_progress_impl(epoch, next_epoch, progress, courier_done)
+    }
+    fn replace_progress_impl(
+        &mut self,
+        epoch: u64,
+        next_epoch: u64,
+        progress: Progress,
+        courier_done: Option<f64>,
+    ) -> Result<(), Error> {
         self.check(epoch)?;
         if next_epoch < epoch || self.passenger.reserved() || self.dialog.active() {
             return Err(Error::Invalid(
                 "mission import requires complete source stop",
             ));
         }
+        if courier_done.is_some_and(|v| !v.is_finite() || v < 0.) {
+            return Err(Error::Invalid("owned courier progress"));
+        }
         self.scheduler.replace_progress_after_stop(progress)?;
+        self.scheduler
+            .replace_classic_courier_after_stop(courier_done)?;
         self.epoch = next_epoch;
         self.scope = Scope(Arc::new(()));
         self.sequence = 0;
@@ -594,7 +752,7 @@ impl NativeMissionRuntime {
         let current_line = self
             .current_line()
             .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text}));
-        serde_json::json!({"profile":"native_known_source_taxi_runtime","epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned},"plan":plan,"target":self.target(),"demand":self.demand(),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
+        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
     }
 }
 fn error_status(e: Error) -> serde_json::Value {
@@ -606,15 +764,35 @@ fn error_status(e: Error) -> serde_json::Value {
     };
     serde_json::json!({"kind":kind,"reason":reason})
 }
-struct Adapter<'a, 'b, G> {
+struct Adapter<'a, 'b, 'c, G> {
     context: &'a mut Context<'b, G>,
     passenger: &'a mut NativeMissionPassenger,
     dialog: &'a mut dialog::State,
     prepared: &'a mut Option<dialog::Prepared>,
     lang: Lang,
     earn: &'a mut Option<RuntimeEvent>,
+    courier: Option<&'a mut Courier<'c>>,
+    events: &'a mut Vec<RuntimeEvent>,
 }
-impl<G: Ground> Host<Key> for Adapter<'_, '_, G> {
+impl<G> Adapter<'_, '_, '_, G> {
+    fn carry(&mut self, colour: Option<BagColour>) -> Result<(), Error> {
+        if self.events.len() == MAX_EVENTS {
+            return Err(Error::Limit("actual carry output"));
+        }
+        let c = self
+            .courier
+            .as_mut()
+            .ok_or(Error::Unready("shared carried owner"))?;
+        c.carried.carry(colour);
+        self.events.push(RuntimeEvent::Carry {
+            carried: c.carried.carried(),
+            parcel: c.carried.parcel(),
+            back: c.carried.back(),
+        });
+        Ok(())
+    }
+}
+impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
     type Dialog = dialog::Lease;
     fn places(&mut self) -> Result<Arc<Places>, Error> {
         Ok(self.context.places.clone())
@@ -627,9 +805,59 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, G> {
             Err(Error::Invalid("actual mission RNG"))
         }
     }
+    fn pubs_standing(&mut self) -> Result<f64, Error> {
+        self.courier
+            .as_ref()
+            .map(|c| c.pubs_standing)
+            .ok_or(Error::Unready("actual source Standing for courier ask"))
+    }
+    fn classic_courier(&mut self) -> Result<(), Error> {
+        let c = self
+            .courier
+            .as_ref()
+            .ok_or(Error::Unready("classic courier inputs"))?;
+        if c.mode == CourierMode::SourceFootEye {
+            return Err(Error::Unready("Source pedestrian Eye courier handoff"));
+        }
+        Ok(())
+    }
+    fn courier_tick(&mut self, _run: u64, step: PassengerStep, plan: &Plan) -> Result<bool, Error> {
+        let spot = if step == PassengerStep::Pickup {
+            plan.from()
+        } else {
+            plan.to()
+        };
+        if !core::courier_go_to(
+            self.context.me,
+            spot,
+            self.context.car.as_ref().map(|a| a.car.speed()),
+        )? {
+            return Ok(false);
+        }
+        self.carry((step == PassengerStep::Pickup).then_some(BagColour::Parcel))?;
+        Ok(true)
+    }
+    fn courier_end(&mut self, _run: u64, step: PassengerStep) -> Result<(), Error> {
+        if step == PassengerStep::Pickup {
+            self.carry(None)?;
+        }
+        Ok(())
+    }
     fn preflight_accept(&mut self, plan: &Plan, briefing: bool) -> Result<(), Error> {
         self.dialog.preflight_play().map_err(ui)?;
-        let prepared = dialog::Prepared::taxi_text(plan, self.lang).map_err(ui)?;
+        let prepared = dialog::Prepared::job_text(plan, self.lang).map_err(ui)?;
+        if plan.family() == core::Family::Courier {
+            // The private Core Plan was already prepared through the genuine
+            // classic branch. A later view/vehicle change must not reinterpret
+            // that frozen recipe as a new pedestrian Eye/handParcel plan.
+            self.courier
+                .as_mut()
+                .ok_or(Error::Unready("shared carried owner"))?
+                .ready
+                .preflight(BagColour::Parcel)?;
+            *self.prepared = briefing.then_some(prepared);
+            return Ok(());
+        }
         // No actor/lease mutation until all cold UI and actual obligations pass.
         let protected = self.context.protected_ejections?;
         *self.prepared = briefing.then_some(prepared);
@@ -643,8 +871,19 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, G> {
     fn cargo_burnt(&mut self, key: Key) -> Result<bool, Error> {
         self.context.cargo.burnt(key)
     }
-    fn begin_dialog(&mut self, run: u64, _: &Plan, lines: &[&str]) -> Result<Self::Dialog, Error> {
-        if lines != core::BRIEFING {
+    fn begin_dialog(
+        &mut self,
+        run: u64,
+        plan: &Plan,
+        lines: &[&str],
+    ) -> Result<Self::Dialog, Error> {
+        if lines
+            != if plan.family() == core::Family::Taxi {
+                core::BRIEFING
+            } else {
+                core::COURIER_BRIEFING
+            }
+        {
             return Err(Error::Invalid("foreign source briefing"));
         }
         let prepared = self

@@ -52,6 +52,314 @@ use sop_core::{
     vehicle::{self, FourWheelClass},
 };
 use std::sync::Arc;
+struct CarryPictures {
+    on: std::rc::Rc<std::cell::Cell<bool>>,
+    calls: usize,
+}
+impl native_mission_runtime::CarryReady for CarryPictures {
+    fn preflight(
+        &mut self,
+        colour: sop_core::driving::cycle::bags::BagColour,
+    ) -> Result<(), Error> {
+        assert_eq!(colour, sop_core::driving::cycle::bags::BagColour::Parcel);
+        self.calls += 1;
+        if self.on.get() {
+            Ok(())
+        } else {
+            Err(Error::Unready(
+                "explicit test orange pictures/drop consumer unavailable",
+            ))
+        }
+    }
+}
+fn courier_receipt(
+    runtime: &mut NativeMissionRuntime,
+    projection: &mut native_mission_progress::State,
+) -> Vec<RuntimeEvent> {
+    let receipt = runtime.receipt().unwrap();
+    let actual = receipt.events().to_vec();
+    assert_eq!(
+        projection.observe(&receipt).unwrap(),
+        native_mission_progress::Observed::Applied
+    );
+    assert_eq!(
+        projection.observe(&receipt).unwrap(),
+        native_mission_progress::Observed::Duplicate
+    );
+    native_mission_host::observe(runtime, projection).unwrap();
+    actual
+}
+
+#[test]
+fn classic_courier_actual_shared_carry_receipts_reward_save_reset_and_unready_pictures() {
+    run_classic_courier_actual(false);
+}
+#[test]
+fn classic_courier_ordinary_giveup_clears_same_carry_without_failed_or_reward() {
+    run_classic_courier_actual(true);
+}
+fn run_classic_courier_actual(give_up: bool) {
+    use native_mission_runtime::{Courier, CourierMode};
+    use sop_core::driving::cycle::bags::{BagColour, Bags, Carried};
+    let (graph, _batch) = setup();
+    let ids = CityIds::new(graph.budget(), 32).unwrap();
+    let mut crowd =
+        native_crowd::NativeCrowd::new_with_capacity(&graph, ids.clone(), 0, 8).unwrap();
+    let places = places();
+    let mut random = || 0.;
+    let mut npc = Ready(false); // Courier needs no fabricated passenger resource.
+    let mut cargo = Lookup {
+        known: Key::Foreground,
+        missing: true,
+        calls: 0,
+    };
+    let mut context = Context {
+        epoch: 7,
+        ground: &World,
+        graph: &graph,
+        crowd: &mut crowd,
+        me: [0., 0.],
+        car: None,
+        vehicle: None,
+        busy: false,
+        allowed: true,
+        wardrobe: Wardrobe::default(),
+        random: &mut random,
+        render: &mut npc,
+        protected_ejections: Err(Error::Unready(
+            "no actor ownership proof in this courier fixture",
+        )),
+        places: &places,
+        cargo: &mut cargo,
+    };
+    let seed = saves::mission::Seed::fresh();
+    let mut runtime = NativeMissionRuntime::new_with_courier(
+        7,
+        seed.progress(),
+        seed.courier_done().unwrap(),
+        Lang::En,
+    )
+    .unwrap();
+    let mut projection =
+        native_mission_progress::State::new_with_courier(seed, runtime.scope().clone()).unwrap();
+    let mut carried = Carried::default();
+    let available = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut pictures = CarryPictures {
+        on: available.clone(),
+        calls: 0,
+    };
+    let mut courier = Courier {
+        carried: &mut carried,
+        ready: &mut pictures,
+        mode: CourierMode::SourceFootEye,
+        pubs_standing: 0.,
+    };
+    assert!(matches!(
+        runtime.key_with_courier(tm::Key::J, &mut context, &mut courier),
+        Err(Error::Unready("Source pedestrian Eye courier handoff"))
+    ));
+    courier_receipt(&mut runtime, &mut projection);
+    assert!(runtime.fault().is_none());
+    courier.mode = CourierMode::Classic;
+    runtime
+        .key_with_courier(tm::Key::J, &mut context, &mut courier)
+        .unwrap();
+    courier_receipt(&mut runtime, &mut projection);
+    assert_eq!(runtime.status()["id"], "courier");
+    courier.mode = CourierMode::SourceFootEye; // Existing private classic plan stays frozen.
+    let from = [
+        runtime.plan().unwrap().from().x,
+        runtime.plan().unwrap().from().y,
+    ];
+    let to = [
+        runtime.plan().unwrap().to().x,
+        runtime.plan().unwrap().to().y,
+    ];
+    assert!(matches!(
+        runtime.key_with_courier(tm::Key::J, &mut context, &mut courier),
+        Err(Error::Unready(_))
+    ));
+    courier_receipt(&mut runtime, &mut projection);
+    assert_eq!(runtime.snapshot().state, State::Offer);
+    assert!(!runtime.dialog_active());
+    assert!(courier.carried.back().is_none());
+    assert_eq!(ids.available(), 32);
+    available.set(true);
+    runtime
+        .key_with_courier(tm::Key::J, &mut context, &mut courier)
+        .unwrap();
+    courier_receipt(&mut runtime, &mut projection);
+    assert_eq!(runtime.current_line().unwrap().who, "courier");
+    for key in [
+        native_mission_dialog::Key::E,
+        native_mission_dialog::Key::Enter,
+    ] {
+        runtime.handle_dialog(7, key).unwrap();
+        courier_receipt(&mut runtime, &mut projection);
+    }
+    available.set(false); // Actual accepted CPU ownership/timers survive GPU loss.
+    let mut wallet = Wallet::default();
+    runtime
+        .update_with_courier(0.01, &mut context, &mut wallet, &mut courier)
+        .unwrap();
+    courier_receipt(&mut runtime, &mut projection);
+    assert_eq!(runtime.target(), Some(from));
+    let sequence = runtime.sequence();
+    assert!(runtime.update(0.01, &mut context, &mut wallet).is_err());
+    assert_eq!(
+        runtime.sequence(),
+        sequence,
+        "legacy missing carry path mutated a live courier"
+    );
+    context.me = from;
+    runtime
+        .update_with_courier(0.01, &mut context, &mut wallet, &mut courier)
+        .unwrap();
+    let pickup = courier_receipt(&mut runtime, &mut projection);
+    assert!(matches!(
+        pickup.first(),
+        Some(RuntimeEvent::Carry {
+            carried: Some(BagColour::Parcel),
+            ..
+        })
+    ));
+    assert_eq!(courier.carried.back(), Some(BagColour::Parcel));
+    assert_eq!(runtime.target(), Some(to));
+    assert_eq!(runtime.demand(), Some(to));
+    // Same real ground list/IDs: ordinary drop/take is not a second parcel ledger.
+    let mut bags = Bags::new(graph.budget(), 128).unwrap();
+    let bag = bags
+        .put_down(courier.carried, from, 0., &mut |_, _| Ok(0.))
+        .unwrap()
+        .unwrap();
+    assert_eq!(bags.near(from, 2.).unwrap().unwrap().0.id, bag);
+    bags.take(bag, courier.carried).unwrap();
+    if give_up {
+        runtime
+            .key_with_courier(tm::Key::J, &mut context, &mut courier)
+            .unwrap();
+        let warning = courier_receipt(&mut runtime, &mut projection);
+        assert!(
+            warning
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::Core(tm::Event::GiveUpWarning)))
+        );
+        runtime
+            .key_with_courier(tm::Key::J, &mut context, &mut courier)
+            .unwrap();
+        let outcome = courier_receipt(&mut runtime, &mut projection);
+        assert!(matches!(
+            outcome.first(),
+            Some(RuntimeEvent::Carry {
+                carried: None,
+                back: None,
+                ..
+            })
+        ));
+        assert!(
+            outcome
+                .iter()
+                .any(|e| matches!(e, RuntimeEvent::Core(tm::Event::GaveUp)))
+        );
+        assert_eq!(runtime.snapshot().state, State::Idle);
+        assert_eq!(projection.progress().failed, 0.);
+        assert_eq!(projection.progress().earned, 0.);
+        assert_eq!(projection.courier_done(), Some(0.));
+        assert!(projection.capture().is_none());
+        assert_eq!(wallet.balance, 10000.);
+        assert!(courier.carried.back().is_none());
+        assert_eq!(ids.available(), 32);
+        return;
+    }
+    context.me = to;
+    runtime
+        .update_with_courier(0.01, &mut context, &mut wallet, &mut courier)
+        .unwrap();
+    let receipt = runtime.receipt().unwrap();
+    let events = receipt.events();
+    let last_carry = events
+        .iter()
+        .rposition(|e| matches!(e, RuntimeEvent::Carry { .. }))
+        .unwrap();
+    let earn = events
+        .iter()
+        .position(|e| matches!(e, RuntimeEvent::Earn { .. }))
+        .unwrap();
+    let done = events
+        .iter()
+        .position(|e| matches!(e, RuntimeEvent::Core(tm::Event::CourierDone { .. })))
+        .unwrap();
+    assert!(last_carry < earn && earn < done);
+    let paid = match events[done] {
+        RuntimeEvent::Core(tm::Event::CourierDone { paid, .. }) => paid,
+        _ => unreachable!(),
+    };
+    courier_receipt(&mut runtime, &mut projection);
+    assert_eq!(wallet.balance, 10000. + paid);
+    assert_eq!(runtime.progress().done, 0.);
+    assert_eq!(runtime.courier_done(), Some(1.));
+    assert_eq!(projection.courier_done(), Some(1.));
+    assert_eq!(projection.status().taxis, -2.);
+    assert_eq!(projection.status().couriers, 4.);
+    assert!(courier.carried.back().is_none());
+    assert_eq!(ids.available(), 32);
+    assert!(context.crowd.poses().is_empty());
+    let fixture: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/fresh-save.json")).unwrap();
+    let baseline =
+        sop_app::persistence::decode(fixture["cases"][0]["expected_raw"].as_str().unwrap())
+            .unwrap();
+    let capture = projection.capture().unwrap();
+    let saved = projection.capture().unwrap().patch(baseline).unwrap();
+    let saved_seed = saves::mission::Seed::read(&saved).unwrap();
+    assert_eq!(saved_seed.courier_done().unwrap(), 1.);
+    assert_eq!(saved_seed.progress().done, 0.);
+    assert_eq!(saved_seed.progress().earned, paid);
+    runtime
+        .stop_with_courier(&mut context, &mut courier)
+        .unwrap();
+    courier_receipt(&mut runtime, &mut projection);
+    native_mission_host::rebind_after_stop(&mut runtime, &mut projection, 7, 8).unwrap();
+    assert_eq!(
+        format!("{capture:?}"),
+        format!("{:?}", projection.capture().unwrap())
+    );
+    assert_eq!(runtime.courier_done(), Some(1.));
+    // A real later import can narrow capability without inventing Courier0 or
+    // re-creating the scheduler. Its unsupported raw counter stays unowned.
+    let opaque = saved
+        .patched([sop_app::persistence::SavePatch::from_raw(
+            &["jobs", "done", "courier"],
+            r#"{"future":"\ud800"}"#,
+        )])
+        .unwrap();
+    let imported = saves::mission::Seed::read(&opaque).unwrap();
+    assert!(imported.courier_done().is_err());
+    let before_raw = opaque
+        .field_raw(&["jobs", "done", "courier"])
+        .unwrap()
+        .unwrap()
+        .get()
+        .to_owned();
+    runtime
+        .replace_progress_with_courier_after_stop(8, 9, imported.progress(), None)
+        .unwrap();
+    let mut legacy = native_mission_progress::State::new(imported, runtime.scope().clone());
+    assert_eq!(runtime.courier_done(), None);
+    context.epoch = 9;
+    runtime.stop(&mut context).unwrap();
+    courier_receipt(&mut runtime, &mut legacy);
+    assert!(legacy.capture().is_none());
+    assert_eq!(wallet.balance, 10000. + paid);
+    assert_eq!(
+        opaque
+            .field_raw(&["jobs", "done", "courier"])
+            .unwrap()
+            .unwrap()
+            .get(),
+        before_raw
+    );
+}
 struct World;
 impl Ground for World {
     fn height(&self, _: f64, _: f64) -> f64 {

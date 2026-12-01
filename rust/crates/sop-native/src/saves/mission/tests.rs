@@ -142,6 +142,7 @@ fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot(
         standing,
         Changed {
             done: true,
+            courier_done: false,
             failed: false,
             earned: true,
             standing: true,

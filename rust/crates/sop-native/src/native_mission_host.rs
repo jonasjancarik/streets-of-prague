@@ -103,7 +103,10 @@ pub fn observe(
 /// Ordinary body/presentation reset, NOT a saved-progress import. Call source
 /// Stop through run()/observe first, while all original actor owners exist.
 /// Both leaves are preflighted before mutation; no wallet/event is replayed.
-#[allow(dead_code, reason = "Application reset call sites are wired by the integration owner")]
+#[allow(
+    dead_code,
+    reason = "Application reset call sites are wired by the integration owner"
+)]
 pub fn rebind_after_stop(
     runtime: &mut NativeMissionRuntime,
     progress: &mut native_mission_progress::State,
@@ -127,6 +130,37 @@ pub fn run<G: Ground, B: HostBodies>(
     progress: &mut native_mission_progress::State,
     frame: Frame<'_, G, B>,
     wallet: &mut Wallet,
+) -> Result<bool, Error> {
+    run_impl(action, runtime, progress, frame, wallet, None)
+}
+pub struct CourierResources<'a> {
+    pub carried: &'a mut sop_core::driving::cycle::bags::Carried,
+    pub ready: &'a mut dyn runtime::CarryReady,
+    pub mode: runtime::CourierMode,
+}
+pub fn run_with_courier<G: Ground, B: HostBodies>(
+    action: Action,
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+    frame: Frame<'_, G, B>,
+    wallet: &mut Wallet,
+    resources: CourierResources<'_>,
+) -> Result<bool, Error> {
+    let mut courier = runtime::Courier {
+        carried: resources.carried,
+        ready: resources.ready,
+        mode: resources.mode,
+        pubs_standing: progress.standing().of(crate::saves::mission::Faction::Pubs),
+    };
+    run_impl(action, runtime, progress, frame, wallet, Some(&mut courier))
+}
+fn run_impl<G: Ground, B: HostBodies>(
+    action: Action,
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+    frame: Frame<'_, G, B>,
+    wallet: &mut Wallet,
+    courier: Option<&mut runtime::Courier<'_>>,
 ) -> Result<bool, Error> {
     let game = frame.bodies.game();
     let me = if game.driving {
@@ -183,11 +217,21 @@ pub fn run<G: Ground, B: HostBodies>(
         places: frame.places,
         cargo: &mut cargo,
     };
-    let result = match action {
-        Action::Update(dt) => runtime.update(dt, &mut context, wallet).map(|()| false),
-        Action::Key(key) => runtime.key(key, &mut context),
-        Action::Stop => runtime.stop(&mut context).map(|()| false),
-        Action::Interrupted(wasted) => runtime.interrupted(&mut context, wasted).map(|()| false),
+    let result = match (action, courier) {
+        (Action::Update(dt), Some(c)) => runtime
+            .update_with_courier(dt, &mut context, wallet, c)
+            .map(|()| false),
+        (Action::Key(key), Some(c)) => runtime.key_with_courier(key, &mut context, c),
+        (Action::Stop, Some(c)) => runtime.stop_with_courier(&mut context, c).map(|()| false),
+        (Action::Interrupted(wasted), Some(c)) => runtime
+            .interrupted_with_courier(&mut context, wasted, c)
+            .map(|()| false),
+        (Action::Update(dt), None) => runtime.update(dt, &mut context, wallet).map(|()| false),
+        (Action::Key(key), None) => runtime.key(key, &mut context),
+        (Action::Stop, None) => runtime.stop(&mut context).map(|()| false),
+        (Action::Interrupted(wasted), None) => {
+            runtime.interrupted(&mut context, wasted).map(|()| false)
+        }
     };
     observe(runtime, progress)?;
     result.map_err(Error::Mission)
