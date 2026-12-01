@@ -11,7 +11,7 @@ import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
 import {seedNoonSave,assertNoonResume} from './rust-smoke-noon.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
-const root=resolve(import.meta.dirname,'..'),START=[-758.3,1024.1],FRONT=[-758.3,1030.5],PLACED=[-758.8,1034.1],KEY=58;
+const root=resolve(import.meta.dirname,'..'),START=[-758.3,1024.6],FRONT=[-758.3,1030.5],PLACED=[-758.8,1034.1],KEY=58;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').update(b).digest('hex'),wrap=n=>Math.atan2(Math.sin(n),Math.cos(n));
 function read(p,max=16*1024*1024){const s=statSync(p);assert(s.isFile()&&s.size<=max,'bounded observer input');return readFileSync(p);}
 function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<16*1024*1024);writeFileSync(p,b);}
@@ -26,7 +26,8 @@ function audit(){
  const coldHatch=[START[0]-2,START[1]+5],samples=[];
  for(let i=0;i<=48;i++){const p=[START[0],START[1]+(FRONT[1]-START[1])*i/48];for(const d of [-.3,0,.3])assert(!building([p[0]+d,p[1]]),'ordinary path enters real source building');samples.push(p);}
  for(const x of [-.875,0,.875])for(const y of [-1.95,0,1.95+1.381])assert(!building([coldHatch[0]+x,coldHatch[1]+y]),'real cold/settled Hatch envelope enters source building');
- // Source front after native Source nearestWalkable(30) moves1m south.
+ // Native marker placement uses the Source nearestWalkable(30) one-metre south result.
+ // Cold walker seed independently passes Source resume five-cell clearance.
  assert(FRONT[1]<PLACED[1]);const d=Math.hypot(FRONT[0]-PLACED[0],FRONT[1]-PLACED[1]);assert((PLACED[1]-FRONT[1])/d>.98);
  assert.equal(bytes[5].subarray(0,8).toString(),'SOPMETR1');
  return{files:Object.fromEntries(paths.map((p,i)=>[p,hash(bytes[i])])),map:'centrum_now',tile:[5,10],station:station.name,station_index:stations.indexOf(station),key:KEY,source_point:station.entrances[0],cpu_qualified_placement:PLACED,start:START,front:FRONT,cold_hatch: coldHatch,path_samples:samples.length,scope:'source outline audit + separately checked actual native World CPU support; live support/camera still mandatory'};

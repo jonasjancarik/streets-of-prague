@@ -73,7 +73,7 @@ and Source merge history while keeping immutable artwork.
 The focused CPU support probe builds actual Centrum tile5_10 and qualifies
 Malostranská entrance58/station9. Original `[-758.8,1035.1]` moves to
 `[-758.8,1034.1]`, angle0, actual height10.57845220921991. Starting foot position
-`[-758.3,1024.1]`, ordinary northward approach to `[-758.3,1030.5]`, and the genuine
+`[-758.3,1024.6]`, ordinary northward approach to `[-758.3,1030.5]`, and the genuine
 cold Hatch's constructor/settled envelope have finite, loaded, unblocked support.
 This check uses the native source grid and terrain, not a flat replacement.
 
@@ -109,3 +109,12 @@ Source's global `LAMP_ON` is assigned later in its frame and can lag by one fram
 This scheduling difference and the shared native lighting/shadow scope remain
 explicit. The overview icon/pole stay north-aligned; only the street casing and
 printed faces use the source placement angle.
+
+The first real observer receipt `rust-metro-smoke/1796143515125-46680` remains
+a failed record (two clean exits). Its old seed `[-758.3,1024.1]` had a clear
+center but a blocked south neighbor. Source `people.ts::nearestWalkable` checks
+all four one-metre neighbors too, and correctly resumed one metre east. The
+replacement cold start above passes that exact actual-World five-cell predicate
+and returns unchanged; its genuine Hatch constructor/settled envelope and the
+ordinary northward walking corridor also pass the actual support probe. Only the
+isolated observer start changes; no gameplay/save placement or marker is patched.

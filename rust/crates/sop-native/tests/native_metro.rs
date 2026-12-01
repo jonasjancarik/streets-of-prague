@@ -133,7 +133,21 @@ fn actual_centrum_entrance_support_probe() {
         }
     }
     let world = Seed(world);
-    let start = [-758.3, 1024.1];
+    // Source resume requires the center AND four one-metre neighbors clear.
+    // The old seed's south neighbor is blocked, so the correct Source search
+    // moves that seed one metre east; preserve that finding as a regression.
+    let place = |p: [f64; 2]| {
+        sop_world::placement::nearest_walkable(
+            |x, y| Ok(if world.0.blocked(x, y) { 255 } else { 0 }),
+            p[0],
+            p[1],
+            150.,
+        )
+        .unwrap()
+    };
+    assert_eq!(place([-758.3, 1024.1]), [-757.3, 1024.1]);
+    let start = [-758.3, 1024.6];
+    assert_eq!(place(start), start);
     let hatch = [start[0] - 2., start[1] + 5.];
     for k in 0..=48 {
         let y = start[1] + (1030.5 - start[1]) * k as f64 / 48.;
