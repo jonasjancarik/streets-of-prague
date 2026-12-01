@@ -1,0 +1,126 @@
+// Actual source-compatible empty Sedan lifecycle. Runs are Root's serialized GPU
+// work; --self-test is CPU-only. No synthetic NPC vacancy, spawn or teleport.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import proj4 from 'proj4';
+import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
+import {command as send} from './rust-control.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
+import {checkIn} from './game-lock.mjs';
+const root=resolve(import.meta.dirname,'..');
+export const NAME='Schade|Avanta|1.4 T';
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const option=n=>process.argv.slice(2).find(a=>a.startsWith(`--${n}=`))?.slice(n.length+3);
+const savePath=(p,s)=>join(p,`kv-${Buffer.from(`save:${s}`).toString('hex')}.json`);
+const key=id=>`${id?.slot}:${id?.generation}`;
+const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
+function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
+function json(p,v){const text=JSON.stringify(v,null,2);assert(Buffer.byteLength(text)<16*1024*1024);writeFileSync(p,text);}
+export function deriveSeed(seed){
+  assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null,'supply a genuine on-foot seed');
+  assert.equal(seed.clock,43200,'supply genuine noon seed; no clock patch');
+  assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
+  const result={...structuredClone(seed),car:{type:'sedan',paint:'#12AbEF',variant:NAME,damage:0,broken:0,blows:[],ram:false},heading:180};
+  const unowned=s=>{const c=structuredClone(s);delete c.car;delete c.heading;return c;};
+  assert.deepEqual(unowned(result),unowned(seed),'seed changed fields besides source car/heading');return result;
+}
+export function validateSeated(s){
+  const p=s.player_vehicle,c=s.game.car;
+  assert(s.game.driving&&p?.controlled&&p.phase==='Seated','actual seated owner unavailable');
+  assert.equal(p.kind,'sedan');assert.equal(c.class,'sedan');assert(!c.two,'Sedan substituted a cycle');
+  assert.equal(c.variant?.name,NAME);assert.equal(c.variant?.id,'sedan');
+  assert(p.id&&Number.isInteger(p.id.slot)&&p.id.generation>0&&Number.isSafeInteger(p.key)&&p.key>2,'real City lease absent');
+  assert(p.appearance_ready&&p.parked?.car.class==='hatch','real SELF/original Hatch absent');
+  for(const a of [...(s.traffic?.poses??[]),...(s.motion?.poses??[])])assert.notEqual(key(a.id),key(p.id),'controlled ID also published as AI/loose body');
+  return p;
+}
+export async function selfTest(){
+  const seed={v:2,area:'ujezd',at:1,car:null,clock:43200,heading:0,lat:50.079845779217706,lon:14.407037721644969,street:null,money:400,ticket:null,health:100,heat:0,weather:{kind:'clear',fixed:true},jobs:{done:{},failed:0,earned:0},rep:{},future:{keep:'\ud800'}};
+  const before=JSON.stringify(seed),d=deriveSeed(seed);assert.equal(JSON.stringify(seed),before);assert.equal(d.car.variant,NAME);assert.equal(d.future.keep,'\ud800');
+  assert((await sourceValidator()).upgrade(d),'actual save.ts rejects named Sedan seed');
+  assert.throws(()=>deriveSeed({...seed,clock:0}));assert.throws(()=>deriveSeed({...seed,car:{}}));
+  const s={game:{driving:true,car:{class:'sedan',variant:{id:'sedan',name:NAME}}},player_vehicle:{controlled:true,phase:'Seated',kind:'sedan',id:{slot:1,generation:1},key:4294967300,appearance_ready:true,parked:{car:{class:'hatch'}}}};
+  validateSeated(s);assert.throws(()=>validateSeated({...s,game:{...s.game,car:{class:'hatch'}}}));assert.throws(()=>validateSeated({...s,motion:{poses:[{id:s.player_vehicle.id}]}}));
+}
+async function main(){
+  assert(process.argv.slice(2).every(a=>/^--(?:seed-profile|seed-slot|near-traffic-cache|binary)=/.test(a)),'unsupported argument; fixed fast correctness only');
+  assert(option('seed-profile')&&option('near-traffic-cache'),'--seed-profile=DIR and --near-traffic-cache=FILE required');
+  const seedProfile=resolve(root,option('seed-profile')),seedSlot=option('seed-slot')??'hand:1';assert(/^hand:\d+$/.test(seedSlot));
+  const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seedHash=hash(seedRaw),seed=JSON.parse(seedRaw),derived=deriveSeed(seed);
+  const validator=await sourceValidator();assert(validator.upgrade(derived));
+  const indexRaw=read(join(root,'public/data/ujezd_now/index.json'),4*1024*1024),index=JSON.parse(indexRaw),[west,south,east,north]=index.bbox_wgs84;
+  const projection=`+proj=tmerc +lat_0=${(south+north)/2} +lon_0=${(west+east)/2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
+  const local=d=>proj4('EPSG:4326',projection,[d.lon,d.lat]),initial=local(seed);
+  assert(Math.hypot(initial[0]-2.7,initial[1]+184)<.003,'supply known-safe actual noon Újezd foot seed at2.7,-184');
+  const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024));
+  const near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
+  const out=join(root,'docs/evidence/rust-sedan-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});
+  const profile=join(out,'profile');mkdirSync(profile);const derivedRaw=JSON.stringify(derived),derivedHash=hash(derivedRaw);writeFileSync(savePath(profile,'hand:1'),derivedRaw,{flag:'wx'});
+  const runs=[],trace=[],captures=[];let active,last,error,passed=false,deadline,aborted=false;
+  const signals=['SIGINT','SIGTERM','SIGHUP'],before=new Map(signals.map(s=>[s,process.listeners(s)]));
+  const lease=await checkIn('bench','Exclusive native source Sedan save/empty-cabin lifecycle correctness (no timing)');
+  for(const signal of signals)for(const listener of process.listeners(signal))if(!before.get(signal).includes(listener))process.removeListener(signal,listener);
+  const interrupt=()=>{aborted=true;if(active&&!active.exited)active.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive device; no child launched'});lease.out();process.exit(130);}};
+  for(const signal of signals)process.on(signal,interrupt);
+  function bounded(){assert(!aborted,'owned smoke interrupted');assert(Date.now()<deadline,'whole smoke deadline');assert(!active?.overflow,'owned log exceeded4MiB');}
+  async function call(command){bounded();assert(active?.confirmed&&!active.exited,'only confirmed owned child may receive commands');const s=await send(command,active.port);if(s.game)last=s;return s;}
+  function valid(s){bounded();assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length);assert(s.detailed_avatar.gpu_ready&&s.shared_lighting.hdr_samples===4);if(s.player_vehicle?.phase==='Seated')validateSeated(s);return s;}
+  function mark(label,s=last){assert(trace.length<56);trace.push({label,run:active.number,game:s.game,player_vehicle:s.player_vehicle,clock:s.progress.clock,graphics:s.graphics,save:s.save});}
+  const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
+  async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy){valid(s);validateSeated(s);mark(label,s);return s;}await sleep(30);}throw Error(`owned readiness timeout: ${label}`);}
+  async function startChild(slot,label){
+    bounded();assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
+    const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
+    const args=['--stream','--traffic','--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
+    const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});
+    const a=active={child,args,port,number:runs.length,exited:false,confirmed:false,log:''};runs.push(a);
+    a.done=new Promise(r=>{child.on('error',e=>{a.exited=true;r({error:String(e)});});child.on('exit',(code,signal)=>{a.exited=true;r({code,signal});});});
+    const append=b=>{if(a.log.length+b.length>4*1024*1024){a.overflow=true;child.kill();}else a.log+=b;};child.stdout.on('data',append);child.stderr.on('data',append);a.timer=setTimeout(()=>{a.timeout=true;child.kill();},300000);
+    const until=Date.now()+20000;while(Date.now()<until){assert(!a.exited,a.log);if(a.log.replace(/\x1b\[[0-9;]*m/g,'').split('\n').some(l=>l.includes('native test API listening')&&l.includes(String(port)))){a.confirmed=true;break;}await sleep(30);}assert(a.confirmed,'owned dynamic API port not confirmed');return ready(label);
+  }
+  async function retire(){const a=active;await call({op:'shutdown'});const until=Date.now()+20000;while(!a.exited&&Date.now()<until)await sleep(30);assert(a.exited,'clean owned save/exit timed out');const result=await a.done;assert.equal(result.code,0,a.log);assert(!a.timeout&&!/panicked|uncaptured GPU error/i.test(a.log));clearTimeout(a.timer);active=null;}
+  async function shot(label,view,{seated=true,aim}={}){
+    await call({op:'view',view});await call({op:'orbit',yaw:aim?.yaw??0,pitch:aim?.pitch??0});let s=await step({},24);
+    const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=JSON.parse(read(join(out,`${label}.json`),4*1024*1024));valid(status);assert.deepEqual(m.game,status.game);const owner=p=>{const{presentation,...owned}=p;return owned;};assert.deepEqual(owner(m.player_vehicle),owner(status.player_vehicle));s={...status,...m};
+    assert.equal(s.capture_samples,4);const d=s.capture_draw;assert(d&&s.near_traffic.ready,'actual source body display unavailable');
+    if(seated){const p=validateSeated(s),v=p.presentation;assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[1]>0,'actual source close Sedan cohort absent');}}
+    else {assert(!s.game.driving&&!s.player_vehicle.controlled&&view==='eye');const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}
+    assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',player_vehicle:s.player_vehicle,draw:d});mark(label,s);return s;
+  }
+  function cabin(s,id){return s.player_vehicle?.loose_cabins?.find(c=>key(c.id)===id);}
+  async function waitFoot(id,label){let s=last;for(let n=0;n<360&&(s.game.driving||s.player_vehicle.id);n+=6)s=await step({},6);valid(s);assert(!s.game.driving&&!s.game.boarding.play&&!s.player_vehicle.id,'actual timed exit did not return body');assert.equal(s.game.car.class,'hatch');assert.equal(s.player_vehicle.key,s.pause_menu.scene_epoch*2**32+2);const c=cabin(s,id);assert(c?.empty&&c.car?.class==='sedan','same genuinely empty leased Sedan missing');mark(label,s);return s;}
+  async function waitSeat(id,label){let s=last;for(let n=0;n<420&&!s.game.driving;n+=6)s=await step({},6);validateSeated(s);assert.equal(key(s.player_vehicle.id),id,'entry minted/replaced real body identity');assert(!s.game.boarding.play);mark(label,s);return s;}
+  async function stopBody(){let s=await step({handbrake:true},24);for(let n=0;n<180&&speed(s)>.04;n+=6)s=await step({handbrake:true},6);assert(speed(s)<.05,'actual Sedan did not stop');return s;}
+  async function save({onFoot=false}={}){const available=Date.now()+15000;let s;do{s=await call({op:'status'});if(!s.save.busy)break;await sleep(30);}while(Date.now()<available);assert(!s.save.busy,'prior writer did not drain');const prior=s.save.completed;await call({op:'save'});const until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>prior)break;await sleep(30);}while(Date.now()<until);assert(!s.save.busy&&s.save.completed>prior);assert(/^hand:\d+$/.test(s.save.last_slot)&&s.save.last_slot!=='hand:1');const raw=read(savePath(profile,s.save.last_slot),1024*1024),d=validator.upgrade(JSON.parse(raw));assert(d,'source save.ts rejected actual native capture');const actor=onFoot?s.game.walker:s.game.car;if(onFoot){assert(!s.game.driving&&s.player_vehicle.phase==='Entering');assert.equal(d.car,null,'timed entry incorrectly saved pending body as occupied');}else{assert(s.game.driving);assert.equal(d.car.type,'sedan');assert.equal(d.car.variant,NAME);assert.equal(d.car.paint,s.player_vehicle.paint);assert.equal(d.car.damage,s.game.car.damage);assert.equal(d.car.broken,s.vehicle_damage.broken);assert.deepEqual(d.car.blows,[],'first cold restore scope does not admit real dent deformation');assert(!d.car.ram&&!('box'in d.car));}assert(Math.hypot(...local(d).map((v,i)=>v-[actor.x,actor.y][i]))<.003);assert(Math.abs(wrap((90-d.heading)*Math.PI/180-actor.h))<1e-8);mark(onFoot?'source-entering-foot-saved':'source-occupied-saved',s);return{slot:s.save.last_slot,raw,data:d,sha256:hash(raw)};}
+  async function menuLoad(saved){let s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused&&s.pause_menu.state.open);for(let i=0;i<5&&s.pause_menu.state.selected!==2;i++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games?.state.open&&s.saved_games.operation==='Idle');assert(s.saved_games.state.entries<=64);for(let i=0;i<s.saved_games.state.entries&&s.saved_games.state.selected_slot!==saved.slot;i++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,saved.slot);const epoch=s.pause_menu.scene_epoch;s=await call({op:'saved_games',action:'activate'});assert(s.saved_games.state.confirming&&!s.restoring);await call({op:'saved_games',action:'activate'});s=await ready('menu-reloaded');assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(s.progress.clock,saved.data.clock);assert.equal(hash(read(savePath(profile,'auto'),1024*1024)),saved.sha256,'load changed exact source auto');return s;}
+  try{
+    await lease.take();deadline=Date.now()+600000;
+    let s=await startChild('hand:1','source-quick-cold-seat');assert(!s.game.boarding.play,'cold source resume was wrongly timed');assert.equal(s.progress.clock,derived.clock);assert(Math.hypot(s.game.car.x-initial[0],s.game.car.y-initial[1])<.003);const id=key(s.player_vehicle.id),parked=structuredClone(s.player_vehicle.parked.car);
+    await shot('cold-third','third');await shot('cold-eye','eye');await shot('cold-top','overhead');await call({op:'view',view:'third'});
+    s=await call({op:'interact'});valid(s);assert(s.game.driving&&s.game.boarding.play?.kind==='out'&&s.player_vehicle.phase==='Exiting','ordinary E exit was quick/substituted');assert.equal(key(s.player_vehicle.id),id);mark('actual-timed-exit-begun',s);await save();s=await waitFoot(id,'actual-same-id-vacant');assert(Math.hypot(s.game.car.x-parked.x,s.game.car.y-parked.y)<.01,'original Hatch replaced');s=await call({op:'view',view:'eye'});s=await step({},12);const empty=cabin(s,id).car,dx=empty.x-s.game.walker.x,dy=empty.y-s.game.walker.y;await shot('pedestrian-eye-empty-sedan','eye',{seated:false,aim:{yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:Math.max(-1.1,Math.min(.1,Math.atan2((empty.origin?.[2]??s.ground)+.8-s.camera.eye[1],Math.max(.1,Math.hypot(dx,dy)))))}});await call({op:'view',view:'third'});
+    s=await call({op:'interact'});valid(s);assert(!s.game.driving&&s.game.boarding.play?.kind==='in'&&s.player_vehicle.phase==='Entering','ordinary E entry skipped source transition');assert.equal(key(s.player_vehicle.id),id);mark('actual-entering-before-cancel',s);await save({onFoot:true});
+    s=await call({op:'interact'});valid(s);assert(!s.game.driving&&!s.game.boarding.play&&!s.player_vehicle.id,'cancel failed to return whole owner');assert(cabin(s,id)?.empty,'cancel lost real vacant body');mark('actual-entry-cancelled',s);
+    await step({throttle:-.2},6);s=await call({op:'interact'});assert(s.player_vehicle.phase==='Entering'&&!s.game.driving);s=await waitSeat(id,'timed-same-id-remounted');await shot('remounted-third','third');
+    const origin=[s.game.car.x,s.game.car.y];for(let n=0;n<240&&Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])<3;n+=4)s=await step({throttle:.25},4);assert(speed(s)>.2&&Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])>=3,'Physical throttle produced no motion');assert(s.game.car.travel.length===4&&s.game.car.travel.every(Number.isFinite)&&s.game.car.travel.some(v=>Math.abs(v)>.01),'actual driven wheel travel absent');const h=s.game.car.h;s=await step({throttle:.1,steer:.12},12);assert(Math.abs(wrap(s.game.car.h-h))>1e-5,'Physical steering produced no yaw');s=await stopBody();assert(Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])<9);await shot('physical-driven-third','third');
+    s=await call({op:'pause_menu',action:'toggle'});const frozen={car:s.game.car,clock:s.progress.clock,id:s.player_vehicle.id};s=await step({throttle:1},120);assert.deepEqual({car:s.game.car,clock:s.progress.clock,id:s.player_vehicle.id},frozen,'pause changed retained body/clock');await call({op:'pause_menu',action:'close'});mark('pause-retained',s);
+    const saved=await save();s=await menuLoad(saved);await shot('menu-reloaded-third','third');s=await call({op:'status'});const gen=s.graphics.generation,kept={car:s.game.car,id:s.player_vehicle.id,parked:s.player_vehicle.parked,clock:s.progress.clock,registration:s.player_vehicle.presentation.registration};await call({op:'gpu_destroy'});s=await ready('gpu-recreated');assert(s.graphics.generation>gen&&s.graphics.last_fault.callback.reason==='Destroyed');assert.deepEqual({car:s.game.car,id:s.player_vehicle.id,parked:s.player_vehicle.parked,clock:s.progress.clock,registration:s.player_vehicle.presentation.registration},kept,'GPU reset changed CPU owner/visual history');await shot('gpu-recreated-third','third');await retire();
+    s=await startChild(saved.slot,'fresh-source-quick-seat');assert.equal(s.progress.clock,saved.data.clock);assert(!s.game.boarding.play);assert.equal(s.player_vehicle.paint,saved.data.car.paint);assert(Math.hypot(...local(saved.data).map((v,i)=>v-[s.game.car.x,s.game.car.y][i]))<.003);await shot('fresh-third','third');await shot('fresh-eye','eye');await shot('fresh-top','overhead');await retire();assert.equal(hash(read(savePath(profile,'hand:1'),1024*1024)),derivedHash);assert.equal(hash(read(savePath(profile,saved.slot),1024*1024)),saved.sha256);passed=true;
+  }catch(e){error=e;}
+  finally{
+    try{
+      for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);}}
+      if(hash(read(savePath(seedProfile,seedSlot),1024*1024))!==seedHash){error??=Error('supplied seed profile changed');passed=false;}
+      passed=passed&&!error&&!aborted&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
+      json(join(out,'result.json'),{passed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'source-valid named petrol Sedan restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; preformed detail=true body only; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/variants reroll/dents',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
+    }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
+  }
+  if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source native Sedan lifecycle smoke: ${out}`);
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){await selfTest();console.log('Sedan source seed/status CPU self-test passed (no game/device).');}else await main();}
