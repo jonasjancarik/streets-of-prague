@@ -52,7 +52,8 @@ export async function selfTest(){
 }
 async function main(){
   const formedCheck=process.argv.includes('--formed-check');
-  assert(process.argv.slice(2).every(a=>a==='--formed-check'||/^--(?:seed-profile|seed-slot|near-traffic-cache|facade-cache|binary)=/.test(a)),'unsupported argument; fixed fast correctness only');
+  const cockpitCheck=process.argv.includes('--cockpit-check');
+  assert(process.argv.slice(2).every(a=>a==='--formed-check'||a==='--cockpit-check'||/^--(?:seed-profile|seed-slot|near-traffic-cache|facade-cache|binary)=/.test(a)),'unsupported argument; fixed fast correctness only');
   assert(option('seed-profile')&&option('near-traffic-cache'),'--seed-profile=DIR and --near-traffic-cache=FILE required');
   const seedProfile=resolve(root,option('seed-profile')),seedSlot=option('seed-slot')??'hand:1';assert(/^hand:\d+$/.test(seedSlot));
   const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seedHash=hash(seedRaw),seed=JSON.parse(seedRaw),derived=deriveSeed(seed);
@@ -92,6 +93,14 @@ async function main(){
     await call({op:'view',view});await call({op:'orbit',yaw:aim?.yaw??0,pitch:aim?.pitch??0});let s=await step({},24);
     const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=JSON.parse(read(join(out,`${label}.json`),4*1024*1024));valid(status);assert.deepEqual(m.game,status.game);const owner=p=>{const{presentation,...owned}=p;return owned;};assert.deepEqual(owner(m.player_vehicle),owner(status.player_vehicle));s={...status,...m};
     assert.equal(s.capture_samples,4);const d=s.capture_draw;assert(d&&s.near_traffic.ready,'actual source body display unavailable');
+    if(cockpitCheck){
+      const active=seated&&view==='eye',c=s.cockpit;
+      assert.equal(c?.profile,active?'NativeCockpit':null,'cockpit selection does not match actual seated view');
+      assert.equal(c.render.self_hidden,active);
+      assert.equal(c.render.original_hatch,false,'Sedan camera selected the parked original Hatch');
+      if(active){assert.equal(key(c.render.city),key(s.player_vehicle.id));assert.equal(s.camera.fov,55);assert.equal(s.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(Math.abs(c.local_eye[0]-.165)<1e-6&&Math.abs(c.local_eye[1]-1.28)<1e-6&&Math.abs(c.local_eye[2]+.4368)<1e-6,'source Sedan VR-seat anchor changed');}
+      else assert.equal(c.render.city,null,'city cockpit mask survived another view or exit');
+    }
     if(formedCheck){const f=s.near_traffic.formed_sedan;assert(f?.ready&&f.owns_source&&!f.gpu_error&&!f.cache_error,'complete formed Sedan family not ready');if(view==='overhead')assert.equal(d.formed_sedan_draws,0,'formed close body leaked into overhead');else assert(d.formed_sedan_draws>0&&d.formed_sedan_instances>0,'complete coachwork/glazing was not drawn');}
     if(seated){const p=validateSeated(s),v=p.presentation;assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[1]>0,'actual source close Sedan cohort absent');}}
     else {assert(!s.game.driving&&!s.player_vehicle.controlled&&view==='eye');const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}
@@ -121,7 +130,7 @@ async function main(){
       for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);}}
       if(hash(read(savePath(seedProfile,seedSlot),1024*1024))!==seedHash){error??=Error('supplied seed profile changed');passed=false;}
       passed=passed&&!error&&!aborted&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-      json(join(out,'result.json'),{passed,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'source-valid named petrol Sedan restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/variants reroll/dents',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
+      json(join(out,'result.json'),{passed,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,scope:'source-valid named petrol Sedan restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/variants reroll/dents',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,index_sha256:hash(indexRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
     }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
   }
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source native Sedan lifecycle smoke: ${out}`);

@@ -41,6 +41,7 @@ mod native_stream_wires;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
+mod native_vehicle_eye;
 mod native_wire_assets;
 mod navigation;
 mod presentation;
@@ -238,6 +239,17 @@ struct MenuCandidate {
     epoch: u32,
     written: bool,
 }
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CockpitBody {
+    OriginalHatch,
+    City(sop_core::city_identity::CityActorId),
+}
+#[derive(Clone, Copy)]
+struct Cockpit {
+    body: CockpitBody,
+    frame: native_vehicle_eye::Frame,
+}
 struct CityView<'a> {
     camera: Option<Camera>,
     width: u32,
@@ -245,6 +257,7 @@ struct CityView<'a> {
     street: bool,
     lamps_on: bool,
     weather: sop_core::weather::Conditions,
+    cockpit: Option<CockpitBody>,
     player: Option<&'a sop_render::near_city_cars::player::DrivenInstance>,
 }
 struct Gpu {
@@ -426,6 +439,8 @@ struct App {
     city_nearby: sop_world::streaming::NearbyTiles,
     city_waiting_graph: bool,
     eye_camera: sop_core::camera::EyeCamera,
+    cockpit: Option<Cockpit>,
+    cockpit_refusal: Option<native_vehicle_eye::Error>,
     eye_error: Option<&'static str>,
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
     sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
@@ -859,6 +874,7 @@ impl App {
                 camera: self.camera.context("returned cabin camera absent")?,
                 aspect: gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
                 view: sop_render::near_city_cars::NearView {
+                    cockpit: None,
                     street: self.game.view != View::Overhead,
                     reach: 30.,
                 },
@@ -957,12 +973,13 @@ impl App {
         if self.saved_games.is_open() {
             return match action {
                 PauseMenuAction::Sound => self.settings_action(AudioSettingsAction::Toggle),
+                PauseMenuAction::Language => Ok(()),
                 _ => self.saved_action(match action {
                     PauseMenuAction::Toggle | PauseMenuAction::Close => SavedGamesAction::Back,
                     PauseMenuAction::Up => SavedGamesAction::Up,
                     PauseMenuAction::Down => SavedGamesAction::Down,
                     PauseMenuAction::Activate => SavedGamesAction::Activate,
-                    PauseMenuAction::Sound => unreachable!(),
+                    PauseMenuAction::Sound | PauseMenuAction::Language => unreachable!(),
                 }),
             };
         }
@@ -983,6 +1000,7 @@ impl App {
                 PauseMenuAction::Down => Key::Down,
                 PauseMenuAction::Activate => Key::Activate,
                 PauseMenuAction::Sound => Key::Sound,
+                PauseMenuAction::Language => Key::Language,
                 PauseMenuAction::Toggle => unreachable!(),
             };
             match self.pause_menu.input(key, snapshot) {
@@ -1001,6 +1019,33 @@ impl App {
                     self.refresh_saved_catalog()?;
                 }
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
+                Action::Language => {
+                    use native_pause_menu::language::{Lang, Receipt, next};
+                    let language = next(self.pause_menu.status().language);
+                    self.pause_menu.set_language(language);
+                    self.saved_games.set_language(language);
+                    // Source language selection applies in memory even when
+                    // its independent canonical preference cannot be written.
+                    let receipt = match self.audio_preferences.profile_mode() {
+                        native_audio_preferences::ProfileMode::Disabled => Receipt::SessionOnly,
+                        native_audio_preferences::ProfileMode::Unavailable => Receipt::WriteFailed,
+                        native_audio_preferences::ProfileMode::Ready => {
+                            let value = match language {
+                                Lang::En => "en",
+                                Lang::Cs => "cs",
+                            };
+                            match sop_app::persistence::Storage::set_item(
+                                self.audio_preferences.radio_store(),
+                                "lang",
+                                value,
+                            ) {
+                                Ok(()) => Receipt::Stored,
+                                Err(_) => Receipt::WriteFailed,
+                            }
+                        }
+                    };
+                    self.pause_menu.report_language(receipt);
+                }
                 Action::Quit => self.request_exit(event_loop),
                 Action::Ignored | Action::Consumed => {}
             }
@@ -1045,10 +1090,11 @@ impl App {
         let serial = self.saved_serial;
         self.saved_io = Some((serial, Operation::Reading));
         let proxy = self.proxy.clone();
+        let language = self.pause_menu.status().language;
         self.runtime.spawn_blocking(move || {
             let _ = proxy.send_event(Event::SaveCatalog(
                 serial,
-                saves::catalog::read(&root, &area),
+                saves::catalog::read_with_language(&root, &area, language),
             ));
         });
         Ok(())
@@ -1484,6 +1530,8 @@ impl App {
         self.player_vehicle = Default::default();
         self.controlled_appearance = None;
         self.controlled_view.reset();
+        self.cockpit = None;
+        self.cockpit_refusal = None;
         self.foreground_bodies = None;
         self.original_hatch_pose = None;
         self.minimap.reset_scene();
@@ -3329,7 +3377,17 @@ impl App {
         let Some(gpu) = gpu else {
             return Ok(());
         };
+        // Clear the previous original-body mask before publishing any city
+        // cohort. Re-enable it only after that cohort clears its own city mask.
+        gpu.renderer.set_original_hatch_cockpit(false)?;
         if !gpu.renderer.city_cars_ready() {
+            anyhow::ensure!(
+                !matches!(view.cockpit, Some(CockpitBody::City(_))),
+                "city cockpit requires the actual prepared family"
+            );
+            if matches!(view.cockpit, Some(CockpitBody::OriginalHatch)) {
+                gpu.renderer.set_original_hatch_cockpit(true)?;
+            }
             return Ok(());
         }
         anyhow::ensure!(
@@ -3386,6 +3444,10 @@ impl App {
                 sop_render::near_city_cars::NearView {
                     street: view.street,
                     reach: 30.,
+                    cockpit: match view.cockpit {
+                        Some(CockpitBody::City(id)) => Some(id),
+                        _ => None,
+                    },
                 },
                 scratch,
                 view.player,
@@ -3408,8 +3470,15 @@ impl App {
                 }
                 gpu.renderer.update_near_city_drivers(driver_roles)?;
             }
+            if matches!(view.cockpit, Some(CockpitBody::OriginalHatch)) {
+                gpu.renderer.set_original_hatch_cockpit(true)?;
+            }
             return Ok(());
         }
+        anyhow::ensure!(
+            !matches!(view.cockpit, Some(CockpitBody::City(_))),
+            "city cockpit requires the actual near family"
+        );
         gpu.renderer.update_city_cars(
             camera,
             aspect,
@@ -3422,7 +3491,11 @@ impl App {
                     paint: p.paint,
                     model: p.transform.render_matrix(),
                 }),
-        )
+        )?;
+        if matches!(view.cockpit, Some(CockpitBody::OriginalHatch)) {
+            gpu.renderer.set_original_hatch_cockpit(true)?;
+        }
+        Ok(())
     }
     fn capture(&mut self, path: &Path) -> Result<()> {
         let dimensions = self
@@ -3437,6 +3510,7 @@ impl App {
             &mut self.near_instances,
             &mut self.traffic_driver_roles,
             CityView {
+                cockpit: self.cockpit.map(|c| c.body),
                 weather: self.progress.weather.conditions(),
                 player: self.controlled_view.packet(),
                 camera: self.camera,
@@ -3654,6 +3728,7 @@ impl App {
         record["hatch_active"] = r.hatch_active().into();
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
+        record["cockpit"] = self.cockpit_status();
         record["shared_lighting"] = self.lighting_status();
         record["retained_texture_bytes"] = r.retained_texture_bytes().into();
         record["capture_hdr_texture_bytes"] = source_capture_target
@@ -3747,6 +3822,62 @@ impl App {
             "render":self.gpu.as_ref().map(|g|g.renderer.city_avatar_status()),
             "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_buffer_bytes()),
             "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_texture_bytes())})
+    }
+    fn prepare_cockpit(
+        &self,
+        ground: &impl Ground,
+    ) -> Result<Option<Cockpit>, native_vehicle_eye::Error> {
+        use native_vehicle_eye::{Cabin, Error};
+        if self.game.view != View::Eye || !self.game.driving || self.game.boarding.play.is_some() {
+            return Ok(None);
+        }
+        let Some(gpu) = &self.gpu else {
+            return Err(Error::Unready);
+        };
+        if !ground.ready(self.game.car.x, self.game.car.y) {
+            return Err(Error::Unready);
+        }
+        // Same genuine actor transform as foreground rendering; no fitted
+        // avatar/skin matrix or substituted outside-tile height.
+        let bodies = self
+            .foreground_body_frame(ground)
+            .map_err(|_| Error::InvalidTransform)?;
+        let (body, transform, cabin) = if self.player_vehicle.city_id().is_some() {
+            let Some(city) = bodies.city_four_wheel else {
+                return Err(Error::UnsupportedBody);
+            };
+            if !matches!(city.role, presentation::ControlledRole::Seated) {
+                return Ok(None);
+            }
+            let cabin = self
+                .formed_sedan_source
+                .as_ref()
+                .filter(|s| gpu.renderer.formed_sedan_owns(s))
+                .map_or(Cabin::Unavailable, |s| Cabin::Sedan(s));
+            (CockpitBody::City(city.id), city.transform, cabin)
+        } else {
+            let cabin = self
+                .mvp
+                .as_ref()
+                .and_then(|m| m.formed_hatch.as_ref())
+                .filter(|_| gpu.renderer.hatch_active())
+                .map_or(Cabin::Unavailable, Cabin::Hatch);
+            (
+                CockpitBody::OriginalHatch,
+                bodies.frame.actors[1].transform,
+                cabin,
+            )
+        };
+        let frame = native_vehicle_eye::frame(&self.game, cabin, transform)?;
+        Ok(Some(Cockpit { body, frame }))
+    }
+    fn cockpit_status(&self) -> serde_json::Value {
+        serde_json::json!({"profile":self.cockpit.map(|_|native_vehicle_eye::PROFILE),
+            "body":self.cockpit.map(|c|c.body),"refusal":self.cockpit_refusal.map(|e|format!("{e:?}")),
+            "local_eye":self.cockpit.map(|c|c.frame.local_eye),
+            "hide_self":self.cockpit.is_some_and(|c|c.frame.visibility.hide_self),
+            "hide_own_glazing":self.cockpit.is_some_and(|c|c.frame.visibility.hide_own_glazing),
+            "render":self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())})
     }
     fn game_hud_status(&self) -> serde_json::Value {
         serde_json::json!({"language":self.pause_menu.status().language,
@@ -3854,7 +3985,39 @@ impl App {
             dt
         };
         self.follow_error = None;
-        if self.game.view == View::Third || (self.game.view == View::Eye && self.game.driving) {
+        let previous_cockpit = self.cockpit.take();
+        self.cockpit_refusal = None;
+        match self.prepare_cockpit(&world) {
+            Ok(cockpit) => self.cockpit = cockpit,
+            Err(
+                error @ (native_vehicle_eye::Error::Unready
+                | native_vehicle_eye::Error::UnsupportedBody
+                | native_vehicle_eye::Error::Inactive),
+            ) => {
+                self.cockpit_refusal = Some(error);
+            }
+            Err(error) => {
+                self.cockpit_refusal = Some(error);
+                self.cockpit = previous_cockpit;
+                self.camera = previous_camera;
+                return;
+            }
+        }
+        if previous_cockpit.is_some()
+            && self.cockpit.is_none()
+            && let Err(error) = self.native_follow.reset()
+        {
+            self.follow_error = Some(error);
+            self.cockpit = previous_cockpit;
+            self.camera = previous_camera;
+            return;
+        }
+        if let Some(cockpit) = self.cockpit {
+            self.native_follow.rest();
+            self.camera = Some(cockpit.frame.camera);
+        } else if self.game.view == View::Third
+            || (self.game.view == View::Eye && self.game.driving)
+        {
             match self
                 .native_follow
                 .frame(&mut self.game, &world, previous_camera, camera_dt)
@@ -4063,6 +4226,10 @@ impl App {
                         camera: self.camera.context("controlled body camera absent")?,
                         aspect: gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
                         view: sop_render::near_city_cars::NearView {
+                            cockpit: match self.cockpit.map(|c| c.body) {
+                                Some(CockpitBody::City(id)) => Some(id),
+                                _ => None,
+                            },
                             street: self.game.view != View::Overhead,
                             reach: 30.,
                         },
@@ -4528,6 +4695,7 @@ impl App {
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["wires"] = self.wires_status();
             value["game_hud"] = self.game_hud_status();
+            value["cockpit"] = self.cockpit_status();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_displays_ready(),"gpu_bytes":gpu.renderer.retained_native_display_bytes(),"chunks":gpu.renderer.world_display_chunks(),
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
@@ -5531,6 +5699,7 @@ impl ApplicationHandler<Event> for App {
                                 KeyCode::ArrowUp => Some(PauseMenuAction::Up),
                                 KeyCode::ArrowDown => Some(PauseMenuAction::Down),
                                 KeyCode::Enter => Some(PauseMenuAction::Activate),
+                                KeyCode::KeyL => Some(PauseMenuAction::Language),
                                 _ => None,
                             };
                             if let Some(action) = action
@@ -5894,6 +6063,7 @@ impl ApplicationHandler<Event> for App {
                     &mut self.near_instances,
                     &mut self.traffic_driver_roles,
                     CityView {
+                        cockpit: self.cockpit.map(|c| c.body),
                         weather: self.progress.weather.conditions(),
                         player: self.controlled_view.packet(),
                         camera: self.camera,
@@ -6603,6 +6773,8 @@ fn main() -> Result<()> {
             .expect("bounded city nearby tiles"),
         city_waiting_graph: false,
         eye_camera: Default::default(),
+        cockpit: None,
+        cockpit_refusal: None,
         eye_error: None,
         lighting_state: None,
         sky_state: None,

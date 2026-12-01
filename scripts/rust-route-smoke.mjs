@@ -23,6 +23,7 @@ const fast = process.argv.includes('--fast');
 const radioCheck = process.argv.includes('--radio-check');
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 const wireCheck = process.argv.includes('--wire-check');
+const cockpitCheck = process.argv.includes('--cockpit-check');
 const menuLang = option('menu-lang');
 const seedProfile = option('seed-profile');
 assert(!menuLang || menuLang === 'cs', 'this observer supports a canonical Czech menu preference');
@@ -33,10 +34,6 @@ const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${pro
 assert(!existsSync(out), 'fresh evidence only');
 mkdirSync(out, {recursive: true});
 const profile = join(out, 'profile');
-if(menuLang) {
-  mkdirSync(profile);
-  writeFileSync(join(profile,'kv-6c616e67.json'),menuLang); // Actual localStorage lang string, in this fresh owned profile only.
-}
 let seedHash;
 if(seedProfile) {
   const raw=readFileSync(join(resolve(root,seedProfile),'kv-736176653a68616e643a31.json'));
@@ -66,7 +63,7 @@ function record(label, s = last) {
     ground: {ready: s.ground_ready, blocked: s.blocked, height: s.ground},
     follow: s.follow_camera, settings: s.audio_settings, audio: {device: s.audio.device,
       on: s.audio_on, context: s.audio_context, foreground: s.audio.foreground_submission},
-    preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material, wires: s.wires,
+    preferences: s.audio_preferences, facades: s.facades, stone_material: s.stone_material, wires: s.wires, cockpit:s.cockpit,
     save: s.save, progress: s.progress});
 }
 const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walker.x, s.game.walker.y];
@@ -146,6 +143,19 @@ async function start(extra = []) {
   }
   assert(a.confirmed, 'owned child did not confirm its dynamic API port');
   let s = await ready(extra.length ? 'reload-ready' : 'cold-ready');
+  if(menuLang&&s.pause_menu.state.language!==menuLang) {
+    const before={clock:s.progress.clock,elapsed:s.game.elapsed};
+    await call({op:'pause_menu',action:'toggle'});
+    s=await call({op:'pause_menu',action:'language'}); // Same action as ordinary paused L.
+    assert(s.game.paused&&s.pause_menu.state.language===menuLang);
+    assert.equal(String(s.pause_menu.state.language_receipt).toLowerCase(),'stored');
+    assert.deepEqual({clock:s.progress.clock,elapsed:s.game.elapsed},before,'language choice advanced gameplay');
+    assert.equal(readFileSync(join(profile,'kv-6c616e67.json'),'utf8'),menuLang,'canonical language preference not stored');
+    await capture('language-choice-cs');
+    await call({op:'pause_menu',action:'close'});
+    s=await ready('language-selected-through-pause');
+    record('ordinary-language-choice-stored',s);
+  }
   if(!fast){
     s = await call({op: 'audio_start'}); // Same installed constructor gesture; no --mute.
     assert(s.audio.device && s.audio_context.present && s.audio_context.running,
@@ -207,6 +217,13 @@ async function capture(name, view) {
     assert(wireReady(captured),'standing source wires lost their real prepared tile/GPU owner');
     if(name==='wire-third')assert(captured.capture_draw.tram_wire_draws>0
       &&captured.capture_draw.tram_wire_triangles>0,'route capture has no actual wire draws');
+  }
+  if(cockpitCheck) {
+    const active=view==='eye'&&captured.game.driving,c=captured.cockpit;
+    assert.equal(c?.profile,active?'NativeCockpit':null);
+    assert.equal(c.render.original_hatch,active);assert.equal(c.render.self_hidden,active);
+    assert.equal(c.render.city,null,'original Hatch view selected a city body');
+    if(active){assert.equal(captured.camera.fov,55);assert.equal(captured.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(Math.abs(c.local_eye[0]+.04)<1e-6&&Math.abs(c.local_eye[1]-1.28)<1e-6&&Math.abs(c.local_eye[2]+.42)<1e-6,'source Hatch VR-seat anchor changed');}
   }
 }
 async function saved(name) {
@@ -497,7 +514,7 @@ try {
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
-    binary, binary_sha256: binaryHash, route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
+    binary, binary_sha256: binaryHash, route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));
   console.log(`Passed native playable Prague route, streamed Physical drive, settings and reload: ${out}`);

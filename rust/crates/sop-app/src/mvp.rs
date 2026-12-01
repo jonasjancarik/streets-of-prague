@@ -307,6 +307,7 @@ pub enum PauseMenuAction {
     Down,
     Activate,
     Sound,
+    Language,
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]

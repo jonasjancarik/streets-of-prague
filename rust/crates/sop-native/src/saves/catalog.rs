@@ -57,6 +57,10 @@ fn issue(error: &io::Error) -> Issue {
 }
 /// No live state or preference writes. FileStorage retains its regular-file,
 /// per-value cap and canonical key rules. Each directory is scanned once.
+#[allow(
+    dead_code,
+    reason = "Canonical stored-language reader remains the standalone catalog/migration API"
+)]
 pub fn read(root: &Path, area: &str) -> Catalog {
     read_inner(root, area, None)
 }
