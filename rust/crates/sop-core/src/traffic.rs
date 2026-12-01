@@ -252,11 +252,15 @@ enum CabinProvenance {
     RestoredPlayer,
     ContactReleasePending,
     SourceContactReleased,
+    SourceSharedBike,
 }
 #[path = "traffic/contact_release.rs"]
 mod contact_release;
 #[path = "traffic/player_factory.rs"]
 mod player_factory;
+#[path = "traffic/shared_bike_factory.rs"]
+mod shared_bike_factory;
+pub use shared_bike_factory::StockAdoptionError;
 
 /// One body and one lease. Host release/loose transfer moves this value intact.
 #[derive(Debug)]

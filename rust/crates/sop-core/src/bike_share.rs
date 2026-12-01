@@ -2,6 +2,8 @@
 //! scene lifecycle remain actual host owners; no movement or actor is created.
 use crate::pricing::{PricingPlan, rental_cost};
 use std::sync::Arc;
+mod stock;
+pub use stock::{StockRequest, StockWorld, StockedBike, Stocking};
 pub const WEEK: f64 = 7. * 86400.;
 pub const MAX_RECORDS: usize = 1024;
 pub const MAX_STATION_BYTES: usize = 256;
@@ -16,6 +18,7 @@ pub enum Error {
     Limit,
     Stale,
     Unaffordable,
+    Unready,
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Rental {

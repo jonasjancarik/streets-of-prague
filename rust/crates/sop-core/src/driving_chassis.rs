@@ -203,6 +203,8 @@ pub(super) struct BodyWire {
     #[serde(flatten)]
     chassis: Chassis,
     #[serde(default)]
+    share: Option<crate::bike_share::Share>,
+    #[serde(default)]
     rider: Option<crate::crowd::Look>,
     #[serde(default)]
     courier: Option<super::CourierColour>,
@@ -234,6 +236,15 @@ pub(super) struct BodyWire {
 impl TryFrom<BodyWire> for super::Car {
     type Error = &'static str;
     fn try_from(w: BodyWire) -> Result<Self, Self::Error> {
+        if w.share.as_ref().is_some_and(|s| {
+            !matches!(w.chassis, Chassis::TwoWheel(two_wheel::Kind::Bike, _))
+                || s.system >= 16
+                || s.station.as_ref().is_some_and(|id| {
+                    id.is_empty() || id.len() > crate::bike_share::MAX_STATION_BYTES
+                })
+        }) {
+            return Err("source share requires a valid bike station association");
+        }
         if (w.rider.is_some() || w.courier.is_some()) && !matches!(w.chassis, Chassis::TwoWheel(..))
         {
             return Err("rider/box requires a two-wheel chassis");
@@ -274,6 +285,7 @@ impl TryFrom<BodyWire> for super::Car {
             return Err("vehicle geometry does not match its selected source chassis");
         }
         let mut c = Self::body(w.chassis, geometry, w.x, w.y, w.h);
+        c.share = w.share;
         c.rider = w.rider;
         c.courier = w.courier;
         c.burnt = w.burnt;

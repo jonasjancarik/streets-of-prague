@@ -105,3 +105,25 @@ same-ID remount, then ordinary return within strict25m of the same system and
 exact Wallet/banner receipt. Complete the rental before the F5/menu/fresh/GPU
 lifecycle check. Never inject an actor, alter coordinates/clock, reroll stock or
 replace a refused target. Device and performance qualification remain separate.
+
+## Stocking constructor and linear admission
+
+`bike_share::Stocking` ports `src/bikeshare.ts`'s side-clearance, loose overlap,
+heading/paint draw order and twelve actual outline probes. Its real-world
+callbacks distinguish unavailable support from known blocked/road cells. An
+unavailable footprint retains the same constructed pending bike; it never draws
+another heading or paint on retry. Only a completed attempt yields the private
+`StockedBike` proof. No actor, movement, or native readiness is created here.
+
+`CityVehicle::from_stocked_bike` consumes that proof and actual finite support,
+then reserves the existing body budget and one city lease. A resource refusal
+returns the exact proof/body/support intact. The genuine transient `Car.share`
+association and private SourceSharedBike provenance follow parts/join through
+mount and leave. Source SaveData still deliberately omits share/rentals; this
+runtime field is not a persisted rental. No restored-player vacancy is invented.
+
+Focused CPU checks include unchanged TypeScript factory execution (real shipped
+figures kit, no renderer) for constructor draw/sample order, interrupted footprint
+continuation, resource refusal and exact lease retirement. Native station
+stocking, rent/leave, application admission and the ordinary observer remain the
+next required integration slices; this checkpoint alone admits no live bikes.

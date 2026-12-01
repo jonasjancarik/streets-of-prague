@@ -100,6 +100,10 @@ impl CourierColour {
 pub struct Car {
     #[serde(flatten)]
     chassis: Chassis,
+    /// Source transient rental association. Source SaveData deliberately omits
+    /// this; it follows the actual body through ordinary mounting and leaving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<crate::bike_share::Share>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rider: Option<crate::crowd::Look>,
     /// Assigned only by the actual close-rider claim order. Transient like the
@@ -317,6 +321,7 @@ impl Car {
     ) -> Self {
         Self {
             chassis,
+            share: None,
             rider: None,
             rider_seed: None,
             cycle_animation: None,
