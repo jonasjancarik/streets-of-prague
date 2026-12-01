@@ -1254,6 +1254,85 @@ mod tests {
         }
     }
     #[test]
+    fn actual_coupe_controls_keep_flat6_frame_and_pcm_without_a_device() {
+        use sop_core::{
+            driving::{Car, Controls},
+            play::{Game, Ground},
+            vehicle::{self, FourWheelClass},
+        };
+        struct Floor;
+        impl Ground for Floor {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+        }
+        let mut game = Game::default();
+        game.driving = true;
+        game.car = Car::from_profile(
+            vehicle::profile(FourWheelClass::Coupe, Some("Kronberg|Silhouette|3.0 S")).unwrap(),
+            0.,
+            0.,
+            0.,
+        )
+        .unwrap();
+        let (mut host, mut mixer) = Foreground::new(7);
+        host.set_state(gate(true), false);
+        let mut sum = 0.;
+        let mut peak = 0.0f64;
+        let mut samples = 0;
+        let mut moving = false;
+        for step in 0..360 {
+            let input = Controls {
+                throttle: match step {
+                    0..60 => 0.,
+                    60..240 => 0.55,
+                    240..300 => -0.9,
+                    _ => 0.,
+                },
+                ..Default::default()
+            };
+            game.tick(&Floor, input, 1. / 60.);
+            let f = crate::native_audio::foreground(&game, input, 42, 1. / 60.);
+            let actor = f.actor.unwrap();
+            assert_eq!(actor.key, 42);
+            assert_eq!(actor.kind, EngineKind::Flat6);
+            assert_eq!(actor.vmax, 58.);
+            assert_eq!(actor.speed, game.car.speed());
+            assert_eq!(actor.forward_speed, game.car.forward());
+            assert_eq!(f.throttle, input.throttle);
+            assert_eq!(f.surface, None);
+            assert_eq!(f.wet, None);
+            assert!(matches!(
+                host.submit(f),
+                Submission::Queued { tyres_ready: false }
+            ));
+            for _ in 0..735 {
+                let v = f64::from(mixer.sample());
+                assert!(v.is_finite());
+                sum += v * v;
+                peak = peak.max(v.abs());
+                samples += 1;
+            }
+            let engines: Vec<_> = mixer.dsp.engines.iter().flatten().collect();
+            assert_eq!(engines.len(), 1);
+            assert_eq!(engines[0].key, 42);
+            assert_eq!(engines[0].kind, EngineKind::Flat6);
+            moving |= game.car.speed() > 1.;
+        }
+        let rms = (sum / f64::from(samples)).sqrt();
+        assert!(moving && game.distance_driven > 1.);
+        assert!(rms > 1e-6 && peak > rms && peak < 1.);
+        assert_eq!(host.stats().unsupported, 0);
+        println!(
+            "Actual Coupe direct-foreground PCM: {samples} samples, RMS {:.4} dBFS, peak {:.4} dBFS; no device/LUFS/full-mixer equivalence claim",
+            20. * rms.log10(),
+            20. * peak.log10()
+        );
+    }
+    #[test]
     fn source_identity_lookup_and_explicit_admission_gates() {
         assert_eq!(engine_kind("hatch", None), EngineKind::Petrol);
         assert_eq!(engine_kind("van", Some("hatch")), EngineKind::Van);

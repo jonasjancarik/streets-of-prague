@@ -4,9 +4,9 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import ts from 'typescript';
 import {loadModels,carModule as C} from './offline-city.mjs';
-const option=process.argv.slice(2);assert(option.length<=1&&option.every(a=>/^--class=(suv|estate)$/.test(a)),'optional --class=suv|estate only');
+const option=process.argv.slice(2);assert(option.length<=1&&option.every(a=>/^--class=(suv|estate|coupe)$/.test(a)),'optional --class=suv|estate|coupe only');
 const kind=option[0]?.slice(8)??'suv';
-const expected={suv:{count:7,first:'Schade|Vexa|1.5 T'},estate:{count:3,first:'Schade|Avanta Kombi|1.4 T'}}[kind];
+const expected={suv:{count:7,first:'Schade|Vexa|1.5 T'},estate:{count:3,first:'Schade|Avanta Kombi|1.4 T'},coupe:{id:'flat6',count:1,first:'Kronberg|Silhouette|3.0 S'}}[kind];
 await loadModels();
 const source=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
@@ -22,7 +22,7 @@ function car(n){
 }
 car(capture);assert.ok(expression,'actual source capture.car');
 const encode=new Function('c',`return JSON.stringify(${expression.getText(ast)})`);
-const variants=C.VARIANTS[kind].filter(v=>v.id===kind);
+const variants=C.VARIANTS[kind].filter(v=>v.id===(expected.id??kind));
 assert.equal(variants.length,expected.count);
 assert.equal(`${variants[0].make}|${variants[0].model}|${variants[0].engine}`,expected.first);
 const cases=[];

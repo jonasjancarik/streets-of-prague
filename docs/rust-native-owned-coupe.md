@@ -1,0 +1,90 @@
+# Native owned Coupe checkpoint
+
+Only the actual named default-body source Coupe is admitted:
+`Kronberg|Silhouette|3.0 S`, with catalogue engine ID `flat6`.
+Null/base Coupe, unknown names, other engine IDs and body styles remain unavailable.
+The existing checked profile/spec/axles/toughness/doors, private vacancy proof,
+linear City lease, reserved return slot and common source GetIn paths are reused.
+There is no new driving/boarding controller or handling selection; player handling
+remains Physical.
+
+## Genuine engine path
+
+The existing native foreground producer reads the actual Car's variant ID before
+its logical type. `flat6` maps directly to `EngineKind::Flat6`; it is not aliased to
+Petrol. The retained native specification preserves the source 820 rpm idle,
+7200 redline, six cylinders, six gear ratios, roughness .009 and flat-six voice
+harmonics/tone/load/shift/roar parameters. The existing prepared DSP bank includes
+that family. Production DSP, mixer, gains, clocks and APIs are unchanged.
+
+A focused CPU test creates the actual Coupe profile, runs six seconds of ordinary
+Physical idle/throttle/brake/coast controls, passes each actual native foreground
+frame to the retained DSP and checks the same key remains Flat6. It copies real
+vmax58 and motion, leaves absent road/wet inputs absent, and renders 264,600 finite,
+non-silent direct-foreground samples. Its RMS is -39.6322 dBFS and peak -33.1775
+dBFS under the existing test master. These are raw PCM checks, not LUFS,
+full-mixer/sample identity, perceived loudness or device acceptance. Root owns
+normal-speed unmuted listening/device qualification.
+
+## Constructor, capture and cold scene
+
+The existing actual-source checker gains the explicit Coupe case:
+
+```powershell
+node scripts/check-rust-owned-suv-source.mjs --class=coupe
+```
+
+It loads the actual authored models, executes the original Car constructor and
+setVariant, and extracts/executes the original main.capture car expression.
+The sole Coupe case consumes two constructor RNG draws and leaves ram/box/radio
+undefined. The captured source object at damage8.5 is:
+
+```json
+{"type":"coupe","paint":"#12AbEF","variant":"Kronberg|Silhouette|3.0 S","damage":8.5,"broken":0,"blows":[]}
+```
+
+Native capture preserves those omissions, exact variant and actual damage,
+broken/blows, logical radio and opaque source siblings. Faithful live damage can
+be saved; unsupported cold dent deformation remains a refusal before identity or
+auto mutation. Generic detach or an occupied traffic agent does not prove vacancy.
+The original Hatch remains a separate real body throughout owned Coupe use.
+
+BodyContext carries the actual Coupe class. Cold scene admission requires its
+actual far/near geometry, cabin and SELF fits. Near class index is4. No Sedan/Hatch
+model/driver substitution or renderer change is supplied. NativeCockpit does not
+support Coupe: seated Eye retains the declared chase fallback and no cockpit masks.
+
+## Reusable ordinary-control observer
+
+```powershell
+node scripts/rust-sedan-smoke.mjs --vehicle=coupe `
+  --seed-profile=docs/evidence/rust-traffic-smoke/1796071307065-18068/profile `
+  --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin `
+  --facade-cache=.codex-attachments/cache/facade-route
+```
+
+The observer checks exact `flat6` rather than inferring the engine from class
+`coupe`, omittedram, actual near class4 and the established same-ID timed
+exit/walk/cancel/remount, short Physical motion/wheels, source save/menu/fresh load,
+pause and GPU lifecycle. Existing Sedan NAME/default observer behavior is retained;
+formed/cockpit flags remain Sedan-only. The ordinary pedestrian review uses the
+existing controls and actual body/door positions. Fast muted correctness does not
+qualify audible flat-six output.
+
+No new source corpus, source assets, native Main, world, renderer or Cargo changes
+are part of this lane. Live play, TPV/pedestrian Eye/overhead image acceptance and
+normal-speed audio remain Root's separate checks.
+## CPU result
+
+The sole actual Coupe constructor/capture case passes, preserving source file
+hashes `src/car.ts`:
+`51814db2120f636339c6bee408e4dc0afc82e4d31021f4c18c007157170f4d5b`
+and `src/main.ts`:
+`37f8ab16354985148334035ba8b951e5a123be1a176f6d68b59816c5acbb9c03`.
+The reusable observer's actual source-validator self-test passes all five admitted
+four-wheel families. Core factory checks pass (5), shared timed-owner checks pass
+(11), and the actual near-cache cold carrier passes all42 checks including
+Sedan/Van/SUV/Estate/Coupe, source refusal, exact auto and permitted NTFS atomic
+import behavior. The retained cabin/seat/history check passes across all five
+classes. All six source foreground-control/PCM/hold/queue checks pass, and strict
+native all-target Clippy is clean. No game/device/GPU process is launched.

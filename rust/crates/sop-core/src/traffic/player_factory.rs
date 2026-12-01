@@ -15,7 +15,8 @@ impl CityVehicle {
     /// Exact profile admission shared by live ownership and cold restore. Sedan
     /// None is an explicit NativeProfile; Van None is its genuine source base
     /// (the source has no VARIANTS.van). SUV/Estate require exact named id=suv /
-    /// id=estate profiles. None admits an unknown named variant.
+    /// id=estate profiles; Coupe requires its actual named flat6. Unknown names
+    /// never repair to a base profile.
     pub fn supported_player_four_wheel(car: &Car) -> bool {
         let Some(c) = car.four_wheel() else {
             return false;
@@ -26,6 +27,7 @@ impl CityVehicle {
                 FourWheelClass::Van => c.variant.is_none(),
                 FourWheelClass::Suv => c.variant.as_ref().is_some_and(|v| v.id == "suv"),
                 FourWheelClass::Estate => c.variant.as_ref().is_some_and(|v| v.id == "estate"),
+                FourWheelClass::Coupe => c.variant.as_ref().is_some_and(|v| v.id == "flat6"),
                 _ => false,
             }
         {
@@ -260,6 +262,7 @@ mod tests {
                     FourWheelClass::Van => p.variant.is_none(),
                     FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
                     FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
+                    FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
                     _ => false,
                 };
             let c = Car::from_profile(p, 0., 0., 0.).unwrap();

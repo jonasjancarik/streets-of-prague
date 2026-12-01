@@ -1,4 +1,4 @@
-//! Source save fields for the bounded actual controlled Sedan/Van/SUV/Estate profiles. Native
+//! Source save fields for the admitted actual controlled four-wheel profiles. Native
 //! ownership/readiness/visible vacancy are separate from save-data acceptance.
 #![allow(dead_code, reason = "Owned Sedan host integration lands separately")]
 use super::{NativeCar, Session, Snapshot};
@@ -23,7 +23,7 @@ pub struct Restored {
     pub support: Support,
     pub paint: String,
 }
-/// Source base Van and named ordinary SUV/Estate have undefined c.ram. Preserve
+/// Source base Van and named ordinary SUV/Estate/Coupe have undefined c.ram. Preserve
 /// actual damage/blows and all opaque siblings while matching JSON omission.
 pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
     let raw = data
@@ -35,7 +35,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("van" | "suv" | "estate")
+            Some("van" | "suv" | "estate" | "coupe")
         ),
         "captured ordinary type mismatch"
     );
@@ -48,7 +48,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
 }
 /// No constructor RNG is invented. Sedan None is the existing explicit native
 /// base profile. Van None is its genuine source base (no VARIANTS.van exists).
-/// SUV/Estate accept only their actual named id=suv / id=estate catalogue records.
+/// Named SUV/Estate/Coupe require their actual suv/estate/flat6 catalogue records.
 pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
     ensure!(
         matches!(
@@ -57,6 +57,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 | FourWheelClass::Van
                 | FourWheelClass::Suv
                 | FourWheelClass::Estate
+                | FourWheelClass::Coupe
         ),
         "owned four-wheel class is not prepared"
     );
@@ -68,6 +69,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 FourWheelClass::Van => p.variant.is_none(),
                 FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
                 FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
+                FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
                 _ => false,
             },
         "saved four-wheel engine/body is not prepared"
@@ -119,6 +121,7 @@ pub(super) fn read(
         "van" => FourWheelClass::Van,
         "suv" => FourWheelClass::Suv,
         "estate" => FourWheelClass::Estate,
+        "coupe" => FourWheelClass::Coupe,
         _ => return Ok(None),
     };
     ensure!(

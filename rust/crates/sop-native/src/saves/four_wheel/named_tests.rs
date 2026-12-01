@@ -59,6 +59,15 @@ fn all_three_source_named_estates_capture_undefined_ram_and_restore_exact_profil
         "Schade|Avanta Kombi|1.4 T",
     );
 }
+#[test]
+fn source_named_coupe_keeps_flat6_profile_and_undefined_ram_on_exact_capture_restore() {
+    captures(
+        FourWheelClass::Coupe,
+        "flat6",
+        1,
+        "Kronberg|Silhouette|3.0 S",
+    );
+}
 fn captures(class: FourWheelClass, id: &str, expected: usize, first: &str) {
     let profiles: Vec<_> = vehicle::profiles()
         .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id == id))
@@ -75,7 +84,7 @@ fn captures(class: FourWheelClass, id: &str, expected: usize, first: &str) {
         assert_eq!(
             data.field_value(&["car"]).unwrap(),
             Some(
-                json!({"type":id,"paint":"#12AbEF","variant":name,"damage":8.5,"broken":0,"blows":[]})
+                json!({"type":class.body_key(),"paint":"#12AbEF","variant":name,"damage":8.5,"broken":0,"blows":[]})
             )
         );
         let data = Arc::new(
@@ -130,6 +139,10 @@ fn estate_null_other_engine_or_deformation_refuses_without_rewriting_source_or_a
         "estate",
         "Schade|Avanta Kombi|1.4 T",
     );
+}
+#[test]
+fn coupe_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+    refusals(FourWheelClass::Coupe, "flat6", "Kronberg|Silhouette|3.0 S");
 }
 fn refusals(class: FourWheelClass, id: &str, first: &str) {
     let root = root();
