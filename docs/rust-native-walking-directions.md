@@ -81,3 +81,18 @@ live ordinary exit/walk/deadline validation belongs to the application lane.
 Focused cases also check actual support level 1, normal grounded-false support,
 missing graph vs missing support vs blocked goal, outside points, unchanged Game
 and graph revision, shared-budget refusal and output lease retirement.
+
+## Application connection
+
+The opt-in native command is `walk_route {x,y}`. Main derives the start from the
+actual on-foot Game and GroundView, leaves the classic unqualified goal level
+omitted (`None`), serializes the checked reply and adds ordinary status. Driving,
+boarding, flight and load/quit transitions cannot masquerade as an on-foot query.
+This command performs no I/O, movement or gameplay-clock/RNG update.
+
+The existing bounded metadata-interest service now follows the actual walker
+as well as the occupied car while a real mission target exists. This keeps the
+same graphs, budget and cancellation owner; no far terrain is demanded merely
+to obtain walking directions. The assembled native checks and shared Wasm
+compilation pass. Actual ordinary exit, pedestrian delivery and remount remain
+live-scenario gates, not consequences of the CPU route proof.

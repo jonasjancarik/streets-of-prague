@@ -1,5 +1,7 @@
 //! Explicit CPU-only actual-source-asset transaction checks, no device/window.
 #![allow(dead_code, unused_imports)]
+#[path = "../src/native_bag_placement.rs"]
+mod native_bag_placement;
 #[path = "../src/native_crowd.rs"]
 mod native_crowd;
 #[path = "../src/native_four_wheel_scene.rs"]

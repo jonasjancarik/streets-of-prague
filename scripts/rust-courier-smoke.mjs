@@ -118,6 +118,7 @@ export async function main(argv){
     const exit=[s.game.walker.x,s.game.walker.y],c=s.game.car,w=s.game.walker,dx=w.x-c.x,dy=w.y-c.y,d=Math.hypot(dx,dy);assert(d>.1);
     const away=[w.x+dx/d*3,w.y+dy/d*3];await walk(away);s=await shot('courier-orange-back-third','third');carry(s,colour);
     assert(s.capture_draw.carried_bag_draws>0&&s.capture_draw.carried_bag_instances===1,'actual carried orange geometry was not submitted');
+    s=await shot('courier-orange-back-top','overhead');carry(s,colour);
     const prior=new Set(s.cycles.contacts.bags.map(b=>b.bag_id)),dropFrom=[s.game.walker.x,s.game.walker.y],h=s.game.walker.h;
     s=await call({op:'interact'});carry(s,null);assert(!s.game.driving&&!s.game.boarding.play,'E selected vehicle instead of genuine putdown');
     const fresh=s.cycles.contacts.bags.filter(b=>!prior.has(b.bag_id)&&b.colour===colour);assert.equal(fresh.length,1,'real orange ground bag lease absent/ambiguous');const bag=fresh[0];
@@ -127,9 +128,11 @@ export async function main(argv){
     // center (.17*SCALE), without changing camera height or box geometry.
     s=await walk([dropFrom[0]-Math.cos(h),dropFrom[1]-Math.sin(h)],.08);
     const reviewWalker=s.game.walker,eye=s.camera.eye,yaw=wrap(Math.atan2(bag.y-reviewWalker.y,bag.x-reviewWalker.x)-reviewWalker.h);
-    const pitch=Math.max(-.65,Math.min(.2,Math.atan2(bag.height+.17*1.35-eye[1],Math.hypot(bag.x-eye[0],bag.y+eye[2]))));
+    const figureUnits=s.detailed_avatar?.prepared&&s.detailed_avatar.gpu_ready&&s.detailed_avatar.street_view?1:1.35;
+    const pitch=Math.max(-.65,Math.min(.2,Math.atan2(bag.height+.17*figureUnits-eye[1],Math.hypot(bag.x-eye[0],bag.y+eye[2]))));
     s=await shot('courier-orange-ground-eye','eye',{yaw,pitch});assert(s.capture_draw.ground_bag_draws>0);
     assert(Math.hypot(bag.x-s.game.walker.x,bag.y-s.game.walker.y)<2,'ordinary review moved outside Source bag pickup reach');
+    s=await shot('courier-orange-ground-top','overhead');
     await call({op:'interact'});s=await call({op:'status'});carry(s,colour);
     assert(!s.cycles.contacts.bags.some(b=>b.bag_id===bag.bag_id),'pickup duplicated retained ground bag');await walk(exit);s=await board();
     mark('courier-ordinary-putdown-pickup-remount',s);return {performed:true,exit,away,bag,source_offset:.7};

@@ -1,4 +1,7 @@
 #[allow(dead_code)]
+#[path = "../src/native_bag_placement.rs"]
+mod native_bag_placement;
+#[allow(dead_code)]
 #[path = "../src/native_people_view.rs"]
 mod native_people_view;
 // Compile only the additive child; integration owner wires Main separately.
@@ -172,6 +175,7 @@ mod native_cycle_view {
                     near: 0.1,
                 },
                 street: true,
+                bag_life_size: false,
                 car_reach: 30.,
                 avatar_reach: 36.,
                 night: false,
@@ -382,6 +386,22 @@ mod native_cycle_view {
             v.update(&a.model, [], bags.list(), 0.).unwrap();
             assert_eq!(v.bags[0].model[3], [3., 5.25, 4., 1.]);
             assert_eq!(v.bags[0].colour, CourierColour::Blue.into());
+            v.plan_claims(
+                [],
+                Input {
+                    bag_life_size: true,
+                    ..input()
+                },
+                ready(),
+            )
+            .unwrap();
+            v.finish_claims().unwrap();
+            v.update(&a.model, [], bags.list(), 0.).unwrap();
+            let picture = glam::Mat4::from_cols_array_2d(&v.bags[0].model);
+            assert!(
+                (picture.x_axis.length() - crate::native_bag_placement::BAG_SCALE as f32).abs() < 0.00001
+            );
+            assert_eq!(v.bags[0].model[3], [3., 5.25, 4., 1.]);
             let unready = Ready {
                 bags: false,
                 ..ready()

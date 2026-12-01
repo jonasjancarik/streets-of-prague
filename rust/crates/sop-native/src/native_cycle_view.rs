@@ -65,6 +65,8 @@ impl CycleAssets {
 pub struct Input {
     pub camera: Camera,
     pub street: bool,
+    /// Same actual modern-player presentation proof as the carried picture.
+    pub bag_life_size: bool,
     /// Actual selected source tier. High is car30/avatar36, supplied by Main.
     pub car_reach: f64,
     pub avatar_reach: f64,
@@ -73,6 +75,10 @@ pub struct Input {
 }
 impl Input {
     fn validate(self) -> Result<()> {
+        ensure!(
+            !self.bag_life_size || self.street,
+            "life-size bags require a street presentation"
+        );
         ensure!(
             self.camera
                 .eye
@@ -757,10 +763,13 @@ impl CycleView {
                 self.bags.push(ground_bags::Instance {
                     id: b.id,
                     colour: b.colour,
-                    model: (glam::DMat4::from_translation(glam::dvec3(b.x, b.height, -b.y))
-                        * glam::DMat4::from_rotation_y(b.heading))
-                    .as_mat4()
-                    .to_cols_array_2d(),
+                    model: crate::native_bag_placement::source_unit_matrix_f32(
+                        (glam::DMat4::from_translation(glam::dvec3(b.x, b.height, -b.y))
+                            * glam::DMat4::from_rotation_y(b.heading))
+                        .as_mat4()
+                        .to_cols_array_2d(),
+                        input.bag_life_size,
+                    )?,
                 });
             }
         }

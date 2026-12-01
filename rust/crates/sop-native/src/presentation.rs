@@ -38,6 +38,7 @@ pub fn carried_bag_instance(
     game: &Game,
     carried: &sop_core::driving::cycle::bags::Carried,
     frame: &ForegroundFrame,
+    actual_life_size: bool,
 ) -> Result<Option<sop_render::ground_bags::CarriedInstance>> {
     let actor = &frame.actors[0];
     let Some(colour) = carried.back().filter(|_| actor.visible && !game.driving) else {
@@ -57,6 +58,7 @@ pub fn carried_bag_instance(
     body.y_axis /= scale;
     body.z_axis /= scale;
     anyhow::ensure!(body.is_finite(), "nonfinite source walker body");
+    body = crate::native_bag_placement::source_unit_matrix(body, actual_life_size)?;
     Ok(Some(sop_render::ground_bags::CarriedInstance {
         colour,
         model: body.as_mat4().to_cols_array_2d(),

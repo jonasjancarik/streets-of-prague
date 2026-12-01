@@ -85,6 +85,17 @@ launcher receipt `1796125580005-40368` passes walking/driving and save/fresh res
 three clean processes, all five captures reviewed. Its outside-map offers and
 secondary platform/audio/performance gates remain explicit.
 
+Native `56126faa` (source `bb778877`) connects manual classic
+[Courier](rust-native-courier.md), bilingual job UI, the shared carried bag and
+exact Source counter/reputation capture. Actual receipt `1796128282049-44856`
+reaches the real pickup and passes ordinary orange parcel put-down/pickup/remount.
+It does not complete delivery: Anděl is 39.87 m beyond the real drivable endpoint
+and needs a genuine walking finish. The pickup controller records 370 collisions
+and 0.7247 damage; no collision-free driving claim follows. The carried-box view
+also exposes an attachment-height issue under review. No Courier reward, complete
+job, appearance or performance acceptance is claimed. Both failed attempts remain
+preserved while the real walking route and visible attachment are repaired.
+
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
 are recorded per test; do not assume the Újezd and Praha builds have the same date.
@@ -260,7 +271,7 @@ audio and performance qualifications keep normal timing.
 | 4 | In progress: native tile jobs, generation cancellation, bounded resident cache/uploads, indexed chunks, camera frustum visibility, labelled lattice/step-line sampling, declared TIN terrain, step-cut surfaces/walls, exact Canvas structure masks, required level grids, actor support, bridge slabs/parapets and tunnel bores/lining/portals | Finish complete base-grid parity, deck/tunnel surfacing, adaptive ground, remaining builders, countryside/PMTiles and long fresh-district/reuse tests |
 | 5 | In progress beyond MVP in the player and presentation worktrees; owned extraction boundary and camera module separation integrated | Complete on-foot actions, all vehicle classes with Physical handling, entry/theft/passengers, full cameras/interiors/mirrors, avatar animation/actions and inputs |
 | 6 | In progress: ordinary source traffic, one live walking civilian, optional cycle riders with real Moto ejection/Down person/courier box, shared identity, retained instancing, individual terrain holds, passing/horns, active/standing car contacts and person capsules/perching | Complete population/world inputs, close Bike/crank and wider rider coverage, moving-car injury scenarios, props, parking/signals, full crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
-| 7 | In progress: real scheduled bus data, nearby walking HUD and source StopSign with ordinary walking/menu/device-recovery receipt | Live buses/trams/other public transport, boarding, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
+| 7 | In progress: real scheduled bus data/StopSign, one live completed Taxi fare with exact saved progression, manual classic Courier connected through real pickup and bag interactions | Complete Courier delivery/appearance, other mission families, live buses/trams/other public transport, boarding, boats/flight, remaining fares/economy/factions, navigation and interruption/time-jump rules |
 | 8 | In progress: retained source foreground, installed stone/display/windows/joinery with real day/night native draws and recovery, base lighting, fog/dome, near traffic bodies/seated drivers, shared mixer, foreground/passing/horns and real in-car radio with saved stations | Remaining materials, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
 | 9 native | Source v1/v2 readers, atomic opt-in foot/hatch and owned Bike/Moto/named petrol Sedan/base Van saves including admitted damage/radio fields and opaque metadata, actual boarding-role captures, localized slot summaries, catalog/load/delete UI, connected pause/manual-save/in-session-load menu and portable Windows preview tooling | Remaining save fields/transitions, preference selection and complete localization, services, full input/lifecycle, clean-machine/release qualification, macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |

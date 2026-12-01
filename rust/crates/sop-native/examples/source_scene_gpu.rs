@@ -1,5 +1,8 @@
 //! Real device contracts and encoded background output; not performance parity.
 #[allow(dead_code)]
+#[path = "../src/native_bag_placement.rs"]
+mod native_bag_placement;
+#[allow(dead_code)]
 #[path = "../src/assets.rs"]
 mod assets;
 #[allow(dead_code)]

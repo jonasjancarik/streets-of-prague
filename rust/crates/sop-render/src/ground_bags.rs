@@ -27,12 +27,23 @@ fn colour_slot(colour: BagColour) -> usize {
         BagColour::Parcel => 3,
     }
 }
+// Source modern street figures use FIGURE_SIZE=1 rather than baked SCALE=1.35.
+// Admit these established presentation units, never an arbitrary object scale.
+fn picture_scale(m: glam::Mat4) -> Result<f32> {
+    let length = m.x_axis.length();
+    for scale in [1., 1. / 1.35] {
+        if (length - scale).abs() < 0.0001 {
+            return Ok(scale);
+        }
+    }
+    anyhow::bail!("bag picture has an unsupported source unit scale")
+}
 #[derive(Clone, Copy)]
 pub struct Instance {
     /// Actual Core bag ID, not a city actor identity.
     pub id: u64,
     pub colour: BagColour,
-    /// T(x,height,-y)*Ry(heading), no SCALE/FIGURE_SIZE. Source SCALE is baked.
+    /// T(x,height,-y)*Ry(heading), with the actual source figure-unit conversion.
     pub model: [[f32; 4]; 4],
 }
 #[derive(Clone, Copy)]
@@ -43,14 +54,16 @@ pub struct CarriedInstance {
 }
 fn validate_carried(instance: CarriedInstance) -> Result<()> {
     let m = crate::city_cycles::affine(instance.model)?;
+    let scale = picture_scale(m)?;
     let axes = [m.x_axis, m.y_axis, m.z_axis];
     ensure!(
-        axes.iter().all(|a| (a.length_squared() - 1.).abs() < 0.001)
+        axes.iter()
+            .all(|a| (a.length_squared() - scale * scale).abs() < 0.001)
             && m.x_axis.dot(m.y_axis).abs() < 0.001
             && m.x_axis.dot(m.z_axis).abs() < 0.001
             && m.y_axis.dot(m.z_axis).abs() < 0.001
-            && (m.determinant() - 1.).abs() < 0.001,
-        "carried bag expects the unscaled rigid walker body"
+            && (m.determinant() - scale.powi(3)).abs() < 0.001,
+        "carried bag expects the rigid walker body and source figure units"
     );
     Ok(())
 }
@@ -89,15 +102,17 @@ impl Frame {
         for i in instances {
             ensure!(i.id > 0, "ground bag ID is unset");
             let m = crate::city_cycles::affine(i.model)?;
-            // Source Bags never rotates out of Y or scales its baked picture.
+            let scale = picture_scale(m)?;
+            // Ground pictures retain Source Y-only rotation and figure units.
             ensure!(
-                m.y_axis == glam::Vec4::Y
+                m.y_axis.distance_squared(glam::Vec4::Y * scale) < 0.00000001
                     && m.x_axis.y == 0.
                     && m.z_axis.y == 0.
-                    && (m.x_axis.length_squared() - 1.).abs() < 0.001
-                    && (m.z_axis.length_squared() - 1.).abs() < 0.001
-                    && m.x_axis.dot(m.z_axis).abs() < 0.001,
-                "ground bag expects unscaled source T*Ry"
+                    && (m.x_axis.length_squared() - scale * scale).abs() < 0.001
+                    && (m.z_axis.length_squared() - scale * scale).abs() < 0.001
+                    && m.x_axis.dot(m.z_axis).abs() < 0.001
+                    && (m.determinant() - scale.powi(3)).abs() < 0.001,
+                "ground bag expects source T*Ry and the actual figure units"
             );
             self.ids.push(i.id);
         }
@@ -698,6 +713,19 @@ mod tests {
             model: matrix,
         };
         validate_carried(carried).unwrap();
+        let street = glam::Mat4::from_cols_array_2d(&matrix)
+            * glam::Mat4::from_scale(glam::Vec3::splat(1. / 1.35));
+        validate_carried(CarriedInstance {
+            colour: BagColour::Parcel,
+            model: street.to_cols_array_2d(),
+        })
+        .unwrap();
+        let mut ground = instance(1, BagColour::Parcel);
+        let unscaled = glam::Mat4::from_cols_array_2d(&ground.model);
+        ground.model =
+            (unscaled * glam::Mat4::from_scale(glam::Vec3::splat(1. / 1.35))).to_cols_array_2d();
+        assert_eq!(ground.model[3], unscaled.to_cols_array_2d()[3]);
+        Frame::new().prepare(&[ground]).unwrap();
         let mut frame = Frame::new();
         frame.status.carried_visible = true;
         frame.status.carried_colour = Some(carried.colour);

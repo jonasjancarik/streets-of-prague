@@ -290,6 +290,11 @@ pub enum Command {
         x: f64,
         y: f64,
     },
+    /// Read-only directions from the actual walker and installed walk graph.
+    WalkRoute {
+        x: f64,
+        y: f64,
+    },
     /// Read-only layer/height/collision probe; never repositions the player.
     Surface {
         x: f64,

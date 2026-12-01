@@ -78,3 +78,11 @@ unchanged roots/overhead matrices, bad/double-scale refusal and the head/shoulde
 bound above. All 3 pass, along with strict component Clippy, formatting and
 whitespace checks. No GPU/game or Root build is run by this lane. The original
 failed visual receipt remains a failure; new visual acceptance awaits Root's views.
+
+Root now applies the helper to both actual Foot and Ground consumers using the
+same street/life-size readiness proof. Renderer validation admits only proper
+uniform 1 or 1/1.35 units, preserving Ground Y-only rotation and positive winding.
+Four affected renderer checks, 20 native carrier cases and strict native/render
+all-target checks pass; shared app/render Wasm compilation also passes. The next
+owned-game capture must judge the repaired back, full ground Eye and normal
+overhead views before appearance acceptance.

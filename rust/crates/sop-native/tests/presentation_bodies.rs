@@ -1,4 +1,7 @@
 // Reuse the genuine source-spawn/linear-owner fixture; no Main/GPU admission.
+#[allow(dead_code)]
+#[path = "../src/native_bag_placement.rs"]
+mod native_bag_placement;
 include!("native_player_vehicle.rs");
 #[allow(dead_code, unused_imports)]
 #[path = "../src/presentation.rs"]
@@ -63,7 +66,7 @@ fn carried_picture_uses_unscaled_actual_body_and_hides_in_the_occupied_car() {
     let mut carried = Carried::default();
     carried.carry(Some(BagColour::Parcel));
     let frame = sop_core::presentation::try_extract(&game, &Flat).unwrap();
-    let instance = presentation::carried_bag_instance(&game, &carried, &frame)
+    let instance = presentation::carried_bag_instance(&game, &carried, &frame, false)
         .unwrap()
         .unwrap();
     let matrix = glam::Mat4::from_cols_array_2d(&instance.model);
@@ -75,9 +78,15 @@ fn carried_picture_uses_unscaled_actual_body_and_hides_in_the_occupied_car() {
         frame.actors[0].transform.render_matrix()[3]
     );
     assert_eq!(instance.colour, BagColour::Parcel);
+    let street = presentation::carried_bag_instance(&game, &carried, &frame, true)
+        .unwrap()
+        .unwrap();
+    let street = glam::Mat4::from_cols_array_2d(&street.model);
+    assert!((street.x_axis.length() - native_bag_placement::BAG_SCALE as f32).abs() < 0.00001);
+    assert_eq!(street.w_axis, matrix.w_axis);
     game.driving = true;
     assert!(
-        presentation::carried_bag_instance(&game, &carried, &frame)
+        presentation::carried_bag_instance(&game, &carried, &frame, true)
             .unwrap()
             .is_none()
     );

@@ -18,6 +18,9 @@ walker body, including support/jump and flight harness transforms. It shares the
 Source opaque Lambert pipeline and never receives an invented ground-bag ID.
 Avatar size adjustment is removed from this child attachment because Source
 already bakes SCALE into the bag geometry. The picture hides in an occupied car.
+The subsequent [life-size unit repair](rust-native-bag-placement.md) also applies
+the established street figure conversion to both carried and ground pictures.
+Overhead retains Source enlargement; geometry bytes and real bag state stay intact.
 
 The bank uses 25,920 GPU buffer bytes for eight meshes, 128 real ground poses and
 one carried pose. Updates reuse fixed storage; ground updates preserve the

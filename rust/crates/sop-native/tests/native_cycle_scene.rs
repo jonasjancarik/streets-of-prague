@@ -1,5 +1,7 @@
 //! Cold CPU transaction only. Real local source assets, no window/device/network.
 #![allow(dead_code, unused_imports)]
+#[path = "../src/native_bag_placement.rs"]
+mod native_bag_placement;
 #[path = "../src/native_crowd.rs"]
 mod native_crowd;
 #[path = "../src/native_cycle_scene.rs"]

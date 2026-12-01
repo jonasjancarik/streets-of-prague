@@ -33,6 +33,8 @@ mod native_mission_passenger;
 #[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
 mod native_mission_ready;
 mod native_mission_carry;
+mod native_mission_walk;
+mod native_bag_placement;
 #[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
 mod native_mission_runtime;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
@@ -4733,7 +4735,9 @@ impl App {
         };
         self.original_hatch_pose = Some((self.scene_epoch, bodies.frame.actors[1].transform));
         self.foreground_bodies = Some(bodies);
-        let carried = match presentation::carried_bag_instance(&self.game, &self.carried_bag, &bodies.frame) {
+        let bag_life_size = self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
+            && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.detailed_avatar_active());
+        let carried = match presentation::carried_bag_instance(&self.game, &self.carried_bag, &bodies.frame,bag_life_size) {
             Ok(instance) => instance,
             Err(error) => {
                 self.cycle_error = Some(format!("carried bag pose: {error:#}"));
@@ -5148,6 +5152,8 @@ impl App {
             native_cycle_view::Input {
                 camera,
                 street: self.game.view != View::Overhead,
+                bag_life_size: self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
+                    && gpu.renderer.detailed_avatar_active(),
                 car_reach: 30.,
                 avatar_reach: 36.,
                 night: self
@@ -5376,6 +5382,24 @@ impl App {
             };
             let mut status = self.execute_command(Command::Status, event_loop);
             status["drive_route"] = route;
+            return status;
+        }
+        if let Command::WalkRoute { x, y } = command {
+            if self.game.driving || self.game.boarding.active() || self.game.walker.flight.is_some() {
+                return serde_json::json!({"error":"walking directions require an on-foot walker"});
+            }
+            let (Some(stream),Some(mvp)) = (&self.streaming,&self.mvp) else {
+                return serde_json::json!({"error":"walking directions require streamed ground"});
+            };
+            let world = GroundView::new(&mvp.world,Some(stream));
+            let reply = native_mission_walk::query(&stream.navigation,&stream.coverage,&world,&self.game,
+                sop_core::routing::WalkSpot { x,y,level:None });
+            let route = match serde_json::to_value(reply) {
+                Ok(value)=>value,
+                Err(error)=>return serde_json::json!({"error":format!("walking directions serialization: {error}")}),
+            };
+            let mut status = self.execute_command(Command::Status,event_loop);
+            status["walk_route"] = route;
             return status;
         }
         if let Command::Mission { action } = command {
@@ -5736,6 +5760,7 @@ impl App {
             | Command::Save { .. }
             | Command::Mission { .. }
             | Command::DriveRoute { .. }
+            | Command::WalkRoute { .. }
             | Command::GpuDestroy => {}
         }
         if let Some(error) = error {
@@ -6738,12 +6763,15 @@ impl ApplicationHandler<Event> for App {
                 let stream_clock = self.profiler.clock();
                 let play_options = self.play_options();
                 if let Some(stream) = &mut self.streaming {
-                    let target = (self.game.driving && !self.exit_requested)
+                    let target = (!self.exit_requested)
                         .then(|| self.missions.as_ref().and_then(|mission| mission.target()))
                         .flatten();
+                    let from = if self.game.driving {
+                        [self.game.car.x, self.game.car.y]
+                    } else { [self.game.walker.x, self.game.walker.y] };
                     stream.update_navigation(
                         u64::from(self.scene_epoch),
-                        [self.game.car.x, self.game.car.y],
+                        from,
                         target,
                         &self.runtime,
                         &self.proxy,
