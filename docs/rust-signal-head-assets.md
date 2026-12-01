@@ -4,6 +4,13 @@ This is a cold immutable asset bank, **not** placement, timing or rendering.
 Root owns the shared model export, actual mapped/surveyed poles, height,
 phase/visibility and renderer wiring. No road/support result is invented here.
 
+Native cold loading now prepares the embedded bank beside the other retained
+world assets, and keeps its immutable owner across GPU recovery. Geometry readiness,
+logical CPU bytes and errors appear in `signal_heads` status. This preparation
+does not yet submit signal-head draws; placement and the GPU bank remain separate
+integration work. The native all-target Clippy check passes with the real shared
+model export and application loader.
+
 `scripts/rust-generate-signal-heads.mjs` executes the actual geometry/material
 statements from the `Signals` constructor and actual `signalOptics.ts` functions
 with installed Three r187. It invokes actual `worn`, `GALVANISED` and `POLE_WEAR`.

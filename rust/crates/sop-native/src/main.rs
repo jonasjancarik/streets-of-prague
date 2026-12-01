@@ -204,6 +204,7 @@ enum Event {
         Option<Arc<native_cycle_view::CycleAssets>>,
         Option<Result<Box<native_departures_io::Loaded>, String>>,
         Option<Result<Arc<native_bin_assets::Prepared>, String>>,
+        Option<Result<Arc<sop_world::models::signal_heads::PreparedSignalHeads>, String>>,
     ),
     StreamTile(
         sop_world::streaming::Ticket,
@@ -423,6 +424,8 @@ struct App {
     bin_source: Option<Arc<native_bin_assets::Prepared>>,
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
+    signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
+    signal_head_source_error: Option<String>,
     traffic_driver_source: Option<Arc<sop_world::models::traffic_drivers::PreparedTrafficDrivers>>,
     traffic_driver_error: Option<String>,
     near_instances: Vec<sop_render::near_city_cars::Instance>,
@@ -3774,6 +3777,7 @@ impl App {
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["traffic_signals"] = self.traffic_signals.status();
+        record["signal_heads"] = self.signal_heads_status();
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["crowd"] = self.crowd_status();
         record["near_traffic"] = self.near_traffic_status();
@@ -3985,6 +3989,12 @@ impl App {
                 .and_then(|g| g.renderer.native_wire_status())
         );
         status
+    }
+    fn signal_heads_status(&self) -> serde_json::Value {
+        serde_json::json!({"source_ready":self.signal_head_source.is_some(),
+            "source_error":self.signal_head_source_error,
+            "source_cpu_bytes":self.signal_head_source.as_ref().map(|source|source.retained_bytes()),
+            "render_ready":false})
     }
     fn bins_status(&self) -> serde_json::Value {
         serde_json::json!({"cpu":self.streaming.as_ref().map(Streaming::bin_status),
@@ -4824,6 +4834,7 @@ impl App {
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["traffic_signals"] = self.traffic_signals.status();
+            value["signal_heads"] = self.signal_heads_status();
             value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
             value["crowd"] = self.crowd_status();
             value["near_traffic"] = self.near_traffic_status();
@@ -5493,7 +5504,14 @@ impl ApplicationHandler<Event> for App {
                 cycle_source,
                 departures,
                 bin_source,
+                signal_head_source,
             ) => {
+                if let Some(source) = signal_head_source {
+                    match source {
+                        Ok(source) => self.signal_head_source = Some(source),
+                        Err(error) => self.signal_head_source_error = Some(error),
+                    }
+                }
                 if let Some(source) = bin_source {
                     match source {
                         Ok(source) => self.bin_source = Some(source),
@@ -5604,9 +5622,7 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                 }
-                if self.options.traffic
-                    && let Some(stream) = &self.streaming
-                {
+                if let Some(stream) = &self.streaming {
                     self.traffic_signals.request(
                         self.options.data.clone(),
                         stream.index().clone(),
@@ -6790,6 +6806,11 @@ fn main() -> Result<()> {
                 } else {
                     (sop_app::mvp::load(&assets, &model_assets).await?, None)
                 };
+                let signal_head_source = streamed.then(|| {
+                    sop_world::models::signal_heads::PreparedSignalHeads::prepare()
+                        .map(Arc::new)
+                        .map_err(|error| format!("{error:#}"))
+                });
                 let bin_source = if seed
                     .as_ref()
                     .is_some_and(|tile| tile.bin_catalogue().is_some())
@@ -6871,6 +6892,7 @@ fn main() -> Result<()> {
                     cycle_source,
                     departures,
                     bin_source,
+                    signal_head_source,
                 ))
             }
         }
@@ -6989,6 +7011,8 @@ fn main() -> Result<()> {
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,
+        signal_head_source: None,
+        signal_head_source_error: None,
         traffic_driver_source: None,
         traffic_driver_error: None,
         near_instances: Vec::with_capacity(1024),

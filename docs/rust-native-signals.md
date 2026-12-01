@@ -2,7 +2,7 @@
 
 ## Native application wiring, 1 December
 
-The production `--traffic` path now requests the actual map's `signals.json` once
+The production streamed path now requests the actual map's `signals.json` once
 on a cold worker after the streamed index and navigation budget exist. Local and
 HTTP reads apply a 4 MiB limit before buffering the format. The completion checks
 the retained map-index identity; each new traffic owner checks that same index and
