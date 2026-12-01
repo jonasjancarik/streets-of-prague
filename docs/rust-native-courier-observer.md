@@ -221,3 +221,35 @@ metre back before aiming at the source ground-box center (`.17*SCALE`). This
 keeps its full geometry in view and stays within Source's real 2m E pickup
 range. It changes neither camera height nor bag geometry. Live readable pixels
 and actual completion remain Root's serialized qualification work.
+
+## Completed delivery, independent return-approach correction
+
+Receipt `1796131443006-42996` on source `eff23cb8`/binary `6f08869b…`
+completed the real Courier: paid454, money10454, Courier done1/earned454/failed0,
+couriers4/taxis-2/pubs0. The Source remaining-time ratios were .1847368421 and
+.3575107296. Actual delivery completed on foot at
+`(-4502.345397,1355.876457)`, within the unchanged 12m predicate. The 205.98m
+WalkingWay describes the available route, not distance fully traversed: this
+live approach stopped earlier when Source goTo completed (692steps/11.53s).
+The original payout and failed-return evidence remain preserved. Save/reload
+qualification was not reached; this does not undo the actual completed job.
+
+The subsequent return path ended at a previously chosen far-side door. At the
+failure, the walker was car-local `(along=-.27778,left=+1.245)` and the selected
+door `(-.2775,-1.425)`: its static final segment crossed the real parked Hatch.
+Intent speed2.88 with a stalled actual position is consistent with the car's
+dynamic collision boundary; ground/support were ready. `native_known_foot`
+certifies static-world connectors, not dynamic cars, so this is not evidence
+that native ground or waypoint heading failed.
+
+The observer now ends that return approach at the **actual Source E region**:
+`interaction::Vehicle::gap <=1.8`, using its length-based capsule formula,
+not a width rectangle or an arbitrary .6m door-point requirement. It retains
+the actual Core path/goal, creates no wraparound points, and calls ordinary E.
+Source selects the nearest eligible body/support/door; a nearer body or lying
+bag can still take priority. Only the subsequent real boarding result proves
+the same original Hatch was admitted. The script records the approach gap and
+still verifies that body key, reward and source-save lifecycle. This changes no
+mission-arrival radius, collision geometry or runtime eligibility. On-foot
+delivery and source on-foot saving remain legitimate game behavior; remount is
+this observer's separate lifecycle check, not a production completion gate.

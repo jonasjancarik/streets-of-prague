@@ -42,11 +42,26 @@ export function nearestFrontDoor(s){
   assert(doors.length>0,'actual source front-door geometry absent');
   return doors.sort((a,b)=>Math.hypot(a[0]-w.x,a[1]-w.y)-Math.hypot(b[0]-w.x,b[1]-w.y))[0];
 }
+// Exact interaction::Vehicle::gap capsule, not a rectangle/door-distance gate.
+// This proves only proximity. Ordinary E owns support, body/bag priority, door
+// selection and actual admission; board() still verifies the original Hatch.
+export function originalCarGap(s){
+  originalHatch(s,{occupied:false});const c=s.game.car,w=s.game.walker,length=c.interaction_geometry?.length;
+  assert(Number.isFinite(length)&&length>0&&[c.x,c.y,c.h,w.x,w.y].every(Number.isFinite));
+  const co=Math.cos(c.h),si=Math.sin(c.h),dx=w.x-c.x,dy=w.y-c.y,half=Math.min(length/2,2.3),run=length/2-half;
+  const along=Math.max(-run,Math.min(run,dx*co+dy*si));
+  return Math.hypot(dx-co*along,dy-si*along)-half;
+}
 export async function selfTest(){await contractTest();await walkTest();
   const i={area:'praha',bbox_wgs84:[14,50,15,51]},s={v:2,area:'praha',car:null,clock:126837,heat:0,lat:50.5,lon:14.5,heading:0,weather:{fixed:true,kind:'clear'},jobs:{done:{}}};
   assert(Math.hypot(...checkSeed(s,i))<1e-8);assert.throws(()=>checkSeed({...s,area:'ujezd'},i));assert.throws(()=>checkSeed({...s,car:{type:'hatch'}},i));
   const a={game:{car:{class:'hatch',x:0,y:0,h:0,interaction_geometry:{width:2,doors:[{n:1,real:true,side:1,front:1,back:-1},{n:2,real:true,side:-1,front:1,back:-1}]}},walker:{x:0,y:-4}},player_vehicle:{id:null,controlled:false,key:2**32+2},pause_menu:{scene_epoch:1}};
   assert.deepEqual(nearestFrontDoor(a),[-.25,-1.55]);
+  const capsule={...a,game:{...a.game,car:{...a.game.car,interaction_geometry:{...a.game.car.interaction_geometry,length:3.9}},walker:{x:0,y:3.74}}};
+  assert(originalCarGap(capsule)<1.8,'Source capsule is based on actual length, not width');
+  assert(originalCarGap({...capsule,game:{...capsule.game,walker:{x:0,y:3.76}}})>1.8);
+  const opposite={...capsule,game:{...capsule.game,walker:{x:-.2777808245,y:1.245}}};
+  assert(originalCarGap(opposite)<=1.8);assert(Math.hypot(opposite.game.walker.x+.25,opposite.game.walker.y+1.55)>.6,'regression must retain opposite-door exact-goal failure');
   assert(confirmsPort(JSON.stringify({target:'sop_native::test_server',fields:{message:'native test API listening',port:12345}}),12345));
   assert(!confirmsPort(JSON.stringify({target:'sop_native::test_server',fields:{message:'another message',port:12345}}),12345));
   assert(!confirmsPort(JSON.stringify({target:'sop_native::test_server',fields:{message:'native test API listening',port:12346}}),12345));
@@ -164,9 +179,11 @@ export async function main(argv){
   async function returnToActualCar(){let s=await call({op:'status'});assert(footCar&&!s.game.driving);assert.equal(originalHatch(s,{occupied:false}),footCar.key);assertPersisted(s,evidence.expected);
     await shot('courier-delivery-pedestrian-eye','eye');s=await call({op:'status'});
     const goal=nearestFrontDoor(s),path=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal,label:'return-original-hatch',endpointGap:.4,
-      arrived:state=>Math.hypot(state.game.walker.x-goal[0],state.game.walker.y-goal[1])<.6,
+      arrived:state=>originalCarGap(state)<=1.8,
       guard:state=>{assert.equal(originalHatch(state,{occupied:false}),footCar.key);assertPersisted(state,evidence.expected);}});
-    s=await board();assertPersisted(s,evidence.expected);return {path,key:footCar.key,actual_parked_point:[s.game.car.x,s.game.car.y]};
+    s=await call({op:'status'});const interaction={point:[s.game.walker.x,s.game.walker.y],source_capsule_gap:originalCarGap(s),source_reach:1.8};
+    assert(interaction.source_capsule_gap<=interaction.source_reach);
+    s=await board();assertPersisted(s,evidence.expected);return {path,interaction,key:footCar.key,actual_parked_point:[s.game.car.x,s.game.car.y]};
   }
   async function save(){let s=await call({op:'status'}),until=Date.now()+15000;while(s.save.busy&&Date.now()<until){await sleep(30);s=await call({op:'status'});}assert(!s.save.busy);
     const before=s.save.completed;await call({op:'save'});until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>before)break;await sleep(30);}while(Date.now()<until);
