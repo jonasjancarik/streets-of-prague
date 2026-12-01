@@ -330,6 +330,7 @@ mod tests {
                 drive: vec![edge],
                 walk: vec![walk],
             }),
+            parking: Err("parking inputs absent from navigation fixture".into()),
             sound: Err("fixture has no effective source context".into()),
             source_context: None,
             cpu_budget_bytes: 1,

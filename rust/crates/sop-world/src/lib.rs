@@ -26,6 +26,7 @@ pub mod landmark_roofs;
 pub mod levels;
 pub mod models;
 pub mod navigation;
+pub mod parking_inputs;
 pub mod placement;
 pub mod raster;
 pub mod rims;

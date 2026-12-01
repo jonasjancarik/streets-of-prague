@@ -11,3 +11,9 @@ see the repository README credits and `pipeline/ipr_buildings.py`,
 not a distribution of the full map. Heights retain labels; material bytes remain
 in the IPR payload. Stage 1 renders the height lattice and source triangle colours;
 terrace/step/TIN topology and facade materials are later stages.
+
+The cold parking-input check retains the complete original tile2_2 JSON as
+2_2.parking-source.json.gz (149,850 decoded bytes, SHA-256 cb71ddd0922872b2de9b33c6f55fca3259cfc76a1657fca29c98e197b6821517)
+and its original index as parking-index.json. It checks ordered15lots,15sections,
+6rails, empty drives/passages, bounded parsing and owner retirement. These raw
+fields do not certify parked-car placements or complete obstacle inputs.

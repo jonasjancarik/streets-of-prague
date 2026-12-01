@@ -33,6 +33,9 @@ pub struct PreparedTile {
     /// Missing legacy graph fields do not masquerade as an empty graph, and
     /// does not prevent a separately ready collision/render tile from loading.
     pub navigation: Result<crate::navigation::Input, String>,
+    /// Actual cold fields only; missing land/posts/no-parking inputs still gate
+    /// placement. A malformed receipt never changes collision/render decoding.
+    pub parking: Result<crate::parking_inputs::Receipt, String>,
     pub sound: Result<crate::sound_surface::PreparedTile, String>,
     /// Shared map-wide evidence is counted once by the owning host.
     pub source_context: Option<Arc<crate::tile_sources::TileSources>>,
@@ -173,6 +176,13 @@ impl TileBytes {
             .context("metadata budget overflow")?;
         checked_bytes([metadata_budget])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let parking = tile
+            .prepare_parking_inputs(Arc::clone(&index), &decoded_metadata)
+            .map_err(|e| format!("{e:#}"));
+        let parking_bytes = parking.as_ref().map_or_else(
+            |e| e.capacity(),
+            crate::parking_inputs::Receipt::retained_bytes,
+        );
         let fields = (|| -> Result<_> {
             let source = sources
                 .as_ref()
@@ -316,6 +326,7 @@ impl TileBytes {
             metadata_budget,
             std::mem::size_of::<World>(),
             navigation_bytes,
+            parking_bytes,
             sound_bytes,
             self.facade_staging_bytes,
             facade_error.as_ref().map_or(0, String::capacity),
@@ -337,6 +348,7 @@ impl TileBytes {
             facade_chunks,
             facade_error,
             navigation,
+            parking,
             sound,
             source_context: sources,
             cpu_budget_bytes,

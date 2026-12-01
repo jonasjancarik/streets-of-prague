@@ -1,0 +1,217 @@
+use anyhow::Result;
+use sop_world::{
+    AssetSource, MapIndex, TileMetadata, asset_hash,
+    parking_inputs::Missing,
+    streaming::{Budget, Cache, Demand, TileId},
+    tile_job::TileBytes,
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+fn immediate<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(v) => v,
+        _ => panic!("synchronous memory fixture yielded"),
+    }
+}
+fn actual() -> (Arc<MapIndex>, Vec<u8>) {
+    (
+        Arc::new(
+            MapIndex::decode(include_bytes!(
+                "../../../tests/fixtures/ujezd/parking-index.json"
+            ))
+            .unwrap(),
+        ),
+        sop_world::unpack(include_bytes!(
+            "../../../tests/fixtures/ujezd/2_2.parking-source.json.gz"
+        ))
+        .unwrap(),
+    )
+}
+#[test]
+fn complete_actual_ujezd_2_2_fields_keep_order_and_exact_revision_owner() {
+    let (index, json) = actual();
+    let tile = TileMetadata::decode(&json, &index, 2, 2).unwrap();
+    let receipt = tile.prepare_parking_inputs(index.clone(), &json).unwrap();
+    assert_eq!(receipt.tile(), TileId(2, 2));
+    assert_eq!(receipt.bounds(), [-108.45, -56.12, 141.55, 193.88]);
+    assert_eq!(receipt.json_sha256(), asset_hash::sha256(&json));
+    assert!(receipt.owns_index(&index));
+    assert!(!receipt.owns_index(&Arc::new((*index).clone())));
+    let second = tile.prepare_parking_inputs(index, &json).unwrap();
+    assert!(!receipt.same_owner(&second));
+    let p = receipt.inputs();
+    assert_eq!(p.lots.as_ref().unwrap().len(), 15);
+    assert_eq!(p.sections.as_ref().unwrap().len(), 15);
+    assert_eq!(p.drives.as_ref().unwrap().len(), 0);
+    assert_eq!(p.rails.len(), 6);
+    assert_eq!(p.passages.as_ref().unwrap().len(), 0);
+    assert_eq!(p.lots.as_ref().unwrap()[0].rings[0][0], [-21.93, 193.88]);
+    assert_eq!(p.lots.as_ref().unwrap()[0].o, None);
+    let section = &p.sections.as_ref().unwrap()[0];
+    assert_eq!((&*section.code, &*section.category), ("P1-0156", "RES"));
+    assert_eq!(
+        (
+            section.spaces,
+            section.occ_day,
+            section.occ_night,
+            section.share
+        ),
+        (18., Some(96.), Some(96.), Some(1.))
+    );
+    assert_eq!(p.rails[0].pts, [[76.71, -27.63], [141.55, -24.93]]);
+    assert_eq!(
+        receipt.missing(),
+        [
+            Missing::Land,
+            Missing::Posts,
+            Missing::NoParking,
+            Missing::NeighborInputs,
+            Missing::ShadeReceipt
+        ]
+    );
+    assert!(receipt.retained_bytes() > 5000 && receipt.retained_bytes() < json.len() * 16);
+    let life = receipt.lifetime();
+    assert!(!life.retired());
+    drop(receipt);
+    assert!(life.retired());
+    assert!(!second.lifetime().retired());
+}
+
+struct Memory(BTreeMap<String, Vec<u8>>);
+impl AssetSource for Memory {
+    async fn read(&self, p: &str) -> Result<Vec<u8>> {
+        Ok(self
+            .0
+            .get(p)
+            .ok_or_else(|| anyhow::anyhow!("absent fixture {p}"))?
+            .clone())
+    }
+}
+fn tiny(value: serde_json::Value) -> (Arc<MapIndex>, Memory) {
+    let index = Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[20,20],"origin":[0,0],"tile":20,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":3,"step":10,"unit":0.01}}"#).unwrap());
+    let mut files = BTreeMap::new();
+    files.insert("tiles/0_0.json".into(), serde_json::to_vec(&value).unwrap());
+    files.insert(
+        "tiles/0_0.height.bin".into(),
+        [18000u16; 9]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect(),
+    );
+    (index, Memory(files))
+}
+fn minimal() -> serde_json::Value {
+    serde_json::json!({"i":0,"j":0,"box":[0,0,20,20],"rails":[]})
+}
+#[test]
+fn optional_source_fallback_and_fractional_scalars_are_not_rewritten() {
+    let (index, source) = tiny(minimal());
+    let json = &source.0["tiles/0_0.json"];
+    let tile = TileMetadata::decode(json, &index, 0, 0).unwrap();
+    assert!(
+        tile.prepare_parking_inputs(index.clone(), json)
+            .unwrap()
+            .inputs()
+            .lots
+            .is_none()
+    );
+    let mut value = minimal();
+    value["lots"] = serde_json::json!([]);
+    value["sections"] = serde_json::json!([{"code":"P5-1","category":"MIX","spaces":2.5,"share":0.375,"occDay":102.25,"polys":[]}]);
+    value["drives"] = serde_json::json!([{"x":2.5,"y":3.25,"h":0.125,"g":1}]);
+    let json = serde_json::to_vec(&value).unwrap();
+    let receipt = tile.prepare_parking_inputs(index, &json).unwrap();
+    assert!(receipt.inputs().lots.as_ref().unwrap().is_empty());
+    let s = &receipt.inputs().sections.as_ref().unwrap()[0];
+    assert_eq!(
+        (s.spaces, s.share, s.occ_day),
+        (2.5, Some(0.375), Some(102.25))
+    );
+    assert_eq!(receipt.inputs().drives.as_ref().unwrap()[0].g, Some(1.));
+}
+#[test]
+fn schema_identity_and_limits_refuse_whole_receipt() {
+    let (index, json) = actual();
+    let tile = TileMetadata::decode(&json, &index, 2, 2).unwrap();
+    for (field, value) in [
+        ("i", serde_json::json!(3)),
+        ("rails", serde_json::Value::Null),
+        (
+            "lots",
+            serde_json::json!([{"o":"parallel","rings":[],"i":1}]),
+        ),
+        (
+            "sections",
+            serde_json::json!([{"code":"x".repeat(4097),"category":"RES","spaces":1,"polys":[]}]),
+        ),
+    ] {
+        let mut v: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        v[field] = value;
+        assert!(
+            tile.prepare_parking_inputs(index.clone(), &serde_json::to_vec(&v).unwrap())
+                .is_err(),
+            "{field}"
+        );
+    }
+    let mut deep = minimal();
+    let mut nested = serde_json::json!(0);
+    for _ in 0..65 {
+        nested = serde_json::json!([nested]);
+    }
+    deep["unused"] = nested;
+    let (small, _) = tiny(minimal());
+    let tile: TileMetadata = serde_json::from_value(minimal()).unwrap();
+    assert!(
+        tile.prepare_parking_inputs(small.clone(), &serde_json::to_vec(&deep).unwrap())
+            .is_err()
+    );
+    let mut many = minimal();
+    many["rails"] = serde_json::json!(vec![serde_json::json!({"pts":[]}); 65537]);
+    assert!(
+        tile.prepare_parking_inputs(small, &serde_json::to_vec(&many).unwrap())
+            .is_err()
+    );
+}
+#[test]
+fn actual_cold_job_accounts_receipt_and_cache_retirement_drops_it() {
+    let (index, source) = tiny(minimal());
+    let bytes = immediate(TileBytes::fetch(&source, &index, TileId(0, 0))).unwrap();
+    let prepared = bytes.build(index.clone()).unwrap();
+    let receipt = prepared.parking.as_ref().unwrap();
+    assert!(receipt.owns_index(&index));
+    assert!(
+        prepared.cpu_budget_bytes
+            > receipt.retained_bytes() + source.0["tiles/0_0.json"].len() * 16
+    );
+    let lifetime = receipt.lifetime();
+    let mut cache = Cache::new(Budget::default()).unwrap();
+    cache
+        .reconcile([Demand {
+            tile: TileId(0, 0),
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    let ticket = cache.requests()[0];
+    let count = prepared.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((prepared, count))));
+    assert_eq!(cache.counts().cpu_bytes, count);
+    assert!(!lifetime.retired());
+    cache.reconcile([]).unwrap();
+    assert!(lifetime.retired());
+    assert_eq!(cache.counts().cpu_bytes, 0);
+    // Unknown/malformed optional parking is kept as an error, not empty proof.
+    let mut malformed = minimal();
+    malformed["rails"] = serde_json::Value::Null;
+    let (index, source) = tiny(malformed);
+    let prepared = immediate(TileBytes::fetch(&source, &index, TileId(0, 0)))
+        .unwrap()
+        .build(index)
+        .unwrap();
+    assert!(prepared.parking.is_err());
+    assert!(!prepared.world.tiles.is_empty());
+}
