@@ -28,6 +28,7 @@ mod native_follow;
 mod native_four_wheel_scene;
 mod native_game_hud;
 mod native_minimap;
+mod native_masonry_main;
 mod native_metro;
 mod native_metro_main;
 mod native_navigation_io;
@@ -318,7 +319,9 @@ struct Gpu {
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
+    masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     near_traffic_error: Option<String>,
+    masonry_error: Option<String>,
     formed_sedan_error: Option<String>,
     formed_coupe_error: Option<String>,
     bin_error: Option<String>,
@@ -536,6 +539,7 @@ struct App {
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
+    masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     frames: u64,
     counter: Instant,
     counter_frames: u64,
@@ -3323,6 +3327,7 @@ impl App {
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
         let cached_facade_atlas = self.facade_atlas_source.clone();
+        let cached_masonry = self.masonry_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
             .options
@@ -3438,6 +3443,8 @@ impl App {
                 let mut sky_source = cached_sky;
                 let mut display_source = cached_displays;
                 let mut facade_atlas_source = cached_facade_atlas;
+                let mut masonry_source = cached_masonry;
+                let mut masonry_error = None;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
                     let extent = SourceExtent::new(config.width, config.height)?;
@@ -3535,6 +3542,14 @@ impl App {
                                     }
                                 }
                             }
+                        }
+                        if renderer.native_windows_ready()
+                            && let Err(error) = native_masonry_main::prepare(
+                                &mut renderer, &mut masonry_source, &material_assets,
+                            ).await
+                        {
+                            masonry_error = Some(format!("{error:#}"));
+                            tracing::warn!(%error, "native masonry unavailable; retaining FlatLit source geometry");
                         }
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
@@ -3704,6 +3719,8 @@ impl App {
                     sky_source,
                     display_source,
                     facade_atlas_source,
+                    masonry_source,
+                    masonry_error,
                     near_traffic_error,
                     formed_sedan_error,
                     formed_coupe_error,
@@ -4120,6 +4137,7 @@ impl App {
         record["stone_material"] = serde_json::json!({"ready":r.native_stone_ready(),"gpu_bytes":r.retained_native_stone_bytes(),"chunks":r.world_stone_chunks()});
         record["display_material"] = serde_json::json!({"ready":r.native_displays_ready(),"gpu_bytes":r.retained_native_display_bytes(),"chunks":r.world_display_chunks(),
             "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())});
+        record["masonry_material"] = self.masonry_status();
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
             "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
@@ -5797,6 +5815,7 @@ impl App {
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_displays_ready(),"gpu_bytes":gpu.renderer.retained_native_display_bytes(),"chunks":gpu.renderer.world_display_chunks(),
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
+            value["masonry_material"] = self.masonry_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_windows_ready(),"gpu_bytes":gpu.renderer.retained_native_window_bytes(),"chunks":gpu.renderer.world_atlas_chunks(),
                 "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
@@ -6830,6 +6849,9 @@ impl ApplicationHandler<Event> for App {
                 }
                 if self.display_source.is_none() {
                     self.display_source = gpu.display_source.clone();
+                }
+                if self.masonry_source.is_none() {
+                    self.masonry_source = gpu.masonry_source.clone();
                 }
                 if self.facade_atlas_source.is_none() {
                     self.facade_atlas_source = gpu.facade_atlas_source.clone();
@@ -8060,6 +8082,7 @@ fn main() -> Result<()> {
         sky_source: None,
         display_source: None,
         facade_atlas_source: None,
+        masonry_source: None,
         frames: 0,
         counter: Instant::now(),
         counter_frames: 0,

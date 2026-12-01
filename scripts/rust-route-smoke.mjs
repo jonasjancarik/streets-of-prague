@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
+import {auditMasonry,checkMasonry,checkMasonryStatus,checkMasonryCapture} from './rust-masonry-check.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
 import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
@@ -36,6 +37,9 @@ const fastControlBatch = controlBatchOption(process.argv.slice(2));
 const cruiseStats={limit:fastControlBatch,control_updates:0,physics_steps:0,rpc_requests:0,simulated_seconds:0,requested_counts:Array(7).fill(0)};
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
 const radioCheck = process.argv.includes('--radio-check');
+const masonryCheck=process.argv.includes('--masonry-check');
+assert(!masonryCheck||(facadeCache&&option('seed-profile')),'--masonry-check requires genuine noon --seed-profile and --facade-cache');
+const masonrySource=masonryCheck?auditMasonry(resolve(root,facadeCache)):null;
 const firstPersonCheck = process.argv.includes('--first-person-check');
 let firstPersonReceipt;
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
@@ -603,6 +607,7 @@ try {
   assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,
     seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');
   if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
+  if(masonryCheck){await checkMasonry({call,step:steps,shot:capture,mark:record,source:masonrySource});s=await call({op:'status'}); }
   await capture('cold-third');
   if(deviceLoss) {
     const before={game:s.game,progress:s.progress,facades:s.facades};
@@ -613,9 +618,11 @@ try {
     assert.equal(s.graphics.generation,generation+1);
     assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
     retainedRecovery(before,s);
+    if(masonryCheck)checkMasonryStatus(s);
     if(binsCheck)assert.deepEqual(binResources(s),binsBefore,'device recreation changed retained bin source/bank budgets');
     assert(s.stone_material.ready && (fast || (s.audio.device && s.audio_context.running)));
-    await capture('recreated-third');
+    const recovered=await capture('recreated-third');
+    if(masonryCheck)checkMasonryCapture(recovered,'third');
   }
   await capture('cold-eye', 'eye');
   await capture('cold-top', 'overhead');

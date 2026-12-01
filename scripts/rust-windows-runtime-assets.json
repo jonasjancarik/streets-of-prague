@@ -86,6 +86,7 @@
       "reader": "sop-native/src/main.rs prepare_stone/displays/windows (--facade-cache with --source-atmosphere; failures keep flat facade shading)",
       "files": [
         "street-plaster.webp",
+        "street-facade-masks.webp",
         "shop-displays.webp",
         "reflections.webp",
         "facades.webp",
