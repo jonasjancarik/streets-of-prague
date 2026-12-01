@@ -150,3 +150,134 @@ fn authored_contact_and_actual_prepared_render_support() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+#[ignore = "actual approved FootShade footprint/cohort/resource preflight; needs SOP_FACADE_CACHE"]
+fn actual_footprint_cohort_and_index_fit() -> Result<()> {
+    use sop_world::facade_shade::{self, Ground, GroundIndex, Limits};
+    use sop_world::streaming::Ticket;
+    let data =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let cache = Files(
+        std::env::var_os("SOP_FACADE_CACHE")
+            .context("route cache")?
+            .into(),
+    );
+    let index = Arc::new(MapIndex::decode(&std::fs::read(
+        data.0.join("index.json"),
+    )?)?);
+    let mut bytes = immediate(TileBytes::fetch(&data, &index, TileId(2, 1)))?;
+    immediate(bytes.fetch_facades(&cache, &data));
+    let home = bytes.build_with_sources_and_coverage_and_bins_and_physics(
+        index.clone(),
+        None,
+        &[],
+        None,
+        true,
+        || false,
+    )?;
+    let facade = home.facades.as_ref().context("actual facade")?.clone();
+    let needed = facade_shade::needed_tiles(&index, &facade, Limits::default())
+        .context("actual needed cohort")?;
+    eprintln!("needed ground cohort {needed:?}");
+    let mut tiles = vec![home];
+    for &tile in &needed {
+        if tile == TileId(2, 1) {
+            continue;
+        }
+        let mut bytes = immediate(TileBytes::fetch(&data, &index, tile))?;
+        immediate(bytes.fetch_facades(&cache, &data));
+        tiles.push(bytes.build_with_sources_and_coverage_and_bins_and_physics(
+            index.clone(),
+            None,
+            &[],
+            None,
+            true,
+            || false,
+        )?);
+    }
+    let grounds = tiles
+        .iter()
+        .map(|p| {
+            let m = &p.world.tiles[0].metadata;
+            Ground::from_tile(
+                Ticket {
+                    tile: TileId(m.i, m.j),
+                    generation: 1,
+                },
+                p,
+            )
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let pin = grounds.iter().map(Ground::pin_bytes).sum::<usize>();
+    let resident = tiles.iter().map(|p| p.cpu_budget_bytes).sum::<usize>();
+    eprintln!(
+        "actual marked ground faces {}",
+        tiles
+            .iter()
+            .flat_map(|p| p.chunks.iter())
+            .filter(|c| c.role.ground_level() == Some(0))
+            .map(|c| c.indices.len() / 3)
+            .sum::<usize>()
+    );
+    let indexed = GroundIndex::prepare(&grounds, Limits::default(), &|| false)
+        .context("actual ground index")?;
+    eprintln!(
+        "actual ground index bytes={} triangles={} work={}",
+        indexed.retained_bytes(),
+        indexed.triangles(),
+        indexed.work()
+    );
+    let source = facade_shade::Source::from_tile(
+        Ticket {
+            tile: TileId(2, 1),
+            generation: 1,
+        },
+        &tiles[0],
+        Limits::default(),
+        &|| false,
+    )?;
+    assert_eq!(source.needed_tiles(), needed);
+    assert!(source.matches(&tiles[0]));
+    assert!(matches!(
+        facade_shade::Source::from_tile(
+            Ticket {
+                tile: TileId(2, 2),
+                generation: 1
+            },
+            &tiles[0],
+            Limits::default(),
+            &|| false
+        ),
+        Err(facade_shade::Error::Foreign)
+    ));
+    assert!(matches!(
+        facade_shade::Source::from_tile(
+            Ticket {
+                tile: TileId(2, 1),
+                generation: 1
+            },
+            &tiles[0],
+            Limits {
+                bytes: 1,
+                ..Limits::default()
+            },
+            &|| false
+        ),
+        Err(facade_shade::Error::Limit)
+    ));
+    let projected = facade_shade::prepare(&source, &grounds, Limits::default(), &|| false)
+        .context("actual full decal")?;
+    eprintln!(
+        "actual decal vertices={} bytes={} work={}",
+        projected.vertices().len(),
+        projected.retained_bytes(),
+        projected.work
+    );
+    let report = serde_json::json!({"needed":needed,"resident_bytes":resident,"worker_pin_bytes":pin,"worker_scratch_cap":Limits::default().bytes,"actual_preparation_bytes":projected.preparation_bytes,"index_bytes":indexed.retained_bytes(),"ground_triangles":indexed.triangles(),"index_work":indexed.work(),"total_work":projected.work,"max_candidates":projected.max_candidates,"authored_faces":projected.source_triangles,"subfaces":projected.subfaces,"source_area":projected.source_area,"covered_area":projected.covered_area,"quantized_cells":projected.quantized_cells,"quantized_area":projected.quantized_area,"collapsed_cells":projected.collapsed_cells,"collapsed_area":projected.collapsed_area,"max_quantized_width":projected.max_quantized_width,"max_quantized_ulp":projected.max_quantized_ulp,"output_vertices":projected.vertices().len(),"output_retained_bytes":projected.retained_bytes()});
+    println!("{report:#}");
+    if let Some(path) = std::env::var_os("SOP_SHADE_COHORT_REPORT") {
+        std::fs::write(path, serde_json::to_string_pretty(&report)?)?;
+    }
+    assert!(resident + pin + Limits::default().bytes < 768 * 1024 * 1024);
+    Ok(())
+}

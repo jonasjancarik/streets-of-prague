@@ -1,0 +1,387 @@
+//! Cold render-only contact decals. Actual final ground owners are authoritative;
+//! Source XY/alpha and collision/support data are never moved by this adapter.
+use crate::{MapIndex, facade_route, streaming::TileId};
+use std::{
+    mem::size_of,
+    sync::{Arc, Weak},
+};
+mod geometry;
+mod index;
+pub use geometry::{Prepared, Vertex, prepare};
+pub use index::{Ground, GroundIndex, GroundTriangle};
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub source_triangles: usize,
+    pub local_candidates: usize,
+    pub output_vertices: usize,
+    pub bytes: usize,
+    pub work: u64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            source_triangles: 8192,
+            local_candidates: 32,
+            output_vertices: 131072,
+            bytes: 8 * 1024 * 1024,
+            work: 10_000_000,
+        }
+    }
+}
+impl Limits {
+    fn validate(self) -> Result<()> {
+        let cap = Self::default();
+        if self.source_triangles > cap.source_triangles
+            || self.local_candidates == 0
+            || self.local_candidates > cap.local_candidates
+            || self.output_vertices > cap.output_vertices
+            || self.bytes > cap.bytes
+            || self.work > cap.work
+        {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Error {
+    Invalid,
+    Limit,
+    Allocation,
+    Cancelled,
+    MissingGround,
+    Uncovered {
+        point: [f64; 2],
+        area: f64,
+        render_area: f64,
+        span: [f64; 2],
+    },
+    LocalCandidates,
+    Ambiguous,
+    Foreign,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "contact shade preparation: {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+pub type Result<T> = std::result::Result<T, Error>;
+pub(crate) struct Meter<'a> {
+    pub limits: Limits,
+    pub work: u64,
+    pub bytes: usize,
+    pub cancelled: &'a dyn Fn() -> bool,
+}
+impl Meter<'_> {
+    pub fn tick(&mut self, n: u64) -> Result<()> {
+        if (self.cancelled)() {
+            return Err(Error::Cancelled);
+        }
+        self.work = self.work.checked_add(n).ok_or(Error::Limit)?;
+        if self.work > self.limits.work {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+    pub fn reserve<T>(&mut self, v: &mut Vec<T>, n: usize) -> Result<()> {
+        let b = n.checked_mul(size_of::<T>()).ok_or(Error::Limit)?;
+        let total = self.bytes.checked_add(b).ok_or(Error::Limit)?;
+        if total > self.limits.bytes {
+            return Err(Error::Limit);
+        }
+        v.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
+        self.bytes = self
+            .bytes
+            .checked_add(
+                v.capacity()
+                    .checked_mul(size_of::<T>())
+                    .ok_or(Error::Limit)?,
+            )
+            .ok_or(Error::Limit)?;
+        if self.bytes > self.limits.bytes {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+}
+pub fn source_triangles(f: &facade_route::PreparedTile) -> impl Iterator<Item = &[[f32; 4]; 3]> {
+    f.groups()
+        .iter()
+        .flat_map(|g| g.facade.complete().foot_shades())
+}
+/// A bounded copy of only the original auxiliary shade stream. No primary
+/// facade geometry or entire facade bank remains pinned by this worker input.
+pub struct Source {
+    triangles: Vec<[[f32; 4]; 3]>,
+    needed: Vec<TileId>,
+    index: Weak<MapIndex>,
+    facade: Weak<facade_route::PreparedTile>,
+    world: Weak<crate::bounded::World>,
+    pub ticket: crate::streaming::Ticket,
+    pub source_digest: [u8; 32],
+    work: u64,
+}
+impl Source {
+    /// Call after the host reserves the worker input/scratch allowance.
+    pub fn from_tile(
+        ticket: crate::streaming::Ticket,
+        p: &crate::tile_job::PreparedTile,
+        limits: Limits,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        limits.validate()?;
+        let facade = p.facades.as_ref().ok_or(Error::MissingGround)?;
+        let tile = p.world.tiles.first().ok_or(Error::Foreign)?;
+        if p.world.tiles.len() != 1
+            || (tile.metadata.i, tile.metadata.j) != (ticket.tile.0, ticket.tile.1)
+            || facade.provenance().tile != [ticket.tile.0, ticket.tile.1]
+        {
+            return Err(Error::Foreign);
+        }
+        let mut meter = Meter {
+            limits,
+            work: 0,
+            bytes: size_of::<Self>(),
+            cancelled,
+        };
+        if meter.bytes > limits.bytes {
+            return Err(Error::Limit);
+        }
+        let (needed, cohort_work) = needed_tiles_work(&p.world.index, facade, limits)?;
+        meter.tick(cohort_work)?;
+        meter.bytes += needed.capacity() * size_of::<TileId>();
+        let mut count = 0;
+        for t in source_triangles(facade) {
+            meter.tick(1)?;
+            count += 1;
+            if count > limits.source_triangles {
+                return Err(Error::Limit);
+            }
+            if t.iter().flatten().any(|v| !v.is_finite())
+                || t.iter().any(|v| !(0. ..=1.).contains(&v[3]))
+            {
+                return Err(Error::Invalid);
+            }
+        }
+        let mut triangles = Vec::new();
+        meter.reserve(&mut triangles, count)?;
+        for &t in source_triangles(facade) {
+            meter.tick(1)?;
+            triangles.push(t)
+        }
+        Ok(Self {
+            triangles,
+            needed,
+            index: Arc::downgrade(&p.world.index),
+            facade: Arc::downgrade(facade),
+            world: Arc::downgrade(&p.world),
+            ticket,
+            source_digest: p.source_digest,
+            work: meter.work,
+        })
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>() + self.triangles.capacity() * size_of::<[[f32; 4]; 3]>()
+            + self.needed.capacity()*size_of::<TileId>()
+            // Weak targets can retain these inline allocations after retirement.
+            + size_of::<facade_route::PreparedTile>() + size_of::<crate::bounded::World>()
+            + size_of::<MapIndex>() + 6*size_of::<usize>()
+    }
+    pub fn needed_tiles(&self) -> &[TileId] {
+        &self.needed
+    }
+    pub fn matches(&self, p: &crate::tile_job::PreparedTile) -> bool {
+        self.source_digest == p.source_digest
+            && self.world.ptr_eq(&Arc::downgrade(&p.world))
+            && p.facades
+                .as_ref()
+                .is_some_and(|f| self.facade.ptr_eq(&Arc::downgrade(f)))
+    }
+}
+/// Exact positive-area footprint/metadata intersection, at most the approved
+/// neighboring 3x3 cohort. Boundary-only contact requires no neighboring owner.
+pub fn needed_tiles(
+    index: &MapIndex,
+    f: &facade_route::PreparedTile,
+    limits: Limits,
+) -> Result<Vec<TileId>> {
+    needed_tiles_work(index, f, limits).map(|(ids, _)| ids)
+}
+fn needed_tiles_work(
+    index: &MapIndex,
+    f: &facade_route::PreparedTile,
+    limits: Limits,
+) -> Result<(Vec<TileId>, u64)> {
+    limits.validate()?;
+    if limits.bytes < size_of::<Vec<TileId>>() + 9 * size_of::<TileId>() {
+        return Err(Error::Limit);
+    }
+    let mut ids = Vec::new();
+    ids.try_reserve_exact(9).map_err(|_| Error::Allocation)?;
+    let mut count = 0;
+    let mut meter = Meter {
+        limits,
+        work: 0,
+        bytes: 0,
+        cancelled: &|| false,
+    };
+    for t in source_triangles(f) {
+        meter.tick(1)?;
+        count += 1;
+        if count > limits.source_triangles {
+            return Err(Error::Limit);
+        }
+        if t.iter().flatten().any(|v| !v.is_finite())
+            || t.iter().any(|v| !(0. ..=1.).contains(&v[3]))
+        {
+            return Err(Error::Invalid);
+        }
+        let p = t.map(|v| [f64::from(v[0]), -f64::from(v[2])]);
+        if area(&p).abs() < 1e-14 {
+            continue;
+        }
+        let bounds = [
+            p.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min),
+            p.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min),
+            p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
+            p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
+        ];
+        if bounds[0] < -index.origin[0]
+            || bounds[1] < -index.origin[1]
+            || bounds[2] > index.size[0] - index.origin[0]
+            || bounds[3] > index.size[1] - index.origin[1]
+        {
+            return Err(Error::MissingGround);
+        }
+        let x0 = ((bounds[0] + index.origin[0]) / index.tile).floor() as u32;
+        let y0 = ((bounds[1] + index.origin[1]) / index.tile).floor() as u32;
+        let x1 = ((bounds[2] + index.origin[0]) / index.tile).floor() as u32;
+        let y1 = ((bounds[3] + index.origin[1]) / index.tile).floor() as u32;
+        if x1 - x0 > 2 || y1 - y0 > 2 {
+            return Err(Error::Limit);
+        }
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                meter.tick(32)?;
+                let min = [
+                    f64::from(x) * index.tile - index.origin[0],
+                    f64::from(y) * index.tile - index.origin[1],
+                ];
+                if !intersects_rect(
+                    p,
+                    [min[0], min[1], min[0] + index.tile, min[1] + index.tile],
+                ) {
+                    continue;
+                }
+                let id = TileId(x, y);
+                if !ids.contains(&id) {
+                    if ids.len() == 9 {
+                        return Err(Error::Limit);
+                    }
+                    ids.push(id)
+                }
+            }
+        }
+    }
+    for id in &ids {
+        let mut found = false;
+        for v in &index.tiles {
+            meter.tick(1)?;
+            if v[0] == id.0 && v[1] == id.1 {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err(Error::MissingGround);
+        }
+    }
+    if !ids.is_empty() {
+        let min_x = ids.iter().map(|t| t.0).min().ok_or(Error::Invalid)?;
+        let max_x = ids.iter().map(|t| t.0).max().ok_or(Error::Invalid)?;
+        let min_y = ids.iter().map(|t| t.1).min().ok_or(Error::Invalid)?;
+        let max_y = ids.iter().map(|t| t.1).max().ok_or(Error::Invalid)?;
+        if max_x - min_x > 2 || max_y - min_y > 2 {
+            return Err(Error::Limit);
+        }
+    }
+    ids.sort_unstable();
+    Ok((ids, meter.work))
+}
+pub(crate) fn area(p: &[[f64; 2]]) -> f64 {
+    if p.len() < 3 {
+        return 0.;
+    }
+    let a = p[0];
+    (1..p.len() - 1)
+        .map(|i| (p[i][0] - a[0]) * (p[i + 1][1] - a[1]) - (p[i][1] - a[1]) * (p[i + 1][0] - a[0]))
+        .sum::<f64>()
+        * 0.5
+}
+fn intersects_rect(p: [[f64; 2]; 3], b: [f64; 4]) -> bool {
+    let mut a = [[0.; 2]; 8];
+    a[..3].copy_from_slice(&p);
+    let mut n = 3;
+    for (axis, edge, sign) in [(0, b[0], 1.), (1, b[1], 1.), (0, b[2], -1.), (1, b[3], -1.)] {
+        if n < 3 {
+            return false;
+        }
+        let old = a;
+        let old_n = n;
+        n = 0;
+        for i in 0..old_n {
+            let p = old[i];
+            let q = old[(i + 1) % old_n];
+            let dp = (p[axis] - edge) * sign;
+            let dq = (q[axis] - edge) * sign;
+            if dp >= 0. {
+                a[n] = p;
+                n += 1
+            }
+            if (dp < 0. && dq > 0.) || (dp > 0. && dq < 0.) {
+                let t = dp / (dp - dq);
+                a[n] = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+                n += 1
+            }
+        }
+    }
+    n >= 3 && area(&a[..n]).abs() > 1e-14
+}
+
+pub(crate) fn intersects_triangle(p: [[f64; 2]; 3], q: [[f64; 2]; 3]) -> bool {
+    let mut a = [[0.; 2]; 8];
+    a[..3].copy_from_slice(&p);
+    let mut n = 3;
+    let sign = area(&q).signum();
+    for i in 0..3 {
+        if n < 3 {
+            return false;
+        }
+        let origin = q[i];
+        let end = q[(i + 1) % 3];
+        let d = |p: [f64; 2]| {
+            ((end[0] - origin[0]) * (p[1] - origin[1]) - (end[1] - origin[1]) * (p[0] - origin[0]))
+                * sign
+        };
+        let old = a;
+        let old_n = n;
+        n = 0;
+        for k in 0..old_n {
+            let p = old[k];
+            let q = old[(k + 1) % old_n];
+            let dp = d(p);
+            let dq = d(q);
+            if dp >= 0. {
+                a[n] = p;
+                n += 1
+            }
+            if (dp < 0. && dq > 0.) || (dp > 0. && dq < 0.) {
+                let t = dp / (dp - dq);
+                a[n] = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+                n += 1
+            }
+        }
+    }
+    n >= 3 && area(&a[..n]).abs() > 1e-14
+}

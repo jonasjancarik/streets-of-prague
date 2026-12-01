@@ -1,0 +1,586 @@
+//! Convex cell overlay on authoritative final render triangles. No terrain
+//! sampler, support plane, guessed lift or collision mutation participates.
+use super::{Error, Ground, GroundIndex, GroundTriangle, Limits, Meter, Result, Source};
+use std::mem::size_of;
+const MAX_CELLS: usize = 512;
+const STACK_ALLOWANCE: usize = 64 * 1024;
+const MAX_POINTS: usize = 16;
+const AREA_EPS: f64 = 1e-14;
+const HEIGHT_EPS: f64 = 1e-8;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub alpha: f32,
+}
+pub struct Prepared {
+    vertices: Vec<Vertex>,
+    indices: Vec<u32>,
+    bounds: Option<[[f32; 3]; 2]>,
+    pub source_triangles: usize,
+    pub ground_triangles: usize,
+    pub work: u64,
+    pub preparation_bytes: usize,
+    pub max_candidates: usize,
+    pub subfaces: usize,
+    pub source_area: f64,
+    pub covered_area: f64,
+    pub quantized_cells: usize,
+    pub quantized_area: f64,
+    pub collapsed_cells: usize,
+    pub collapsed_area: f64,
+    pub max_quantized_width: f64,
+    pub max_quantized_ulp: f64,
+}
+impl Prepared {
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices
+    }
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
+    }
+    pub fn bounds(&self) -> Option<[[f32; 3]; 2]> {
+        self.bounds
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.vertices.capacity() * size_of::<Vertex>()
+            + self.indices.capacity() * 4
+    }
+}
+#[derive(Clone, Copy)]
+struct Cell {
+    points: [[f64; 3]; MAX_POINTS],
+    len: usize,
+    winner: Option<usize>,
+}
+impl Cell {
+    fn empty(winner: Option<usize>) -> Self {
+        Self {
+            points: [[0.; 3]; MAX_POINTS],
+            len: 0,
+            winner,
+        }
+    }
+    fn push(&mut self, p: [f64; 3]) -> Result<()> {
+        if self.len == MAX_POINTS {
+            return Err(Error::Limit);
+        }
+        if self.len == 0 || self.points[self.len - 1] != p {
+            self.points[self.len] = p;
+            self.len += 1;
+        }
+        Ok(())
+    }
+    fn area(&self) -> f64 {
+        if self.len < 3 {
+            return 0.;
+        }
+        let origin = self.points[0];
+        (1..self.len - 1)
+            .map(|i| {
+                cross(
+                    [self.points[i][0] - origin[0], self.points[i][1] - origin[1]],
+                    [
+                        self.points[i + 1][0] - origin[0],
+                        self.points[i + 1][1] - origin[1],
+                    ],
+                )
+            })
+            .sum::<f64>()
+            * 0.5
+    }
+}
+fn ulp(v: f32) -> f64 {
+    f64::from((v.next_up() - v).abs().max((v - v.next_down()).abs()))
+}
+fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+fn plane(t: &GroundTriangle, p: [f64; 3]) -> f64 {
+    let [a, b, c] = t.points;
+    let u = [b[0] - a[0], b[2] - a[2]];
+    let v = [c[0] - a[0], c[2] - a[2]];
+    let q = [p[0] - a[0], p[1] - a[2]];
+    let d = cross(u, v);
+    a[1] + cross(q, v) / d * (b[1] - a[1]) + cross(u, q) / d * (c[1] - a[1])
+}
+fn split(
+    cell: Cell,
+    a: [f64; 3],
+    b: [f64; 3],
+    sign: f64,
+    meter: &mut Meter<'_>,
+) -> Result<(Cell, Cell)> {
+    let mut yes = Cell::empty(cell.winner);
+    let mut no = Cell::empty(cell.winner);
+    let d = |p: [f64; 3]| cross([b[0] - a[0], b[2] - a[2]], [p[0] - a[0], p[1] - a[2]]) * sign;
+    for i in 0..cell.len {
+        meter.tick(1)?;
+        let p = cell.points[i];
+        let q = cell.points[(i + 1) % cell.len];
+        let dp = d(p);
+        let dq = d(q);
+        if dp >= 0. {
+            yes.push(p)?
+        }
+        if dp <= 0. {
+            no.push(p)?
+        }
+        if (dp < 0. && dq > 0.) || (dp > 0. && dq < 0.) {
+            let t = dp / (dp - dq);
+            let r = std::array::from_fn(|k| p[k] + (q[k] - p[k]) * t);
+            yes.push(r)?;
+            no.push(r)?;
+        }
+    }
+    for c in [&mut yes, &mut no] {
+        if c.len > 1 && c.points[0] == c.points[c.len - 1] {
+            c.len -= 1
+        }
+    }
+    Ok((yes, no))
+}
+fn push(out: &mut Vec<Cell>, c: Cell) -> Result<()> {
+    if c.len < 3 || c.area().abs() <= AREA_EPS {
+        return Ok(());
+    }
+    if out.len() == MAX_CELLS {
+        return Err(Error::Limit);
+    }
+    out.push(c);
+    Ok(())
+}
+fn cells(
+    source: [[f64; 4]; 3],
+    candidates: &[GroundTriangle],
+    current: &mut Vec<Cell>,
+    next: &mut Vec<Cell>,
+    input_ulp: f64,
+    meter: &mut Meter<'_>,
+) -> Result<Slivers> {
+    current.clear();
+    let mut first = Cell::empty(None);
+    for p in source {
+        first.push([p[0], p[2], p[3]])?
+    }
+    push(current, first)?;
+    for (ci, t) in candidates.iter().enumerate() {
+        next.clear();
+        let [a, b, c] = t.points;
+        let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
+        for &cell in current.iter() {
+            let mut inside = cell;
+            for i in 0..3 {
+                if inside.len < 3 {
+                    break;
+                }
+                let (yes, no) = split(inside, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
+                push(next, no)?;
+                inside = yes;
+            }
+            if inside.len < 3 || inside.area().abs() <= AREA_EPS {
+                continue;
+            }
+            if let Some(old) = inside.winner {
+                let mut lower = true;
+                let mut higher = true;
+                for &p in &inside.points[..inside.len] {
+                    meter.tick(1)?;
+                    let delta = plane(t, p) - plane(&candidates[old], p);
+                    if !delta.is_finite() {
+                        return Err(Error::Invalid);
+                    }
+                    lower &= delta <= HEIGHT_EPS;
+                    higher &= delta >= -HEIGHT_EPS;
+                }
+                if !lower && !higher {
+                    return Err(Error::Ambiguous);
+                }
+                if higher && !lower {
+                    inside.winner = Some(ci)
+                }
+            } else {
+                inside.winner = Some(ci)
+            }
+            push(next, inside)?;
+        }
+        std::mem::swap(current, next);
+    }
+    let mut skipped = Slivers::default();
+    for c in current.iter().filter(|c| c.winner.is_none()) {
+        let point = [
+            c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
+            c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
+        ];
+        let mut rounded = [[0.; 2]; MAX_POINTS];
+        for (r, p) in rounded.iter_mut().zip(&c.points[..c.len]) {
+            *r = [f64::from(p[0] as f32), f64::from(p[1] as f32)];
+        }
+        let span = std::array::from_fn(|k| {
+            c.points[..c.len]
+                .iter()
+                .map(|p| p[k])
+                .fold(f64::NEG_INFINITY, f64::max)
+                - c.points[..c.len]
+                    .iter()
+                    .map(|p| p[k])
+                    .fold(f64::INFINITY, f64::min)
+        });
+        let render_area = (1..c.len - 1)
+            .map(|i| super::area(&[rounded[0], rounded[i], rounded[i + 1]]).abs())
+            .sum::<f64>();
+        let area = c.area().abs();
+        if render_area == 0. {
+            skipped.collapsed += 1;
+            skipped.collapsed_area += area;
+            continue;
+        }
+        let longest = (0..c.len)
+            .map(|i| {
+                let a = c.points[i];
+                let b = c.points[(i + 1) % c.len];
+                (a[0] - b[0]).hypot(a[1] - b[1])
+            })
+            .fold(0., f64::max);
+        let width = 2. * area / longest;
+        if longest.is_finite()
+            && longest > 0.
+            && width.is_finite()
+            && input_ulp.is_finite()
+            && input_ulp > 0.
+            && width <= (2. * input_ulp).min(1e-4)
+        {
+            skipped.cells += 1;
+            skipped.area += area;
+            skipped.max_width = skipped.max_width.max(width);
+            skipped.max_ulp = skipped.max_ulp.max(input_ulp);
+            continue;
+        }
+        return Err(Error::Uncovered {
+            point,
+            area: c.area().abs(),
+            render_area,
+            span,
+        });
+    }
+    let expected = first.area().abs();
+    let actual = current.iter().map(|c| c.area().abs()).sum::<f64>();
+    if (expected - actual).abs() > 1e-9 * (1. + expected) {
+        return Err(Error::Ambiguous);
+    }
+    current.retain(|c| c.winner.is_some());
+    Ok(skipped)
+}
+
+#[derive(Default, Debug, PartialEq)]
+struct Slivers {
+    cells: usize,
+    area: f64,
+    collapsed: usize,
+    collapsed_area: f64,
+    max_width: f64,
+    max_ulp: f64,
+}
+#[derive(Default)]
+struct Stats {
+    attempts: usize,
+    subfaces: usize,
+    max_candidates: usize,
+    covered_area: f64,
+    skipped: Slivers,
+}
+#[allow(clippy::too_many_arguments)]
+fn project_piece(
+    index: &GroundIndex<'_>,
+    t: [[f64; 4]; 3],
+    depth: u32,
+    source_ulp: f64,
+    candidates: &mut Vec<GroundTriangle>,
+    current: &mut Vec<Cell>,
+    next: &mut Vec<Cell>,
+    meter: &mut Meter<'_>,
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+    bounds: &mut [[f32; 3]; 2],
+    stats: &mut Stats,
+) -> Result<()> {
+    meter.tick(1)?;
+    stats.attempts += 1;
+    if stats.attempts > 65536 {
+        return Err(Error::Limit);
+    }
+    match index.query_meter(t, candidates, meter) {
+        Ok(()) => {}
+        Err(Error::LocalCandidates) => {
+            if depth == 8 {
+                return Err(Error::Limit);
+            }
+            // Exact dyadic subdivision of the original source XY/alpha plane.
+            let edge = (0..3)
+                .max_by(|&a, &b| {
+                    let len = |i: usize| {
+                        (t[i][0] - t[(i + 1) % 3][0]).powi(2)
+                            + (t[i][2] - t[(i + 1) % 3][2]).powi(2)
+                    };
+                    len(a).total_cmp(&len(b))
+                })
+                .ok_or(Error::Invalid)?;
+            let j = (edge + 1) % 3;
+            let k = (edge + 2) % 3;
+            let mid = std::array::from_fn(|i| (t[edge][i] + t[j][i]) * 0.5);
+            project_piece(
+                index,
+                [t[edge], mid, t[k]],
+                depth + 1,
+                source_ulp,
+                candidates,
+                current,
+                next,
+                meter,
+                vertices,
+                indices,
+                bounds,
+                stats,
+            )?;
+            return project_piece(
+                index,
+                [mid, t[j], t[k]],
+                depth + 1,
+                source_ulp,
+                candidates,
+                current,
+                next,
+                meter,
+                vertices,
+                indices,
+                bounds,
+                stats,
+            );
+        }
+        Err(e) => return Err(e),
+    }
+    stats.subfaces += 1;
+    if stats.subfaces > 32768 {
+        return Err(Error::Limit);
+    }
+    stats.max_candidates = stats.max_candidates.max(candidates.len());
+    let mut input_ulp = source_ulp;
+    for t in candidates.iter() {
+        for p in t.points {
+            meter.tick(2)?;
+            input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
+        }
+    }
+    let skipped = cells(t, candidates, current, next, input_ulp, meter)?;
+    stats.skipped.cells += skipped.cells;
+    stats.skipped.area += skipped.area;
+    stats.skipped.collapsed += skipped.collapsed;
+    stats.skipped.collapsed_area += skipped.collapsed_area;
+    stats.skipped.max_width = stats.skipped.max_width.max(skipped.max_width);
+    stats.skipped.max_ulp = stats.skipped.max_ulp.max(skipped.max_ulp);
+    stats.covered_area += current.iter().map(|c| c.area().abs()).sum::<f64>();
+    for cell in current.iter() {
+        let ground = &candidates[cell.winner.ok_or(Error::MissingGround)?];
+        for i in 1..cell.len - 1 {
+            meter.tick(3)?;
+            if vertices
+                .len()
+                .checked_add(3)
+                .is_none_or(|n| n > meter.limits.output_vertices)
+            {
+                return Err(Error::Limit);
+            }
+            for p in [cell.points[0], cell.points[i], cell.points[i + 1]] {
+                let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
+                if position.iter().any(|v| !v.is_finite()) {
+                    return Err(Error::Invalid);
+                }
+                for k in 0..3 {
+                    bounds[0][k] = bounds[0][k].min(position[k]);
+                    bounds[1][k] = bounds[1][k].max(position[k]);
+                }
+                indices.push(vertices.len() as u32);
+                vertices.push(Vertex {
+                    position,
+                    alpha: p[2] as f32,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+/// All-or-none output: callers publish only this successful whole receipt.
+pub fn prepare(
+    source: &Source,
+    owners: &[Ground],
+    limits: Limits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    limits.validate()?;
+    let mut meter = Meter {
+        limits,
+        work: source.work,
+        bytes: size_of::<Prepared>() + source.retained_bytes() + STACK_ALLOWANCE,
+        cancelled,
+    };
+    if owners.len() != source.needed.len()
+        || source
+            .needed
+            .iter()
+            .any(|id| !owners.iter().any(|o| o.ticket.tile == *id))
+        || owners.iter().any(|o| {
+            !source
+                .index
+                .ptr_eq(&std::sync::Arc::downgrade(&o.world.index))
+        })
+    {
+        return Err(Error::Foreign);
+    }
+    if source.needed.is_empty() {
+        return Ok(Prepared {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            bounds: None,
+            source_triangles: source.triangles.len(),
+            ground_triangles: 0,
+            work: meter.work,
+            preparation_bytes: meter.bytes,
+            max_candidates: 0,
+            subfaces: 0,
+            source_area: 0.,
+            covered_area: 0.,
+            quantized_cells: 0,
+            quantized_area: 0.,
+            collapsed_cells: 0,
+            collapsed_area: 0.,
+            max_quantized_width: 0.,
+            max_quantized_ulp: 0.,
+        });
+    }
+    let mut vertices = Vec::new();
+    meter.reserve(&mut vertices, limits.output_vertices)?;
+    let mut indices = Vec::new();
+    meter.reserve(&mut indices, limits.output_vertices)?;
+    let mut current = Vec::new();
+    meter.reserve(&mut current, MAX_CELLS)?;
+    let mut next = Vec::new();
+    meter.reserve(&mut next, MAX_CELLS)?;
+    let mut candidates = Vec::new();
+    meter.reserve(&mut candidates, limits.local_candidates)?;
+    let mut index_limits = limits;
+    index_limits.bytes = limits.bytes.checked_sub(meter.bytes).ok_or(Error::Limit)?;
+    let index = GroundIndex::prepare(owners, index_limits, cancelled)?;
+    meter.bytes += index.retained_bytes();
+    meter.tick(index.work())?;
+    let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+    let mut count = 0;
+    let mut stats = Stats::default();
+    let mut source_area = 0.;
+    for &t in &source.triangles {
+        meter.tick(1)?;
+        count += 1;
+        if count > limits.source_triangles {
+            return Err(Error::Limit);
+        }
+        if t.iter().flatten().any(|v| !v.is_finite())
+            || t.iter().any(|v| !(0. ..=1.).contains(&v[3]))
+        {
+            return Err(Error::Invalid);
+        }
+        let flat = t.map(|p| [f64::from(p[0]), f64::from(p[2])]);
+        source_area += super::area(&flat).abs();
+        project_piece(
+            &index,
+            t.map(|p| p.map(f64::from)),
+            0,
+            t.iter()
+                .flat_map(|p| [p[0], p[2]])
+                .map(ulp)
+                .fold(0., f64::max),
+            &mut candidates,
+            &mut current,
+            &mut next,
+            &mut meter,
+            &mut vertices,
+            &mut indices,
+            &mut bounds,
+            &mut stats,
+        )?;
+    }
+    if (source_area - stats.covered_area - stats.skipped.area - stats.skipped.collapsed_area).abs()
+        > 1e-9 * (1. + source_area)
+    {
+        return Err(Error::Ambiguous);
+    }
+    if stats.skipped.area > source_area * 1e-5 {
+        return Err(Error::Ambiguous);
+    }
+    let bounds = (!vertices.is_empty()).then_some(bounds);
+    Ok(Prepared {
+        vertices,
+        indices,
+        bounds,
+        source_triangles: count,
+        ground_triangles: index.triangles(),
+        work: meter.work,
+        preparation_bytes: meter.bytes,
+        max_candidates: stats.max_candidates,
+        subfaces: stats.subfaces,
+        source_area,
+        covered_area: stats.covered_area,
+        quantized_cells: stats.skipped.cells,
+        quantized_area: stats.skipped.area,
+        collapsed_cells: stats.skipped.collapsed,
+        collapsed_area: stats.skipped.collapsed_area,
+        max_quantized_width: stats.skipped.max_width,
+        max_quantized_ulp: stats.skipped.max_ulp,
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn tri(h: f64) -> GroundTriangle {
+        GroundTriangle {
+            points: [[0., h, 0.], [2., h, 0.], [0., h, 2.]],
+            order: 0,
+        }
+    }
+    #[test]
+    fn actual_highest_plane_preserves_xy_alpha_and_refuses_holes_crossings_and_limits() {
+        let source = [[0., 5., 0., 0.4], [2., 5., 0., 0.4], [0., 5., 2., 0.]];
+        let limits = Limits::default();
+        let mut meter = Meter {
+            limits,
+            work: 0,
+            bytes: 0,
+            cancelled: &|| false,
+        };
+        let mut a = Vec::with_capacity(MAX_CELLS);
+        let mut b = Vec::with_capacity(MAX_CELLS);
+        let planes = [tri(1.), tri(2.)];
+        cells(source, &planes, &mut a, &mut b, 0., &mut meter).unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].winner, Some(1));
+        assert_eq!(a[0].area(), 2.);
+        assert_eq!(
+            a[0].points[..3],
+            [[0., 0., 0.4], [2., 0., 0.4], [0., 2., 0.]]
+        );
+        assert!(matches!(
+            cells(source, &[], &mut a, &mut b, 0., &mut meter),
+            Err(Error::Uncovered { .. })
+        ));
+        let mut crossing = tri(0.);
+        crossing.points[1][1] = 3.;
+        assert_eq!(
+            cells(source, &[tri(1.), crossing], &mut a, &mut b, 0., &mut meter),
+            Err(Error::Ambiguous)
+        );
+        meter.limits.work = meter.work;
+        assert_eq!(
+            cells(source, &planes, &mut a, &mut b, 0., &mut meter),
+            Err(Error::Limit)
+        );
+    }
+}

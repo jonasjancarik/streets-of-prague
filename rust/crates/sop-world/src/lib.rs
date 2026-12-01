@@ -16,6 +16,7 @@ pub mod codecs;
 pub mod drape;
 pub mod edge_height;
 pub mod facade_route;
+pub mod facade_shade;
 pub mod furniture_placement;
 pub mod geo;
 pub mod ground_height;
