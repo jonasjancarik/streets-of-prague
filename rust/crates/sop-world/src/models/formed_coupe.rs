@@ -157,6 +157,10 @@ fn materials(p: &Provenance) -> Result<()> {
     Ok(())
 }
 impl PreparedFormedCoupe {
+    /// Recheck the immutable source material contract before cold GPU preparation.
+    pub fn check_materials(&self) -> Result<()> {
+        materials(&self.provenance)
+    }
     pub fn identity(&self) -> ModelIdentity {
         self.owner.clone()
     }

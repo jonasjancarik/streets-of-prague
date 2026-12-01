@@ -510,6 +510,7 @@ pub struct ReadyNearCityCars {
     bodies: Vec<Body>,
     mounts: [[f64; 16]; 8],
     instances: wgpu::Buffer,
+    pose_layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
     registration: wgpu::Texture,
@@ -519,6 +520,15 @@ pub struct ReadyNearCityCars {
     frame: Frame,
 }
 impl ReadyNearCityCars {
+    /// Read-only shared pose resources for an additional complete source body.
+    /// The caller must retain/check `token()` and use the published class range.
+    pub(crate) fn formed_pose_resources(&self) -> (
+        &wgpu::BindGroupLayout,
+        &wgpu::BindGroup,
+        &[Range<u32>; 8],
+    ) {
+        (&self.pose_layout, &self.bind, &self.frame.ranges)
+    }
     pub(crate) fn cockpit_id(&self) -> Option<CityActorId> {
         self.frame.cockpit
     }
@@ -912,6 +922,7 @@ impl Renderer {
             bodies,
             mounts: std::array::from_fn(|i| s.get(CLASSES[i]).unwrap().wheel_mounts),
             instances,
+            pose_layout,
             bind,
             material,
             registration: texture.clone(),

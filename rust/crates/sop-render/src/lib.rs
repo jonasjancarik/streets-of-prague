@@ -14,6 +14,7 @@ pub mod building_stone_material;
 mod canonical_hash;
 mod cockpit_visibility;
 pub use cockpit_visibility::CockpitVisibility;
+pub mod formed_coupe;
 pub mod formed_sedan;
 pub mod furniture_bins;
 pub mod hatch;
