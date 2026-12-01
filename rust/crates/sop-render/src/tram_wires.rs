@@ -122,12 +122,7 @@ impl<B> Bank<B> {
     /// Validates, then uploads both streams and makes the tile resident at
     /// once; on any refusal nothing is uploaded or changed. An empty tile is
     /// resident with nothing to draw, so its ticket still records ownership.
-    pub fn install(
-        &mut self,
-        ticket: Ticket,
-        g: Geometry<'_>,
-        mut upload: impl FnMut(&'static str, &[u8]) -> B,
-    ) -> Result<(), Error> {
+    fn plan_install(&self, ticket: Ticket, g: Geometry<'_>) -> Result<([[f32; 3]; 2], u64), Error> {
         if self.tiles.contains_key(&ticket) {
             return Err(Error::Duplicate);
         }
@@ -170,6 +165,18 @@ impl<B> Bank<B> {
         {
             return Err(Error::Limit("vertex bytes"));
         }
+        Ok((bounds, bytes))
+    }
+    pub fn validate_install(&self, ticket: Ticket, g: Geometry<'_>) -> Result<(), Error> {
+        self.plan_install(ticket, g).map(|_| ())
+    }
+    pub fn install(
+        &mut self,
+        ticket: Ticket,
+        g: Geometry<'_>,
+        mut upload: impl FnMut(&'static str, &[u8]) -> B,
+    ) -> Result<(), Error> {
+        let (bounds, bytes) = self.plan_install(ticket, g)?;
         let mut stream = |label, data: &[u8], vertices: usize| {
             (vertices > 0).then(|| Stream {
                 buffer: upload(label, data),

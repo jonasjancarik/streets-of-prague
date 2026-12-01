@@ -23,6 +23,39 @@ fn cache() -> Cache<&'static str> {
     .unwrap()
 }
 #[test]
+fn fine_worker_pins_remain_charged_after_retirement_and_release_on_drop() {
+    let mut c = cache();
+    c.reconcile([demand(0, true)]).unwrap();
+    let old = c.requests()[0];
+    assert!(c.finish(old, Ok(("home", 40))));
+    let pin = c.reserve_temporary_cpu(50).unwrap();
+    assert_eq!(c.counts().cpu_bytes, 90);
+    assert!(c.reserve_temporary_cpu(11).is_none());
+    assert_eq!(c.reconcile([demand(1, true)]).unwrap(), [old]);
+    assert_eq!(c.counts().cpu_bytes, 50);
+    let fresh = c.requests()[0];
+    assert!(c.finish(fresh, Ok(("too large while worker still owns pin", 60))));
+    assert_eq!(c.resident(fresh.tile).unwrap().readiness, Readiness::Failed);
+    std::thread::spawn(move || drop(pin)).join().unwrap();
+    assert_eq!(c.counts().cpu_bytes, 0);
+    assert!(c.retry(fresh.tile));
+    let fresh = c.requests()[0];
+    assert!(c.finish(fresh, Ok(("home", 60))));
+    assert!(c.add_fine_cpu_bytes(fresh, 40));
+    assert!(!c.add_fine_cpu_bytes(fresh, 1));
+    assert!(!c.add_fine_cpu_bytes(old, 0));
+    assert_eq!(c.counts().cpu_bytes, 100);
+}
+#[test]
+fn fine_workers_share_the_original_tile_job_limit() {
+    let mut c = cache();
+    c.reconcile([demand(0, true), demand(1, false), demand(2, false)])
+        .unwrap();
+    assert_eq!(c.requests_with_external_jobs(1).len(), 1);
+    assert!(c.requests_with_external_jobs(1).is_empty());
+    assert_eq!(c.counts().pending_jobs, 1);
+}
+#[test]
 fn pending_uploads_consume_budget_and_device_reset_keeps_collision() {
     let mut c = cache();
     c.reconcile([demand(0, true), demand(1, true)]).unwrap();

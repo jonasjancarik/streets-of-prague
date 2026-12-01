@@ -1022,6 +1022,7 @@ impl Renderer {
         self.check_simple_people_source()?;
         self.check_ground_bags_source()?;
         self.check_stop_signs_source(&camera)?;
+        self.check_native_wires_source()?;
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
@@ -1280,6 +1281,11 @@ impl Renderer {
                     }
                 }
                 // Every other family retains its original exact group layouts.
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if let Some(wires) = &self.native_wires {
+                wires.draw(&mut pass, true, camera.view_projection, &mut stats);
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }

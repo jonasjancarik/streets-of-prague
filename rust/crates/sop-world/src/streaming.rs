@@ -4,6 +4,10 @@ use crate::{MAX_ASSET_BYTES, MapIndex};
 use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 mod nearby;
 pub use nearby::NearbyTiles;
 
@@ -90,6 +94,19 @@ pub struct Cache<T> {
     in_flight: BTreeSet<Ticket>,
     generation: u64,
     stale_results: u64,
+    temporary_cpu: Arc<AtomicUsize>,
+}
+/// A bounded worker pin/staging reservation. It remains charged even when the
+/// originating tile retires, and releases on worker/event cancellation as well.
+pub struct TemporaryCpu {
+    used: Arc<AtomicUsize>,
+    bytes: usize,
+}
+impl Drop for TemporaryCpu {
+    fn drop(&mut self) {
+        let previous = self.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        debug_assert!(previous >= self.bytes);
+    }
 }
 impl<T> Cache<T> {
     pub fn new(budget: Budget) -> Result<Self> {
@@ -107,7 +124,42 @@ impl<T> Cache<T> {
             in_flight: BTreeSet::new(),
             generation: 0,
             stale_results: 0,
+            temporary_cpu: Arc::new(AtomicUsize::new(0)),
         })
+    }
+    pub fn reserve_temporary_cpu(&self, bytes: usize) -> Option<TemporaryCpu> {
+        let resident: usize = self.entries.values().map(|e| e.cpu_bytes).sum();
+        let available = self.budget.cpu_bytes.saturating_sub(resident);
+        self.temporary_cpu
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes).filter(|total| *total <= available)
+            })
+            .ok()?;
+        Some(TemporaryCpu {
+            used: self.temporary_cpu.clone(),
+            bytes,
+        })
+    }
+    /// Charge additional retained fine CPU data under the SAME cache budget.
+    /// Call only after its worker reservation has been released at publication.
+    pub fn add_fine_cpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {
+        let used: usize = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
+            + self.temporary_cpu.load(Ordering::Acquire);
+        let Some(entry) = self.entries.get_mut(&ticket.tile) else {
+            return false;
+        };
+        if entry.ticket != ticket
+            || entry.payload.is_none()
+            || !matches!(
+                entry.readiness,
+                Readiness::Collision | Readiness::Coarse | Readiness::Fine
+            )
+            || bytes > self.budget.cpu_bytes.saturating_sub(used)
+        {
+            return false;
+        }
+        entry.cpu_bytes += bytes;
+        true
     }
     /// Return retired tickets so the renderer can remove resources independently.
     /// A rejected demand leaves the previous playable set unchanged.
@@ -168,7 +220,13 @@ impl<T> Cache<T> {
     }
     /// Claim bounded work. The caller must eventually finish even a cancelled job.
     pub fn requests(&mut self) -> Vec<Ticket> {
-        let room = self.budget.jobs.saturating_sub(self.in_flight.len());
+        self.requests_with_external_jobs(0)
+    }
+    pub fn requests_with_external_jobs(&mut self, external_jobs: usize) -> Vec<Ticket> {
+        let room = self
+            .budget
+            .jobs
+            .saturating_sub(self.in_flight.len().saturating_add(external_jobs));
         let mut queued: Vec<_> = self
             .entries
             .values()
@@ -200,7 +258,8 @@ impl<T> Cache<T> {
             self.stale_results += 1;
             return false;
         }
-        let used: usize = self.entries.values().map(|e| e.cpu_bytes).sum();
+        let used: usize = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
+            + self.temporary_cpu.load(Ordering::Acquire);
         let entry = self.entries.get_mut(&ticket.tile).unwrap();
         match result {
             Ok((payload, bytes)) if bytes <= self.budget.cpu_bytes.saturating_sub(used) => {
@@ -302,6 +361,7 @@ impl<T> Cache<T> {
             wanted: self.entries.len(),
             pending_jobs: self.in_flight.len(),
             stale_results: self.stale_results,
+            cpu_bytes: self.temporary_cpu.load(Ordering::Acquire),
             ..Default::default()
         };
         for e in self.entries.values() {

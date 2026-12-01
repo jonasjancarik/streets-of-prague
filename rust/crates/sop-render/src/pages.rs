@@ -123,9 +123,15 @@ impl Renderer {
         self.vertices.clear();
         self.vertex_count = 0;
         self.pages.clear();
+        if let Some(wires) = &mut self.native_wires {
+            wires.clear();
+        }
     }
     pub fn retire_tile(&mut self, ticket: Ticket) {
         self.pages.remove(&ticket);
+        if let Some(wires) = &mut self.native_wires {
+            wires.retire(ticket);
+        }
     }
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.

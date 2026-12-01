@@ -32,10 +32,13 @@ pub mod capabilities;
 pub mod city_cars;
 pub mod city_cycles;
 pub mod ground_bags;
+mod native_wires;
 pub mod simple_people;
 pub mod stop_signs;
+pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
+pub use native_wires::{ReadyNativeWires, WireStatus};
 pub mod device_loss;
 pub mod diagnostics;
 pub mod display_textures;
@@ -101,6 +104,7 @@ pub struct Renderer {
     simple_people: Option<simple_people::ReadySimplePeople>,
     ground_bags: Option<ground_bags::ReadyGroundBags>,
     stop_signs: Option<stop_signs::ReadyStopSigns>,
+    native_wires: Option<native_wires::ReadyNativeWires>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
 #[repr(C)]
@@ -291,6 +295,7 @@ impl Renderer {
             simple_people: None,
             ground_bags: None,
             stop_signs: None,
+            native_wires: None,
             lighting_owner,
             device_loss,
             shared_lighting: None,
@@ -833,6 +838,7 @@ impl Renderer {
             + self.retained_simple_people_buffer_bytes()
             + self.retained_ground_bag_buffer_bytes()
             + self.retained_stop_sign_buffer_bytes()
+            + self.retained_native_wire_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -873,6 +879,8 @@ impl Renderer {
         frame: Option<u64>,
     ) -> DrawStats {
         let profile = self.profiling && frame.is_some();
+        self.check_native_wires_source()
+            .expect("native wire bank must belong to this renderer and scene");
         let draw_start = profile.then(Instant::now);
         let mut stats = DrawStats::default();
         let mut timer = self.timer.lock().unwrap();
@@ -1009,6 +1017,9 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
+            }
+            if let Some(wires) = &self.native_wires {
+                wires.draw(&mut pass, false, camera_matrix, &mut stats);
             }
             stats.world_encode_ms = world_start
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)

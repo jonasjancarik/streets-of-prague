@@ -205,9 +205,28 @@ Packager `e6e59267` built a schema `/2` package from the frozen executable
 (35,608,072 bytes). A fresh `Expand-Archive` extraction to a folder containing
 spaces, parentheses and `&` verifies with identical files and manifest. The
 executable has 33 system imports, no delay imports, and the same developer
-source-location limitation as before. No game, GPU or launcher was run for it;
-that and the prepared facade/near-car presentation remain the integration owner's
-device smoke. The earlier 7258 artifact and its receipts above are unchanged.
+source-location limitation as before. The packager performed CPU checks only;
+the integration owner's separate device receipt is recorded below. The earlier
+7258 artifact and its receipts above are unchanged.
+
+Receipt `1796088507428-12152` passes the actual extracted `play.cmd` and
+`play-city-life.cmd` launchers from a path containing spaces, parentheses and `&`.
+The immutable 59cb executable walks, completes ordinary E boarding, drives and
+brakes with Physical handling, saves through F5, quits cleanly and quick-resumes
+the occupied car from the same package-local profile. The city-life launcher
+connects real traffic, civilian and cycle presentation. Prepared facade draws
+are present with zero fallback draws on the observed route. The packaged near-car
+bank is ready; this short route's NPCs remain outside near range, so it does not
+prove near-car drawing. All 179 payload files and the manifest verify unchanged
+before and after. All three owned launcher processes exit 0.
+
+Five TPV/overhead captures were reviewed: the avatar, car, building details, HUD
+and minimap are visible. This muted correctness run batches 744 unchanged
+1/60-second simulation steps (12.4 simulated seconds), with no readiness retry.
+Its 206.7 ms of command time is test throughput, not frame-rate evidence. It does
+not qualify audio output, a clean machine or release distribution. Source work
+after `abe08591`, including saved-game summaries and tram wires, is not in this
+versioned preview.
 
 ## Local launcher smoke
 
