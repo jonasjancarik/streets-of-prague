@@ -1,0 +1,427 @@
+//! Source missions.ts card() for the actual taxi controller. Presentation only.
+use super::native_mission_dialog::{Error, MAX_NAME, empty_rows, place_name, text, wrap};
+use sop_app::persistence::preferences::Lang;
+use sop_core::{
+    interaction::distance,
+    money::js_round,
+    taxi_mission::{Event, Failure, Plan, Snapshot, State as MissionState},
+};
+use std::fmt::{self, Write};
+pub const ROWS: usize = 8;
+pub const WIDTH: usize = 64;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Note {
+    NoWork,
+    GaveUp,
+    Failed(Failure),
+    Done { paid: f64 },
+}
+impl Note {
+    /// Retain the latest terminal event at the host; Banner* is not a second note.
+    pub fn from_event<K>(event: &Event<K>) -> Option<Self> {
+        match *event {
+            Event::NoWork => Some(Self::NoWork),
+            Event::GaveUp => Some(Self::GaveUp),
+            Event::Failed(reason) => Some(Self::Failed(reason)),
+            Event::Done { paid, .. } => Some(Self::Done { paid }),
+            _ => None,
+        }
+    }
+}
+pub struct Input<'a, K> {
+    pub lang: Lang,
+    pub snapshot: &'a Snapshot<K>,
+    pub plan: Option<&'a Plan>,
+    pub me: [f64; 2],
+    /// Actual Host step.at(), including a moving passenger. Never inferred here.
+    pub target: Option<[f64; 2]>,
+    pub busy: bool,
+    pub note: Option<Note>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Name {
+    chars: [char; MAX_NAME],
+    len: usize,
+}
+impl Name {
+    fn new(name: &str) -> Result<Self, Error> {
+        let mut out = Self {
+            chars: [' '; MAX_NAME],
+            len: 0,
+        };
+        for ch in name.chars() {
+            if out.len == MAX_NAME || ch.is_control() {
+                return Err(Error::Limit);
+            }
+            out.chars[out.len] = ch;
+            out.len += 1;
+        }
+        Ok(out)
+    }
+}
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for ch in &self.chars[..self.len] {
+            f.write_char(*ch)?;
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoteKey {
+    NoWork,
+    GaveUp,
+    Failed(Failure),
+    Done(i64),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Cache {
+    lang: Lang,
+    state: MissionState,
+    from: Name,
+    to: Name,
+    offer: Option<i64>,
+    step: Option<usize>,
+    steps: usize,
+    left: Option<u64>,
+    away: Option<i64>,
+    cargo: bool,
+    pay: i64,
+    distance: Option<(bool, u64)>,
+    sure: bool,
+    busy: bool,
+    note: Option<NoteKey>,
+}
+pub struct State {
+    key: Option<Cache>,
+    rows: [String; ROWS],
+    scratch: [String; ROWS],
+    text: String,
+    rebuilds: u64,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            key: None,
+            rows: empty_rows(),
+            scratch: empty_rows(),
+            text: String::with_capacity(2048),
+            rebuilds: 0,
+        }
+    }
+}
+impl State {
+    pub fn rebuilds(&self) -> u64 {
+        self.rebuilds
+    }
+    pub fn rows<K>(&mut self, input: Input<'_, K>) -> Result<&[String; ROWS], Error> {
+        let key = Cache::new(input)?;
+        if self.key != Some(key) {
+            self.render(key)?;
+            std::mem::swap(&mut self.rows, &mut self.scratch);
+            self.key = Some(key);
+            self.rebuilds = self.rebuilds.saturating_add(1);
+        }
+        Ok(&self.rows)
+    }
+    fn render(&mut self, k: Cache) -> Result<(), Error> {
+        for row in &mut self.scratch {
+            row.clear();
+        }
+        self.text.clear();
+        let cs = k.lang == Lang::Cs;
+        match k.state {
+            MissionState::Idle => {
+                if let Some(note) = k.note {
+                    match note {
+                        NoteKey::NoWork => self.text.push_str(text(
+                            k.lang,
+                            "No work around here right now",
+                            "Teď tu žádná práce není",
+                        )),
+                        NoteKey::GaveUp => {
+                            self.text
+                                .push_str(text(k.lang, "You gave the job up", "Práce zrušena"))
+                        }
+                        NoteKey::Failed(reason) => {
+                            write!(
+                                self.text,
+                                "{}. {}.",
+                                text(k.lang, "Job failed", "Nepovedlo se"),
+                                failure(k.lang, reason)
+                            )
+                            .expect("String write");
+                        }
+                        NoteKey::Done(paid) => {
+                            write!(
+                                self.text,
+                                "{}: {}",
+                                text(k.lang, "Job done", "Hotovo"),
+                                Kc(paid)
+                            )
+                            .expect("String write");
+                        }
+                    }
+                    wrap(&self.text, &mut self.scratch)?;
+                } else if !k.busy {
+                    self.scratch[0].push_str(text(k.lang, "J  look for work", "J  hledat práci"));
+                }
+            }
+            MissionState::Offer => {
+                self.scratch[0].push_str(text(
+                    k.lang,
+                    "Taxi dispatch - job offer",
+                    "Dispečink taxi - nabídka práce",
+                ));
+                if cs {
+                    write!(
+                        self.text,
+                        "Zákazník čeká tady: {}. Chce odvézt sem: {}.",
+                        k.from, k.to
+                    )
+                } else {
+                    write!(self.text, "Someone at {} wants a ride to {}.", k.from, k.to)
+                }
+                .expect("String write");
+                wrap(&self.text, &mut self.scratch[1..6])?;
+                write!(
+                    self.scratch[6],
+                    "{} {}",
+                    text(k.lang, "Pay: about", "Odměna: asi"),
+                    Kc(k.pay)
+                )
+                .expect("String write");
+                write!(
+                    self.scratch[7],
+                    "J {} - K {} - {} s",
+                    text(k.lang, "take the job", "vzít práci"),
+                    text(k.lang, "another one", "jinou"),
+                    k.offer.ok_or(Error::Invalid)?
+                )
+                .expect("String write");
+            }
+            MissionState::On => {
+                self.scratch[0].push_str(text(k.lang, "Taxi fare", "Taxikaření"));
+                let step = k.step.ok_or(Error::Invalid)?;
+                if k.steps == 3 && step == 0 {
+                    self.text.push_str(text(k.lang, "Taxi fare", "Taxikaření"));
+                } else if step == k.steps - 2 {
+                    write!(
+                        self.text,
+                        "{}{}",
+                        text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
+                        k.from
+                    )
+                    .expect("String write");
+                } else {
+                    write!(
+                        self.text,
+                        "{}{}",
+                        text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
+                        k.to
+                    )
+                    .expect("String write");
+                }
+                wrap(&self.text, &mut self.scratch[1..4])?;
+                let meta = &mut self.scratch[4];
+                if let Some(left) = k.left {
+                    write!(meta, "{}:{:02} - ", left / 60, left % 60).expect("String write");
+                }
+                if let Some((km, d)) = k.distance {
+                    if km {
+                        write!(meta, "{}.{:01} km - ", d / 10, d % 10)
+                    } else {
+                        write!(meta, "{d} m - ")
+                    }
+                    .expect("String write");
+                }
+                write!(meta, "{}", Kc(k.pay)).expect("String write");
+                if let Some(secs) = k.away {
+                    write!(
+                        self.scratch[5],
+                        "{}: {secs} s",
+                        match (cs, k.cargo) {
+                            (true, true) => "Vrať se do auta",
+                            (true, false) => "Vrať se do vozu",
+                            (false, true) => "Get back in the car",
+                            (false, false) => "Get back in",
+                        }
+                    )
+                    .expect("String write");
+                }
+                self.scratch[7].push_str(if k.sure {
+                    text(
+                        k.lang,
+                        "J  again to give the job up",
+                        "J  znovu a je po práci",
+                    )
+                } else {
+                    text(k.lang, "J  give up", "J  vzdát to")
+                });
+            }
+        }
+        if self.scratch.iter().any(|r| r.chars().count() > WIDTH) {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+}
+impl Cache {
+    fn new<K>(i: Input<'_, K>) -> Result<Self, Error> {
+        let s = i.snapshot;
+        if [s.away, s.sure, s.note_left]
+            .into_iter()
+            .any(|n| !n.is_finite() || n < 0. || n > 1e9)
+        {
+            return Err(Error::Invalid);
+        }
+        let empty = Name::new("")?;
+        let (from, to, pay) = if s.state == MissionState::Idle {
+            (empty, empty, 0)
+        } else {
+            let p = i.plan.ok_or(Error::Invalid)?;
+            (
+                Name::new(place_name(i.lang, &p.from().name))?,
+                Name::new(place_name(i.lang, &p.to().name))?,
+                money(if s.state == MissionState::Offer {
+                    p.pay + p.bonus / 2.
+                } else {
+                    s.pay
+                })?,
+            )
+        };
+        if s.state == MissionState::On
+            && (!(2..=3).contains(&s.steps) || s.step.is_none_or(|step| step >= s.steps))
+        {
+            return Err(Error::Invalid);
+        }
+        let distance = if s.state == MissionState::On {
+            if let Some(target) = i.target {
+                if i.me
+                    .into_iter()
+                    .chain(target)
+                    .any(|n| !n.is_finite() || n.abs() > 1e7)
+                {
+                    return Err(Error::Invalid);
+                }
+                let d = distance(i.me[0] - target[0], i.me[1] - target[1]);
+                Some(if d < 1000. {
+                    (false, (js_round(d / 10.) * 10.) as u64)
+                } else {
+                    (true, fixed1(d / 1000.))
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let note = if s.state == MissionState::Idle && s.note_left > 0. {
+            Some(match i.note.ok_or(Error::Invalid)? {
+                Note::NoWork => NoteKey::NoWork,
+                Note::GaveUp => NoteKey::GaveUp,
+                Note::Failed(f) => NoteKey::Failed(f),
+                Note::Done { paid } => NoteKey::Done(money(paid)?),
+            })
+        } else {
+            None
+        };
+        let offer = if s.state == MissionState::Offer {
+            Some(seconds(s.offer_left.ok_or(Error::Invalid)?, true)? as i64)
+        } else {
+            None
+        };
+        let left = if s.state == MissionState::On {
+            s.left.map(|n| seconds(n, false)).transpose()?
+        } else {
+            None
+        };
+        Ok(Self {
+            lang: i.lang,
+            state: s.state,
+            from,
+            to,
+            offer,
+            step: s.step,
+            steps: s.steps,
+            left,
+            away: (s.state == MissionState::On && s.away > 1.)
+                .then(|| (20. - s.away).ceil() as i64),
+            cargo: s.cargo.is_some(),
+            pay,
+            distance,
+            sure: s.sure > 0.,
+            busy: i.busy,
+            note,
+        })
+    }
+}
+fn seconds(n: f64, ceil: bool) -> Result<u64, Error> {
+    if !n.is_finite() || n.abs() > 1e9 {
+        return Err(Error::Invalid);
+    }
+    Ok(if ceil {
+        n.max(0.).ceil()
+    } else {
+        n.max(0.).floor()
+    } as u64)
+}
+fn money(n: f64) -> Result<i64, Error> {
+    if !n.is_finite() || n.abs() >= 1e12 {
+        return Err(Error::Invalid);
+    }
+    Ok(js_round(n) as i64)
+}
+struct Kc(i64);
+impl fmt::Display for Kc {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0 < 0 {
+            f.write_char('-')?;
+        }
+        let n = self.0.unsigned_abs();
+        let mut divisor = 1;
+        while divisor <= n / 1000 {
+            divisor *= 1000;
+        }
+        write!(f, "{}", n / divisor)?;
+        while divisor > 1 {
+            divisor /= 1000;
+            write!(f, " {:03}", (n / divisor) % 1000)?;
+        }
+        f.write_str(" Kč")
+    }
+}
+/// JS toFixed(1), from the actual binary value, without decimal fit/offsets.
+fn fixed1(n: f64) -> u64 {
+    let b = n.to_bits();
+    let e = ((b >> 52) & 2047) as i32 - 1023 - 52;
+    let m = u128::from((b & ((1_u64 << 52) - 1)) | (1_u64 << 52)) * 10;
+    if e >= 0 {
+        return (m << e) as u64;
+    }
+    let shift = (-e) as u32;
+    if shift >= 128 {
+        return 0;
+    }
+    let whole = m >> shift;
+    let rem = m & ((1_u128 << shift) - 1);
+    (whole + u128::from(rem >= (1_u128 << (shift - 1)))) as u64
+}
+fn failure(lang: Lang, f: Failure) -> &'static str {
+    match f {
+        Failure::PassengerKnocked => text(
+            lang,
+            "Your passenger was knocked over",
+            "Někdo ti srazil pasažéra",
+        ),
+        Failure::CarWreck => text(lang, "The car is a wreck", "Z auta je vrak"),
+        Failure::Away => text(
+            lang,
+            "You were out of the vehicle too long",
+            "Moc dlouho mimo vůz",
+        ),
+        Failure::Timeout => text(lang, "You ran out of time", "Došel ti čas"),
+        Failure::Wasted => text(lang, "You ended up in hospital", "Skončilo to v nemocnici"),
+        Failure::Busted => text(lang, "You were arrested", "Zatkli tě"),
+    }
+}

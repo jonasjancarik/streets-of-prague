@@ -1,0 +1,308 @@
+//! Source portraits.ts Dialog/talk ownership; text only, not portrait readiness.
+use sop_app::persistence::preferences::Lang;
+use sop_core::taxi_mission::{BRIEFING, Plan};
+use std::sync::Arc;
+
+pub const ROWS: usize = 14;
+pub const WIDTH: usize = 64;
+pub const MAX_NAME: usize = 128;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Busy,
+    Invalid,
+    Limit,
+    Stale,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Busy => "conversation is already active",
+            Self::Invalid => "mission presentation input is invalid",
+            Self::Limit => "mission presentation exceeds the native text limit",
+            Self::Stale => "conversation lease is stale or belongs to another context",
+        })
+    }
+}
+impl std::error::Error for Error {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Completion {
+    Pending,
+    Finished,
+    Cancelled,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    E,
+    Enter,
+    Space,
+    Pointer,
+    Other,
+}
+/// A linear, context-bound conversation token. Run numbers alone are not unique.
+#[derive(Debug)]
+pub struct Lease {
+    owner: Arc<()>,
+    generation: u64,
+    run: u64,
+}
+impl Lease {
+    pub fn run(&self) -> u64 {
+        self.run
+    }
+}
+#[derive(Debug)]
+pub struct Line {
+    pub who: &'static str,
+    pub name: &'static str,
+    /// Full prepared source text, including original punctuation.
+    pub text: String,
+}
+/// Prepare before the mission accepts the run. No gameplay or lease mutation.
+pub struct Prepared {
+    run: u64,
+    lang: Lang,
+    lines: [Line; 2],
+    rows: [[String; ROWS]; 2],
+}
+impl Prepared {
+    pub fn taxi(run: u64, plan: &Plan, lang: Lang) -> Result<Self, Error> {
+        if run == 0 {
+            return Err(Error::Invalid);
+        }
+        Self::taxi_text(plan, lang)?.bind_run(run)
+    }
+    /// Core's preflight_accept has no run yet. Retain all prepared text here,
+    /// then bind the actual run passed to Host::begin_dialog without rebuilding.
+    pub fn taxi_text(plan: &Plan, lang: Lang) -> Result<Self, Error> {
+        for name in [&plan.from().name, &plan.to().name] {
+            if name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+                return Err(Error::Limit);
+            }
+        }
+        let name = text(lang, "Taxi dispatch", "Dispečink taxi");
+        let from = place_name(lang, &plan.from().name);
+        let to = place_name(lang, &plan.to().name);
+        let lines = if lang == Lang::En {
+            [BRIEFING[0].to_owned(),format!("Pick the fare up at {from} and take them to {to}. What the meter says is yours. Most of it.")].map(|text| Line {
+                who: "driver",
+                name,
+                text,
+            })
+        } else {
+            [
+                "Tak ty máš jedno z našich aut. Dobře. Tak budeš jezdit pro nás.".into(),
+                format!("Zákazník čeká tady: {from}. Chce sem: {to}. Co ukáže taxametr, je tvoje. Většina."),
+            ].map(|text| Line { who: "driver", name, text })
+        };
+        let mut rows = std::array::from_fn(|_| empty_rows());
+        for (i, line) in lines.iter().enumerate() {
+            rows[i][0].push_str(line.name);
+            wrap(&line.text, &mut rows[i][2..12])?;
+            rows[i][13].push_str(footer(lang, i == 0));
+        }
+        Ok(Self {
+            run: 0,
+            lang,
+            lines,
+            rows,
+        })
+    }
+    pub fn bind_run(mut self, run: u64) -> Result<Self, Error> {
+        if run == 0 || (self.run != 0 && self.run != run) {
+            return Err(Error::Invalid);
+        }
+        self.run = run;
+        Ok(self)
+    }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Status {
+    pub active: bool,
+    pub run: Option<u64>,
+    /// One-based currently displayed source line; None after completion.
+    pub line: Option<usize>,
+    pub portrait_ready: bool,
+}
+pub struct State {
+    owner: Arc<()>,
+    generation: u64,
+    prepared: Option<Prepared>,
+    line: usize,
+    completion: Completion,
+    lang: Lang,
+    empty: [String; ROWS],
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            owner: Arc::new(()),
+            generation: 0,
+            prepared: None,
+            line: 0,
+            completion: Completion::Cancelled,
+            lang: Lang::En,
+            empty: empty_rows(),
+        }
+    }
+}
+impl State {
+    pub fn play(&mut self, prepared: Prepared) -> Result<Lease, Error> {
+        if self.active() {
+            return Err(Error::Busy);
+        }
+        if prepared.run == 0 {
+            return Err(Error::Invalid);
+        }
+        let generation = self.generation.checked_add(1).ok_or(Error::Limit)?;
+        let lease = Lease {
+            owner: Arc::clone(&self.owner),
+            generation,
+            run: prepared.run,
+        };
+        self.lang = prepared.lang;
+        self.prepared = Some(prepared);
+        self.generation = generation;
+        self.line = 0;
+        self.completion = Completion::Pending;
+        Ok(lease)
+    }
+    /// Like source i18n: prepared line text stays fixed; next() gets the new footer.
+    pub fn set_language(&mut self, lang: Lang) {
+        self.lang = lang;
+    }
+    pub fn active(&self) -> bool {
+        self.completion == Completion::Pending && self.prepared.is_some()
+    }
+    pub fn handle(&mut self, key: Key) -> bool {
+        if !self.active() {
+            return false;
+        }
+        if key != Key::Other {
+            self.line += 1;
+            if self.line == 2 {
+                self.completion = Completion::Finished;
+            } else {
+                self.refresh_footer();
+            }
+        }
+        // Main must consume all keys while talking, including non-advancing keys.
+        true
+    }
+    fn refresh_footer(&mut self) {
+        if let Some(p) = &mut self.prepared {
+            let row = &mut p.rows[self.line][13];
+            row.clear();
+            row.push_str(footer(self.lang, self.line == 0));
+        }
+    }
+    fn check(&self, lease: &Lease) -> Result<(), Error> {
+        if !Arc::ptr_eq(&self.owner, &lease.owner)
+            || self.generation != lease.generation
+            || self.prepared.as_ref().map(|p| p.run) != Some(lease.run)
+        {
+            Err(Error::Stale)
+        } else {
+            Ok(())
+        }
+    }
+    pub fn completion(&self, lease: &Lease) -> Result<Completion, Error> {
+        self.check(lease)?;
+        Ok(self.completion)
+    }
+    pub fn end(&mut self, lease: Lease) -> Result<Completion, Error> {
+        self.check(&lease)?;
+        if self.completion == Completion::Pending {
+            self.completion = Completion::Cancelled;
+        }
+        Ok(self.completion)
+    }
+    pub fn current_line(&self) -> Option<&Line> {
+        self.active()
+            .then(|| &self.prepared.as_ref().expect("active prepared").lines[self.line])
+    }
+    pub fn rows(&self) -> &[String; ROWS] {
+        if self.active() {
+            &self.prepared.as_ref().expect("active prepared").rows[self.line]
+        } else {
+            &self.empty
+        }
+    }
+    pub fn status(&self) -> Status {
+        Status {
+            active: self.active(),
+            run: self.prepared.as_ref().map(|p| p.run),
+            line: self.active().then_some(self.line + 1),
+            portrait_ready: false,
+        }
+    }
+}
+fn footer(lang: Lang, more: bool) -> &'static str {
+    match (lang, more) {
+        (Lang::En, true) => "E  Next",
+        (Lang::En, false) => "E  Continue",
+        (Lang::Cs, true) => "E  Dál",
+        (Lang::Cs, false) => "E  Pokračovat",
+    }
+}
+pub(crate) fn text<'a>(lang: Lang, en: &'a str, cs: &'a str) -> &'a str {
+    if lang == Lang::Cs { cs } else { en }
+}
+/// Source cs.ts taxi destination names; actual map names otherwise pass through.
+pub(crate) fn place_name(lang: Lang, name: &str) -> &str {
+    if lang == Lang::En {
+        return name;
+    }
+    match name {
+        "Old Town Square" => "Staroměstské náměstí",
+        "Wenceslas Square" => "Václavské náměstí",
+        "Main Station" => "Hlavní nádraží",
+        "Charles Square" => "Karlovo náměstí",
+        "Prague Castle" => "Pražský hrad",
+        _ => name,
+    }
+}
+pub(crate) fn empty_rows<const N: usize>() -> [String; N] {
+    std::array::from_fn(|_| String::with_capacity(WIDTH * 4))
+}
+/// Native bitmap display adaptation only; Line.text and source data stay intact.
+pub(crate) fn display_char(c: char) -> char {
+    match c {
+        '‘' | '’' => '\'',
+        '“' | '”' => '"',
+        '–' | '—' => '-',
+        c if c.is_control() => ' ',
+        c => c,
+    }
+}
+/// Bounded, allocation-free word wrapping into already retained rows. No accepted
+/// text is silently truncated; oversized content refuses preparation.
+pub(crate) fn wrap(value: &str, rows: &mut [String]) -> Result<(), Error> {
+    let mut row = 0;
+    let mut width = 0;
+    for word in value.split_whitespace() {
+        let n = word.chars().count();
+        if width > 0 && width + 1 + n > WIDTH {
+            row += 1;
+            width = 0;
+        }
+        if row >= rows.len() {
+            return Err(Error::Limit);
+        }
+        if width > 0 {
+            rows[row].push(' ');
+            width += 1;
+        }
+        for c in word.chars() {
+            if width == WIDTH {
+                row += 1;
+                width = 0;
+            }
+            if row >= rows.len() {
+                return Err(Error::Limit);
+            }
+            rows[row].push(display_char(c));
+            width += 1;
+        }
+    }
+    Ok(())
+}
