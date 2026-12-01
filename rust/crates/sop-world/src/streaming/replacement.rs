@@ -229,11 +229,15 @@ impl<T> Cache<T> {
 impl<T> ReservedReplacementCommit<'_, T> {
     pub fn publish(self, payload: T) {
         let bytes = self.commit.cpu_bytes;
+        // Establish the resident charge before removing its permit coverage.
+        // Both operations are inside this exclusive, infallible publication;
+        // no budget admission can observe the brief conservative overlap.
+        let old = self.commit.publish(payload);
         self.permit.bytes -= bytes;
         let previous = self.permit.used.fetch_sub(bytes, Ordering::AcqRel);
         debug_assert!(previous >= bytes);
         // The remainder still covers OLD until its destructor has completed.
-        drop(self.commit.publish(payload));
+        drop(old);
     }
 }
 impl<T> ReplacementCommit<'_, T> {
