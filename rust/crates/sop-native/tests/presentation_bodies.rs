@@ -54,6 +54,36 @@ fn ordinary_body_context_preserves_existing_frame_and_hatch_inputs_exactly() {
 }
 
 #[test]
+fn carried_picture_uses_unscaled_actual_body_and_hides_in_the_occupied_car() {
+    use sop_core::driving::cycle::bags::{BagColour, Carried};
+    let mut game = Game::default();
+    game.walker.base_scale = 1.62;
+    game.walker.flight_pose.body_rotation = [0.1, 0., -0.2];
+    game.walker.flight_pose.body_position = [0., 0.3, 0.];
+    let mut carried = Carried::default();
+    carried.carry(Some(BagColour::Parcel));
+    let frame = sop_core::presentation::try_extract(&game, &Flat).unwrap();
+    let instance = presentation::carried_bag_instance(&game, &carried, &frame)
+        .unwrap()
+        .unwrap();
+    let matrix = glam::Mat4::from_cols_array_2d(&instance.model);
+    assert!((matrix.x_axis.length() - 1.).abs() < 0.00001);
+    assert!((matrix.y_axis.length() - 1.).abs() < 0.00001);
+    assert!((matrix.z_axis.length() - 1.).abs() < 0.00001);
+    assert_eq!(
+        instance.model[3],
+        frame.actors[0].transform.render_matrix()[3]
+    );
+    assert_eq!(instance.colour, BagColour::Parcel);
+    game.driving = true;
+    assert!(
+        presentation::carried_bag_instance(&game, &carried, &frame)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn actual_restored_sedan_and_van_keep_original_hatch_separate_without_allocations() {
     for class in [
         sop_core::vehicle::FourWheelClass::Sedan,

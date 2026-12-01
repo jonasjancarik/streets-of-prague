@@ -17,6 +17,11 @@ pub enum MountAction {
     Hatch,
     Mounted(CityActorId),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BagAction {
+    Take(u64),
+    PutDown,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ExitCause {
     Exit,
@@ -208,6 +213,67 @@ pub(super) fn select_loose(
 }
 
 impl NativePlayerVehicle {
+    /// Resolve bag/vehicle priority through the very same source E selector.
+    /// A carried bag suppresses ground pickup but never a reachable vehicle.
+    pub fn bag_action(
+        &self,
+        game: &Game,
+        motion: &NativeMotion,
+        traffic: &NativeTraffic,
+        world: &impl Ground,
+        bags: &[bags::Bag],
+        carried: &bags::Carried,
+    ) -> Result<Option<BagAction>, Error> {
+        if game.paused
+            || game.driving
+            || game.boarding.active()
+            || game.walker.flight.is_some()
+            || foot_support(game, world)?.level == Some(ROOFTOP)
+        {
+            return Ok(None);
+        }
+        let available = if carried.carried().is_some() {
+            &[][..]
+        } else {
+            bags
+        };
+        match select_loose(game, motion, traffic, world, available) {
+            Err(Error::BagInteractionRequired) => {
+                let mut nearest = None;
+                let mut reach = 2.;
+                for bag in available {
+                    let d = distance(bag.x - game.walker.x, bag.y - game.walker.y);
+                    if d < reach {
+                        reach = d;
+                        nearest = Some(BagAction::Take(bag.id));
+                    }
+                }
+                nearest.map(Some).ok_or(Error::InvalidGame)
+            }
+            Ok(None) if carried.carried().is_some() => Ok(Some(BagAction::PutDown)),
+            Ok(Some(key)) if carried.carried().is_some() => {
+                let car = match key {
+                    Key::Foreground => &game.car,
+                    Key::City(id) => {
+                        &motion
+                            .vehicle(id)
+                            .or_else(|| traffic.vehicle(id))
+                            .ok_or(Error::InvalidGame)?
+                            .car
+                    }
+                };
+                // Source transfers the carried box to a cycle here. Orange and
+                // shared-bag cycle-box consumers are not installed yet; refuse
+                // the selected real vehicle before any ownership transfer.
+                if car.two_wheel().is_some() {
+                    return Err(Error::CourierCarryUnavailable);
+                }
+                Ok(None)
+            }
+            Ok(_) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
     /// Actual ordinary-E ownership selection. The original hatch remains its
     /// first native loose member, followed by city loose insertion order then
     /// live Traffic. Occupied city cars never disappear behind a nearer test-only

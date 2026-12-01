@@ -440,6 +440,7 @@ struct App {
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
     player_vehicle: native_player_vehicle::NativePlayerVehicle,
+    carried_bag: sop_core::driving::cycle::bags::Carried,
     controlled_appearance: Option<presentation::ControlledAppearance>,
     controlled_view: native_controlled_view::State,
     foreground_bodies: Option<presentation::BodyFrame>,
@@ -754,6 +755,27 @@ impl App {
             && !self.game.driving
             && !self.game.boarding.active()
         {
+            if let Some(((motion, _), traffic)) = self.city_motion.as_ref().zip(self.city_traffic.as_ref()) {
+                let contacts = self.cycle_contacts.as_ref().context("bag owner is preparing")?;
+                let action = self.player_vehicle.bag_action(
+                    &self.game, motion, traffic, &world, contacts.bags(), &self.carried_bag,
+                ).map_err(|error| anyhow::anyhow!("bag selection: {error:?}"))?;
+                if let Some(action) = action {
+                    anyhow::ensure!(self.gpu.as_ref().is_some_and(|gpu| gpu.renderer.ground_bags_ready()),
+                        "carried and ground bag presentation is preparing");
+                    let contacts = self.cycle_contacts.as_mut().context("bag owner is preparing")?;
+                    match action {
+                        native_player_vehicle::BagAction::Take(id) => contacts.take_bag(id, &mut self.carried_bag)?,
+                        native_player_vehicle::BagAction::PutDown => {
+                            let walker = &self.game.walker;
+                            contacts.put_down_bag(&mut self.carried_bag,
+                                [walker.x + walker.h.cos() * 0.7, walker.y + walker.h.sin() * 0.7],
+                                walker.h, &world)?;
+                        }
+                    }
+                    return Ok(true);
+                }
+            }
             let gpu = self.gpu.as_ref().context("cycle renderer is preparing")?;
             let ready = native_cycle_view::Ready::from_renderer(&gpu.renderer);
             anyhow::ensure!(
@@ -834,7 +856,8 @@ impl App {
                         motion,
                         traffic,
                         &world,
-                        self.cycle_contacts.as_ref().map_or(&[], |c| c.bags()),
+                        if self.carried_bag.carried().is_some() { &[] }
+                        else { self.cycle_contacts.as_ref().map_or(&[], |c| c.bags()) },
                         sop_core::crowd::Look::SOURCE_SELF,
                         &mut cabin_ready,
                     )
@@ -4401,6 +4424,8 @@ impl App {
             "view":self.cycle_visuals.as_ref().map(|v|v.status()),"contacts":self.cycle_contacts.as_ref().map(|c|c.status()),
             "render":renderer.and_then(|r|r.city_cycle_status()),"simple_people":renderer.and_then(|r|r.simple_people_status()),
             "ground_bags":renderer.and_then(|r|r.ground_bag_status()),
+            "carried_bag":{"carried":self.carried_bag.carried(),"parcel":self.carried_bag.parcel(),
+                "back":self.carried_bag.back(),"interaction_ready":self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())},
             "gpu_buffer_bytes":renderer.map(|r|r.retained_city_cycle_buffer_bytes()+r.retained_simple_people_buffer_bytes()+r.retained_ground_bag_buffer_bytes()),
             "prepared_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.assets.retained_bytes()),
             "view_cpu_bytes":self.cycle_visuals.as_ref().map(|v|v.retained_bytes()),
@@ -4677,6 +4702,22 @@ impl App {
         };
         self.original_hatch_pose = Some((self.scene_epoch, bodies.frame.actors[1].transform));
         self.foreground_bodies = Some(bodies);
+        let carried = match presentation::carried_bag_instance(&self.game, &self.carried_bag, &bodies.frame) {
+            Ok(instance) => instance,
+            Err(error) => {
+                self.cycle_error = Some(format!("carried bag pose: {error:#}"));
+                return;
+            }
+        };
+        // Idle play does not validate/upload an unchanged empty bag bank.
+        if let Some(gpu) = self.gpu.as_mut()
+            && (carried.is_some()
+                || gpu.renderer.ground_bag_status().is_some_and(|s| s.carried_visible))
+            && let Err(error) = gpu.renderer.update_carried_bag(carried)
+        {
+            self.cycle_error = Some(format!("carried bag publication: {error:#}"));
+            return;
+        }
         if self.controlled_view.id().is_some() || bodies.city_four_wheel.is_some() {
             let returned_id = self.returned_controlled_id();
             let result = (|| -> Result<()> {
@@ -7509,6 +7550,7 @@ fn main() -> Result<()> {
         follow_error: None,
         presentation_error: None,
         player_vehicle: Default::default(),
+        carried_bag: Default::default(),
         controlled_appearance: None,
         controlled_view: Default::default(),
         foreground_bodies: None,

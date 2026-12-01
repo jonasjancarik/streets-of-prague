@@ -649,10 +649,31 @@ fn source_e_refuses_missing_exit_or_bag_priority_before_mutating_owners() {
         y: 0.6,
         heading: 0.,
         height: 0.,
-        colour: CourierColour::Green,
+        colour: CourierColour::Green.into(),
         age: 0.,
     };
     let before = serde_json::to_value(&game).unwrap();
+    let mut carried = sop_core::driving::cycle::bags::Carried::default();
+    assert_eq!(
+        player
+            .bag_action(&game, &motion, &traffic, &Flat, &[bag], &carried)
+            .unwrap(),
+        Some(native_player_vehicle::BagAction::Take(bag.id))
+    );
+    carried.carry(Some(sop_core::driving::cycle::bags::BagColour::Parcel));
+    assert_eq!(
+        player.bag_action(&game, &motion, &traffic, &Flat, &[bag], &carried),
+        Err(Error::CourierCarryUnavailable)
+    );
+    let mut far = game.clone();
+    far.walker.x = 7.;
+    far.walker.y = 7.;
+    assert_eq!(
+        player
+            .bag_action(&far, &motion, &traffic, &Flat, &[bag], &carried)
+            .unwrap(),
+        Some(native_player_vehicle::BagAction::PutDown)
+    );
     assert_eq!(
         player.try_mount_loose(
             &mut game,

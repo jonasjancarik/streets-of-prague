@@ -32,6 +32,36 @@ use std::cell::Cell;
 struct World {
     edge: bool,
 }
+#[test]
+fn carried_parcel_uses_the_same_ground_list_and_refuses_unready_drop_atomically() {
+    use sop_core::driving::cycle::bags::{BagColour, Carried};
+    let budget = GraphBudget::new(GraphLimits::default());
+    let mut contacts = cycles::NativeCycleContacts::new(&budget).unwrap();
+    let mut carried = Carried::default();
+    carried.carry(Some(BagColour::Parcel));
+    let world = World { edge: true };
+    assert!(
+        contacts
+            .put_down_bag(&mut carried, [25., 0.], 0.3, &world)
+            .is_err()
+    );
+    assert_eq!(carried.carried(), Some(BagColour::Parcel));
+    assert!(contacts.bags().is_empty());
+    let id = contacts
+        .put_down_bag(&mut carried, [3., 4.], 0.3, &world)
+        .unwrap()
+        .unwrap();
+    assert!(carried.carried().is_none());
+    assert_eq!(contacts.bags().len(), 1);
+    assert_eq!(contacts.bags()[0].id, id);
+    assert_eq!(contacts.bag_poses()[0].colour, BagColour::Parcel);
+    assert_eq!(contacts.bag_poses()[0].model[3], [3., 0., -4., 1.]);
+    contacts.take_bag(id, &mut carried).unwrap();
+    assert_eq!(carried.carried(), Some(BagColour::Parcel));
+    assert!(contacts.bags().is_empty() && contacts.bag_poses().is_empty());
+    assert!(contacts.take_bag(id, &mut carried).is_err());
+    assert_eq!(carried.carried(), Some(BagColour::Parcel));
+}
 impl Ground for World {
     fn height(&self, _: f64, _: f64) -> f64 {
         0.

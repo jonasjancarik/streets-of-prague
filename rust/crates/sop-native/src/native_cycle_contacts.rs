@@ -9,7 +9,7 @@ use sop_core::{
     city_identity::CityActorId,
     crowd::{Person, Wardrobe},
     driving::{
-        Car, CourierColour,
+        Car,
         cycle::{bags, ejection},
     },
     network::{GraphBudget, NetworkError, WalkGraph},
@@ -39,7 +39,7 @@ pub struct Event {
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct BagPose {
     pub bag_id: u64,
-    pub colour: CourierColour,
+    pub colour: bags::BagColour,
     pub x: f64,
     pub y: f64,
     pub height: f64,
@@ -104,6 +104,45 @@ impl NativeCycleContacts {
     }
     pub fn bags(&self) -> &[bags::Bag] {
         self.bags.list()
+    }
+    pub fn bag_interaction_ready(&self) -> bool {
+        self.fault.is_none() && self.bags.fault().is_none()
+    }
+    /// The ordinary E path uses the same source list and retained IDs as actual
+    /// cycle drops. No mission-specific list or replayed placement is created.
+    pub fn take_bag(&mut self, id: u64, carried: &mut bags::Carried) -> Result<(), Error> {
+        if let Some(error) = self.fault {
+            return Err(error);
+        }
+        self.bags.take(id, carried).map_err(Error::Bag)?;
+        self.refresh_poses()
+    }
+    pub fn put_down_bag(
+        &mut self,
+        carried: &mut bags::Carried,
+        point: [f64; 2],
+        heading: f64,
+        world: &impl Ground,
+    ) -> Result<Option<u64>, Error> {
+        if let Some(error) = self.fault {
+            return Err(error);
+        }
+        let id = self
+            .bags
+            .put_down(carried, point, heading, &mut |x, y| {
+                if !world.ready(x, y) {
+                    return Err(bags::Error::Unready);
+                }
+                let z = world.height(x, y);
+                if z.is_finite() {
+                    Ok(z)
+                } else {
+                    Err(bags::Error::Invalid)
+                }
+            })
+            .map_err(Error::Bag)?;
+        self.refresh_poses()?;
+        Ok(id)
     }
     pub fn stamp(&self) -> Option<u64> {
         self.stamp
@@ -192,7 +231,7 @@ impl NativeCycleContacts {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","carried_bag_pickup","player_cycle_boarding"]})
+        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","courier_cycle_box_transfer"]})
     }
 }
 impl<G: Ground> CycleEffects for Step<'_, '_, G> {

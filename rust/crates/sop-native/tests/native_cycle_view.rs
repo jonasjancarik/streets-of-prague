@@ -381,7 +381,7 @@ mod native_cycle_view {
             v.finish_claims().unwrap();
             v.update(&a.model, [], bags.list(), 0.).unwrap();
             assert_eq!(v.bags[0].model[3], [3., 5.25, 4., 1.]);
-            assert_eq!(v.bags[0].colour, CourierColour::Blue);
+            assert_eq!(v.bags[0].colour, CourierColour::Blue.into());
             let unready = Ready {
                 bags: false,
                 ..ready()

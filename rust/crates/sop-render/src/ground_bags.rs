@@ -1,5 +1,6 @@
 //! Actual source dropped courier pictures. Core owns their IDs, ground/sink
-//! height and lifetime. No collision, carried bag or gameplay claim lives here.
+//! height and lifetime. One separately owned carried picture follows the actual
+//! walker body; it never receives a synthetic ground-bag ID or collision body.
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -7,23 +8,51 @@ use crate::{
     source_shaders::{self, Family},
 };
 use anyhow::{Context, Result, ensure};
-use sop_core::driving::CourierColour;
-use sop_world::models::cycles::PreparedParts;
+use sop_core::driving::{CourierColour, cycle::bags::BagColour};
+use sop_world::models::cycles::{BagPose, PreparedParts};
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 128;
-const COLOURS: [CourierColour; 3] = [
-    CourierColour::Pink,
-    CourierColour::Green,
-    CourierColour::Blue,
+const COLOURS: [BagColour; 4] = [
+    BagColour::Courier(CourierColour::Pink),
+    BagColour::Courier(CourierColour::Green),
+    BagColour::Courier(CourierColour::Blue),
+    BagColour::Parcel,
 ];
+fn colour_slot(colour: BagColour) -> usize {
+    match colour {
+        BagColour::Courier(CourierColour::Pink) => 0,
+        BagColour::Courier(CourierColour::Green) => 1,
+        BagColour::Courier(CourierColour::Blue) => 2,
+        BagColour::Parcel => 3,
+    }
+}
 #[derive(Clone, Copy)]
 pub struct Instance {
     /// Actual Core bag ID, not a city actor identity.
     pub id: u64,
-    pub colour: CourierColour,
+    pub colour: BagColour,
     /// T(x,height,-y)*Ry(heading), no SCALE/FIGURE_SIZE. Source SCALE is baked.
     pub model: [[f32; 4]; 4],
+}
+#[derive(Clone, Copy)]
+pub struct CarriedInstance {
+    pub colour: BagColour,
+    /// Actual walker.body world matrix; the Source geometry already bakes SCALE.
+    pub model: [[f32; 4]; 4],
+}
+fn validate_carried(instance: CarriedInstance) -> Result<()> {
+    let m = crate::city_cycles::affine(instance.model)?;
+    let axes = [m.x_axis, m.y_axis, m.z_axis];
+    ensure!(
+        axes.iter().all(|a| (a.length_squared() - 1.).abs() < 0.001)
+            && m.x_axis.dot(m.y_axis).abs() < 0.001
+            && m.x_axis.dot(m.z_axis).abs() < 0.001
+            && m.y_axis.dot(m.z_axis).abs() < 0.001
+            && (m.determinant() - 1.).abs() < 0.001,
+        "carried bag expects the unscaled rigid walker body"
+    );
+    Ok(())
 }
 #[derive(Clone, Copy)]
 struct Tagged {
@@ -33,13 +62,15 @@ struct Tagged {
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
     pub visible: usize,
-    pub colour_counts: [usize; 3],
+    pub colour_counts: [usize; 4],
+    pub carried_visible: bool,
+    pub carried_colour: Option<BagColour>,
 }
 struct Frame {
     ids: Vec<u64>,
     tagged: Vec<Tagged>,
     packed: Vec<[[f32; 4]; 4]>,
-    ranges: [Range<u32>; 3],
+    ranges: [Range<u32>; 4],
     status: Status,
 }
 impl Frame {
@@ -52,7 +83,7 @@ impl Frame {
             status: Status::default(),
         }
     }
-    fn prepare(&mut self, instances: &[Instance]) -> Result<(Status, [Range<u32>; 3])> {
+    fn prepare(&mut self, instances: &[Instance]) -> Result<(Status, [Range<u32>; 4])> {
         ensure!(instances.len() <= MAX_INSTANCES, "ground bag capacity");
         self.ids.clear();
         for i in instances {
@@ -78,14 +109,12 @@ impl Frame {
         self.tagged.clear();
         let mut status = Status {
             visible: instances.len(),
+            carried_visible: self.status.carried_visible,
+            carried_colour: self.status.carried_colour,
             ..Default::default()
         };
         for i in instances {
-            let colour = match i.colour {
-                CourierColour::Pink => 0,
-                CourierColour::Green => 1,
-                CourierColour::Blue => 2,
-            };
+            let colour = colour_slot(i.colour);
             self.tagged.push(Tagged {
                 colour,
                 model: i.model,
@@ -186,7 +215,8 @@ pub struct ReadyGroundBags {
     renderer: Arc<()>,
     generation: u64,
     scene: Option<Scene>,
-    meshes: [Mesh; 3],
+    /// Four ground meshes, then four foot meshes, all prepared once.
+    meshes: [Mesh; 8],
     instances: wgpu::Buffer,
     legacy: wgpu::RenderPipeline,
     source_pipeline: Option<wgpu::RenderPipeline>,
@@ -239,7 +269,7 @@ impl ReadyGroundBags {
         stats: &mut DrawStats,
         source: bool,
     ) {
-        if self.frame.status.visible == 0 {
+        if self.frame.status.visible == 0 && !self.frame.status.carried_visible {
             return;
         }
         p.set_pipeline(if source {
@@ -264,6 +294,20 @@ impl ReadyGroundBags {
             stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
         }
         stats.ground_bag_instances += self.frame.status.visible as u64;
+        if let Some(colour) = self.frame.status.carried_colour {
+            let m = &self.meshes[4 + colour_slot(colour)];
+            p.set_vertex_buffer(0, m.vertices.slice(..));
+            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(
+                0..m.count,
+                0,
+                MAX_INSTANCES as u32..MAX_INSTANCES as u32 + 1,
+            );
+            stats.actor_draws += 1;
+            stats.carried_bag_draws += 1;
+            stats.carried_bag_instances += 1;
+            stats.triangles += u64::from(m.count) / 3;
+        }
     }
 }
 fn pipeline(
@@ -340,17 +384,21 @@ impl Renderer {
             l.max_vertex_buffers >= 2
                 && l.max_vertex_attributes >= 8
                 && l.max_vertex_buffer_array_stride >= 64
-                && l.max_buffer_size >= (MAX_INSTANCES * 64) as u64,
+                && l.max_buffer_size >= ((MAX_INSTANCES + 1) * 64) as u64,
             "ground bag vertex/instance limits"
         );
-        let payload = COLOURS
-            .iter()
-            .map(|c| {
-                let m = s.bag(*c);
+        let payload = (0..8)
+            .map(|slot| {
+                let pose = if slot < 4 {
+                    BagPose::Ground
+                } else {
+                    BagPose::Foot
+                };
+                let m = s.bag_picture(COLOURS[slot % 4], pose);
                 m.vertices().len() * 40 + m.indices().len() * 4
             })
             .sum::<usize>()
-            + MAX_INSTANCES * 64;
+            + (MAX_INSTANCES + 1) * 64;
         ensure!(payload <= 64 * 1024, "ground bag GPU budget");
         let scene = self.source_scene.as_ref().map(|s| Scene {
             token: s.city_token().clone(),
@@ -386,8 +434,13 @@ impl Renderer {
             .transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let meshes = COLOURS.map(|c| {
-            let m = s.bag(c);
+        let meshes = std::array::from_fn(|slot| {
+            let pose = if slot < 4 {
+                BagPose::Ground
+            } else {
+                BagPose::Foot
+            };
+            let m = s.bag_picture(COLOURS[slot % 4], pose);
             Mesh {
                 vertices: self
                     .device
@@ -408,7 +461,7 @@ impl Renderer {
         });
         let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained ground bag poses"),
-            size: (MAX_INSTANCES * 64) as u64,
+            size: ((MAX_INSTANCES + 1) * 64) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -489,6 +542,28 @@ impl Renderer {
         b.frame.ranges = ranges;
         Ok(())
     }
+    /// This separate reserved slot cannot be erased by the independent ground
+    /// update, and cannot displace any of the 128 genuine dropped bag IDs.
+    pub fn update_carried_bag(&mut self, instance: Option<CarriedInstance>) -> Result<()> {
+        if let Some(instance) = instance {
+            validate_carried(instance)?;
+        }
+        self.ground_bags
+            .as_ref()
+            .context("bag bank missing")?
+            .check(self)?;
+        let b = self.ground_bags.as_mut().unwrap();
+        if let Some(instance) = instance {
+            self.queue.write_buffer(
+                &b.instances,
+                (MAX_INSTANCES * 64) as u64,
+                bytemuck::bytes_of(&instance.model),
+            );
+        }
+        b.frame.status.carried_visible = instance.is_some();
+        b.frame.status.carried_colour = instance.map(|i| i.colour);
+        Ok(())
+    }
     pub fn ground_bags_ready(&self) -> bool {
         self.ground_bags
             .as_ref()
@@ -510,7 +585,7 @@ impl Renderer {
     }
     pub(crate) fn check_ground_bags_source(&self) -> Result<()> {
         if let Some(b) = &self.ground_bags
-            && b.frame.status.visible > 0
+            && (b.frame.status.visible > 0 || b.frame.status.carried_visible)
         {
             b.check(self)?;
             ensure!(
@@ -525,7 +600,7 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn instance(id: u64, colour: CourierColour) -> Instance {
+    fn instance(id: u64, colour: BagColour) -> Instance {
         Instance {
             id,
             colour,
@@ -536,42 +611,51 @@ mod tests {
         }
     }
     #[test]
-    fn actual_three_colours_use_baked_geometry_and_unscaled_ground_sink_matrices() {
+    fn actual_four_colours_use_baked_geometry_and_unscaled_ground_sink_matrices() {
         let parts = PreparedParts::prepare().unwrap();
         let mut f = Frame::new();
         let mut input = [
             instance(8, COLOURS[2]),
             instance(1, COLOURS[0]),
             instance(6, COLOURS[1]),
+            instance(9, COLOURS[3]),
         ];
         // Core already supplies the end-of-life sunk height; renderer neither
         // fades alpha nor re-applies SCALE/FIGURE_SIZE to the original picture.
         input[0].model[3][1] -= 0.25;
         let (s, r) = f.prepare(&input).unwrap();
-        assert_eq!(s.visible, 3);
-        assert_eq!(s.colour_counts, [1, 1, 1]);
-        assert_eq!(r, [0..1, 1..2, 2..3]);
+        assert_eq!(s.visible, 4);
+        assert_eq!(s.colour_counts, [1, 1, 1, 1]);
+        assert_eq!(r, [0..1, 1..2, 2..3, 3..4]);
         assert_eq!(f.packed[2], input[0].model);
         assert_eq!(f.packed[2][3][1], 7.);
-        let gpu = MAX_INSTANCES * 64
-            + COLOURS
-                .iter()
-                .map(|c| {
-                    let m = parts.bag(*c);
+        let gpu = (MAX_INSTANCES + 1) * 64
+            + (0..8)
+                .map(|slot| {
+                    let pose = if slot < 4 {
+                        BagPose::Ground
+                    } else {
+                        BagPose::Foot
+                    };
+                    let m = parts.bag_picture(COLOURS[slot % 4], pose);
                     m.vertices().len() * 40 + m.indices().len() * 4
                 })
                 .sum::<usize>();
-        assert_eq!(gpu, 14_816);
+        assert_eq!(gpu, 25_920);
         assert_ne!(
-            bytemuck::cast_slice::<_, u8>(parts.bag(COLOURS[0]).vertices()),
-            bytemuck::cast_slice::<_, u8>(parts.bag(COLOURS[1]).vertices())
+            bytemuck::cast_slice::<_, u8>(
+                parts.bag_picture(COLOURS[0], BagPose::Ground).vertices()
+            ),
+            bytemuck::cast_slice::<_, u8>(
+                parts.bag_picture(COLOURS[1], BagPose::Ground).vertices()
+            )
         );
     }
     #[test]
     fn complete_reordered_frames_reuse_storage_and_rejections_preserve_last_draw() {
         let mut f = Frame::new();
         let mut input: Vec<_> = (0..MAX_INSTANCES)
-            .map(|i| instance(i as u64 + 1, COLOURS[i % 3]))
+            .map(|i| instance(i as u64 + 1, COLOURS[i % 4]))
             .collect();
         let cap = f.cpu_bytes();
         crate::city_cars::tests::ALLOCS.set(Some(0));
@@ -603,6 +687,33 @@ mod tests {
         let (s, r) = f.prepare(&[]).unwrap();
         assert_eq!(s.visible, 0);
         assert!(r.iter().all(Range::is_empty));
+    }
+    #[test]
+    fn carried_body_allows_flight_rotation_and_ground_updates_preserve_its_slot() {
+        let matrix = (glam::Mat4::from_translation(glam::vec3(7., 4., -12.))
+            * glam::Mat4::from_euler(glam::EulerRot::XYZ, 0.1, 0.7, -0.2))
+        .to_cols_array_2d();
+        let mut carried = CarriedInstance {
+            colour: BagColour::Parcel,
+            model: matrix,
+        };
+        validate_carried(carried).unwrap();
+        let mut frame = Frame::new();
+        frame.status.carried_visible = true;
+        frame.status.carried_colour = Some(carried.colour);
+        let (status, _) = frame.prepare(&[]).unwrap();
+        assert!(status.carried_visible);
+        assert_eq!(status.carried_colour, Some(BagColour::Parcel));
+        for bad in [
+            glam::Mat4::from_scale(glam::Vec3::splat(1.35)),
+            glam::Mat4::from_scale(glam::vec3(-1., 1., 1.)),
+        ] {
+            carried.model = bad.to_cols_array_2d();
+            assert!(validate_carried(carried).is_err());
+        }
+        carried.model = matrix;
+        carried.model[3][0] = f32::NAN;
+        assert!(validate_carried(carried).is_err());
     }
     #[test]
     fn bag_lambert_opaque_shader_and_retained_matrix_stream_match_all_profiles() {

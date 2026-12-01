@@ -334,7 +334,7 @@ mod seat;
     unused_imports,
     reason = "Host adopts the source interaction path separately"
 )]
-pub use seat::{ExitCause, MountAction, PlayerOutcome};
+pub use seat::{BagAction, ExitCause, MountAction, PlayerOutcome};
 
 #[path = "native_player_cabin.rs"]
 #[allow(
