@@ -339,3 +339,36 @@ fn real_tile_build_is_owned_seam_safe_and_missing_payload_fails() -> Result<()> 
     assert!(immediate(TileBytes::fetch(&Missing, &index, TileId(2, 1))).is_err());
     Ok(())
 }
+
+#[test]
+fn optional_bank_charges_preserve_readiness_and_bound_release() {
+    let mut c = cache();
+    c.reconcile([demand(0, true)]).unwrap();
+    let t = c.requests()[0];
+    assert!(c.finish(t, Ok(("actual retained base", 60))));
+    assert!(c.add_fine_cpu_bytes(t, 20));
+    assert!(!c.add_fine_gpu_bytes(t, 1));
+    assert!(c.coarse_ready(t, 60));
+    assert!(c.add_fine_gpu_bytes(t, 20));
+    assert_eq!(c.resident(t.tile).unwrap().readiness, Readiness::Coarse);
+    assert!(c.fine_ready(t, 10));
+    assert!(c.add_fine_gpu_bytes(t, 10));
+    assert!(!c.add_fine_gpu_bytes(t, 1));
+    assert_eq!(c.resident(t.tile).unwrap().readiness, Readiness::Fine);
+    assert!(!c.release_fine_gpu_bytes(t, 101));
+    assert!(!c.release_fine_cpu_bytes(t, 81));
+    assert_eq!(c.counts().gpu_bytes, 100);
+    assert_eq!(c.counts().cpu_bytes, 80);
+    assert!(c.release_fine_gpu_bytes(t, 30));
+    assert!(c.release_fine_cpu_bytes(t, 20));
+    assert_eq!(c.counts().gpu_bytes, 70);
+    assert_eq!(c.counts().cpu_bytes, 60);
+    assert_eq!(c.resident(t.tile).unwrap().readiness, Readiness::Fine);
+    c.reset_render();
+    assert!(!c.release_fine_gpu_bytes(t, 1));
+    assert_eq!(c.counts().gpu_bytes, 0);
+    assert_eq!(c.counts().cpu_bytes, 60);
+    c.reconcile([]).unwrap();
+    assert!(!c.release_fine_cpu_bytes(t, 0));
+    assert!(!c.release_fine_gpu_bytes(t, 0));
+}

@@ -161,6 +161,60 @@ impl<T> Cache<T> {
         entry.cpu_bytes += bytes;
         true
     }
+    /// Release only an exact optional charge owned by the caller's CURRENT
+    /// payload proof, before replacing that base. A ticket alone is insufficient
+    /// authorization after same-ticket payload replacement.
+    pub fn release_fine_cpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {
+        let Some(e) = self.entries.get_mut(&ticket.tile) else {
+            return false;
+        };
+        if e.ticket != ticket
+            || e.payload.is_none()
+            || bytes > e.cpu_bytes
+            || !matches!(
+                e.readiness,
+                Readiness::Collision | Readiness::Coarse | Readiness::Fine
+            )
+        {
+            return false;
+        }
+        e.cpu_bytes -= bytes;
+        true
+    }
+    /// A separately retained optional bank shares the existing GPU budget and
+    /// does not consume/change the coarse/fine readiness transition.
+    pub fn add_fine_gpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {
+        let used: usize = self.entries.values().map(|e| e.gpu_bytes).sum();
+        let Some(e) = self.entries.get_mut(&ticket.tile) else {
+            return false;
+        };
+        if e.ticket != ticket
+            || e.payload.is_none()
+            || !matches!(e.readiness, Readiness::Coarse | Readiness::Fine)
+            || bytes > self.budget.gpu_bytes.saturating_sub(used)
+        {
+            return false;
+        }
+        e.gpu_bytes += bytes;
+        true
+    }
+    /// Caller must prove exact actual bank amount AND current Renderer/GPU
+    /// owner. Old receipts are discarded at reset; they cannot release new
+    /// owner's charges merely because its tile ticket survived that reset.
+    pub fn release_fine_gpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {
+        let Some(e) = self.entries.get_mut(&ticket.tile) else {
+            return false;
+        };
+        if e.ticket != ticket
+            || e.payload.is_none()
+            || bytes > e.gpu_bytes
+            || !matches!(e.readiness, Readiness::Coarse | Readiness::Fine)
+        {
+            return false;
+        }
+        e.gpu_bytes -= bytes;
+        true
+    }
     /// Return retired tickets so the renderer can remove resources independently.
     /// A rejected demand leaves the previous playable set unchanged.
     pub fn reconcile(&mut self, demands: impl IntoIterator<Item = Demand>) -> Result<Vec<Ticket>> {
