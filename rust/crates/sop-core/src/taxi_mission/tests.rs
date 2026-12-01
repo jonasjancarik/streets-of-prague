@@ -230,6 +230,20 @@ fn classic_courier_uses_same_scheduler_real_carry_cleanup_and_wallet_order() {
             < h.log.iter().position(|v| v == "wallet.earn").unwrap()
     );
     assert!(m.next.is_none(), "courier is not source again=true");
+    m.stop(&mut h).unwrap();
+    let clocks = (m.turn, m.in_for, m.asked_in, m.next, m.was_in);
+    m.replace_classic_courier_after_stop(None).unwrap();
+    assert_eq!(
+        m.courier_done(),
+        None,
+        "unsupported unowned import became Courier0"
+    );
+    assert_eq!((m.turn, m.in_for, m.asked_in, m.next, m.was_in), clocks);
+    assert!(
+        m.replace_classic_courier_after_stop(Some(f64::NAN))
+            .is_err()
+    );
+    assert_eq!(m.courier_done(), None);
 }
 #[test]
 fn classic_courier_refuses_eye_before_rng_and_source_stop_clears_actual_carried_colour() {

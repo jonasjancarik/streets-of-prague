@@ -339,15 +339,21 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     /// stays Taxi-only. Unprompted offers require separate genuine stars/full
     /// source-counter input, and are not enabled by this bounded capability.
     pub fn enable_classic_courier_after_stop(&mut self, done: f64) -> Result<(), Error> {
+        self.replace_classic_courier_after_stop(Some(done))
+    }
+    /// Actual imported capability: None keeps an unsupported unowned raw
+    /// Courier counter outside the native scope, without inventing zero or
+    /// reconstructing Source's asked-in/next/definition-turn clocks.
+    pub fn replace_classic_courier_after_stop(&mut self, done: Option<f64>) -> Result<(), Error> {
         if self.fault.is_some() {
             return Err(Error::Faulted);
         }
-        if self.plan().is_some() || !done.is_finite() || done < 0. {
+        if self.plan().is_some() || done.is_some_and(|done| !done.is_finite() || done < 0.) {
             return Err(Error::Invalid(
                 "courier enable requires stopped valid progress",
             ));
         }
-        self.courier_done = Some(done);
+        self.courier_done = done;
         Ok(())
     }
     pub fn courier_done(&self) -> Option<f64> {
