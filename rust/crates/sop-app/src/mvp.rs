@@ -216,6 +216,14 @@ pub async fn load_streamed_with_facades_and_bins<D: AssetSource, A: AssetSource,
     Ok((mvp, tile))
 }
 #[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum SaveTransferAction {
+    Import { path: std::path::PathBuf },
+    Export { path: std::path::PathBuf },
+    Confirm,
+    Cancel,
+}
+#[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
@@ -258,6 +266,10 @@ pub enum Command {
     },
     SavedGames {
         action: SavedGamesAction,
+    },
+    SaveTransfer {
+        #[serde(flatten)]
+        action: SaveTransferAction,
     },
     /// Same held/release input as the source foreground horn key.
     Horn {

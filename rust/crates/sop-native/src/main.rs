@@ -35,6 +35,10 @@ mod native_person_contacts;
 )]
 mod native_player_vehicle;
 mod native_restore_readiness;
+mod native_save_dialog;
+mod native_save_transfer;
+mod native_save_transfer_host;
+mod native_save_transfer_main;
 mod native_saved_games;
 mod native_stop_placement;
 mod native_stop_view;
@@ -221,6 +225,7 @@ enum Event {
     ),
     SaveCatalog(u64, saves::catalog::Catalog),
     SaveDeleted(u64, Result<(), String>),
+    SaveTransfer(native_save_transfer_host::Completion),
 }
 struct MenuCandidate {
     prepared: saves::load::Prepared,
@@ -372,6 +377,7 @@ struct App {
     pause_menu: native_pause_menu::Menu,
     game_hud: native_game_hud::State,
     saved_games: native_saved_games::Panel,
+    transfer: native_save_transfer_host::State,
     saved_io: Option<(u64, native_saved_games::Operation)>,
     saved_serial: u64,
     menu_loading: bool,
@@ -929,14 +935,17 @@ impl App {
     }
     fn pause_snapshot(&self) -> native_pause_menu::Snapshot {
         use native_pause_menu::{Gate, Operation, Snapshot};
-        let operation =
-            if self.menu_loading || self.pending_restore.is_some() || self.saved_io.is_some() {
-                Operation::Loading
-            } else if self.saves.busy() {
-                Operation::Saving
-            } else {
-                Operation::Idle
-            };
+        let operation = if self.menu_loading
+            || self.pending_restore.is_some()
+            || self.saved_io.is_some()
+            || self.transfer.busy()
+        {
+            Operation::Loading
+        } else if self.saves.busy() {
+            Operation::Saving
+        } else {
+            Operation::Idle
+        };
         let gate = if !self.saves.enabled() {
             Gate::ProfileDisabled
         } else if self.started.is_none() || self.mvp.is_none() || self.exit_requested {
@@ -976,6 +985,15 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) -> Result<()> {
         use native_pause_menu::{Action, Key, Notice, Transition};
+        if self.transfer.is_open() {
+            return match action {
+                PauseMenuAction::Toggle | PauseMenuAction::Close => {
+                    self.transfer_key(native_save_transfer::Key::Cancel)
+                }
+                PauseMenuAction::Activate => self.transfer_key(native_save_transfer::Key::Confirm),
+                _ => Ok(()),
+            };
+        }
         if self.saved_games.is_open() {
             return match action {
                 PauseMenuAction::Sound => self.settings_action(AudioSettingsAction::Toggle),
@@ -1031,6 +1049,7 @@ impl App {
                     self.pause_menu.set_language(language);
                     self.saved_games.set_language(language);
                     self.audio_settings.set_language(language);
+                    self.transfer.set_language(language);
                     // Source language selection applies in memory even when
                     // its independent canonical preference cannot be written.
                     let receipt = match self.audio_preferences.profile_mode() {
@@ -1064,7 +1083,10 @@ impl App {
         use native_saved_games::{Operation, Snapshot};
         Snapshot {
             enabled: self.saves.enabled() && self.started.is_some() && !self.exit_requested,
-            operation: if self.menu_loading || self.pending_restore.is_some() {
+            operation: if self.menu_loading
+                || self.pending_restore.is_some()
+                || self.transfer.busy()
+            {
                 Operation::Loading
             } else if let Some((_, op)) = self.saved_io {
                 op
@@ -1108,6 +1130,13 @@ impl App {
     }
     fn saved_action(&mut self, action: SavedGamesAction) -> Result<()> {
         use native_saved_games::{Action, Key, Operation};
+        if self.transfer.is_open() {
+            return match action {
+                SavedGamesAction::Back => self.transfer_key(native_save_transfer::Key::Cancel),
+                SavedGamesAction::Activate => self.transfer_key(native_save_transfer::Key::Confirm),
+                _ => Ok(()),
+            };
+        }
         let key = match action {
             SavedGamesAction::Up => Key::Up,
             SavedGamesAction::Down => Key::Down,
@@ -1143,6 +1172,10 @@ impl App {
         Ok(())
     }
     fn begin_menu_load(&mut self, slot: String) -> Result<()> {
+        anyhow::ensure!(
+            !self.transfer.busy() && !self.transfer.is_open(),
+            "save transfer is pending"
+        );
         anyhow::ensure!(
             !self.menu_loading
                 && self.pending_restore.is_none()
@@ -1803,6 +1836,10 @@ impl App {
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
     }
     fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
+        anyhow::ensure!(
+            !self.transfer.busy() && !self.transfer.is_open(),
+            "save transfer is pending"
+        );
         use native_audio_settings::{Action, Key, Transition};
         if self.exit_requested || self.pending_restore.is_some() || self.menu_loading {
             anyhow::bail!("settings unavailable during scene transition");
@@ -2574,6 +2611,10 @@ impl App {
         Ok(())
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
+        anyhow::ensure!(
+            !self.transfer.busy() && !self.transfer.is_open(),
+            "save transfer is pending"
+        );
         anyhow::ensure!(!self.menu_loading, "saved game is restoring");
         anyhow::ensure!(self.saved_io.is_none(), "saved games operation is busy");
         anyhow::ensure!(
@@ -2679,6 +2720,13 @@ impl App {
         self.sync_audio_state();
     }
     fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
+        if self.transfer.busy() {
+            self.transfer.cancel_read();
+            self.exit_requested = true;
+            self.game.paused = true;
+            self.clear_play_input();
+            return;
+        }
         if self.exit_requested {
             return;
         }
@@ -3785,6 +3833,7 @@ impl App {
             record["facades"] = stream.facade_status();
             record["wires"] = self.wires_status();
             record["bins"] = self.bins_status();
+            record["save_transfer"] = self.transfer.status();
             record["tiles"] = stream.cache.counts().coarse_ready.into();
             record["world_triangles"] = r.world_triangles().into();
         }
@@ -4471,7 +4520,10 @@ impl App {
             );
         }
         let c = &g.car;
-        if self.audio_settings.is_open() {
+        if self.transfer.is_open() {
+            gpu.renderer
+                .hud(self.transfer.rows(), gpu.config.width, gpu.config.height);
+        } else if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
                 Output::Error
@@ -4763,6 +4815,7 @@ impl App {
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["wires"] = self.wires_status();
             value["bins"] = self.bins_status();
+            value["save_transfer"] = self.transfer.status();
             value["game_hud"] = self.game_hud_status();
             value["cockpit"] = self.cockpit_status();
             value["display_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -4946,6 +4999,28 @@ impl App {
             Command::AudioSettings { action } => {
                 if let Err(e) = self.settings_action(action) {
                     error = Some(e.to_string());
+                }
+            }
+            Command::SaveTransfer { action } => {
+                use sop_app::mvp::SaveTransferAction;
+                let result = if !self.options.scripted {
+                    Err(anyhow::anyhow!(
+                        "explicit transfer paths require scripted mode"
+                    ))
+                } else {
+                    match action {
+                        SaveTransferAction::Import { path } => self.transfer_import(path),
+                        SaveTransferAction::Export { path } => self.transfer_export(Some(path)),
+                        SaveTransferAction::Confirm => {
+                            self.transfer_key(native_save_transfer::Key::Confirm)
+                        }
+                        SaveTransferAction::Cancel => {
+                            self.transfer_key(native_save_transfer::Key::Cancel)
+                        }
+                    }
+                };
+                if let Err(failure) = result {
+                    error = Some(format!("{failure:#}"));
                 }
             }
             Command::SavedGames { action } => {
@@ -5208,6 +5283,11 @@ impl ApplicationHandler<Event> for App {
                 if self.saved_io == Some((serial, native_saved_games::Operation::Reading)) {
                     self.saved_io = None;
                     self.saved_games.install(catalog);
+                }
+            }
+            Event::SaveTransfer(completion) => {
+                if let Err(error) = self.transfer_completed(completion, event_loop) {
+                    tracing::warn!(%error,"native save transfer unavailable");
                 }
             }
             Event::SaveDeleted(serial, result) => {
@@ -5622,6 +5702,11 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.audio_gesture()
             }
+            WindowEvent::DroppedFile(path) => {
+                if let Err(error) = self.transfer_import(path.clone()) {
+                    tracing::debug!(%error,"save drop refused");
+                }
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
@@ -5720,6 +5805,24 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    if self.transfer.is_open() {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            let transfer_key = match key {
+                                KeyCode::Enter => Some(native_save_transfer::Key::Confirm),
+                                KeyCode::Escape | KeyCode::KeyP => {
+                                    Some(native_save_transfer::Key::Cancel)
+                                }
+                                _ => None,
+                            };
+                            if let Some(key) = transfer_key
+                                && let Err(error) = self.transfer_key(key)
+                            {
+                                tracing::warn!(%error,"save transfer input unavailable");
+                            }
+                        }
+                        self.window.as_ref().unwrap().request_redraw();
+                        return;
+                    }
                     self.profiler.input("keyboard");
                     if key == KeyCode::F10 || self.audio_settings.is_open() {
                         if event.state == ElementState::Pressed && !event.repeat {
@@ -5744,6 +5847,16 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                     if self.saved_games.is_open() {
+                        if key == KeyCode::KeyE
+                            && event.state == ElementState::Pressed
+                            && !event.repeat
+                        {
+                            if let Err(error) = self.transfer_export(None) {
+                                tracing::warn!(%error,"save export unavailable");
+                            }
+                            self.window.as_ref().unwrap().request_redraw();
+                            return;
+                        }
                         if event.state == ElementState::Pressed && !event.repeat {
                             let action = match key {
                                 KeyCode::Escape | KeyCode::KeyP => Some(SavedGamesAction::Back),
@@ -6796,6 +6909,7 @@ fn main() -> Result<()> {
         pause_menu: native_pause_menu::Menu::default(),
         game_hud: Default::default(),
         saved_games: Default::default(),
+        transfer: Default::default(),
         saved_io: None,
         saved_serial: 0,
         menu_loading: false,
@@ -6891,6 +7005,7 @@ fn main() -> Result<()> {
     app.pause_menu.set_language(language);
     app.saved_games.set_language(language);
     app.audio_settings.set_language(language);
+    app.transfer.set_language(language);
     event_loop.run_app(&mut app)?;
     if let Some(path) = &app.options.metrics_out {
         if let Some(gpu) = &app.gpu {
@@ -6918,6 +7033,7 @@ fn main() -> Result<()> {
             metadata["tile_sound"] = stream.sound_status();
             metadata["wires"] = app.wires_status();
             metadata["bins"] = app.bins_status();
+            metadata["save_transfer"] = app.transfer.status();
         }
         metadata["benchmark_driver_version"] = benchmark::DRIVER_VERSION.into();
         metadata["detailed_avatar"] = detailed_avatar;
