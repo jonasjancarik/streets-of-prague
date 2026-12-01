@@ -86,3 +86,45 @@ is 4.126056546545199e-6 m; maximum actual local input ULP is
 source/ground owners, validates resource/lifetime accounting and reports the
 whole receipt. These CPU results do not replace the required ordinary Eye/TPV
 visual and device-recovery checks.
+
+## Retained renderer and worker boundary
+
+The optional renderer bank uses the existing coherent Window cut frame, Stone
+transforms and shared atmosphere. It adds no texture or frame uniform upload.
+The black vertex-alpha Basic pass has DoubleSide, depth writes disabled,
+Depth32Float LessEqual and the Source -2/-2 polygon bias into the same HDR/MSAA
+scene. It is encoded after scene actors and before display grading/HUD, with
+separate CPU encode timing. Ordinary overhead and underground views do not draw
+it. Each of at most 49 sorted tile entries retains immutable GPU buffers and a
+weak CPU receipt; visibility uses the actual camera and requires the actual
+ready ground page. Existing constructors without the optional kit are unchanged.
+
+Each non-Clone GPU Upload receipt binds its exact byte amount to the actual bank
+owner. A surviving tile ticket does not authorize an old receipt after device
+reset. The host charges shared fine GPU bytes before creation, releases only a
+same-owner exact amount, and clears old receipts together with cache render reset.
+CPU outputs survive that reset. The CPU owner-identity test is not a GPU run.
+
+The native coordinator admits one optional cold job only while primary/other
+fine jobs are idle; the integration contributes its pending count to the existing
+shared worker admission. It finds real required owners and reserves their full
+pin allowance plus the bounded preparation allowance before copying input or
+allocating worker metadata. Worker inputs drop before output publication, and
+its permit releases before the output's actual retained allocation/Arc header
+is charged to the same cache. Cancellation, stale completion and shutdown retain
+that permit until the actual work/event owner is dropped. A foreign/old key
+cannot clear a newer pending job. Runtime and filesystem IO are host-owned.
+
+For source replacement, capture OwnerStamp from the actual old PreparedTile.
+Call State.before_replace(old,cache,renderer) BEFORE taking that payload or
+replacing the base CPU/GPU totals. It invalidates affected shade rows using the
+actual old World/Chunk Arc, releases old optional charges and cancels dependent
+work. If a replacement already removed an old base, later reconciliation must
+not subtract an old amount from a new base merely because its ticket matches.
+The R1 upgrade owner must wire this pre-publication seam. No generic ownership
+ledger or physics source change is introduced.
+
+Focused checks pass for actual worker publication, CPU retention over reset,
+pre-replacement release and final World reclamation, plus WGSL validation and
+old-GPU-owner receipt rejection. Application hooks and ordinary visual/device
+qualification remain the next integration gate.

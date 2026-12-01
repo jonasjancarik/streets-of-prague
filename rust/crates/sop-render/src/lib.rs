@@ -62,6 +62,7 @@ pub mod native_display;
 pub mod native_masonry;
 pub mod native_metals;
 pub mod native_finish;
+pub mod foot_shade;
 pub mod native_paint;
 pub mod native_shop_signs;
 pub mod native_stone;
@@ -120,6 +121,7 @@ pub struct Renderer {
     native_masonry: Option<native_masonry::ReadyNativeMasonry>,
     native_metals: Option<native_metals::ReadyNativeMetals>,
     native_finish: Option<native_finish::ReadyNativeFinish>,
+    foot_shade: Option<foot_shade::Ready>,
     native_paint: Option<native_paint::ReadyNativePaint>,
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
@@ -343,6 +345,7 @@ impl Renderer {
             native_masonry: None,
             native_metals: None,
             native_finish: None,
+            foot_shade: None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,

@@ -1221,6 +1221,14 @@ impl Renderer {
         } else {
             None
         };
+        let foot_shade = if let (Some(kit), Some((windows, _, stone_kit)), Some((_, _, shared))) =
+            (&self.foot_shade, windows, stone)
+        {
+            kit.check(&self.lighting_owner, shared, stone_kit, windows)?;
+            Some((kit, stone_kit, windows))
+        } else {
+            None
+        };
         let shop_signs = if packet.native_shop_signs {
             if let (
                 Some(kit),
@@ -1620,6 +1628,14 @@ impl Renderer {
                 signs.draw(&mut pass, &mut stats, true, true);
             }
             stats.actors_encode_ms = elapsed(actor_start);
+            let foot_shade_start = self.profiling.then(Instant::now);
+            if self.world_view.0 && !self.world_view.1
+                && let Some((kit, stone, windows)) = foot_shade
+            {
+                pass.set_bind_group(3, &self.shared_atmosphere.as_ref().unwrap().bind, &[]);
+                kit.draw(&mut pass, stone, windows, camera.view_projection, &self.pages, &mut stats);
+            }
+            stats.foot_shade_encode_ms = elapsed(foot_shade_start);
         }
         let display_start = self.profiling.then(Instant::now);
         {
