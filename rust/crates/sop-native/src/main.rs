@@ -215,6 +215,7 @@ enum Event {
     StreamWires(Box<native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamWiresFailed(native_stream_wires::CompletionKey, String),
     SignalsReady(native_signals_io::Completed),
+    MissionPlacesReady(Result<Arc<sop_core::taxi_mission::Places>, String>),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
@@ -440,6 +441,8 @@ struct App {
     near_instances: Vec<sop_render::near_city_cars::Instance>,
     traffic_driver_roles: Vec<sop_render::near_city_drivers::DriverInstance>,
     city_crowd: Option<native_crowd::NativeCrowd>,
+    mission_places: Option<Arc<sop_core::taxi_mission::Places>>,
+    mission_places_error: Option<String>,
     person_contacts: Option<native_person_contacts::NativePersonContacts>,
     person_crashes: u64,
     last_person_crash: Option<audio::CrashSubmission>,
@@ -4124,6 +4127,13 @@ impl App {
                 "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_driver_buffer_bytes()),
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_near_city_driver_cpu_bytes())}})
     }
+    fn mission_places_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.stream && self.options.crowd,
+            "ready":self.mission_places.is_some(), "error":self.mission_places_error,
+            "places":self.mission_places.as_ref().map(|p|p.items().len()),
+            "cpu_bytes":self.mission_places.as_ref().map(|p|p.retained_bytes()),
+            "taxi_admitted":false})
+    }
     fn cycle_status(&self) -> serde_json::Value {
         let renderer = self.gpu.as_ref().map(|g| &g.renderer);
         serde_json::json!({"requested":self.options.cycles,"assets_ready":self.cycle_visuals.is_some(),
@@ -4866,6 +4876,7 @@ impl App {
         self.recover_observed_device_loss();
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
+            value["mission_places"] = self.mission_places_status();
             value["graphics"] = serde_json::json!({
                 "generation": self.generation,
                 "ready": self.gpu.is_some(),
@@ -5545,6 +5556,12 @@ impl ApplicationHandler<Event> for App {
             Event::AmbienceReady(result) => {
                 self.ambience.loaded(result.map(|p| *p));
                 self.ambience.attach(self.sound.as_mut());
+            }
+            Event::MissionPlacesReady(result) => {
+                match result {
+                    Ok(places) => self.mission_places = Some(places),
+                    Err(error) => self.mission_places_error = Some(error),
+                }
             }
             Event::TramReady(result) => {
                 self.tram_audio.loaded(result);
@@ -6942,6 +6959,16 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
+                if streamed && prepare_crowd {
+                    let begin = Instant::now();
+                    let result: Result<Arc<sop_core::taxi_mission::Places>> = async {
+                        let raw = assets.inner.read_bounded("lines.json", 16 * 1024 * 1024).await?;
+                        let lines = sop_world::timetables::parse_trams(&raw, Default::default())?;
+                        sop_world::mission_places::prepare(&mvp.world.index, &lines)
+                    }.await;
+                    loader_trace.span("mission_places_prepare", begin, None);
+                    let _ = loader_proxy.send_event(Event::MissionPlacesReady(result.map_err(|e|format!("{e:#}"))));
+                }
                 Ok(Event::LoadedMvp(
                     Arc::new(mvp),
                     clips,
@@ -7084,6 +7111,8 @@ fn main() -> Result<()> {
         near_instances: Vec::with_capacity(1024),
         traffic_driver_roles: Vec::with_capacity(1024),
         city_crowd: None,
+        mission_places: None,
+        mission_places_error: None,
         person_contacts: None,
         person_crashes: 0,
         last_person_crash: None,

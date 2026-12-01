@@ -71,3 +71,20 @@ The eventual ordinary-control scenario would use a source-valid exact yellow
 Taxi save, quick cold seat, timed E exit/walk/cancel/remount, short Physical
 drive, source capture/menu/fresh load and GPU recovery. NativeCockpit remains
 unsupported and uses chase. Parent owns live visuals/audio/GPU acceptance.
+
+## Connected cold job places, 1 December
+
+The native crowd startup now prepares the job catalogue from the actual map's
+`lines.json`, preserving `trams.prepare`/`Loop.at`, the Passenger constructor's
+stable same-name deduplication within 12 m, then the strict in-map projection of
+`taxi.PLACES`. Tram halts keep their original order and are not clipped to the map
+or replaced with nearby POIs. This prepares data, without creating tram actors.
+
+Current Újezd inputs yield 465 places. A fresh execution of the unchanged Source
+constructors produced the same names, order and positions (1 micrometre tolerance)
+for every entry, without consuming RNG. Two focused world checks cover turning
+termini, short stop spacing, loop wrapping, deduplication, and invalid path refusal.
+Strict world and native all-target Clippy pass. Missing or invalid line data stays
+an explicit startup error in the mission-place status and does not become an
+empty, ready catalogue. The preparation uses bounded cold IO and is retained
+across GPU recovery; live mission acceptance is still closed pending integration.
