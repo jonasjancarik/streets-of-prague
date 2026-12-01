@@ -56,5 +56,22 @@ The practical observer must drive normally toward the real pickup before checkin
 appearance: Source waits until the player is within 110 m, then retires a waiting
 pickup beyond 140 m. A remote pending pickup is not proof of streaming failure.
 Directions use the current graph and ordinary Physical controls. Full pickup,
-drop-off, payout, live visuals/audio, performance and platform acceptance require
-their corresponding real run; CPU checks do not establish them.
+drop-off, payout, live mission visuals/audio, performance and platform acceptance
+require their corresponding real run; CPU checks do not establish them.
+
+## First live lifecycle
+
+The exact integrated `508bb92e` binary, SHA256 `aa01063be4cef3cf544dc57dff09bcf3c383881436dbb69e750a5fa147c0ba28`,
+passes `docs/evidence/rust-taxi-smoke/1796118166455-39224`: cold yellow Taxi,
+ordinary timed exit, cancellation/remount, Physical driving, menu/fresh saves
+and GPU recreation, with both owned processes exiting cleanly. All 11 captures
+were reviewed at chase, pedestrian eye and overhead. Taxi's seated eye request
+uses the documented chase fallback. Genuine mission consumers report ready and
+the automatic offer is visible; this run does not accept or complete a fare.
+
+It advances 1,220 fixed steps, including 18.33 unpaused simulated seconds in
+0.378 seconds of step-command time, with no readiness yields. This accelerates
+correctness checks without increasing the simulation timestep. It excludes
+launch, captures and other command overhead and establishes no real-time FPS,
+audio playback or device performance qualification. The executable and source
+receipt are frozen separately from subsequent route-query development.

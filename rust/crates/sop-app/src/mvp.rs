@@ -285,6 +285,11 @@ pub enum Command {
         y: f64,
         radius: f64,
     },
+    /// Read-only directions from the actual occupied car and installed graph.
+    DriveRoute {
+        x: f64,
+        y: f64,
+    },
     /// Read-only layer/height/collision probe; never repositions the player.
     Surface {
         x: f64,

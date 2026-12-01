@@ -40,6 +40,7 @@ mod native_mission_hud;
 mod native_mission_progress;
 #[allow(dead_code, reason = "Source mission host retains explicit transitions")]
 mod native_mission_host;
+mod native_mission_route;
 mod native_motion;
 mod native_motion_bridge;
 mod native_near_traffic;
@@ -5252,6 +5253,31 @@ impl App {
                 Err(error) => serde_json::json!({"error":format!("{error:#}")}),
             };
         }
+        if let Command::DriveRoute { x, y } = command {
+            if !self.game.driving {
+                return serde_json::json!({"error":"directions require an occupied car"});
+            }
+            let Some(stream) = &self.streaming else {
+                return serde_json::json!({"error":"directions require streaming"});
+            };
+            let reply = native_mission_route::query(
+                &stream.navigation,
+                &stream.coverage,
+                sop_core::routing::Driver {
+                    x: self.game.car.x,
+                    y: self.game.car.y,
+                    h: self.game.car.h,
+                },
+                [x, y],
+            );
+            let route = match serde_json::to_value(reply) {
+                Ok(value) => value,
+                Err(error) => return serde_json::json!({"error":format!("directions serialization: {error}")}),
+            };
+            let mut status = self.execute_command(Command::Status, event_loop);
+            status["drive_route"] = route;
+            return status;
+        }
         if let Command::Mission { action } = command {
             let result=self.mission_input(action);
             let mut status=self.execute_command(Command::Status,event_loop);
@@ -5598,6 +5624,7 @@ impl App {
             | Command::Metrics
             | Command::Save { .. }
             | Command::Mission { .. }
+            | Command::DriveRoute { .. }
             | Command::GpuDestroy => {}
         }
         if let Some(error) = error {
