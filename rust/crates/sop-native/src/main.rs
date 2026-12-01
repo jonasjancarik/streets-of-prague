@@ -146,7 +146,7 @@ struct Options {
     /// tile, top (normal 100 m overhead), or eye (1.6 m pedestrian)
     #[arg(long, default_value="tile", value_parser=["tile","top","eye"])]
     camera: String,
-    /// Map east,north coordinates for the diagnostic camera
+    /// Map east,north start or diagnostic camera; streamed resume uses its saved location.
     #[arg(long, value_delimiter = ',')]
     at: Vec<f64>,
     /// Compass bearing for the eye-height diagnostic camera (0 north, 90 east)
@@ -241,6 +241,24 @@ struct Options {
     /// Qualification-only, one marked main-thread delay to verify hitch accounting.
     #[arg(long, default_value_t = 0)]
     diagnostic_stall_ms: u64,
+}
+
+impl Options {
+    fn validate_resume(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.resume.is_none()
+                || (!self.foundation
+                    && self.benchmark.is_none()
+                    && (self.at.is_empty() || self.stream)),
+            "--resume with --at requires streamed play; foundation and benchmarks are separate"
+        );
+        Ok(())
+    }
+}
+
+/// Both loader and live installation use the same validated save-first choice.
+fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    saved.or_else(|| at.try_into().ok())
 }
 enum Event {
     Loaded(Arc<Scene>),
@@ -6886,10 +6904,7 @@ impl ApplicationHandler<Event> for App {
                             return;
                         }
                     }
-                    let at = resume.as_ref().map(|r| r.target).or_else(|| {
-                        (self.options.at.len() == 2)
-                            .then(|| [self.options.at[0], self.options.at[1]])
-                    });
+                    let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
                     if let Some(at) = at {
                         self.game.walker.x = at[0];
                         self.game.walker.y = at[1];
@@ -7820,11 +7835,7 @@ fn main() -> Result<()> {
         !options.stream || (!options.foundation && options.benchmark.is_none()),
         "--stream is separate from the foundation and Stage 3 benchmark baseline"
     );
-    anyhow::ensure!(
-        options.resume.is_none()
-            || (!options.foundation && options.benchmark.is_none() && options.at.is_empty()),
-        "--resume is separate from --at, foundation and benchmarks"
-    );
+    options.validate_resume()?;
     let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
     anyhow::ensure!(
         options
@@ -7950,11 +7961,7 @@ fn main() -> Result<()> {
         });
     }
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
-    let start = if options.at.len() == 2 {
-        [options.at[0], options.at[1]]
-    } else {
-        [2.7, -184.]
-    };
+    let start = startup_position(&options.at, None).unwrap_or([2.7, -184.]);
     runtime.spawn(async move {
         let result: Result<Event> = async {
             if foundation {
@@ -7974,7 +7981,7 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
-                let start = resume.as_ref().map_or(start, |r| r.target);
+                let start = startup_position(&start, resume.as_ref().map(|r| r.target)).unwrap_or(start);
                 let (mvp, seed) = if streamed {
                     let (mvp, seed) = native_physics_io::load_seed(
                         &assets,
@@ -8376,6 +8383,51 @@ fn main() -> Result<()> {
         anyhow::bail!(error);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::{Options, startup_position};
+    use clap::Parser;
+
+    #[test]
+    fn streamed_launcher_default_does_not_override_saved_location() {
+        let options = Options::try_parse_from([
+            "sop-native",
+            "--stream",
+            "--at=-4191,2248",
+            "--save-dir=profile",
+            "--resume=auto",
+        ])
+        .unwrap();
+        options.validate_resume().unwrap();
+        assert_eq!(startup_position(&options.at, None), Some([-4191., 2248.]));
+        assert_eq!(
+            startup_position(&options.at, Some([17., -42.])),
+            Some([17., -42.])
+        );
+        assert_eq!(startup_position(&[], None), None);
+    }
+
+    #[test]
+    fn resume_keeps_diagnostic_and_benchmark_exclusions() {
+        let mut options = Options::try_parse_from([
+            "sop-native",
+            "--at=1,2",
+            "--save-dir=profile",
+            "--resume=auto",
+        ])
+        .unwrap();
+        assert!(options.validate_resume().is_err());
+        options.at.clear();
+        options.validate_resume().unwrap();
+        options.stream = true;
+        options.foundation = true;
+        assert!(options.validate_resume().is_err());
+        options.foundation = false;
+        options.benchmark = Some("walk".into());
+        assert!(options.validate_resume().is_err());
+    }
 }
 
 #[cfg(test)]

@@ -863,3 +863,19 @@ not a completed launcher result. The observer now derives expected walker and
 constructor-Hatch positions from the already verified manifest; ordinary motion,
 collision, saves and other predicates remain unchanged. Archive extraction and
 the same ordinary lifecycle are still pending.
+
+The resulting full-Praha ZIP is553,347,843 bytes, SHA-256
+`fabf46d0fc7da66f57686ba399daaca690f4a7998ffbb033010e1d5b0b062fa1`.
+It is a preserved development artifact, **not the current qualified download**.
+Fresh-extraction receipt `rust-portable-smoke/1796153656997-43304` passes cold
+walking, timed entry, Physical driving/braking and manual save with zero
+collisions, then fails fresh resume: the native CLI rejects the launcher's
+default `--at` together with `--resume`. The old executable and ZIP remain
+unchanged; no passing full-city lifecycle is claimed.
+
+The native correction admits that combination only in streamed play. Foundation,
+benchmark and non-streamed diagnostic exclusions remain. One shared save-first
+position selector is used by loading and live installation, so an accepted save
+chooses its genuine saved target instead of the launcher's new-game default.
+Actual CLI/startup checks and a new immutable executable/package repeat are
+required before full-city launcher acceptance.
