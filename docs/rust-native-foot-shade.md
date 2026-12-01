@@ -211,3 +211,18 @@ pause/settings, GPU recovery and save/fresh resume pass. Every physics step
 remains1/60s: the receipt records12,990 completed steps and216
 simulated seconds in9.658 command seconds, about22.4×. Capture/setup time is
 excluded; this muted correctness run qualifies neither audio nor frame times.
+
+### Neighbor preparation refusal (ordinary profile)
+
+The actual Home `2_1` route was visually qualified separately. Neighbor `2_2`
+remains explicitly unavailable: it needs the actual `2_1` + `2_2` ground owners,
+115,297 indexed triangles and a 5,534,456-byte index (7,228,658 work units).
+With the actual source/output reservations, only 5,264,000 bytes remain for the
+index; reserving another 1,844,832 bytes over 3,689,624 bytes refuses before
+clipping. The whole-job 8 MiB cap is unchanged. This is a whole optional-tile
+refusal, not proof of missing ground, a partial decal or a GPU failure.
+
+The existing ignored probe accepts `SOP_FOOT_SHADE_TILE=2_2` and
+`SOP_FOOT_SHADE_PROFILE=ordinary` to reproduce that refusal. Local evidence is
+`.codex-attachments/asphalt/shade-2_2-refusal.json`; the temporary diagnostic
+print was removed. No geometry, support, physics or resource limit changed.

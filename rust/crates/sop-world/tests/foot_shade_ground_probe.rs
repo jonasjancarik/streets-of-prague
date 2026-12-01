@@ -155,6 +155,15 @@ fn authored_contact_and_actual_prepared_render_support() -> Result<()> {
 fn actual_footprint_cohort_and_index_fit() -> Result<()> {
     use sop_world::facade_shade::{self, Ground, GroundIndex, Limits};
     use sop_world::streaming::Ticket;
+    let tile = match std::env::var("SOP_FOOT_SHADE_TILE").as_deref() {
+        Ok("2_2") => TileId(2, 2),
+        _ => TileId(2, 1),
+    };
+    let foreign = if tile == TileId(2, 1) {
+        TileId(2, 2)
+    } else {
+        TileId(2, 1)
+    };
     let data =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let cache = Files(
@@ -166,7 +175,7 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         data.0.join("index.json"),
     )?)?);
     let capture = std::env::var("SOP_FOOT_SHADE_PROFILE").map_or(true, |v| v != "ordinary");
-    let mut bytes = immediate(TileBytes::fetch(&data, &index, TileId(2, 1)))?;
+    let mut bytes = immediate(TileBytes::fetch(&data, &index, tile))?;
     immediate(bytes.fetch_facades(&cache, &data));
     let home = bytes.build_with_sources_and_coverage_and_bins_and_physics(
         index.clone(),
@@ -181,11 +190,11 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
         .context("actual needed cohort")?;
     eprintln!("needed ground cohort {needed:?}");
     let mut tiles = vec![home];
-    for &tile in &needed {
-        if tile == TileId(2, 1) {
+    for &needed_tile in &needed {
+        if needed_tile == tile {
             continue;
         }
-        let mut bytes = immediate(TileBytes::fetch(&data, &index, tile))?;
+        let mut bytes = immediate(TileBytes::fetch(&data, &index, needed_tile))?;
         immediate(bytes.fetch_facades(&cache, &data));
         tiles.push(bytes.build_with_sources_and_coverage_and_bins_and_physics(
             index.clone(),
@@ -230,7 +239,7 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
     );
     let source = facade_shade::Source::from_tile(
         Ticket {
-            tile: TileId(2, 1),
+            tile,
             generation: 1,
         },
         &tiles[0],
@@ -242,7 +251,7 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
     assert!(matches!(
         facade_shade::Source::from_tile(
             Ticket {
-                tile: TileId(2, 2),
+                tile: foreign,
                 generation: 1
             },
             &tiles[0],
@@ -254,7 +263,7 @@ fn actual_footprint_cohort_and_index_fit() -> Result<()> {
     assert!(matches!(
         facade_shade::Source::from_tile(
             Ticket {
-                tile: TileId(2, 1),
+                tile,
                 generation: 1
             },
             &tiles[0],
