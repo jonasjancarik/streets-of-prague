@@ -409,6 +409,13 @@ impl TileBytes {
                         &format!("{key}.ipr.bin{suffix}"),
                         self.ipr.as_ref().context("facade IPR input missing")?,
                     )?;
+                    if index.tin.as_ref().is_some_and(|tin|
+                        tin.tiles.contains(&format!("{}_{}", self.id.0, self.id.1))) {
+                        prepared.check_input(
+                            &format!("{key}.tin.bin.gz"),
+                            self.tin.as_ref().context("facade TIN input missing")?,
+                        )?;
+                    }
                     // apply is transactional and accepts only this pristine IPR.
                     let chunks = prepared.apply_families(&mut ipr)?;
                     Ok((Arc::new(prepared), chunks))
