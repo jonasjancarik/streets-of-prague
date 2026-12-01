@@ -5,7 +5,7 @@ function identity(s){return {epoch:s.pause_menu.scene_epoch,origin:s.game.car.or
 export function neutralTicks(before,after,count){
   assert.deepEqual(identity(after),identity(before),'pad zoom changed actual ownership/profile/Wallet');
   assert.deepEqual([after.game.walker.x,after.game.walker.y,after.game.walker.h],[before.game.walker.x,before.game.walker.y,before.game.walker.h],'neutral right stick moved the walker');
-  const c=after.gamepad.controls;assert.equal(c.throttle,0);assert.equal(c.steer,0);assert.equal(c.jump,false);assert.equal(c.handbrake,false);assert.equal(c.run,false);assert.equal(c.strafe,false);
+  const c=after.gamepad.controls;assert(c.throttle===0,'neutral throttle');assert(c.steer===0,'neutral steer');assert.equal(c.jump,false);assert.equal(c.handbrake,false);assert.equal(c.run,false);assert.equal(c.strafe,false);
   close(after.game.elapsed-before.game.elapsed,count/60);assert(Math.abs(after.progress.clock-before.progress.clock-count/60)<1e-6,'pad did not preserve actual fixed Source time');
   return {ticks:count,dt:1/60,car_from:[before.game.car.x,before.game.car.y],car_to:[after.game.car.x,after.game.car.y],velocity_from:[before.game.car.vx,before.game.car.vy],velocity_to:[after.game.car.vx,after.game.car.vy]};
 }
@@ -48,7 +48,7 @@ export async function observeOverheadZoom({call,pad,capture,record}){
 }
 export function selfTest(){const s={game:{view:'overhead'},camera:{eye:[3,137.5,-4],target:[3,37.5,-4],fov:55},overhead_zoom:{profile:'native_100m_source_input',error:null,factor:1,height:100,source_camera_parity:false}};
   const before={pause_menu:{scene_epoch:1},progress:{clock:12,money:10000},game:{elapsed:1,driving:false,car:{class:'hatch',origin:[0,0,0],x:0,y:0,vx:0,vy:-.008},walker:{x:1,y:2,h:3}}};
-  const after=structuredClone(before);after.game.elapsed+=.3;after.progress.clock+=.3;after.game.car.y=-.0024;after.gamepad={controls:{throttle:0,steer:0,jump:false,handbrake:false,run:false,strafe:false}};neutralTicks(before,after,18);
+  const after=structuredClone(before);after.game.elapsed+=.3;after.progress.clock+=.3;after.game.car.y=-.0024;after.gamepad={controls:{throttle:0,steer:0,jump:false,handbrake:false,run:false,strafe:false}};neutralTicks(before,after,18);after.gamepad.controls.throttle=-0;after.gamepad.controls.steer=-0;neutralTicks(before,after,18);
   const moving=structuredClone(after);moving.gamepad.controls.throttle=1;assert.throws(()=>neutralTicks(before,moving,18));
   const wrong=structuredClone(after);wrong.game.car.origin=[8,0,0];assert.throws(()=>neutralTicks(before,wrong,18));
   frame(s,1);const bad=structuredClone(s);bad.camera.eye[1]=100;assert.throws(()=>frame(bad,1));const ignored=structuredClone(s);ignored.overhead_zoom.factor=2;assert.throws(()=>frame(ignored,1));
