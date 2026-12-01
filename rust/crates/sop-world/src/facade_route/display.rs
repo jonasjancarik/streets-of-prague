@@ -9,6 +9,7 @@ pub(super) fn partition(
         FacadeFamily::Atlas => kind == 1. || kind == 5.,
         FacadeFamily::Masonry => kind == 0.,
         FacadeFamily::Paint => kind == 11. || kind == 12.,
+        FacadeFamily::Finish => matches!(kind, 7. | 10. | 14. | 16.),
         FacadeFamily::ShopSign => kind == 13.,
         FacadeFamily::Metal => kind == 6. || kind == 8. || kind == 15.,
         FacadeFamily::Stone => false,

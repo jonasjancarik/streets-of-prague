@@ -103,6 +103,24 @@ fn actual_directed_route_retains_every_masonry_primary_and_ticket_stream() {
                 .iter()
                 .all(|a| matches!(a.detail[2], 11. | 12.))
         }));
+        let finish = chunks
+            .iter()
+            .filter(|c| c.family == FacadeFamily::Finish)
+            .collect::<Vec<_>>();
+        let n = if key == "2_1" { 192 } else { 176 };
+        assert_eq!(
+            finish
+                .iter()
+                .map(|c| c.geometry.indices.len() / 3)
+                .sum::<usize>(),
+            n
+        );
+        assert!(finish.iter().all(|c| {
+            c.geometry
+                .attributes
+                .iter()
+                .all(|a| matches!(a.detail[2], 7. | 10. | 14. | 16.))
+        }));
         let typed = chunks
             .iter()
             .map(|c| c.geometry.indices.len() / 3)

@@ -81,6 +81,7 @@ pub struct SourceFramePacket {
     native_windows: Option<crate::native_windows::NativeWindowFrame>,
     native_masonry: bool,
     native_metals: bool,
+    native_finish: bool,
     native_paint: Option<crate::native_paint::NativePaintInput>,
     native_shop_signs: bool,
 }
@@ -111,6 +112,7 @@ impl SourceFramePacket {
             native_windows: None,
             native_masonry: false,
             native_metals: false,
+            native_finish: false,
             native_paint: None,
             native_shop_signs: false,
         })
@@ -166,6 +168,7 @@ impl SourceFramePacket {
         self.native_windows = None;
         self.native_masonry = false;
         self.native_metals = false;
+        self.native_finish = false;
         self.native_paint = None;
         self.native_shop_signs = false;
         Ok(self)
@@ -179,6 +182,7 @@ impl SourceFramePacket {
         self.native_windows = None;
         self.native_masonry = false;
         self.native_metals = false;
+        self.native_finish = false;
         self.native_paint = None;
         self.native_shop_signs = false;
         Ok(self)
@@ -191,6 +195,7 @@ impl SourceFramePacket {
         ));
         self.native_masonry = false;
         self.native_metals = false;
+        self.native_finish = false;
         self.native_paint = None;
         self.native_shop_signs = false;
         Ok(self)
@@ -222,6 +227,13 @@ impl SourceFramePacket {
             .as_ref()
             .context("metals require coherent windows/stone packet")?;
         self.native_metals = true;
+        Ok(self)
+    }
+    pub fn with_native_finish(mut self) -> Result<Self> {
+        self.native_windows
+            .as_ref()
+            .context("finish require coherent windows/stone packet")?;
+        self.native_finish = true;
         Ok(self)
     }
     pub fn with_native_masonry(mut self) -> Result<Self> {
@@ -1193,6 +1205,22 @@ impl Renderer {
         } else {
             None
         };
+        let finish = if packet.native_finish {
+            if let (
+                Some(kit),
+                Some((windows, _, stone_kit)),
+                Some((display, _, _)),
+                Some((_, _, token)),
+            ) = (&self.native_finish, windows, display, stone)
+            {
+                kit.check(&self.lighting_owner, token, stone_kit, display, windows)?;
+                Some((kit, stone_kit, windows))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let shop_signs = if packet.native_shop_signs {
             if let (
                 Some(kit),
@@ -1383,6 +1411,7 @@ impl Renderer {
                             sop_world::facade_route::FacadeFamily::Atlas => windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
+                            sop_world::facade_route::FacadeFamily::Finish => finish.is_some(),
                             sop_world::facade_route::FacadeFamily::Paint => paint.is_some(),
                             sop_world::facade_route::FacadeFamily::ShopSign => shop_signs.is_some(),
                         };
@@ -1406,6 +1435,10 @@ impl Renderer {
                                 }
                                 sop_world::facade_route::FacadeFamily::Metal if typed => {
                                     let (kit, stone, windows) = metals.unwrap();
+                                    kit.bind(&mut pass, stone, windows);
+                                }
+                                sop_world::facade_route::FacadeFamily::Finish if typed => {
+                                    let (kit, stone, windows) = finish.unwrap();
                                     kit.bind(&mut pass, stone, windows);
                                 }
                                 sop_world::facade_route::FacadeFamily::ShopSign if typed => {
@@ -1438,6 +1471,9 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Metal {
                             stats.world_metal_draws += 1;
                             stats.world_metal_fallback_draws += u64::from(!typed);
+                        } else if chunk.family == sop_world::facade_route::FacadeFamily::Finish {
+                            stats.world_finish_draws += 1;
+                            stats.world_finish_fallback_draws += u64::from(!typed);
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::ShopSign {
                             stats.world_shop_sign_draws += 1;
                             stats.world_shop_sign_fallback_draws += u64::from(!typed);

@@ -110,6 +110,14 @@ impl Renderer {
             .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Metal)
             .count()
     }
+    pub fn world_finish_chunks(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .flat_map(|p| &p.stone)
+            .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Finish)
+            .count()
+    }
     pub fn world_masonry_chunks(&self) -> usize {
         self.pages
             .values()
@@ -281,6 +289,15 @@ impl Renderer {
                     .iter()
                     .all(|a| matches!(a.detail[2], 6. | 8. | 15.)),
                 "metal chunk contains unsupported surfaces"
+            );
+        }
+        if family == sop_world::facade_route::FacadeFamily::Finish {
+            anyhow::ensure!(
+                chunk
+                    .attributes
+                    .iter()
+                    .all(|a| matches!(a.detail[2], 7. | 10. | 14. | 16.)),
+                "finish chunk contains unsupported surfaces"
             );
         }
         if family == sop_world::facade_route::FacadeFamily::Masonry {

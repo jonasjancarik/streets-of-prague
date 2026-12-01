@@ -196,7 +196,7 @@ fn cache_applies_visibility_after_roofs_and_keeps_cpu_owner() {
     assert!(owner.upgrade().is_none());
 }
 #[test]
-fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
+fn supported_families_are_typed_once_and_keep_original_geometry() {
     for (kind, typed) in [
         (0., true),
         (6., true),
@@ -208,7 +208,10 @@ fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
         (9., true),
         (5., true),
         (1., true),
-        (7., false),
+        (7., true),
+        (10., true),
+        (14., true),
+        (16., true),
     ] {
         let (i, s) = inputs();
         let mut caches = Memory::default();
@@ -235,6 +238,8 @@ fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
                     sop_world::facade_route::FacadeFamily::Masonry
                 } else if kind == 11. || kind == 12. {
                     sop_world::facade_route::FacadeFamily::Paint
+                } else if matches!(kind, 7. | 10. | 14. | 16.) {
+                    sop_world::facade_route::FacadeFamily::Finish
                 } else if kind == 13. {
                     sop_world::facade_route::FacadeFamily::ShopSign
                 } else if kind == 6. || kind == 8. || kind == 15. {
@@ -253,7 +258,7 @@ fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
     }
 }
 #[test]
-fn flat_primary_fallback_keeps_genuine_street_range_through_merge() {
+fn finish_primary_keeps_genuine_fallback_vertices_and_street_visibility() {
     let (i, s) = inputs();
     let mut caches = Memory::default();
     caches
@@ -263,8 +268,26 @@ fn flat_primary_fallback_keeps_genuine_street_range_through_merge() {
     immediate(b.fetch_facades(&caches, &s));
     let t = b.build(i).unwrap();
     assert!(t.facades.is_some());
-    assert!(t.facade_chunks.is_empty());
-    assert!(t.chunks.iter().any(|c| c.visibility.street_only));
+    assert_eq!(t.facade_chunks.len(), 1);
+    let c = &t.facade_chunks[0];
+    assert_eq!(c.family, sop_world::facade_route::FacadeFamily::Finish);
+    assert!(c.geometry.visibility.street_only);
+    assert_eq!(
+        c.geometry
+            .vertices
+            .iter()
+            .map(|v| v.position)
+            .collect::<Vec<_>>(),
+        [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+    );
+    assert!(
+        c.geometry
+            .vertices
+            .iter()
+            .all(|v| v.normal == [0., 0., 1.] && v.color == [0.3; 3])
+    );
+    assert_eq!(c.geometry.indices, [0, 1, 2]);
+    assert!(!t.chunks.iter().any(|c| c.visibility.street_only));
     assert!(t.chunks.iter().any(|c| c.visibility.above_only));
 }
 #[test]

@@ -27,6 +27,8 @@ pub struct DrawStats {
     pub world_paint_fallback_draws: u64,
     pub world_metal_draws: u64,
     pub world_metal_fallback_draws: u64,
+    pub world_finish_draws: u64,
+    pub world_finish_fallback_draws: u64,
     pub world_masonry_draws: u64,
     pub world_masonry_fallback_draws:u64,
     pub world_atlas_fallback_draws: u64,

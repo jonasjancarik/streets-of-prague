@@ -142,6 +142,13 @@ fn every_primary_kind_has_one_visible_fine_path() {
                 .count(),
             usize::from(matches!(kind, 11 | 12))
         );
+        assert_eq!(
+            families
+                .iter()
+                .filter(|c| c.family == facade_route::FacadeFamily::Finish)
+                .count(),
+            usize::from(matches!(kind, 7 | 10 | 14 | 16))
+        );
         let typed = families
             .iter()
             .map(|c| c.geometry.indices.len() / 3)

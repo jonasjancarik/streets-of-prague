@@ -24,6 +24,7 @@ pub enum FacadeFamily {
     Metal,
     ShopSign,
     Paint,
+    Finish,
 }
 /// Both streams and the FlatLit fallback travel under one tile ticket.
 pub struct FacadeChunk {
@@ -149,7 +150,10 @@ impl PreparedTile {
                     .filter(|(k, _)| {
                         !(2..=4).contains(k)
                             && !(displays
-                                && matches!(*k, 0 | 1 | 5 | 6 | 8 | 9 | 11 | 12 | 13 | 15))
+                                && matches!(
+                                    *k,
+                                    0..=1 | 5..=16
+                                ))
                     })
                     .map(|(_, n)| n * 3)
                     .sum::<usize>(),
@@ -180,7 +184,11 @@ impl PreparedTile {
             for t in 0..f.position.len() / 9 {
                 let kind = f.detail[t * 12 + 2] as usize;
                 if (2..=4).contains(&kind)
-                    || (displays && matches!(kind, 0 | 1 | 5 | 6 | 8 | 9 | 11 | 12 | 13 | 15))
+                    || (displays
+                        && matches!(
+                            kind,
+                            0..=1 | 5..=16
+                        ))
                 {
                     continue;
                 }
@@ -207,6 +215,14 @@ impl PreparedTile {
                         .into_iter()
                         .map(|geometry| FacadeChunk {
                             family: FacadeFamily::Paint,
+                            geometry,
+                        }),
+                );
+                chunks.extend(
+                    display::partition(g.facade.complete(), FacadeFamily::Finish)?
+                        .into_iter()
+                        .map(|geometry| FacadeChunk {
+                            family: FacadeFamily::Finish,
                             geometry,
                         }),
                 );
