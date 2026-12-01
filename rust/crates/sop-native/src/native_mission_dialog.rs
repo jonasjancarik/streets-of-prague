@@ -243,20 +243,6 @@ impl State {
         }
     }
 }
-#[cfg(test)]
-mod preflight_tests {
-    use super::*;
-    #[test]
-    fn exhausted_dialog_context_refuses_before_publication() {
-        let s = State {
-            generation: u64::MAX,
-            ..Default::default()
-        };
-        assert_eq!(s.preflight_play(), Err(Error::Limit));
-        assert_eq!(s.generation, u64::MAX);
-        assert!(!s.active());
-    }
-}
 fn footer(lang: Lang, more: bool) -> &'static str {
     match (lang, more) {
         (Lang::En, true) => "E  Next",
@@ -326,4 +312,18 @@ pub(crate) fn wrap(value: &str, rows: &mut [String]) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+#[cfg(test)]
+mod preflight_tests {
+    use super::*;
+    #[test]
+    fn exhausted_dialog_context_refuses_before_publication() {
+        let s = State {
+            generation: u64::MAX,
+            ..Default::default()
+        };
+        assert_eq!(s.preflight_play(), Err(Error::Limit));
+        assert_eq!(s.generation, u64::MAX);
+        assert!(!s.active());
+    }
 }
