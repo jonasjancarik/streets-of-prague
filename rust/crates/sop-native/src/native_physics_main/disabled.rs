@@ -1,0 +1,117 @@
+use super::LegacyHatchRole;
+use anyhow::{Result, ensure};
+use sop_core::driving::Car;
+use sop_world::{
+    MapIndex,
+    models::furniture_bins::PreparedBins,
+    native_bins::RigidPose,
+    streaming::{Cache, Demand, Ticket},
+    tile_job::PreparedTile,
+};
+use std::sync::Arc;
+pub struct State {
+    requested: bool,
+}
+pub enum Work {}
+pub enum Finished {}
+#[derive(Clone, Copy)]
+pub enum Key {}
+impl Work {
+    pub fn key(&self) -> Key {
+        match *self {}
+    }
+    pub fn prepare(self) -> Finished {
+        match self {}
+    }
+}
+impl State {
+    pub fn new(requested: bool) -> Self {
+        Self { requested }
+    }
+    pub fn requested(&self) -> bool {
+        self.requested
+    }
+    pub fn configure(
+        &mut self,
+        _epoch: u64,
+        _index: Arc<MapIndex>,
+        _model: Arc<PreparedBins>,
+        _car: &Car,
+        _role: LegacyHatchRole,
+        _cache: &Cache<PreparedTile>,
+    ) -> Result<()> {
+        super::validate_request(self.requested)
+    }
+    pub fn refresh_demands(&mut self, _hatch: [[f64; 4]; 4]) -> Result<()> {
+        super::validate_request(self.requested)
+    }
+    pub fn demands(&self) -> &[Demand] {
+        &[]
+    }
+    pub fn pending_jobs(&self) -> usize {
+        0
+    }
+    pub fn synchronize(&mut self, _cache: &Cache<PreparedTile>) -> Result<()> {
+        super::validate_request(self.requested)
+    }
+    pub fn plan(
+        &mut self,
+        _cache: &Cache<PreparedTile>,
+        _other_jobs: usize,
+    ) -> Result<Option<Work>> {
+        super::validate_request(self.requested)?;
+        Ok(None)
+    }
+    pub fn complete(&mut self, _cache: &Cache<PreparedTile>, done: Finished) -> Result<bool> {
+        match done {}
+    }
+    pub fn worker_failed(&mut self, key: Key, _message: String) {
+        match key {}
+    }
+    pub fn retire(&mut self, _ticket: Ticket) -> Result<()> {
+        super::validate_request(self.requested)
+    }
+    pub fn begin_fixed(
+        &mut self,
+        _epoch: u64,
+        _dt: f64,
+        _car: &Car,
+        _role: LegacyHatchRole,
+        _hatch: [[f64; 4]; 4],
+        _cache: &Cache<PreparedTile>,
+    ) -> Result<bool> {
+        super::validate_request(self.requested)?;
+        Ok(true)
+    }
+    pub fn finish_fixed(
+        &mut self,
+        _epoch: u64,
+        _dt: f64,
+        _car: &Car,
+        _role: LegacyHatchRole,
+        _hatch: [[f64; 4]; 4],
+    ) -> Result<bool> {
+        super::validate_request(self.requested)?;
+        Ok(false)
+    }
+    pub fn with_render_poses<T>(
+        &self,
+        _epoch: u64,
+        f: impl FnOnce(&[RigidPose<'_>]) -> T,
+    ) -> Result<T> {
+        super::validate_request(self.requested)?;
+        Ok(f(&[]))
+    }
+    pub fn realtime_steps(&mut self, _elapsed: f64, _held: bool) -> Result<usize> {
+        ensure!(!self.requested, "R1 engine is not compiled");
+        Ok(0)
+    }
+    pub fn discard_wall_debt(&mut self) {}
+    pub fn discard_planned(&mut self, _n: usize) {}
+    pub fn ready(&self) -> bool {
+        !self.requested
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.requested,"ready":false,"compiled":false})
+    }
+}

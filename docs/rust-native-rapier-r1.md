@@ -79,6 +79,14 @@ kinematic envelope cold. `HatchProxy::from_car` uses actual dimensions and the
 actual before/after common-car rigid transforms. It rejects nonphysical or
 non-Hatch inputs. There is no second movement controller or wheel clock.
 
+The additive `prepare_legacy_hatch`/`from_legacy_car` path also accepts an explicit
+`LegacyHatchRole::NullControl` from the actual original-Hatch owner. Source clears
+Physical when a parked car is planted; recreating it every frame would change
+that lifecycle. This path validates the same actual class, dimensions, body and
+proper rigid pose. The driven role still requires Physical. The host must obtain
+the null-control pose from the real support/common-car producer, never cold z0 or
+an invented ground plane. The original strict `from_car` contract is unchanged.
+
 `prepare_step(epoch,Option<HatchProxy>)` preflights support and returns an exclusive
 `Step` borrow. Installation/retirement cannot occur between this admission and
 `Step::run`; dropping the borrow does not advance physics. Each run advances
@@ -115,9 +123,10 @@ instead of serializing Rapier internals into Source saves.
 
 The first intended ordinary-control review is the existing Újezd route beside
 real eligible bins905/906 in tile2_1: contact, tumble/rest, pause, streamed support
-retention and GPU recovery in TPV/pedestrian Eye/normal overhead. Current World
-still needs authentic kerb and final stair/terrain clipping capture before a
-complete Prague collider can be installed. No primitive floor qualifies that gap.
+retention and GPU recovery in TPV/pedestrian Eye/normal overhead. The opt-in real
+2_1 capture now includes kerbs and source clipping (see
+`rust-native-rapier-capture.md`); native admission and a live review remain pending.
+No primitive floor qualifies a Prague surface.
 
 ## Focused CPU checks
 
@@ -131,3 +140,37 @@ overlap, cancellation/caps/map ownership, epoch/ticket and single-step ownership
 nonrigid/nonphysical proxy refusal, angular contact speed, fixed sub-threshold
 contact, Rapier fall/sleep and kinematic authority, plus sleeping support pins.
 The floor/map fixtures are explicitly primitive tests, not Prague/live receipts.
+
+## Native host checkpoint (not yet installed)
+
+`native_physics_main::State` owns one CPU scene outside GPU lifetime. `configure`
+reserves **64MiB total inside the existing cache CPU budget**, including1MiB for
+bounded owner records and at most63MiB for shapes/converted cooking. It accepts
+only the first genuine Ujezd2_1 qualification profile. The actual asset Arc is
+shared with the bin renderer; no second model decode is performed.
+
+`plan` admits at most one cook and respects the existing two-job shared limit.
+Its work/completion carries a separate charge for the actual PreparedTile source
+bytes, including after retirement. Completion checks epoch, ticket and exact IR
+Arc identity before install. Stale work releases its charge without publication.
+Standing/sleeping prop support and the current original-Hatch footprint are
+required demands, which the host must union before cache reconciliation.
+
+`begin_fixed` preflights actual source support before Game/clock/RNG changes;
+`finish_fixed` consumes that boundary exactly once after actual legacy contacts.
+The R1 wall-time scheduler emits1/60s steps and discards paused/hidden/unready debt.
+Scripted steps require1/60s explicitly. `frame_alpha` is scheduler remainder,
+**not a claim that render interpolation is already implemented**.
+
+The actual source CPU carrier cooks the real2_1 IR, registers905/906, advances the
+real Game boundary through Source's planted→null-control transition, and checks
+single-step, support retention and GPU-cache reset independence. A second check
+proves stale completion/charge release. These checks do not install the module
+into Main or qualify live prop contact. The follow-on host patch still needs
+captured-worker reservation/cancellation, Streaming demand union, actual pose
+publication and ordinary-control acceptance.
+
+```powershell
+cargo test -p sop-native --test native_physics_main --features rapier-physics --offline
+cargo clippy -p sop-native --test native_physics_main --features rapier-physics --offline -- -D warnings
+```

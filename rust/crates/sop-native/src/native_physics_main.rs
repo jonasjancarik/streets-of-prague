@@ -1,0 +1,32 @@
+//! Opt-in R1 host integration. Default/no-feature is explicitly unrequested;
+//! requesting R1 without its compiled engine is refused before loading a scene.
+#[path = "native_physics_main/clock.rs"]
+pub mod clock;
+use anyhow::{Result, ensure};
+pub use clock::DT;
+pub fn validate_request(requested: bool) -> Result<()> {
+    ensure!(
+        !requested || cfg!(feature = "rapier-physics"),
+        "--rapier-r1 requires a native build with feature rapier-physics"
+    );
+    Ok(())
+}
+#[cfg(feature = "rapier-physics")]
+#[path = "native_physics_main/enabled.rs"]
+mod enabled;
+#[cfg(feature = "rapier-physics")]
+pub use enabled::{Finished, Key, State, Work};
+#[cfg(not(feature = "rapier-physics"))]
+#[path = "native_physics_main/disabled.rs"]
+mod disabled;
+#[cfg(not(feature = "rapier-physics"))]
+pub use disabled::{Finished, Key, State, Work};
+
+#[cfg(feature = "rapier-physics")]
+pub use crate::native_physics::LegacyHatchRole;
+#[cfg(not(feature = "rapier-physics"))]
+#[derive(Clone, Copy)]
+pub enum LegacyHatchRole {
+    DrivenPhysical,
+    NullControl,
+}

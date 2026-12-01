@@ -1,0 +1,15 @@
+#[cfg(feature = "rapier-physics")]
+#[allow(dead_code)]
+#[path = "../src/native_physics/mod.rs"]
+mod native_physics;
+#[allow(dead_code, unused_imports)]
+#[path = "../src/native_physics_main.rs"]
+mod native_physics_main;
+#[test]
+fn r1_without_compiled_engine_is_explicitly_refused() {
+    assert!(native_physics_main::validate_request(false).is_ok());
+    assert_eq!(
+        native_physics_main::validate_request(true).is_ok(),
+        cfg!(feature = "rapier-physics")
+    );
+}

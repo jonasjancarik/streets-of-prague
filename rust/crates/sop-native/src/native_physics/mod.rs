@@ -143,7 +143,15 @@ impl RigidPose {
     }
 }
 
-/// Actual before/after common-car transforms and the actual Physical Hatch.
+/// Actual movement authority of the ORIGINAL Hatch, supplied by its native
+/// body owner. NullControl is Source's parked/coasting path; it may release
+/// Physical when planted. Neither role transfers movement authority to Rapier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum LegacyHatchRole {
+    DrivenPhysical,
+    NullControl,
+}
+/// Actual before/after common-car transforms and the actual legacy Hatch.
 /// This proxy never writes Car state or acquires its movement authority.
 pub struct HatchProxy {
     epoch: u64,
@@ -166,10 +174,19 @@ impl HatchProxy {
         from: [[f64; 4]; 4],
         to: [[f64; 4]; 4],
     ) -> Result<Self, Error> {
-        if epoch == 0 || car.logical_key() != "hatch" || car.physical.is_none() {
+        Self::from_legacy_car(epoch, car, LegacyHatchRole::DrivenPhysical, from, to)
+    }
+    pub fn from_legacy_car(
+        epoch: u64,
+        car: &sop_core::driving::Car,
+        role: LegacyHatchRole,
+        from: [[f64; 4]; 4],
+        to: [[f64; 4]; 4],
+    ) -> Result<Self, Error> {
+        if epoch == 0 {
             return Err(Error::Invalid);
         }
-        let half = hatch_half(car)?;
+        let half = legacy_hatch_half(car, role)?;
         let mut from = RigidPose::from_matrix(from)?;
         let mut to = RigidPose::from_matrix(to)?;
         // Core dimensions describe a ground-based envelope. Its centre is half
@@ -200,8 +217,14 @@ impl HatchProxy {
         })
     }
 }
-fn hatch_half(car: &sop_core::driving::Car) -> Result<[f64; 3], Error> {
-    if car.logical_key() != "hatch" || car.physical.is_none() {
+fn legacy_hatch_half(
+    car: &sop_core::driving::Car,
+    role: LegacyHatchRole,
+) -> Result<[f64; 3], Error> {
+    if car.logical_key() != "hatch"
+        || (role == LegacyHatchRole::DrivenPhysical && car.physical.is_none())
+        || sop_core::driving::body_contact::validate(car).is_err()
+    {
         return Err(Error::Invalid);
     }
     let d = car.dimensions();
@@ -351,6 +374,18 @@ impl Scene {
         }
         Ok(())
     }
+    pub fn matches_source(
+        &self,
+        ticket: Ticket,
+        source: &sop_world::physics_source::Prepared,
+    ) -> bool {
+        self.expected.contains(&ticket)
+            && self.chunks.iter().any(|c| {
+                c.ticket == ticket
+                    && c.digest == source.source_digest()
+                    && Arc::ptr_eq(&c.world, source.world())
+            })
+    }
     pub fn add_bin(&mut self, epoch: u64, seed: bins::Seed) -> Result<(), Error> {
         self.check_epoch(epoch)?;
         if !Arc::ptr_eq(&self.map, seed.map()) {
@@ -407,8 +442,16 @@ impl Scene {
     /// Cold registration, before gameplay admission. No body allocation occurs
     /// in Step::run or a render frame; a changed shape requires a new owner.
     pub fn prepare_hatch(&mut self, epoch: u64, car: &sop_core::driving::Car) -> Result<(), Error> {
+        self.prepare_legacy_hatch(epoch, car, LegacyHatchRole::DrivenPhysical)
+    }
+    pub fn prepare_legacy_hatch(
+        &mut self,
+        epoch: u64,
+        car: &sop_core::driving::Car,
+        role: LegacyHatchRole,
+    ) -> Result<(), Error> {
         self.check_epoch(epoch)?;
-        let half = hatch_half(car)?;
+        let half = legacy_hatch_half(car, role)?;
         if let Some((_, old)) = self.proxy {
             if old != half {
                 return Err(Error::ForeignSource);
@@ -694,6 +737,25 @@ mod tests {
             HatchProxy::from_car(1, &car, model, model),
             Err(Error::Invalid)
         ));
+        assert!(
+            HatchProxy::from_legacy_car(1, &car, LegacyHatchRole::NullControl, model, model)
+                .is_ok()
+        );
+        assert!(matches!(
+            HatchProxy::from_legacy_car(1, &car, LegacyHatchRole::DrivenPhysical, model, model),
+            Err(Error::Invalid)
+        ));
+        let foreign = sop_core::driving::Car::from_profile(
+            sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Sedan, None).unwrap(),
+            0.,
+            0.,
+            0.,
+        )
+        .unwrap();
+        assert!(
+            HatchProxy::from_legacy_car(1, &foreign, LegacyHatchRole::NullControl, model, model)
+                .is_err()
+        );
         let mut shear = DMat4::IDENTITY;
         shear.x_axis.y = 0.1;
         assert!(matches!(

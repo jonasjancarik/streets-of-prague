@@ -1,0 +1,540 @@
+//! R1 host owner: one CPU scene, real prepared sources and bounded cook work.
+//! No renderer, IO, gameplay RNG or alternate movement implementation.
+use super::clock::FixedClock;
+use crate::native_physics::{CookLimits, Cooked, HatchProxy, LegacyHatchRole, Scene, bins};
+use anyhow::{Context, Result, ensure};
+use sop_core::driving::Car;
+use sop_world::{
+    MapIndex,
+    models::furniture_bins::PreparedBins,
+    native_bins::RigidPose,
+    streaming::{Cache, Coverage, Demand, NearbyTiles, TemporaryCpu, Ticket, TileId},
+    tile_job::PreparedTile,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+#[cfg(test)]
+#[path = "enabled/tests.rs"]
+mod tests;
+
+const HOME: TileId = TileId(2, 1);
+const ROWS: [u32; 2] = [905, 906];
+const SCENE_RESERVATION: usize = 64 * 1024 * 1024;
+const SHAPES: usize = SCENE_RESERVATION - 1024 * 1024;
+// Logical topology/converted buffers plus bounded host records. Backend opaque
+// allocator scratch is reported separately as unknown, never as RSS proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    epoch: u64,
+    sequence: u64,
+    ticket: Ticket,
+}
+struct Pending {
+    key: Key,
+    cancel: Arc<AtomicBool>,
+}
+pub struct Work {
+    key: Key,
+    source: Arc<sop_world::physics_source::Prepared>,
+    limits: CookLimits,
+    cancel: Arc<AtomicBool>,
+    _pin: TemporaryCpu,
+}
+pub struct Finished {
+    key: Key,
+    source: Arc<sop_world::physics_source::Prepared>,
+    result: Result<Cooked, String>,
+    _pin: TemporaryCpu,
+}
+impl Work {
+    pub fn key(&self) -> Key {
+        self.key
+    }
+    pub fn prepare(self) -> Finished {
+        let result = Cooked::prepare(&self.source, self.limits, || {
+            self.cancel.load(Ordering::Acquire)
+        })
+        .map_err(|e| format!("R1 source cook: {e:?}"));
+        Finished {
+            key: self.key,
+            source: self.source,
+            result,
+            _pin: self._pin,
+        }
+    }
+}
+pub struct State {
+    requested: bool,
+    epoch: u64,
+    clock: FixedClock,
+    scene: Option<Scene>,
+    assets: Option<Arc<bins::Assets>>,
+    map: Option<Arc<MapIndex>>,
+    coverage: Option<Coverage>,
+    _charge: Option<TemporaryCpu>,
+    required: Vec<Demand>,
+    nearby: Option<NearbyTiles>,
+    pending: Option<Pending>,
+    sequence: u64,
+    failed: Vec<Ticket>,
+    error: Option<String>,
+    before: Option<[[f64; 4]; 4]>,
+    ready: bool,
+    knocks: u64,
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+impl State {
+    pub fn new(requested: bool) -> Self {
+        Self {
+            requested,
+            epoch: 0,
+            clock: Default::default(),
+            scene: None,
+            assets: None,
+            map: None,
+            coverage: None,
+            _charge: None,
+            required: Vec::new(),
+            nearby: None,
+            pending: None,
+            sequence: 0,
+            failed: Vec::new(),
+            error: None,
+            before: None,
+            ready: false,
+            knocks: 0,
+        }
+    }
+    pub fn requested(&self) -> bool {
+        self.requested
+    }
+    pub fn configure(
+        &mut self,
+        epoch: u64,
+        index: Arc<MapIndex>,
+        model: Arc<PreparedBins>,
+        car: &Car,
+        role: LegacyHatchRole,
+        cache: &Cache<PreparedTile>,
+    ) -> Result<()> {
+        if !self.requested {
+            return Ok(());
+        }
+        ensure!(epoch > 0, "R1 invalid scene epoch");
+        if self.epoch == epoch && self.scene.is_some() {
+            ensure!(
+                self.map.as_ref().is_some_and(|m| Arc::ptr_eq(m, &index))
+                    && self.assets.as_ref().is_some_and(|a| a.owns(&model)),
+                "R1 changed scene/source owner"
+            );
+            return Ok(());
+        }
+        ensure!(
+            index.area == "ujezd" && index.tiles.iter().any(|t| t[0] == HOME.0 && t[1] == HOME.1),
+            "R1 first mapped-bin qualification requires real Ujezd2_1"
+        );
+        // All actual consumers preflight before replacing the old CPU owner.
+        let charge = cache
+            .reserve_temporary_cpu(SCENE_RESERVATION)
+            .context("R1 shared CPU reservation unavailable")?;
+        let assets = Arc::new(bins::Assets::prepare(model)?);
+        let mut scene = Scene::new(
+            epoch,
+            index.clone(),
+            assets.clone(),
+            crate::native_physics::Limits {
+                shape_bytes: SHAPES,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("R1 scene: {e:?}"))?;
+        scene
+            .prepare_legacy_hatch(epoch, car, role)
+            .map_err(|e| anyhow::anyhow!("R1 original Hatch: {e:?}"))?;
+        let nearby = NearbyTiles::new(64)?;
+        let mut required = Vec::new();
+        required.try_reserve_exact(64)?;
+        let mut failed = Vec::new();
+        failed.try_reserve_exact(64)?;
+        if let Some(p) = self.pending.take() {
+            p.cancel.store(true, Ordering::Release);
+        }
+        self.coverage = Some(Coverage::new(&index));
+        self.scene = Some(scene);
+        self.assets = Some(assets);
+        self.map = Some(index);
+        self._charge = Some(charge);
+        self.nearby = Some(nearby);
+        self.required = required;
+        self.failed = failed;
+        self.epoch = epoch;
+        self.error = None;
+        self.before = None;
+        self.ready = false;
+        self.knocks = 0;
+        self.clock = Default::default();
+        self.add_demand(HOME)?;
+        Ok(())
+    }
+    fn add_demand(&mut self, tile: TileId) -> Result<()> {
+        if self.required.iter().any(|d| d.tile == tile) {
+            return Ok(());
+        }
+        ensure!(self.required.len() < 64, "R1 support demand cap");
+        self.required.push(Demand {
+            tile,
+            priority: 0,
+            required: true,
+        });
+        Ok(())
+    }
+    pub fn refresh_demands(&mut self, hatch: [[f64; 4]; 4]) -> Result<()> {
+        if !self.requested || self.scene.is_none() {
+            return Ok(());
+        }
+        let p = [hatch[3][0], -hatch[3][2]];
+        ensure!(
+            p.iter().all(|v| v.is_finite()),
+            "R1 Hatch support point invalid"
+        );
+        self.required.clear();
+        self.add_demand(HOME)?;
+        let scene = self.scene.as_ref().unwrap();
+        for d in scene.support_demands() {
+            if !self.required.iter().any(|old| old.tile == d.tile) {
+                ensure!(self.required.len() < 64, "R1 support demand cap");
+                self.required.push(d);
+            }
+        }
+        self.coverage
+            .as_ref()
+            .unwrap()
+            .around(p, 8., self.nearby.as_mut().unwrap())?;
+        for &(_, tile) in self.nearby.as_ref().unwrap().entries() {
+            if !self.required.iter().any(|d| d.tile == tile) {
+                ensure!(self.required.len() < 64, "R1 support demand cap");
+                self.required.push(Demand {
+                    tile,
+                    priority: 0,
+                    required: true,
+                });
+            }
+        }
+        Ok(())
+    }
+    pub fn demands(&self) -> &[Demand] {
+        &self.required
+    }
+    pub fn pending_jobs(&self) -> usize {
+        usize::from(self.pending.is_some())
+    }
+    fn sources_ready(&self, cache: &Cache<PreparedTile>) -> bool {
+        let Some(scene) = &self.scene else {
+            return false;
+        };
+        self.required.iter().all(|d| {
+            cache
+                .resident(d.tile)
+                .and_then(|r| r.payload.as_ref().map(|p| (r.ticket, p)))
+                .and_then(|(t, p)| {
+                    p.physics
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .map(|p| (t, p))
+                })
+                .is_some_and(|(t, p)| scene.matches_source(t, p))
+        })
+    }
+    pub fn synchronize(&mut self, cache: &Cache<PreparedTile>) -> Result<()> {
+        if !self.requested || self.scene.is_none() {
+            return Ok(());
+        }
+        if let Some(e) = &self.error {
+            self.ready = false;
+            anyhow::bail!("{e}");
+        }
+        if let Some(tile) = cache
+            .resident(HOME)
+            .and_then(|r| r.payload.as_ref().map(|p| (r.ticket, p)))
+        {
+            let (ticket, tile) = tile;
+            if tile
+                .physics
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .is_some_and(|p| self.scene.as_ref().unwrap().matches_source(ticket, p))
+            {
+                let receipt = tile
+                    .bins
+                    .as_ref()
+                    .map_err(|e| anyhow::anyhow!("R1 bin receipt: {e}"))?
+                    .as_ref()
+                    .context("R1 mapped-bin catalogue unrequested")?;
+                let assets = self.assets.as_ref().unwrap();
+                for row in ROWS {
+                    if !self
+                        .scene
+                        .as_ref()
+                        .unwrap()
+                        .poses()
+                        .iter()
+                        .any(|p| p.row == row)
+                    {
+                        let seed = bins::Seed::from_receipt(receipt.clone(), row, assets)?;
+                        self.scene
+                            .as_mut()
+                            .unwrap()
+                            .add_bin(self.epoch, seed)
+                            .map_err(|e| anyhow::anyhow!("R1 bin admission: {e:?}"))?;
+                    }
+                }
+            }
+        }
+        self.ready = self.sources_ready(cache)
+            && ROWS.iter().all(|row| {
+                self.scene
+                    .as_ref()
+                    .unwrap()
+                    .poses()
+                    .iter()
+                    .any(|p| p.row == *row)
+            });
+        Ok(())
+    }
+    /// One actual cook at a time; caller shares its pending count with existing
+    /// coarse/wire jobs. The source pin remains charged through stale completion.
+    pub fn plan(&mut self, cache: &Cache<PreparedTile>, other_jobs: usize) -> Result<Option<Work>> {
+        if !self.requested
+            || self.scene.is_none()
+            || self.pending.is_some()
+            || other_jobs >= 2
+            || self.error.is_some()
+        {
+            return Ok(None);
+        }
+        for demand in &self.required {
+            let Some(r) = cache.resident(demand.tile) else {
+                continue;
+            };
+            let Some(p) = &r.payload else {
+                continue;
+            };
+            if self.failed.contains(&r.ticket) {
+                continue;
+            }
+            let source = p
+                .physics
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("R1 required tile {:?}: {e}", r.ticket.tile))?
+                .as_ref()
+                .context("R1 required source capture unrequested")?;
+            if self
+                .scene
+                .as_ref()
+                .unwrap()
+                .matches_source(r.ticket, source)
+            {
+                continue;
+            }
+            let Some(pin) = cache.reserve_temporary_cpu(p.cpu_budget_bytes) else {
+                return Ok(None);
+            };
+            self.sequence = self
+                .sequence
+                .checked_add(1)
+                .context("R1 worker sequence exhausted")?;
+            let key = Key {
+                epoch: self.epoch,
+                sequence: self.sequence,
+                ticket: r.ticket,
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.scene
+                .as_mut()
+                .unwrap()
+                .expect(self.epoch, r.ticket)
+                .map_err(|e| anyhow::anyhow!("R1 ticket: {e:?}"))?;
+            let remaining = SHAPES.saturating_sub(
+                self.scene
+                    .as_ref()
+                    .unwrap()
+                    .status()
+                    .shape_reservation_bytes,
+            );
+            self.pending = Some(Pending {
+                key,
+                cancel: cancel.clone(),
+            });
+            return Ok(Some(Work {
+                key,
+                source: source.clone(),
+                limits: CookLimits {
+                    reservation_bytes: remaining,
+                    ..Default::default()
+                },
+                cancel,
+                _pin: pin,
+            }));
+        }
+        Ok(None)
+    }
+    pub fn complete(&mut self, cache: &Cache<PreparedTile>, done: Finished) -> Result<bool> {
+        if self.pending.as_ref().is_none_or(|p| p.key != done.key) || done.key.epoch != self.epoch {
+            return Ok(false);
+        }
+        self.pending = None;
+        let current = cache
+            .resident(done.key.ticket.tile)
+            .filter(|r| r.ticket == done.key.ticket)
+            .and_then(|r| r.payload.as_ref())
+            .and_then(|p| p.physics.as_ref().ok())
+            .and_then(Option::as_ref)
+            .is_some_and(|p| Arc::ptr_eq(p, &done.source));
+        if !current {
+            return Ok(false);
+        }
+        let result = done.result.map_err(anyhow::Error::msg).and_then(|c| {
+            self.scene
+                .as_mut()
+                .unwrap()
+                .install(self.epoch, done.key.ticket, c)
+                .map_err(|e| anyhow::anyhow!("R1 install: {e:?}"))
+        });
+        if let Err(e) = result {
+            ensure!(self.failed.len() < 64, "R1 failed receipt cap");
+            self.failed.push(done.key.ticket);
+            self.error = Some(format!("{e:#}"));
+            self.ready = false;
+            return Err(e);
+        }
+        self.synchronize(cache)?;
+        Ok(true)
+    }
+    pub fn worker_failed(&mut self, key: Key, message: String) {
+        if self.pending.as_ref().is_some_and(|p| p.key == key) {
+            self.pending = None;
+            self.error = Some(message.chars().take(1024).collect());
+            self.ready = false;
+            self.clock.discard();
+        }
+    }
+    pub fn retire(&mut self, ticket: Ticket) -> Result<()> {
+        if let Some(p) = &self.pending
+            && p.key.ticket == ticket
+        {
+            p.cancel.store(true, Ordering::Release);
+        }
+        if let Some(scene) = &mut self.scene {
+            scene
+                .retire(self.epoch, ticket)
+                .map_err(|e| anyhow::anyhow!("R1 pinned-source retirement refused: {e:?}"))?;
+        }
+        self.failed.retain(|t| *t != ticket);
+        self.ready = false;
+        Ok(())
+    }
+    pub fn begin_fixed(
+        &mut self,
+        epoch: u64,
+        dt: f64,
+        car: &Car,
+        role: LegacyHatchRole,
+        hatch: [[f64; 4]; 4],
+        cache: &Cache<PreparedTile>,
+    ) -> Result<bool> {
+        if !self.requested {
+            return Ok(true);
+        }
+        FixedClock::scripted(dt)?;
+        ensure!(epoch == self.epoch, "R1 stale step epoch");
+        self.before = None;
+        self.refresh_demands(hatch)?;
+        self.synchronize(cache)?;
+        if !self.ready {
+            self.clock.discard();
+            return Ok(false);
+        }
+        let proxy = HatchProxy::from_legacy_car(epoch, car, role, hatch, hatch)
+            .map_err(|e| anyhow::anyhow!("R1 actual Hatch: {e:?}"))?;
+        self.scene
+            .as_mut()
+            .unwrap()
+            .prepare_step(epoch, Some(proxy))
+            .map_err(|e| anyhow::anyhow!("R1 step support: {e:?}"))?;
+        self.before = Some(hatch);
+        Ok(true)
+    }
+    pub fn finish_fixed(
+        &mut self,
+        epoch: u64,
+        dt: f64,
+        car: &Car,
+        role: LegacyHatchRole,
+        hatch: [[f64; 4]; 4],
+    ) -> Result<bool> {
+        if !self.requested {
+            return Ok(false);
+        }
+        FixedClock::scripted(dt)?;
+        ensure!(epoch == self.epoch, "R1 stale contact epoch");
+        let Some(before) = self.before.take() else {
+            return Ok(false);
+        };
+        let proxy = HatchProxy::from_legacy_car(epoch, car, role, before, hatch)
+            .map_err(|e| anyhow::anyhow!("R1 actual contact snapshot: {e:?}"))?;
+        let scene = self.scene.as_mut().context("R1 CPU owner absent")?;
+        scene
+            .prepare_step(epoch, Some(proxy))
+            .map_err(|e| anyhow::anyhow!("R1 post-contact support: {e:?}"))?
+            .run()
+            .map_err(|e| anyhow::anyhow!("R1 fixed step: {e:?}"))?;
+        self.knocks = self
+            .knocks
+            .checked_add(scene.knocks().len() as u64)
+            .context("R1 knock sequence exhausted")?;
+        self.refresh_demands(hatch)?;
+        Ok(true)
+    }
+    pub fn with_render_poses<T>(
+        &self,
+        epoch: u64,
+        f: impl FnOnce(&[RigidPose<'_>]) -> T,
+    ) -> Result<T> {
+        if !self.requested || self.scene.is_none() {
+            return Ok(f(&[]));
+        }
+        ensure!(epoch == self.epoch, "R1 stale render epoch");
+        self.scene
+            .as_ref()
+            .unwrap()
+            .with_render_poses(f)
+            .map_err(|e| anyhow::anyhow!("R1 render pose: {e:?}"))
+    }
+    pub fn realtime_steps(&mut self, elapsed: f64, held: bool) -> Result<usize> {
+        self.clock.realtime(elapsed, held)
+    }
+    pub fn discard_wall_debt(&mut self) {
+        self.clock.discard();
+        self.before = None;
+    }
+    pub fn discard_planned(&mut self, n: usize) {
+        self.clock.discard_planned(n);
+        self.before = None;
+    }
+    pub fn ready(&self) -> bool {
+        !self.requested || self.ready
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.requested,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"knocks":self.knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"poses":self.scene.as_ref().map(Scene::poses)})
+    }
+}

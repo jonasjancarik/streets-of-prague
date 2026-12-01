@@ -115,6 +115,22 @@ pub async fn load_streamed_with_facades_and_bins<D: AssetSource, A: AssetSource,
     facades: Option<&C>,
     prepare_bins: bool,
 ) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
+    load_streamed_with_facades_and_bins_and_physics(data, assets, at, facades, prepare_bins, false)
+        .await
+}
+/// Additive native R1 capture. Default/browser callers keep the old None path.
+pub async fn load_streamed_with_facades_and_bins_and_physics<
+    D: AssetSource,
+    A: AssetSource,
+    C: AssetSource,
+>(
+    data: &D,
+    assets: &A,
+    at: [f64; 2],
+    facades: Option<&C>,
+    prepare_bins: bool,
+    capture_physics: bool,
+) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
     let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
@@ -145,7 +161,7 @@ pub async fn load_streamed_with_facades_and_bins<D: AssetSource, A: AssetSource,
     } else {
         None
     };
-    let mut tile = bytes.build_with_sources_and_coverage_and_bins(
+    let mut tile = bytes.build_with_sources_and_coverage_and_bins_and_physics(
         index,
         Some(Arc::new(sources)),
         &[],
@@ -153,6 +169,7 @@ pub async fn load_streamed_with_facades_and_bins<D: AssetSource, A: AssetSource,
             .as_ref()
             .and_then(|result| result.as_ref().ok())
             .cloned(),
+        capture_physics,
         || false,
     )?;
     if let Some(Err(error)) = catalogue {

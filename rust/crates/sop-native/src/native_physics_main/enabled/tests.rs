@@ -1,0 +1,235 @@
+use super::*;
+use sop_world::{
+    AssetSource, native_bins::Catalogue, streaming::Budget, tile_job::TileBytes,
+    tile_sources::TileSources,
+};
+use std::{
+    future::Future,
+    path::PathBuf,
+    task::{Context as TaskContext, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        Poll::Pending => panic!("fixture file source is immediate"),
+    }
+}
+fn tile() -> PreparedTile {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let catalogue = Arc::new(
+        Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let source = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    ready(TileBytes::fetch(&files, &index, HOME))
+        .unwrap()
+        .build_with_sources_and_coverage_and_bins_and_physics(
+            index,
+            Some(source),
+            &[],
+            Some(catalogue),
+            true,
+            || false,
+        )
+        .unwrap()
+}
+fn setup() -> (
+    State,
+    Cache<PreparedTile>,
+    sop_core::play::Game,
+    Arc<sop_world::bounded::World>,
+) {
+    let tile = tile();
+    let world = tile.world.clone();
+    let index = world.index.clone();
+    let mut game = sop_core::play::Game::default();
+    game.car = Car::new(1., -179., std::f64::consts::FRAC_PI_2);
+    // The genuine legacy constructor initializes actual physical pose without
+    // advancing the Game, progress clock or RNG.
+    game.car.physical = Some(Box::new(
+        sop_core::physical::Physics::new(&mut game.car, world.as_ref()).unwrap(),
+    ));
+    assert_eq!(game.elapsed, 0.);
+    let mut cache = Cache::new(Budget {
+        tiles: 49,
+        jobs: 2,
+        cpu_bytes: 768 * 1024 * 1024,
+        gpu_bytes: 512 * 1024 * 1024,
+    })
+    .unwrap();
+    cache
+        .reconcile([Demand {
+            tile: HOME,
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    let ticket = cache.requests()[0];
+    let bytes = tile.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((tile, bytes))));
+    let model = Arc::new(PreparedBins::prepare().unwrap());
+    let mut state = State::new(true);
+    state
+        .configure(
+            1,
+            index,
+            model,
+            &game.car,
+            LegacyHatchRole::NullControl,
+            &cache,
+        )
+        .unwrap();
+    (state, cache, game, world)
+}
+fn pose(game: &sop_core::play::Game, world: &sop_world::bounded::World) -> [[f64; 4]; 4] {
+    sop_core::presentation::car_transform(&game.car, &game.car_support, world)
+        .unwrap()
+        .render_matrix_f64()
+        .to_cols_array_2d()
+}
+#[test]
+fn actual_source_owner_cooks_once_pins_support_and_steps_at_the_real_game_boundary() {
+    let (mut state, mut cache, mut game, world) = setup();
+    let before = pose(&game, &world);
+    assert!(
+        !state
+            .begin_fixed(
+                1,
+                super::super::clock::DT,
+                &game.car,
+                LegacyHatchRole::NullControl,
+                before,
+                &cache
+            )
+            .unwrap()
+    );
+    assert_eq!(game.elapsed, 0.);
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.plan(&cache, 0).unwrap().is_none());
+    assert!(state.complete(&cache, work.prepare()).unwrap());
+    assert!(state.ready());
+    assert!(state.plan(&cache, 0).unwrap().is_none());
+    assert!(
+        state
+            .begin_fixed(
+                1,
+                0.02,
+                &game.car,
+                LegacyHatchRole::NullControl,
+                before,
+                &cache
+            )
+            .is_err()
+    );
+    assert!(
+        state
+            .begin_fixed(
+                2,
+                super::super::clock::DT,
+                &game.car,
+                LegacyHatchRole::NullControl,
+                before,
+                &cache
+            )
+            .is_err()
+    );
+    let dt = super::super::clock::DT;
+    assert!(
+        state
+            .begin_fixed(
+                1,
+                dt,
+                &game.car,
+                LegacyHatchRole::NullControl,
+                before,
+                &cache
+            )
+            .unwrap()
+    );
+    game.tick(world.as_ref(), sop_core::driving::Controls::default(), dt);
+    assert!(
+        state
+            .finish_fixed(
+                1,
+                dt,
+                &game.car,
+                LegacyHatchRole::NullControl,
+                pose(&game, &world)
+            )
+            .unwrap()
+    );
+    assert!(
+        !state
+            .finish_fixed(
+                1,
+                dt,
+                &game.car,
+                LegacyHatchRole::NullControl,
+                pose(&game, &world)
+            )
+            .unwrap(),
+        "same boundary must not step twice"
+    );
+    assert!(
+        game.car.physical.is_none(),
+        "Source planted null-control owner is retained without reinitializing Physical"
+    );
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
+    assert_eq!(game.elapsed, dt);
+    assert!(
+        cache
+            .reconcile(state.demands().iter().copied())
+            .unwrap()
+            .is_empty()
+    );
+    let ticket = cache.resident(HOME).unwrap().ticket;
+    assert!(
+        state.retire(ticket).is_err(),
+        "standing/sleeping support cannot retire"
+    );
+    cache.reset_render();
+    state.synchronize(&cache).unwrap();
+    assert_eq!(
+        state.scene.as_ref().unwrap().steps(),
+        1,
+        "render-cache reset must not replace CPU scene"
+    );
+    assert_eq!(state.realtime_steps(20., true).unwrap(), 0);
+    state
+        .with_render_poses(1, |p| assert_eq!(p.len(), 2))
+        .unwrap();
+    assert!(cache.counts().cpu_bytes >= SCENE_RESERVATION);
+    assert_eq!(SCENE_RESERVATION, 64 * 1024 * 1024);
+}
+#[test]
+fn retired_cook_retains_charged_source_and_cannot_install_a_stale_ticket() {
+    let (mut state, mut cache, game, world) = setup();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let resident = cache.resident(HOME).unwrap().cpu_bytes;
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    cache.reconcile([]).unwrap(); // Deliberate stale-worker fixture, not host policy.
+    assert!(cache.counts().cpu_bytes >= SCENE_RESERVATION + resident);
+    assert!(!state.complete(&cache, work.prepare()).unwrap());
+    assert_eq!(state.scene.as_ref().unwrap().status().chunks, 0);
+    assert_eq!(cache.counts().cpu_bytes, SCENE_RESERVATION);
+}
