@@ -219,5 +219,27 @@ are counted as `160*count+16` bytes and one or two calls in the existing collect
 The CPU cohort check covers two actual typed Sedan packets with differing
 occupancy/speed, unchanged shared source pose bytes/registration, repeated
 zero-allocation packing, far/overhead clearing, duplicate rejection and explicit
-legacy/preformed fallback selection. Hardware/lifecycle/visual acceptance is
-still unqualified until the parent runs the real route.
+legacy/preformed fallback selection.
+
+## Integrated device checkpoint, 1 December
+
+Receipt `1796091939143-46184` passes `rust-sedan-smoke.mjs --formed-check`
+on binary `ffc07bc88db4e5c0cdcd18d7e4dfbbb6577a2471d23ee9c1fdecbd283f5fb055`
+from `cdfe0b46`. Actual cold preparation retains 6,604,356 CPU source bytes and
+8,103,016 GPU bytes. The close source-owned Sedan draws one instance in two
+opaque/glazing passes, without a second preformed near body. Ordinary timed
+exit, walking, entry cancellation, same-ID remount, short Physical driving,
+logical-radio-preserving saves, menu/fresh reload and actual GPU recovery pass.
+Both owned processes exit cleanly. The muted run completes 776 fixed steps,
+10.93 simulated seconds in 176.5 ms of command processing, with no readiness retry.
+
+TPV, normal overhead and actual pedestrian-eye captures were reviewed. Close
+frames show coachwork, cabin/seats and empty cabin after exit; overhead retains
+the intended far body. Fine rear-window lines resolve in the close view: the
+source model contains nine 1.8 mm heater tubes and small seat seams, which can
+appear stippled when minified. Draw accounting and the close view show no
+duplicate body or missing draw; these still captures do not establish temporal
+flicker acceptance. No source detail was deleted or shifted to change rounding.
+NativeSunHemi's environment/reflection, full night/weather, dents and wider camera
+gaps remain open. This is correctness/visible integration, not FPS/audio or full
+material parity qualification.

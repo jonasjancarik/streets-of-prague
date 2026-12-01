@@ -205,6 +205,13 @@ export async function main(argv){
       }
       assert(s.traffic?.requested&&moved,'packaged city traffic did not genuinely move');
       assert(s.crowd?.requested&&s.crowd.state&&s.crowd.visual?.actor&&s.crowd.render,'packaged civilian readiness missing');
+      if(before.preparations?.some(p=>p.name==='nearTraffic'))
+        assert(s.near_traffic?.ready&&!s.near_traffic.cache_error&&!s.near_traffic.gpu_error,'packaged near-car resources unavailable');
+      if(before.preparations?.some(p=>p.name==='formedSedan')) {
+        const f=s.near_traffic?.formed_sedan;
+        assert(f?.ready&&f.owns_source&&!f.cache_error&&!f.gpu_error,'packaged formed Sedan sibling/actual GPU resources unavailable');
+        receipt.formed_sedan=f; // Readiness, not a claim that a near NPC was drawn.
+      }
       mark('city-life-moving',s);await capture('city-life-third','third');await stop();
     }
     receipt.passed=true;

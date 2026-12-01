@@ -4,7 +4,7 @@ This is the Rust port of `src/wires.ts`: contact wires, sagging span wires, trac
 and wall rosettes, built for each tile from its real tram tracks and buildings. The slice
 covers only the standing wires and poles. Native tile preparation, bounded fine-job
 coordination and retained renderer installation are connected in source. Strict
-native application checks pass; the integrated release/device scenario is pending.
+native application checks and the integrated release/device scenario pass below.
 
 ## Files
 
@@ -284,5 +284,22 @@ Standing placement does not yet implement pole collision, knockdown or shadows.
 Four actual-cache lifecycle tests pass for same-World preparation, cancellation
 and memory in transit, stale/panic acknowledgments, shared worker limits and
 neighbor revalidation. Strict integrated native all-target Clippy also passes.
-The practical route observer has `--wire-check`; release/device evidence remains
-pending until that real rendered run completes.
+The practical route observer's `--wire-check` passes receipt
+`1796092063899-14152`, binary `ffc07bc88db4e5c0cdcd18d7e4dfbbb6577a2471d23ee9c1fdecbd283f5fb055`
+from `cdfe0b46`. It loads a genuine noon foot save, walks, boards normally, drives
+the existing 450 m Physical route across tile boundaries and back, exits/remounts
+beside the wires, checks pause/settings/saves and recovers the actual GPU. All
+initial 20 wire rows upload without permanent preparation errors. The bank holds
+1,072,584 bytes; two coverage retries retain 247,056 additional CPU bytes.
+The TPV capture draws six wire/pole batches (4,108 triangles); the genuine
+pedestrian-eye capture draws eight (4,528 triangles). TPV, normal overhead and
+pedestrian-eye captures were reviewed, including Czech HUD and menus.
+
+The run completes 12,676 fixed 1/60-second steps, 210.77 simulated seconds in
+13.27 seconds of command processing, with zero readiness retries. That roughly
+16× command throughput is accelerated correctness testing, not game FPS or an
+audio/performance qualification. The first observer receipt `1796091758799-43780`
+is preserved: it incorrectly expected the fresh starter Hatch x=1 after a saved
+foot resume, whose existing placement is walker.x−2. The observer was corrected;
+gameplay and binary stayed unchanged. Earlier passing `1796091829490-28656`
+preceded the extra genuine pedestrian-eye exit/remount check.

@@ -303,7 +303,9 @@ try {
   assert(!s.game.driving && !s.game.paused);
   assert.equal(tileAt(...actor(s)), '2_1', 'this route requires actual default Zborovska spawn');
   assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');
-  assert(Math.hypot(s.game.car.x - 1, s.game.car.y + 179) < .01, 'default hatch spawn changed');
+  const hatchStart=seedProfile?[s.game.walker.x-2,s.game.walker.y+5]:[1,-179];
+  assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,
+    seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');
   await capture('cold-third');
   if(deviceLoss) {
     const before={game:s.game,progress:s.progress,facades:s.facades};
@@ -424,6 +426,21 @@ try {
     if (s.game.car.y > -48 && s.game.car.x > 55 && !existsSync(join(out, 'drive-eye.png'))) {
       if(wireCheck)await capture('wire-third','third');
       await capture('drive-eye', 'eye'); await capture('drive-top', 'overhead');
+      if(wireCheck) {
+        // The current driving Eye policy still uses the chase camera. Check
+        // the new standing geometry from a genuine pedestrian eye as well.
+        s=await call({op:'interact'});
+        assert(s.game.boarding.play?.kind==='out','ordinary wire-view exit did not start');
+        for(let i=0;i<360&&(s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
+        assert(!s.game.driving&&!s.game.boarding.play);
+        await capture('wire-pedestrian-eye','eye');
+        s=await call({op:'status'});
+        assert(s.camera.eye[1]-s.ground>=1.45&&s.camera.eye[1]-s.ground<=1.95,'wire view is not actual pedestrian eye height');
+        s=await call({op:'interact'});
+        assert(s.game.boarding.play?.kind==='in','ordinary wire-view remount did not start');
+        for(let i=0;i<360&&(!s.game.driving||s.game.boarding.play);i++)s=await steps({handbrake:true});
+        assert(s.game.driving&&!s.game.boarding.play,'wire-view remount did not complete');
+      }
       await call({op: 'view', view: 'third'}); s = await steps({}, 30);
     }
   }

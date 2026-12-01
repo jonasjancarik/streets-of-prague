@@ -33,6 +33,18 @@ boundary and back, F10 audio pause/settings and process save/reload. Real prepar
 facades, avatar, HUD and audio are connected. Visual ground and remaining material
 defects are recorded there and remain open; this does not close a stage.
 
+The 1 December integrated checkpoint (`cdfe0b46`, binary `ffc07bc8…fb055`)
+adds [standing tram wires](rust-native-wires.md), the optional
+[formed Sedan family](rust-formed-sedan-forward.md), and cached
+[English/Czech gameplay HUD](rust-native-game-hud.md) and menus. Actual route
+receipt `1796092063899-14152` passes ordinary walking/boarding, streamed Physical
+driving, genuine pedestrian-eye wire views, GPU recovery, Czech saved menus,
+pause/settings and save/reload. Sedan receipt `1796091939143-46184` passes the
+same-body lifecycle with actual coachwork/glazing, source-compatible saves and
+GPU recovery. These muted fixed-step checks qualify correctness, not audio or FPS.
+The [versioned Windows preview](rust-windows-portable.md) also passes its real
+extracted launchers and local resource/save checks. Stages 4–10 remain open.
+
 The [live traffic preview](rust-native-traffic.md) now connects ten actual source
 cars, shared eight-class instancing, individual terrain holds, pause and real GPU
 recovery. Live passing sound uses the actual shared audio output and preferences;
@@ -115,7 +127,7 @@ audio and performance qualifications keep normal timing.
 | 6 | In progress: ordinary source traffic, one live walking civilian, optional cycle riders with real Moto ejection/Down person/courier box, shared identity, retained instancing, individual terrain holds, passing/horns, active/standing car contacts and person capsules/perching | Complete population/world inputs, close Bike/crank and wider rider coverage, moving-car injury scenarios, props, parking/signals, full crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | In progress: real scheduled bus data, nearby walking HUD and source StopSign with ordinary walking/menu/device-recovery receipt | Live buses/trams/other public transport, boarding, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
 | 8 | In progress: retained source foreground, installed stone/display/windows/joinery with real day/night native draws and recovery, base lighting, fog/dome, near traffic bodies/seated drivers, shared mixer, foreground/passing/horns and real in-car radio with saved stations | Remaining materials, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
-| 9 native | Source v1/v2 readers, atomic opt-in foot/hatch and owned Bike/Moto/named petrol Sedan saves including admitted damage/radio fields and opaque metadata, actual boarding-role captures, timestamped catalog/load/delete UI, connected pause/manual-save/in-session-load menu and portable Windows preview tooling | Complete localized slot summaries, remaining save fields/transitions, services, full input/lifecycle, launcher/clean-machine/release qualification, macOS/Linux packaging and real-device matrix |
+| 9 native | Source v1/v2 readers, atomic opt-in foot/hatch and owned Bike/Moto/named petrol Sedan saves including admitted damage/radio fields and opaque metadata, actual boarding-role captures, localized slot summaries, catalog/load/delete UI, connected pause/manual-save/in-session-load menu and portable Windows preview tooling | Remaining save fields/transitions, preference selection and complete localization, services, full input/lifecycle, clean-machine/release qualification, macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
 | 10 native | Pending | Final reconciled ledger, scenarios, visual/audio/save/recovery/long sessions, matched complete scenes and release artifact |
 | 10 overall | Pending | Browser parity, compatibility/VR acceptance, deployment/rollback and maintenance ownership; retain TypeScript until every required runtime capability works |

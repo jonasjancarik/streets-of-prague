@@ -22,7 +22,13 @@ are explicitly native translations. Existing Czech bitmap accents are reused.
 The host now maps its actual actor, flight, readiness, audio, clock, money, save
 and radio state into the helper. It uses the same canonical language read at
 startup as the menus. No assets, fonts or renderer changes are needed. Strict
-integrated native all-target Clippy passes; actual picture acceptance is pending.
+integrated native all-target Clippy passes. Actual route receipt
+`1796092063899-14152` (binary `ffc07bc8…fb055`) passes the canonical Czech
+preference through gameplay, pause/saved menus and process reload. Its TPV,
+normal-overhead and genuine pedestrian-eye captures were reviewed: accents and
+mode-specific controls fit at 960×640. The preference is still supplied by the
+existing profile at this checkpoint; ordinary in-game language selection is
+subsequent work. Audio settings and the wider product UI remain separate scope.
 
 The helper's key uses fixed-size bounded area/station text and displayed numeric
 buckets. Identical and display-equivalent frames reuse row storage and skip

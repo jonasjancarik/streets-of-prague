@@ -230,6 +230,29 @@ versioned preview.
 
 ## Local launcher smoke
 
+### Verified formed preview, 1 December
+
+The new immutable `ffc07bc8…fb055` preview contains 182 payload files,
+138,059,405 bytes and the three explicit preparations: two façade tiles,
+near traffic and the exact formed-Sedan sibling. Its manifest SHA-256 is
+`0fb2d5f2dba19e4e8e4493bc88f0e283ff530a63a55b03bd5836699d0c8d7eb7`.
+The 37,932,588-byte ZIP is
+`00a7afe608b4f40830d59c11be917b4384a62cd48c8827da5ab7e620d0f8d645`.
+The executable was frozen after the actual route/Sedan checks recorded in the
+port ledger; its source checkpoint is `cdfe0b46`. Earlier artifacts are unchanged.
+
+Fresh ZIP extraction verifies the same closure. Actual launcher receipt
+`1796092302148-47708` passes walking, ordinary entry/Physical driving, F5 save,
+clean quit and occupied quick resume through the real quoted `play.cmd`, plus
+moving traffic/civilian/cycles through `play-city-life.cmd`. The latter admits
+the packaged formed family with matching CPU source and 8,103,016 GPU bytes;
+its near-Sedan count is zero on this short route, so the separate repository
+Sedan receipt remains the actual formed-draw evidence. All three owned launchers
+exit 0; payload/manifest verify unchanged before and after. The test mutates
+only its fresh extracted profile. It is muted correctness QA, not audio/FPS,
+clean-machine or release qualification. Rust licence aggregation, signing,
+source remapping and the other release gaps above remain open.
+
 The integration owner can run the real extracted package, including paths with
 spaces, parentheses and `&`, with:
 
@@ -314,6 +337,6 @@ formed closure, dependency/refusal/tamper cases, privacy, PE imports, junction
 refusal and launcher path quoting. Windows junction fixtures require the same
 local permissions as the existing suite. No new game package, ZIP, game/device
 launch, browser, GPU run, build, download or release claim accompanies this slice.
-The existing 59cb ZIP and its receipts above are unchanged; actual new-binary
-artifact assembly and extracted-launcher acceptance remain with the integration
-owner after its current executable passes qualification.
+At that component handoff the 59cb ZIP and its receipts were unchanged and no
+new binary was used. The integration owner subsequently completed the separate
+ffc0 artifact and launcher check recorded above; the earlier ZIP remains intact.
