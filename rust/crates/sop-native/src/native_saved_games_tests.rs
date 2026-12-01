@@ -13,6 +13,7 @@ fn entry(n: usize, readable: bool) -> Entry {
         money: 500.,
         in_car: n.is_multiple_of(2),
         readable,
+        summary: None,
     }
 }
 fn catalog(n: usize) -> Catalog {
@@ -20,6 +21,38 @@ fn catalog(n: usize) -> Catalog {
         entries: (0..n).map(|n| entry(n, true)).collect(),
         issue: None,
     }
+}
+#[test]
+fn meaningful_unicode_rows_keep_selected_slot_actions_cached_and_bounded() {
+    let mut p = Panel::default();
+    p.open();
+    let mut c = catalog(7);
+    c.entries[0].summary = Some(crate::saves::catalog::summary::Summary {
+        place: "Malostranské náměstí".into(),
+        facts: "12:00 | 10 000 Kč | před 5 min".into(),
+        saved: "2026-12-01 14:36".into(),
+        vehicle: "sedan - Schade|Avanta|1.4 T".into(),
+        condition: "Zdraví 100% | Bez jízdenky".into(),
+        czech: true,
+    });
+    p.install(c);
+    let rows = p.rows(idle(), Duration::ZERO);
+    assert!(rows[0].starts_with("SAVED GAMES"));
+    assert!(rows[1].contains("Schade|Avanta|1.4 T"));
+    assert!(rows[2].contains("Malostranské náměstí"));
+    assert!(rows[3].contains("10 000 Kč"));
+    assert!(rows[13].contains("ENTER LOAD"));
+    assert!(rows.iter().all(|row| row.chars().count() <= WIDTH));
+    let revision = p.status().revision;
+    p.rows(idle(), Duration::from_secs(60));
+    assert_eq!(p.status().revision, revision);
+    p.input(Key::Activate, idle(), Duration::from_secs(60));
+    assert_eq!(
+        p.input(Key::Activate, idle(), Duration::from_secs(61)),
+        Action::Load {
+            slot: "hand:0".into()
+        }
+    );
 }
 #[test]
 fn source_three_second_load_delete_confirmation_is_slot_and_operation_specific() {

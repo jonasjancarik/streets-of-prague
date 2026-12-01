@@ -26,6 +26,7 @@ fn source_order_area_filter_unreadable_and_exact_slot_deletion() {
     put(&mut store, "hand:3", 30., "other", false);
     put(&mut store, "auto", 40., "praha", true);
     store.set_item("language", "cs").unwrap();
+    store.set_item("lang", "cs").unwrap();
     store.set_item("save:hand:broken", "{bad").unwrap();
     let listing = read(&root, "praha");
     assert_eq!(listing.issue, None);
@@ -40,12 +41,23 @@ fn source_order_area_filter_unreadable_and_exact_slot_deletion() {
     assert!(listing.entries[0].in_car);
     assert!(!listing.entries[1].in_car);
     assert!(!listing.entries[2].readable);
+    assert!(listing.entries[0].summary.as_ref().unwrap().czech);
+    assert!(
+        listing.entries[1]
+            .summary
+            .as_ref()
+            .unwrap()
+            .place
+            .ends_with(" - pěšky")
+    );
+    assert!(listing.entries[2].summary.is_none());
     assert_eq!(store.get_item("save:hand:1").unwrap().unwrap(), original);
     remove(&root, "hand:broken").unwrap();
     assert_eq!(read(&root, "praha").entries.len(), 2);
     assert!(remove(&root, "auto").is_err());
     assert!(store.get_item("save:auto").unwrap().is_some());
     assert_eq!(store.get_item("language").unwrap().as_deref(), Some("cs"));
+    assert_eq!(store.get_item("lang").unwrap().as_deref(), Some("cs"));
 }
 #[test]
 fn partial_resource_and_actual_io_failures_are_not_empty_success() {

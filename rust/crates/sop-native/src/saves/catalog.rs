@@ -2,6 +2,8 @@
 //! never opaque save payloads. Partial source enumeration is visibly incomplete.
 use sop_app::persistence::{self, FileStorage, Storage};
 use std::{cell::Cell, io, path::Path};
+#[path = "catalog_summary.rs"]
+pub mod summary;
 
 pub const MAX_KEYS: usize = 4096;
 pub const MAX_KEY_BYTES: usize = 1024 * 1024;
@@ -22,6 +24,7 @@ pub struct Entry {
     pub clock: f64,
     pub money: f64,
     pub in_car: bool,
+    pub summary: Option<summary::Summary>,
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Catalog {
@@ -67,6 +70,7 @@ fn summarize<S: Storage<Error = io::Error>>(
     max_manual: usize,
     max_raw: usize,
 ) -> Catalog {
+    let formatting = summary::Formatting::read(store);
     let view = View {
         store,
         keys,
@@ -86,6 +90,7 @@ fn summarize<S: Storage<Error = io::Error>>(
                 clock: 0.,
                 money: 0.,
                 in_car: false,
+                summary: None,
             };
             if let Some(data) = entry.data {
                 summary.at = data.at();
@@ -102,6 +107,7 @@ fn summarize<S: Storage<Error = io::Error>>(
                     .field_raw(&["car"])
                     .unwrap()
                     .is_some_and(|v| v.get().trim() != "null");
+                summary.summary = Some(formatting.describe(&data));
             }
             summary
         })

@@ -238,6 +238,18 @@ impl Panel {
         if self.issue.is_some() {
             self.lines[0].push_str(" - INCOMPLETE");
         }
+        if let Some(summary) = self
+            .entries
+            .get(self.selected)
+            .and_then(|e| e.summary.as_ref())
+        {
+            let remaining = WIDTH - self.lines[0].chars().count() - 3;
+            self.lines[0].push_str(" | ");
+            self.lines[0].push_str(&crate::saves::catalog::summary::bounded(
+                &summary.condition,
+                remaining,
+            ));
+        }
         let first = self.selected / PAGE * PAGE;
         if self.entries.is_empty() {
             self.lines[2].push_str(if self.issue.is_some() {
@@ -254,11 +266,27 @@ impl Panel {
                 self.entries.len()
             )
             .unwrap();
+            if let Some(summary) = self.entries[self.selected].summary.as_ref() {
+                self.lines[1].clear();
+                self.lines[1].push_str(&summary.saved);
+                self.lines[1].push_str(" | ");
+                let remaining = WIDTH - self.lines[1].chars().count();
+                self.lines[1].push_str(&crate::saves::catalog::summary::bounded(
+                    &summary.vehicle,
+                    remaining,
+                ));
+            }
         }
         for (index, entry) in self.entries.iter().enumerate().skip(first).take(PAGE) {
             let row = 2 + (index - first) * 2;
             let mark = if index == self.selected { "-" } else { " " };
             if entry.readable {
+                if let Some(summary) = entry.summary.as_ref() {
+                    write!(self.lines[row], "{mark} {} {}", index + 1, summary.place).unwrap();
+                    self.lines[row + 1].push_str("  ");
+                    self.lines[row + 1].push_str(&summary.facts);
+                    continue;
+                }
                 let clock = (entry.clock % 86400.) as u32;
                 write!(
                     self.lines[row],
@@ -305,7 +333,7 @@ impl Panel {
         };
         self.lines[12].push_str(message);
         self.lines[13].push_str("UP DOWN - ENTER LOAD - D DELETE - ESC BACK");
-        debug_assert!(self.lines.iter().all(|l| l.len() <= WIDTH && l.is_ascii()));
+        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
     }
 }
