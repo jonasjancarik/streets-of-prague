@@ -155,3 +155,33 @@ SourceScene/camera/ground pages. Source f32 vertex data, support and R1 IR are
 unchanged. No new asset/CLI flag or texture is needed. Ordinary visual and actual
 device qualification remains Root-owned; CPU checks do not claim a submitted
 pixel, GPU recovery, Source pass parity, FPS or release qualification.
+
+## Ordinary route observer
+
+The normal owned route accepts --foot-shade-check with a genuine on-foot noon
+hand:1 seed and an actual facade cache. It audits the cache's original auxiliary
+stream/hash and chooses its real nearby shade, then waits boundedly for that
+whole 2_1 tile and its actual GPU bank. It captures TPV, ordinary pedestrian eye
+and normal 100 m overhead views, restores the actual walker heading through the
+same Eye controls, and continues the established Physical route. The existing
+--device-loss and fresh-process path additionally check recreated submissions.
+Other optional tiles' explicit errors remain in the receipt; submitted geometry
+counts do not claim a particular pixel or close visual acceptance.
+
+Example (Root supplies the frozen qualified candidate and genuine seed/cache):
+
+```powershell
+node scripts/rust-route-smoke.mjs --binary=ABS_FROZEN_EXE --seed-profile=ABS_NOON_PROFILE --facade-cache=ABS_CACHE --fast --fast-control-batch=6 --foot-shade-check --device-loss
+```
+
+The helper has CPU-only syntax/source-audit checks. Root owns game/device runs
+and reviews contact alignment, readable shadow at Eye/TPV, overview policy and
+recovery. Result/failure records retain source audit, observer SHA and receipt.
+This adds no actor warp, geometry injection, HUD hiding, performance or audible
+claim.
+
+The same actual 2_1 ordinary non-R1 ground profile also passes whole-tile CPU
+preparation: 166 authored faces, 253 native subfaces, 40,065 output vertices,
+3,789,397 work units, 5,493,496-byte preparation allowance, 6,309,738-byte genuine
+World/chunk pins, no collapsed or quantized skipped cells. That is a separate
+profile from the R1 figures above, not a basis to claim device equivalence.
