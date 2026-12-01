@@ -85,6 +85,7 @@ pub struct SourceFramePacket {
     native_paint: Option<crate::native_paint::NativePaintInput>,
     native_shop_signs: bool,
     overlays: SourceOverlays,
+    metro_ride: bool,
     native_asphalt: Option<crate::native_asphalt::Input>,
     native_pavement:bool,
 }
@@ -143,6 +144,7 @@ impl SourceFramePacket {
             native_paint: None,
             native_shop_signs: false,
             overlays: SourceOverlays::Game,
+            metro_ride: false,
             native_asphalt: None,
             native_pavement:false,
         })
@@ -153,6 +155,10 @@ impl SourceFramePacket {
     }
     pub fn overlays(&self) -> SourceOverlays {
         self.overlays
+    }
+    pub fn with_metro_ride(mut self, active:bool) -> Self {
+        self.metro_ride=active;
+        self
     }
     /// Shared lighting/grade/atmosphere packet only. Optional material writes
     /// Asphalt adds48B/one call only with a ready kit+input. Other materials
@@ -1105,6 +1111,11 @@ impl Renderer {
             .context("source scene not installed")?;
         self.check_source_owner(source)?;
         self.check_city_avatars_source()?;
+        if packet.metro_ride {
+            let ride=self.metro_ride.as_ref().context("Metro picture bank unavailable")?;
+            ride.check(self)?;
+            ensure!(ride.active(),"Metro picture unavailable");
+        }
         ensure!(
             Arc::ptr_eq(&self.lighting_owner, &target.renderer)
                 && Arc::ptr_eq(&source.token, &target.scene)
@@ -1686,6 +1697,9 @@ impl Renderer {
                 kit.draw(&mut pass, stone, windows, camera.view_projection, &self.pages, &mut stats);
             }
             stats.foot_shade_encode_ms = elapsed(foot_shade_start);
+            if packet.metro_ride && let Some(ride)=&self.metro_ride {
+                ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
+            }
         }
         let display_start = self.profiling.then(Instant::now);
         {

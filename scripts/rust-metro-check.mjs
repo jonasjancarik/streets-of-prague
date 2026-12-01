@@ -1,0 +1,80 @@
+// Ordinary paid Metro journey. Source road points are only external picked goals;
+// every driven/walked leg still requires the live native graph's read-only Way.
+import assert from 'node:assert/strict';
+import {readFileSync,statSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {createHash} from 'node:crypto';
+import ts from 'typescript';
+import {nearestFrontDoor,originalCarGap} from './rust-courier-smoke.mjs';
+import {walkSourceRoute} from './rust-courier-walk.mjs';
+import {originalHatch,routeControl,routeDirection,routeSummary} from './rust-courier-route.mjs';
+import {routeProgress} from './rust-tour-check.mjs';
+import {usableWay} from './rust-taxi-route-check.mjs';
+import {cruiseStepCount} from './rust-driving-controls.mjs';
+const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
+// Source presentation may ease door angles while street bodies are held.
+export function heldBody(car){const {door,...body}=car;return body;}
+export const ENTRANCE=[-4022,3466.9],DESTINATION=[-3536.7,3222.4];
+export function metro(s){const m=s.metro_trip;assert(m?.requested&&m.source_ready,'actual Metro source unavailable');
+  assert.equal(m.profile,'native_known_paid_source_metro');assert.equal(m.fault,null);assert.equal(m.error,null);assert.equal(m.gpu_error,null);
+  assert.equal(m.epoch,s.pause_menu.scene_epoch);return m;}
+function extraction(file,names){const raw=readFileSync(join(root,file),'utf8'),a=ts.createSourceFile(file,raw,ts.ScriptTarget.Latest,true),found=new Set(),out=[];
+  for(const n of a.statements){if(ts.isVariableStatement(n)){const ds=n.declarationList.declarations.filter(d=>names.includes(d.name.getText(a)));for(const d of ds)found.add(d.name.getText(a));if(ds.length)out.push('const '+ds.map(d=>d.getText(a)).join(',')+';');}
+    else if((ts.isFunctionDeclaration(n)||ts.isClassDeclaration(n))&&names.includes(n.name?.text)){found.add(n.name.text);out.push(n.getText(a));}}
+  assert.deepEqual([...found].sort(),[...names].sort(),`actual Source symbols changed: ${file}`);return out.join('\n');}
+const moduleURL=s=>'data:text/javascript;base64,'+Buffer.from(ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText).toString('base64');
+// At most128 real metadata tiles,64MiB encoded,20k actual directed edges. No
+// collision/height substitutes and no game resource, RNG or actor mutation.
+export async function approachGoals(data,index,car){
+  const levels=moduleURL(readFileSync(join(root,'src/roadLevels.ts'),'utf8'));
+  const network=await import(moduleURL(readFileSync(join(root,'src/network.ts'),'utf8').replace("'./roadLevels.ts'",JSON.stringify(levels))));
+  const symbols=['CRUISE','QUICK','U_TURN','TURN','startOn','turnAt','endAng','startAng','turnCost','findWay','lay'];
+  const s=`const {Polyline,junctionCurve,junctionTrim,clamp}=N;\n${extraction('src/assist.ts',['project','turnOf'])}\n${extraction('src/pathfinding.ts',['Heap'])}\n${extraction('src/satnav.ts',symbols)}`;
+  const source=await import(moduleURL(`import * as N from ${JSON.stringify(moduleURL(readFileSync(join(root,'src/network.ts'),'utf8').replace("'./roadLevels.ts'",JSON.stringify(levels))))};import {levelOnLane} from ${JSON.stringify(levels)};\n${s}`));
+  const g=new network.DriveGraph(),inputs=[],available=new Set(index.tiles.map(([i,j])=>`${i}_${j}`));let bytes=0,points=0;
+  const tile=(p,k)=>Math.floor((p[k]+index.origin[k])/index.tile),lo=[0,1].map(k=>tile([Math.min(car.x,ENTRANCE[0])-350,Math.min(car.y,ENTRANCE[1])-350],k)),hi=[0,1].map(k=>tile([Math.max(car.x,ENTRANCE[0])+350,Math.max(car.y,ENTRANCE[1])+350],k));
+  assert((hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)<=128,'bounded actual approach tile scope');
+  for(let i=lo[0];i<=hi[0];i++)for(let j=lo[1];j<=hi[1];j++){assert(available.has(`${i}_${j}`),'real approach metadata is outside this map');const file=`tiles/${i}_${j}.json`,path=join(data,file);assert(statSync(path).size<=512*1024);const raw=readFileSync(path);bytes+=raw.length;assert(bytes<=64*1024*1024);const t=JSON.parse(raw);assert(t.i===i&&t.j===j&&Array.isArray(t.drive));for(const e of t.drive){points+=e.pts.length;assert(points<=1_000_000);}g.add(t.drive);assert(g.edges.length<=20_000);inputs.push({file,bytes:raw.length,sha256:hash(raw)});}
+  const near=(x,y,r)=>g.edges.filter(e=>source.project(e.path,x,y).d<=r),way=source.findWay(g,near,car,{x:ENTRANCE[0],y:ENTRANCE[1]});
+  assert(way?.reached&&way.line.pts.length>=2&&way.line.pts.length<=8192,'actual Source road connection to Metro unavailable');
+  const goals=[];for(let d=150;d<way.line.length;d+=150){const p=way.line.at(d);goals.push([p.x,p.y]);}goals.push(way.line.pts.at(-1));assert(goals.length<=64);
+  return{goals,inputs,length:way.line.length,edges:way.edges.map(e=>e.id),endpoint:way.line.pts.at(-1)};
+}
+async function drive(c,goal,ordinal){const {call,step,mark,recordRoute}=c;let s=await call({op:'status'}),way,segment=1,cursor,best=0,stalled=0,steps=0,queries=0,direction=0,stop=false;const began=Date.now(),records=[],controls=[];
+  try{while(true){assert(Date.now()-began<120000&&steps<18000&&queries<256,'bounded ordinary Metro road approach');originalHatch(s);assert(!s.game.paused&&!s.metro_trip.active);
+    if(!way||s.navigation.revision!==way.revision){const clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});queries++;records.push({...routeSummary(s.drive_route),...recordRoute(s.drive_route)});assert.equal(s.progress.clock,clock);
+      if(['missing','unready'].includes(s.drive_route?.state)){s=await step({handbrake:true},6);steps+=6;await sleep(10);continue;}
+      way=usableWay(s,goal,12);segment=1;direction=routeDirection(s,way.points);const b=s.game.car;stop=direction*(b.vx*Math.cos(b.h)+b.vy*Math.sin(b.h))<-.1;cursor=routeProgress(s,way,segment);segment=cursor.segment;best=cursor.station;stalled=0;}
+    cursor=routeProgress(s,way,segment);segment=cursor.segment;
+    if(way.length-cursor.station<1.6&&Math.hypot(s.game.car.x-way.points.at(-1)[0],s.game.car.y-way.points.at(-1)[1])<2){if(speed(s)<.1)break;s=await step({handbrake:true},1);steps++;continue;}
+    if(stop){s=await step({handbrake:true},1);steps++;stop=speed(s)>.1;continue;}
+    const control=routeControl(s,segment,way.points,direction,way.length-cursor.station<30);if(control.reached){assert(segment+1<way.points.length,'actual road ended before accepted stop');segment++;continue;}
+    const count=cruiseStepCount(s,way.points[segment],control.input,way.length-cursor.station<30?1:6);s=await step(control.input,count);steps+=count;
+    cursor=routeProgress(s,way,segment);segment=cursor.segment;if(cursor.station>best+.1){best=cursor.station;stalled=0;}else stalled+=count;
+    if(controls.length<48&&steps%60<count)controls.push({steps,segment,cursor,input:control.input,point:[s.game.car.x,s.game.car.y],speed:speed(s)});
+    assert(stalled<600,`ordinary Metro approach obstructed ${JSON.stringify({ordinal,cursor,point:[s.game.car.x,s.game.car.y],speed:speed(s)})}`);
+  }}finally{mark(`metro-road-${ordinal}`,{...s,metro_approach:{goal,steps,queries,records,cursor,controls}});}return{goal,steps,queries,records};}
+export async function observeMetro(c,{data,index}){const {call,step,mark,shot,recordWalkRoute,recover}=c;let s=await call({op:'status'});assert(!s.game.driving);const money=s.progress.money;
+  const foot=(goal,label,arrived,endpointGap=1.5)=>walkSourceRoute(c,{goal,label,arrived,endpointGap,guard:v=>{assert(!v.metro_trip.active);}});
+  const door=nearestFrontDoor(s);await foot(door,'metro-original-door',v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45);s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);originalHatch(s);
+  const source=await approachGoals(data,index,s.game.car),roads=[];for(let i=0;i<source.goals.length;i++)roads.push(await drive(c,source.goals[i],i));
+  s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);assert(!s.game.driving&&!s.game.boarding.play);let hatch=structuredClone(s.game.car);const hatchKey=s.player_vehicle.key;
+  const rows=s.metro?.placements;assert(Array.isArray(rows),'actual retained entrance placements absent');let entrance=rows.filter(p=>p.placed&&!p.gone&&Math.hypot(p.point[0]-ENTRANCE[0],p.point[1]-ENTRANCE[1])<=31).sort((a,b)=>Math.hypot(a.point[0]-ENTRANCE[0],a.point[1]-ENTRANCE[1])-Math.hypot(b.point[0]-ENTRANCE[0],b.point[1]-ENTRANCE[1]))[0];assert(entrance,'genuine Malostranska entrance placement is unready');
+  const walk=await foot(entrance.point,'metro-entrance',v=>Math.hypot(v.game.walker.x-entrance.point[0],v.game.walker.y-entrance.point[1])<3,2.5);await shot('metro-entrance-eye','eye');await shot('metro-entrance-top','overhead');
+  const until=Date.now()+60000;do{s=await call({op:'status'});assert(!s.metro_trip.error&&!s.metro_trip.fault);if(s.metro_trip.ready)break;assert(Date.now()<until,'Metro real resources unavailable');await sleep(30);}while(true);
+  s=await call({op:'interact'});assert.equal(metro(s).phase,'ticket');assert.equal(metro(s).from,'Malostranská');const held=structuredClone({car:s.game.car,walker:s.game.walker,clock:s.progress.clock,money:s.progress.money,epoch:s.pause_menu.scene_epoch});
+  hatch=structuredClone(held.car);await shot('metro-ticket','overhead');s=await call({op:'metro',key:'without'});assert.equal(metro(s).phase,'ticket');assert.equal(s.progress.money,money);assert.equal(metro(s).ticket_purchases,0);
+  s=await step({throttle:1,steer:1},60);assert.deepEqual(heldBody(s.game.car),heldBody(held.car));assert.deepEqual(s.game.walker,held.walker);assert.equal(s.progress.clock,held.clock,'ticket menu must hold actual StreetSim');
+  s=await call({op:'metro',key:'confirm'});assert.equal(metro(s).phase,'pick');assert.equal(s.progress.money,money-46);assert.equal(metro(s).ticket_purchases,1);s=await call({op:'metro',key:'up'});assert.equal(metro(s).tab,0);assert.equal(metro(s).selected,8);await shot('metro-pick-staromestska','overhead');
+  s=await call({op:'metro',key:'confirm'});assert.equal(metro(s).phase,'ride');assert.equal(metro(s).destination,'Staroměstská');const plan=structuredClone(metro(s).trip.steps),rideClock=s.progress.clock;let seenTrain=false;
+  for(let n=0;n<1200&&!seenTrain;n+=6){s=await step({},6);const m=metro(s);assert.equal(m.phase,'ride');assert.deepEqual(heldBody(s.game.car),heldBody(held.car));assert.deepEqual(s.game.walker,held.walker);seenTrain=m.render?.train_instances===5&&m.trip.picture.kind==='ride'&&m.trip.r>=1;}
+  assert(seenTrain,'actual Source train not observed before bounded wait');await shot('metro-real-train','overhead');assert(s.progress.clock>rideClock);s=await recover(s);assert.equal(metro(s).phase,'ride');
+  s=await call({op:'metro',key:'confirm',repeat:true});assert.equal(metro(s).phase,'ride');assert.equal(metro(s).skips,0,'repeat E skipped Source ride');s=await call({op:'metro',key:'confirm'});
+  for(let n=0;metro(s).active&&n<3600;n+=6){s=await step({},6);await sleep(10);}assert(!metro(s).active&&metro(s).arrivals===1&&metro(s).skips===1,'actual supported arrival incomplete');assert(!s.game.driving&&!s.game.boarding.play);
+  assert.equal(s.pause_menu.scene_epoch,held.epoch);assert.equal(s.player_vehicle.key,hatchKey);assert.deepEqual(heldBody(s.game.car),heldBody(hatch),'Metro replaced/moved the retained original Hatch');assert(Math.hypot(s.game.walker.x-DESTINATION[0],s.game.walker.y-DESTINATION[1])<151);assert.equal(s.progress.money,money-46);assert(metro(s).last_arrival.placed&&metro(s).last_arrival.crowd);mark('metro-source-supported-arrival',s);
+  await shot('metro-arrival-eye','eye');await shot('metro-arrival-top','overhead');return{completed:true,expected_money:money-46,source,roads,walk,plan,held,hatch,hatch_key:hatchKey,arrival:metro(s).last_arrival,clock:s.progress.clock};
+}
+export async function selfTest(){const m={profile:'native_known_paid_source_metro',requested:true,source_ready:true,fault:null,error:null,gpu_error:null,epoch:1};assert.equal(metro({metro_trip:m,pause_menu:{scene_epoch:1}}),m);assert.throws(()=>metro({metro_trip:{...m,fault:'actual'},pause_menu:{scene_epoch:1}}));
+  const index=JSON.parse(readFileSync(join(root,'public/data/praha_now/index.json')));const p=await approachGoals(join(root,'public/data/praha_now'),index,{x:-4191.7086831193865,y:2248.0276864637276,h:0});assert(p.goals.length>1&&p.length>1000&&p.inputs.length<=128);assert(Math.hypot(...p.endpoint.map((v,i)=>v-ENTRANCE[i]))<200);return p;}

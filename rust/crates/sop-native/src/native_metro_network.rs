@@ -48,6 +48,7 @@ impl Work {
                 .context("Metro staging overflow")?,
         )?;
         let foot = native_footfall::Work::reserve(catalogue.index().clone(), graph, epoch)?;
+        ensure!(foot.epoch() == epoch, "Footfall worker epoch");
         let cancel = foot.cancel_flag();
         Ok(Self {
             epoch,

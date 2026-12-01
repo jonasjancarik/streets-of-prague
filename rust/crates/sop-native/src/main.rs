@@ -47,6 +47,11 @@ mod native_foot_shade_main;
 mod native_paint_main;
 mod native_shop_signs_main;
 mod native_metro;
+mod native_footfall;
+mod native_metro_network;
+mod native_metro_trip;
+mod native_metro_arrival;
+mod native_metro_trip_main;
 mod native_metro_main;
 mod native_navigation_io;
 mod native_route_interest;
@@ -305,6 +310,7 @@ enum Event {
     NavigationMetadataFailed(navigation::MetadataKey, String),
     SignalsReady(native_signals_io::Completed),
     MetroPrint(native_metro::Completion),
+    MetroTripReady(native_metro_trip::JobKey, Result<native_metro_network::Finished>),
     MissionPlacesReady(Result<Arc<sop_core::taxi_mission::Places>, String>),
     MissionSightsReady(Result<Arc<sop_core::taxi_mission::Places>,String>),
     SharedBikesPrepared(Result<Option<Arc<native_shared_bikes_data::Catalogue>>,String>),
@@ -560,6 +566,7 @@ struct App {
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
     metro: Option<native_metro::State>,
     metro_error: Option<String>,
+    metro_trip: native_metro_trip::State,
     signal_head_source_error: Option<String>,
     signal_head_view_error: Option<String>,
     signal_head_placement: Option<native_signal_placement::State>,
@@ -810,7 +817,7 @@ impl App {
     }
     fn play_options(&self) -> sop_core::play::PlayOptions {
         let weather = self.progress.weather.conditions();
-        let options = sop_core::play::PlayOptions {
+        let mut options = sop_core::play::PlayOptions {
             canopy_ready: self
                 .gpu
                 .as_ref()
@@ -824,6 +831,7 @@ impl App {
             },
             ..Default::default()
         };
+        if self.metro_trip.arrived_once || self.metro_trip.arrival.as_ref().is_some_and(|a|a.began) { options.actor_local_parked_car=true; }
         if self.options.cycles || self.player_vehicle.city_id().is_some() {
             self.player_vehicle.play_options(options)
         } else {
@@ -834,11 +842,13 @@ impl App {
         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
+        if self.metro_trip.active() { return self.metro_action(native_metro_trip::Key::Confirm,false); }
         self.flush_controlled_return()?;
         if self.missions.as_ref().is_some_and(|runtime|runtime.has_pedestrian_handoff())
             && self.mission_request(MissionRequest::Exchange)? {
             return Ok(true);
         }
+        if self.try_metro_entry()? { return Ok(true); }
         if self.player_vehicle.city_id().is_some() && self.game.car.four_wheel().is_some() {
             let mvp = self.mvp.as_ref().context("world is preparing")?;
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -1769,6 +1779,7 @@ impl App {
         self.poses = Some(poses);
         self.photo.reset_on_commit();
         self.scene_epoch = epoch;
+        self.metro_trip.reset_scene(epoch);
         self.physics.reset();
         self.controlled_appearance = appearance;
         self.controlled_view = controlled_view;
@@ -1856,6 +1867,7 @@ impl App {
         self.camera = None;
         self.follow_error = None;
         self.scene_epoch = next_epoch;
+        self.metro_trip.rebind(next_epoch);
         self.physics.reset();
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
@@ -2222,7 +2234,7 @@ impl App {
         self.audio_request(request);
         if let Some(sound) = &self.sound {
             sound.update(&self.game, self.input);
-            sound.set_state(self.audio_gate(self.audio_clock.running()), false);
+            sound.set_state(self.audio_gate(self.audio_clock.running()), self.metro_trip.active());
         }
         let streaming = self.audio_clock.running()
             && self.audio_clock.on()
@@ -2336,6 +2348,10 @@ impl App {
         if self.photo.active() {
             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
             return Ok(true); // Source kit.paused: no actor, recovery, Wallet, RNG or mission step.
+        }
+        if self.metro_trip.active() {
+            if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
+            self.input=Default::default();self.tick_metro_trip(dt)?;return Ok(true);
         }
         if self.options.rapier_r1 && self.game.paused {
             native_physics_main::clock::FixedClock::scripted(dt)?;
@@ -4225,7 +4241,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            let packet=packet.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()});
+            let packet=packet.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some());
             let draw = r.draw_source_frame(
                 &target,
                 OutputAttachment {
@@ -4341,6 +4357,7 @@ impl App {
             serde_json::json!({"area":scene.index.area,"built":scene.index.built,"tile":[scene.tile.i,scene.tile.j],"box":scene.tile.r#box,"terrain_triangles":scene.terrain_triangles,"building_triangles":scene.building_triangles})
         };
         record["photo"]=self.photo_status();
+        record["metro_trip"]=self.metro_trip_status();
         record["camera"] = serde_json::json!({"eye":camera.eye,"target":camera.target,"up":camera.up,"fov":camera.fov,"near":camera.near});
         record["size"] = serde_json::json!([width, height]);
         record["frames"] = self.frames.into();
@@ -4922,6 +4939,10 @@ impl App {
             self.window.as_ref().unwrap().request_redraw();
             return;
         }
+        if self.metro_trip.active() && !self.pause_menu.is_open() {
+            if state==ElementState::Pressed && let Err(e)=self.metro_key(key,repeat){tracing::warn!(%e,"Metro input refused");}
+            self.keys.clear();self.input=Default::default();if let Some(w)=&self.window{w.request_redraw();}return;
+        }
         if self.missions.as_ref().is_some_and(|m| m.dialog_active()) && !self.pause_menu.is_open() {
             if state == ElementState::Pressed && !repeat {
                 let dialog_key = match key {
@@ -5088,7 +5109,7 @@ impl App {
         focused: bool,
         dt: f64,
     ) {
-        let panel = self.pause_menu.is_open()
+        let panel = self.metro_trip.active() || self.pause_menu.is_open()
             || self.audio_settings.is_open()
             || self.first_person_settings.is_open()
             || self.saved_games.is_open()
@@ -5171,7 +5192,7 @@ impl App {
         result.map_err(Into::into)
     }
     fn mission_input(&mut self, action:sop_app::mvp::MissionAction) -> Result<bool> {
-        anyhow::ensure!(!self.game.paused && !self.suspended && !self.occluded
+        anyhow::ensure!(!self.metro_trip.active() && !self.game.paused && !self.suspended && !self.occluded
             && !self.menu_loading && self.pending_restore.is_none() && !self.pause_menu.is_open()
             && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.transfer.is_open(), "job input is currently held");
         if matches!(action,sop_app::mvp::MissionAction::Next) {
@@ -5256,7 +5277,8 @@ impl App {
             "hud_lines":self.departures_hud,"placement":self.stop_placement.status()})
     }
     fn refresh(&mut self, dt: f64) {
-        self.refresh_minimap(dt);
+        self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();
+        if !self.metro_trip.active(){self.refresh_minimap(dt);}
         let pause_snapshot = self.pause_snapshot();
         let saved_snapshot = self.saved_snapshot();
         self.sync_audio_state();
@@ -5274,6 +5296,11 @@ impl App {
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         self.presentation_error = None;
+        if self.metro_trip.trip.is_some() && !world.ready(self.game.walker.x,self.game.walker.y) {
+            let dt=if self.game.paused||self.suspended||self.occluded {0.}else{dt};
+            if let Err(e)=self.refresh_metro_picture(true,dt){self.metro_trip.gpu_error=Some(format!("{e:#}"));}
+            return;
+        }
         let shut = self.game.advance_presentation(
             if self.game.paused || self.suspended || self.occluded {
                 0.
@@ -5322,6 +5349,12 @@ impl App {
                 Ok(None)=>{self.camera=previous_camera;},
                 Err(error)=>{self.photo_error=Some(error.to_string());self.camera=previous_camera;return;},
             }
+        } else if self.metro_trip.trip.is_some() {
+            match self.metro_trip.camera(camera_dt,self.overhead_zoom.factor(),self.game.view!=View::Overhead) {
+                Ok(Some(camera))=>self.camera=Some(camera),
+                Ok(None)=>self.camera=previous_camera,
+                Err(e)=>{self.metro_trip.gpu_error=Some(e.to_string());self.camera=previous_camera;return;}
+            }
         } else if let Some(cockpit) = self.cockpit {
             self.native_follow.rest();
             self.camera = Some(cockpit.frame.camera);
@@ -5367,7 +5400,7 @@ impl App {
                 [0.; 2]
             };
         }
-        if self.game.view == View::Overhead && !self.photo.active()
+        if (self.game.view == View::Overhead || self.metro_trip.trip.is_some()) && !self.photo.active()
             && let Some(camera) = &mut self.camera
         {
             camera.eye[0] += self.camera_jitter[0];
@@ -5376,7 +5409,7 @@ impl App {
             camera.target[2] += self.camera_jitter[1];
         }
         self.eye_error = None;
-        if self.game.view != View::Overhead {
+        if self.game.view != View::Overhead && self.metro_trip.trip.is_none() {
             let g = &self.game;
             let w = &g.walker;
             let base = if g.driving {
@@ -5791,6 +5824,11 @@ impl App {
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+        } else if self.metro_trip.active() {
+            match self.metro_trip.rows(self.pause_menu.status().language) {
+                Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
+                Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
+            }
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
             gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
         } else if !self.departures_hud.is_empty() {
@@ -5896,6 +5934,7 @@ impl App {
         if let Err(error) = self.update_metro_markers() {
             self.metro_error = Some(format!("{error:#}"));
         }
+        if let Err(e)=self.refresh_metro_picture(false,0.){self.metro_trip.gpu_error=Some(format!("{e:#}"));}
     }
     fn refresh_people_view(&mut self) -> Result<()> {
         let detail=self.render_detail();let life_size=self.render_life_size();
@@ -6075,6 +6114,7 @@ impl App {
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
             value["photo"] = self.photo_status();
+            value["metro_trip"] = self.metro_trip_status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
                 "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true});
@@ -6331,6 +6371,13 @@ impl App {
             status["drive_route"] = route;
             return status;
         }
+        if self.metro_trip.active() && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..}|Command::View{..}) {
+            return serde_json::json!({"error":"Finish the Metro ride or return to the street first","metro_trip":self.metro_trip_status()});
+        }
+        if let Command::Metro {key,repeat} = command {
+            let error=self.metro_action(key,repeat).err().map(|e|e.to_string());
+            let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
+        }
         if let Command::WalkRoute { x, y } = command {
             if self.game.driving || self.game.boarding.active() || self.game.walker.flight.is_some() {
                 return serde_json::json!({"error":"walking directions require an on-foot walker"});
@@ -6553,6 +6600,7 @@ impl App {
                     error = Some("invalid step or controls".into());
                 }
             }
+            Command::Metro {..} => unreachable!("handled before ordinary commands"),
             Command::Photo {..} => unreachable!("handled before ordinary commands"),
             Command::PadStep {..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
@@ -6929,6 +6977,11 @@ impl ApplicationHandler<Event> for App {
                     Ok(None)=>{},Err(error)=>self.shared_bikes_error=Some(error),
                 }
             }
+            Event::MetroTripReady(key,result)=>{
+                if let (Some(mvp),Some(stream),Some(metro))=(&self.mvp,&self.streaming,&self.metro)
+                    && let Err(e)=self.metro_trip.complete(key,result,self.scene_epoch,&mvp.world.index,&stream.navigation.walk,&metro.prepared().catalogue){tracing::warn!(%e,"Metro data unavailable");}
+                self.prepare_metro_trip_gpu();if let Some(w)=&self.window{w.request_redraw();}
+            }
             Event::MetroPrint(completed) => {
                 if let Some(metro) = &mut self.metro
                     && let Err(error) = metro.complete(completed)
@@ -7268,6 +7321,7 @@ impl ApplicationHandler<Event> for App {
                 );
                 if let Some(metro) = &mut self.metro { metro.gpu_reset(); }
                 self.gpu = Some(gpu);
+                self.prepare_metro_trip_gpu();
                 if let Err(error) = self.maybe_commit_menu_load() {
                     self.menu_load_failed(saves::load::Kind::Unsupported, error);
                 }
@@ -7748,7 +7802,7 @@ impl ApplicationHandler<Event> for App {
                             .and_then(lighting::frame)
                     };
                     match packet {
-                        Ok(packet) => Some(packet.with_overlays(self.photo_overlays())),
+                        Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
                             return;
@@ -8451,6 +8505,7 @@ fn main() -> Result<()> {
         signal_head_source: None,
         metro: None,
         metro_error: None,
+        metro_trip: Default::default(),
         signal_head_source_error: None,
         signal_head_view_error: None,
         signal_head_placement: None,

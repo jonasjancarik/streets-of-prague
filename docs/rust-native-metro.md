@@ -127,3 +127,98 @@ successful whole-scene load drops it after commit; a failed candidate retains it
 Source teleportTo(main.ts1691) writes actual walker XY/zero velocity/cleared
 position-level before await loadNow, then nearestWalkable(150)+sync, AI release
 and same-person scatter. Native must retain genuine packets through that wait.
+
+## Paid native consumer and ordinary controls
+
+`native_metro_trip` now owns the transient Ticket/Pick/Ride/Arriving state, cold
+job acknowledgement, cached EN/CZ panel and actual tracked trip. `native_metro_trip_main`
+connects it to the existing Clock/Wallet, Source scene, actual marker placements,
+shared city RNG only at arrival, and the existing separate visual RNG for wait
+draws. No alternate actor, vehicle, movement, boarding or mission clock exists.
+The installed renderer's borrowed `Admission` proves the same prepared geometry,
+scene and device before entry or trip start. The paid consumer requires streamed
+traffic, Crowd and coherent Source atmosphere; there is no new gameplay flag.
+
+Ordinary E within the actual Source strict5m entrance range opens the panel.
+W/S or arrows select a ticket/station, A/D changes line, 1..4 buys the genuine
+ticket, E/Enter/Space confirms, and Escape returns to the street before a trip.
+Non-repeat E/Enter/Space skips an ongoing ride; repeat does not. The ordinary
+input dispatcher and additive scripted `Metro {key,repeat}` use that same handler.
+The unsupported without-ticket inspector route stays closed with a concise
+ticket requirement; it does not spend, invent inspection, or throw a fatal app
+error. Technical preparation failures stay in status; the panel says loading
+the route or preparing arrival.
+
+Ticket/pick/ride hold street physics, Crowd, jobs, bags, life and refill. They
+discard R1 wall-time debt and never begin/finish a street physics step. The actual
+Clock advances only through Source trip tick/skip; Wallet HUD/weather and the
+existing sound context remain outside street simulation (Sound quiet=true).
+The Source watch camera is used during a tracked trip independently of Game.view.
+It uses real retained terrain, Source height/velocity lead and smoothing, never
+zero/outside fallback. Actual camera-eye demand continues through ordinary
+Streaming. Source loaded-ahead readiness slows the ride while real tiles arrive.
+Settings pause freezes ride/Clock progression, but an already pending asynchronous
+arrival preparation may finish at dt0, as Source does.
+
+The renderer retains the real CPU bank and one368B uniform. It draws Source's
+earth disc after street actors (depthAlways/fragDepth1), then the clipped actual
+line/platform strips and five virtual train cars. It reuses the real coherent
+Source NOISE, Lambert lighting and fog; no separate texture, actor ID, per-frame
+geometry generation or guessed ground is introduced. Device loss keeps the
+logical trip/Wallet/Clock and rebuilds only the authenticated GPU bank.
+
+Arrival first writes the actual first in-map raw entrance to the SAME walker,
+clears position-level history/flight/velocity, then waits for genuine destination
+support. It uses nearestWalkable150 and fresh destination Navigation.near180
+receipts under the SAME graph. Only AI Traffic agents are released. Existing
+loose cars, original Hatch, bags, rental book and kept mission contact remain
+owned; the existing bounded Crowd relocates once with its same leases and Looks.
+The original Hatch's retained transform and actor-local parked support policy
+allow walking at the destination without globally holding on its distant tile.
+The arrival does not bump scene epoch, stop/reseed jobs or invoke CommandTravel.
+
+Successful whole-scene load drops the old transient Metro owner after candidate
+commit; failed loads retain it. F5 uses the existing faithful source capture:
+actual foot coordinates, ticket, money and Clock persist, while the trip does not.
+Fresh source-foot resume creates its usual fresh original Hatch, rather than
+serializing/reviving the previous process's distant body.
+
+`metro.json` is now part of `dataRequired` in the Windows runtime manifest, beside
+the actual index/Footfall/lines files. The change only adds that data closure and
+reader description; unrelated licence entries are preserved on integration.
+
+## Practical paid-route observer
+
+```powershell
+node scripts/rust-metro-trip-smoke.mjs --self-test
+node scripts/rust-metro-trip-smoke.mjs --binary=PATH_TO_NATIVE_EXE --near-traffic-cache=PATH_TO_REAL_NEAR_CACHE
+```
+
+The old `rust-metro-smoke.mjs` entrance-picture observer remains unchanged.
+The new runner defaults to the unchanged genuine Praha foot seed
+hand:1796120040582 from rust-map-seed/1796120036036-47364 (SHA256
+8669bda791f2321684fd23f93b99e3a5c8713a56fb8e50d11e6ed8c81cd469bd), local
+(-4191.7086831193865,2248.0276864637276). No seed field is patched. It performs
+ordinary original-Hatch timed entry, actual native-authorized road legs, timed
+exit and a real WalkRoute to the placed Malostranská entrance. The bounded Source
+preflight reads36 actual metadata tiles for a2.059km directed approach at heading0;
+its real path points are only picked goals≤150m apart. Each driven leg still
+requires the live Native DriveWay and each foot connector its actual access proof.
+The read-only query acquires no new destination, graph or movement authority.
+
+The journey buys the90minute46Kč ticket, chooses actual A9→A8 Staroměstská, waits
+until a real ride/train is visible, captures the Source underground/watch view,
+pauses/recreates the GPU without replaying purchase or trip progression, then
+uses ordinary non-repeat E to skip and waits for supported same-owner arrival.
+It checks retained original Hatch identity/body, unchanged scene epoch, actual
+arrival receipt, ticket/money/Clock source saves, menu/fresh resume and two clean
+owned processes. It records source/data/binary hashes, exact fixed1/60 stepping,
+bounded route replies/control summaries and all failures. Metro host ticks during
+the hold are not claimed as physics steps or a frame-rate benchmark. Root owns
+the actual game/device run and top/pedestrian-Eye visual review.
+
+The CPU shader/layout check and strict Native/Render all-target checks pass.
+The actual-data observer preflight passes without starting a game/device. Paid
+live journey/arrival, audio, off-map destinations, no-ticket inspection, full
+Source Crowd density and complete Source world parity remain unqualified until
+their corresponding real consumers/device evidence exist.

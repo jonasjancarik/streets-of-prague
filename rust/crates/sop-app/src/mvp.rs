@@ -248,6 +248,8 @@ pub enum PhotoAction {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
+    /// Same active Metro menu W/S/A/D/E/Escape/number key path; never remote travel.
+    Metro { key:sop_core::metro_trip::Key, #[serde(default)] repeat:bool },
     Photo { #[serde(flatten)] action: PhotoAction },
     /// Input-only native wheel harness, browser positive-down CSS pixels.
     Wheel { delta_y: f64 },

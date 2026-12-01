@@ -16,6 +16,21 @@ pub const HOLE: f64 = 62.;
 pub const TRAIN: usize = 5;
 pub const CAR: f64 = 19.3;
 pub const TUBE: f64 = 6.5;
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Confirm,
+    Back,
+    Ticket1,
+    Ticket2,
+    Ticket3,
+    Ticket4,
+    Without,
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Point {
     pub x: f64,

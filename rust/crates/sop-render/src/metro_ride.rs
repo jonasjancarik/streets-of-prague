@@ -1,0 +1,489 @@
+//! Retained Source underground.ts earth/tunnels/virtual train. No gameplay clock,
+//! actor ID, vehicle movement or terrain fallback is owned by this renderer.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::metro_trip::{DEPTH, HOLE, Picture, TRAIN};
+use sop_world::models::{
+    ModelIdentity,
+    metro_ride::{PreparedMetroRide, Vertex},
+};
+use std::{mem::size_of, sync::Arc};
+use wgpu::util::DeviceExt;
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub picture: Picture,
+    pub ground: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    dig: [f32; 4],
+    base: [f32; 4],
+    models: [[[f32; 4]; 4]; TRAIN],
+    flags: [u32; 4],
+}
+fn pack(source: &PreparedMetroRide, frame: Frame) -> Result<Packed> {
+    let f = frame.picture;
+    ensure!(
+        f.line < source.lines().len() && frame.ground.is_finite() && frame.ground.abs() <= 1e6,
+        "Metro frame terrain/line"
+    );
+    ensure!(
+        [
+            f.x,
+            f.y,
+            f.angle,
+            f.distance,
+            f.velocity,
+            f.cruise,
+            f.direction
+        ]
+        .into_iter()
+        .all(|n| n.is_finite() && n.abs() <= 1e7)
+            && f.train.is_none_or(|d| d.is_finite() && d.abs() <= 1e7)
+            && (f.direction == 1. || f.direction == -1.),
+        "Metro finite picture"
+    );
+    let mut models = [glam::Mat4::IDENTITY.to_cols_array_2d(); TRAIN];
+    if f.train.is_some() {
+        for (i, m) in models.iter_mut().enumerate() {
+            let p = f.car(&source.network().lines()[f.line].track, i)?;
+            *m = (glam::DMat4::from_translation(glam::dvec3(
+                p.x,
+                frame.ground - DEPTH + 0.35,
+                -p.y,
+            )) * glam::DMat4::from_rotation_y(p.angle))
+            .as_mat4()
+            .to_cols_array_2d();
+        }
+    }
+    Ok(Packed {
+        dig: [f.x as f32, -f.y as f32, HOLE as f32, 0.],
+        base: [(frame.ground - DEPTH) as f32, 0., 0., 0.],
+        models,
+        flags: [u32::from(f.train.is_some()), 0, 0, 0],
+    })
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub line: Option<usize>,
+    pub train_instances: usize,
+    pub vertices: usize,
+    pub gpu_bytes: u64,
+}
+struct Mesh {
+    buffer: wgpu::Buffer,
+    count: u32,
+}
+struct Line {
+    tunnels: Mesh,
+    train: Mesh,
+}
+pub struct ReadyMetroRide {
+    asset: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Arc<()>,
+    samples: u32,
+    lines: Vec<Line>,
+    earth: Mesh,
+    uniform: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    empty: wgpu::BindGroup,
+    tunnel: wgpu::RenderPipeline,
+    train: wgpu::RenderPipeline,
+    earth_pipeline: wgpu::RenderPipeline,
+    status: Status,
+}
+/// A live immutable Renderer borrow authenticates installed asset/scene/device.
+/// No caller-supplied readiness bool can construct this acceptance proof.
+pub struct Admission<'a> {
+    bank: &'a ReadyMetroRide,
+}
+impl Admission<'_> {
+    pub fn check(&self, source: &PreparedMetroRide) -> Result<()> {
+        ensure!(
+            self.bank.asset.same_asset(&source.identity()),
+            "Metro admission asset identity"
+        );
+        Ok(())
+    }
+}
+impl ReadyMetroRide {
+    pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        let s = r
+            .source_scene
+            .as_ref()
+            .context("Metro Source scene missing")?;
+        r.check_source_owner(s)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner)
+                && self.generation == r.source_generation
+                && Arc::ptr_eq(&self.scene, s.city_token())
+                && s.profile() == SourceProfile::BaseLightingAtmosphereNoPost
+                && s.sample_count() == self.samples,
+            "Metro renderer/scene ownership"
+        );
+        Ok(())
+    }
+    pub(crate) fn active(&self) -> bool {
+        self.status.line.is_some()
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        let Some(line) = self.status.line else {
+            return;
+        };
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(3, shared, &[]);
+        p.set_pipeline(&self.earth_pipeline);
+        p.set_vertex_buffer(0, self.earth.buffer.slice(..));
+        p.draw(0..self.earth.count, 0..1);
+        p.set_pipeline(&self.tunnel);
+        p.set_vertex_buffer(0, self.lines[line].tunnels.buffer.slice(..));
+        p.draw(0..self.lines[line].tunnels.count, 0..1);
+        let mut triangles = u64::from(self.earth.count + self.lines[line].tunnels.count) / 3;
+        let mut draws = 2;
+        if self.status.train_instances > 0 {
+            p.set_pipeline(&self.train);
+            p.set_vertex_buffer(0, self.lines[line].train.buffer.slice(..));
+            p.draw(0..self.lines[line].train.count, 0..TRAIN as u32);
+            triangles += u64::from(self.lines[line].train.count) * TRAIN as u64 / 3;
+            draws += 1;
+        }
+        stats.actor_draws += draws;
+        stats.metro_ride_draws += draws;
+        stats.metro_train_instances += self.status.train_instances as u64;
+        stats.triangles += triangles;
+        stats.metro_ride_triangles += triangles;
+    }
+}
+pub fn shader() -> Result<String> {
+    let base = source_shaders::atmosphere_shader(Family::World)?;
+    let at = base
+        .find("@vertex fn vs_main")
+        .context("Metro Source vertex seam")?;
+    Ok(format!(
+        "{}\n{}",
+        &base[..at],
+        include_str!("metro_ride.wgsl")
+    ))
+}
+fn pipeline(
+    r: &Renderer,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    vertex: &str,
+    fragment: &str,
+    samples: u32,
+    earth: bool,
+) -> wgpu::RenderPipeline {
+    const ATTR: [wgpu::VertexAttribute; 3] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Source underground retained pipeline"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vertex),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTR,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(fragment),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: SCENE_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(if earth {
+                    wgpu::CompareFunction::Always
+                } else {
+                    wgpu::CompareFunction::LessEqual
+                }),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub async fn prepare_metro_ride(&self, source: &PreparedMetroRide) -> Result<ReadyMetroRide> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let scene = self
+            .source_scene
+            .as_ref()
+            .context("Metro needs genuine Source scene")?;
+        self.check_source_owner(scene)?;
+        ensure!(
+            scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
+            "Metro needs actual coherent atmosphere/NOISE"
+        );
+        ensure!(
+            source.retained_bytes() <= sop_world::models::metro_ride::MAX_BYTES,
+            "Metro CPU bank limit"
+        );
+        let shared = &self
+            .shared_atmosphere
+            .as_ref()
+            .context("Metro atmosphere unavailable")?
+            .layout;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mesh = |v: &[Vertex]| Mesh {
+            buffer: self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("actual Source underground geometry"),
+                    contents: bytemuck::cast_slice(v),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            count: v.len() as u32,
+        };
+        let lines = source
+            .lines()
+            .iter()
+            .map(|l| Line {
+                tunnels: mesh(&l.tunnels),
+                train: mesh(&l.train),
+            })
+            .collect::<Vec<_>>();
+        let earth = mesh(source.earth());
+        let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained Source Metro picture"),
+            size: size_of::<Packed>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let frame_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Metro picture uniform"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<Packed>() as u64),
+                    },
+                    count: None,
+                }],
+            });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Metro picture"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Metro unused group"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Metro unused group"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Metro coherent Source layout"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&frame_layout),
+                    Some(&empty_layout),
+                    Some(shared),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source underground earth/tunnel/train"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        let tunnel = pipeline(
+            self,
+            &module,
+            &layout,
+            "vs_tunnel",
+            "fs_tunnel",
+            scene.sample_count(),
+            false,
+        );
+        let train = pipeline(
+            self,
+            &module,
+            &layout,
+            "vs_train",
+            "fs_tunnel",
+            scene.sample_count(),
+            false,
+        );
+        let earth_pipeline = pipeline(
+            self,
+            &module,
+            &layout,
+            "vs_earth",
+            "fs_earth",
+            scene.sample_count(),
+            true,
+        );
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submission = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        if let Some(e) = validation.await.or(oom.await) {
+            anyhow::bail!("Metro GPU preparation: {e}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let bytes = uniform.size()
+            + earth.buffer.size()
+            + lines
+                .iter()
+                .map(|l| l.tunnels.buffer.size() + l.train.buffer.size())
+                .sum::<u64>();
+        let vertices = earth.count as usize
+            + lines
+                .iter()
+                .map(|l| (l.tunnels.count + l.train.count) as usize)
+                .sum::<usize>();
+        Ok(ReadyMetroRide {
+            asset: source.identity(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene: scene.city_token().clone(),
+            samples: scene.sample_count(),
+            lines,
+            earth,
+            uniform,
+            bind,
+            empty,
+            tunnel,
+            train,
+            earth_pipeline,
+            status: Status {
+                gpu_bytes: bytes,
+                vertices,
+                ..Default::default()
+            },
+        })
+    }
+    pub fn install_metro_ride(
+        &mut self,
+        ready: ReadyMetroRide,
+        source: &PreparedMetroRide,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(
+            ready.asset.same_asset(&source.identity()),
+            "Metro installed asset mismatch"
+        );
+        self.metro_ride = Some(ready);
+        Ok(())
+    }
+    pub fn metro_ride_admission<'a>(&'a self, source: &PreparedMetroRide) -> Result<Admission<'a>> {
+        let bank = self
+            .metro_ride
+            .as_ref()
+            .context("Metro GPU bank unavailable")?;
+        bank.check(self)?;
+        ensure!(
+            bank.asset.same_asset(&source.identity()),
+            "Metro GPU asset mismatch"
+        );
+        Ok(Admission { bank })
+    }
+    pub fn update_metro_ride(
+        &mut self,
+        source: &PreparedMetroRide,
+        frame: Option<Frame>,
+    ) -> Result<()> {
+        let packed = frame.map(|f| pack(source, f)).transpose()?;
+        self.metro_ride_admission(source)?;
+        let bank = self.metro_ride.as_mut().unwrap();
+        if let Some(p) = packed {
+            self.queue
+                .write_buffer(&bank.uniform, 0, bytemuck::bytes_of(&p));
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += size_of::<Packed>() as u64;
+                u.1 += 1;
+            }
+        }
+        bank.status.line = frame.map(|f| f.picture.line);
+        bank.status.train_instances = frame
+            .filter(|f| f.picture.train.is_some())
+            .map_or(0, |_| TRAIN);
+        Ok(())
+    }
+    pub fn clear_metro_ride(&mut self) {
+        if let Some(b) = &mut self.metro_ride {
+            b.status.line = None;
+            b.status.train_instances = 0;
+        }
+    }
+    pub fn metro_ride_status(&self) -> Option<Status> {
+        self.metro_ride
+            .as_ref()
+            .filter(|b| b.check(self).is_ok())
+            .map(|b| b.status)
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn coherent_underground_shader_validates_without_device() {
+        let s = super::shader().unwrap();
+        let m = wgpu::naga::front::wgsl::parse_str(&s)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&m)
+        .unwrap();
+        assert_eq!(std::mem::size_of::<super::Packed>(), 368);
+    }
+}

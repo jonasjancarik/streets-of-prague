@@ -7,6 +7,9 @@ use web_time::Instant;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DrawStats {
+    pub metro_ride_draws:u64,
+    pub metro_train_instances:u64,
+    pub metro_ride_triangles:u64,
     pub world_encode_ms: f64,
     pub actors_encode_ms: f64,
     pub hud_encode_ms: f64,

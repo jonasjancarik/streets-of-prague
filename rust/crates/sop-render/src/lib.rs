@@ -46,6 +46,7 @@ pub mod signal_heads;
 pub mod simple_people;
 pub mod stop_signs;
 pub mod metro_markers;
+pub mod metro_ride;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
@@ -143,6 +144,7 @@ pub struct Renderer {
     ground_bags: Option<ground_bags::ReadyGroundBags>,
     stop_signs: Option<stop_signs::ReadyStopSigns>,
     metro_markers: Option<metro_markers::ReadyMetroMarkers>,
+    metro_ride: Option<metro_ride::ReadyMetroRide>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
@@ -340,6 +342,7 @@ impl Renderer {
             ground_bags: None,
             stop_signs: None,
             metro_markers: None,
+            metro_ride: None,
             native_wires: None,
             lighting_owner,
             device_loss,

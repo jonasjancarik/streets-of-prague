@@ -124,8 +124,8 @@
     }
   },
   "dataRequired": {
-    "reader": "sop-app/src/mvp.rs, sop-world/src/tile_job.rs, tile_sources.rs, sop-native/src/native_ambience.rs; main.rs mission-place worker reads data/lines.json with streamed crowd/city-life, then mission_places.rs adds compiled Source named destinations",
-    "files": ["index.json", "footfall.json", "footfall.png", "lines.json"]
+    "reader": "sop-app/src/mvp.rs, sop-world/src/tile_job.rs, tile_sources.rs, sop-native/src/native_ambience.rs; main.rs mission-place worker reads data/lines.json with streamed crowd/city-life, then mission_places.rs adds compiled Source named destinations; native_metro_network.rs also reads actual metro.json plus Footfall for the paid ride/arrival consumer",
+    "files": ["index.json", "footfall.json", "footfall.png", "lines.json", "metro.json"]
   },
   "launchers": [
     {

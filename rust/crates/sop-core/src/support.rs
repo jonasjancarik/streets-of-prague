@@ -108,6 +108,12 @@ pub fn surface(world: &impl Ground, x: f64, y: f64, level: i32) -> f64 {
     }
 }
 impl Support {
+    /// Source teleportTo clears level/_tx before awaiting real World readiness.
+    /// Other hints/retained height are not fabricated or replaced by ground0.
+    pub fn invalidate_teleport_position(&mut self) {
+        self.level=None;
+        self.previous=None;
+    }
     /// Source shore Object.assign(level/gz/_tx/_ty), without a replacement query.
     /// Hints, route fields, grounded and edge metadata keep their source values.
     pub fn restore_surface(&mut self, x: f64, y: f64, level: i32, gz: f64) -> bool {

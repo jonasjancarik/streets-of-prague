@@ -32,6 +32,8 @@ use sop_core::{
 use std::{cell::RefCell, sync::Arc};
 #[path = "native_traffic_population.rs"]
 mod population;
+#[path = "native_traffic_arrival.rs"]
+mod arrival;
 #[path = "native_signals.rs"]
 pub mod signals;
 #[allow(
@@ -156,6 +158,7 @@ pub enum Recycle {
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub enum Event {
+    ArrivalReleased { actor:CityActorId },
     Controller(TrafficEvent),
     Spawned(CityActorId),
     Recycled { actor: CityActorId, reason: Recycle },
