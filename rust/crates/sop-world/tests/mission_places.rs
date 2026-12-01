@@ -68,3 +68,25 @@ fn actual_lines_produce_complete_ordered_bounded_places() -> Result<()> {
     assert!(mission_places::prepare(&index(), &invalid).is_err());
     Ok(())
 }
+
+#[test]
+fn actual_source_praha_sights_are_complete_ordered_and_projected() -> Result<()> {
+    let index = MapIndex::decode(include_bytes!(
+        "../../../../public/data/praha_now/index.json"
+    ))?;
+    let sights = mission_places::prepare_sights(&index)?;
+    assert_eq!(sights.items().len(), 13);
+    assert_eq!(sights.items()[0].name, "Pražský hrad");
+    assert_eq!(sights.items()[12].name, "Výstaviště");
+    let theatre = &sights.items()[5];
+    assert_eq!(theatre.name, "Národní divadlo");
+    let expected = index.projection()?.to_local(14.4134, 50.0810)?;
+    assert_eq!([theatre.x, theatre.y], expected);
+    assert!(sights.retained_bytes() < 16 * 1024);
+    let small = mission_places::prepare_sights(&self::index())?;
+    assert!(
+        small.items().len() < 13,
+        "strict source inMap must not import outside sights"
+    );
+    Ok(())
+}

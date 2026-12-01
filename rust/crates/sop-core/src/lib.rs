@@ -25,6 +25,7 @@ pub mod street_names;
 pub mod support;
 pub mod taxi_mission;
 pub mod timetables;
+pub mod tour_mission;
 pub mod traffic;
 pub mod tree_escape;
 pub mod two_wheel;

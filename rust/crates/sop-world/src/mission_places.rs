@@ -18,6 +18,39 @@ const NAMED: [(&str, f64, f64); 10] = [
     ("Letná", 14.4250, 50.0975),
     ("Vyšehrad", 14.4200, 50.0650),
 ];
+// Source jobs.ts SIGHTS, unchanged authored order/road-side coordinates.
+const SIGHTS: [(&str, f64, f64); 13] = [
+    ("Pražský hrad", 14.4012, 50.0922),
+    ("Karlův most", 14.4136, 50.0863),
+    ("Staroměstské náměstí", 14.4199, 50.0882),
+    ("Národní muzeum", 14.4307, 50.0790),
+    ("Tančící dům", 14.4141, 50.0755),
+    ("Národní divadlo", 14.4134, 50.0810),
+    ("Rudolfinum", 14.4155, 50.0899),
+    ("Obecní dům", 14.4280, 50.0875),
+    ("Malostranské náměstí", 14.4034, 50.0880),
+    ("Vyšehrad", 14.4178, 50.0644),
+    ("Žižkovská věž", 14.4513, 50.0809),
+    ("Strahovský klášter", 14.3893, 50.0861),
+    ("Výstaviště", 14.4302, 50.1062),
+];
+/// Complete Source inMap/projected SIGHTS snapshot. An actually smaller map may
+/// contain fewer than three; the planner preserves that genuine null outcome.
+pub fn prepare_sights(index: &MapIndex) -> Result<Arc<Places>> {
+    let projection = index.projection()?;
+    let mut sights = Vec::with_capacity(SIGHTS.len());
+    for (name, lon, lat) in SIGHTS {
+        if projection.contains(lon, lat) {
+            let [x, y] = projection.to_local(lon, lat)?;
+            sights.push(Place {
+                name: name.into(),
+                x,
+                y,
+            });
+        }
+    }
+    Ok(Places::new(sights)?)
+}
 fn number(v: &Value) -> Result<f64> {
     v.as_f64()
         .filter(|n| n.is_finite())

@@ -117,13 +117,16 @@ pub struct Input<K> {
     pub allowed: bool,
 }
 #[derive(Clone, Debug)]
-struct Selected {
+pub(crate) struct Selected {
     places: Arc<Places>,
     index: usize,
 }
 impl Selected {
-    fn get(&self) -> &Place {
+    pub(crate) fn get(&self) -> &Place {
         &self.places.items[self.index]
+    }
+    pub(crate) fn places_bytes(&self) -> usize {
+        self.places.retained_bytes()
     }
 }
 #[derive(Debug)]
@@ -943,7 +946,7 @@ fn passenger(step: usize, briefing: bool) -> PassengerStep {
         PassengerStep::Dropoff
     }
 }
-fn select<K: Copy + Eq, H: Host<K>>(
+pub(crate) fn select<K: Copy + Eq, H: Host<K>>(
     host: &mut H,
     from: [f64; 2],
     min: f64,
