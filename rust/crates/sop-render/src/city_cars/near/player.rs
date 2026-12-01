@@ -169,6 +169,10 @@ impl ControlledMotion {
     }
 }
 impl DrivenInstance {
+    /// Actual retained source wheel/plate packet, without advancing any clock.
+    pub fn pose(&self) -> Option<HatchPose> {
+        self.pose
+    }
     pub fn id(&self) -> CityActorId {
         self.instance.id
     }

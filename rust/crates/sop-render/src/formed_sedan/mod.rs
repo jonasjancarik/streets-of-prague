@@ -1,0 +1,503 @@
+//! Uninstalled complete source coachwork/coachglass kit: explicit NativeSunHemi.
+//! Source environment/probe/local lights/shadows/dents are independent gaps.
+use crate::{
+    CameraUniform, Renderer,
+    hatch::HatchPose,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{Camera, city_identity::CityActorId};
+use sop_world::models::{ModelIdentity, formed_sedan::PreparedFormedSedan};
+use std::{mem::size_of, ops::Range, sync::Arc};
+use wgpu::util::DeviceExt;
+mod gpu;
+pub mod textures;
+pub const MAX_INSTANCES: usize = 1024;
+pub const POSE_BYTES: usize = 160;
+pub const MAX_GEOMETRY_BYTES: usize = 16 * 1024 * 1024;
+pub const OWNED_GPU_BYTES: u64 =
+    5_842_008 + (MAX_INSTANCES * POSE_BYTES) as u64 + 16 + textures::GPU_BYTES;
+pub const PREPARATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Profile {
+    NativeSunHemi,
+}
+#[derive(Clone, Copy)]
+pub struct Frame {
+    camera: CameraUniform,
+    weather: [f32; 4],
+}
+impl Frame {
+    pub fn new(camera: Camera, aspect: f32, wet: f32, snow: f32) -> Result<Self> {
+        ensure!(
+            camera
+                .eye
+                .into_iter()
+                .chain(camera.target)
+                .chain(camera.up)
+                .all(f64::is_finite)
+                && camera.fov.is_finite()
+                && (0. ..180.).contains(&camera.fov)
+                && camera.fov > 0.
+                && camera.near.is_finite()
+                && (0. ..4000.).contains(&camera.near)
+                && camera.near > 0.,
+            "formed camera projection invalid"
+        );
+        let eye = glam::DVec3::from(camera.eye);
+        let target = glam::DVec3::from(camera.target);
+        let up = glam::DVec3::from(camera.up);
+        ensure!(
+            (target - eye).length_squared() > 1e-20
+                && (target - eye).cross(up).length_squared() > 1e-20,
+            "formed camera basis invalid"
+        );
+        ensure!(
+            aspect.is_finite()
+                && aspect > 0.
+                && [wet, snow]
+                    .into_iter()
+                    .all(|v| v.is_finite() && (0. ..=1.).contains(&v)),
+            "formed camera aspect/weather invalid"
+        );
+        let camera = CameraUniform::new(camera, aspect);
+        ensure!(
+            bytemuck::cast_slice::<CameraUniform, f32>(&[camera])
+                .iter()
+                .all(|v| v.is_finite()),
+            "formed camera invalid"
+        );
+        Ok(Self {
+            camera,
+            weather: [wet, snow, 0., 0.],
+        })
+    }
+    pub fn camera(&self) -> &CameraUniform {
+        &self.camera
+    }
+}
+/// Source pose BEFORE dial-length packing. It carries the producer's actual
+/// matrix, paint, doors, steer/travel/quaternion and registration. Never advances
+/// motion; occupancy and speed must be supplied from the genuine body role.
+#[derive(Clone, Copy)]
+pub struct Instance {
+    pub id: CityActorId,
+    pub pose: HatchPose,
+    pub physical: bool,
+    pub occupied: bool,
+    pub forward_speed: f64,
+}
+/// Existing shared source pose is144B. This private family's additional16B
+/// carries explicit ignition/dial/Physical inputs without changing that ABI.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct FormedPose {
+    source: HatchPose,
+    controls: [f32; 4],
+}
+impl Instance {
+    pub fn packed(self) -> Result<FormedPose> {
+        ensure!(
+            self.forward_speed.is_finite() && self.forward_speed.abs() < 1e7,
+            "formed actual speed invalid"
+        );
+        ensure!(
+            self.physical == (self.pose.roll[3] < 0.),
+            "formed Physical/source wheel sign mismatch"
+        );
+        let mut validate = self.pose;
+        validate.roll[3] = -validate.roll[3].abs();
+        validate.validate()?;
+        let dial = if self.occupied {
+            2. + (self.forward_speed.abs() * 3.6 / 240.).min(1.)
+        } else {
+            1.
+        };
+        Ok(FormedPose {
+            source: self.pose,
+            controls: [
+                f32::from(self.occupied),
+                dial as f32,
+                f32::from(self.physical),
+                0.,
+            ],
+        })
+    }
+}
+#[derive(Default)]
+struct Staging {
+    poses: Vec<FormedPose>,
+    ids: Vec<u64>,
+}
+impl Staging {
+    fn new() -> Self {
+        Self {
+            poses: Vec::with_capacity(MAX_INSTANCES),
+            ids: Vec::with_capacity(MAX_INSTANCES),
+        }
+    }
+    fn prepare(&mut self, instances: &[Instance]) -> Result<()> {
+        ensure!(instances.len() <= MAX_INSTANCES, "formed instance cap");
+        self.ids.clear();
+        for i in instances {
+            let _ = i.packed()?;
+            self.ids.push(i.id.encoded());
+        }
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|p| p[0] != p[1]),
+            "duplicate formed CityID"
+        );
+        self.poses.clear();
+        for i in instances {
+            self.poses.push(i.packed()?);
+        }
+        Ok(())
+    }
+    fn bytes(&self) -> usize {
+        self.poses.capacity() * POSE_BYTES + self.ids.capacity() * size_of::<u64>()
+    }
+}
+pub struct ReadyFormedSedan {
+    owner: ModelIdentity,
+    instrument: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Arc<()>,
+    lighting: Arc<()>,
+    profile: SourceProfile,
+    samples: u32,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    poses: wgpu::Buffer,
+    weather: wgpu::Buffer,
+    pose_bind: wgpu::BindGroup,
+    material_bind: wgpu::BindGroup,
+    pipelines: [wgpu::RenderPipeline; 2],
+    _textures: [wgpu::Texture; 2],
+    registration: wgpu::Texture,
+    shared_registration_bytes: u64,
+    opaque: Range<u32>,
+    glass: Range<u32>,
+    staging: Staging,
+    count: u32,
+    camera: Option<CameraUniform>,
+}
+impl ReadyFormedSedan {
+    pub fn owns(&self, s: &PreparedFormedSedan) -> bool {
+        s.owns(&self.owner) && s.instruments().is_some_and(|p| p.owns(&self.instrument))
+    }
+    pub fn profile(&self) -> Profile {
+        Profile::NativeSunHemi
+    }
+    pub fn sample_count(&self) -> u32 {
+        self.samples
+    }
+    pub fn instance_count(&self) -> u32 {
+        self.count
+    }
+    pub fn buffer_bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size() + self.poses.size() + self.weather.size()
+    }
+    pub fn texture_bytes(&self) -> u64 {
+        textures::GPU_BYTES
+    }
+    pub fn retained_gpu_bytes(&self) -> u64 {
+        self.buffer_bytes() + self.texture_bytes()
+    }
+    /// Already charged to the retained Hatch atlas owner, never add twice.
+    pub fn shared_registration_bytes(&self) -> u64 {
+        self.shared_registration_bytes
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() + self.staging.bytes()
+    }
+    pub fn check(&self, r: &Renderer, s: &PreparedFormedSedan) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(
+            self.owns(s)
+                && Arc::ptr_eq(&self.renderer, &r.hatch_owner)
+                && self.generation == r.source_generation,
+            "formed model/renderer/generation mismatch"
+        );
+        let scene = r
+            .source_scene
+            .as_ref()
+            .context("formed source scene removed")?;
+        r.check_source_owner(scene)?;
+        ensure!(
+            Arc::ptr_eq(&self.scene, scene.city_token())
+                && scene.profile() == self.profile
+                && scene.sample_count() == self.samples,
+            "formed scene/profile/samples mismatch"
+        );
+        let light = r
+            .shared_lighting
+            .as_ref()
+            .context("formed shared light removed")?;
+        ensure!(
+            Arc::ptr_eq(&self.lighting, light.atmosphere_resources().3),
+            "formed light replaced"
+        );
+        ensure!(
+            r.hatch
+                .as_ref()
+                .context("formed plate owner removed")?
+                .registration_resources()
+                .0
+                == &self.registration,
+            "formed registration owner replaced"
+        );
+        Ok(())
+    }
+    pub fn check_camera(&self, camera: &CameraUniform) -> Result<()> {
+        ensure!(
+            self.camera
+                .as_ref()
+                .is_some_and(|c| bytemuck::bytes_of(c) == bytemuck::bytes_of(camera)),
+            "formed picture/camera mismatch"
+        );
+        Ok(())
+    }
+    /// Two bounded writes after complete immutable preflight, no resources,
+    /// bindings, clocks or heap growth. Error keeps published count/camera.
+    pub fn update(
+        &mut self,
+        r: &Renderer,
+        source: &PreparedFormedSedan,
+        frame: Frame,
+        instances: &[Instance],
+    ) -> Result<()> {
+        self.check(r, source)?;
+        self.staging.prepare(instances)?;
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        if !self.staging.poses.is_empty() {
+            r.queue
+                .write_buffer(&self.poses, 0, bytemuck::cast_slice(&self.staging.poses));
+        }
+        r.queue
+            .write_buffer(&self.weather, 0, bytemuck::cast_slice(&frame.weather));
+        self.count = instances.len() as u32;
+        self.camera = Some(frame.camera);
+        Ok(())
+    }
+    /// Parent installs/checks coherent group0 camera and group3 lighting/fog.
+    /// Call opaque with the scene, glazing in its transparent phase before grade.
+    #[allow(
+        dead_code,
+        reason = "standalone prepared family; parent activation is a separate slice"
+    )]
+    pub(crate) fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, glass: bool) {
+        if self.count == 0 {
+            return;
+        }
+        p.set_pipeline(&self.pipelines[usize::from(glass)]);
+        p.set_bind_group(1, &self.pose_bind, &[]);
+        p.set_bind_group(2, &self.material_bind, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        p.draw_indexed(
+            if glass {
+                self.glass.clone()
+            } else {
+                self.opaque.clone()
+            },
+            0,
+            0..self.count,
+        );
+    }
+}
+pub fn shader(profile: SourceProfile) -> String {
+    let atmosphere = if profile == SourceProfile::BaseLightingAtmosphereNoPost {
+        include_str!("atmosphere.wgsl")
+    } else {
+        "fn formed_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"
+    };
+    format!(
+        "{}\n{}\n{}\n{atmosphere}",
+        crate::material_closure::WGSL,
+        crate::light_models::WGSL,
+        include_str!("formed.wgsl")
+    )
+}
+pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+    ensure!(
+        l.max_storage_buffers_per_shader_stage >= 1
+            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * POSE_BYTES) as u64
+            && l.max_buffer_size >= 5_000_000
+            && l.max_vertex_buffer_array_stride >= 52
+            && l.max_vertex_buffers >= 1
+            && l.max_vertex_attributes >= 7
+            && l.max_bind_groups >= 4
+            && l.max_bind_groups_plus_vertex_buffers >= 5
+            && l.max_bindings_per_bind_group >= 8
+            && l.max_sampled_textures_per_shader_stage >= 7
+            && l.max_samplers_per_shader_stage >= 5
+            && l.max_uniform_buffers_per_shader_stage >= 3
+            && l.max_uniform_buffer_binding_size >= 304
+            && l.max_texture_dimension_2d >= 512
+            && l.max_texture_array_layers >= 1
+            && l.max_inter_stage_shader_variables >= 12,
+        "formed storage/geometry/texture/binding limits"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn camera() -> Camera {
+        Camera {
+            eye: [0., 2., 6.],
+            target: [0., 1., 0.],
+            up: [0., 1., 0.],
+            fov: 55.,
+            near: 0.2,
+        }
+    }
+    #[test]
+    #[ignore = "requires existing actual source CPU cache; no device"]
+    fn actual_complete_source_preflights_geometry_and_requires_both_real_textures() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let cache = std::fs::read(
+            std::env::var_os("SOP_FORMED_SEDAN_CACHE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| root.join(".codex-attachments/cache/formed-sedan-v1.bin")),
+        )
+        .unwrap();
+        let cars = std::fs::read(root.join("public/cars.glb")).unwrap();
+        let sedan = std::fs::read(root.join("public/sedan-street.glb")).unwrap();
+        let weave = std::fs::read(root.join("public/sedan-upholstery.webp")).unwrap();
+        let mut source = PreparedFormedSedan::decode(&cache, &cars, &sedan, Some(&weave)).unwrap();
+        gpu::validate_source(&source, &wgpu::Limits::default()).unwrap();
+        assert!(textures::decode(&source).is_err());
+        source
+            .attach_instruments(Arc::new(
+                sop_world::models::formed_sedan::textures::InstrumentTexture::from_embedded()
+                    .unwrap(),
+            ))
+            .unwrap();
+        let bases = textures::decode(&source).unwrap();
+        assert_eq!(bases.instruments.len(), 524288);
+        assert_eq!(bases.upholstery.len(), 1048576);
+        let mut no_weave = PreparedFormedSedan::decode(&cache, &cars, &sedan, None).unwrap();
+        no_weave
+            .attach_instruments(source.instruments().unwrap().clone())
+            .unwrap();
+        assert!(textures::decode(&no_weave).is_err());
+    }
+    #[test]
+    fn both_forward_profiles_are_valid_wgsl_without_a_device() {
+        for profile in [
+            SourceProfile::BaseLightingNoPost,
+            SourceProfile::BaseLightingAtmosphereNoPost,
+        ] {
+            let code = shader(profile);
+            let module = wgpu::naga::front::wgsl::parse_str(&code)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+            let (_, pose) = module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some("Pose"))
+                .unwrap();
+            match &pose.inner {
+                wgpu::naga::TypeInner::Struct { members, span } => {
+                    assert_eq!(*span, 160);
+                    assert_eq!(members.last().unwrap().offset, 144);
+                }
+                _ => panic!("pose ABI"),
+            }
+            assert!(code.contains("normalize(roll.xy)"));
+            assert!(code.contains("hinge.z> -1."));
+            assert!(code.contains(".010"));
+            assert!(code.contains("round(fract(painted)*16.)"));
+        }
+        fn send<T: Send>(_: T) {}
+        fn future(r: &Renderer, s: &PreparedFormedSedan) {
+            send(r.prepare_formed_sedan(s));
+        }
+        let _ = future;
+    }
+    #[test]
+    fn layouts_caps_weather_and_mip_contracts_are_explicit() {
+        assert_eq!(size_of::<HatchPose>(), 144);
+        assert_eq!(size_of::<FormedPose>(), POSE_BYTES);
+        assert_eq!(std::mem::offset_of!(FormedPose, controls), 144);
+        assert_eq!(
+            size_of::<sop_world::models::near_traffic::NearTrafficVertex>(),
+            52
+        );
+        validate_limits(&wgpu::Limits::default()).unwrap();
+        assert!(validate_limits(&wgpu::Limits::downlevel_webgl2_defaults()).is_err());
+        assert_eq!(textures::mip_bytes(512, 256), 699052);
+        assert_eq!(textures::mip_bytes(512, 512), 1398100);
+        assert_eq!(OWNED_GPU_BYTES, 8103016);
+        println!(
+            "formed readyCPU_fixed={} staging={} ownedGPU={} sharedRegistrationExcluded",
+            size_of::<ReadyFormedSedan>(),
+            MAX_INSTANCES * (POSE_BYTES + 8),
+            OWNED_GPU_BYTES
+        );
+        assert!(Frame::new(camera(), 1., 0., 0.).is_ok());
+        assert!(Frame::new(camera(), 0., 0., 0.).is_err());
+        assert!(Frame::new(camera(), 1., f32::NAN, 0.).is_err());
+        assert!(Frame::new(camera(), 1., 0., 1.01).is_err());
+        let mut bad = camera();
+        bad.target = bad.eye;
+        assert!(Frame::new(bad, 1., 0., 0.).is_err());
+    }
+    #[test]
+    fn explicit_occupied_speed_does_not_change_source_registration_or_wheel_phase() {
+        let budget = sop_core::network::GraphBudget::new(sop_core::network::GraphLimits::default());
+        let ids = sop_core::city_identity::CityIds::new(&budget, 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let pose = HatchPose {
+            model: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            paint: [0.2, 0.3, 0.4, 0.],
+            doors: [0.1, 0.2, 0.3, 0.4],
+            roll: [0.6, 0.8, 0., -123456.],
+            level: [0., 0., 0., 1.],
+            shift: [0.; 4],
+        };
+        let mut i = Instance {
+            id: lease.id(),
+            pose,
+            physical: true,
+            occupied: false,
+            forward_speed: 200.,
+        };
+        let p = i.packed().unwrap();
+        assert_eq!(p.source.roll, pose.roll);
+        assert_eq!(p.controls[1], 1.);
+        i.occupied = true;
+        i.forward_speed = 0.;
+        let p = i.packed().unwrap();
+        assert_eq!(p.source.roll, pose.roll);
+        assert_eq!(p.controls[1], 2.);
+        i.forward_speed = 240. / 3.6;
+        let p = i.packed().unwrap();
+        assert_eq!(p.controls[1], 3.);
+        assert_eq!(p.source.doors, pose.doors);
+        assert_eq!(p.source.level, pose.level);
+        i.physical = false;
+        assert!(i.packed().is_err());
+        i.pose.roll[3] = 123456.;
+        assert!(i.packed().is_ok());
+        let mut stage = Staging::new();
+        stage.prepare(&[i]).unwrap();
+        let pointers = (stage.ids.as_ptr(), stage.poses.as_ptr());
+        for _ in 0..64 {
+            stage.prepare(&[i]).unwrap();
+        }
+        assert_eq!(pointers, (stage.ids.as_ptr(), stage.poses.as_ptr()));
+        assert!(stage.prepare(&[i, i]).is_err());
+        i.forward_speed = f64::NAN;
+        assert!(stage.prepare(&[i]).is_err());
+    }
+}

@@ -13,6 +13,7 @@ pub mod building_stone_frame;
 pub mod building_stone_material;
 mod canonical_hash;
 pub mod hatch;
+pub mod formed_sedan;
 mod hud;
 pub mod minimap;
 pub use hud::{HudRejection, HudStatus};

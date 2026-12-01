@@ -64,7 +64,7 @@ and source-compatible save candidate remain separate host gates.
    an active city Sedan cannot silently use their Hatch seating path.
 
 There are no added static GPU buffers, textures, pipelines or bindings. The
-existing 160-byte near pose contains the actual doors, Physical steering/travel,
+existing 144-byte near pose contains the actual doors, Physical steering/travel,
 negative sprung registration, level and shift. CPU motion/picture storage is
 fixed size (`ControlledMotion::retained_bytes()`), shares immutable owner tokens,
 and creates no per-frame resources. Changed frames and actual seat fitting at
@@ -95,7 +95,7 @@ and travel with the existing sprung pose branch; ordinary nonphysical traffic
 keeps source AI steering and neutral travel. Both consume actual current door
 angles, without renderer-side easing or clocks. None retains the old traffic
 behavior. All fields preflight before aggregate writes; malformed data preserves
-the previous published pose. GPU streams remain 160 bytes per close instance;
+the previous published pose. GPU streams remain 144 bytes per close instance;
 the optional CPU picture adds only bounded per-instance host staging, reported
 by the existing capacity-times-`size_of::<Instance>()` diagnostic. Far geometry
 still has its explicitly unsupported hinge/occupant detail.
