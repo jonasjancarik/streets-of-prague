@@ -436,6 +436,29 @@ impl State {
         );
         Ok(())
     }
+    /// Actual OS dialog failure is a visible export error, never quiet Cancel.
+    /// The private token binds it to the prepared export; no worker is started.
+    pub fn fail_destination(
+        &mut self,
+        destination: Destination,
+        current_epoch: u32,
+        current_profile: &Path,
+        error: Error,
+    ) -> Result<(), StartError> {
+        let Some(Flow::Destination(current)) = &self.flow else {
+            return Err(StartError::Stale);
+        };
+        if self.pending.is_some() || current != &destination.context {
+            return Err(StartError::Stale);
+        }
+        if current.epoch != current_epoch || current.profile != current_profile {
+            self.flow = None;
+            return Err(StartError::Stale);
+        }
+        self.flow = None;
+        self.panel.report_export(Err(error));
+        Ok(())
+    }
 }
 impl Drop for State {
     fn drop(&mut self) {

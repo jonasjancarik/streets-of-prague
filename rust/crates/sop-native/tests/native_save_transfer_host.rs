@@ -296,6 +296,32 @@ fn one_confirm_publishes_manual_only_and_export_cancel_or_late_scene_cannot_repl
         )
         .unwrap();
     let c = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let Effect::ChooseDestination(choice) = state.ack(c, 4, &profile) else {
+        panic!("actual export absent")
+    };
+    state
+        .fail_destination(choice, 4, &profile, saves::transfer::Error::Write)
+        .unwrap();
+    assert!(!state.busy());
+    assert!(
+        state.is_open(),
+        "dialog failure was silently treated as OS Cancel"
+    );
+    assert_eq!(state.status()["state"]["error"], "Write");
+    assert_eq!(store.length().unwrap(), 3);
+    state.cancel_read();
+    let (tx, rx) = std::sync::mpsc::channel();
+    state
+        .begin_export(
+            "hand:123".into(),
+            None,
+            4,
+            profile.clone(),
+            runtime.handle(),
+            move |c| tx.send(c).unwrap(),
+        )
+        .unwrap();
+    let c = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
     assert!(matches!(state.ack(c, 5, &profile), Effect::None));
     assert!(!state.busy());
     assert!(!state.is_open());

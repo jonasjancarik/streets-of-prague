@@ -53,6 +53,9 @@ state.resolve_destination(choice: Destination, selected: Option<PathBuf>,
                           current_epoch: u32, current_profile: &Path,
                           runtime: &Handle, on_complete) -> Result<(), StartError>;
 state.cancel_read() -> bool;
+state.fail_destination(choice: Destination, current_epoch: u32,
+                       current_profile: &Path, error: transfer::Error)
+    -> Result<(), StartError>;
 ```
 
 The host callback posts `Event::SaveTransfer(completion)` through Main's existing
@@ -88,9 +91,12 @@ an import preview. The parent Saved Games panel remains visible while preparing
 the export; completed export/error receipts use the existing transfer overlay.
 After the user chooses a destination, exactly one export write is dispatched.
 The same native adapter enforces selected-path, profile-subtree and no-overwrite
-rules. Root may handle an OS-dialog error by `cancel_read()` followed by the
-existing parent Saved Games write-error notice; it must not resolve an invented
-destination.
+rules. Root handles an actual OS-dialog error with `fail_destination(choice,
+epoch, profile, Error::Write)` (or the explicit Unsupported gate). This validates
+the bound destination, drops only its matching flow and displays the actual
+typed export failure; it is distinct from quiet OS Cancel. No write worker is
+spawned and no invented destination is resolved. Raw OS error codes stay in
+diagnostic logs, not the player message.
 
 If a destination token belongs to another/newer flow, refusing it leaves that
 flow/pending job alone. A token for the matching old flow but a now-retired
