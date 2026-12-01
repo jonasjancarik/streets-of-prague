@@ -58,6 +58,16 @@ material/startup/observer patches are integrated at `90822cd3` for the next
 compatible build and serial visible check; its owner continues real metalwork.
 No live Rapier, complete visual parity or stage closure is claimed.
 
+Frozen `3a55e522` (source `90822cd3`) also passes the affected
+[classic Courier regression](rust-native-courier-observer.md#shared-mission-regression-after-tour-integration-1-december)
+at `1796145420801-17120`: actual parcel putdown/pickup/remount, exact453 Kč and
+save/menu/fresh/GPU continuity, with eight selected views reviewed and two clean
+exits. Its237 pickup contacts/damage0.73077 remain a clean-driving limitation.
+That no-facade-cache route is independent of the first masonry startup failure
+at `1796145289368-30240`: raw linear mask/mip sRGB target mismatch, fallback
+walls retained. The corrected format leaf `653889da` is integrated for a new
+immutable candidate and visible repeat; the failed evidence remains unchanged.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and

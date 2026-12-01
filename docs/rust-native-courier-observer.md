@@ -272,6 +272,25 @@ dialog/passenger reservation, exact counters/standing and wallet. It cannot
 accept an absent/foreign/faulted owner or mismatched runtime progress merely
 because a projection happens to match. It accepts completed persistence before
 the first ordinary tick without advancing a clock or advertising a new job.
+
+## Shared-mission regression after Tour integration, 1 December
+
+Frozen `3a55e522` (source `90822cd3`) passes the affected classic Courier
+observer at `docs/evidence/rust-courier-smoke/1796145420801-17120`. The genuine
+unchanged Praha seed, actual orange parcel putdown/pickup/remount, ordinary
+delivery/return and F5/menu/fresh/GPU lifecycle all pass. This run's actual
+timed spare fractions0.1686842105 and0.3590128755 yield exactly453 Kč; saved
+money10,453, Courier count1, earnings453 and existing reputation are preserved,
+with Tour/Taxi completion counters still0. Both owned processes exit0.
+
+Eight selected parcel TPV/Eye/overhead, paid, recovery and fresh views were
+reviewed. Parcel and payout are visible; coarse-world and close cockpit framing
+remain limits. There are237 pickup contacts and damage0.7307695006, so this is
+shared-mission/ownership/save evidence, not clean-driving qualification.
+Commands cover478.4 simulated seconds in66.527 command-wall seconds (about7.2×)
+while other CPU compilation was active; no render-performance or audio claim.
+This default no-facade-cache route does not exercise the separately failed
+masonry mip pipeline. That failure and its corrected candidate remain separate.
 Existing world/GPU readiness waits and exact cold save-clock assertions remain
 unchanged. CPU checks replay that actual saved-load DTO and reject wrong
 ownership, receipt, sequence, runtime/projection counters, wallet or reservation;
