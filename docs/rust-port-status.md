@@ -239,7 +239,7 @@ hold repair is in progress; no neighbor crossing acceptance is claimed.
 
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
-| R1: streamed colliders and loose bodies | Home contact/sleep, GPU retention, Source reconstruction, complete fine neighbor atomic replacement and independent retirement qualified | Full-Praha/TIN/tunnel admission, broader contacts and interpolation |
+| R1: streamed colliders and loose bodies | Home contact/sleep, GPU retention, Source reconstruction, complete fine neighbor replacement/retirement and genuine Praha TIN Home contact qualified | Western underpass admission, broader contacts and interpolation |
 | R2: Rapier-owned driving | Planned after R1; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
 
 The combined `2a3230ba` candidate (source `3d8c471e`) now connects actual
@@ -257,6 +257,20 @@ Native feature Clippy, shared Wasm and affected package integrity pass as one
 batch. Ordinary command throughput is about 20.4×; no FPS/audio claim. Metro
 ticket/train/ride/arrival and actual-Praha R1 admission continue as complete
 feature work, with the next build deferred to compatible substantial integrations.
+
+The next combined candidate `db312198` (source `a277c995`) now passes the
+[genuine Prague R1 route](rust-native-rapier-r1-praha.md#connected-prague-checkpoint-2-december):
+ordinary walking/boarding, mapped bin contact and natural sleep, early/later GPU
+recreation, pause and logical save/menu/fresh reconstruction. Six selected
+street/overhead views were reviewed; all earlier observer failures remain.
+Strict native feature Clippy, release build and shared Wasm checks pass as one
+batch. The same candidate contains paid Metro ticket/train/ride/arrival wiring;
+its first practical attempt stopped during the ordinary road approach, before
+ticket purchase. A focused observer repair is being checked on the unchanged
+binary. Returned setts/squares/parking/asphalt work joins the next compatible
+batch; western underpasses and standing vegetation continue independently.
+These are correctness/appearance checkpoints, not current-scene performance or
+audio qualification, and no remaining stage is closed by them.
 
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),

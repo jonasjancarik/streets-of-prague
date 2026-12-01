@@ -115,3 +115,31 @@ observer syntax and both existing/new R1 CPU self-checks pass. The complete
 portable fine packet was additionally tested via `SOP_R1_PRAHA_FACADE_CACHE`
 against the real `actual_praha_home` host case. None is a live contact or image
 acceptance for the new map profile.
+
+## Connected Prague checkpoint, 2 December
+
+The shared native candidate `db312198` (source `a277c995`) passes the genuine
+Praha route in `docs/evidence/rust-rapier-praha-smoke/1796166648523-29688`.
+It launches from the unchanged real foot save, walks to the original Hatch,
+boards and drives to the mapped bins. Actual row 16072 receives a 3.636 m/s
+contact, detaches and naturally sleeps. Ordinary retreat, pedestrian inspection,
+early and later GPU recreation, pause, F5/menu load and fresh process resume all
+pass. Both owned processes exit cleanly. The logical Source save reconstructs
+standing props; it does not serialize Rapier internals.
+
+Six selected cold, standing, sleeping, overhead, recreated and loaded views were
+reviewed. The ordinary review camera now consumes its queued turn on a real
+tick before setting pitch. The sleeping prop remains drawn; nearby fine facades
+and the existing coarse surrounding buildings retain their stated scope. This
+does not qualify complete city appearance, contact audio or native performance.
+The run advances 108.43 simulated seconds in 14.29 seconds of step commands
+(about 7.6 times real time), with muted low-rate rendering.
+
+The complete original Home fine packet remains admitted with 32,441,888 shape
+bytes, 34,883 owned Scene-record bytes and the shared 3,205,293-byte MapScope.
+No shape/cache limit or source subset changed. Three earlier receipts remain
+failed: `1796166084578-37080` exposed pre-world status handling,
+`1796166382537-14788` exposed a JavaScript callback-shadowing error, and
+`1796166511373-34628` exposed an unconsumed observer camera turn. They are
+preserved alongside the focused observer repairs. Western underpass admission,
+wider contacts/interpolation and required R2 driving remain open.
