@@ -96,6 +96,12 @@ fn progress() -> Progress {
     p
 }
 fn source() -> (PathBuf, Arc<persistence::SaveData>, String) {
+    source_for(FourWheelClass::Sedan, Some("Schade|Avanta|1.4 T"))
+}
+fn source_for(
+    class: FourWheelClass,
+    variant: Option<&str>,
+) -> (PathBuf, Arc<persistence::SaveData>, String) {
     let a = assets();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.codex-attachments")
@@ -110,7 +116,7 @@ fn source() -> (PathBuf, Arc<persistence::SaveData>, String) {
     let mut game = Game::default();
     game.driving = true;
     game.car = Car::from_profile(
-        saves::four_wheel::profile(FourWheelClass::Sedan, Some("Schade|Avanta|1.4 T")).unwrap(),
+        saves::four_wheel::profile(class, variant).unwrap(),
         -1.,
         -160.,
         0.7,
@@ -126,7 +132,7 @@ fn source() -> (PathBuf, Arc<persistence::SaveData>, String) {
         &progress(),
         saves::four_wheel::Descriptor {
             key: 9,
-            class: FourWheelClass::Sedan,
+            class,
             paint: "#12AbEF",
         },
     )
@@ -176,8 +182,16 @@ fn resume(root: &std::path::Path) -> saves::restore::Resume {
 #[test]
 #[ignore = "requires actual Prague assets and SOP_NEAR_TRAFFIC_CACHE; CPU only"]
 fn actual_named_sedan_owns_one_lease_permit_and_original_hatch_before_exact_auto() {
+    actual_cold_scene(FourWheelClass::Sedan, Some("Schade|Avanta|1.4 T"));
+}
+#[test]
+#[ignore = "requires actual Prague assets and SOP_NEAR_TRAFFIC_CACHE; CPU only"]
+fn actual_base_van_owns_one_lease_matching_cabin_and_original_hatch_before_exact_auto() {
+    actual_cold_scene(FourWheelClass::Van, None);
+}
+fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     let a = assets();
-    let (root, raw, old_auto) = source();
+    let (root, raw, old_auto) = source_for(class, variant);
     let store = FileStorage::open(&root).unwrap();
     let graph = DriveGraph::default();
     let ids = CityIds::new(graph.budget(), 1024).unwrap();
@@ -222,7 +236,7 @@ fn actual_named_sedan_owns_one_lease_permit_and_original_hatch_before_exact_auto
     assert_eq!(c.motion.reserved_returns(), 1);
     let packet = c.bodies.city_four_wheel.as_ref().unwrap();
     assert_eq!(packet.id, c.city_id);
-    assert_eq!(packet.class, FourWheelClass::Sedan);
+    assert_eq!(packet.class, class);
     assert_eq!(packet.lamps & 15, 7);
     assert_eq!(
         c.player.phase(),
@@ -236,9 +250,8 @@ fn actual_named_sedan_owns_one_lease_permit_and_original_hatch_before_exact_auto
             .unwrap()
             .variant
             .as_ref()
-            .unwrap()
-            .name,
-        "Schade|Avanta|1.4 T"
+            .map(|v| v.name.as_str()),
+        variant
     );
     assert_eq!(c.prepared.game.car.damage_state().unwrap().broken(), 7);
     assert!(c.traffic.agents().is_empty());

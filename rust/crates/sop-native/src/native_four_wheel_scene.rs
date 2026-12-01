@@ -1,4 +1,4 @@
-//! Cold actual player-owned Sedan transaction. No storage, old live scene,
+//! Cold actual player-owned four-wheel transaction. No storage, old live scene,
 //! invented driver/vacancy, simulation RNG or device operation is owned here.
 use crate::{
     native_motion::{Key, NativeMotion},
@@ -58,11 +58,11 @@ impl Ready {
     fn check(&self, near: &PreparedNearTraffic) -> Result<()> {
         ensure!(
             self.hatch && self.self_avatar && self.city_bodies && self.near_bodies,
-            "owned Sedan renderer resources are not ready"
+            "owned four-wheel renderer resources are not ready"
         );
         ensure!(
             self.source.as_ref().is_some_and(|id| near.owns(id)),
-            "owned Sedan near source identity differs"
+            "owned four-wheel near source identity differs"
         );
         Ok(())
     }
@@ -105,14 +105,17 @@ pub fn prepare<G: Ground, H: Ground>(
     ids: &CityIds,
 ) -> Result<Candidate> {
     input.ready.check(input.near)?;
+    let requested_class = resume
+        .owned_four_wheel_class()
+        .context("owned four-wheel scene requires its prepared source save")?;
     ensure!(
-        resume.is_owned_four_wheel(),
-        "owned Sedan scene requires its prepared source save"
+        matches!(requested_class, FourWheelClass::Sedan | FourWheelClass::Van),
+        "owned four-wheel class is not admitted"
     );
     resume.qualify(&input.mvp.car_paint)?;
     ensure!(
         !game.driving && !game.boarding.active() && game.walker.flight.is_none(),
-        "owned Sedan load requires fresh on-foot Game"
+        "owned four-wheel load requires fresh on-foot Game"
     );
     ensure!(
         native_car::ready(&game.car, input.original_ground, 0.),
@@ -149,18 +152,18 @@ pub fn prepare<G: Ground, H: Ground>(
     let class = vehicle
         .car
         .four_wheel()
-        .context("actual restored Sedan body absent")?
+        .context("actual restored four-wheel body absent")?
         .class;
     ensure!(
-        class == FourWheelClass::Sedan,
-        "restored body is not admitted Sedan"
+        class == requested_class,
+        "restored body differs from the prepared source class"
     );
     ensure!(
         vehicle
             .car
             .damage_state()
             .is_some_and(|d| d.blows().is_empty() && !d.ram()),
-        "saved Sedan dent fitting/deformation is not prepared; original retained"
+        "saved four-wheel dent fitting/deformation is not prepared; original retained"
     );
     CityVehicle::validate_restored_four_wheel(&vehicle.car, &vehicle.support, &vehicle.paint)?;
     let far = input
@@ -168,20 +171,20 @@ pub fn prepare<G: Ground, H: Ground>(
         .traffic_bodies
         .as_ref()
         .and_then(|b| b.get(class))
-        .context("actual source far Sedan body absent")?;
+        .context("actual source far four-wheel body absent")?;
     let near = input
         .near
         .get(class)
-        .context("actual source preformed Sedan body absent")?;
+        .context("actual source preformed four-wheel body absent")?;
     ensure!(
         !far.vertices.is_empty()
             && !far.indices.is_empty()
             && !near.vertices.is_empty()
             && !near.indices.is_empty(),
-        "actual Sedan body geometry absent"
+        "actual four-wheel body geometry absent"
     );
     let transform = car_transform(&vehicle.car, &vehicle.support, input.ground)
-        .map_err(|e| anyhow::anyhow!("actual Sedan transform: {e:?}"))?;
+        .map_err(|e| anyhow::anyhow!("actual four-wheel transform: {e:?}"))?;
     // Both genuine source donor parities, without inventing a camera or claiming
     // visual registration. Actual frame preparation chooses its real parity.
     preflight_seat(input.near, seats, class, transform.render_matrix_f64())?;
@@ -204,9 +207,9 @@ pub fn prepare<G: Ground, H: Ground>(
         "actual SELF rig packet absent"
     );
     let motion = NativeMotion::new(Default::default())
-        .map_err(|e| anyhow::anyhow!("Sedan Motion allocation: {e:?}"))?;
-    let bridge =
-        NativeMotionBridge::new().map_err(|e| anyhow::anyhow!("Sedan Bridge allocation: {e:?}"))?;
+        .map_err(|e| anyhow::anyhow!("four-wheel Motion allocation: {e:?}"))?;
+    let bridge = NativeMotionBridge::new()
+        .map_err(|e| anyhow::anyhow!("four-wheel Bridge allocation: {e:?}"))?;
     let traffic = NativeTraffic::new(graph, ids.clone(), Default::default())?;
     let city = CityVehicle::from_restored_four_wheel(
         graph.budget(),
@@ -219,7 +222,7 @@ pub fn prepare<G: Ground, H: Ground>(
     let controlled_motion = ControlledMotion::new(input.near, city_id, class)?;
     let transfer = motion
         .reserve_control_return(city)
-        .map_err(|r| anyhow::anyhow!("Sedan return reservation: {:?}", r.error))?;
+        .map_err(|r| anyhow::anyhow!("four-wheel return reservation: {:?}", r.error))?;
     player
         .adopt_restored_four_wheel(
             &mut prepared.game,
@@ -228,7 +231,7 @@ pub fn prepare<G: Ground, H: Ground>(
             input.ground,
             Look::SOURCE_SELF,
         )
-        .map_err(|r| anyhow::anyhow!("Sedan source quick adoption: {:?}", r.error))?;
+        .map_err(|r| anyhow::anyhow!("four-wheel source quick adoption: {:?}", r.error))?;
     let appearance = ControlledAppearance::from_owner(&prepared.game, &player)?;
     let bodies = BodyContext::from_owner(
         &prepared.game,
@@ -239,7 +242,7 @@ pub fn prepare<G: Ground, H: Ground>(
     .extract(input.ground, prepared.progress.clock.night())?;
     ensure!(
         bodies.city_four_wheel.is_some(),
-        "owned Sedan presentation packet absent"
+        "owned four-wheel presentation packet absent"
     );
     Ok(Candidate {
         prepared,
