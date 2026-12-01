@@ -68,7 +68,7 @@ export function incomingDirection(s,way,cursor){let left=6,point=cursor.point;
   assert(Math.hypot(point[0]-cursor.point[0],point[1]-cursor.point[1])>1e-8,'actual route has no forward local tangent');
   return{direction:routeDirection(s,[cursor.point,point]),heading:Math.atan2(point[1]-cursor.point[1],point[0]-cursor.point[0])};
 }
-async function alignOrdinary(s,heading,first,{advance,mark,ordinal}){
+export async function alignOrdinary(s,heading,first,{advance,mark,ordinal}){
   originalHatch(s);const initial={x:s.game.car.x,y:s.game.car.y,h:s.game.car.h},dx=first[0]-initial.x,dy=first[1]-initial.y;
   // Turn toward the actual lane, rather than into the opposite roadside. This
   // reuses the already-qualified playable-route three-point feedback: ordinary
@@ -117,7 +117,7 @@ export async function observeMetro(c,{data,index,approachCheckpoint=null}){const
   assert(!s.game.driving&&!s.game.boarding.play);let hatch=structuredClone(s.game.car);const hatchKey=s.player_vehicle.key;
   const rows=s.metro_markers?.placements;assert(Array.isArray(rows),'actual retained entrance placements absent');let entrance=rows.filter(p=>p.placed&&!p.gone&&Math.hypot(p.point[0]-ENTRANCE[0],p.point[1]-ENTRANCE[1])<=31).sort((a,b)=>Math.hypot(a.point[0]-ENTRANCE[0],a.point[1]-ENTRANCE[1])-Math.hypot(b.point[0]-ENTRANCE[0],b.point[1]-ENTRANCE[1]))[0];assert(entrance,'genuine Malostranska entrance placement is unready');
   const walk=await foot(entrance.point,'metro-entrance',v=>Math.hypot(v.game.walker.x-entrance.point[0],v.game.walker.y-entrance.point[1])<3,2.5);await shot('metro-entrance-eye','eye');await shot('metro-entrance-top','overhead');
-  s=await awaitMetroReady(c);
+  s=await awaitMetroReady(c);const populationBefore={pending:s.traffic?.state?.pending,remaining:s.traffic?.state?.remaining_attempts,initial_complete:s.traffic?.state?.initial_complete};
   s=await call({op:'interact'});assert.equal(metro(s).phase,'ticket');assert.equal(metro(s).from,'Malostranská');const held=structuredClone({car:s.game.car,walker:s.game.walker,clock:s.progress.clock,money:s.progress.money,epoch:s.pause_menu.scene_epoch});
   hatch=structuredClone(held.car);await shot('metro-ticket','overhead');s=await call({op:'metro',key:'without'});assert.equal(metro(s).phase,'ticket');assert.equal(s.progress.money,money);assert.equal(metro(s).ticket_purchases,0);
   s=await step({throttle:1,steer:1},60);assert.deepEqual(heldBody(s.game.car),heldBody(held.car));assert.deepEqual(s.game.walker,held.walker);assert.equal(s.progress.clock,held.clock,'ticket menu must hold actual StreetSim');
@@ -128,7 +128,9 @@ export async function observeMetro(c,{data,index,approachCheckpoint=null}){const
   s=await call({op:'metro',key:'confirm',repeat:true});assert.equal(metro(s).phase,'ride');assert.equal(metro(s).skips,0,'repeat E skipped Source ride');s=await call({op:'metro',key:'confirm'});
   for(let n=0;metro(s).active&&n<3600;n+=6){s=await step({},6);await sleep(10);}assert(!metro(s).active&&metro(s).arrivals===1&&metro(s).skips===1,'actual supported arrival incomplete');assert(!s.game.driving&&!s.game.boarding.play);
   assert.equal(s.pause_menu.scene_epoch,held.epoch);assert.equal(s.player_vehicle.key,hatchKey);assert.deepEqual(heldBody(s.game.car),heldBody(hatch),'Metro replaced/moved the retained original Hatch');assert(Math.hypot(s.game.walker.x-DESTINATION[0],s.game.walker.y-DESTINATION[1])<151);assert.equal(s.progress.money,money-46);assert(metro(s).last_arrival.placed&&metro(s).last_arrival.crowd);mark('metro-source-supported-arrival',s);
-  await shot('metro-arrival-eye','eye');await shot('metro-arrival-top','overhead');return{completed:true,expected_money:money-46,source,roads,approach_checkpoint:approachCheckpoint,original_road_approach_replayed:!approachCheckpoint,walk,plan,held,hatch,hatch_key:hatchKey,arrival:metro(s).last_arrival,clock:s.progress.clock};
+  const cancelled=s.traffic?.state?.arrival_population_cancelled;
+  if(populationBefore.pending){assert(cancelled?.pending&&cancelled.remaining===populationBefore.remaining,'destination did not release its exact retained population staging');if(!populationBefore.initial_complete)assert(s.traffic.state.initial_cancelled&&!s.traffic.state.initial_complete,'cancelled initial attempts were labelled naturally complete');}
+  await shot('metro-arrival-eye','eye');await shot('metro-arrival-top','overhead');return{completed:true,expected_money:money-46,source,roads,approach_checkpoint:approachCheckpoint,original_road_approach_replayed:!approachCheckpoint,walk,plan,held,hatch,hatch_key:hatchKey,arrival:metro(s).last_arrival,population_before:populationBefore,cancelled_population:cancelled,clock:s.progress.clock};
 }
 export async function selfTest(){const m={profile:'native_known_paid_source_metro',requested:true,source_ready:true,fault:null,error:null,gpu_error:null,epoch:1};assert.equal(metro({metro_trip:m,pause_menu:{scene_epoch:1}}),m);assert.throws(()=>metro({metro_trip:{...m,fault:'actual'},pause_menu:{scene_epoch:1}}));
   let neutral=0,waitReceipt;const waitState={game:{paused:false,driving:false,boarding:{}},metro_trip:{ready:false,active:false,readiness:'traffic_population_pending'},traffic:{state:{pending:{kind:'bike'},mounted_riders:7}},crowd:{state:{spare_ejections:7}}};

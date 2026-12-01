@@ -219,6 +219,14 @@ fn deferred_population_keeps_legacy_rng_life_and_rows_with_a_single_real_phase()
         )
         .unwrap();
     let foreign = active.take_population().unwrap();
+    let before_release = new.status();
+    assert_eq!(new.preflight_arrival_release(), Ok(false));
+    assert!(new.release_agents_for_arrival().is_err());
+    assert_eq!(
+        new.status(),
+        before_release,
+        "unfinished linear tail was mutated"
+    );
     assert!(
         old.finish_population(
             foreign,
@@ -247,6 +255,104 @@ fn deferred_population_keeps_legacy_rng_life_and_rows_with_a_single_real_phase()
         )
         .is_err()
     );
+}
+#[test]
+fn destination_release_cancels_only_unadopted_staging_and_keeps_real_body_leases() {
+    let f = fixture();
+    let c = source_case(&f);
+    let (graph, _batch, ids) = setup();
+    let world = Flat { ready: true };
+    let game = Game::default();
+    let edges = [graph.edges()[0].clone()];
+    let mut off = |_, _| false;
+    let mut adopted = NativeTraffic::new(&graph, ids.clone(), Limits::default()).unwrap();
+    let mut n = 0;
+    adopted
+        .initialize(
+            &graph,
+            &world,
+            &mut frame(&game, &edges, &mut off),
+            &mut || {
+                let value = c["random"][n].as_f64().unwrap();
+                n += 1;
+                value
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+    let kept_id = adopted.agents()[0].vehicle().id();
+    let kept = adopted.take_for_shunt(kept_id).unwrap(); // Same real body, kept loose.
+    let kept_pose = (kept.car.x, kept.car.y, kept.car.h);
+    let mut staged = NativeTraffic::new(&graph, ids.clone(), Limits::default()).unwrap();
+    let mut draws = 0;
+    staged
+        .initialize(
+            &graph,
+            &world,
+            &mut frame(&game, &edges, &mut off),
+            &mut || {
+                let value = c["random"][draws].as_f64().unwrap();
+                draws += 1;
+                value
+            },
+            &mut |_| false,
+        )
+        .unwrap();
+    let before = staged.status();
+    assert_eq!(before["pending"]["gate"], "BodyNotReady");
+    assert_eq!(draws, 3);
+    let bytes = graph.budget().usage().bytes;
+    let available = ids.available();
+    assert_eq!(staged.preflight_arrival_release(), Ok(true));
+    assert_eq!(staged.release_agents_for_arrival(), Ok(0));
+    assert_eq!(draws, 3); // No constructor, replacement selection or rewind.
+    assert_eq!(graph.budget().usage().bytes + 512, bytes);
+    assert_eq!(ids.available(), available);
+    assert!(ids.is_live(kept_id));
+    assert_eq!((kept.car.x, kept.car.y, kept.car.h), kept_pose);
+    let after = staged.status();
+    assert!(after["pending"].is_null() && after["remaining_attempts"].is_null());
+    assert_eq!(after["initial_cancelled"], true);
+    assert_eq!(after["initial_complete"], false);
+    assert_eq!(
+        after["arrival_population_cancelled"],
+        serde_json::json!({"initial":true,"remaining":1,"pending":true})
+    );
+    for k in [
+        "steps",
+        "life_t",
+        "spawn_t",
+        "life_rounds",
+        "refill_rounds",
+        "wanted",
+        "initial_requested",
+    ] {
+        assert_eq!(after[k], before[k]);
+    }
+    assert!(staged.events().is_empty());
+    // Releasing an actually adopted population returns only those exact leases.
+    let mut n = 0;
+    let mut live = NativeTraffic::new(&graph, ids.clone(), Limits::default()).unwrap();
+    live.initialize(
+        &graph,
+        &world,
+        &mut frame(&game, &edges, &mut off),
+        &mut || {
+            let value = c["random"][n].as_f64().unwrap();
+            n += 1;
+            value
+        },
+        &mut |_| true,
+    )
+    .unwrap();
+    let released = live.agents()[0].vehicle().id();
+    let draws = n;
+    assert_eq!(live.release_agents_for_arrival(), Ok(1));
+    assert_eq!(n, draws);
+    assert!(!ids.is_live(released) && ids.is_live(kept_id));
+    assert!(matches!(live.events(),[Event::ArrivalReleased{actor}] if *actor==released));
+    assert!(live.status()["arrival_population_cancelled"].is_null());
+    drop(kept);
 }
 #[test]
 fn owned_legacy_step_preserves_source_population_rng_and_unsupported_cycle_gate() {

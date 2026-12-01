@@ -1,23 +1,52 @@
 //! Source teleportTo's actual Traffic.release loop. Loose/current player bodies,
 //! stock/rental owner, timers, city RNG and identity allocator are not replaced.
 use super::*;
+#[derive(Clone, Copy, serde::Serialize)]
+pub(super) struct PopulationCancellation {
+    initial: bool,
+    remaining: usize,
+    pending: bool,
+}
 impl NativeTraffic {
     pub(crate) fn preflight_arrival_release(&self) -> Result<bool, NetworkError> {
         if let Some(e) = self.fault() {
             return Err(e);
         }
-        Ok(self.initialized
-            && self.pending.is_none()
-            && self.batch.is_none()
-            && self.pending_population.is_none())
+        // A staged candidate owns no ActorLease/Car/Look or constructor draws.
+        // Source teleportTo releases the whole traffic population after loading
+        // the destination. Its native unadopted staging is cancelled at that SAME
+        // commit, not admitted, rerolled, or discarded merely to fit a new actor.
+        // An unfinished linear post-contact step is a different owner obligation.
+        Ok(self.initialized && self.pending_population.is_none())
     }
     pub(crate) fn release_agents_for_arrival(&mut self) -> Result<usize, NetworkError> {
         if !self.preflight_arrival_release()? {
             return Err(NetworkError::Invalid("unfinished population at arrival"));
         }
-        if self.agents().len() > self.limits.events {
+        if self.agents().len() > self.limits.events || self.agents().len() > self.events.capacity()
+        {
             return Err(NetworkError::Limit("arrival release events"));
         }
+        if self.pending.is_some() && self.batch.is_none()
+            || self.batch.as_ref().is_some_and(|b| b.remaining == 0)
+            || self.agents().iter().any(|a| {
+                let id = a.vehicle().id();
+                id.slot() as usize >= self.retired_mask.len() || !self.ids.is_live(id)
+            })
+        {
+            return Err(NetworkError::Invalid("arrival population ownership"));
+        }
+        // All fallible validation precedes the first mutation. No other owner
+        // can change this private agent collection under this exclusive borrow.
+        self.arrival_population_cancelled = self.batch.take().map(|b| PopulationCancellation {
+            initial: matches!(b.kind, BatchKind::Initial),
+            remaining: b.remaining,
+            pending: self.pending.is_some(),
+        });
+        if self.arrival_population_cancelled.is_some_and(|c| c.initial) {
+            self.initial_cancelled = true;
+        }
+        drop(self.pending.take()); // Releases its exact graph allocation/reference.
         self.events.clear();
         self.retired_mask.fill(None);
         let n = self.agents().len();
@@ -25,7 +54,7 @@ impl NativeTraffic {
             drop(
                 self.traffic
                     .detach(id)
-                    .ok_or(NetworkError::Invalid("arrival agent identity"))?,
+                    .expect("preflighted private arrival agent identity"),
             );
             self.retired_mask[id.slot() as usize] = Some(id);
             self.events.push(Event::ArrivalReleased { actor: id });
