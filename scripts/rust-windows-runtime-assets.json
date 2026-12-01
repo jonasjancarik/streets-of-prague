@@ -14,7 +14,8 @@
         "rocketbox/actions.bin",
         "tunnel-wall.webp",
         "tunnel-soffit.webp",
-        "furniture-surfaces.webp"
+        "furniture-surfaces.webp",
+        "street-asphalt.webp"
       ]
     },
     "sky": {

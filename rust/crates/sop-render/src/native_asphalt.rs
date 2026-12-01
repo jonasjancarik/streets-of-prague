@@ -1,0 +1,379 @@
+//! Retained Source asphalt kit. No geometry, support, physics or simulation owner.
+use anyhow::{Context, Result, ensure};
+use std::{sync::Arc, time::Duration};
+use wgpu::util::DeviceExt;
+pub mod assets;
+mod image;
+#[derive(Clone, Copy, Debug)]
+pub struct Input {
+    weather: [f32; 4],
+    time: f32,
+    street: bool,
+}
+impl Input {
+    pub fn from_source(
+        wet: f64,
+        cover: f64,
+        cleared: f64,
+        rain: f64,
+        time: f64,
+        street: bool,
+    ) -> Result<Self> {
+        ensure!(
+            [wet, cover, cleared, rain]
+                .into_iter()
+                .all(|v| v.is_finite() && (0. ..=1.).contains(&v))
+                && time.is_finite()
+                && (0. ..=604800.).contains(&time),
+            "asphalt Source weather/clock unavailable or invalid"
+        );
+        Ok(Self {
+            weather: [wet as f32, cover as f32, (1. - cleared) as f32, rain as f32],
+            time: time as f32,
+            street,
+        })
+    }
+    fn bytes(self, eye: [f32; 4]) -> [f32; 12] {
+        [
+            self.weather[0],
+            self.weather[1],
+            self.weather[2],
+            self.weather[3],
+            eye[0],
+            eye[1],
+            eye[2],
+            0.,
+            self.time,
+            f32::from(self.street),
+            1.,
+            0.,
+        ]
+    }
+}
+pub fn shader() -> Result<String> {
+    let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
+    let at = s.find("@fragment").context("asphalt World vertex seam")?;
+    Ok(format!(
+        "{}\n{}",
+        &s[..at],
+        include_str!("../../../shaders/native_asphalt.wgsl")
+    ))
+}
+pub const GPU_BYTES: u64 = assets::GPU_BYTES + 48;
+pub const PREPARATION_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) struct Ready {
+    owner: Arc<()>,
+    shared: Arc<()>,
+    samples: u32,
+    pipeline: [wgpu::RenderPipeline; 2],
+    bind: wgpu::BindGroup,
+    uniform: wgpu::Buffer,
+    _textures: [wgpu::Texture; 2],
+}
+impl Ready {
+    pub(crate) fn check(&self, owner: &Arc<()>, shared: &Arc<()>, samples: u32) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.owner, owner)
+                && Arc::ptr_eq(&self.shared, shared)
+                && self.samples == samples,
+            "asphalt resource owner/sample mismatch"
+        );
+        Ok(())
+    }
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, eye: [f32; 4]) {
+        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.bytes(eye)));
+    }
+    pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, double: bool) {
+        pass.set_pipeline(&self.pipeline[usize::from(double)]);
+        pass.set_bind_group(1, &self.bind, &[]);
+    }
+}
+impl crate::Renderer {
+    pub async fn prepare_native_asphalt(
+        &mut self,
+        source: &assets::Prepared,
+        samples: u32,
+    ) -> Result<()> {
+        let generation = self.next_source_generation()?;
+        ensure!(self.native_asphalt.is_none(), "asphalt already prepared");
+        let shared = self
+            .shared_atmosphere
+            .as_ref()
+            .context("asphalt needs actual shared atmosphere")?;
+        let light = self
+            .shared_lighting
+            .as_ref()
+            .context("asphalt shared light")?;
+        shared.check(&self.lighting_owner, light.atmosphere_resources().3)?;
+        ensure!(
+            [1, 2, 4, 8].contains(&samples),
+            "asphalt sample count unsupported"
+        );
+        let limits = self.device.limits();
+        ensure!(
+            limits.max_texture_dimension_2d >= assets::WIDTH
+                && limits.max_bind_groups >= 4
+                && limits.max_sampled_textures_per_shader_stage >= 7
+                && limits.max_samplers_per_shader_stage >= 4,
+            "asphalt resource limits"
+        );
+        for format in [
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Rg8Unorm,
+        ] {
+            crate::building_plaster_mips::validate_format(
+                self.adapter.get_texture_format_features(format),
+                self.adapter.get_downlevel_capabilities().flags,
+            )?;
+        }
+        ensure!(
+            GPU_BYTES + assets::SCAN_BYTES as u64 + assets::GRIT_BYTES as u64 + 8
+                <= PREPARATION_BYTES,
+            "asphalt cold upload/mip overlap"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scan = image::prepare_image(
+            &self.device,
+            &self.queue,
+            source.scan(),
+            assets::WIDTH,
+            assets::WIDTH,
+            wgpu::TextureFormat::Rgba8Unorm,
+            4,
+        );
+        let grit = image::prepare_image(
+            &self.device,
+            &self.queue,
+            source.grit(),
+            assets::WIDTH,
+            assets::WIDTH,
+            wgpu::TextureFormat::Rg8Unorm,
+            2,
+        );
+        let entries = [
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(48),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ];
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source asphalt scan/grit/frame"),
+                entries: &entries,
+            });
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("asphalt actual weather clock eye"),
+                contents: &[0; 48],
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("asphalt Source repeat linear mip aniso4"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("asphalt shared noise/GRIT linear repeat"),
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let sv = scan.create_view(&Default::default());
+        let gv = grit.create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("retained asphalt material"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&sv),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&gv),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&noise),
+                },
+            ],
+        });
+        let empty = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("asphalt unused group2"),
+                entries: &[],
+            });
+        let pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("asphalt shared camera/atmosphere"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&empty),
+                    Some(&shared.layout),
+                ],
+                immediate_size: 0,
+            });
+        let code = shader()?;
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source asphalt Lambert scan/weather"),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            });
+        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+        let pipeline = [false, true].map(|double| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("asphalt unchanged ground HDR/depth"),
+                    layout: Some(&pl),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: 44,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(if double {
+                            "fs_asphalt_double"
+                        } else {
+                            "fs_asphalt"
+                        }),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: crate::source_scene::SCENE_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: if double { None } else { Some(wgpu::Face::Back) },
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        });
+        let submission = self.queue.submit([]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "asphalt prepare {validation:?} {oom:?}"
+        );
+        self.native_asphalt = Some(Ready {
+            owner: self.lighting_owner.clone(),
+            shared: shared.token.clone(),
+            samples,
+            pipeline,
+            bind,
+            uniform,
+            _textures: [scan, grit],
+        });
+        self.source_generation = generation;
+        Ok(())
+    }
+    pub fn native_asphalt_ready(&self) -> bool {
+        self.native_asphalt.is_some()
+    }
+    pub fn retained_native_asphalt_gpu_bytes(&self) -> u64 {
+        if self.native_asphalt.is_some() {
+            GPU_BYTES
+        } else {
+            0
+        }
+    }
+    pub fn world_asphalt_chunks(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .flat_map(|p| &p.chunks)
+            .filter(|c| c.material == sop_world::MaterialFamily::Asphalt)
+            .count()
+    }
+}

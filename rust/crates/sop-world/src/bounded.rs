@@ -627,7 +627,7 @@ impl World {
                     _ => ([0.30, 0.29, 0.26], 0.045),
                 };
                 for p in ps {
-                    surfaces.push((p, color, lift));
+                    surfaces.push((p, color, lift, name == "road"));
                 }
             }
         }
@@ -637,7 +637,8 @@ impl World {
         let mut mesh = captured_ground
             .as_mut()
             .map_or_else(Mesh::default, |g| std::mem::take(&mut g.road));
-        for (p, color, lift) in surfaces {
+        for (p, color, lift, asphalt) in surfaces {
+            let first = mesh.vertices.len();
             let mut coords = Vec::new();
             let mut holes = Vec::new();
             for (i, ring) in p.iter().enumerate() {
@@ -664,6 +665,10 @@ impl World {
                 } else {
                     world.surface_triangle(&mut mesh, points, color, lift, &mut cut_index)?;
                 }
+            }
+            if asphalt && mesh.vertices.len() > first {
+                mesh.materials.try_reserve(1)?;
+                mesh.materials.push(crate::MaterialRange { vertices:first..mesh.vertices.len(), family:crate::MaterialFamily::Asphalt });
             }
         }
         if !perimeter && captured_ground.is_none() {

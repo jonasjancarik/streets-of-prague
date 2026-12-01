@@ -40,6 +40,7 @@ mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
 mod native_finish_main;
+mod native_asphalt_main;
 mod native_foot_shade;
 mod native_foot_shade_main;
 mod native_paint_main;
@@ -372,11 +373,13 @@ struct Gpu {
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
+    asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
     metals_error: Option<String>,
     finish_error: Option<String>,
+    asphalt_error:Option<String>,
     foot_shade_error:Option<String>,
     paint_error: Option<String>,
     shop_signs_error: Option<String>,
@@ -613,6 +616,7 @@ struct App {
     display_source: Option<Arc<sop_render::display_textures::CanonicalDisplayTextures>>,
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
+    asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     frames: u64,
     counter: Instant,
@@ -3478,6 +3482,8 @@ impl App {
         let cached_displays = self.display_source.clone();
         let cached_facade_atlas = self.facade_atlas_source.clone();
         let cached_masonry = self.masonry_source.clone();
+        let cached_asphalt=self.asphalt_source.clone();
+        let prepare_asphalt=self.options.stream&&source_atmosphere;
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -3595,6 +3601,8 @@ impl App {
                 let mut display_source = cached_displays;
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
+                let mut asphalt_source=cached_asphalt;
+                let mut asphalt_error=None;
                 let mut masonry_error = None;
                 let mut metals_error = None;
                 let mut finish_error = None;
@@ -3606,12 +3614,13 @@ impl App {
                     let state = source_state.context("requested source lighting inputs absent")?;
                     let extent = SourceExtent::new(config.width, config.height)?;
                     let packet = if source_atmosphere {
-                        lighting::sky_frame_with_paint(
+                        lighting::sky_frame_with_surfaces(
                             initial_sky.as_ref().context("initial sky absent")?,
                             initial_camera.context("initial sky camera absent")?,
                             extent,
                             initial_wet,
                             initial_paint,
+                            None,
                         )?
                     } else {
                         lighting::frame(&state)?
@@ -3740,6 +3749,7 @@ impl App {
                             paint_error = Some(format!("{error:#}"));
                             tracing::warn!(%error, "native paint unavailable; retaining FlatLit source geometry");
                         }
+                        if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
                         SourceProfile::BaseLightingNoPost
@@ -3909,6 +3919,8 @@ impl App {
                     display_source,
                     facade_atlas_source,
                     masonry_source,
+                    asphalt_source,
+                    asphalt_error,
                     masonry_error,
                     metals_error,
                     finish_error,
@@ -4181,12 +4193,13 @@ impl App {
             });
             let view = texture.create_view(&Default::default());
             let packet = if self.options.source_atmosphere {
-                lighting::sky_frame_with_paint(
+                lighting::sky_frame_with_surfaces(
                     self.sky_state.as_ref().context("source sky absent")?,
                     self.camera.context("source sky camera absent")?,
                     extent,
                     self.progress.weather.conditions().wet as f32,
                     lighting::paint_input(&self.progress).ok(),
+                    native_asphalt_main::input(&self.progress,life_size).ok(),
                 )?
             } else {
                 lighting::frame(
@@ -4348,6 +4361,7 @@ impl App {
         record["masonry_material"] = self.masonry_status();
         record["metal_material"] = self.metals_status();
         record["finish_material"] = self.finish_status();
+        record["asphalt_material"] = self.asphalt_status();
         record["foot_shade"] = self.foot_shade_status();
         record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
@@ -6102,6 +6116,7 @@ impl App {
             value["masonry_material"] = self.masonry_status();
             value["metal_material"] = self.metals_status();
             value["finish_material"] = self.finish_status();
+            value["asphalt_material"] = self.asphalt_status();
             value["foot_shade"] = self.foot_shade_status();
             value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
@@ -7191,6 +7206,7 @@ impl ApplicationHandler<Event> for App {
                 if self.shop_signs_source.is_none() {
                     self.shop_signs_source = gpu.shop_signs_source.clone();
                 }
+                if self.asphalt_source.is_none(){self.asphalt_source=gpu.asphalt_source.clone();}
                 if self.masonry_source.is_none() {
                     self.masonry_source = gpu.masonry_source.clone();
                 }
@@ -7680,12 +7696,13 @@ impl ApplicationHandler<Event> for App {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
                         SourceExtent::new(gpu.config.width, gpu.config.height).and_then(|extent| {
-                            lighting::sky_frame_with_paint(
+                            lighting::sky_frame_with_surfaces(
                                 self.sky_state.as_ref().context("source sky absent")?,
                                 self.camera.context("source sky camera absent")?,
                                 extent,
                                 self.progress.weather.conditions().wet as f32,
                                 lighting::paint_input(&self.progress).ok(),
+                                native_asphalt_main::input(&self.progress,photo_life_size).ok(),
                             )
                         })
                     } else {
@@ -8458,6 +8475,7 @@ fn main() -> Result<()> {
         display_source: None,
         facade_atlas_source: None,
         masonry_source: None,
+        asphalt_source:None,
         shop_signs_source: None,
         frames: 0,
         counter: Instant::now(),

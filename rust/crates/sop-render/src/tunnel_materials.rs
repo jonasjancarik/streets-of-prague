@@ -279,7 +279,7 @@ impl TunnelMaterials {
         &self.finishes[match family {
             sop_world::MaterialFamily::TunnelWall => 0,
             sop_world::MaterialFamily::TunnelSoffit => 1,
-            sop_world::MaterialFamily::FlatLit => {
+            sop_world::MaterialFamily::FlatLit | sop_world::MaterialFamily::Asphalt => {
                 unreachable!("flat material has no finish texture")
             }
         }]

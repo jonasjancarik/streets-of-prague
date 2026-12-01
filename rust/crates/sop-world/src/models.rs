@@ -13,6 +13,7 @@ pub mod formed_coupe;
 pub mod formed_sedan;
 pub mod furniture_bins;
 pub mod facade_shop_signs;
+pub mod ground_asphalt;
 mod hatch;
 mod hatch_cabin;
 mod hatch_geometry;

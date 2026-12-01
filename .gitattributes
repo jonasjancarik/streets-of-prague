@@ -6,3 +6,5 @@ rust/shaders/dfg-rg16f.bin binary
 rust/third_party/gilrs/LICENSE-* text eol=lf
 rust/third_party/rapier/LICENSE text eol=lf
 rust/third_party/parry/LICENSE text eol=lf
+# Canonical Source RG8 GRIT cache: retain exact bytes under checkout newline policy.
+rust/assets/ground-grit-v1.bin binary

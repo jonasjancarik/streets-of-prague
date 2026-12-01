@@ -226,7 +226,8 @@ mod span_tests {
             &bytemuck::cast_slice::<crate::Vertex, u8>(&world.vertices)[396..],
             &before[264..]
         );
-        assert_eq!(world.double_sided, [9..12]);
+        assert_eq!(world.double_sided.len(), 1);
+        assert_eq!(world.double_sided[0], 9..12);
         assert_eq!(world.materials[0].vertices, 9..12);
         assert_eq!(world.materials[0].family, crate::MaterialFamily::TunnelWall);
         assert_eq!(world.render_roles[0].vertices, 0..3);
@@ -582,12 +583,17 @@ impl World {
                 "pavement" | "pavement_asphalt" => [0.43, 0.42, 0.39],
                 _ => [0.30, 0.29, 0.26],
             };
+            let render_first = out.road.vertices.len();
             mask.clip_source_cancellable(&input, cancel, |t| {
                 c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
                     .with_context(|| format!("R1 actual road {name} polygon {i}"))?;
                 render(&mut out.road, t, color, true)
             })
             .with_context(|| format!("R1 {name} subtraction {i}"))?;
+            if *name == "road" && out.road.vertices.len() > render_first {
+                out.road.materials.try_reserve(1)?;
+                out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:crate::MaterialFamily::Asphalt});
+            }
             work += scans + mask.work();
         }
         c.complete(Kind::Road)?;

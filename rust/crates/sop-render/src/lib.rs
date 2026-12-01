@@ -63,6 +63,7 @@ pub mod native_masonry;
 pub mod native_metals;
 pub mod native_finish;
 pub mod foot_shade;
+pub mod native_asphalt;
 mod renderer_owner;
 pub use renderer_owner::RendererOwner;
 pub mod native_paint;
@@ -125,6 +126,7 @@ pub struct Renderer {
     native_metals: Option<native_metals::ReadyNativeMetals>,
     native_finish: Option<native_finish::ReadyNativeFinish>,
     foot_shade: Option<foot_shade::Ready>,
+    native_asphalt: Option<native_asphalt::Ready>,
     native_paint: Option<native_paint::ReadyNativePaint>,
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
@@ -349,6 +351,7 @@ impl Renderer {
             native_metals: None,
             native_finish: None,
             foot_shade: None,
+            native_asphalt: None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,
@@ -1019,7 +1022,7 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if chunk.material == sop_world::MaterialFamily::FlatLit {
+                            if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
                                         .as_ref()

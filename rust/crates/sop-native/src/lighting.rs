@@ -143,15 +143,23 @@ pub fn paint_input(
     )
 }
 pub fn sky_frame_with_paint(
-    state: &sop_render::atmosphere::SourceSkyFrame,
-    camera: sop_core::Camera,
-    extent: sop_render::source_scene::SourceExtent,
-    wet: f32,
-    paint: Option<sop_render::native_paint::NativePaintInput>,
-) -> Result<sop_render::source_scene::SourceFramePacket> {
-    let packet = sky_frame(state, camera, extent, wet)?;
-    match paint {
-        Some(input) => packet.with_native_paint(input),
-        None => Ok(packet),
-    }
+    state:&sop_render::atmosphere::SourceSkyFrame,
+    camera:sop_core::Camera,
+    extent:sop_render::source_scene::SourceExtent,
+    wet:f32,
+    paint:Option<sop_render::native_paint::NativePaintInput>,
+)->Result<sop_render::source_scene::SourceFramePacket>{
+    let packet=sky_frame(state,camera,extent,wet)?;
+    match paint {Some(input)=>packet.with_native_paint(input),None=>Ok(packet)}
+}
+pub fn sky_frame_with_surfaces(
+    state:&sop_render::atmosphere::SourceSkyFrame,
+    camera:sop_core::Camera,
+    extent:sop_render::source_scene::SourceExtent,
+    wet:f32,
+    paint:Option<sop_render::native_paint::NativePaintInput>,
+    asphalt:Option<sop_render::native_asphalt::Input>,
+)->Result<sop_render::source_scene::SourceFramePacket>{
+    let packet=sky_frame_with_paint(state,camera,extent,wet,paint)?;
+    match asphalt {Some(input)=>packet.with_native_asphalt(input),None=>Ok(packet)}
 }

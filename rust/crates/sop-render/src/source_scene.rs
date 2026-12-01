@@ -85,6 +85,7 @@ pub struct SourceFramePacket {
     native_paint: Option<crate::native_paint::NativePaintInput>,
     native_shop_signs: bool,
     overlays: SourceOverlays,
+    native_asphalt: Option<crate::native_asphalt::Input>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -110,6 +111,11 @@ pub(crate) struct AtmosphericFrame {
     pub view: AtmosphereView,
 }
 impl SourceFramePacket {
+    pub fn with_native_asphalt(mut self, input: crate::native_asphalt::Input) -> Result<Self> {
+        ensure!(self.atmosphere.is_some(), "asphalt requires coherent atmosphere packet");
+        self.native_asphalt = Some(input);
+        Ok(self)
+    }
     pub fn from_snapshot(
         snapshot: &SourceLightingSnapshot,
         look_enabled: bool,
@@ -135,6 +141,7 @@ impl SourceFramePacket {
             native_paint: None,
             native_shop_signs: false,
             overlays: SourceOverlays::Game,
+            native_asphalt: None,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -145,6 +152,7 @@ impl SourceFramePacket {
         self.overlays
     }
     /// Shared lighting/grade/atmosphere packet only. Optional material writes
+    /// Asphalt adds48B/one call only with a ready kit+input. Other materials
     /// add192B/two calls for ready stone and32B/one call EACH for display/windows in
     /// DrawStats only when the matching optional packets/kits are used.
     pub const fn upload_bytes(&self) -> u64 {
@@ -1288,6 +1296,11 @@ impl Renderer {
         } else {
             None
         };
+        let asphalt=if let (Some(kit),Some(input))=(&self.native_asphalt,packet.native_asphalt){
+            let atmosphere=self.shared_atmosphere.as_ref().context("asphalt atmosphere absent")?;
+            kit.check(&self.lighting_owner,&atmosphere.token,source.samples)?;
+            Some((kit,input))
+        }else{None};
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1297,6 +1310,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
+        if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
         if let Some(atmospheric) = packet.atmospheric() {
@@ -1405,7 +1419,9 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if chunk.material == sop_world::MaterialFamily::FlatLit {
+                            if chunk.material==sop_world::MaterialFamily::Asphalt && let Some((kit,_))=asphalt{
+                                kit.bind(&mut pass,chunk.double_sided);
+                            } else if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt) {
                                 pass.set_pipeline(&source.world[usize::from(chunk.double_sided)]);
                                 pass.set_bind_group(1, &source.empty, &[]);
                             } else {
@@ -1422,6 +1438,7 @@ impl Renderer {
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
+                        if chunk.material==sop_world::MaterialFamily::Asphalt{if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
