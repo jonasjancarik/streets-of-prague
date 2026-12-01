@@ -461,6 +461,28 @@ claimed for it.
 
 ## Connected 42f4 preview, 1 December
 
+## Connected 0ba5 preview, 1 December
+
+The newer frozen executable
+`0ba5ac2b32d101b271c26bc1dc0e1dc7c74cae6352823b5413aac6f965511d51`
+comes from native source `747d3b9b82751d8dcc4feac9cd085df4891c2e58`.
+It adds the qualified Estate, flat-six Coupe, V8 Pickup and mapped signal heads
+to the earlier SUV/bins/save-transfer checkpoint. Formed-Coupe detail and Taxi
+mission development are not included.
+
+`Streets of Prague (native 0ba5) & signals.zip` is 39,555,600 bytes, SHA-256
+`ddff2ef91f138b976984f7ba7140c6148ae3cd686d2a8212cb8dc35aa5fbb023`.
+Its 663 payload files contain 141,853,054 bytes, with package-manifest SHA-256
+`d1b404ff121457746430c27684394062ea93738041ead2d5cd8d16f71e9e997c`.
+The same offline notices inventory and all 15 missing-text findings are retained.
+Fresh extraction passes actual launcher receipt
+`docs/evidence/rust-portable-smoke/1796110182174-13520`: three clean owned
+processes, walking/entry/Physical driving, local save and fresh resume, plus the
+city-life launcher. All five captures were reviewed. This remains a preview,
+with no audio, FPS, compliance or complete platform-release claim.
+
+### Earlier 42f4 artifact
+
 Root subsequently froze executable
 `42f4bcff1f10c66a16ffc5b87073d2f2997f507a04c0e30d62e8cc106a14aaf2`
 from native source `bed330a798d9d441574d83786379d4e2ec9774a7`. It includes the

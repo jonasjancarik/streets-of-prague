@@ -4,8 +4,8 @@ use anyhow::{Context, Result, ensure};
 use sop_world::{
     AssetSource,
     models::{
-        formed_sedan::PreparedFormedSedan, near_traffic::PreparedNearTraffic,
-        traffic_drivers::PreparedTrafficDrivers,
+        formed_coupe::PreparedFormedCoupe, formed_sedan::PreparedFormedSedan,
+        near_traffic::PreparedNearTraffic, traffic_drivers::PreparedTrafficDrivers,
     },
 };
 use std::{path::Path, sync::Arc};
@@ -16,6 +16,7 @@ pub struct Prepared {
     /// Complete geometry and genuine source instrument pixels, retained for
     /// cold GPU preparation and recovery. No resource work on ordinary frames.
     pub formed_sedan_cpu: Result<Arc<PreparedFormedSedan>, String>,
+    pub formed_coupe_cpu: Result<Arc<PreparedFormedCoupe>, String>,
 }
 async fn cache_bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let mut file = tokio::fs::File::open(path)
@@ -56,6 +57,13 @@ pub async fn prepare(path: &Path, assets: &impl AssetSource) -> Result<Box<Prepa
     }
     .await
     .map_err(|e| format!("{e:#}"));
+    let formed_coupe_cpu = async {
+        let cache = cache_bytes(&path.with_file_name("formed-coupe-v1.bin"), LIMIT).await?;
+        let formed = assets.read("coupe-street.glb").await?;
+        PreparedFormedCoupe::decode(&cache, &cars, &formed).map(Arc::new)
+    }
+    .await
+    .map_err(|error| format!("{error:#}"));
     let drivers = async {
         PreparedTrafficDrivers::decode(&assets.read("car-drivers.glb").await?).map(Arc::new)
     }
@@ -65,5 +73,6 @@ pub async fn prepare(path: &Path, assets: &impl AssetSource) -> Result<Box<Prepa
         bodies,
         drivers,
         formed_sedan_cpu,
+        formed_coupe_cpu,
     }))
 }

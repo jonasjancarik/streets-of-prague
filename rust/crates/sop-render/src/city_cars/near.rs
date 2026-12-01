@@ -522,11 +522,9 @@ pub struct ReadyNearCityCars {
 impl ReadyNearCityCars {
     /// Read-only shared pose resources for an additional complete source body.
     /// The caller must retain/check `token()` and use the published class range.
-    pub(crate) fn formed_pose_resources(&self) -> (
-        &wgpu::BindGroupLayout,
-        &wgpu::BindGroup,
-        &[Range<u32>; 8],
-    ) {
+    pub(crate) fn formed_pose_resources(
+        &self,
+    ) -> (&wgpu::BindGroupLayout, &wgpu::BindGroup, &[Range<u32>; 8]) {
         (&self.pose_layout, &self.bind, &self.frame.ranges)
     }
     pub(crate) fn cockpit_id(&self) -> Option<CityActorId> {

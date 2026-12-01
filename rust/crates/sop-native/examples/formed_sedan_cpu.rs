@@ -31,7 +31,9 @@ fn main() -> anyhow::Result<()> {
     let formed = p.formed_sedan_cpu.map_err(anyhow::Error::msg)?;
     println!(
         "{}",
-        serde_json::json!({"base_cpu_bytes":p.bodies.retained_bytes(),"drivers_cpu_bytes":p.drivers.as_ref().map(|d|d.retained_bytes()).ok(),"formed":formed.readiness()})
+        serde_json::json!({"base_cpu_bytes":p.bodies.retained_bytes(),"drivers_cpu_bytes":p.drivers.as_ref().map(|d|d.retained_bytes()).ok(),"formed":formed.readiness(),
+            "formed_coupe_cpu_bytes":p.formed_coupe_cpu.as_ref().map(|coupe|coupe.retained_bytes()).ok(),
+            "formed_coupe_error":p.formed_coupe_cpu.as_ref().err()})
     );
     Ok(())
 }

@@ -59,6 +59,14 @@ touring wheels, tapered authored belly pan and genuine trim/lens geometry.
 It is **not GPU readiness**. The preformed live bank stays active until the new
 complete material family is prepared and ownership checked.
 
+The native cold loader now reads the exact `formed-coupe-v1.bin` sibling beside
+the existing near-traffic cache, verifies it against the actual `cars.glb` and
+`coupe-street.glb`, and retains its immutable CPU owner across GPU recovery.
+Missing/rejected input is a distinct Coupe cache error and leaves the authentic
+preformed body available. No new native launch flag or renderer activation is
+implied by this preparation. The shared loader example reports the additional
+CPU bytes/error; strict native all-target Clippy passes with this connection.
+
 The renderer leaf shares the actual near bank's 144 B pose
 storage/class range and registration resources, not copy a second cohort or
 advance another wheel clock. Camera80 and shared lighting/atmosphere group 3 stay

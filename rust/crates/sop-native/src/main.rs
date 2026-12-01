@@ -424,6 +424,8 @@ struct App {
     near_traffic_error: Option<String>,
     formed_sedan_source: Option<Arc<sop_world::models::formed_sedan::PreparedFormedSedan>>,
     formed_sedan_error: Option<String>,
+    formed_coupe_source: Option<Arc<sop_world::models::formed_coupe::PreparedFormedCoupe>>,
+    formed_coupe_error: Option<String>,
     bin_source: Option<Arc<native_bin_assets::Prepared>>,
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
@@ -4072,6 +4074,9 @@ impl App {
     fn near_traffic_status(&self) -> serde_json::Value {
         serde_json::json!({"requested":self.options.near_traffic_cache.is_some(),"cache_error":self.near_traffic_error,
             "prepared_cpu_bytes":self.near_traffic_source.as_ref().map(|p|p.retained_bytes()),
+            "formed_coupe":{"cache_error":self.formed_coupe_error,
+                "prepared_cpu_bytes":self.formed_coupe_source.as_ref().map(|source|source.retained_bytes()),
+                "ready":false},
             "formed_sedan":{"cache_error":self.formed_sedan_error,
                 "prepared_cpu_bytes":self.formed_sedan_source.as_ref().map(|p|p.retained_bytes()),
                 "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.formed_sedan_ready()),
@@ -5585,6 +5590,10 @@ impl ApplicationHandler<Event> for App {
                                 Ok(formed) => self.formed_sedan_source = Some(formed),
                                 Err(error) => self.formed_sedan_error = Some(error),
                             }
+                            match source.formed_coupe_cpu {
+                                Ok(formed) => self.formed_coupe_source = Some(formed),
+                                Err(error) => self.formed_coupe_error = Some(error),
+                            }
                             match source.drivers {
                                 Ok(drivers) => self.traffic_driver_source = Some(drivers),
                                 Err(error) => {
@@ -7037,6 +7046,8 @@ fn main() -> Result<()> {
         near_traffic_error: None,
         formed_sedan_source: None,
         formed_sedan_error: None,
+        formed_coupe_source: None,
+        formed_coupe_error: None,
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,
