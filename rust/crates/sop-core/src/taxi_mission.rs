@@ -22,6 +22,8 @@ pub const COURIER_BRIEFING: [&str; 2] = [
     "New here? Doesn’t matter. Fofr delivers anything, anywhere, and nobody asks how.",
     "Pick the parcel up at {from} and get it to {to}. On foot, by bike, by car: your business. Late is ours.",
 ];
+pub const FOOT_COURIER_BRIEFING: [&str; 1] =
+    ["The green arrow marks the sender. Once you have the parcel, follow it to the recipient."];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
     Taxi,
@@ -125,10 +127,14 @@ impl Selected {
     }
 }
 #[derive(Debug)]
+enum Recipe {
+    Places { from: Selected, to: Selected },
+    Pedestrian(crate::foot_courier::Walk),
+}
+#[derive(Debug)]
 pub struct Plan {
     family: Family,
-    from: Selected,
-    to: Selected,
+    recipe: Recipe,
     pub pay: f64,
     pub bonus: f64,
     pub pickup_limit: f64,
@@ -139,13 +145,35 @@ impl Plan {
         self.family
     }
     pub fn from(&self) -> &Place {
-        self.from.get()
+        match &self.recipe {
+            Recipe::Places { from, .. } => from.get(),
+            Recipe::Pedestrian(w) => w.sender(),
+        }
     }
     pub fn to(&self) -> &Place {
-        self.to.get()
+        match &self.recipe {
+            Recipe::Places { to, .. } => to.get(),
+            Recipe::Pedestrian(w) => w.recipient(),
+        }
+    }
+    pub fn pedestrian(&self) -> Option<&crate::foot_courier::Walk> {
+        match &self.recipe {
+            Recipe::Pedestrian(w) => Some(w),
+            _ => None,
+        }
+    }
+    pub fn briefing(&self) -> &[&str] {
+        match (self.family, self.pedestrian().is_some()) {
+            (Family::Taxi, _) => &BRIEFING,
+            (Family::Courier, false) => &COURIER_BRIEFING,
+            (Family::Courier, true) => &FOOT_COURIER_BRIEFING,
+        }
     }
     pub fn retained_bytes(&self) -> usize {
-        self.from.places.bytes + self.to.places.bytes
+        match &self.recipe {
+            Recipe::Places { from, to } => from.places.bytes + to.places.bytes,
+            Recipe::Pedestrian(w) => w.retained_bytes(),
+        }
     }
 }
 #[derive(Clone, Copy, Debug, Default)]
@@ -162,6 +190,7 @@ pub enum PassengerStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
     PassengerKnocked,
+    HandoffInterrupted,
     CarWreck,
     Away,
     Timeout,
@@ -185,10 +214,16 @@ pub trait Host<K: Copy + Eq> {
     fn pubs_standing(&mut self) -> Result<f64, Error> {
         Err(Error::Unready("no-needs job standing"))
     }
-    /// Prove the genuine classic branch. Source pedestrian Eye/handParcel is
-    /// separately unavailable, never an inferred None/fallback route.
+    /// Preflight the genuine requested Courier branch. Legacy hosts authorize
+    /// only classic here; native Foot Eye must prove its real required inputs.
     fn classic_courier(&mut self) -> Result<(), Error> {
         Err(Error::Unready("classic courier input"))
+    }
+    /// Legacy classic-only hosts preserve their explicit omitted foot branch.
+    /// A native Foot host must override this with the actual planner: unavailable
+    /// inputs are Err, while a genuine complete null preserves Source fallback.
+    fn courier_walk(&mut self) -> Result<Option<crate::foot_courier::Walk>, Error> {
+        Ok(None)
     }
     fn courier_tick(
         &mut self,
@@ -200,6 +235,28 @@ pub trait Host<K: Copy + Eq> {
     }
     fn courier_end(&mut self, _run: u64, _step: PassengerStep) -> Result<(), Error> {
         Err(Error::Unready("courier carry cleanup"))
+    }
+    fn courier_outcome(
+        &mut self,
+        run: u64,
+        step: PassengerStep,
+        plan: &Plan,
+    ) -> Result<Outcome<K>, Error> {
+        self.courier_tick(run, step, plan).map(|done| {
+            if done {
+                Outcome::Done { cargo: None }
+            } else {
+                Outcome::Pending
+            }
+        })
+    }
+    fn courier_plan_end(
+        &mut self,
+        run: u64,
+        step: PassengerStep,
+        _plan: &Plan,
+    ) -> Result<(), Error> {
+        self.courier_end(run, step)
     }
     /// Prove dialog/passenger/reward consumers before accepting/mutating a run.
     fn preflight_accept(&mut self, plan: &Plan, briefing: bool) -> Result<(), Error>;
@@ -551,11 +608,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                     host.passenger_tick(r.id, passenger(r.step, r.briefing), &r.plan, r.cargo, dt)?
                 }
                 Family::Courier => {
-                    if host.courier_tick(r.id, passenger(r.step, r.briefing), &r.plan)? {
-                        Outcome::Done { cargo: None }
-                    } else {
-                        Outcome::Pending
-                    }
+                    host.courier_outcome(r.id, passenger(r.step, r.briefing), &r.plan)?
                 }
             }
         };
@@ -672,11 +725,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             });
             if briefing {
                 let plan = &self.run.as_ref().expect("run").plan;
-                let lines = if plan.family == Family::Taxi {
-                    &BRIEFING
-                } else {
-                    &COURIER_BRIEFING
-                };
+                let lines = plan.briefing();
                 let dialog = host.begin_dialog(id, plan, lines)?;
                 self.run.as_mut().expect("run").dialog = Some(dialog);
             }
@@ -775,7 +824,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 };
                 match r.plan.family {
                     Family::Taxi => host.passenger_end(r.id, step)?,
-                    Family::Courier => host.courier_end(r.id, step)?,
+                    Family::Courier => host.courier_plan_end(r.id, step, &r.plan)?,
                 }
             }
         }
@@ -956,6 +1005,20 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
     host: &mut H,
     family: Family,
 ) -> Result<Option<Plan>, Error> {
+    if family == Family::Courier
+        && let Some(walk) = host.courier_walk()?
+    {
+        let d = walk.distance();
+        let pay = js_round((90. + d / 1000. * 220.) / 10.) * 10.;
+        return Ok(Some(Plan {
+            family,
+            recipe: Recipe::Pedestrian(walk),
+            pay,
+            bonus: js_round(pay * 0.5 / 10.) * 10.,
+            pickup_limit: 120.,
+            dropoff_limit: 90. + (d / 1.4).ceil(),
+        }));
+    }
     let mut work = 0;
     let Some(from) = select(
         host,
@@ -1004,8 +1067,7 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
         dropoff_limit,
         pay,
         bonus,
-        from,
-        to,
+        recipe: Recipe::Places { from, to },
     }))
 }
 

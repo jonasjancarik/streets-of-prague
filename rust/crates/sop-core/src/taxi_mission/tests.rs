@@ -19,6 +19,7 @@ struct TestHost {
     me: [f64; 2],
     speed: Option<f64>,
     classic: bool,
+    foot: Option<crate::foot_courier::Walk>,
 }
 impl TestHost {
     fn new() -> Self {
@@ -53,6 +54,7 @@ impl TestHost {
             me: [0., 0.],
             speed: None,
             classic: true,
+            foot: None,
         }
     }
 }
@@ -73,6 +75,28 @@ impl Host<u64> for TestHost {
             Ok(())
         } else {
             Err(Error::Unready("Source pedestrian Eye handoff"))
+        }
+    }
+    fn courier_walk(&mut self) -> Result<Option<crate::foot_courier::Walk>, Error> {
+        Ok(self.foot.take())
+    }
+    fn courier_outcome(
+        &mut self,
+        run: u64,
+        step: PassengerStep,
+        plan: &Plan,
+    ) -> Result<Outcome<u64>, Error> {
+        if plan.pedestrian().is_some() {
+            self.log.push(format!("handoff.tick:{step:?}"));
+            Ok(self.results.pop_front().unwrap_or(Outcome::Pending))
+        } else {
+            self.courier_tick(run, step, plan).map(|done| {
+                if done {
+                    Outcome::Done { cargo: None }
+                } else {
+                    Outcome::Pending
+                }
+            })
         }
     }
     fn courier_tick(&mut self, _: u64, step: PassengerStep, plan: &Plan) -> Result<bool, Error> {
@@ -108,14 +132,7 @@ impl Host<u64> for TestHost {
         Ok(self.burnt == Some(key))
     }
     fn begin_dialog(&mut self, run: u64, plan: &Plan, lines: &[&str]) -> Result<u64, Error> {
-        assert_eq!(
-            lines,
-            if plan.family() == Family::Taxi {
-                BRIEFING
-            } else {
-                COURIER_BRIEFING
-            }
-        );
+        assert_eq!(lines, plan.briefing());
         self.log.push("dialog.begin".into());
         Ok(run)
     }
@@ -148,6 +165,77 @@ impl Host<u64> for TestHost {
         self.log.push("wallet.earn".into());
         self.earn.push(json!({"what":e.what,"amount":e.amount,"balance":w.balance,"done":p.done,"earned":p.earned}))
     }
+}
+
+#[test]
+fn pedestrian_recipe_keeps_source_one_line_rates_and_failed_handoff_without_reward() {
+    use crate::{
+        foot_courier,
+        network::{Point, WalkGraph},
+    };
+    struct Foot;
+    impl foot_courier::Host for Foot {
+        fn preflight(&mut self, _: Point, _: f64) -> Result<(), Error> {
+            Ok(())
+        }
+        fn accessible(&mut self, _: Point, _: Point, _: i32) -> Result<bool, Error> {
+            Ok(true)
+        }
+        fn street(&mut self, _: Point) -> Result<Option<&str>, Error> {
+            Ok(None)
+        }
+        fn random(&mut self) -> Result<f64, Error> {
+            Ok(0.)
+        }
+    }
+    let mut graph = WalkGraph::default();
+    let batch=graph.add_batch(serde_json::from_value(json!([{"id":"foot","u":"a","v":"b","pts":[[0.,0.],[400.,0.]],"hw":"footway","width":1.,"name":"Actual footway"}])).unwrap()).unwrap();
+    let mut h = TestHost::new();
+    h.foot = foot_courier::plan(&graph, batch.edges(), [100., 0.], &mut Foot).unwrap();
+    let mut m = controller(0.);
+    m.enable_classic_courier_after_stop(0.).unwrap();
+    let input = Input {
+        vehicle: None,
+        car: None,
+        ..input()
+    };
+    m.key(Key::J, input, &mut h).unwrap();
+    let p = m.plan().unwrap();
+    assert_eq!(p.pedestrian().unwrap().distance(), 91.);
+    assert_eq!(
+        (p.pay, p.bonus, p.pickup_limit, p.dropoff_limit),
+        (110., 60., 120., 155.)
+    );
+    assert_eq!(p.briefing(), FOOT_COURIER_BRIEFING);
+    assert_eq!(p.briefing().len(), 1);
+    assert_eq!(
+        h.draws, 0,
+        "classic Picker must not run after real foot recipe"
+    );
+    m.key(Key::J, input, &mut h).unwrap();
+    assert_eq!(m.snapshot().step, Some(0));
+    h.dialog_done = true;
+    let mut wallet = Wallet::default();
+    m.update(0.1, input, &mut h, &mut wallet).unwrap();
+    assert_eq!(m.snapshot().step, Some(1));
+    h.results.push_back(Outcome::Done { cargo: None });
+    m.update(0.1, input, &mut h, &mut wallet).unwrap();
+    assert_eq!(m.snapshot().step, Some(2));
+    assert_eq!(m.courier_done(), Some(0.));
+    h.results
+        .push_back(Outcome::Failed(Failure::HandoffInterrupted));
+    m.update(0.1, input, &mut h, &mut wallet).unwrap();
+    assert_eq!(m.snapshot().state, State::Idle);
+    assert_eq!(wallet.balance, 10000.);
+    assert_eq!(m.progress().failed, 1.);
+    assert_eq!(m.progress().earned, 0.);
+    assert_eq!(m.courier_done(), Some(0.));
+    assert!(
+        m.events()
+            .any(|e| *e == Event::Failed(Failure::HandoffInterrupted))
+    );
+    assert!(h.earn.is_empty());
+    drop(graph.release(batch).unwrap());
 }
 
 #[test]

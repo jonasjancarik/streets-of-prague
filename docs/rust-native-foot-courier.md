@@ -42,6 +42,17 @@ uses the existing `source_passenger_release`: time zero, same actor/lease, no
 retirement or resurrection of a Down person. These are shared actor operations;
 native reservations, presentation admission and E wiring remain required.
 
+The shared Courier scheduler retains the non-Clone walking receipt in its
+private recipe. `Plan::pedestrian()` distinguishes that recipe from a genuine
+classic fallback; existing `from()`/`to()` remain the real two contact spots.
+`Plan::briefing()` returns the actual recipe text: one pedestrian line, two for
+classic Courier/Taxi. The foot recipe uses Source travelled distance for pay,
+120s pickup and `90 + ceil(distance/1.4)` delivery. New `courier_outcome` and
+`courier_plan_end` Host seams retain old classic implementations by delegation
+while permitting genuine contact failure/cleanup. `HandoffInterrupted` is the
+Source Down-contact outcome, not a fictional passenger injury or successful
+exchange. Native UI and actor integration are still required before admission.
+
 The intended ordinary check uses a genuine same-map foot save, Eye view,
 J/accept/one-line briefing, actual walking directions to the sender, E pickup,
 the real connected neighbourhood walk and recipient E. It then verifies the

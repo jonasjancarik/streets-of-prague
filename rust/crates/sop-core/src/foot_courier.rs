@@ -32,6 +32,9 @@ impl Walk {
     pub fn distance(&self) -> f64 {
         self.distance
     }
+    pub fn retained_bytes(&self) -> usize {
+        OUTPUT_BYTES
+    }
 }
 
 pub trait Host {
