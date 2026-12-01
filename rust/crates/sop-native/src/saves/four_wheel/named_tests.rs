@@ -8,16 +8,10 @@ use sop_app::persistence::{self, FileStorage, SavePatch, Storage};
 use sop_core::play::Ground;
 use std::{path::PathBuf, sync::Arc};
 const NAME: &str = "Schade|Vexa|1.5 T";
-fn game(name: &str) -> Game {
+fn game(class: FourWheelClass, name: &str) -> Game {
     let mut g = Game::default();
     g.driving = true;
-    g.car = Car::from_profile(
-        profile(FourWheelClass::Suv, Some(name)).unwrap(),
-        1.,
-        -179.,
-        0.7,
-    )
-    .unwrap();
+    g.car = Car::from_profile(profile(class, Some(name)).unwrap(), 1., -179., 0.7).unwrap();
     g.car.damage = 8.5;
     g
 }
@@ -33,7 +27,7 @@ fn capture(g: &Game, base: Option<Arc<SaveData>>) -> SaveData {
             &progress(),
             Descriptor {
                 key: 91,
-                class: FourWheelClass::Suv,
+                class: g.car.four_wheel().unwrap().class,
                 paint: "#12AbEF",
             },
         )
@@ -54,24 +48,34 @@ impl Ground for Floor {
 }
 #[test]
 fn all_seven_source_named_suvs_capture_undefined_ram_and_restore_exact_profiles() {
+    captures(FourWheelClass::Suv, "suv", 7, NAME);
+}
+#[test]
+fn all_three_source_named_estates_capture_undefined_ram_and_restore_exact_profiles() {
+    captures(
+        FourWheelClass::Estate,
+        "estate",
+        3,
+        "Schade|Avanta Kombi|1.4 T",
+    );
+}
+fn captures(class: FourWheelClass, id: &str, expected: usize, first: &str) {
     let profiles: Vec<_> = vehicle::profiles()
-        .filter(|p| {
-            p.class == FourWheelClass::Suv && p.variant.as_ref().is_some_and(|v| v.id == "suv")
-        })
+        .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id == id))
         .collect();
-    assert_eq!(profiles.len(), 7);
-    assert_eq!(profiles[0].variant.as_ref().unwrap().name, NAME);
+    assert_eq!(profiles.len(), expected);
+    assert_eq!(profiles[0].variant.as_ref().unwrap().name, first);
     let root = root();
     let mut store = FileStorage::open(&root).unwrap();
     for p in profiles {
         let name = p.variant.as_ref().unwrap().name.as_str();
-        let g = game(name);
+        let g = game(class, name);
         let data = capture(&g, None);
-        // Actual Car('suv') + actual main.capture executed for each of these seven names.
+        // Actual Car constructor + main.capture executed for each admitted source name.
         assert_eq!(
             data.field_value(&["car"]).unwrap(),
             Some(
-                json!({"type":"suv","paint":"#12AbEF","variant":name,"damage":8.5,"broken":0,"blows":[]})
+                json!({"type":id,"paint":"#12AbEF","variant":name,"damage":8.5,"broken":0,"blows":[]})
             )
         );
         let data = Arc::new(
@@ -91,7 +95,7 @@ fn all_seven_source_named_suvs_capture_undefined_ram_and_restore_exact_profiles(
         let raw = persistence::encode(&saved).unwrap();
         store.set_item("save:hand:1", &raw).unwrap();
         let r = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
-        assert_eq!(r.owned_four_wheel_class(), Some(FourWheelClass::Suv));
+        assert_eq!(r.owned_four_wheel_class(), Some(class));
         let target = r.target;
         let fresh = Game::default();
         let original = serde_json::to_value(&fresh.car).unwrap();
@@ -117,9 +121,20 @@ fn all_seven_source_named_suvs_capture_undefined_ram_and_restore_exact_profiles(
 }
 #[test]
 fn suv_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+    refusals(FourWheelClass::Suv, "suv", NAME);
+}
+#[test]
+fn estate_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+    refusals(
+        FourWheelClass::Estate,
+        "estate",
+        "Schade|Avanta Kombi|1.4 T",
+    );
+}
+fn refusals(class: FourWheelClass, id: &str, first: &str) {
     let root = root();
     let mut store = FileStorage::open(&root).unwrap();
-    let source = capture(&game(NAME), None);
+    let source = capture(&game(class, first), None);
     let old_auto = persistence::encode(
         &source
             .patched([SavePatch::set(&["car"], json!(null))])
@@ -130,13 +145,11 @@ fn suv_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto
     let mut variants = vec![None, Some("Schade|Vexa|missing".to_owned())];
     variants.extend(
         vehicle::profiles()
-            .filter(|p| {
-                p.class == FourWheelClass::Suv && p.variant.as_ref().is_some_and(|v| v.id != "suv")
-            })
+            .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id != id))
             .map(|p| Some(p.variant.unwrap().name)),
     );
     for name in variants {
-        assert!(profile(FourWheelClass::Suv, name.as_deref()).is_err());
+        assert!(profile(class, name.as_deref()).is_err());
         let data = source
             .patched([SavePatch::set(&["car", "variant"], json!(name))])
             .unwrap();
@@ -162,7 +175,7 @@ fn suv_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto
             fixture["legacy_raw"].as_str().unwrap(),
         )])
         .unwrap();
-    let mut g = game(NAME);
+    let mut g = game(class, first);
     g.car
         .restore_dents(super::super::damage::read(&damaged).unwrap())
         .unwrap();

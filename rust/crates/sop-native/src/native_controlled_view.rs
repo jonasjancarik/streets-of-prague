@@ -196,6 +196,7 @@ mod tests {
             FourWheelClass::Sedan,
             FourWheelClass::Van,
             FourWheelClass::Suv,
+            FourWheelClass::Estate,
         ] {
             actual_motion_for_class(class);
         }

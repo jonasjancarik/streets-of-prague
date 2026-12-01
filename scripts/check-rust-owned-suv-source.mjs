@@ -4,6 +4,9 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import ts from 'typescript';
 import {loadModels,carModule as C} from './offline-city.mjs';
+const option=process.argv.slice(2);assert(option.length<=1&&option.every(a=>/^--class=(suv|estate)$/.test(a)),'optional --class=suv|estate only');
+const kind=option[0]?.slice(8)??'suv';
+const expected={suv:{count:7,first:'Schade|Vexa|1.5 T'},estate:{count:3,first:'Schade|Avanta Kombi|1.4 T'}}[kind];
 await loadModels();
 const source=readFileSync(new URL('../src/main.ts',import.meta.url),'utf8');
 const ast=ts.createSourceFile('main.ts',source,ts.ScriptTarget.Latest,true);
@@ -19,18 +22,18 @@ function car(n){
 }
 car(capture);assert.ok(expression,'actual source capture.car');
 const encode=new Function('c',`return JSON.stringify(${expression.getText(ast)})`);
-const variants=C.VARIANTS.suv.filter(v=>v.id==='suv');
-assert.equal(variants.length,7);
-assert.equal(`${variants[0].make}|${variants[0].model}|${variants[0].engine}`,'Schade|Vexa|1.5 T');
+const variants=C.VARIANTS[kind].filter(v=>v.id===kind);
+assert.equal(variants.length,expected.count);
+assert.equal(`${variants[0].make}|${variants[0].model}|${variants[0].engine}`,expected.first);
 const cases=[];
 for(const v of variants){
   let draws=0;
-  const c=new C.Car('suv',()=>{draws++;return .5},1,-179,.7,'#12AbEF');
+  const c=new C.Car(kind,()=>{draws++;return .5},1,-179,.7,'#12AbEF');
   const name=`${v.make}|${v.model}|${v.engine}`;
   c.setVariant(name);c.damage=8.5;
   assert.equal(draws,2);assert.equal(c.ram,undefined);
   const raw=encode(c);
-  assert.deepEqual(JSON.parse(raw),{type:'suv',paint:'#12AbEF',variant:name,damage:8.5,broken:0,blows:[]});
+  assert.deepEqual(JSON.parse(raw),{type:kind,paint:'#12AbEF',variant:name,damage:8.5,broken:0,blows:[]});
   cases.push({name,draws,raw});
 }
 const hashes=Object.fromEntries(['src/main.ts','src/car.ts'].map(p=>[p,createHash('sha256').update(readFileSync(new URL('../'+p,import.meta.url))).digest('hex')]));

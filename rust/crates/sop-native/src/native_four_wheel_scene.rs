@@ -111,7 +111,10 @@ pub fn prepare<G: Ground, H: Ground>(
     ensure!(
         matches!(
             requested_class,
-            FourWheelClass::Sedan | FourWheelClass::Van | FourWheelClass::Suv
+            FourWheelClass::Sedan
+                | FourWheelClass::Van
+                | FourWheelClass::Suv
+                | FourWheelClass::Estate
         ),
         "owned four-wheel class is not admitted"
     );

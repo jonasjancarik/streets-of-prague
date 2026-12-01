@@ -194,6 +194,11 @@ fn actual_base_van_owns_one_lease_matching_cabin_and_original_hatch_before_exact
 fn actual_named_suv_owns_one_lease_matching_cabin_and_original_hatch_before_exact_auto() {
     actual_cold_scene(FourWheelClass::Suv, Some("Schade|Vexa|1.5 T"));
 }
+#[test]
+#[ignore = "requires actual Prague assets and SOP_NEAR_TRAFFIC_CACHE; CPU only"]
+fn actual_named_estate_owns_one_lease_matching_cabin_and_original_hatch_before_exact_auto() {
+    actual_cold_scene(FourWheelClass::Estate, Some("Schade|Avanta Kombi|1.4 T"));
+}
 fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     let a = assets();
     let (root, raw, old_auto) = source_for(class, variant);
