@@ -34,7 +34,7 @@ pub struct StreamView {
 }
 pub struct Streaming {
     pub cache: Cache<PreparedTile>,
-    pub coverage: Coverage,
+    pub coverage: Arc<Coverage>,
     pub navigation: crate::navigation::Navigation,
     route_interest: crate::native_route_interest::Planner,
     route_epoch: Option<u64>,
@@ -59,6 +59,7 @@ pub struct Streaming {
     wire_backpressure: Option<&'static str>,
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
     upgrades: r1_upgrade::State,
+    map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
 impl Drop for Streaming {
     fn drop(&mut self) {
@@ -308,14 +309,22 @@ impl Streaming {
             "catalogue_error":self.bin_catalogue_error,
             "catalogue_bytes":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.retained_bytes()),
             "catalogue_rows":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.mapped_bins()),
+            "survey_rows":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.survey_rows()),
+            "map_scope":self.map_scope.as_ref().map(|scope|scope.status()),
             "retained_tile_bytes":bytes,"instances":instances,"tiles":rows})
     }
+    #[allow(dead_code,reason="Legacy unrequested physics constructor remains available")]
     pub fn new(
         seed: PreparedTile,
         location: &str,
         facade_cache: Option<&str>,
         trace: Arc<Trace>,
     ) -> Result<Self> {
+        Self::new_with_physics(seed,location,facade_cache,trace,false)
+    }
+    pub fn new_with_physics(
+        seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,
+    )->Result<Self> {
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
         let bin_catalogue = seed.bin_catalogue().cloned();
@@ -323,15 +332,18 @@ impl Streaming {
             .is_none()
             .then(|| seed.bins.as_ref().err().cloned())
             .flatten();
-        let coverage = Coverage::new(&index);
+        let coverage = Arc::new(Coverage::new(&index));
         let mut cache = Cache::new(Budget {
             tiles: 49,
             jobs: 2,
             cpu_bytes: 768 * 1024 * 1024,
             gpu_bytes: 512 * 1024 * 1024,
         })?;
-        let bin_catalogue_charge = bin_catalogue
-            .as_ref()
+        let map_scope=if physics {
+            Some(crate::native_physics_main::MapScope::prepare(index.clone(),coverage.clone(),sources.clone(),
+                bin_catalogue.clone().ok_or_else(||anyhow::anyhow!("R1 mapped catalogue unavailable: {:?}",bin_catalogue_error))?,&cache)?)
+        }else{None};
+        let bin_catalogue_charge = bin_catalogue.as_ref().filter(|_|!physics)
             .map(|catalogue| {
                 cache
                     .reserve_temporary_cpu(catalogue.retained_bytes())
@@ -392,8 +404,10 @@ impl Streaming {
             wire_backpressure: None,
             physics_jobs: BTreeMap::new(),
             upgrades: Default::default(),
+            map_scope,
         })
     }
+    pub fn physics_map_scope(&self)->Option<&Arc<crate::native_physics_main::MapScope>>{self.map_scope.as_ref()}
     pub fn physics_tile_complete(&mut self,ticket:Ticket) {self.physics_jobs.remove(&ticket);}
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
@@ -549,6 +563,7 @@ impl Streaming {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
+            let map_scope=self.map_scope.clone();
             let permit=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_)|*t==ticket)).and_then(Option::take).map(|(_,permit)|permit);
             anyhow::ensure!(capture==permit.is_some(),"R1 capture reservation mismatch");
             let cancel=capture.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
@@ -558,14 +573,16 @@ impl Streaming {
                     let mut bytes=if capture {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
                     if let Some(cache)=facades {bytes.fetch_facades(&*cache,&*source).await;}
                     let trace=source.trace.clone();
-                    tokio::task::spawn_blocking(move|| {
+                    let build_scope=map_scope.clone();
+                    let (result,_build_scope)=tokio::task::spawn_blocking(move|| {
                         let begin=Instant::now();
                         let result=if capture {bytes.build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||false)};
-                        trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));result
-                    }).await?
+                        trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));(result,build_scope)
+                    }).await?;
+                    result
                 }.await;
                 let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
-                let event=if let Some(permit)=permit {Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new(ticket,result,permit)))}else{Event::StreamTile(ticket,result)};
+                let event=if let Some(permit)=permit {Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope)))}else{Event::StreamTile(ticket,result,map_scope)};
                 let _=proxy.send_event(event);
             });
         }

@@ -1,5 +1,6 @@
 //! R1 host owner: one CPU scene, real prepared sources and bounded cook work.
 //! No renderer, IO, gameplay RNG or alternate movement implementation.
+use super::MapScope;
 use super::clock::FixedClock;
 use crate::native_physics::{CookLimits, Cooked, HatchProxy, LegacyHatchRole, Scene, bins};
 use anyhow::{Context, Result, ensure};
@@ -19,8 +20,8 @@ use std::sync::{
 #[path = "enabled/tests.rs"]
 mod tests;
 
+#[cfg(test)]
 const HOME: TileId = TileId(2, 1);
-const ROWS: [u32; 2] = [905, 906];
 const SCENE_RESERVATION: usize = 64 * 1024 * 1024;
 const SHAPES: usize = SCENE_RESERVATION - 1024 * 1024;
 // Logical topology/converted buffers plus bounded host records. Backend opaque
@@ -43,6 +44,7 @@ pub struct Work {
     cancel: Arc<AtomicBool>,
     _pin: TemporaryCpu,
     _scene_charge: Arc<TemporaryCpu>,
+    _map_scope: Arc<MapScope>,
 }
 pub struct Finished {
     key: Key,
@@ -50,6 +52,7 @@ pub struct Finished {
     result: Result<Cooked, String>,
     _pin: TemporaryCpu,
     _scene_charge: Arc<TemporaryCpu>,
+    _map_scope: Arc<MapScope>,
 }
 impl Work {
     pub fn key(&self) -> Key {
@@ -66,6 +69,7 @@ impl Work {
             result,
             _pin: self._pin,
             _scene_charge: self._scene_charge,
+            _map_scope: self._map_scope,
         }
     }
 }
@@ -76,7 +80,10 @@ pub struct State {
     scene: Option<Scene>,
     assets: Option<Arc<bins::Assets>>,
     map: Option<Arc<MapIndex>>,
-    coverage: Option<Coverage>,
+    coverage: Option<Arc<Coverage>>,
+    map_scope: Option<Arc<MapScope>>,
+    home: Option<TileId>,
+    home_rows: Vec<u32>,
     _charge: Option<Arc<TemporaryCpu>>,
     required: Vec<Demand>,
     nearby: Option<NearbyTiles>,
@@ -107,6 +114,9 @@ impl State {
             assets: None,
             map: None,
             coverage: None,
+            map_scope: None,
+            home: None,
+            home_rows: Vec::new(),
             _charge: None,
             required: Vec::new(),
             nearby: None,
@@ -195,7 +205,7 @@ impl State {
         Ok(())
     }
     pub fn capture_required(&self, tile: TileId) -> bool {
-        self.requested && (tile == HOME || self.required.iter().any(|d| d.tile == tile))
+        self.requested && (Some(tile) == self.home || self.required.iter().any(|d| d.tile == tile))
     }
     pub fn reset(&mut self) {
         // A cancelled worker still occupies a real shared job slot until its
@@ -211,7 +221,7 @@ impl State {
     pub fn configure(
         &mut self,
         epoch: u64,
-        index: Arc<MapIndex>,
+        scope: Arc<MapScope>,
         model: Arc<PreparedBins>,
         car: &Car,
         role: LegacyHatchRole,
@@ -221,24 +231,64 @@ impl State {
             return Ok(());
         }
         ensure!(epoch > 0, "R1 invalid scene epoch");
+        ensure!(
+            scope.uses_cache(cache),
+            "R1 shared map belongs to foreign cache"
+        );
+        let index = scope.index().clone();
         if self.epoch == epoch && self.scene.is_some() {
             ensure!(
                 self.map.as_ref().is_some_and(|m| Arc::ptr_eq(m, &index))
+                    && self
+                        .map_scope
+                        .as_ref()
+                        .is_some_and(|m| Arc::ptr_eq(m, &scope))
                     && self.assets.as_ref().is_some_and(|a| a.owns(&model)),
                 "R1 changed scene/source owner"
             );
             return Ok(());
         }
+        let home = scope
+            .coverage()
+            .at([car.x, car.y])
+            .context("R1 supported original Hatch outside actual map")?;
+        let resident = cache
+            .resident(home)
+            .context("R1 actual Home is not resident")?;
+        let tile = resident
+            .payload
+            .as_ref()
+            .context("R1 actual Home World unavailable")?;
+        let source = tile
+            .physics
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("R1 actual Home source: {e}"))?
+            .as_ref()
+            .context("R1 actual Home source capture absent")?;
+        source.check_world(&index, &tile.world, home, tile.source_digest)?;
+        let receipt = tile
+            .bins
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("R1 actual Home bins: {e}"))?
+            .as_ref()
+            .context("R1 actual Home mapped bins absent")?;
         ensure!(
-            index.area == "ujezd" && index.tiles.iter().any(|t| t[0] == HOME.0 && t[1] == HOME.1),
-            "R1 first mapped-bin qualification requires real Ujezd2_1"
+            receipt.owns(&tile.world, &scope._catalogue),
+            "R1 actual Home catalogue owner differs"
         );
+        ensure!(
+            receipt.instances().len() <= 32,
+            "R1 actual Home eligible bin count exceeds32"
+        );
+        let mut home_rows = Vec::new();
+        home_rows.try_reserve_exact(receipt.instances().len())?;
+        home_rows.extend(receipt.instances().iter().map(|r| r.row));
         // All actual consumers preflight before replacing the old CPU owner.
-        // Two pin grids plus conservative cold Coverage tree/owner records.
+        // The global map/Coverage are shared and separately charged. The actual
+        // Scene pin grid and bounded body/chunk/host records stay inside64MiB.
         let records = (index.cols as usize)
             .checked_mul(index.rows as usize)
-            .and_then(|n| n.checked_mul(2))
-            .and_then(|n| n.checked_add(index.tiles.len().checked_mul(256)?))
+            .and_then(|n| n.checked_add(64 * 1024))
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;
         ensure!(records <= 1024 * 1024, "R1 owner-record reservation limit");
@@ -246,6 +296,9 @@ impl State {
             .reserve_temporary_cpu(SCENE_RESERVATION)
             .context("R1 shared CPU reservation unavailable")?;
         let assets = Arc::new(bins::Assets::prepare(model)?);
+        for &row in &home_rows {
+            bins::Seed::from_receipt(receipt.clone(), row, &assets)?;
+        }
         let mut scene = Scene::new(
             epoch,
             index.clone(),
@@ -266,10 +319,25 @@ impl State {
         failed.try_reserve_exact(64)?;
         let mut last_knocks = Vec::new();
         last_knocks.try_reserve_exact(32)?;
+        let actual_records = std::mem::size_of::<Self>()
+            + scene.status().owned_bytes
+            + assets.owned_bytes()
+            + nearby.retained_bytes()
+            + required.capacity() * std::mem::size_of::<Demand>()
+            + failed.capacity() * std::mem::size_of::<Ticket>()
+            + home_rows.capacity() * std::mem::size_of::<u32>()
+            + last_knocks.capacity() * std::mem::size_of::<crate::native_physics::Knock>();
+        ensure!(
+            actual_records + 128 * 1024 <= records,
+            "R1 actual owner records exceed reserved category"
+        );
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release);
         }
-        self.coverage = Some(Coverage::new(&index));
+        self.coverage = Some(scope.coverage().clone());
+        self.map_scope = Some(scope);
+        self.home = Some(home);
+        self.home_rows = home_rows;
         self.scene = Some(scene);
         self.assets = Some(assets);
         self.map = Some(index);
@@ -285,7 +353,7 @@ impl State {
         self.support_unready = false;
         self.last_knocks = last_knocks;
         self.clock = Default::default();
-        self.add_demand(HOME)?;
+        self.add_demand(home)?;
         Ok(())
     }
     fn add_demand(&mut self, tile: TileId) -> Result<()> {
@@ -313,7 +381,7 @@ impl State {
         // CPU cook completion/synchronize must not release it during recovery.
         self.support_unready = false;
         self.required.clear();
-        self.add_demand(HOME)?;
+        self.add_demand(self.home.context("R1 Home owner absent")?)?;
         let scene = self.scene.as_ref().unwrap();
         for d in scene.support_demands() {
             if !self.required.iter().any(|old| old.tile == d.tile) {
@@ -370,7 +438,7 @@ impl State {
             anyhow::bail!("{e}");
         }
         if let Some(tile) = cache
-            .resident(HOME)
+            .resident(self.home.context("R1 Home owner absent")?)
             .and_then(|r| r.payload.as_ref().map(|p| (r.ticket, p)))
         {
             let (ticket, tile) = tile;
@@ -388,7 +456,7 @@ impl State {
                     .as_ref()
                     .context("R1 mapped-bin catalogue unrequested")?;
                 let assets = self.assets.as_ref().unwrap();
-                for row in ROWS {
+                for &row in &self.home_rows {
                     if !self
                         .scene
                         .as_ref()
@@ -408,7 +476,7 @@ impl State {
             }
         }
         self.ready = self.sources_ready(cache)
-            && ROWS.iter().all(|row| {
+            && self.home_rows.iter().all(|row| {
                 self.scene
                     .as_ref()
                     .unwrap()
@@ -497,6 +565,7 @@ impl State {
                 cancel,
                 _pin: pin,
                 _scene_charge: self._charge.as_ref().unwrap().clone(),
+                _map_scope: self.map_scope.as_ref().unwrap().clone(),
             }));
         }
         Ok(None)
@@ -664,6 +733,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

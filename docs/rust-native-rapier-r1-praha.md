@@ -1,0 +1,117 @@
+# R1 actual Praha Home admission
+
+This continues the [genuine TIN preparation](rust-native-rapier-r1-tin.md) into a
+runnable native profile: a supported original Hatch, actual Home52_61 and its
+two eligible mapped bins. Rapier exclusively moves detached props; the legacy
+Hatch remains the temporary kinematic proxy. R2 driving, tunnels, other prop
+families, general damage/contact/audio events and full R1 completion remain open.
+
+Home is derived from the actual already-supported original Hatch, not a map name,
+fixed tile or row whitelist. The exact resident sealed World/IR/digest and mapped
+receipt must share the same MapIndex/Catalogue. Every eligible Home row is admitted
+in source order; more than32 refuses before scene replacement. Actual Praha
+Home rows are16071/16072. Source-rejected row15766 remains absent. Zero genuine
+rows may form a source-absent profile, but cannot satisfy this contact observer.
+Required future footprint tiles still need real sealed producers/cooked shapes;
+unsupported tunnels or bounded refusals hold/refuse before gameplay advances.
+
+## Shared sources and asynchronous pins
+
+Streaming and physics share the SAME immutable `Arc<Coverage>` and membership
+order. A single `MapScope` holds the actual MapIndex, Coverage, landmark context
+and Catalogue and reserves their buffers against the existing cache. MapIndex
+accounting measures every Vec/String capacity, not its encoded JSON size.
+Coverage retains its existing BTree; its node allowance is explicitly conservative.
+No second city-wide tree is created. Scene pin-grid and bounded owner records
+stay inside its existing1 MiB record category/64 MiB total reservation.
+
+Actual live shared source charge is3,205,293 B:
+
+| Source owner | Bytes |
+| --- | ---: |
+| MapIndex actual capacities and Arc header | 1,204,589 |
+| Coverage conservative bound and Arc header | 1,868,240 |
+| Catalogue owner and Arc header | 131,192 |
+| Landmark source owner and Arc header | 1,168 |
+| MapScope owner/Arc records | remaining104 |
+
+Cook, tile and upgrade worker/result/candidate envelopes retain MapScope through
+stale completion, refusal, cancellation and actual payload destruction. Same-cache
+identity rejects a result from another cache, even with equal ticket numbers.
+Logical scene resets reuse the live Streaming source owner; GPU replacement
+does not recreate it. Restore/hospital workers retain the same source scope and
+Coverage Arc while their consumed collision snapshot is alive.
+
+Existing FootShade and wire workers can independently pin World after Streaming
+is gone. Their existing temporary allowances now include the actual escaping
+MapIndex allocation; navigation metadata reserves its actual index pin beside
+the existing worker reservation within the SAME128 MiB GraphBudget. This is
+deliberately conservative overlap while a live MapScope also exists, not a claim
+that the index is charged exactly once across all simultaneous worker owners.
+No budget field was inserted into MapIndex and no global registry was introduced.
+
+Scene64 MiB, shapes63 MiB maximum, tile96 MiB, capture worker384 MiB, cache768 MiB,
+jobs2, GraphBudget128 MiB and GPU512 MiB remain unchanged. The captured input
+category now explicitly includes actual MapIndex capacities inside its existing
+48 MiB share of the336 MiB capture recipe. Optional surface preparation keeps its
+existing phase/lifetime checks. No default geometry/support/material was changed.
+
+## Whole map furniture evidence
+
+The source lamp-survey admission is separated from the furniture point limit.
+Praha has168,136 lamps and63,946 furniture points. The existing65,536 furniture
+limit and64 MiB preparation budget remain. The whole lamp stream is bounded at
+2 MiB encoded,262,144 rows and2,359,300 B decoded (plus one read sentinel). ALL
+declared coordinates are validated, including the final actual row, and the
+complete original encoded stream is hashed. No subset/truncation/false absence
+enables furniture. No lamp geometry is manufactured by this admission.
+
+## Existing complete fine-cache CPU result
+
+The immutable portable artifact is used read-only:
+`.codex-attachments/portable-praha-20261201-27f3/Streets of Prague (native 27f3) & Praha/assets/native/facades`.
+Its complete `tiles/52_61.facades.bin` is16,776,848 B, SHA-256
+`2256fa50bbf449c14787353e5d3fa4fc3bf8889aa9b3eafde65f0c9bb8bed047`.
+Actual authenticated `build_r1` with catalogue retains64,248,103 B, below96 MiB.
+No selected-parent subset or replacement cache was generated. Without fine
+facades the same packet is24,801,695 B. Both cook to the same32,441,888 B shape
+reservation,9 layers/100,758 indexed vertices/107,690 triangles and538 explicit
+degenerates. The admitted CPU Scene has2 props,34,883 B owned records and0 steps.
+These are CPU preparation/ownership results, not visible-contact acceptance.
+
+## Practical run owned by Root
+
+`node scripts/rust-rapier-praha-smoke.mjs --self-test` launches nothing. The real
+runner takes `--binary=FILE`, optional `--seed-profile=DIR --seed-slot=hand:N` and
+`--facade-cache=DIR`. Defaults use the genuine saved Praha foot seed at
+`docs/evidence/rust-map-seed/1796120036036-47364/profile`, slot
+`hand:1796120040582`. Its raw JSON/GEO/area/week-clock remain unchanged in a fresh
+isolated profile; the Source validator runs before launch. The facade packet is
+authenticated against the actual selected index/TIN/initial-tile inputs.
+
+The runner reuses the already qualified Zborovská→Petřínská geographic driving
+and pedestrian review waypoints, reprojected from the original Újezd reference
+into Praha's real projection. CPU checks require all points/target rows inside
+actual52_61. These are practical ordinary-control waypoints, not a new navigation
+route or a claim that two map builds are geometrically identical. Real collision,
+support, source limits and obstruction failure remain authoritative; no Place,
+heading/velocity/clock patch or mission reroll is available.
+
+The owned child uses confirmed JSON port, exclusive game lock, real1/60 fixed
+steps, muted5 Hz rendering, immutable binary/data/source hashes and bounded
+cleanup/evidence. It performs ordinary walking/E/timed Hatch entry, the existing
+three-point turn, real mapped contact, ordinary retreat, natural sleep, pause,
+initial/mid GPU recovery, pedestrian Eye/TPV/top, Source F5/menu load and fresh
+process reconstruction. Logical Source load reconstructs standing bins; Rapier
+poses are not invented as save data. Visible fidelity and actual route/contact
+success still require Root's serialized run and image review. No lane game/GPU
+or performance run was made.
+
+Validation:22 native physics/host cases,4 existing wire lifetime cases,7
+Navigation metadata/generation cases,2 upgrade-owner cases and the existing
+actual FootShade publication/reset/pre-replace case pass. Strict native
+all-target Clippy passes with and without `rapier-physics`; app/render Wasm,
+observer syntax and both existing/new R1 CPU self-checks pass. The complete
+portable fine packet was additionally tested via `SOP_R1_PRAHA_FACADE_CACHE`
+against the real `actual_praha_home` host case. None is a live contact or image
+acceptance for the new map profile.

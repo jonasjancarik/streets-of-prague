@@ -274,7 +274,10 @@ impl Navigation {
         else {
             return Ok(None);
         };
-        let memory = match self.budget.reserve_memory(WORKER_BYTES) {
+        // The metadata event can retain index after live Streaming is gone.
+        // Keep this actual pin charged through Work/Finished stale destruction.
+        let map_pin=self.metadata.index.as_ref().expect("reconciled map").retained_bytes()?+2*std::mem::size_of::<usize>();
+        let memory = match self.budget.reserve_memory(WORKER_BYTES.checked_add(map_pin).ok_or_else(||anyhow::anyhow!("metadata map pin overflow"))?) {
             Ok(m) => m,
             Err(_) => {
                 self.metadata.backpressure = true;

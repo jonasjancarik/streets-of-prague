@@ -15,6 +15,11 @@ mod rigid;
 pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 65536;
+// The source survey authenticates ALL lamp rows, independently of the furniture
+// catalogue count. Praha has168136 lamps but only63946 furniture points.
+const MAX_SURVEY_ROWS: usize = 262_144;
+const MAX_SURVEY_ENCODED: usize = 2 * 1024 * 1024;
+const MAX_SURVEY_DECODED: usize = 4 + MAX_SURVEY_ROWS * 9;
 const MAX_BINS: usize = 1024;
 const MAX_PREP: usize = 64 * 1024 * 1024;
 #[derive(Clone, Copy)]
@@ -29,6 +34,7 @@ pub struct Catalogue {
     rows: Vec<Row>,
     hash: [u8; 32],
     survey_hash: [u8; 32],
+    survey_rows: usize,
 }
 #[derive(Deserialize)]
 struct RawCatalogue {
@@ -64,22 +70,23 @@ impl Catalogue {
     /// survey is authenticated/validated once, not used as invented lamp geometry.
     pub fn decode(index: Arc<MapIndex>, json: &[u8], survey: &[u8]) -> Result<Self> {
         json_preflight(json, 4 * 1024 * 1024)?;
-        ensure!(survey.len() <= 1024 * 1024, "bin lamp survey encoded cap");
+        ensure!(survey.len() <= MAX_SURVEY_ENCODED, "bin lamp survey encoded cap");
         let mut decoded = Vec::new();
+        decoded.try_reserve_exact(MAX_SURVEY_DECODED+1)?;
         if survey.starts_with(&[31, 139, 8]) {
             flate2::read::GzDecoder::new(survey)
-                .take((4 + MAX_ROWS * 9 + 1) as u64)
+                .take((MAX_SURVEY_DECODED + 1) as u64)
                 .read_to_end(&mut decoded)?;
         } else {
-            ensure!(survey.len() <= 4 + MAX_ROWS * 9, "bin lamp survey cap");
+            ensure!(survey.len() <= MAX_SURVEY_DECODED, "bin lamp survey cap");
             decoded.extend_from_slice(survey);
         }
         ensure!(decoded.len() >= 4, "bin source lamp survey absent");
         let count = u32::from_le_bytes(decoded[..4].try_into()?) as usize;
         ensure!(
-            count <= MAX_ROWS
+            count <= MAX_SURVEY_ROWS
                 && 4 + count * 9 <= decoded.len()
-                && decoded.len() <= 4 + MAX_ROWS * 9,
+                && decoded.len() <= MAX_SURVEY_DECODED,
             "bin source lamp survey layout"
         );
         ensure!(
@@ -128,6 +135,7 @@ impl Catalogue {
             rows,
             hash: sha256(json),
             survey_hash: sha256(survey),
+            survey_rows: count,
         })
     }
     pub fn retained_bytes(&self) -> usize {
@@ -142,6 +150,8 @@ impl Catalogue {
     pub fn survey_hash(&self) -> [u8; 32] {
         self.survey_hash
     }
+    pub fn survey_rows(&self) -> usize { self.survey_rows }
+    pub fn uses_map(&self,index:&Arc<MapIndex>)->bool {Arc::ptr_eq(&self.index,index)}
 }
 #[derive(Deserialize)]
 struct RawTile {

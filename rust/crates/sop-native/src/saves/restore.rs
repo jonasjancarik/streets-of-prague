@@ -312,7 +312,7 @@ impl Resume {
 
 /// Owned bounded collision references, held only while this restore is paused.
 pub struct CollisionSnapshot {
-    pub coverage: Coverage,
+    pub coverage: Arc<Coverage>,
     pub worlds: BTreeMap<TileId, Arc<World>>,
 }
 impl CollisionSnapshot {

@@ -157,7 +157,7 @@ impl App {
         };
         self.physics.configure(
             u64::from(self.scene_epoch),
-            stream.index().clone(),
+            stream.physics_map_scope().context("R1 actual map source scope absent")?.clone(),
             assets.model.clone(),
             car,
             role,

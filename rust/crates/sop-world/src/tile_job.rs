@@ -31,6 +31,10 @@ impl WorldPin {
     pub fn prepare(world: &World, decoded_metadata_bytes: usize) -> Result<Self> {
         Ok(Self(checked_bytes([
             world.retained_bytes()?,
+            // A worker can outlive Streaming's shared map scope. Its real
+            // World→MapIndex pin remains conservatively charged until drop.
+            world.index.retained_bytes()?,
+            2 * std::mem::size_of::<usize>(),
             decoded_metadata_bytes
                 .checked_mul(16)
                 .context("metadata pin overflow")?,
@@ -71,7 +75,8 @@ pub struct PreparedTile {
     pub encoded_bytes: usize,
 }
 impl PreparedTile {
-    /// Genuine retained World/metadata owner, excluding separately shared MapIndex.
+    /// Genuine World/metadata plus its escaping MapIndex pin. This deliberately
+    /// overlaps a live shared map charge while both owners exist.
     pub fn ground_world_pin_bytes(&self) -> usize {
         self.world_pin.0
     }
@@ -453,6 +458,7 @@ impl TileBytes {
         let captured_input = if source_capture {
             checked_bytes([
                 metadata_budget,decoded_metadata.capacity(),navigation_bytes,parking_bytes,sound_bytes,
+                index.retained_bytes()?,
                 carriageway.as_ref().map_or_else(|e|e.capacity(),crate::carriageway::Mask::retained_bytes),
                 self.metadata.capacity(),self.heights.capacity(),
                 self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),

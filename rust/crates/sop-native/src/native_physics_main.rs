@@ -5,6 +5,9 @@
 pub mod clock;
 use anyhow::{Result, ensure};
 pub use clock::DT;
+#[path="native_physics_main/map_scope.rs"]
+mod map_scope;
+pub use map_scope::MapScope;
 pub fn validate_request(requested: bool) -> Result<()> {
     ensure!(
         !requested || cfg!(feature = "rapier-physics"),

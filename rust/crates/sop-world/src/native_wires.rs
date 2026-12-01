@@ -55,7 +55,7 @@ impl Coverage {
                 ticket,
                 source_digest: tile.source_digest,
             },
-            bytes: tile.cpu_budget_bytes,
+            bytes: tile.cpu_budget_bytes.checked_add(tile.world.index.retained_bytes().map_err(|_|Error::Limit)?+2*std::mem::size_of::<usize>()).ok_or(Error::Limit)?,
         })
     }
     pub(crate) fn world(&self) -> &Arc<World> {

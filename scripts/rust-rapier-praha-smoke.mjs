@@ -1,0 +1,92 @@
+// Root owns execution/device review. --self-test is CPU-only.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {readFileSync,writeFileSync,mkdirSync,statSync,existsSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import proj4 from 'proj4';
+import {command as send} from './rust-control.mjs';
+import {checkIn} from './game-lock.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
+import {confirmsPort} from './rust-portable-smoke.mjs';
+import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
+import {projection,checkSeed,nearestFrontDoor} from './rust-courier-smoke.mjs';
+import {originalHatch} from './rust-courier-route.mjs';
+import {observe,check as checkR1,checkFacadeCapture,selfTest as oldTest} from './rust-rapier-r1-check.mjs';
+import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
+const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+const slotPath=(p,s)=>join(p,'kv-'+Buffer.from('save:'+s).toString('hex')+'.json');
+function read(p,limit){assert(statSync(p).size<=limit,'bounded input: '+p);return readFileSync(p);}
+function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=16*1024*1024);writeFileSync(p,b);}
+export function sourcePlan(index,reference,mapped){
+  assert.equal(index.area,'praha');
+  const project=p=>proj4(projection(reference),projection(index),p);
+  const rows=[16071,16072].map(row=>{const p=mapped.points[row];assert(p&&mapped.kinds[p[2]]==='bin');return {row,point:p.slice(0,2).map(Math.fround)};});
+  return {home:[52,61],contact_row:16072,rows,
+    approach_points:[[.06,-209.74],[.34,-217.46],[10.62,-216.71],[70.15,-212.37]].map(project),
+    walking_point:project([78,-211]),
+    route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
+}
+export function selfTest(){oldTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+  const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)));
+  for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
+  assert(Math.hypot(p.rows[1].point[0]+4113.1,p.rows[1].point[1]-2217.7)<.001);console.log('Praha R1 source/projection observer checks passed; no game/device.');
+}
+export async function main(argv){
+  assert(argv.every(a=>/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
+  const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
+  const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+  const source=sourcePlan(index,reference,JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024)));
+  const seedProfile=resolve(root,option('seed-profile')??'docs/evidence/rust-map-seed/1796120036036-47364/profile'),seedSlot=option('seed-slot')??'hand:1796120040582';assert(/^hand:\d+$/.test(seedSlot));
+  const seedRaw=read(slotPath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),initial=checkSeed(seed,index),seedHash=hash(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed));
+  const originalGeo=proj4('EPSG:4326',projection(reference),[seed.lon,seed.lat]);assert(Math.hypot(originalGeo[0]-2.7,originalGeo[1]+184)<.003,'genuine same-geography foot seed required');
+  const facade=option('facade-cache')?resolve(root,option('facade-cache')):null;
+  const facadeProof=facade?authenticateInitialFacadeCache({directory:facade,data,indexRaw,point:initial}):null;
+  const binary=resolve(root,option('binary')??'rust/target/release/sop-native.exe'),binaryHash=hash(read(binary,512*1024*1024));
+  const inputs=Object.fromEntries(['index.json','street-furniture.json','lamps.bin.gz','tiles/52_61.json','tiles/52_61.height.bin.gz','tiles/52_61.tin.bin.gz','tiles/52_61.levels.bin.gz','tiles/52_61.ipr.bin.gz'].map(p=>{const b=read(join(data,p),2*1024*1024);return[p,{bytes:b.length,sha256:hash(b)}];}));
+  const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-native/src/native_physics/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-driving-controls.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json'].map(p=>[p,hash(read(join(root,p),4*1024*1024))]));
+  const out=join(root,'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
+  const trace=[],runs=[];let active,last,error,result,passed=false,savedRaw,deadline;
+  const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));let interrupted=false;
+  const lease=await checkIn('bench','Exclusive real Praha R1 contact correctness, no timing claim');
+  for(const signal of signals)for(const listener of process.listeners(signal))if(!prior.get(signal).includes(listener))process.removeListener(signal,listener);
+  const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
+  for(const signal of signals)process.on(signal,interrupt);
+  const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
+  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(s.game)last=s;return s;}
+  function valid(s){assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);return s;}
+  const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
+  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,physics:s.physics,bins:s.bins,graphics:s.graphics});}
+  async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const s=valid(await call({op:'status'}));
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkR1(s);assert.deepEqual(s.physics.home,source.home);assert.deepEqual(s.physics.home_rows,source.rows.map(r=>r.row));mark(label,s);return s;}await sleep(30);
+  }throw Error('real source readiness timeout: '+label);}
+  async function start(slot){assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
+    const args=['--stream','--rapier-r1','--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
+    const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=active={child,args,port,log:'',confirmed:false,exited:false};runs.push(a);
+    a.done=new Promise(r=>{child.once('error',e=>{a.exited=true;r({error:String(e)});});child.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
+    for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;child.kill();}else a.log+=b;});a.timer=setTimeout(()=>child.kill(),600000);
+    const until=Date.now()+20000;while(Date.now()<until&&!a.confirmed){assert(!a.exited,a.log);a.confirmed=confirmsPort(a.log,port);if(!a.confirmed)await sleep(30);}assert(a.confirmed,'owned JSON port not confirmed');return ready('source-ready');
+  }
+  async function stop(){const a=active;await call({op:'shutdown'});await Promise.race([a.done,sleep(15000)]);assert(a.exited&&a.exit?.code===0,a.log);assert(!/panicked|uncaptured GPU error/i.test(a.log));a.cleanup={exited:true,exit:a.exit};clearTimeout(a.timer);active=null;}
+  async function shot(label,view){await call({op:'view',view});await step({handbrake:last.game.driving},24);const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});checkFacadeCapture(captured,view,label==='r1-cold-third'?'cold-third':label,facadeProof);return captured;}
+  async function walkTo(point,label){let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);await call({op:'view',view:'eye'});let best=Infinity,stalled=0;
+    for(let n=0;n<1500;n++){const w=s.game.walker,d=Math.hypot(w.x-point[0],w.y-point[1]);if(d<.3){mark(label,s);return s;}assert(d<25,'ordinary bounded review walk');await call({op:'orbit',yaw:wrap(Math.atan2(point[1]-w.y,point[0]-w.x)-w.h),pitch:0});s=await step({throttle:d<1?.4:.7});if(d<best-.03){best=d;stalled=0;}else stalled++;assert(stalled<240,'ordinary review walking is obstructed');}throw Error('bounded real walk did not arrive');}
+  async function turnTo(point){const s=await call({op:'status'}),w=s.game.walker;await call({op:'orbit',yaw:wrap(Math.atan2(point[1]-w.y,point[0]-w.x)-w.h),pitch:0});}
+  async function board(){let s=await call({op:'interact'});assert(s.game.boarding.play?.kind==='in'||s.game.driving);for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({});originalHatch(s);await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});return s;}
+  async function parkingTurn(s){let turned=0,lastHeading=s.game.car.h;const initial=lastHeading;for(const [target,direction,steer]of [[1.2,1,1],[2.5,-1,-1],[Math.PI,1,1]]){for(let n=0;n<2400&&turned<target;n++){const c=s.game.car,v=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);s=await step({throttle:Math.max(-.5,Math.min(.5,(direction*.75-v)*1.2)),steer});turned+=wrap(s.game.car.h-lastHeading);lastHeading=s.game.car.h;assert(turned>-.2);}assert(turned>=target,'ordinary three-point turn obstructed');s=await step({handbrake:true},180);turned+=wrap(s.game.car.h-lastHeading);lastHeading=s.game.car.h;}assert(Math.abs(wrap(s.game.car.h-initial-Math.PI))<.15);return s;}
+  async function inspectBins(s){await step({handbrake:true},180);s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({});assert(!s.game.driving&&!s.game.boarding.play);const exit=[s.game.walker.x,s.game.walker.y];await walkTo(source.walking_point,'source-standing-bins');await turnTo(source.rows[1].point);await call({op:'orbit',yaw:0,pitch:-.28});const eye=await shot('r1-standing-pedestrian-eye','eye');assert(eye.capture_draw.furniture_bin_draws>0);await shot('r1-standing-top','overhead');await walkTo(exit,'actual-return-door');return board();}
+  async function saved(slot){let s=await call({op:'status'});while(s.save.busy){await sleep(30);s=await call({op:'status'});}const count=s.save.completed;await call({op:'save',slot});const until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>count)break;await sleep(30);}while(Date.now()<until);assert(!s.save.busy&&s.save.completed>count&&s.save.last_slot===slot);savedRaw=read(slotPath(profile,slot),1024*1024);const saved=validator.upgrade(JSON.parse(savedRaw));assert(saved&&saved.car===null&&saved.clock===s.progress.clock);mark('source-f5',s);return s;}
+  async function menuReload(label){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
+  try{await lease.take();deadline=Date.now()+600000;let s=await start(seedSlot);assert.equal(s.progress.clock,seed.clock);assert(!s.game.driving);assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003);await shot('r1-cold-third','third');await shot('r1-cold-top','overhead');
+    await call({op:'pause',value:true});s=await call({op:'status'});const held={game:s.game,progress:s.progress,poses:s.physics.poses,epoch:s.physics.epoch};await call({op:'gpu_destroy'});s=await ready('initial-device-recovery');assert.deepEqual({game:s.game,progress:s.progress,poses:s.physics.poses,epoch:s.physics.epoch},held);await call({op:'pause',value:false});
+    s=await walkTo(nearestFrontDoor(s),'walk-to-real-hatch');s=await board();result=await observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof});await stop();
+    const saved=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,saved.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
+  }catch(e){error=e;}finally{try{for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);assert(active.exited,'owned child failed bounded cleanup');}}
+    try{assert.equal(hash(read(slotPath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(slotPath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),2*1024*1024)),b.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),4*1024*1024)),h);}catch(e){error??=e;passed=false;}
+    for(const [i,a]of runs.entries())writeFileSync(join(out,'native-'+i+'.log'),a.log);json(join(out,'last.json'),{last,trace});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_contact_qualified:false,visual_review_required:true,binary,binary_sha256:binaryHash,data,inputs,index_sha256:hash(indexRaw),source_hashes:sourceHashes,save_validator_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],source,facades:facadeProof,r1:result,fixed_steps:fixed.stats,runs:runs.map(a=>({pid:a.child.pid,args:a.args,cleanup:a.cleanup??{exited:a.exited,exit:a.exit}})),error:error?.stack??null});}finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}}
+  if(error)throw error;assert(passed);console.log('Passed real Praha R1 contact: '+out);
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test'))selfTest();else await main(process.argv.slice(2));}

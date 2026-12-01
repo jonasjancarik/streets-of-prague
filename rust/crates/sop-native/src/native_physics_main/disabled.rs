@@ -1,8 +1,7 @@
-use super::LegacyHatchRole;
+use super::{LegacyHatchRole, MapScope};
 use anyhow::{Result, ensure};
 use sop_core::driving::Car;
 use sop_world::{
-    MapIndex,
     models::furniture_bins::PreparedBins,
     native_bins::RigidPose,
     streaming::{Cache, Demand, Ticket},
@@ -30,7 +29,7 @@ impl State {
     pub fn configure(
         &mut self,
         _epoch: u64,
-        _index: Arc<MapIndex>,
+        _scope: Arc<MapScope>,
         _model: Arc<PreparedBins>,
         _car: &Car,
         _role: LegacyHatchRole,

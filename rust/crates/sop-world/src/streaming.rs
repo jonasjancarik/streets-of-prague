@@ -112,6 +112,9 @@ impl Drop for TemporaryCpu {
     }
 }
 impl<T> Cache<T> {
+    pub fn owns_temporary_cpu(&self,permit:&TemporaryCpu)->bool {
+        Arc::ptr_eq(&self.temporary_cpu,&permit.used)
+    }
     pub fn new(budget: Budget) -> Result<Self> {
         ensure!(
             budget.tiles > 0 && budget.jobs > 0 && budget.jobs <= budget.tiles,
@@ -465,6 +468,16 @@ pub struct Coverage {
     size: [f64; 2],
 }
 impl Coverage {
+    /// Conservative logical BTree node allowance, independent of allocator/RSS.
+    /// Membership/order are unchanged when this owner is shared through Arc.
+    pub fn retained_bytes_bound(&self)->usize {
+        std::mem::size_of::<Self>()+self.available.len()*128
+    }
+    pub fn matches_index(&self,index:&MapIndex)->bool {
+        self.tile==index.tile && self.origin==index.origin && self.size==index.size
+            && self.available.len()==index.tiles.len()
+            && index.tiles.iter().all(|t|t.len()>=2&&self.available.contains(&TileId(t[0],t[1])))
+    }
     pub fn new(index: &MapIndex) -> Self {
         Self {
             available: index.tiles.iter().map(|t| TileId(t[0], t[1])).collect(),

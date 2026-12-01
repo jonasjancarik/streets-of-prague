@@ -82,7 +82,7 @@ fn setup() -> (
     state
         .configure(
             1,
-            index,
+            map_scope(&cache, index),
             model,
             &game.car,
             LegacyHatchRole::NullControl,
@@ -96,6 +96,146 @@ fn pose(game: &sop_core::play::Game, world: &sop_world::bounded::World) -> [[f64
         .unwrap()
         .render_matrix_f64()
         .to_cols_array_2d()
+}
+fn map_scope(cache: &Cache<PreparedTile>, index: Arc<MapIndex>) -> Arc<MapScope> {
+    let home = cache.resident(HOME).unwrap().payload.as_ref().unwrap();
+    MapScope::prepare(
+        index.clone(),
+        Arc::new(Coverage::new(&index)),
+        home.source_context.clone(),
+        home.bin_catalogue.clone().unwrap(),
+        cache,
+    )
+    .unwrap()
+}
+
+#[test]
+fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_reset() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let catalogue = Arc::new(
+        Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(catalogue.survey_rows(), 168136);
+    assert_eq!(catalogue.mapped_bins(), 5957);
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let home = TileId(52, 61);
+    let mut bytes = ready(TileBytes::fetch(&files, &index, home)).unwrap();
+    let fine = std::env::var_os("SOP_R1_PRAHA_FACADE_CACHE");
+    if let Some(cache) = &fine {
+        ready(bytes.fetch_facades(&Files(PathBuf::from(cache)), &files));
+    }
+    let tile = bytes
+        .build_r1(
+            index.clone(),
+            Some(sources.clone()),
+            Some(catalogue.clone()),
+            || false,
+        )
+        .unwrap();
+    if fine.is_some() {
+        assert!(tile.facade_error.is_none(), "{:?}", tile.facade_error);
+        assert!(tile.facades.is_some() && !tile.facade_chunks.is_empty());
+    }
+    let world = tile.world.clone();
+    let receipt = tile.bins.as_ref().unwrap().as_ref().unwrap();
+    let rows = receipt
+        .instances()
+        .iter()
+        .map(|r| r.row)
+        .collect::<Vec<_>>();
+    assert!(
+        !rows.contains(&15766),
+        "Source-rejected spawn row cannot be resurrected"
+    );
+    assert!(rows.contains(&16071) && rows.contains(&16072));
+    let mut bad = sop_world::unpack(&ready(files.read("lamps.bin.gz")).unwrap()).unwrap();
+    let last_y = 4 + (catalogue.survey_rows() * 2 - 1) * 4;
+    bad[last_y..last_y + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(
+        Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &bad
+        )
+        .is_err(),
+        "whole survey validation must include the final actual row"
+    );
+    let mut cache = Cache::new(Budget {
+        tiles: 49,
+        jobs: 2,
+        cpu_bytes: 768 * 1024 * 1024,
+        gpu_bytes: 512 * 1024 * 1024,
+    })
+    .unwrap();
+    let coverage = Arc::new(Coverage::new(&index));
+    let scope = MapScope::prepare(
+        index.clone(),
+        coverage.clone(),
+        Some(sources),
+        catalogue,
+        &cache,
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(scope.coverage(), &coverage));
+    let shared = scope.bytes();
+    assert_eq!(cache.counts().cpu_bytes, shared);
+    let foreign = Cache::<PreparedTile>::new(Budget::default()).unwrap();
+    assert!(!scope.uses_cache(&foreign));
+    cache
+        .reconcile([Demand {
+            tile: home,
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    let ticket = cache.requests()[0];
+    let bytes = tile.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((tile, bytes))));
+    let mut game = sop_core::play::Game::default();
+    game.car = Car::new(-4193.7087, 2253.0277, std::f64::consts::FRAC_PI_2);
+    let mut state = State::new(true);
+    state
+        .configure(
+            1,
+            scope.clone(),
+            Arc::new(PreparedBins::prepare().unwrap()),
+            &game.car,
+            LegacyHatchRole::NullControl,
+            &cache,
+        )
+        .unwrap();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    assert_eq!(state.home, Some(home));
+    assert_eq!(state.home_rows, rows);
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    state.complete(&cache, work.prepare()).unwrap();
+    assert!(state.ready());
+    assert_eq!(state.scene.as_ref().unwrap().status().props, rows.len());
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+    eprintln!(
+        "Praha actual home rows={rows:?} tile={bytes} map={} scene={:?}",
+        scope.status(),
+        state.scene.as_ref().unwrap().status()
+    );
+    let job = scope.clone();
+    state.reset();
+    cache.reconcile([]).unwrap();
+    drop(scope);
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        shared,
+        "escaped map owner remains charged"
+    );
+    drop(job);
+    assert_eq!(cache.counts().cpu_bytes, 0);
+    assert_eq!(game.elapsed, 0.);
 }
 #[test]
 fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
@@ -272,7 +412,10 @@ fn retired_cook_retains_charged_source_and_cannot_install_a_stale_ticket() {
     assert!(cache.counts().cpu_bytes >= SCENE_RESERVATION + resident);
     assert!(!state.complete(&cache, work.prepare()).unwrap());
     assert_eq!(state.scene.as_ref().unwrap().status().chunks, 0);
-    assert_eq!(cache.counts().cpu_bytes, SCENE_RESERVATION);
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        SCENE_RESERVATION + state.map_scope.as_ref().unwrap().bytes()
+    );
 }
 #[test]
 fn scene_reset_keeps_cancelled_real_job_and_shape_reservation_until_acknowledged() {
@@ -280,6 +423,7 @@ fn scene_reset_keeps_cancelled_real_job_and_shape_reservation_until_acknowledged
     state.refresh_demands(pose(&game, &world)).unwrap();
     let work = state.plan(&cache, 0).unwrap().unwrap();
     let charged = cache.counts().cpu_bytes;
+    let scope = state.map_scope.as_ref().unwrap().clone();
     state.reset();
     assert_eq!(state.pending_jobs(), 1);
     assert_eq!(
@@ -291,7 +435,7 @@ fn scene_reset_keeps_cancelled_real_job_and_shape_reservation_until_acknowledged
     state
         .configure(
             2,
-            world.index.clone(),
+            scope.clone(),
             model,
             &game.car,
             LegacyHatchRole::NullControl,
@@ -308,7 +452,7 @@ fn scene_reset_keeps_cancelled_real_job_and_shape_reservation_until_acknowledged
     assert_eq!(state.scene.as_ref().unwrap().status().chunks, 0);
     assert_eq!(
         cache.counts().cpu_bytes,
-        cache.resident(HOME).unwrap().cpu_bytes + SCENE_RESERVATION
+        cache.resident(HOME).unwrap().cpu_bytes + SCENE_RESERVATION + scope.bytes()
     );
     assert!(state.plan(&cache, 0).unwrap().is_some());
 }
@@ -394,7 +538,7 @@ fn actual_full_restore_world_includes_structures_without_claiming_their_physics_
     state
         .configure(
             1,
-            index,
+            map_scope(&cache, index),
             Arc::new(PreparedBins::prepare().unwrap()),
             &game.car,
             LegacyHatchRole::NullControl,

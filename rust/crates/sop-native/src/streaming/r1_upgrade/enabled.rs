@@ -46,6 +46,7 @@ struct Candidate {
     cooked: Option<Cooked>,
     _permit: TemporaryCpu,
     gpu_bytes: usize,
+    _map_scope:Arc<crate::native_physics_main::MapScope>,
 }
 struct Pending {
     key: Key,
@@ -108,11 +109,13 @@ struct Work {
     key: Key,
     cancel: Arc<AtomicBool>,
     permit: TemporaryCpu,
+    map_scope:Arc<crate::native_physics_main::MapScope>,
 }
 pub(crate) struct Finished {
     key: Key,
     result: Result<(PreparedTile, Cooked), String>,
     permit: Option<TemporaryCpu>,
+    map_scope:Arc<crate::native_physics_main::MapScope>,
 }
 impl Work {
     fn failed(self, error: String) -> Finished {
@@ -120,6 +123,7 @@ impl Work {
             key: self.key,
             result: Err(error),
             permit: Some(self.permit),
+            map_scope:self.map_scope,
         }
     }
     fn prepare(
@@ -159,6 +163,7 @@ impl Work {
             key: self.key,
             result,
             permit: Some(self.permit),
+            map_scope:self.map_scope,
         }
     }
 }
@@ -410,7 +415,7 @@ impl Streaming {
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
             let camera = self.coverage.at(eye);
             let room=self.cache.replacement_room_candidates(sop_world::tile_job::physics_budget::WORKER_BYTES,|tile| {
-                tile==old.tile || tile==sop_world::streaming::TileId(2,1) || physics.capture_required(tile)
+                tile==old.tile || physics.capture_required(tile)
                     || camera.is_some_and(|c|c.0.abs_diff(tile.0)<=1 && c.1.abs_diff(tile.1)<=1)
                     // Actual city/pending mission/Photo-target support precedes
                     // optional camera-radius2 scenery in the existing tiers.
@@ -480,6 +485,7 @@ impl Streaming {
             key: key.clone(),
             cancel: cancel.clone(),
             permit,
+            map_scope:self.map_scope.as_ref().context("R1 upgrade source map scope absent")?.clone(),
         };
         self.upgrades.pending = Some(Pending {
             key,
@@ -511,6 +517,7 @@ impl Streaming {
             let done = match load {
                 Ok(bytes) => {
                     let key = work.key.clone();
+                    let map_scope=work.map_scope.clone();
                     match tokio::task::spawn_blocking(move || {
                         work.prepare(bytes, index, sources, catalogue)
                     })
@@ -521,6 +528,7 @@ impl Streaming {
                             key,
                             result: Err(format!("R1 upgrade worker: {e}")),
                             permit: None,
+                            map_scope,
                         },
                     }
                 }
@@ -563,6 +571,7 @@ impl Streaming {
                     cooked: Some(cooked),
                     _permit: permit,
                     gpu_bytes,
+                    _map_scope:done.map_scope,
                 });
                 self.upgrades.prepared += 1;
             }

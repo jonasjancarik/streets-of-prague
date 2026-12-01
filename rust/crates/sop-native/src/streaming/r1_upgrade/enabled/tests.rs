@@ -75,10 +75,14 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         index: Arc::downgrade(&index),
     };
     assert!(!key.current(8, &cache));
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let scope=crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap();
+    let shared_bytes=scope.bytes();
     let work = Work {
         key: key.clone(),
         cancel: Arc::new(AtomicBool::new(false)),
         permit,
+        map_scope:scope,
     };
     let finished = work.prepare(
         ready(TileBytes::fetch(&files, &index, id)).unwrap(),
@@ -97,7 +101,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert_eq!(cache.resident(id).unwrap().ticket, ticket);
     assert_eq!(
         cache.counts().cpu_bytes,
-        old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES
+        old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES + shared_bytes
     );
     let replacement_chunks = Arc::new(Vec::new());
     let foreign_chunks = Key {
@@ -109,11 +113,12 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(!key.current(7, &cache));
     assert_eq!(
         cache.counts().cpu_bytes,
-        old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES
+        old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES + shared_bytes
     );
     drop(cooked);
     drop(candidate);
     drop(finished.permit);
+    drop(finished.map_scope);
     assert_eq!(cache.counts().cpu_bytes, old_bytes);
 }
 

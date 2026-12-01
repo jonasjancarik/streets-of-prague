@@ -295,6 +295,7 @@ enum Event {
     StreamTile(
         sop_world::streaming::Ticket,
         Result<sop_world::tile_job::PreparedTile, String>,
+        Option<Arc<native_physics_main::MapScope>>,
     ),
     StreamWires(Box<native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamWiresFailed(native_stream_wires::CompletionKey, String),
@@ -3274,13 +3275,15 @@ impl App {
                 .collect()
         };
         let snapshot = saves::restore::CollisionSnapshot {
-            coverage: sop_world::streaming::Coverage::new(&mvp.world.index),
+            coverage: self.streaming.as_ref().map(|s|s.coverage.clone()).unwrap_or_else(||Arc::new(sop_world::streaming::Coverage::new(&mvp.world.index))),
             worlds,
         };
         let target = resume.target;
         resume.placing = true;
         let proxy = self.proxy.clone();
+        let map_scope=self.streaming.as_ref().and_then(Streaming::physics_map_scope).cloned();
         self.runtime.spawn_blocking(move || {
+            let _map_scope=map_scope;
             let result = snapshot.place(target).map_err(|e| format!("{e:#}"));
             let _ = proxy.send_event(Event::RestorePlaced(result));
         });
@@ -3323,7 +3326,7 @@ impl App {
         if self.hospital_placing || self.gpu.is_none() {
             return;
         }
-        let (Some(stream), Some(mvp)) = (&self.streaming, &self.mvp) else {
+        let (Some(stream), Some(_mvp)) = (&self.streaming, &self.mvp) else {
             return;
         };
         let c = stream.cache.counts();
@@ -3338,7 +3341,7 @@ impl App {
             return;
         }
         let snapshot = saves::restore::CollisionSnapshot {
-            coverage: sop_world::streaming::Coverage::new(&mvp.world.index),
+            coverage: stream.coverage.clone(),
             worlds: stream
                 .cache
                 .residents()
@@ -3348,7 +3351,9 @@ impl App {
         self.hospital_placing = true;
         let proxy = self.proxy.clone();
         let epoch = self.scene_epoch;
+        let map_scope=stream.physics_map_scope().cloned();
         self.runtime.spawn_blocking(move || {
+            let _map_scope=map_scope;
             let result = snapshot.place(target.local).map_err(|e| format!("{e:#}"));
             let _ = proxy.send_event(Event::HospitalPlaced(epoch, result));
         });
@@ -7041,11 +7046,12 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
-                    match Streaming::new(
+                    match Streaming::new_with_physics(
                         *seed,
                         &self.options.data,
                         self.options.facade_cache.as_deref(),
                         self.profiler.trace.clone(),
+                        self.physics.requested(),
                     ) {
                         Ok(stream) => self.streaming = Some(stream),
                         Err(e) => {
@@ -7184,8 +7190,9 @@ impl ApplicationHandler<Event> for App {
                         self.fail(event_loop,format!("R1 upgrade completion: {error:#}"));
                 }
             }
-            Event::StreamTile(ticket, result) => {
+            Event::StreamTile(ticket, result, _map_scope) => {
                 if let Some(stream) = &mut self.streaming {
+                    if _map_scope.as_ref().is_some_and(|scope|!scope.uses_cache(&stream.cache)) {drop(result);return;}
                     let accepted = stream.cache.finish(
                         ticket,
                         result
@@ -7206,6 +7213,8 @@ impl ApplicationHandler<Event> for App {
                         stream.navigation.queue(ticket);
                     }
                     self.profiler.marker("tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));
+                }else{
+                    drop(result);
                 }
             }
             Event::Loaded(scene) => {

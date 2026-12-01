@@ -30,7 +30,8 @@ const families=['stone','display','atlas','shop_sign','paint','metal','finish','
 export function facadeSnapshot(s,proof) {
   if(!proof)return null;
   assert(s.facades?.requested&&s.facades.errors.length===0,'R1 fine cache rejected');
-  const home=s.facades.tiles.find(t=>t.ticket.tile[0]===2&&t.ticket.tile[1]===1);
+  const tile=s.physics?.home??[2,1];
+  const home=s.facades.tiles.find(t=>t.ticket.tile[0]===tile[0]&&t.ticket.tile[1]===tile[1]);
   assert(home&&['coarse','fine'].includes(home.readiness),'captured Home fine buffers not atomically published');
   assert.equal(home.groups,proof.groups);assert(home.primary_triangles>0&&home.parents>0&&home.facade_chunks>0);
   assert(home.tile_cpu_bytes<=96*1024*1024&&home.tile_cpu_bytes>=home.prepared_cpu_bytes,'actual captured fine tile retained bound');
@@ -50,9 +51,10 @@ export function check(s) {
   const p=s.physics;
   assert(p?.requested&&p.compiled&&p.profile==='rapier_r1_mapped_bins_legacy_hatch_proxy','actual R1 owner missing');
   assert.equal(p.error,null);assert(p.ready&&!p.scene?.fault,'required real Source colliders unavailable');
-  assert(p.scene.props===2&&p.scene.chunks>0&&p.reservation_bytes===64*1024*1024);
-  assert.deepEqual(p.poses.map(x=>x.row),[905,906]);
-  assert(p.required.some(t=>t[0]===2&&t[1]===1),'standing/sleeping support pin missing');
+  const rows=p.home_rows??[905,906],home=p.home??[2,1];
+  assert(rows.length<=32&&new Set(rows).size===rows.length&&p.scene.props===rows.length&&p.scene.chunks>0&&p.reservation_bytes===64*1024*1024);
+  assert.deepEqual(p.poses.map(x=>x.row),rows);
+  assert(p.required.some(t=>t[0]===home[0]&&t[1]===home[1]),'standing/sleeping support pin missing');
   assert(p.poses.every(x=>x.model.flat().every(Number.isFinite)));
   assert(p.poses.every(x=>x.linear_velocity?.length===3&&x.angular_velocity?.length===3
     &&[...x.linear_velocity,...x.angular_velocity].every(Number.isFinite)&&typeof x.proxy_contact==='boolean'),
@@ -165,10 +167,13 @@ async function observeNeighbor({call,step,shot,mark}) {
 }
 export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof=null,neighborCheck=false}) {
   let s=await call({op:'status'});check(s);
+  assert.deepEqual(s.physics.home_rows??[905,906],source.rows.map(r=>r.row),'actual admitted rows differ from source audit');
+  if(source.home)assert.deepEqual(s.physics.home,source.home);
+  const contactRow=source.contact_row??906;
   const start={elapsed:s.game.elapsed,steps:s.physics.scene.steps};
   s=await parkingTurn(s);
   // The already qualified genuine directed street polyline, up to Petrinska.
-  const points=[[.06,-209.74],[.34,-217.46],[10.62,-216.71],[70.15,-212.37]];
+  const points=source.approach_points??[[.06,-209.74],[.34,-217.46],[10.62,-216.71],[70.15,-212.37]];
   const from=[s.game.car.x,s.game.car.y];let segment=0;
   for(let i=0;i<12000&&segment<points.length;i++) {
     const c=pursuit(s,segment,from,points,{cruise:3.5,turnSpeed:2});
@@ -178,7 +183,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   assert.equal(segment,points.length,'ordinary street approach did not complete');
   s=await inspectBins(s); // Genuine E exit, audited road walk/Eye, original E remount.
   check(s);assert.equal(s.physics.knocks,0,'unexpected contact before the mapped-bin approach');
-  const target=source.rows.find(r=>r.row===906).point;
+  const target=source.rows.find(r=>r.row===contactRow).point;
   const contactStart=[s.game.car.x,s.game.car.y];let accepted;
   for(let i=0;i<1200;i++) {
     const control=pursuit(s,0,contactStart,[target],{cruise:3.8,turnSpeed:2.8,arrival:.1});
@@ -187,7 +192,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
     if(p.knocks){accepted=structuredClone(p.last_knocks);break;}
   }
   assert(accepted?.length,'ordinary Physical input produced no accepted Rapier prop contact');
-  assert(accepted.every(k=>[905,906].includes(k.row)&&k.speed>2.5&&k.point.every(Number.isFinite)&&k.normal.every(Number.isFinite)));
+  assert(accepted.every(k=>source.rows.some(r=>r.row===k.row)&&k.speed>2.5&&k.point.every(Number.isFinite)&&k.normal.every(Number.isFinite)));
   assert(s.physics.poses.some(p=>p.detached),'accepted Source knock did not transition the same prop');
   mark('r1-actual-knock',s);
   for(let i=0;i<360&&speed(s)>.15;i++)s=await step({handbrake:true});
@@ -237,7 +242,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   assert(!s.game.driving&&!s.game.boarding.play);
   await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});
   s=await walkTo(source.walking_point,'r1-actual-supported-pedestrian');
-  const pose=check(s).poses.find(p=>p.row===906).model;
+  const pose=check(s).poses.find(p=>p.row===contactRow).model;
   await turnTo([pose[3][0],-pose[3][2]]);await call({op:'orbit',yaw:0,pitch:-.28});
   const eye=await shot('r1-rest-pedestrian-eye','eye');
   assert(!eye.game.driving&&eye.camera.eye[1]-eye.ground>=1.5&&eye.camera.eye[1]-eye.ground<=1.95);
