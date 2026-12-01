@@ -1,0 +1,706 @@
+//! R1 CPU owner. This leaf is not installed/default by declaring it.
+//! Rapier owns detached-bin motion; the temporary Hatch proxy is kinematic.
+//! Logical saves and GPU/device recovery do not serialize/recreate this owner.
+mod backend;
+mod cook;
+pub use cook::{CookError, CookLimits, CookStats};
+pub mod bins;
+pub mod pins;
+use backend::{Backend, Body};
+use glam::{DMat4, DQuat, DVec3};
+use sop_world::{
+    MapIndex,
+    bounded::World,
+    native_bins::Catalogue,
+    streaming::{Demand, Ticket, TileId},
+};
+use std::sync::Arc;
+
+pub const DT: f64 = backend::DT;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Error {
+    Epoch,
+    ForeignMap,
+    ForeignSource,
+    StaleTicket,
+    DuplicateProp,
+    Invalid,
+    Limit,
+    Support(TileId),
+    Outside([f64; 2]),
+    Pinned(TileId),
+    Backend,
+}
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub chunks: usize,
+    pub props: usize,
+    pub colliders: usize,
+    pub shape_bytes: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            chunks: 9,
+            props: 32,
+            colliders: 64,
+            shape_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+/// Only the source cooker child may construct this receipt. Backend primitive
+/// tests do not become an authenticated Prague receipt.
+pub struct Cooked {
+    world: Arc<World>,
+    digest: [u8; 32],
+    tile: TileId,
+    colliders: Vec<rapier3d_f64::prelude::Collider>,
+    /// Input/shape reservation, not a process-RSS or arbitrary scratch guarantee.
+    shape_bytes: usize,
+    stats: CookStats,
+}
+struct Chunk {
+    ticket: Ticket,
+    world: Arc<World>,
+    digest: [u8; 32],
+    colliders: Vec<rapier3d_f64::prelude::ColliderHandle>,
+    bytes: usize,
+}
+struct Prop {
+    row: u32,
+    home: TileId,
+    digest: [u8; 32],
+    body: Body,
+    detached: bool,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Pose {
+    pub row: u32,
+    pub model: [[f64; 4]; 4],
+    pub detached: bool,
+    pub sleeping: bool,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Knock {
+    pub row: u32,
+    pub speed: f64,
+    pub point: [f64; 3],
+    pub normal: [f64; 3],
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Status {
+    pub epoch: u64,
+    pub steps: u64,
+    pub chunks: usize,
+    pub props: usize,
+    pub detached: usize,
+    pub sleeping: usize,
+    pub fault: bool,
+    pub owned_bytes: usize,
+    pub shape_reservation_bytes: usize,
+    /// Rapier internal solver/BVH allocations need the separate allocator audit.
+    pub backend_heap_bytes: Option<usize>,
+}
+#[derive(Clone, Copy)]
+pub struct RigidPose {
+    position: [f64; 3],
+    rotation: [f64; 4],
+}
+impl RigidPose {
+    pub fn from_matrix(model: [[f64; 4]; 4]) -> Result<Self, Error> {
+        let m = DMat4::from_cols_array_2d(&model);
+        if !m.is_finite()
+            || m.x_axis.w != 0.
+            || m.y_axis.w != 0.
+            || m.z_axis.w != 0.
+            || m.w_axis.w != 1.
+            || m.determinant() <= 0.
+        {
+            return Err(Error::Invalid);
+        }
+        let (s, q, p) = m.to_scale_rotation_translation();
+        if (s - DVec3::ONE).abs().max_element() > 1e-5 || (q.length_squared() - 1.).abs() > 1e-5 {
+            return Err(Error::Invalid);
+        }
+        // Check the full linear part as well: decomposition alone accepts shear.
+        let rigid = DMat4::from_rotation_translation(q.normalize(), p);
+        if m.to_cols_array()
+            .into_iter()
+            .zip(rigid.to_cols_array())
+            .any(|(a, b)| (a - b).abs() > 1e-5)
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            position: p.to_array(),
+            rotation: q.normalize().to_array(),
+        })
+    }
+    fn pair(self) -> ([f64; 3], [f64; 4]) {
+        (self.position, self.rotation)
+    }
+}
+
+/// Actual before/after common-car transforms and the actual Physical Hatch.
+/// This proxy never writes Car state or acquires its movement authority.
+pub struct HatchProxy {
+    epoch: u64,
+    from: RigidPose,
+    to: RigidPose,
+    half: [f64; 3],
+    velocity: [f64; 3],
+    angular: [f64; 3],
+}
+impl HatchProxy {
+    fn closing_speed(&self, point: [f64; 3], normal: [f64; 3]) -> f64 {
+        let at = DVec3::from_array(self.velocity)
+            + DVec3::from_array(self.angular)
+                .cross(DVec3::from_array(point) - DVec3::from_array(self.from.position));
+        at.dot(DVec3::from_array(normal))
+    }
+    pub fn from_car(
+        epoch: u64,
+        car: &sop_core::driving::Car,
+        from: [[f64; 4]; 4],
+        to: [[f64; 4]; 4],
+    ) -> Result<Self, Error> {
+        if epoch == 0 || car.logical_key() != "hatch" || car.physical.is_none() {
+            return Err(Error::Invalid);
+        }
+        let half = hatch_half(car)?;
+        let mut from = RigidPose::from_matrix(from)?;
+        let mut to = RigidPose::from_matrix(to)?;
+        // Core dimensions describe a ground-based envelope. Its centre is half
+        // the height above the genuine body origin, transformed with body tilt.
+        for p in [&mut from, &mut to] {
+            p.position = (DVec3::from_array(p.position)
+                + DQuat::from_array(p.rotation) * DVec3::Y * half[1])
+                .to_array();
+        }
+        let velocity =
+            ((DVec3::from_array(to.position) - DVec3::from_array(from.position)) / DT).to_array();
+        let mut delta =
+            DQuat::from_array(to.rotation) * DQuat::from_array(from.rotation).conjugate();
+        if delta.w < 0. {
+            delta = -delta;
+        }
+        let angular = (delta.to_scaled_axis() / DT).to_array();
+        if velocity.iter().chain(&angular).any(|v| !v.is_finite()) {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            epoch,
+            from,
+            to,
+            half,
+            velocity,
+            angular,
+        })
+    }
+}
+fn hatch_half(car: &sop_core::driving::Car) -> Result<[f64; 3], Error> {
+    if car.logical_key() != "hatch" || car.physical.is_none() {
+        return Err(Error::Invalid);
+    }
+    let d = car.dimensions();
+    let half = [d.length / 2., d.height / 2., d.width / 2.];
+    if half.iter().any(|v| !v.is_finite() || *v <= 0. || *v > 5.) {
+        return Err(Error::Invalid);
+    }
+    Ok(half)
+}
+
+pub struct Scene {
+    epoch: u64,
+    map: Arc<MapIndex>,
+    limits: Limits,
+    backend: Backend,
+    assets: Arc<bins::Assets>,
+    catalogue: Option<Arc<Catalogue>>,
+    expected: Vec<Ticket>,
+    chunks: Vec<Chunk>,
+    props: Vec<Prop>,
+    proxy: Option<(Body, [f64; 3])>,
+    pins: pins::Pins,
+    poses: Vec<Pose>,
+    knocks: Vec<Knock>,
+    steps: u64,
+    fault: bool,
+}
+impl Scene {
+    pub fn new(
+        epoch: u64,
+        map: Arc<MapIndex>,
+        assets: Arc<bins::Assets>,
+        limits: Limits,
+    ) -> Result<Self, Error> {
+        if epoch == 0 {
+            return Err(Error::Epoch);
+        }
+        if limits.chunks == 0
+            || limits.chunks > 64
+            || limits.props == 0
+            || limits.props > 32
+            || limits.colliders == 0
+            || limits.colliders > 64
+            || limits.shape_bytes == 0
+            || limits.shape_bytes > 64 * 1024 * 1024
+        {
+            return Err(Error::Limit);
+        }
+        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 1)
+            .map_err(|_| Error::Limit)?;
+        Ok(Self {
+            epoch,
+            map,
+            limits,
+            backend: Backend::new(),
+            assets,
+            catalogue: None,
+            expected: Vec::with_capacity(limits.chunks),
+            chunks: Vec::with_capacity(limits.chunks),
+            props: Vec::with_capacity(limits.props),
+            proxy: None,
+            pins,
+            poses: Vec::with_capacity(limits.props),
+            knocks: Vec::with_capacity(limits.props),
+            steps: 0,
+            fault: false,
+        })
+    }
+    /// Called from the host's actual bounded collision-job request, before work.
+    pub fn expect(&mut self, epoch: u64, ticket: Ticket) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        if ticket.generation == 0 {
+            return Err(Error::StaleTicket);
+        }
+        if let Some(old) = self.expected.iter_mut().find(|t| t.tile == ticket.tile) {
+            if ticket.generation < old.generation {
+                return Err(Error::StaleTicket);
+            }
+            *old = ticket;
+            return Ok(());
+        }
+        if self.expected.len() == self.limits.chunks {
+            return Err(Error::Limit);
+        }
+        self.expected.push(ticket);
+        Ok(())
+    }
+    pub fn install(&mut self, epoch: u64, ticket: Ticket, cooked: Cooked) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        if !self.expected.contains(&ticket) || ticket.tile != cooked.tile {
+            return Err(Error::StaleTicket);
+        }
+        if !Arc::ptr_eq(&self.map, &cooked.world.index) {
+            return Err(Error::ForeignMap);
+        }
+        let old = self
+            .chunks
+            .iter()
+            .position(|c| c.ticket.tile == ticket.tile);
+        if let Some(i) = old
+            && self.chunks[i].digest != cooked.digest
+        {
+            return Err(Error::ForeignSource);
+        }
+        if old.is_none() && self.chunks.len() == self.limits.chunks {
+            return Err(Error::Limit);
+        }
+        if self
+            .chunks
+            .iter()
+            .map(|c| c.colliders.len())
+            .sum::<usize>()
+            .checked_add(cooked.colliders.len())
+            .is_none_or(|n| n > self.limits.colliders)
+        {
+            return Err(Error::Limit);
+        }
+        // Count old/new overlap before insertion, including replacement.
+        if self
+            .chunks
+            .iter()
+            .map(|c| c.bytes)
+            .sum::<usize>()
+            .checked_add(cooked.shape_bytes)
+            .is_none_or(|b| b > self.limits.shape_bytes)
+        {
+            return Err(Error::Limit);
+        }
+        let mut colliders = Vec::with_capacity(cooked.colliders.len());
+        for collider in cooked.colliders {
+            colliders.push(self.backend.insert_static(collider));
+        }
+        let next = Chunk {
+            ticket,
+            world: cooked.world,
+            digest: cooked.digest,
+            colliders,
+            bytes: cooked.shape_bytes,
+        };
+        if let Some(i) = old {
+            let prior = std::mem::replace(&mut self.chunks[i], next);
+            for c in prior.colliders {
+                self.backend.remove_static(c);
+            }
+        } else {
+            self.chunks.push(next);
+        }
+        Ok(())
+    }
+    pub fn add_bin(&mut self, epoch: u64, seed: bins::Seed) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        if !Arc::ptr_eq(&self.map, seed.map()) {
+            return Err(Error::ForeignMap);
+        }
+        if self.props.iter().any(|p| p.row == seed.row()) {
+            return Err(Error::DuplicateProp);
+        }
+        if self.props.len() == self.limits.props {
+            return Err(Error::Limit);
+        }
+        let receipt = seed.receipt();
+        if self
+            .catalogue
+            .as_ref()
+            .is_some_and(|c| !Arc::ptr_eq(c, receipt.catalogue()))
+        {
+            return Err(Error::ForeignSource);
+        }
+        if !self
+            .chunks
+            .iter()
+            .any(|c| Arc::ptr_eq(&c.world, receipt.world()) && c.digest == receipt.source_digest())
+        {
+            return Err(Error::Support(receipt.tile()));
+        }
+        self.prepare_pins(Some(seed.centre()), None)?;
+        let body = self
+            .backend
+            .insert_bin(self.assets.half(), seed.centre(), seed.rotation());
+        self.catalogue = Some(receipt.catalogue().clone());
+        self.props.push(Prop {
+            row: seed.row(),
+            home: receipt.tile(),
+            digest: receipt.source_digest(),
+            body,
+            detached: false,
+        });
+        self.refresh_poses()?;
+        Ok(())
+    }
+    pub fn catalogue(&self) -> Option<&Arc<Catalogue>> {
+        self.catalogue.as_ref()
+    }
+    pub fn prop_source(&self, row: u32) -> Option<(TileId, [u8; 32])> {
+        self.props
+            .iter()
+            .find(|p| p.row == row)
+            .map(|p| (p.home, p.digest))
+    }
+    /// Cold registration, before gameplay admission. No body allocation occurs
+    /// in Step::run or a render frame; a changed shape requires a new owner.
+    pub fn prepare_hatch(&mut self, epoch: u64, car: &sop_core::driving::Car) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        let half = hatch_half(car)?;
+        if let Some((_, old)) = self.proxy {
+            if old != half {
+                return Err(Error::ForeignSource);
+            }
+        } else {
+            self.proxy = Some((self.backend.insert_hatch_proxy(half), half));
+        }
+        Ok(())
+    }
+    pub fn prepare_step(
+        &mut self,
+        epoch: u64,
+        proxy: Option<HatchProxy>,
+    ) -> Result<Step<'_>, Error> {
+        self.check_epoch(epoch)?;
+        if self.fault {
+            return Err(Error::Backend);
+        }
+        if self.steps == u64::MAX {
+            return Err(Error::Limit);
+        }
+        if proxy
+            .as_ref()
+            .is_some_and(|p| p.epoch != epoch || self.proxy.is_none_or(|(_, h)| h != p.half))
+        {
+            return Err(Error::ForeignSource);
+        }
+        self.prepare_pins(None, proxy.as_ref())?;
+        Ok(Step { scene: self, proxy })
+    }
+    fn prepare_pins(
+        &mut self,
+        extra: Option<[f64; 3]>,
+        proxy: Option<&HatchProxy>,
+    ) -> Result<(), Error> {
+        let radius = DVec3::from_array(self.assets.half()).length() + 1.;
+        let props = self.props.iter().map(|p| {
+            let (c, _) = self.backend.pose(p.body);
+            let v = self.backend.velocity(p.body);
+            let x = c[0];
+            let y = -c[2];
+            pins::Footprint {
+                bounds: [
+                    x - radius - v[0].abs() * DT,
+                    y - radius - v[2].abs() * DT,
+                    x + radius + v[0].abs() * DT,
+                    y + radius + v[2].abs() * DT,
+                ],
+            }
+        });
+        let car = proxy.map(|p| {
+            let a = p.from.position;
+            let b = p.to.position;
+            let r = DVec3::from_array(p.half).length() + 1.;
+            pins::Footprint {
+                bounds: [
+                    a[0].min(b[0]) - r,
+                    (-a[2]).min(-b[2]) - r,
+                    a[0].max(b[0]) + r,
+                    (-a[2]).max(-b[2]) + r,
+                ],
+            }
+        });
+        let extra = extra.map(|c| pins::Footprint {
+            bounds: [c[0] - radius, -c[2] - radius, c[0] + radius, -c[2] + radius],
+        });
+        self.pins
+            .prepare(&self.map, props.chain(extra).chain(car))
+            .map_err(|e| match e {
+                pins::Error::ForeignMap => Error::ForeignMap,
+                pins::Error::Limit => Error::Limit,
+                pins::Error::Outside(p) => Error::Outside(p),
+                _ => Error::Invalid,
+            })?;
+        for demand in self.pins.demands() {
+            if !self
+                .chunks
+                .iter()
+                .any(|c| c.ticket.tile == demand.tile && self.expected.contains(&c.ticket))
+            {
+                return Err(Error::Support(demand.tile));
+            }
+        }
+        Ok(())
+    }
+    pub fn support_demands(&self) -> impl Iterator<Item = Demand> + '_ {
+        self.pins.demands()
+    }
+    pub fn retire(&mut self, epoch: u64, ticket: Ticket) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        if self.pins.requires(ticket.tile) {
+            return Err(Error::Pinned(ticket.tile));
+        }
+        if let Some(i) = self.chunks.iter().position(|c| c.ticket == ticket) {
+            let c = self.chunks.swap_remove(i);
+            for h in c.colliders {
+                self.backend.remove_static(h);
+            }
+        }
+        self.expected.retain(|t| *t != ticket);
+        Ok(())
+    }
+    pub fn poses(&self) -> &[Pose] {
+        &self.poses
+    }
+    pub fn knocks(&self) -> &[Knock] {
+        &self.knocks
+    }
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+    pub fn status(&self) -> Status {
+        let owned_bytes = std::mem::size_of::<Self>() + self.pins.owned_bytes()
+            - std::mem::size_of::<pins::Pins>()
+            + self.expected.capacity() * std::mem::size_of::<Ticket>()
+            + self.chunks.capacity() * std::mem::size_of::<Chunk>()
+            + self.props.capacity() * std::mem::size_of::<Prop>()
+            + self.poses.capacity() * std::mem::size_of::<Pose>()
+            + self.knocks.capacity() * std::mem::size_of::<Knock>()
+            + self
+                .chunks
+                .iter()
+                .map(|c| {
+                    c.colliders.capacity()
+                        * std::mem::size_of::<rapier3d_f64::prelude::ColliderHandle>()
+                })
+                .sum::<usize>();
+        Status {
+            epoch: self.epoch,
+            steps: self.steps,
+            chunks: self.chunks.len(),
+            props: self.props.len(),
+            detached: self.props.iter().filter(|p| p.detached).count(),
+            sleeping: self
+                .props
+                .iter()
+                .filter(|p| p.detached && self.backend.sleeping(p.body))
+                .count(),
+            fault: self.fault,
+            owned_bytes,
+            shape_reservation_bytes: self.chunks.iter().map(|c| c.bytes).sum(),
+            backend_heap_bytes: None,
+        }
+    }
+    fn check_epoch(&self, epoch: u64) -> Result<(), Error> {
+        if epoch == self.epoch {
+            Ok(())
+        } else {
+            Err(Error::Epoch)
+        }
+    }
+    fn refresh_poses(&mut self) -> Result<(), Error> {
+        self.poses.clear();
+        for p in &self.props {
+            let (c, q) = self.backend.pose(p.body);
+            self.poses.push(Pose {
+                row: p.row,
+                model: self.assets.model_pose(c, q).map_err(|_| Error::Backend)?,
+                detached: p.detached,
+                sleeping: self.backend.sleeping(p.body),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Exclusive borrow prevents a collider install/retirement or a second call
+/// between admission and the one fixed physics step. Dropping it does not step.
+pub struct Step<'a> {
+    scene: &'a mut Scene,
+    proxy: Option<HatchProxy>,
+}
+impl Step<'_> {
+    pub fn run(self) -> Result<(), Error> {
+        let s = self.scene;
+        s.knocks.clear();
+        if let Some(p) = self.proxy {
+            let handle = s.proxy.ok_or(Error::ForeignSource)?.0;
+            s.backend.proxy(handle, p.from.pair(), p.to.pair());
+            s.backend.detect();
+            for prop in &mut s.props {
+                if !prop.detached
+                    && let Some(contact) = s.backend.contact(handle, prop.body)
+                {
+                    let speed = p.closing_speed(contact.point, contact.normal);
+                    if bins::detaches(speed) {
+                        s.backend.detach(prop.body);
+                        prop.detached = true;
+                        s.knocks.push(Knock {
+                            row: prop.row,
+                            speed,
+                            point: contact.point,
+                            normal: contact.normal,
+                        });
+                    }
+                }
+            }
+        } else if let Some((h, _)) = s.proxy {
+            s.backend.disable_proxy(h);
+        }
+        s.backend.step();
+        s.steps = s.steps.checked_add(1).ok_or(Error::Limit)?;
+        if !s.backend.finite() {
+            s.fault = true;
+            return Err(Error::Backend);
+        }
+        s.refresh_poses()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    include!("receipt_tests.rs");
+    fn scene() -> Scene {
+        let index=Arc::new(MapIndex::decode(br#"{"format":2,"area":"physics-owner-fixture","built":"primitive","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let assets = Arc::new(
+            bins::Assets::prepare(Arc::new(
+                sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+            ))
+            .unwrap(),
+        );
+        Scene::new(1, index, assets, Limits::default()).unwrap()
+    }
+    #[test]
+    fn epochs_tickets_and_admitted_step_have_one_owner() {
+        let mut scene = scene();
+        let ticket = Ticket {
+            tile: TileId(0, 0),
+            generation: 2,
+        };
+        assert_eq!(scene.expect(2, ticket), Err(Error::Epoch));
+        assert!(scene.expected.is_empty());
+        scene.expect(1, ticket).unwrap();
+        assert_eq!(
+            scene.expect(
+                1,
+                Ticket {
+                    generation: 1,
+                    ..ticket
+                }
+            ),
+            Err(Error::StaleTicket)
+        );
+        assert_eq!(scene.expected, [ticket]);
+        assert!(matches!(scene.prepare_step(2, None), Err(Error::Epoch)));
+        {
+            let _unstepped = scene.prepare_step(1, None).unwrap();
+        }
+        assert_eq!(scene.steps(), 0);
+        scene.prepare_step(1, None).unwrap().run().unwrap();
+        assert_eq!(scene.steps(), 1);
+        assert_eq!(scene.status().backend_heap_bytes, None);
+    }
+    #[test]
+    fn explicit_proxy_refuses_nonphysical_and_nonrigid_inputs() {
+        let mut car = sop_core::driving::Car::new(0., 0., 0.);
+        car.physical = None;
+        let model = DMat4::IDENTITY.to_cols_array_2d();
+        assert!(matches!(
+            HatchProxy::from_car(1, &car, model, model),
+            Err(Error::Invalid)
+        ));
+        let mut shear = DMat4::IDENTITY;
+        shear.x_axis.y = 0.1;
+        assert!(matches!(
+            RigidPose::from_matrix(shear.to_cols_array_2d()),
+            Err(Error::Invalid)
+        ));
+        let m = DMat4::from_rotation_translation(
+            DQuat::from_rotation_y(0.7),
+            DVec3::new(34000., 100., -26000.),
+        );
+        let pose = RigidPose::from_matrix(m.to_cols_array_2d()).unwrap();
+        assert_eq!(pose.position, m.w_axis.truncate().to_array());
+    }
+    #[test]
+    fn proxy_impact_uses_the_contact_point_including_rotation() {
+        let rigid = RigidPose {
+            position: [0., 0., 0.],
+            rotation: [0., 0., 0., 1.],
+        };
+        let proxy = HatchProxy {
+            epoch: 1,
+            from: rigid,
+            to: rigid,
+            half: [1.; 3],
+            velocity: [2., 0., 0.],
+            angular: [0., 1., 0.],
+        };
+        assert_eq!(proxy.closing_speed([0., 0., 1.], [1., 0., 0.]), 3.);
+        assert!(bins::detaches(
+            proxy.closing_speed([0., 0., 1.], [1., 0., 0.])
+        ));
+        assert!(!bins::detaches(
+            proxy.closing_speed([0., 0., 0.], [1., 0., 0.])
+        ));
+    }
+}

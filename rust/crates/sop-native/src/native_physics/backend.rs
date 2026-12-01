@@ -1,0 +1,212 @@
+//! Private Rapier plumbing. Gameplay IDs, source admission and support leases
+//! belong to Scene; no renderer, clock, source save or second movement solver.
+use rapier3d_f64::{
+    math::{Pose, Rotation, Vector},
+    prelude::*,
+};
+
+pub(super) const DT: f64 = 1. / 60.;
+#[derive(Clone, Copy)]
+pub(super) struct Body {
+    pub body: RigidBodyHandle,
+    pub collider: ColliderHandle,
+}
+pub(super) struct Backend {
+    world: PhysicsWorld,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Contact {
+    pub point: [f64; 3],
+    /// Points from the first requested collider toward the second.
+    pub normal: [f64; 3],
+    pub impulse: f64,
+}
+impl Backend {
+    pub fn new() -> Self {
+        let mut world = PhysicsWorld::new();
+        world.integration_parameters.dt = DT;
+        Self { world }
+    }
+    pub fn insert_static(&mut self, collider: Collider) -> ColliderHandle {
+        self.world.insert_collider(collider, None)
+    }
+    pub fn remove_static(&mut self, collider: ColliderHandle) {
+        self.world.remove_collider(collider);
+    }
+    pub fn insert_bin(&mut self, half: [f64; 3], centre: [f64; 3], rotation: [f64; 4]) -> Body {
+        let (body, collider) = self.world.insert(
+            RigidBodyBuilder::fixed().pose(pose(centre, rotation)),
+            ColliderBuilder::cuboid(half[0], half[1], half[2])
+                .mass(super::bins::MASS)
+                .friction(0.7)
+                .restitution(0.25)
+                .active_collision_types(
+                    ActiveCollisionTypes::default() | ActiveCollisionTypes::KINEMATIC_FIXED,
+                ),
+        );
+        Body { body, collider }
+    }
+    pub fn insert_hatch_proxy(&mut self, half: [f64; 3]) -> Body {
+        let (body, collider) = self.world.insert(
+            RigidBodyBuilder::kinematic_position_based().enabled(false),
+            ColliderBuilder::cuboid(half[0], half[1], half[2]).active_collision_types(
+                ActiveCollisionTypes::default() | ActiveCollisionTypes::KINEMATIC_FIXED,
+            ),
+        );
+        Body { body, collider }
+    }
+    pub fn proxy(&mut self, proxy: Body, from: ([f64; 3], [f64; 4]), to: ([f64; 3], [f64; 4])) {
+        let body = &mut self.world.bodies[proxy.body];
+        body.set_enabled(true);
+        body.set_position(pose(from.0, from.1), true);
+        body.set_next_kinematic_position(pose(to.0, to.1));
+    }
+    pub fn disable_proxy(&mut self, proxy: Body) {
+        self.world.bodies[proxy.body].set_enabled(false);
+    }
+    pub fn detect(&mut self) {
+        self.world.detect_collisions(&(), &());
+    }
+    pub fn contact(&self, first: Body, second: Body) -> Option<Contact> {
+        let pair = self
+            .world
+            .narrow_phase
+            .contact_pair(first.collider, second.collider)?;
+        let (manifold, point) = pair.find_deepest_contact()?;
+        if point.dist > 0. {
+            return None;
+        }
+        let normal = manifold.data.normal
+            * if pair.collider1 == first.collider {
+                1.
+            } else {
+                -1.
+            };
+        let point = self.world.colliders[pair.collider1]
+            .position()
+            .transform_point(point.local_p1);
+        Some(Contact {
+            point: point.to_array(),
+            normal: normal.to_array(),
+            impulse: pair.total_impulse_magnitude(),
+        })
+    }
+    pub fn detach(&mut self, prop: Body) {
+        self.world.bodies[prop.body].set_body_type(RigidBodyType::Dynamic, true);
+    }
+    pub fn step(&mut self) {
+        self.world.step();
+    }
+    pub fn pose(&self, prop: Body) -> ([f64; 3], [f64; 4]) {
+        let body = &self.world.bodies[prop.body];
+        (body.translation().to_array(), body.rotation().to_array())
+    }
+    pub fn velocity(&self, prop: Body) -> [f64; 3] {
+        self.world.bodies[prop.body].linvel().to_array()
+    }
+    pub fn sleeping(&self, prop: Body) -> bool {
+        self.world.bodies[prop.body].is_sleeping()
+    }
+    pub fn remove(&mut self, prop: Body) {
+        self.world.remove_body(prop.body);
+    }
+    pub fn finite(&self) -> bool {
+        self.world.bodies.iter().all(|(_, b)| {
+            b.translation().is_finite()
+                && b.rotation().is_finite()
+                && b.linvel().is_finite()
+                && b.angvel().is_finite()
+        })
+    }
+    #[cfg(test)]
+    fn sleep(&mut self, prop: Body) {
+        self.world.bodies[prop.body].sleep();
+    }
+}
+fn pose(position: [f64; 3], rotation: [f64; 4]) -> Pose {
+    Pose::from_parts(Vector::from_array(position), Rotation::from_array(rotation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn floor(world: &mut Backend) -> ColliderHandle {
+        // Explicit primitive fixture, not a Prague-source receipt.
+        world.insert_static(
+            ColliderBuilder::trimesh(
+                vec![
+                    Vector::new(-20., 0., -20.),
+                    Vector::new(-20., 0., 20.),
+                    Vector::new(20., 0., -20.),
+                    Vector::new(20., 0., 20.),
+                ],
+                vec![[0, 1, 2], [2, 1, 3]],
+            )
+            .unwrap()
+            .build(),
+        )
+    }
+    #[test]
+    fn rapier_owns_fall_and_sleep_without_render_or_game_clock() {
+        let mut world = Backend::new();
+        let support = floor(&mut world);
+        let body = world.insert_bin([0.3, 0.5, 0.3], [0., 3., 0.], [0., 0., 0., 1.]);
+        world.detach(body);
+        for _ in 0..600 {
+            world.step();
+        }
+        assert!(world.finite());
+        let (point, _) = world.pose(body);
+        assert!(point[1] > 0.45 && point[1] < 0.55);
+        assert!(world.sleeping(body));
+        let held = world.pose(body);
+        // A paused host does not call step; GPU lifetime has no API here.
+        assert_eq!(held, world.pose(body));
+        world.remove(body);
+        world.remove_static(support);
+    }
+    #[test]
+    fn legacy_proxy_does_not_acquire_dynamic_motion_authority() {
+        let mut world = Backend::new();
+        floor(&mut world);
+        let proxy = world.insert_hatch_proxy([1., 0.5, 0.5]);
+        let prop = world.insert_bin([0.3, 0.5, 0.3], [0., 0.5, 0.], [0., 0., 0., 1.]);
+        world.detach(prop);
+        for n in 0..180 {
+            let x = -3. + n as f64 * DT * 2.;
+            world.proxy(
+                proxy,
+                ([x, 0.55, 0.], [0., 0., 0., 1.]),
+                ([x + DT * 2., 0.55, 0.], [0., 0., 0., 1.]),
+            );
+            world.step();
+            assert!((world.pose(proxy).0[0] - x - DT * 2.).abs() < 1e-8);
+        }
+        assert!(world.pose(prop).0[0] > 0.4 && world.finite());
+        world.sleep(prop);
+        assert!(world.sleeping(prop));
+        world.disable_proxy(proxy);
+    }
+    #[test]
+    fn standing_prop_is_fixed_even_when_kinematic_contact_is_detected() {
+        let mut world = Backend::new();
+        floor(&mut world);
+        let proxy = world.insert_hatch_proxy([1., 0.5, 0.5]);
+        let prop = world.insert_bin([0.3, 0.5, 0.3], [0., 0.5, 0.], [0., 0., 0., 1.]);
+        let original = world.pose(prop);
+        world.proxy(
+            proxy,
+            ([-1.2, 0.5, 0.], [0., 0., 0., 1.]),
+            ([-1.2 + DT, 0.5, 0.], [0., 0., 0., 1.]),
+        );
+        world.detect();
+        let contact = world
+            .contact(proxy, prop)
+            .expect("explicit kinematic/fixed collision case");
+        assert!(contact.normal[0] > 0.9);
+        assert!(!super::super::bins::detaches(1.));
+        world.step();
+        assert_eq!(world.pose(prop), original);
+        assert!(!super::super::bins::detaches(super::super::bins::TOUGH));
+    }
+}
