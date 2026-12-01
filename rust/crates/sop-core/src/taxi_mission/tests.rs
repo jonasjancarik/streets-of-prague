@@ -1,4 +1,5 @@
 use super::*;
+use crate::driving::cycle::bags::{BagColour, Carried};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
@@ -14,6 +15,10 @@ struct TestHost {
     fail_tick: bool,
     log: Vec<String>,
     earn: Vec<Value>,
+    carried: Carried,
+    me: [f64; 2],
+    speed: Option<f64>,
+    classic: bool,
 }
 impl TestHost {
     fn new() -> Self {
@@ -44,6 +49,10 @@ impl TestHost {
             fail_tick: false,
             log: Vec::new(),
             earn: Vec::new(),
+            carried: Carried::default(),
+            me: [0., 0.],
+            speed: None,
+            classic: true,
         }
     }
 }
@@ -56,6 +65,37 @@ impl Host<u64> for TestHost {
         self.draws += 1;
         Ok(0.)
     }
+    fn pubs_standing(&mut self) -> Result<f64, Error> {
+        Ok(0.)
+    }
+    fn classic_courier(&mut self) -> Result<(), Error> {
+        if self.classic {
+            Ok(())
+        } else {
+            Err(Error::Unready("Source pedestrian Eye handoff"))
+        }
+    }
+    fn courier_tick(&mut self, _: u64, step: PassengerStep, plan: &Plan) -> Result<bool, Error> {
+        let spot = if step == PassengerStep::Pickup {
+            plan.from()
+        } else {
+            plan.to()
+        };
+        if !courier_go_to(self.me, spot, self.speed)? {
+            return Ok(false);
+        }
+        self.carried
+            .carry((step == PassengerStep::Pickup).then_some(BagColour::Parcel));
+        self.log.push(format!("carry:{step:?}"));
+        Ok(true)
+    }
+    fn courier_end(&mut self, _: u64, step: PassengerStep) -> Result<(), Error> {
+        self.log.push(format!("courier.end:{step:?}"));
+        if step == PassengerStep::Pickup {
+            self.carried.carry(None);
+        }
+        Ok(())
+    }
     fn preflight_accept(&mut self, _: &Plan, _: bool) -> Result<(), Error> {
         if self.ready {
             Ok(())
@@ -67,8 +107,15 @@ impl Host<u64> for TestHost {
         self.log.push(format!("burnt:{key}"));
         Ok(self.burnt == Some(key))
     }
-    fn begin_dialog(&mut self, run: u64, _plan: &Plan, lines: &[&str]) -> Result<u64, Error> {
-        assert_eq!(lines, BRIEFING);
+    fn begin_dialog(&mut self, run: u64, plan: &Plan, lines: &[&str]) -> Result<u64, Error> {
+        assert_eq!(
+            lines,
+            if plan.family() == Family::Taxi {
+                BRIEFING
+            } else {
+                COURIER_BRIEFING
+            }
+        );
         self.log.push("dialog.begin".into());
         Ok(run)
     }
@@ -101,6 +148,148 @@ impl Host<u64> for TestHost {
         self.log.push("wallet.earn".into());
         self.earn.push(json!({"what":e.what,"amount":e.amount,"balance":w.balance,"done":p.done,"earned":p.earned}))
     }
+}
+
+#[test]
+fn classic_courier_uses_same_scheduler_real_carry_cleanup_and_wallet_order() {
+    let mut m = controller(0.);
+    m.enable_classic_courier_after_stop(1.).unwrap();
+    let mut h = TestHost::new();
+    let on_foot = Input {
+        vehicle: None,
+        car: None,
+        ..input()
+    };
+    m.key(Key::J, on_foot, &mut h).unwrap();
+    let p = m.plan().unwrap();
+    assert_eq!(p.family(), Family::Courier);
+    assert_eq!(
+        (
+            p.from().x,
+            p.to().x,
+            p.pay,
+            p.bonus,
+            p.pickup_limit,
+            p.dropoff_limit
+        ),
+        (200., 800., 260., 130., 164., 283.)
+    );
+    m.update(0.1, on_foot, &mut h, &mut Wallet::default())
+        .unwrap();
+    assert_eq!(
+        m.snapshot().state,
+        State::Offer,
+        "no-needs offer incorrectly cleared on foot"
+    );
+    let draws = h.draws;
+    assert_eq!(
+        m.key(Key::K, on_foot, &mut h),
+        Err(Error::Unready("source next job: sightseeing tour"))
+    );
+    assert!(m.fault().is_none());
+    assert_eq!(m.snapshot().state, State::Offer);
+    assert_eq!(
+        h.draws, draws,
+        "unsupported next definition silently rerolled courier"
+    );
+    m.key(Key::J, on_foot, &mut h).unwrap();
+    assert_eq!(m.snapshot().step, Some(0));
+    h.me = [200., 0.];
+    h.speed = Some(1.21);
+    let mut wallet = Wallet::default();
+    m.update(0.1, on_foot, &mut h, &mut wallet).unwrap();
+    assert_eq!(h.carried.carried(), None);
+    h.speed = Some(1.2);
+    m.update(0.1, on_foot, &mut h, &mut wallet).unwrap();
+    assert_eq!(h.carried.carried(), Some(BagColour::Parcel));
+    assert_eq!(m.snapshot().step, Some(1));
+    h.me = [800., 0.];
+    m.update(0.1, on_foot, &mut h, &mut wallet).unwrap();
+    assert_eq!(h.carried.carried(), None);
+    let paid = js_round(260. + 130. * ((163.8 / 164. + 282.9 / 283.) / 2.));
+    assert_eq!(wallet.balance, 10000. + paid);
+    assert_eq!(
+        m.progress().done,
+        0.,
+        "courier completion incremented taxi count"
+    );
+    assert_eq!(m.courier_done(), Some(2.));
+    assert_eq!(m.progress().earned, paid);
+    assert!(m.events().any(|e| *e
+        == Event::CourierDone {
+            paid,
+            courier_rep: 4.
+        }));
+    assert_eq!(h.earn[0]["what"], "courier");
+    assert_eq!(h.earn[0]["earned"], 0.);
+    assert!(
+        h.log
+            .iter()
+            .position(|v| v == "courier.end:Pickup")
+            .unwrap()
+            < h.log.iter().position(|v| v == "wallet.earn").unwrap()
+    );
+    assert!(m.next.is_none(), "courier is not source again=true");
+}
+#[test]
+fn classic_courier_refuses_eye_before_rng_and_source_stop_clears_actual_carried_colour() {
+    let mut m = controller(0.);
+    m.enable_classic_courier_after_stop(0.).unwrap();
+    let mut h = TestHost::new();
+    h.classic = false;
+    let foot = Input {
+        vehicle: None,
+        car: None,
+        ..input()
+    };
+    assert_eq!(
+        m.key(Key::J, foot, &mut h),
+        Err(Error::Unready("Source pedestrian Eye handoff"))
+    );
+    assert!(m.fault().is_none());
+    assert_eq!(h.draws, 0);
+    assert_eq!(m.snapshot().state, State::Idle);
+    h.classic = true;
+    m.key(Key::J, foot, &mut h).unwrap();
+    m.key(Key::J, foot, &mut h).unwrap();
+    assert!(m.run.as_ref().unwrap().briefing);
+    h.dialog_done = true;
+    m.update(0., foot, &mut h, &mut Wallet::default()).unwrap();
+    h.carried.carry(Some(BagColour::Courier(
+        crate::driving::CourierColour::Blue,
+    )));
+    m.stop(&mut h).unwrap();
+    assert_eq!(
+        h.carried.carried(),
+        None,
+        "source begun pickup end clears actual carried state even before collection"
+    );
+    assert_eq!(m.progress().failed, 0.);
+    assert_eq!(m.courier_done(), Some(0.));
+    assert_eq!(
+        courier_go_to(
+            [12., 0.],
+            &Place {
+                name: String::new(),
+                x: 0.,
+                y: 0.
+            },
+            None
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        courier_go_to(
+            [12.01, 0.],
+            &Place {
+                name: String::new(),
+                x: 0.,
+                y: 0.
+            },
+            None
+        ),
+        Ok(false)
+    );
 }
 fn input() -> Input<u64> {
     Input {
@@ -335,7 +524,7 @@ fn complete_places_caps_fallback_ties_name_exclusions_and_budget() {
         },
     ])
     .unwrap();
-    let plan = make_plan([0., 0.], &mut h).unwrap().unwrap();
+    let plan = make_plan([0., 0.], &mut h, Family::Taxi).unwrap().unwrap();
     assert_eq!(plan.from().x, 100.);
     assert_eq!(plan.to().name, "other");
     assert_eq!(h.draws, 1); // fallback stable first; only second ring samples RNG

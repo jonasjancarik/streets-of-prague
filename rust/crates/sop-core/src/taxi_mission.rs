@@ -18,6 +18,23 @@ pub const BRIEFING: [&str; 2] = [
     "So you’ve got one of our cars. Fine. Then you drive for us.",
     "Pick the fare up at {from} and take them to {to}. What the meter says is yours. Most of it.",
 ];
+pub const COURIER_BRIEFING: [&str; 2] = [
+    "New here? Doesn’t matter. Fofr delivers anything, anywhere, and nobody asks how.",
+    "Pick the parcel up at {from} and get it to {to}. On foot, by bike, by car: your business. Late is ours.",
+];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Taxi,
+    Courier,
+}
+impl Family {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Taxi => "taxi",
+            Self::Courier => "courier",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -109,6 +126,7 @@ impl Selected {
 }
 #[derive(Debug)]
 pub struct Plan {
+    family: Family,
     from: Selected,
     to: Selected,
     pub pay: f64,
@@ -117,6 +135,9 @@ pub struct Plan {
     pub dropoff_limit: f64,
 }
 impl Plan {
+    pub fn family(&self) -> Family {
+        self.family
+    }
     pub fn from(&self) -> &Place {
         self.from.get()
     }
@@ -160,6 +181,26 @@ pub trait Host<K: Copy + Eq> {
     type Dialog;
     fn places(&mut self) -> Result<Arc<Places>, Error>;
     fn rng(&mut self) -> Result<f64, Error>;
+    /// Actual Source Standing used only for the no-needs definition order.
+    fn pubs_standing(&mut self) -> Result<f64, Error> {
+        Err(Error::Unready("no-needs job standing"))
+    }
+    /// Prove the genuine classic branch. Source pedestrian Eye/handParcel is
+    /// separately unavailable, never an inferred None/fallback route.
+    fn classic_courier(&mut self) -> Result<(), Error> {
+        Err(Error::Unready("classic courier input"))
+    }
+    fn courier_tick(
+        &mut self,
+        _run: u64,
+        _step: PassengerStep,
+        _plan: &Plan,
+    ) -> Result<bool, Error> {
+        Err(Error::Unready("courier carry consumer"))
+    }
+    fn courier_end(&mut self, _run: u64, _step: PassengerStep) -> Result<(), Error> {
+        Err(Error::Unready("courier carry cleanup"))
+    }
     /// Prove dialog/passenger/reward consumers before accepting/mutating a run.
     fn preflight_accept(&mut self, plan: &Plan, briefing: bool) -> Result<(), Error>;
     fn cargo_burnt(&mut self, key: K) -> Result<bool, Error>;
@@ -200,6 +241,7 @@ pub enum Event<K> {
     BannerFailed(Failure),
     BannerDone { paid: f64 },
     Done { paid: f64, taxi_rep: f64 },
+    CourierDone { paid: f64, courier_rep: f64 },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -253,6 +295,8 @@ pub struct TaxiMission<K: Copy + Eq, D> {
     events: [Option<Event<K>>; MAX_EVENTS],
     event_len: usize,
     fault: Option<Error>,
+    courier_done: Option<f64>,
+    turn: u64,
 }
 fn point(p: [f64; 2]) -> bool {
     p.into_iter()
@@ -284,10 +328,36 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             events: [None; MAX_EVENTS],
             event_len: 0,
             fault: None,
+            courier_done: None,
+            turn: 0,
         })
     }
     pub fn progress(&self) -> Progress {
         self.progress
+    }
+    /// Add manual classic Courier to this SAME source scheduler. Legacy new()
+    /// stays Taxi-only. Unprompted offers require separate genuine stars/full
+    /// source-counter input, and are not enabled by this bounded capability.
+    pub fn enable_classic_courier_after_stop(&mut self, done: f64) -> Result<(), Error> {
+        if self.fault.is_some() {
+            return Err(Error::Faulted);
+        }
+        if self.plan().is_some() || !done.is_finite() || done < 0. {
+            return Err(Error::Invalid(
+                "courier enable requires stopped valid progress",
+            ));
+        }
+        self.courier_done = Some(done);
+        Ok(())
+    }
+    pub fn courier_done(&self) -> Option<f64> {
+        self.courier_done
+    }
+    fn done_for(&self, family: Family) -> f64 {
+        match family {
+            Family::Taxi => self.progress.done,
+            Family::Courier => self.courier_done.expect("admitted courier family"),
+        }
     }
     /// Source resume calls stop(), then replaces saved progress on the existing
     /// Missions owner. It does NOT reset wasIn/askedIn/next or persist a run.
@@ -408,9 +478,10 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             self.asked_in = false
         }
         self.in_for += dt;
-        if let Some((_, left)) = &mut self.offer {
+        if let Some((plan, left)) = &mut self.offer {
             *left -= dt;
-            if *left <= 0. || input.vehicle != Some(Vehicle::Taxi) {
+            if *left <= 0. || (plan.family == Family::Taxi && input.vehicle != Some(Vehicle::Taxi))
+            {
                 self.offer = None;
                 self.emit(Event::OfferCleared)?
             }
@@ -425,14 +496,14 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 if *t <= 0. {
                     self.next = None;
                     if input.vehicle == Some(Vehicle::Taxi) {
-                        self.propose(input, host, true)?
+                        self.propose(input, host, true, Family::Taxi)?
                     }
                     return Ok(());
                 }
             }
             if input.vehicle == Some(Vehicle::Taxi) && !self.asked_in && self.in_for > 2.5 {
                 self.asked_in = true;
-                self.propose(input, host, true)?;
+                self.propose(input, host, true, Family::Taxi)?;
             }
             return Ok(());
         }
@@ -443,9 +514,10 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         {
             return self.fail(Failure::CarWreck, host, true);
         }
-        let out = r.cargo.map_or(input.vehicle != Some(Vehicle::Taxi), |key| {
-            input.car.is_none_or(|c| c.key != key)
-        });
+        let out = r.cargo.map_or(
+            r.plan.family == Family::Taxi && input.vehicle != Some(Vehicle::Taxi),
+            |key| input.car.is_none_or(|c| c.key != key),
+        );
         r.away = if out { r.away + dt } else { 0. };
         if r.away > 20. {
             return self.fail(Failure::Away, host, true);
@@ -468,7 +540,18 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 Outcome::Pending
             }
         } else {
-            host.passenger_tick(r.id, passenger(r.step, r.briefing), &r.plan, r.cargo, dt)?
+            match r.plan.family {
+                Family::Taxi => {
+                    host.passenger_tick(r.id, passenger(r.step, r.briefing), &r.plan, r.cargo, dt)?
+                }
+                Family::Courier => {
+                    if host.courier_tick(r.id, passenger(r.step, r.briefing), &r.plan)? {
+                        Outcome::Done { cargo: None }
+                    } else {
+                        Outcome::Pending
+                    }
+                }
+            }
         };
         match outcome {
             Outcome::Pending => Ok(()),
@@ -502,19 +585,35 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     ) -> Result<bool, Error> {
         self.begin_call(input)?;
         // Other job definitions are not ported by this scoped controller.
-        if self.run.is_none() && input.vehicle != Some(Vehicle::Taxi) && key == Key::J {
+        if self.courier_done.is_none()
+            && self.run.is_none()
+            && input.vehicle != Some(Vehicle::Taxi)
+            && key == Key::J
+        {
             return Err(Error::Unready("other job definitions"));
         }
-        if key == Key::K && self.offer.is_some() && input.vehicle != Some(Vehicle::Taxi) {
+        if self.courier_done.is_none()
+            && key == Key::K
+            && self.offer.is_some()
+            && input.vehicle != Some(Vehicle::Taxi)
+        {
             return Err(Error::Unready("other job definitions"));
         }
         if key == Key::J
             && let Some((plan, _)) = &self.offer
         {
-            host.preflight_accept(plan, self.progress.done == 0.)?;
+            host.preflight_accept(plan, self.done_for(plan.family) == 0.)?;
             self.serial
                 .checked_add(1)
                 .ok_or(Error::Limit("mission run serial"))?;
+        }
+        if (key == Key::J && self.offer.is_none() && self.run.is_none())
+            || (key == Key::K && self.offer.is_some())
+        {
+            self.ask_family(input, host)?;
+            self.turn
+                .checked_add(1)
+                .ok_or(Error::Limit("mission definition turn"))?;
         }
         let r = self.key_inner(key, input, host);
         match r {
@@ -537,11 +636,13 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             }
             // Source decline clears the current offer then ask() makes a new plan.
             self.offer = None;
-            self.propose(input, host, false)?;
+            let family = self.ask_family(input, host)?;
+            self.turn += 1;
+            self.propose(input, host, false, family)?;
             return Ok(true);
         }
         if self.offer.is_some() {
-            let briefing = self.progress.done == 0.;
+            let briefing = self.done_for(self.offer.as_ref().expect("offer").0.family) == 0.;
             let id = self
                 .serial
                 .checked_add(1)
@@ -564,8 +665,13 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 spare_len: 0,
             });
             if briefing {
-                let dialog =
-                    host.begin_dialog(id, &self.run.as_ref().expect("run").plan, &BRIEFING)?;
+                let plan = &self.run.as_ref().expect("run").plan;
+                let lines = if plan.family == Family::Taxi {
+                    &BRIEFING
+                } else {
+                    &COURIER_BRIEFING
+                };
+                let dialog = host.begin_dialog(id, plan, lines)?;
                 self.run.as_mut().expect("run").dialog = Some(dialog);
             }
             self.emit(Event::Started { run: id, briefing })?;
@@ -582,18 +688,48 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 self.emit(Event::GiveUpWarning)?
             }
         } else {
-            self.propose(input, host, false)?
+            let family = self.ask_family(input, host)?;
+            self.turn += 1;
+            self.propose(input, host, false, family)?
         }
         Ok(true)
+    }
+    fn ask_family<H: Host<K, Dialog = D>>(
+        &self,
+        input: Input<K>,
+        host: &mut H,
+    ) -> Result<Family, Error> {
+        match input.vehicle {
+            Some(Vehicle::Taxi) => Ok(Family::Taxi),
+            None if self.courier_done.is_some() => {
+                let rep = host.pubs_standing()?;
+                if !rep.is_finite() {
+                    return Err(Error::Invalid("actual job standing"));
+                }
+                let count = 3 + u64::from(rep >= 4.) + u64::from(rep >= 8.);
+                match self.turn % count {
+                    0 => {
+                        host.classic_courier()?;
+                        Ok(Family::Courier)
+                    }
+                    1 => Err(Error::Unready("source next job: sightseeing tour")),
+                    2 => Err(Error::Unready("source next job: bring a car")),
+                    3 => Err(Error::Unready("source next job: settle a debt")),
+                    _ => Err(Error::Unready("source next job: getaway")),
+                }
+            }
+            _ => Err(Error::Unready("other job definitions")),
+        }
     }
     fn propose<H: Host<K, Dialog = D>>(
         &mut self,
         input: Input<K>,
         host: &mut H,
         quiet: bool,
+        family: Family,
     ) -> Result<(), Error> {
         let plan = if input.allowed {
-            make_plan(input.me, host)?
+            make_plan(input.me, host, family)?
         } else {
             None
         };
@@ -626,14 +762,15 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             }
             let count = if r.briefing { r.step } else { r.step + 1 }.min(2);
             for i in 0..count {
-                host.passenger_end(
-                    r.id,
-                    if i == 0 {
-                        PassengerStep::Pickup
-                    } else {
-                        PassengerStep::Dropoff
-                    },
-                )?
+                let step = if i == 0 {
+                    PassengerStep::Pickup
+                } else {
+                    PassengerStep::Dropoff
+                };
+                match r.plan.family {
+                    Family::Taxi => host.passenger_end(r.id, step)?,
+                    Family::Courier => host.courier_end(r.id, step)?,
+                }
             }
         }
         self.run = None;
@@ -703,17 +840,46 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             r.spare[..r.spare_len].iter().sum::<f64>() / r.spare_len as f64
         };
         let paid = js_round(r.plan.pay + r.plan.bonus * spare);
+        let family = r.plan.family;
         self.stop_inner(host)?;
         let progress_before = self.progress;
-        wallet.give_with(paid, "taxi", |w, e| host.on_earn(w, e, progress_before));
-        self.progress.done += 1.;
+        wallet.give_with(paid, family.id(), |w, e| {
+            host.on_earn(w, e, progress_before)
+        });
+        match family {
+            Family::Taxi => self.progress.done += 1.,
+            Family::Courier => *self.courier_done.as_mut().expect("courier admission") += 1.,
+        }
         self.progress.earned += paid;
         self.note_left = 6.;
         self.emit(Event::BannerDone { paid })?;
-        self.emit(Event::Done { paid, taxi_rep: 4. })?;
-        self.next = Some(4.);
+        match family {
+            Family::Taxi => {
+                self.emit(Event::Done { paid, taxi_rep: 4. })?;
+                self.next = Some(4.);
+            }
+            Family::Courier => self.emit(Event::CourierDone {
+                paid,
+                courier_rep: 4.,
+            })?,
+        }
         Ok(())
     }
+}
+/// Source goTo tick predicate only; the host applies its real carry mutation
+/// synchronously after true, never a passenger or a fabricated stopped car.
+pub fn courier_go_to(
+    me: [f64; 2],
+    spot: &Place,
+    occupied_speed: Option<f64>,
+) -> Result<bool, Error> {
+    if !point(me)
+        || !point([spot.x, spot.y])
+        || occupied_speed.is_some_and(|s| !s.is_finite() || s < 0.)
+    {
+        return Err(Error::Invalid("actual courier goTo input"));
+    }
+    Ok(distance(me[0] - spot.x, me[1] - spot.y) <= 12. && occupied_speed.is_none_or(|s| s <= 1.2))
 }
 fn passenger(step: usize, briefing: bool) -> PassengerStep {
     if step == usize::from(briefing) {
@@ -779,21 +945,59 @@ fn select<K: Copy + Eq, H: Host<K>>(
     };
     Ok(index.map(|index| Selected { places, index }))
 }
-fn make_plan<K: Copy + Eq, H: Host<K>>(me: [f64; 2], host: &mut H) -> Result<Option<Plan>, Error> {
+fn make_plan<K: Copy + Eq, H: Host<K>>(
+    me: [f64; 2],
+    host: &mut H,
+    family: Family,
+) -> Result<Option<Plan>, Error> {
     let mut work = 0;
-    let Some(from) = select(host, me, 120., 450., None, &mut work)? else {
+    let Some(from) = select(
+        host,
+        me,
+        120.,
+        if family == Family::Taxi { 450. } else { 500. },
+        None,
+        &mut work,
+    )?
+    else {
         return Ok(None);
     };
     let a = from.get();
-    let Some(to) = select(host, [a.x, a.y], 400., 1500., Some(&a.name), &mut work)? else {
+    let Some(to) = select(
+        host,
+        [a.x, a.y],
+        if family == Family::Taxi { 400. } else { 350. },
+        if family == Family::Taxi { 1500. } else { 1200. },
+        Some(&a.name),
+        &mut work,
+    )?
+    else {
         return Ok(None);
     };
     let d = distance(a.x - to.get().x, a.y - to.get().y);
+    let (pickup_limit, dropoff_limit, pay, bonus) = match family {
+        Family::Taxi => (
+            js_round(60. + distance(me[0] - a.x, me[1] - a.y) * 1.3 / 6.),
+            js_round(45. + d * 1.3 / 6.),
+            js_round((60. + d * 1.3 / 1000. * 36.) / 10.) * 10.,
+            80.,
+        ),
+        Family::Courier => {
+            let pay = js_round((90. + d * 1.3 / 1000. * 220.) / 10.) * 10.;
+            (
+                js_round(90. + distance(me[0] - a.x, me[1] - a.y) * 1.3 / 3.5),
+                js_round(60. + d * 1.3 / 3.5),
+                pay,
+                js_round(pay * 0.5 / 10.) * 10.,
+            )
+        }
+    };
     Ok(Some(Plan {
-        pickup_limit: js_round(60. + distance(me[0] - a.x, me[1] - a.y) * 1.3 / 6.),
-        dropoff_limit: js_round(45. + d * 1.3 / 6.),
-        pay: js_round((60. + d * 1.3 / 1000. * 36.) / 10.) * 10.,
-        bonus: 80.,
+        family,
+        pickup_limit,
+        dropoff_limit,
+        pay,
+        bonus,
         from,
         to,
     }))

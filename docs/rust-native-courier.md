@@ -49,3 +49,23 @@ ordinary E exchange. That branch must report unavailable until its actual
 route/access/contact inputs and consumers exist. It must not be silently
 substituted with classic destinations. Classic acceptance also remains closed
 until the real carry/ground/interaction consumers are installed.
+
+## Shared scheduler capability
+
+The existing Core scheduler retains its public legacy Taxi constructor and
+fixtures. `enable_classic_courier_after_stop(actual_done)` adds the manual
+classic family to that **same** stopped owner; `Plan::family()` identifies the
+real recipe. `courier_done()` is distinct from existing `Progress.done` (Taxi),
+while failed/earned remain the source shared totals. A genuine completion emits
+`CourierDone {paid,courier_rep:4}` after the same synchronous Wallet boundary;
+Taxi still emits its original event and retains repeat4 behavior. Courier has
+no `again` offer. Its host supplies actual classic-mode proof, Standing, carry
+tick and begun-step cleanup; missing consumers are typed Unready.
+
+Ordinary J uses the Source no-needs definition order. Unported Tour/Fetch/Wreck/
+Getaway are never skipped to generate another Courier plan: a request selecting
+one of them refuses before executing that request. This is an explicit native
+admission boundary, not a claim that those source definitions are absent. The
+unprompted free-time branch remains separate until its genuine police stars and
+complete source done-counter inputs exist; enabling manual Courier does not
+fabricate zero stars or reset the existing Taxi auto/repeat clocks.
