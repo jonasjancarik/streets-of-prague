@@ -6,7 +6,7 @@ user's scope change; do not add Arcade/Street modes from the older Stage 5 wordi
 This ledger records implementation and acceptance separately. Pending rows are
 required work, not optional follow-ups or claims of completion.
 
-The latest checked 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
+The downloadable 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),
 including readable matching front/rear registration plates. Ordinary-control
 Coupe lifecycle `1796111608423-16188` and affected Sedan/cockpit lifecycle
@@ -16,10 +16,9 @@ also passes its real launchers, walking/driving and save/reload at
 `1796111803601-7892` (all five views reviewed). Accelerated fixed-step runs do not
 qualify audio or frame times. Stages 4–10 and browser gates remain open.
 
-Next Taxi integration retains genuine passenger and City lease ownership, actual
-mission offers/briefing/input and job places. Startup now prepares the complete
-465-place Source catalogue from the real tram lines and named taxi places;
-live Taxi admission remains closed until its real consumers are connected.
+Taxi integration retains genuine passenger and City lease ownership, actual
+mission offers/briefing/input and job places. Startup prepares the complete
+465-place Source catalogue from the real tram lines and named taxi places.
 
 Those Taxi consumers are now [wired into the native application](rust-native-taxi-integration.md):
 actual controlled/cargo body lookup, all-Look passenger pictures, Source phone
@@ -27,8 +26,14 @@ input/HUD, ordered receipt/progress capture, load rebinding and hospital failure
 The exact Taxi is gated by these resources; the delivered `7e41` preview still
 predates it. All 71 affected checks pass with the required Windows filesystem
 permission, and strict native checks pass. The initial restricted run's two
-file-transfer write failures remain recorded. Live approach/spawn, complete fare,
-visual/audio and performance acceptance remain unproven; no stage is closed.
+file-transfer write failures remain recorded. The next frozen executable
+(`aa01063b…c0ba28`, source `508bb92e`) passes the actual Taxi lifecycle
+`1796118166455-39224`: ordinary timed exit/cancel/remount, Physical driving,
+menu/fresh save reload and GPU recreation. All 11 chase, pedestrian-eye and
+overhead captures were reviewed; seated Eye retains chase. Both processes exit
+cleanly. Live approach/spawn, complete fare, audio and performance acceptance
+remain unproven; no stage is closed. Later road-direction development is outside
+that frozen lifecycle receipt and outside the downloadable preview.
 
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
