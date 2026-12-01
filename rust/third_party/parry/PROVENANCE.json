@@ -1,0 +1,24 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/dimforge/parry",
+  "commit": "3383f51cbbe9af70565427e7a66c605e1557c1fc",
+  "packages": [
+    {
+      "name": "parry3d-f64",
+      "version": "0.31.1",
+      "lockedArchiveSha256": "ffb9e04261f1783d8f66f36767b2b73132a63c9b30b12a5ed47e1faa240f7591",
+      "pathInVcs": "crates/parry3d-f64",
+      "vcsDirty": true
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11347,
+      "sha256": "ceacfa4d7fa67df64ab09a56fe248c50a3bfc9bc00374d69bd74ad763b14b89c",
+      "url": "https://raw.githubusercontent.com/dimforge/parry/3383f51cbbe9af70565427e7a66c605e1557c1fc/LICENSE"
+    }
+  ],
+  "verification": "The cached published .crate archive was rehashed against Cargo.lock before extracting its own .cargo_vcs_info.json. Original upstream root LICENSE bytes were fetched over HTTPS at that recorded commit and hashed verbatim. Archive metadata reports dirty:true; this record preserves it and does not claim the archive is pristine source at the commit.",
+  "scope": "Original upstream project text supplement. Existing frozen ZIPs and missing-installed-text inventory findings remain unchanged. This does not certify complete license compliance, corresponding source availability or linked-binary contents."
+}

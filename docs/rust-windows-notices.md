@@ -178,3 +178,30 @@ output is retained; the permitted focused run passes33 checks with7 optional
 cases skipped, including feature closure, stale selection and package-proof
 tampering. Broad licence/source, linked-binary, toolchain and release gates stay
 open.
+
+## Pinned Rapier and Parry supplements, 1 December
+
+Original [Rapier LICENSE](https://github.com/dimforge/rapier/blob/475caa3ff4646fd9a796b67d14116256f4962bc7/LICENSE)
+and [Parry LICENSE](https://github.com/dimforge/parry/blob/3383f51cbbe9af70565427e7a66c605e1557c1fc/LICENSE)
+are now retained verbatim under `rust/third_party/rapier` and `parry`, each with
+its own `PROVENANCE.json`. The actual cached published rapier3d-f64 0.36.1 and
+parry3d-f64 0.31.1 archives were rehashed against Cargo.lock before extracting
+their own VCS metadata. Both original upstream files contain11,347 bytes, SHA256
+`ceacfa4d7fa67df64ab09a56fe248c50a3bfc9bc00374d69bd74ad763b14b89c`.
+
+Both archives explicitly report `dirty:true`. Provenance preserves that flag;
+the recorded commit identifies the upstream supplement, without claiming the
+published archive is pristine source at that commit. These original texts do
+not replace corresponding-source or broader release review. All twenty frozen
+missing-installed-text findings and existing ZIPs remain unchanged. Future
+packages include the four original text/provenance files through the existing
+manual licence closure.
+
+The authorized Claude Opus high worker supplied the small public-only pure
+`scripts/pinned-notice-record.mjs` helper. Root reviewed it, passed its ten
+synthetic checksum/commit/path/dirty/byte-ownership checks, then used it on the
+actual authenticated collection inputs. It does no network, archive extraction
+or repository discovery; caller-supplied matching checksum strings alone cannot
+establish authenticity. Root separately computed those actual archive/file hashes.
+The affected package build/verify/tamper scenario passes with the added closure;
+no Rust dependencies, game runtime or frozen executable changed.

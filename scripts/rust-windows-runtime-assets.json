@@ -153,7 +153,11 @@
     { "from": "rust/third_party/v8/LICENSE", "to": "licences/v8-LICENSE.txt" },
     {"from":"rust/third_party/gilrs/LICENSE-MIT","to":"licences/gilrs-LICENSE-MIT"},
     {"from":"rust/third_party/gilrs/LICENSE-APACHE","to":"licences/gilrs-LICENSE-APACHE"},
-    {"from":"rust/third_party/gilrs/PROVENANCE.json","to":"licences/gilrs-PROVENANCE.json"}
+    {"from":"rust/third_party/gilrs/PROVENANCE.json","to":"licences/gilrs-PROVENANCE.json"},
+    {"from":"rust/third_party/rapier/LICENSE","to":"licences/rapier-LICENSE"},
+    {"from":"rust/third_party/rapier/PROVENANCE.json","to":"licences/rapier-PROVENANCE.json"},
+    {"from":"rust/third_party/parry/LICENSE","to":"licences/parry-LICENSE"},
+    {"from":"rust/third_party/parry/PROVENANCE.json","to":"licences/parry-PROVENANCE.json"}
   ],
   "publicLicenceFiles": ["audio/SOURCES.md", "rocketbox/LICENSE.md"]
 }

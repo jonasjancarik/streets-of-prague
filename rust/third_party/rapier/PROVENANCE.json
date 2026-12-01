@@ -1,0 +1,24 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/dimforge/rapier",
+  "commit": "475caa3ff4646fd9a796b67d14116256f4962bc7",
+  "packages": [
+    {
+      "name": "rapier3d-f64",
+      "version": "0.36.1",
+      "lockedArchiveSha256": "f4588855e9c5451702147b5c6ddff4d93887f1e59c9504b6ac3571818f6ec3d2",
+      "pathInVcs": "crates/rapier3d-f64",
+      "vcsDirty": true
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11347,
+      "sha256": "ceacfa4d7fa67df64ab09a56fe248c50a3bfc9bc00374d69bd74ad763b14b89c",
+      "url": "https://raw.githubusercontent.com/dimforge/rapier/475caa3ff4646fd9a796b67d14116256f4962bc7/LICENSE"
+    }
+  ],
+  "verification": "The cached published .crate archive was rehashed against Cargo.lock before extracting its own .cargo_vcs_info.json. Original upstream root LICENSE bytes were fetched over HTTPS at that recorded commit and hashed verbatim. Archive metadata reports dirty:true; this record preserves it and does not claim the archive is pristine source at the commit.",
+  "scope": "Original upstream project text supplement. Existing frozen ZIPs and missing-installed-text inventory findings remain unchanged. This does not certify complete license compliance, corresponding source availability or linked-binary contents."
+}
