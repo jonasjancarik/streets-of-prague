@@ -37,7 +37,7 @@ export function payout(s,before,plan,ratios){
     taxis:normalized(before.projection.taxis-2),couriers:normalized(before.projection.couriers+4),pubs:before.projection.pubs,money:before.money+paid};
   assertPersisted(s,expected);assert(p.dirty,'actual completion not marked for Source capture');return {paid,ratios,expected};
 }
-export async function observeCourier({call,step,shot,mark,recordRoute,bagReview}){
+export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival}){
   let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
   assert.equal(m.progress.courier_done,0,'first-time briefing requires genuine unmodified zero Courier progress');carry(s,null);
   const before={money:s.progress.money,progress:structuredClone(m.progress),projection:structuredClone(projection(s))};
@@ -61,16 +61,17 @@ export async function observeCourier({call,step,shot,mark,recordRoute,bagReview}
     if(!pickup&&!delivered)return;
     assert.equal(count,1,'observe actual goTo boundary with one fixed step');assert.equal(x.run,run);
     const p=pickup?plan.from:plan.to,limit=pickup?plan.pickup_limit:plan.dropoff_limit;
-    assert(Math.hypot(b.game.car.x-p.x,b.game.car.y-p.y)<=12&&Math.hypot(b.game.car.vx,b.game.car.vy)<=1.2,'Source goTo completed outside actual conditions');
+    const me=b.game.driving?b.game.car:b.game.walker;
+    assert(Math.hypot(me.x-p.x,me.y-p.y)<=12&&(!b.game.driving||Math.hypot(b.game.car.vx,b.game.car.vy)<=1.2),'Source goTo completed outside actual conditions');
     assert(finite(x.left)&&x.left>0);ratios.push(Math.max(0,x.left-1/60)/limit);
-    boundaries[pickup?'pickup':'delivery']={clock:b.progress.clock,point:[b.game.car.x,b.game.car.y],left_before:x.left,limit,carried:structuredClone(b.cycles.carried_bag)};
+    boundaries[pickup?'pickup':'delivery']={clock:b.progress.clock,actor:b.game.driving?'car':'walker',point:[me.x,me.y],left_before:x.left,limit,carried:structuredClone(b.cycles.carried_bag)};
     carry(b,pickup?ORANGE:null);
   };
   const ctx={call,step,mission,mark,recordRoute,onStep};
   const pickup=await driveCourierLeg(ctx,{stage:1,goal:[plan.from.x,plan.from.y]});
   s=await call({op:'status'});assert(boundaries.pickup);carry(s,ORANGE);mark('courier-real-orange-parcel',s);
   const bag=bagReview?await bagReview({carry,colour:ORANGE}):{performed:false,gap:'optional ordinary putdown/pickup not requested'};
-  const delivery=await driveCourierLeg(ctx,{stage:2,goal:[plan.to.x,plan.to.y]});
+  const delivery=await driveCourierLeg({...ctx,walkingArrival},{stage:2,goal:[plan.to.x,plan.to.y]});
   s=await call({op:'status'});assert(boundaries.delivery);const reward=payout(s,before,plan,ratios);
   mark('courier-real-payout',s);await shot('courier-delivered-third','third');await shot('courier-delivered-top','overhead');
   return {run,plan,before,pickup,bag,delivery,boundaries,...reward,completed:true,k_other_family_not_qualified:true};

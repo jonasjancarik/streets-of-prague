@@ -8,6 +8,7 @@ export function routeSummary(reply){
   assert(reply&&typeof reply==='object'&&!Array.isArray(reply),'actual directions reply absent');
   return {state:reply.state,revision:reply.revision,from:reply.from,goal:reply.goal,reached:reply.reached,gap:reply.gap,length:reply.length,
     points:reply.points?.length,first_point:reply.points?.[0],last_point:reply.points?.at(-1),edges:reply.edges?.length,
+    nearest_path:reply.nearest_path,streets:reply.streets,start_access:reply.start_access,start_gap:reply.start_gap,
     kind:reply.kind,reason:reply.reason,point:reply.point,tile:reply.tile};
 }
 export function originalHatch(s,{occupied=true}={}){
@@ -35,11 +36,11 @@ export function routeControl(s,segment,points,direction,close){
   const control=pursuit(travel,segment,[c.x,c.y],points,{wheelbase,radius,cruise:close?1:direction===-1?6:9,turnSpeed:close?1:direction===-1?2:3,arrival:close?1:2,earlyCornerBrake:true});
   return control.reached?control:{input:{throttle:control.input.throttle*direction,steer:control.input.steer*direction}};
 }
-export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep=()=>{}},{stage,goal}){
+export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep=()=>{},walkingArrival},{stage,goal}){
   assert([1,2].includes(stage)&&goal?.length===2&&goal.every(Number.isFinite));
   let s=await call({op:'status'}),m=mission(s),way,segment=1,best=0,stalled=0,steps=0,queries=0;
   const body=originalHatch(s),run=m.run,done=m.progress.courier_done,start=Date.now(),directions=[],wait={polls:0,steps:0,wall_ms:0};
-  let direction=0,stopping=false;
+  let direction=0,stopping=false,foot=null;
   const physicalBefore={collisions:s.game.collisions,damage:s.game.car.damage};
   const physical=()=>({before:physicalBefore,after:{collisions:s.game.collisions,damage:s.game.car.damage},
     collision_delta:s.game.collisions-physicalBefore.collisions,damage_delta:s.game.car.damage-physicalBefore.damage});
@@ -79,26 +80,38 @@ export async function driveCourierLeg({call,step,mission,mark,recordRoute,onStep
         const readiness=routeReadiness(s,mission(s).target);
         if(readiness==='pending'){way=undefined;continue;}
         if(s.drive_route?.state==='missing'&&readiness==='legacy'){await advance({handbrake:true},6);await sleep(10);continue;}
-        way=usableWay(s,goal,10);segment=1;
+        // A pedestrian-access endpoint is a transfer, never Source completion.
+        // 200m is find_way's actual goal-candidate window, not a goTo radius.
+        way=usableWay(s,goal,walkingArrival?200:10);segment=1;
         const chosen=routeDirection(s,way.points),c=s.game.car,along=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);
         stopping=(direction!==0&&chosen!==direction&&Math.hypot(c.vx,c.vy)>.1)||chosen*along<-.1;
         direction=chosen;motion.decisions.push({query:queries,revision:way.revision,point:[c.x,c.y],body_heading:c.h,first_tangent:Math.atan2(way.points[1][1]-way.points[0][1],way.points[1][0]-way.points[0][0]),direction:chosen===-1?'reverse':'forward',stop_before_change:stopping});
         best=station(s,way,segment);stalled=0;
         if(motion.decisions.length===1)mark(`courier-${stage}-actual-route`,s);
       }
+      if(segment===way.points.length){
+        await advance({handbrake:true},1);if(complete())break;
+        if(Math.hypot(s.game.car.vx,s.game.car.vy)>.1)continue;
+        assert(walkingArrival,'actual road ended outside Source arrival; genuine walking route required');
+        const road_end={source_endpoint:way.points.at(-1),actual_stop:[s.game.car.x,s.game.car.y],gap:way.gap,revision:way.revision};
+        assert(Math.hypot(s.game.car.x-road_end.source_endpoint[0],s.game.car.y-road_end.source_endpoint[1])<2,'car did not reach actual road endpoint');
+        mark(`courier-${stage}-actual-road-end`,s);
+        foot=await walkingArrival({stage,goal,run,body,road_end,onStep:(before,after,count)=>{s=after;onStep(before,after,count);}});s=await call({op:'status'});break;
+      }
       assert(segment<way.points.length,`actual road endpoint remains outside Courier 12m range (${distance(s,goal)}m); no off-road shortcut`);
       if(stopping){await advance({handbrake:true},1);motion.direction_change_brake_steps++;stopping=Math.hypot(s.game.car.vx,s.game.car.vy)>.1;continue;}
-      const input=routeControl(s,segment,way.points,direction,close);
+      const precision=close||way.length-station(s,way,segment)<30;
+      const input=routeControl(s,segment,way.points,direction,precision);
       if(input.reached){segment++;continue;}
-      const count=cruiseStepCount(s,way.points[segment],input.input,close?1:6);
+      const count=cruiseStepCount(s,way.points[segment],input.input,precision?1:6);
       await advance(input.input,count,direction);
       const at=station(s,way,segment);if(at>best+.1){best=at;stalled=0;}else stalled+=count;
       assert(stalled<600,'ordinary Courier Physical approach is obstructed');
     }
     m=mission(s);assert(stage===1?m.state==='on'&&m.run===run&&m.step===2:m.state==='idle'&&m.progress.courier_done===done+1,`actual Courier ended without the requested Source transition: ${JSON.stringify(m)}`);
     mark(`courier-${stage}-source-transition`,s);
-  }finally{mark(`courier-${stage}-route-summary`,{...s,courier_route:{stage,goal,steps,queries,wait,directions,motion,physical:physical()}});}
-  return {stage,goal,steps,queries,wait,directions,motion,physical:physical(),point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
+  }finally{mark(`courier-${stage}-route-summary`,{...s,courier_route:{stage,goal,steps,queries,wait,directions,motion,physical:physical(),foot}});}
+  return {stage,goal,steps,queries,wait,directions,motion,physical:physical(),foot,point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
 }
 export async function selfTest(){
   const s={game:{car:{class:'hatch'},driving:true,boarding:{play:null}},player_vehicle:{id:null,controlled:false,key:2**32+2},pause_menu:{scene_epoch:1}};

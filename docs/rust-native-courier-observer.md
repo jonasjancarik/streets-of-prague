@@ -103,9 +103,11 @@ it is never treated as an independent full command status.
 Each leg caps 256 authoritative queries/36,000 steps/180s wall time. Metadata
 waits have a separate 1,200-poll/7,200-step/60s wall budget and consume no query
 budget. Only the first eight complete directions are stored across both legs;
-up to 512 bounded hash/size summaries remain, including on failure. Each route
-must be reached and have an actual endpoint gap <=10m. There is no off-road
-fallback to conceal an unreachable Source place. Whole-session wall time is
+up to 512 bounded hash/size summaries remain, including on failure. Direct car
+arrival requires a reached route with actual endpoint gap <=10m. A delivery
+road-end transfer can instead use the genuine endpoint within Source's 200m
+goal-candidate window, as described below; this does not complete the job.
+There is no off-road fallback. Whole-session wall time is
 600s, each child 480s, logs 4MiB/child, JSON 16MiB/file and PNG 8MiB/capture.
 
 The focused CPU self-check executes the unmodified Source `goTo` function at its
@@ -163,3 +165,44 @@ Every queried reply's bounded hash/state/endpoint summary is recorded before
 validation, so rejected endpoints remain apparent in `result.json`, without
 duplicating the retained raw command status. Bag-remount trace uses the actual
 returned boarding status rather than the earlier pickup snapshot.
+
+## Genuine pedestrian delivery access
+
+The observer now requires the real `walk_route{x,y}` native adapter when road
+access ends outside the Source goTo radius. It drives the actual DriveWay to its
+last point, slows/brakes there, and uses ordinary timed E exit. It then asks for
+the **unchanged** static delivery goal. Source arrival/payout still requires the
+actual walker within 12m; the car's remote position cannot complete it.
+
+Ready walking replies must have profile `native_known_foot`, the current
+navigation revision, the exact actual walker/support-level `from`, and a goal
+whose level remains null. `start_access:true` and `start_gap` certify the actual
+Source-selected first connector, including the native access recheck to the
+first emitted point. The script follows that connector and the genuine Core
+points only. It accepts actual reached paths, or explicitly labelled nearest
+paths whose real endpoint gap is <=10m, solely to attempt the real Source arrival
+predicate. A blocked/no-route/outside/error result fails; Missing/Unready receives
+bounded ordinary steps/IO turns, never an invented segment or deadline extension.
+
+Player's actual Anděl CPU World/WalkGraph proof has 205.849m/11streets/19points,
+gap .141127m and an 8.7969m certified start connector, detouring via Nádražní.
+The endpoint's 39.87m straight-line distance is not a walking path. The external
+driver uses ordinary Eye controls and Shift/run where appropriate, single steps
+near Source arrival, and observes the actual `left/limit` completion boundary on
+foot. Source clocks/limits remain unchanged. After completion a fresh genuine
+walking query leads back to the actual original Hatch door for E remount and the
+existing car save/menu/fresh/GPU lifecycle; no stale parked coordinate is used.
+
+Each walking leg caps 7,200 steps/120s wall time, 64 Ready paths and 1,200 total
+queries/readiness polls; unready waiting has its own 1,200-step/60s wall budget.
+Two legs retain at most 2,400 summaries and the first four full walking replies
+(2MiB each). `walk_directions` and the leg's `records` preserve actual flags,
+start proof, hash and endpoints before validation. Focused CPU checks reject
+wrong/uncertified connectors, inferred goal levels, stale graphs and unreachable
+endpoints before any ordinary movement. These checks are not a live delivery.
+
+The optional orange ground-eye capture also walks the actual player about one
+metre back before aiming at the source ground-box center (`.17*SCALE`). This
+keeps its full geometry in view and stays within Source's real 2m E pickup
+range. It changes neither camera height nor bag geometry. Live readable pixels
+and actual completion remain Root's serialized qualification work.
