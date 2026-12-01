@@ -45,6 +45,31 @@ impl Crowd {
         wardrobe: Wardrobe,
         r: &mut dyn FnMut() -> f64,
     ) -> Result<&Person, Error> {
+        self.prepare_spawn_at_with_work_limit(
+            graph,
+            env,
+            point,
+            rider,
+            wardrobe,
+            r,
+            self.limits.work,
+        )
+    }
+    /// Same constructor/query order with a caller's remaining shared work cap.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_spawn_at_with_work_limit(
+        &mut self,
+        graph: &WalkGraph,
+        env: &dyn Environment,
+        point: [f64; 2],
+        rider: Option<RiderLook>,
+        wardrobe: Wardrobe,
+        r: &mut dyn FnMut() -> f64,
+        work: usize,
+    ) -> Result<&Person, Error> {
+        if work == 0 || work > self.limits.work {
+            return Err(Error::Limit("source spawnAt work allowance"));
+        }
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -79,7 +104,7 @@ impl Crowd {
         {
             return Err(Error::Invalid("crowd spawnAt request"));
         }
-        let q = Queries::new(env, self.limits.work);
+        let q = Queries::new(env, work);
         let mut at = self.nearest_inner(&q, point[0], point[1]);
         if at.is_none() {
             let mut edge = None;
@@ -96,7 +121,7 @@ impl Crowd {
             }
             at = edge.map(|edge| Spot { edge, station });
         }
-        let prefix = self.limits.work - q.left.get();
+        let prefix = work - q.left.get();
         if let Some(e) = q.fault.get() {
             self.fault = Some(e);
             return Err(e);

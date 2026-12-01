@@ -11,6 +11,7 @@ use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 mod avoidance;
 mod ejection;
 mod paths;
+mod passenger;
 pub type Error = NetworkError;
 const MAX_PEOPLE: usize = 8;
 #[derive(Clone, Copy, Debug)]
