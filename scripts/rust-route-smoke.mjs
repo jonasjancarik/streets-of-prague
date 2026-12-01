@@ -32,6 +32,9 @@ if(process.argv.includes('--self-test-rapier-r1')) {selfTestR1();process.exit(0)
 if(process.argv.includes('--self-test-bins')) { selfTestBins(); process.exit(0); }
 if(process.argv.includes('--self-test-recovery')) { selfTestRecovery(); process.exit(0); }
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const viewport=option('viewport')??'960x640';
+assert(['960x640','1280x800'].includes(viewport),'bounded review viewport must be960x640 or1280x800');
+const [viewportWidth,viewportHeight]=viewport.split('x');
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
 const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
@@ -297,7 +300,7 @@ async function start(extra = []) {
   const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
     ...(rapierCheck?['--rapier-r1']:[]),
-    '--save-dir', profile, '--test-port', String(port), '--width', '960', '--height', '640',
+    '--save-dir', profile, '--test-port', String(port), '--width', viewportWidth, '--height', viewportHeight,
     ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []),
     ...(seedProfile&&children.length===0?['--resume','hand:1']:[]), ...extra];
   const child = spawn(binary, args, {cwd: root, windowsHide: true,
@@ -938,9 +941,9 @@ try {
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
-    binary, binary_sha256: binaryHash, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
+    binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     first_person_check:firstPersonReceipt,
-    gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-gamepad-check.mjs',import.meta.url))).digest('hex')}:undefined,
+    gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats,zoom_observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-overhead-zoom-check.mjs',import.meta.url))).digest('hex'),observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-gamepad-check.mjs',import.meta.url))).digest('hex')}:undefined,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));

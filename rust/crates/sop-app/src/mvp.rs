@@ -239,6 +239,8 @@ pub enum SaveTransferAction {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
+    /// Input-only native wheel harness, browser positive-down CSS pixels.
+    Wheel { delta_y: f64 },
     /// Input-only native pad harness. The actual native key/action/simulation
     /// path consumes these standard device values; no bodies or outcomes are set.
     PadStep {

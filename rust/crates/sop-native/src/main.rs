@@ -1,4 +1,5 @@
 mod native_gamepad;
+mod native_overhead_zoom;
 mod assets;
 mod audio;
 mod benchmark;
@@ -452,6 +453,8 @@ struct App {
     game: Game,
     input: Controls,
     pad: native_gamepad::State,
+    overhead_zoom: native_overhead_zoom::State,
+    overhead_zoom_error: Option<native_overhead_zoom::Error>,
     pad_hints: native_gamepad::Hints,
     pad_device: native_gamepad::Device,
     keyboard_keys: std::collections::HashSet<KeyCode>,
@@ -2624,9 +2627,9 @@ impl App {
         }
         let size = window.inner_size();
         // Source offscreen() is a camera-centred radius, not frustum visibility.
-        // The current native overhead camera has a fixed 100m height/zoom1.
+        // Same bounded NativeKnown offscreen policy at the actual overhead zoom.
         let aspect = f64::from(size.width.max(1)) / f64::from(size.height.max(1));
-        let radius = 100. * (camera.fov.to_radians() / 2.).tan() * 1f64.hypot(aspect) + 15.;
+        let radius = self.overhead_zoom.offscreen_radius(camera.fov, aspect)?;
         let mut offscreen = |x: f64, y: f64| (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius;
         let initial_edges = (!traffic.initialized())
             .then(|| {
@@ -4977,6 +4980,21 @@ impl App {
         }
     }
 
+    // Source wheel lives on the game canvas; native modal surfaces retain their
+    // own scrolling. The factor is App-local, so R/view/GPU/load do not reset it.
+    fn overhead_input_available(&self) -> bool {
+        self.input_focused && !self.occluded && !self.suspended && !self.exit_requested
+            && !self.menu_loading && self.pending_restore.is_none() && self.mvp.is_some()
+            && !self.pause_menu.is_open() && !self.audio_settings.is_open()
+            && !self.first_person_settings.is_open() && !self.saved_games.is_open() && !self.transfer.is_open()
+    }
+    fn overhead_wheel(&mut self, delta_y: f64) -> Result<bool, native_overhead_zoom::Error> {
+        if !delta_y.is_finite() { return Err(native_overhead_zoom::Error::Input); }
+        if !self.overhead_input_available() { return Ok(false); }
+        self.pad.keyboard_used();
+        self.overhead_zoom.wheel(delta_y)
+    }
+
     fn apply_gamepad(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -5017,6 +5035,10 @@ impl App {
             );
         }
         if !panel && focused {
+            // Source mapping is already computed by the same pad state.
+            if self.overhead_input_available() && let Err(error) = self.overhead_zoom.pad(frame.zoom) {
+                tracing::debug!(%error,"pad overhead zoom refused");
+            }
             let [right, down] = frame.look_degrees;
             if right != 0. || down != 0. {
                 let sensitivity = if self.game.driving {
@@ -5229,7 +5251,13 @@ impl App {
             }
         } else {
             self.native_follow.rest();
-            self.camera = Some(self.game.camera(&world, camera_dt));
+            let camera = self.game.camera(&world, camera_dt);
+            self.camera = if self.game.view == View::Overhead {
+                match self.overhead_zoom.frame(camera) {
+                    Ok(camera) => { self.overhead_zoom_error = None; Some(camera) },
+                    Err(error) => { self.overhead_zoom_error = Some(error); self.camera = previous_camera; return; }
+                }
+            } else { Some(camera) };
         }
         if self.camera.is_none() {
             return;
@@ -5944,7 +5972,8 @@ impl App {
         if value.get("game").is_some() {
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
-                "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":false,"pad_hints":true});
+                "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true});
+            value["overhead_zoom"] = serde_json::json!({"profile":"native_100m_source_input","factor":self.overhead_zoom.factor(),"height":self.overhead_zoom.height(),"min":0.5,"max":4.0,"normal_height":100.0,"source_camera_parity":false,"error":self.overhead_zoom_error.map(|e|format!("{e:?}"))});
             value["mission_places"] = self.mission_places_status();
             value["extra_people"] = self.people_status();
             value["taxi_mission"] = self.mission_status();
@@ -6408,6 +6437,10 @@ impl App {
                 }
             }
             Command::PadStep {..} => unreachable!("handled before ordinary commands"),
+            Command::Wheel { delta_y } => {
+                if !self.options.scripted { error = Some("wheel harness requires scripted mode".into()); }
+                else if let Err(e) = self.overhead_wheel(delta_y) { error = Some(e.to_string()); }
+            }
             Command::Interact => match self.interact_native() {
                 Ok(true) => {}
                 Ok(false) => error = Some("interaction blocked, too far away or moving".into()),
@@ -7129,6 +7162,12 @@ impl ApplicationHandler<Event> for App {
             _ => {}
         }
         match event {
+            WindowEvent::MouseWheel { delta, .. } => {
+                let dpr = self.window.as_ref().map_or(1., |w|w.scale_factor());
+                match native_overhead_zoom::wheel_delta(delta,dpr).and_then(|y|self.overhead_wheel(y)) {
+                    Ok(_) => {}, Err(error) => tracing::debug!(%error,"mouse overhead zoom refused"),
+                }
+            }
             WindowEvent::CloseRequested => self.request_exit(event_loop),
             WindowEvent::MouseInput { state:ElementState::Released, button:MouseButton::Left, .. }
                 if self.missions.as_ref().is_some_and(|m|m.dialog_active())
@@ -8159,6 +8198,8 @@ fn main() -> Result<()> {
         game: Game::default(),
         input: Controls::default(),
         pad: Default::default(),
+        overhead_zoom: Default::default(),
+        overhead_zoom_error: None,
         pad_hints: Default::default(),
         pad_device,
         keyboard_keys: Default::default(),

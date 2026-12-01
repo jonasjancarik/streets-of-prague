@@ -1,7 +1,9 @@
 //! Standard controller -> existing native keys/Controls. No movement authority.
 use sop_core::driving::{Aim, Controls};
 use winit::keyboard::KeyCode;
+#[path = "native_gamepad/device.rs"]
 mod device;
+#[path = "native_gamepad/hints.rs"]
 mod hints;
 pub use device::Device;
 pub use hints::Hints;

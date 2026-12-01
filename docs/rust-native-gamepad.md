@@ -14,8 +14,8 @@ Menu opens the native pause/settings entry; menu stick repeat is0.4s then0.12s,
 A activates and B backs out. Existing dialogue and action handlers consume the
 same keys. Unported native actions remain unavailable. In particular Source L3
 means radio only: it cannot invoke native keyboard R's interim on-foot reset.
-The current native overhead camera is still fixed-height; right-stick overhead
-zoom and complete input parity remain required work.
+Right-stick overhead zoom now consumes the same Source-mapped exponential input
+as the mouse wheel; complete input parity remains required work.
 
 Focus loss, occlusion and suspension clear held controls. The first clean resumed
 device sample latches buttons pressed while the window received no redraws;
@@ -63,7 +63,7 @@ and the shared batch helper corrected. The first Clippy run's redundant f64
 conversion was removed. These checks do not establish device/release acceptance.
 
 Remaining work includes physical pad connection/disconnection/focus and mixed
-keyboard tests, overhead zoom, full
+keyboard tests, full
 settings/save-management affordances and hint coverage, unsupported gameplay
 actions as those systems arrive, and macOS/Linux/browser/touch/XR qualification.
 
@@ -105,3 +105,77 @@ ready, scripted render-rate override is absent and the owned process exits0.
 This muted startup uses no connected pad and does not qualify hardware input,
 OS focus, audio or performance. The entrance-free Újezd map allocates no metro
 marker GPU bank, preserving the intended cold resource admission.
+
+## Connected native overhead zoom
+
+The native adapter retains Source `main.ts2155–2162`'s zoom factor clamp0.5..4
+and wheel factor `exp(deltaY*0.0012)`. Source reads `deltaY` directly; it does
+**not** inspect/normalize `WheelEvent.deltaMode`. Winit instead supplies positive-up
+line or physical-pixel events. The explicit native OS adaptation maps one line
+to100 browser-style CSS pixels and physical pixels through the real window DPR,
+then reverses the sign. This is a declared native adapter, not an assertion that
+every OS/browser device reports identical wheel units. Menus/settings/save/transfer
+surfaces retain their own scrolling; unfocused/held lifecycle input is refused.
+Phone conversations keep their existing moving-world input behavior.
+
+Source `gamepad.ts234–238` already produced `exp(dead(rightY)*dt*1.2)`; the host
+previously discarded that actual `Frame.zoom`. It now consumes it once per normal
+poll/fixed scripted pad step. Right X/Y still use the existing squared street-look
+path outside overhead. No new movement, clock, RNG, camera framework or renderer
+resource is introduced. One8-byte App-local factor survives view changes, ordinary
+R, GPU recreation and successful same-process load. Fresh application startup is1;
+Source saves/preferences gain no zoom field. Failed load candidates do not touch it.
+
+The helper changes only the eye height of the existing genuine ready Core overhead
+frame, preserving its actual ground-relative target, orientation,55° FOV and near
+plane. Factor1 is still exactly100m,0.5 gives50m and4 gives400m. Traffic's existing
+camera-centred offscreen radius now uses that actual input height, not a stale100m
+literal. No population is truncated to fit a view. Source's speed-dependent
+120+3.4*speed driving height, easing, lead/heading-up and free-camera behavior remain
+separate gaps: status deliberately reports `source_camera_parity:false`.
+
+The bounded radius2 streaming policy/cache budgets remain unchanged. For the
+normal55° projection, mathematical flat-ground half-extents (not device proof) are:
+
+| Viewport |100m normal half-width/depth |400m half-width/depth |
+|---|---|---|
+|960×640 |78.09m /52.06m |312.34m /208.23m |
+|1280×800 |83.29m /52.06m |333.16m /208.23m |
+|2560×720 ultrawide |185.09m /52.06m |740.36m /208.23m |
+
+The actual map uses250m tiles. A complete radius2 home neighbourhood has at least
+500m to its nearest outer tile boundary, so the two normal viewport examples fit
+geometrically even at4×; actual availability/CPU/GPU readiness still applies.
+Ultrawide/high zoom can exceed that scope, and map edges/missing geometry remain
+visible NativeKnown limits. No extra far-terrain demand or budget increase hides
+that gap, and this calculation establishes no frame-rate or full-camera parity.
+
+`Command::Wheel{delta_y}` is an input-only scripted seam calling the exact ordinary
+wheel handler in positive-down CSS pixels. It never advances simulation time or
+assigns an actor/camera pose. Command status exposes `overhead_zoom` with actual
+factor/height/clamps/profile/error. Eight CPU cases include the existing real pad
+mapping/latches/hints plus zoom bounds, true nonzero support, invalid-frame/input
+refusal, DPR/sign/line conversion and both normal viewport radius calculations.
+The standalone carrier opens no device. Explicit child paths in `native_gamepad`
+only permit that actual adapter to be compiled by the CPU carrier.
+
+The same practical `--gamepad-check` route includes
+`scripts/rust-overhead-zoom-check.mjs`: real wheel clamp/reset, right-stick zoom,
+actor/Wallet and wheel-clock invariants, modal/focus refusal, latent wheel zoom
+without changing TPV/Eye, and restored100m overhead. Captures include normal100m,
+close50m, far400m and genuine pedestrian Eye for Root's visual review. The helper
+returns the same actors and default factor before the original Physical route,
+save/menu/fresh/GPU sequence continues. Software input does not qualify hardware
+scroll units, physical pads, GPU performance or undisplayed/missing world content.
+No live acceptance for this new zoom slice is claimed by its CPU checks.
+
+Run the same ordinary observer at each requested normal review viewport (one
+game at a time; the existing shared lock applies):
+
+```powershell
+node scripts/rust-route-smoke.mjs --fast --gamepad-check --viewport=960x640 --binary=PATH_TO_FROZEN_EXE
+node scripts/rust-route-smoke.mjs --fast --gamepad-check --viewport=1280x800 --binary=PATH_TO_FROZEN_EXE
+```
+
+The viewport option is bounded to those two actual window extents, defaults to
+the unchanged960×640, and is recorded with the observer-source hash in the result.

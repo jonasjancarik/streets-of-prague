@@ -1,5 +1,6 @@
 // Input-only standard-pad observer through the actual native action/simulation path.
 import assert from 'node:assert/strict';
+import {observeOverheadZoom} from './rust-overhead-zoom-check.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const axis=v=>v===0?0:Math.sign(v)*(.18+.82*Math.min(1,Math.abs(v)));
@@ -63,7 +64,8 @@ export async function observePadFoot({call,pad,capture,record}) {
   await call({op:'orbit',yaw:wrap(initial.heading-s.game.walker.h),pitch:0});s=await pad({},30);
   await capture('gamepad-returned-third','third');await capture('gamepad-returned-eye','eye');await capture('gamepad-returned-top','overhead');
   record('gamepad-focus-menu-jump-return',s);
-  return{input_path:'native standard pad -> existing key actions and Controls',hardware_qualified:false,foot:true,menu_latch:true,focus_latch:true,jump};
+  const zoom=await observeOverheadZoom({call,pad,capture,record});
+  return{zoom,input_path:'native standard pad -> existing key actions and Controls',hardware_qualified:false,foot:true,menu_latch:true,focus_latch:true,jump};
 }
 export async function observePadDriving({call,pad,record}) {
   let s=await call({op:'status'});assert(s.game.driving&&!s.game.boarding.play);
