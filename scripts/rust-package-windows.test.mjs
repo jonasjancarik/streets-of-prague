@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync,
-  unlinkSync, writeFileSync,
+  unlinkSync, writeFileSync, rmdirSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -25,6 +25,73 @@ mkdirSync(evidence,{recursive:true});
 const temp = mkdtempSync(join(evidence, 'package-tests-'));
 // Retain these owned fixtures with the test log, including failed cases.
 let n = 0;
+const noticeSource=process.env.SOP_DEPENDENCY_NOTICES;
+function noticeFixture() {
+  const f=fixture(),notices=join(f.root,'notices');mkdirSync(notices);
+  for(const file of walk(realpathSync(noticeSource))) put(join(notices,file.rel),readFileSync(file.path));
+  const original=readFileSync(join(notices,'notices-manifest.json'));
+  return {...f,notices,noticeManifest:JSON.parse(original),noticeOriginal:original};
+}
+
+test('optional offline inventory keeps manual notices, missing-text gaps and legacy omission', {skip:!windows||!noticeSource},()=>{
+  const f=noticeFixture(),out=join(f.out,'Notices preview & 1');
+  const sourceHash=createHash('sha256').update(f.noticeOriginal).digest('hex');
+  const result=build({...f.opts,out,dependencyNotices:f.notices});
+  assert.equal(result.dependencyNotices.copiedFiles,477);assert.equal(result.dependencyNotices.copiedBytes,2306644);
+  assert.equal(result.dependencyNotices.files,480);assert.equal(result.dependencyNotices.missingLicenses.length,15);
+  for(const id of result.dependencyNotices.missingLicenses)assert(result.gaps.includes(`Missing installed Rust crate licence text: ${id}.`));
+  const m=JSON.parse(readFileSync(join(out,'package-manifest.json')));
+  assert(m.files.filter(f=>f.role==='dependency-notice').every(f=>f.path.startsWith('third-party/rust/')));
+  assert(!JSON.stringify(m).includes(f.root));assert(!JSON.stringify(m).includes(noticeSource));
+  for(const l of spec.licenceFiles)assert(existsSync(join(out,l.to)),'existing manual credit removed');
+  assert.deepEqual(readFileSync(join(out,'third-party/rust/notices-manifest.json')),f.noticeOriginal);
+  assert.equal(verify(out).ok,true);
+  const cliOut=join(f.out,'CLI notices & 1');
+  const cli=spawnSync(process.execPath,[join(repo,'scripts/rust-package-windows.mjs'),'build','--binary',f.exe,'--public',f.pub,'--data',f.data,'--out',cliOut,`--dependency-notices=${f.notices}`],
+    {encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:2<<20});
+  assert.equal(cli.status,0,cli.stdout+cli.stderr);assert.equal(JSON.parse(cli.stdout).dependencyNotices.files,480);
+  const plain=join(f.out,'Legacy without optional inventory');build({...f.opts,out:plain});
+  const p=JSON.parse(readFileSync(join(plain,'package-manifest.json')));
+  assert(!('dependencyNotices'in p));assert(!existsSync(join(plain,'third-party/rust')));
+  assert(p.gaps.includes('Third-party Rust crate licence aggregation remains release work.'));
+  assert.equal(createHash('sha256').update(readFileSync(join(noticeSource,'notices-manifest.json'))).digest('hex'),sourceHash);
+});
+
+test('actual inventory refuses tamper/traversal/private/extra/link inputs before output', {skip:!windows||!noticeSource},()=>{
+  const f=noticeFixture(),manifestPath=join(f.notices,'notices-manifest.json');
+  const first=f.noticeManifest.third_party_crates.flatMap(c=>c.texts)[0],textPath=join(f.notices,first.path),text=readFileSync(textPath);
+  let serial=0;
+  const refuse=(pattern)=>{const out=join(f.out,`refused-${++serial}`);assert.throws(()=>build({...f.opts,out,dependencyNotices:f.notices}),pattern);assert(!existsSync(out));};
+  appendFileSync(textPath,'tamper');refuse(/notice size\/hash mismatch/);writeFileSync(textPath,text);
+  writeFileSync(textPath,Buffer.alloc((1<<20)+1));refuse(/file exceeds/);writeFileSync(textPath,text);
+  for(const [mutate,pattern]of[
+    [m=>m.target='x86_64-unknown-linux-gnu',/target\/collection/],
+    [m=>m.missing_licenses=[],/missing-license list/],
+    [m=>m.cargo_lock_sha256='0'.repeat(64),/checkout Cargo.lock/],
+    [m=>m.third_party_crates[0].texts[0].path='crates/x/../../private',/relative path/],
+    [m=>m.private_path='C:/Users/private/profile',/private path/],
+  ]){const m=structuredClone(f.noticeManifest);mutate(m);writeFileSync(manifestPath,JSON.stringify(m));refuse(pattern);writeFileSync(manifestPath,f.noticeOriginal);}
+  put(join(f.notices,'extra.txt'),'extra');refuse(/extra\/missing dependency/);unlinkSync(join(f.notices,'extra.txt'));
+  mkdirSync(join(f.notices,'empty-extra'));refuse(/extra empty/);rmdirSync(join(f.notices,'empty-extra'));
+  put(join(f.notices,'.env'),'TOKEN=not-shipped');refuse(/refusing to package/);unlinkSync(join(f.notices,'.env'));
+  const privateDir=join(f.root,'private');mkdirSync(privateDir);
+  symlinkSync(privateDir,join(f.notices,'linked'),'junction');refuse(/link or junction/);
+});
+
+test('verify rederives actual inventory despite changed outer hashes and cannot omit review gaps', {skip:!windows||!noticeSource},()=>{
+  const f=noticeFixture(),out=join(f.out,'Verify notices');build({...f.opts,out,dependencyNotices:f.notices});
+  const outerPath=join(out,'package-manifest.json'),original=JSON.parse(readFileSync(outerPath));
+  const first=f.noticeManifest.third_party_crates.flatMap(c=>c.texts)[0],target=join(out,'third-party/rust',first.path),bytes=readFileSync(target);
+  appendFileSync(target,'changed');
+  const changed=structuredClone(original),row=changed.files.find(f=>f.path===`third-party/rust/${first.path}`),actual=readFileSync(target);
+  row.bytes=actual.length;row.sha256=createHash('sha256').update(actual).digest('hex');writeFileSync(outerPath,JSON.stringify(changed));
+  assert.throws(()=>verify(out),/dependency notice size\/hash mismatch/);
+  writeFileSync(target,bytes);writeFileSync(outerPath,JSON.stringify(original));
+  const noGaps=structuredClone(original);noGaps.gaps=noGaps.gaps.filter(g=>!g.startsWith('Missing installed Rust crate'));
+  writeFileSync(outerPath,JSON.stringify(noGaps));assert.throws(()=>verify(out),/missing dependency review gap/);
+  writeFileSync(outerPath,JSON.stringify(original));assert.equal(verify(out).ok,true);
+  mkdirSync(join(out,'third-party/rust','empty-extra'));assert.throws(()=>verify(out),/extra empty/);
+});
 
 function put(path, bytes = 'fixture') {
   mkdirSync(dirname(path), { recursive: true });

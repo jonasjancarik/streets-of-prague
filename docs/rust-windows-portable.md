@@ -369,3 +369,94 @@ five TPV/overhead captures were reviewed. Manifest and payload verify unchanged
 after play. This muted accelerated run is not audible/FPS, clean-machine or public
 release qualification. Existing licence/source/signing/platform gaps remain;
 older ZIPs and failed receipts are preserved.
+
+## Optional offline Rust dependency notices
+
+`--dependency-notices DIR` (also `--dependency-notices=DIR`) opts into the
+[offline generator inventory](rust-windows-notices.md). It is a **packager**
+option, never an invented game/launcher flag. Omission retains the existing base
+preview behavior and its explicit missing-aggregation gap. Existing project
+AGPL/credits, asset/audio provenance and Chromium/Three/Skia/V8 notice inputs
+remain required and are copied independently; the optional inventory replaces
+none of them.
+
+Only after the integration owner supplies a new frozen, qualified executable:
+
+```powershell
+node scripts/rust-package-windows.mjs build `
+  --binary 'C:/qualified/sop-native.exe' `
+  --public 'C:/source/public' --data 'C:/source/public/data/ujezd_now' `
+  --dependency-notices 'C:/prepared/windows-notices-integration-20261201' `
+  --out 'C:/preview/Streets of Prague (notices preview) & 1'
+node scripts/rust-package-windows.mjs verify 'C:/preview/Streets of Prague (notices preview) & 1'
+```
+
+The explicitly selected directory must be the complete generated bundle: its
+`notices-manifest.json`, exact `INDEX.txt` and every listed text under `crates/`.
+It must not supply a separate `Cargo.lock`. Before output creation, the packager
+checks the closed inventory schema, Windows gnullvm/native target and collection
+command, crate identities/public source URLs and checksum association with the
+checkout lock, relative paths, copied byte counts/SHA-256, totals, missing-text
+diagnostics and the index rendered from those records. It refuses extra files,
+extra empty directories, linked roots/intermediate links/junctions, traversal,
+Windows path collisions, private host paths or credential/config/profile/cache
+names. No license prose is rewritten to make it pass.
+
+The inventory lock hash must match the checkout's exact `rust/Cargo.lock` bytes
+or the **same file with LF/CRLF conversion only**. This handles Git's Root versus
+worktree line endings without regenerating or silently accepting a different
+lock. The exact candidate whose hash matches is captured into the package.
+Other whitespace/field changes or an unknown lock hash refuse. This comparison
+does not prove that the supplied executable was built from that lock or graph;
+the existing supplied-binary/source-commit qualification gap stays explicit.
+
+Files are placed at `third-party/rust/` using only package-relative paths. This
+contains the unchanged inventory, index and texts plus captured `Cargo.lock`.
+The optional `dependencyNotices` object records their identity in
+`package-manifest.json`, with file role `dependency-notice`; README-PREVIEW points
+to the index. Every missing installed text is a separate **package.gaps** entry,
+alongside the inventory's release gaps and an explicit no-compliance/no-binary-
+proof statement. Normal `verify` re-reads the packaged bundle and captured lock,
+reconstructs that identity and requires those gaps; changing only the outer
+file hashes cannot conceal a changed notice or stripped review finding.
+
+Limits add no runtime work: at most 8,192 text files / 32 MiB copied text, 1 MiB
+per text, 4 MiB each for manifest/index/lock, 1,024 registry and 1,024 workspace
+records, 8,195 packaged inventory files / 44 MiB total. The existing 20,000
+directory-entry/depth-8/260-character path limits also apply. Source sizes are
+admitted before notice-buffer reads, and original normal package count/byte
+limits still apply. These are bounded payload admission limits, not a hard
+bound on the developer Node process heap.
+
+The read-only actual Root bundle used for CPU checks has inventory SHA-256
+`d07a6b52735c4873ab2550ae11b0439cbe4b5bf54f4113c8fe74ce30de6d6332`:
+267 registry crates + 5 workspace crates, **477 original notice texts /
+2,306,644 bytes**, and **15 missing installed texts**. The packaged inventory is
+480 files including index/manifest/captured lock. All 15 findings remain open,
+including the Symphonia family and meshopt; public archive checksums/URLs do not
+replace missing license text or authenticate the extracted files. Corresponding
+source/build instructions, manual code/asset licenses, toolchain redistribution,
+signing and release/platform qualification are still separate work.
+
+Focused CPU checks reuse that bundle unchanged, with the established harmless
+Windows-system PE/launcher fixtures:
+
+```powershell
+$env:SOP_DEPENDENCY_NOTICES='C:/prepared/windows-notices-integration-20261201'
+node --test scripts/rust-package-windows.test.mjs
+```
+
+At this checkpoint: **21 pass, 2 skip, 0 fail** out of 23 checks. The two existing
+formed-cache cases require their separately supplied real cache environment and
+were not part of this notices run. The three new groups cover complete optional
+inventory/legacy omission, tamper/oversize/path/private/extra/link refusals before
+output, and independent verification despite altered outer hashes or removed
+gaps. Windows junction fixtures require actual local link permissions; the
+initial sandbox permission denial is retained, and the permitted CPU rerun
+passes. The Root bundle was never modified or regenerated.
+
+No current game executable was read, rebuilt or packaged, no game/OS-dialog/GPU
+was launched and no new game ZIP was produced. The existing **44d8 preview** and
+its qualified launch receipt are unchanged; notices are not retroactively
+claimed for it. A future complete artifact still needs Root's frozen-binary
+selection and extracted-artifact check.

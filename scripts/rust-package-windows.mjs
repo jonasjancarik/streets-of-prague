@@ -8,6 +8,7 @@
 //        [--source-commit <sha>] [--zip]
 //        [--facade-cache <dir of tiles/<i>_<j>.facades.bin>] [--near-traffic-cache <near-traffic-v1.bin>]
 //        [--formed-sedan-cache <formed-sedan-v1.bin>] (requires near traffic; auto-discovered sibling)
+//        [--dependency-notices <offline-generator-bundle>]
 //        [--strict-source-paths] (production hygiene; developer previews report it)
 //   node scripts/rust-package-windows.mjs verify <package dir>
 //   node scripts/rust-package-windows.mjs imports <exe>
@@ -21,8 +22,9 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { lockChecksums } from './rust-windows-notices.mjs';
 
-// /2 adds optional prepared runtime inputs; /1 packages (no preparations) still verify.
+// /2 supports prepared runtime inputs and optional notices; /1 still verifies.
 const SCHEMA = 'sop-windows-portable-preview/2';
 const SCHEMAS = new Set(['sop-windows-portable-preview/1', SCHEMA]);
 const MANIFEST = 'package-manifest.json';
@@ -79,7 +81,7 @@ function readRegular(path, limit = LIMITS.fileBytes) {
 }
 
 /** Finite walk of a directory tree: no links/junctions, bounded count, depth and bytes. */
-export function walk(root, { skip = () => false, forbid = true, entryLimit = LIMITS.files } = {}) {
+export function walk(root, { skip = () => false, forbid = true, entryLimit = LIMITS.files, onDirectory = () => {} } = {}) {
   if (!Number.isInteger(entryLimit)||entryLimit<1||entryLimit>LIMITS.files) fail('directory entry limit outside admitted bounds');
   const files = [];
   let bytes = 0, count = 0;
@@ -94,7 +96,7 @@ export function walk(root, { skip = () => false, forbid = true, entryLimit = LIM
       if (forbid && FORBIDDEN.test(entry.name)) fail(`refusing to package ${r} (cache, profile, credential or toolchain name) from ${root}`);
       const st = lstatSync(path);
       if (st.isSymbolicLink() || entry.isSymbolicLink()) fail(`refusing link or junction: ${path}`);
-      if (st.isDirectory()) visit(path, r, depth + 1);
+      if (st.isDirectory()) { onDirectory(r); visit(path, r, depth + 1); }
       else if (st.isFile()) {
         if (files.length >= LIMITS.files) fail(`more than ${LIMITS.files} files under ${root}`);
         if (st.size > LIMITS.fileBytes) fail(`file exceeds ${LIMITS.fileBytes} bytes: ${path}`);
@@ -129,6 +131,113 @@ function within(root, rel) {
   }
   if (!inside(realpathSync.native(path),root)) fail(`input escapes declared root: ${rel}`);
   return path;
+}
+
+// ------------------------------------ optional offline dependency inventory
+const NOTICES = 'third-party/rust';
+const NOTICE_TARGET = 'x86_64-pc-windows-gnullvm';
+const NOTICE_SCHEMA = 'sop-windows-dependency-notices/1';
+const NOTICE_COLLECTION = `cargo metadata --format-version 1 --locked --offline --filter-platform ${NOTICE_TARGET}`;
+const noticeName = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+const noticePrivate = /(?<![a-z0-9])(?:[a-z]:[\\/]|\\\\)|\/(?:home|Users)\/[^\s/]+\/|file:\/\/\/|https?:\/\/[^\s/]*@/i;
+function noticeText(bytes) {
+  if (!sourcePathAudit(bytes).clean || noticePrivate.test(bytes.toString('utf8'))) fail('private path or credential URL in dependency notices');
+}
+function noticeKeys(value, keys) {
+  if (!value || Array.isArray(value) || typeof value !== 'object' || Object.keys(value).sort().join('|') !== [...keys].sort().join('|')) fail('dependency notices object fields differ from schema');
+}
+function noticeString(value) {
+  if (typeof value !== 'string' || value.length > 2048 || /[\x00-\x1f\x7f]/.test(value) || noticePrivate.test(value)) fail('invalid dependency notices text');
+}
+/** Derive the inventory from copied bytes, never from supplied package totals. */
+export function dependencyNoticesIdentity(files) {
+  if (!Array.isArray(files) || files.length > 8195) fail('dependency notices file cap');
+  const map = new Map(), folded = new Set(); let total = 0;
+  for (const f of files) {
+    safeRelative(f.rel);
+    if (f.rel.split('/').some(p => FORBIDDEN.test(p))) fail(`forbidden dependency notice path ${f.rel}`);
+    const cap = ['notices-manifest.json','INDEX.txt','Cargo.lock'].includes(f.rel) ? 4 << 20 : 1 << 20;
+    if (!Buffer.isBuffer(f.bytes) || f.bytes.length > cap || (total += f.bytes.length) > 44 << 20) fail('dependency notices byte cap');
+    if (folded.has(f.rel.toLowerCase())) fail('duplicate dependency notice path');
+    folded.add(f.rel.toLowerCase()); map.set(f.rel, f.bytes); noticeText(f.bytes);
+  }
+  const raw = map.get('notices-manifest.json'), index = map.get('INDEX.txt'), lock = map.get('Cargo.lock');
+  if (!raw || !index || !lock) fail('dependency notices require manifest, INDEX.txt and captured Cargo.lock');
+  const m = JSON.parse(raw.toString('utf8'));
+  noticeKeys(m, ['schema','target','root_package','collection','cargo_lock_sha256','metadata_sha256','third_party_crates','workspace_packages','missing_licenses','totals','release_gaps']);
+  if (m.schema !== NOTICE_SCHEMA || m.target !== NOTICE_TARGET || m.root_package !== 'sop-native' || m.collection !== NOTICE_COLLECTION) fail('dependency notices target/collection provenance differs');
+  if (!hex64(m.metadata_sha256) || m.cargo_lock_sha256 !== sha256(lock)) fail('dependency notices Cargo.lock provenance differs');
+  const locked = lockChecksums(lock), seen = new Set(), expected = new Set(['notices-manifest.json','INDEX.txt','Cargo.lock']);
+  if (!Array.isArray(m.third_party_crates) || m.third_party_crates.length > 1024 || !Array.isArray(m.workspace_packages) || m.workspace_packages.length > 1024) fail('dependency notices package cap');
+  const roles = a => {
+    if (!Array.isArray(a) || a.length < 1 || a.length > 2 || new Set(a).size !== a.length || a.some(x => !['runtime','build'].includes(x))) fail('invalid dependency notice roles');
+  };
+  const identity = c => {
+    if (typeof c.name!=='string' || typeof c.version!=='string' || !noticeName.test(c.name) || !noticeName.test(c.version) || seen.has(`${c.name}@${c.version}`)) fail('invalid/duplicate dependency identity');
+    seen.add(`${c.name}@${c.version}`); roles(c.roles); if (c.declared_license !== null) noticeString(c.declared_license);
+  };
+  let count = 0, bytes = 0;
+  for (const c of m.third_party_crates) {
+    noticeKeys(c, ['name','version','roles','declared_license','source','archive_url','lock_checksum_sha256','texts','diagnostics']); identity(c);
+    if (c.source !== 'crates.io' || c.archive_url !== `https://crates.io/api/v1/crates/${c.name}/${c.version}/download`
+      || c.lock_checksum_sha256 !== locked.get(`${c.name}@${c.version}`)) fail('dependency crate source/checksum differs from captured lock');
+    if (!Array.isArray(c.texts) || c.texts.length > 8192) fail('dependency text count cap');
+    for (const text of c.texts) {
+      noticeKeys(text, ['path','bytes','sha256']); safeRelative(text.path);
+      if (!text.path.startsWith(`crates/${c.name}-${c.version}/`) || expected.has(text.path)) fail('dependency notice outside its crate/duplicate');
+      expected.add(text.path); const actual = map.get(text.path);
+      if (!actual || !hex64(text.sha256) || text.bytes !== actual.length || text.sha256 !== sha256(actual)) fail(`dependency notice size/hash mismatch ${text.path}`);
+      count++; bytes += actual.length;
+    }
+    const diagnostics = [...(!c.texts.length ? ['No selected licence/notice text found in installed crate'] : []), ...(!c.declared_license ? ['No declared licence expression'] : [])];
+    if (!sameJson(diagnostics,c.diagnostics)) fail('dependency notice diagnostics differ');
+  }
+  for (const c of m.workspace_packages) { noticeKeys(c,['name','version','roles','declared_license']); identity(c); }
+  if (!m.workspace_packages.some(c=>c.name==='sop-native')) fail('dependency inventory lacks native workspace root');
+  noticeKeys(m.totals,['registry_crates','workspace_packages','scanned_entries','copied_files','copied_bytes']);
+  if (count>8192 || bytes>32<<20 || m.totals.registry_crates!==m.third_party_crates.length || m.totals.workspace_packages!==m.workspace_packages.length
+    || m.totals.copied_files!==count || m.totals.copied_bytes!==bytes || !Number.isSafeInteger(m.totals.scanned_entries) || m.totals.scanned_entries<0 || m.totals.scanned_entries>262144) fail('dependency notices totals differ/cap');
+  const missing = m.third_party_crates.filter(c=>!c.texts.length).map(c=>`${c.name}@${c.version}`);
+  if (!sameJson(missing,m.missing_licenses)) fail('dependency missing-license list differs');
+  if (!Array.isArray(m.release_gaps) || m.release_gaps.length<1 || m.release_gaps.length>16) fail('dependency release-gap cap');
+  for (const gap of m.release_gaps) noticeString(gap);
+  const rendered = ['Windows native dependency notice inventory','',`Target: ${NOTICE_TARGET}`,'',...m.release_gaps.map(g=>`- ${g}`),'',
+    ...m.third_party_crates.flatMap(c=>[`${c.name} ${c.version} [${c.roles.join(', ')}]`,`Declared: ${c.declared_license??'(missing)'}`,c.archive_url,
+      ...c.texts.map(t=>`  ${t.path}`),...c.diagnostics.map(d=>`  REVIEW: ${d}`),''])].join('\n')+'\n';
+  if (index.toString('utf8')!==rendered) fail('dependency INDEX.txt differs from inventory');
+  if (map.size!==expected.size || [...map.keys()].some(path=>!expected.has(path))) fail('extra/missing dependency notice entry');
+  return {directory:NOTICES,schema:NOTICE_SCHEMA,target:NOTICE_TARGET,rootPackage:'sop-native',
+    manifestSha256:sha256(raw),indexSha256:sha256(index),cargoLockSha256:sha256(lock),metadataSha256:m.metadata_sha256,
+    files:map.size,registryCrates:m.third_party_crates.length,workspacePackages:m.workspace_packages.length,
+    copiedFiles:count,copiedBytes:bytes,missingLicenses:missing,releaseGaps:m.release_gaps};
+}
+function dependencyGaps(n) {
+  return ['Included Rust crate notice inventory is not a compliance, archive-authentication or linked-binary proof.',
+    ...n.missingLicenses.map(id=>`Missing installed Rust crate licence text: ${id}.`),
+    ...n.releaseGaps.map(g=>`Dependency inventory: ${g}`)];
+}
+function readDependencyNotices(input, repo) {
+  const absolute=resolve(input), directory=realInput(input,'dependency notices');
+  if (!same(absolute,directory) || lstatSync(absolute).isSymbolicLink() || !lstatSync(directory).isDirectory()) fail('dependency notices must be a real, unlinked directory');
+  const dirs=[], rows=walk(directory,{onDirectory:r=>dirs.push(r)});
+  if (rows.length>8194 || rows.reduce((sum,f)=>sum+f.bytes,0)>(40<<20)) fail('dependency notices file/byte cap');
+  const files=rows.map(f=>({rel:f.rel,bytes:readRegular(f.path,['notices-manifest.json','INDEX.txt'].includes(f.rel)?4<<20:1<<20)}));
+  noticeDirectories(dirs,files);
+  if (files.some(f=>f.rel==='Cargo.lock')) fail('input dependency notices must not supply an extra Cargo.lock');
+  const manifest=files.find(f=>f.rel==='notices-manifest.json')??fail('missing dependency notices manifest');
+  const claimed=JSON.parse(manifest.bytes.toString('utf8')).cargo_lock_sha256;
+  const current=readRegular(within(repo,'rust/Cargo.lock'),4<<20), lf=current.toString('utf8').replaceAll('\r\n','\n');
+  // Root and worktrees can use different Git line endings. Only an exact byte
+  // candidate whose hash matches the original bundle may supply provenance.
+  const lock=[current,Buffer.from(lf),Buffer.from(lf.replaceAll('\n','\r\n'))].find(b=>sha256(b)===claimed)
+    ??fail('dependency notices do not match this checkout Cargo.lock');
+  files.push({rel:'Cargo.lock',bytes:lock});
+  return {directory,files,identity:dependencyNoticesIdentity(files)};
+}
+function noticeDirectories(dirs,files) {
+  const expected=new Set();
+  for (const f of files) { const parts=f.rel.split('/'); for(let n=1;n<parts.length;n++) expected.add(parts.slice(0,n).join('/')); }
+  if (dirs.some(r=>!expected.has(r))) fail('extra empty dependency notice directory');
 }
 // Optional prepared inputs: the native option each kind feeds, and the launcher
 // arguments that option needs before the game reads it (clap requires/main.rs).
@@ -574,7 +683,7 @@ export function launcherText(launcher, area, prepared = []) {
   ].join('\r\n');
 }
 
-function readmeText(spec, index, launchers, preparations) {
+function readmeText(spec, index, launchers, preparations, dependency = null) {
   const facades = preparations.find((p) => p.kind === 'facade-tiles');
   const near = preparations.find((p) => p.kind === 'near-traffic');
   const formed = preparations.find((p) => p.kind === 'formed-sedan');
@@ -625,6 +734,8 @@ function readmeText(spec, index, launchers, preparations) {
     'Licences and credits: licences\\ (code: AGPL-3.0; map data, sounds, avatars and',
     'models keep their own licences, listed in licences\\README-credits.md,',
     'public\\audio\\SOURCES.md and public\\rocketbox\\LICENSE.md).',
+    ...(dependency ? ['Rust dependency inventory: third-party\\rust\\INDEX.txt.',
+      'Missing licence texts and release requirements remain in package-manifest.json.'] : []),
     '',
   ].join('\r\n');
 }
@@ -685,6 +796,7 @@ export function build(opts) {
   const spec = JSON.parse(readRegular(specPath, 1 << 20).toString('utf8'));
   validateSpec(spec);
   const licenceFiles = spec.licenceFiles.map((l) => ({ from: within(repo, l.from), to: l.to }));
+  const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo);
 
   // Optional prepared inputs, each mapped to the one declared preparation of its kind.
   const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache']]
@@ -700,7 +812,7 @@ export function build(opts) {
 
   // Disjointness: the fresh output must not sit inside, or contain, any input.
   const sources = [['binary', binary], ['public', pub], ['data', data], ['spec', specPath], ...licenceFiles.map((l) => ['licence', l.from]),
-    ...supplied.map((p) => [p.name, p.path])];
+    ...supplied.map((p) => [p.name, p.path]), ...(dependency ? [['dependency notices',dependency.directory],['notice lock',join(repo,'rust/Cargo.lock')]] : [])];
   for (const [kind, path] of sources) {
     if (inside(out, path) || inside(path, out)) fail(`output ${out} overlaps ${kind} input ${path}`);
   }
@@ -792,9 +904,10 @@ export function build(opts) {
   for (const f of dataFiles) add(`public/data/${area}/${f.rel}`,'data',f.path,null,`data/${f.rel}`);
   for (const f of preparedFiles) add(f.rel,'prepared',null,f.bytes,f.source);
   for (const l of licenceFiles) add(l.to,'licence',l.from);
+  for (const f of dependency?.files??[]) add(`${NOTICES}/${f.rel}`,'dependency-notice',null,f.bytes,f.rel==='Cargo.lock'?'rust/Cargo.lock':`dependency-notices/${f.rel}`);
   add(RUNTIME_ASSETS,'spec',null,readRegular(specPath));
   for (const l of launchers) add(l.file,'launcher',null,Buffer.from(launcherText(l,area,launcherPrepared(spec,l,included))));
-  add('README-PREVIEW.txt','readme',null,Buffer.from(readmeText(spec,index,launchers,preparations)));
+  add('README-PREVIEW.txt','readme',null,Buffer.from(readmeText(spec,index,launchers,preparations,dependency)));
   if (names.has(MANIFEST)) fail('reserved manifest filename');
   mkdirSync(out);
   const files = [];
@@ -839,6 +952,7 @@ export function build(opts) {
       bytes: dataFiles.reduce((n, f) => n + f.bytes, 0),
     },
     preparations,
+    ...(dependency ? {dependencyNotices:dependency.identity} : {}),
     launchers: launchers.map((l) => describeLauncher(l, included)),
     profile: { directory: PROFILE, created: 'by the launcher on first run; excluded from verification' },
     gaps: [
@@ -848,7 +962,7 @@ export function build(opts) {
         : ['Prepared inputs are checked for format, checksums and public map/model identity on CPU only; their GPU decoding and presentation are not validated by the packager.']),
       ...preparations.filter((p) => p.kind === 'facade-tiles').map((p) => `Prepared facades cover ${p.tiles.length} of ${index.tiles.length} map tiles; the others keep coarse buildings.`),
       ...(!sourcePaths.clean ? ['Developer binary contains host source locations in diagnostic strings; use a remapped build for release.'] : []),
-      'Third-party Rust crate licence aggregation remains release work.',
+      ...(dependency ? dependencyGaps(dependency.identity) : ['Third-party Rust crate licence aggregation remains release work.']),
       'Corresponding source is not bundled; binary.sourceCommit is as supplied, not verified against the binary.',
       'GPU driver DLLs (Direct3D 12/Vulkan) come from the system; optional runtime-loaded DLLs are not shipped.',
     ],
@@ -894,7 +1008,7 @@ export function verify(dir) {
     try {
       safeRelative(f.path);
       if (!Number.isSafeInteger(f.bytes)||f.bytes<0||f.bytes>LIMITS.fileBytes||!/^([0-9a-f]{64})$/.test(f.sha256)) fail(`invalid manifest size/hash ${f.path}`);
-      if (!['binary','asset','data','prepared','licence','spec','launcher','readme'].includes(f.role)) fail(`invalid manifest role ${f.path}`);
+      if (!['binary','asset','data','prepared','licence','dependency-notice','spec','launcher','readme'].includes(f.role)) fail(`invalid manifest role ${f.path}`);
       if (f.source != null) safeRelative(f.source);
       if ((total+=f.bytes)>LIMITS.totalBytes) fail('complete manifest byte budget');
     } catch (e) {
@@ -922,6 +1036,18 @@ export function verify(dir) {
 
   const has = (rel) => listed.has(rel.toLowerCase()) && presentSet.has(rel.toLowerCase());
   const read = (rel) => readRegular(join(root, ...rel.split('/')), 64 << 20);
+  const noticeRows=[...listed.values()].filter(f=>f.role==='dependency-notice'||f.path.startsWith(`${NOTICES}/`));
+  if (manifest.dependencyNotices != null) {
+    if (manifest.schema!==SCHEMA || manifest.dependencyNotices.directory!==NOTICES) fail('invalid dependency notice manifest directory/schema');
+    const dirs=[], actualRows=walk(join(root,NOTICES),{onDirectory:r=>dirs.push(r)});
+    if (actualRows.length>8195 || actualRows.reduce((n,f)=>n+f.bytes,0)>(44<<20)) fail('packaged dependency notice cap');
+    const files=actualRows.map(f=>({rel:f.rel,bytes:readRegular(f.path,['notices-manifest.json','INDEX.txt','Cargo.lock'].includes(f.rel)?4<<20:1<<20)}));
+    noticeDirectories(dirs,files);
+    const actual=dependencyNoticesIdentity(files);
+    if (!sameJson(actual,manifest.dependencyNotices)) problems.push('dependency notice identity differs from packaged files');
+    if (noticeRows.length!==files.length || noticeRows.some(f=>f.role!=='dependency-notice'||!f.path.startsWith(`${NOTICES}/`))) problems.push('dependency notice file roles/namespace differ');
+    for (const gap of dependencyGaps(actual)) if (!manifest.gaps?.includes(gap)) problems.push(`missing dependency review gap: ${gap}`);
+  } else if (noticeRows.length) problems.push('undeclared dependency notices');
   if (!has(BINARY)) problems.push(`missing ${BINARY}`);
   else {
     const exe = readRegular(join(root, BINARY));
@@ -1007,6 +1133,7 @@ export function verify(dir) {
     data: { area: manifest.data.area, built: manifest.data.built, tiles: manifest.data.tiles, indexSha256: manifest.data.indexSha256 },
     launchers: spec.launchers.map((l) => l.file),
     preparations: preparations.map((p) => ({ name: p.name, target: p.target, ...(p.tiles ? { tiles: p.tiles.map((t) => t.tile) } : { sha256: p.sha256 }) })),
+    ...(manifest.dependencyNotices ? {dependencyNotices:manifest.dependencyNotices} : {}),
     stringDllNames: manifest.binary.pe.stringDllNames,
     gaps: manifest.gaps,
   };
@@ -1018,10 +1145,11 @@ function parse(argv) {
   const [command, ...rest] = argv;
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
-    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache' };
+    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--dependency-notices':'dependencyNotices' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;
+    else if (a.startsWith('--dependency-notices=')) { opts.dependencyNotices=a.slice('--dependency-notices='.length); if(!opts.dependencyNotices)fail('--dependency-notices needs a value'); }
     else if (a === '--strict-source-paths') opts.strictSourcePaths = true;
     else if (flags[a]) {
       if (i + 1 >= rest.length) fail(`${a} needs a value`);
