@@ -118,3 +118,15 @@ Only a fully evaluated null recipe permits that fallback. Unexpected missing
 support after actual random draws is a partial-effect Invalid error, avoiding a
 silent retry/reroll. These are NativeKnown support/collision checks, not a claim
 of complete Source effective-ground/fence/country parity.
+
+For native ordinary J, call `prepare` from Core's existing pre-key family
+preflight and retain its non-Clone `Prepared` only within that synchronous key
+call. It pins the actual graph/support owners, name index and bounded candidate,
+scratch/output charges. This performs the deterministic Source prefix through
+actual start access without any RNG capability. A second family check reuses
+the same value; `courier_walk` consumes it with `Prepared::plan(shared_rng)` after
+Core's definition turn selection. Missing inputs therefore refuse before Core
+changes its turn or faults. No name index/query is rebuilt at consumption and
+no recipe is selected twice. Drop cancels preparation and releases its charges;
+a genuine null remains distinct from Unready. The old complete `plan` function
+is retained as a convenience wrapper with unchanged Source call order.

@@ -102,10 +102,7 @@ fn actual_praha_inputs_preserve_rng_graph_and_explicit_missing_readiness() -> an
     let mut nav = navigation::Navigation::default();
     let mut draws = 0;
     assert!(matches!(
-        native_foot_courier::plan(&nav, &coverage, &world, &game, &mut || {
-            draws += 1;
-            0.5
-        }),
+        native_foot_courier::prepare(&nav, &coverage, &world, &game),
         Err(Error::Unready(_))
     ));
     assert_eq!(draws, 0);
@@ -119,10 +116,7 @@ fn actual_praha_inputs_preserve_rng_graph_and_explicit_missing_readiness() -> an
     }
     game.walker_support.place(&world, me[0], me[1], 0);
     assert!(matches!(
-        native_foot_courier::plan(&nav, &coverage, &world, &game, &mut || {
-            draws += 1;
-            0.5
-        }),
+        native_foot_courier::prepare(&nav, &coverage, &world, &game),
         Err(Error::Unready(_))
     ));
     assert_eq!(draws, 0, "missing graph must not consume source random");
@@ -143,7 +137,17 @@ fn actual_praha_inputs_preserve_rng_graph_and_explicit_missing_readiness() -> an
     let revision = nav.revision();
     let bytes = nav.walk.budget().usage().bytes;
     let saved = serde_json::to_string(&game)?;
-    let result = native_foot_courier::plan(&nav, &coverage, &world, &game, &mut || {
+    let prepared = native_foot_courier::prepare(&nav, &coverage, &world, &game)?;
+    assert_eq!(draws, 0, "ready preparation has no RNG capability");
+    assert!(nav.walk.budget().usage().bytes > bytes);
+    drop(prepared);
+    assert_eq!(
+        nav.walk.budget().usage().bytes,
+        bytes,
+        "cancelled preparation retires scratch and names"
+    );
+    let prepared = native_foot_courier::prepare(&nav, &coverage, &world, &game)?;
+    let result = prepared.plan(&mut || {
         draws += 1;
         0.5
     })?;
