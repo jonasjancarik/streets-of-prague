@@ -491,6 +491,19 @@ impl NativeMotionBridge {
     ) -> Result<(), Error> {
         self.collide_impl(motion, traffic, game, world, None, |_, _, _, _| Ok(()))
     }
+    /// Actual player/body roles are independent of whether NPC cycle effects
+    /// are installed. Run the same no-effects active + standing algorithms over
+    /// the genuine HostBodies (including the parked original Hatch).
+    #[allow(dead_code, reason = "Host adopts the owned non-cycle path separately")]
+    pub fn collide_owned_without_cycles(
+        &mut self,
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &mut impl native_motion::HostBodies,
+        world: &impl Ground,
+    ) -> Result<(), Error> {
+        self.collide_impl(motion, traffic, host, world, None, |_, _, _, _| Ok(()))
+    }
     #[allow(
         dead_code,
         reason = "Additive cycle host API; old main keeps its four-wheel path"

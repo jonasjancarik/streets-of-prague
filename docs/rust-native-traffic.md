@@ -6,6 +6,29 @@ only. Traffic's lane controller is the source AI behavior, not another selectabl
 handling mode. This is an incomplete NativeKnownActors preview, not Stage 6 or
 complete-city performance qualification.
 
+## Owned player bodies without cycle effects
+
+The host-body identity path is required for a controlled city car even when
+`--cycles` is absent. Use the existing
+`step_traffic_owned_with_vehicles(..., &host, ...)` to freeze the real controlled
+City key and parked original Hatch separately, with actual cycle readiness
+still false when those consumers are absent. Then call
+`bridge.collide_owned_without_cycles(motion, traffic, &mut host, ground)`.
+It uses the same no-effects active and standing algorithms, stamped pending
+receipt, individual holds and failure latch as the legacy Game wrapper. It
+does not install cycle effects or grant cycle admission. A missing required NPC
+rider effect still refuses through the existing no-effects contract.
+
+`Key::Foreground` continues to mean the original Hatch body, while the actual
+controlled Sedan/Taxi retains its leased `Key::City`. Passing `host.game_mut()`
+to the legacy `collide` overload would discard this distinction and the parked
+body; the legacy overload remains for the real one-car Game profile only.
+The focused bridge carrier now goes through the production Access adapter and
+checks a genuine cold-adopted Sedan and existing SELF cycle against the retained
+original body: exactly one frozen membership per key, actual keyed contact,
+one recorded player impact, retained transforms, no new loose actor/lease or
+test adapter. This is a CPU ownership check, not new live asset qualification.
+
 From the repository root after a release build:
 
 ```powershell
