@@ -102,8 +102,15 @@ async function main() {
     const response = await send(command, active.port); if (response.game) last = response; return response;
   }
   async function attempt(command) {
-    const response = await call(command), state = response.game ? response : await call({op: 'status'});
-    return {response, state};
+    let response, rejected = false;
+    try { response = await call(command); } catch { rejected = true; }
+    // rust-control rejects application errors as well as transport failures.
+    // A rejection is not proof: require an independently reachable, valid
+    // status, then the caller proves generation/panel/profile preservation.
+    const state = response?.game ? response : await call({op: 'status'});
+    assert(state.game && state.save_transfer, 'fresh transfer status unavailable after attempted command');
+    valid(state);
+    return {response, rejected, state};
   }
   function valid(s) {
     bounded(); assert.equal(s.handling, 'physical');
@@ -176,9 +183,11 @@ async function main() {
     assert(Number.isSafeInteger(generation));
     assert(['Reading', 'Preview'].includes(phase(before)), 'duplicate check requires retained accepted work');
     mark(before.save_transfer.busy ? 'worker-busy-before-duplicate' : 'retained-preview-before-duplicate', before);
-    const {state} = await attempt({op: 'save_transfer', action: 'import', path});
+    const {state, rejected} = await attempt({op: 'save_transfer', action: 'import', path});
     assert.equal(state.save_transfer.request_generation, generation, 'refused drop replaced accepted work');
-    assert(['Reading', 'Preview'].includes(phase(state)), 'refused drop replaced retained panel'); return state;
+    assert(['Reading', 'Preview'].includes(phase(state)), 'refused drop replaced retained panel');
+    mark(rejected ? 'duplicate-promise-rejected-status-verified' : 'duplicate-status-preserved', state);
+    return state;
   }
   try {
     await lease.take(); deadline = Date.now() + 360000;
