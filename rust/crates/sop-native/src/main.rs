@@ -335,7 +335,7 @@ struct App {
     sound: Option<audio::Sound>,
     radio: Option<audio::LiveRadio>,
     radio_error: Option<String>,
-    radio_remembered: Option<i32>,
+    radio_remembered: Option<(u64, i32)>,
     audio_events: native_audio::Events,
     traffic_audio: native_traffic_audio::State,
     contact_audio: native_contact_audio::State,
@@ -879,6 +879,8 @@ impl App {
             "controlled":self.game.driving&&self.player_vehicle.city_id().is_some(),
             "phase":self.player_vehicle.phase(),
             "presentation":self.controlled_view.status(),
+            "restored_radio":self.radio_remembered.map(|(key,station)|serde_json::json!({"key":key,"station":station})),
+            "restored_station_for_active_body":self.radio_remembered.filter(|(key,_)| *key == self.car_key()).map(|(_,station)| station),
             "id":self.player_vehicle.city_id(),"key":self.car_key(),
             "paint":self.player_vehicle.city_paint(),"appearance_ready":self.controlled_appearance.is_some(),
             "parked":self.player_vehicle.parked().map(|p|serde_json::json!({"car":p.car,"support":p.support})),
@@ -1412,7 +1414,7 @@ impl App {
             self.cycle_contacts.take(),
             std::mem::replace(&mut self.cycle_visuals, cycles),
         );
-        self.radio_remembered = prepared.remembered_station.source_value();
+        self.radio_remembered = car_key.zip(prepared.remembered_station.source_value());
         self.progress = prepared.progress;
         self.poses = Some(poses);
         self.scene_epoch = epoch;
@@ -1853,7 +1855,10 @@ impl App {
             want: running && self.game.driving && self.game.car.two_wheel().is_none(),
             owner: self.game.driving.then_some(audio::RadioCar {
                 key,
-                remembered: self.radio_remembered,
+                remembered: self
+                    .radio_remembered
+                    .filter(|(owner, _)| *owner == key)
+                    .map(|(_, station)| station),
             }),
         });
         if let Some((live, sound)) = self.radio.as_mut().zip(self.sound.as_mut()) {
@@ -3320,6 +3325,14 @@ impl App {
                     heading: p.h,
                     forward_speed: p.vx * p.h.cos() + p.vy * p.h.sin(),
                     angular_velocity: p.angular_velocity,
+                    wheel_picture: p.wheel_picture.map(|p| {
+                        sop_render::near_city_cars::WheelPicture {
+                            steering: p.steering,
+                            travel: p.travel,
+                            doors: p.doors,
+                            physical: p.physical,
+                        }
+                    }),
                 });
             }
             gpu.renderer.update_city_cars_with_player(
@@ -3900,6 +3913,40 @@ impl App {
                 }
             }
         }
+        self.audio_events
+            .doors(shut, &self.game, self.camera, self.sound.as_mut());
+        let door_result = (|| -> Result<()> {
+            {
+                let game = &self.game;
+                let events = &mut self.audio_events;
+                let sound = &mut self.sound;
+                let camera = self.camera;
+                let mut notify = |e: native_motion::DoorShut| {
+                    events.doors_at(e.count, [e.x, e.y], game, camera, sound.as_mut());
+                };
+                self.player_vehicle
+                    .advance_parked_doors(camera_dt, &mut notify)
+                    .map_err(|e| anyhow::anyhow!("parked doors: {e:?}"))?;
+                if let Some((motion, _)) = &mut self.city_motion {
+                    motion
+                        .advance_loose_doors(camera_dt, &mut notify)
+                        .map_err(|e| anyhow::anyhow!("loose doors: {e:?}"))?;
+                }
+            }
+            if let Some((motion, bridge)) = &mut self.city_motion {
+                bridge
+                    .refresh_loose_wheel_pictures_owned(
+                        motion,
+                        &self.player_vehicle.bodies(&mut self.game),
+                    )
+                    .map_err(|e| anyhow::anyhow!("loose wheel picture: {e:?}"))?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = door_result {
+            self.cycle_error = Some(format!("{error:#}"));
+            return;
+        }
         let bodies = match self.foreground_body_frame(&world) {
             Ok(frame) => frame,
             Err(error) => {
@@ -3942,8 +3989,6 @@ impl App {
                 return;
             }
         }
-        self.audio_events
-            .doors(shut, &self.game, self.camera, self.sound.as_mut());
         let sample = (self.game.view == View::Eye
             && self.audio_events.gait_active()
             && self.game.walker.flight.is_none())
@@ -4966,7 +5011,11 @@ impl ApplicationHandler<Event> for App {
                     let world = GroundView::new(&mvp.world, self.streaming.as_ref());
                     let data = resume.apply(&mut self.game, &mut self.progress, foot, &world)?;
                     self.reset_car_presentation()?;
-                    self.radio_remembered = remembered;
+                    self.radio_remembered = if had_car {
+                        remembered.map(|station| (self.car_key(), station))
+                    } else {
+                        None
+                    };
                     self.saves
                         .install_restored(data, had_car.then(|| self.car_key()))?;
                     self.game.paused = false;

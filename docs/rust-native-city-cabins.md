@@ -103,8 +103,10 @@ without `--cycles`. It does not create parked cars or manufacture empty cabins.
 Source preformed detailed Sedan geometry is the current picture scope. Nonempty
 saved dent blows refuse before lease allocation or `auto` publication until real
 deformation/seat fitting is prepared; saves continue preserving actual damage.
-Closing loose-door clocks and actual returned wheel/hinge pictures are the next
-connected producer slice. Full vehicles and Stage 5 acceptance remain open.
+Closing loose-door clocks and actual returned wheel/hinge pictures are connected
+to Main, including the actual positioned close events and same-ID picture refresh.
+Strict native all-target Clippy passes. Device acceptance, full vehicles and
+Stage 5 completion remain open.
 
 Returned four-wheel Pose packets retain optional WheelPicture copied from the
 actual Car (steering, travel, four current door angles, actual suspension-present
