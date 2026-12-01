@@ -19,8 +19,77 @@ fn entry(n: usize, readable: bool) -> Entry {
 fn catalog(n: usize) -> Catalog {
     Catalog {
         entries: (0..n).map(|n| entry(n, true)).collect(),
+        language: None,
         issue: None,
     }
+}
+#[test]
+fn czech_catalog_and_failed_scan_keep_language_without_changing_slot_commands() {
+    let mut p = Panel::default();
+    p.set_language(Lang::Cs);
+    p.open();
+    let mut empty = catalog(0);
+    empty.language = Some(Lang::Cs);
+    p.install(empty);
+    assert_eq!(p.rows(idle(), Duration::ZERO)[0], "Uložené hry");
+    assert!(
+        p.rows(idle(), Duration::ZERO)
+            .iter()
+            .any(|s| s == "Zatím nejsou žádné uložené hry")
+    );
+    p.install(Catalog {
+        entries: vec![],
+        language: None,
+        issue: Some(Issue::Read),
+    });
+    assert_eq!(p.status().language, Lang::Cs);
+    assert!(p.rows(idle(), Duration::ZERO)[0].starts_with("Uložené hry"));
+    p.install(catalog(2));
+    p.input(Key::Down, idle(), Duration::ZERO);
+    p.input(Key::Activate, idle(), Duration::ZERO);
+    assert!(p.rows(idle(), Duration::ZERO)[12].starts_with("Opravdu?"));
+    let revision = p.status().revision;
+    p.set_language(Lang::Cs);
+    p.rows(idle(), Duration::ZERO);
+    assert_eq!(p.status().revision, revision);
+    assert_eq!(
+        p.input(Key::Activate, idle(), Duration::from_secs(1)),
+        Action::Load {
+            slot: "hand:1".into()
+        }
+    );
+    for notice in [
+        Notice::None,
+        Notice::Deleted,
+        Notice::ReadFailed,
+        Notice::WriteFailed,
+        Notice::Unsupported,
+        Notice::NoSave,
+    ] {
+        p.report(notice);
+        assert!(
+            p.rows(idle(), Duration::ZERO)
+                .iter()
+                .all(|s| s.chars().count() <= WIDTH)
+        );
+    }
+    let mut unreadable = catalog(1);
+    unreadable.entries[0].readable = false;
+    p.install(unreadable);
+    assert!(p.rows(idle(), Duration::ZERO)[2].ends_with("Nelze otevřít"));
+    assert_eq!(
+        p.input(Key::Activate, idle(), Duration::ZERO),
+        Action::Consumed
+    );
+    p.input(Key::Delete, idle(), Duration::ZERO);
+    assert_eq!(
+        p.input(Key::Delete, idle(), Duration::from_secs(1)),
+        Action::Delete {
+            slot: "hand:0".into()
+        }
+    );
+    p.set_language(Lang::En);
+    assert_eq!(p.rows(idle(), Duration::ZERO)[0], "SAVED GAMES");
 }
 #[test]
 fn meaningful_unicode_rows_keep_selected_slot_actions_cached_and_bounded() {
@@ -145,6 +214,7 @@ fn cached_rows_distinguish_missing_partial_and_error_and_busy_cannot_deliver_act
     );
     p.install(Catalog {
         entries: vec![],
+        language: None,
         issue: Some(Issue::Read),
     });
     assert!(

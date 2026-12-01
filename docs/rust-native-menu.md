@@ -12,7 +12,7 @@ Saving is opt-in through `--save-dir`. Save game creates a source timestamped
 manual slot. Load game opens the newest-first saved-games panel: Up/Down selects,
 Left/Right pages, Enter loads, D deletes, R refreshes and Escape returns to the
 pause menu. Load and Delete need a second matching press within three seconds.
-The cached ASCII panels report
+The cached English/Czech panels report
 disabled saving, preparation, busy/unsettled state, unsupported capture, missing
 save, read failure and write failure. It reports success only after the actual
 operation. Loading blocks duplicate actions and menu dismissal until its outcome;
@@ -90,7 +90,7 @@ read or formatting is scheduled per simulation/render frame.
 
 The connected `native_saved_games::Panel` consumes that bounded
 catalog beneath the pause menu. It has five entries
-per page in fourteen cached ASCII rows, Up/Down selection, Left/Right paging,
+per page in fourteen cached Unicode rows, Up/Down selection, Left/Right paging,
 Enter to load, D to delete, R to refresh and Escape to return. Load and Delete
 require a second matching press on the same slot within three seconds, following
 source `settings.ts`'s confirmation policy. Unreadable entries cannot load but
@@ -101,9 +101,39 @@ notice is shown. UI time is injected independently of the frozen game clock.
 The host receives typed Refresh/Load/Delete/Back actions and owns their actual
 worker operations, pause/input routing and transaction receipts. Busy snapshots
 prevent conflicting actions. The panel neither performs file I/O nor invents
-successful outcomes. Its short numerical/foot-or-car summaries leave full source
-street descriptions, relative-time localization and Unicode fonts open. Actual
+successful outcomes. Its [source-based summaries](rust-saved-games-summaries.md)
+show streets, relative age and selected vehicle/date/condition using the bounded
+Czech-capable bitmap HUD. Full Unicode shaping/font coverage remains open. Actual
 multi-slot integration now lives in `44d7e4bc`; the hand:1 receipt above is unchanged.
+
+## Menu language
+
+`native_pause_menu::language::read(&actual_profile_store)` reads only the existing
+`lang` key. Like source `i18n.ts`, a case-insensitive `cs` prefix selects Czech;
+empty, missing, other or failed reads retain the current native English fallback.
+The host sets `Menu::set_language(Lang)` and `Panel::set_language(Lang)` once after
+its real startup preference read. These calls change only cached labels. Repeating
+the same language does not rebuild rows or alter selection, pause ownership,
+operations or pending confirmation. A changed language clears a saved-slot
+confirmation, matching source settings-list relabeling.
+
+Catalogs carry an optional actual worker-read language, including empty and
+unreadable-only successful scans. A failed scan carries no replacement language,
+so it cannot unexpectedly change the host's cached choice. The summary formatter
+uses the same reader. No frame reads storage and no language preference is written;
+this adds no new language setting or input command. English keeps its existing
+labels. Czech keeps accents using the already implemented Czech bitmap glyphs;
+there is no transliteration or new font asset. A future live language setting must
+also refresh the catalog's worker-formatted summary text; startup already uses the
+same stored choice for both.
+
+Source `cs.ts` supplies Pokračovat (Continue), Uložit hru, Uložené hry, Načíst,
+Zvuk and pěšky. Native-only pause/quit, bounded host errors, incomplete-list and
+keyboard hints use the explicit Czech strings in `native_ui_language.rs`; they
+do not replace source browser error semantics or claim a browser pause-menu port.
+Both panels retain 48 Unicode scalars per row. The focused CPU checks retain exact
+slot/action delivery, unavailable gates, pause restoration and cached reuse in
+both languages. Actual integrated picture/device acceptance is recorded separately.
 
 The owned night run `docs/evidence/rust-traffic-smoke/1796063820726-12324`
 used binary SHA-256

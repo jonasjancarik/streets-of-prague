@@ -30,6 +30,7 @@ fn source_order_area_filter_unreadable_and_exact_slot_deletion() {
     store.set_item("save:hand:broken", "{bad").unwrap();
     let listing = read(&root, "praha");
     assert_eq!(listing.issue, None);
+    assert_eq!(listing.language, Some(language::Lang::Cs));
     assert_eq!(
         listing
             .entries
@@ -83,7 +84,9 @@ fn partial_resource_and_actual_io_failures_are_not_empty_success() {
     );
     let file = root.join("not-a-directory");
     std::fs::write(&file, b"leave me").unwrap();
-    assert_eq!(read(&file, "praha").issue, Some(Issue::Read));
+    let failed = read(&file, "praha");
+    assert_eq!(failed.issue, Some(Issue::Read));
+    assert_eq!(failed.language, None);
     assert_eq!(std::fs::read(file).unwrap(), b"leave me");
 }
 #[test]

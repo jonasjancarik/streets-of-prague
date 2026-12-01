@@ -1,4 +1,5 @@
 //! Cached saved-games UI. The host owns pause, worker jobs and scene replacement.
+use crate::saves::catalog::language::{Lang, text};
 use crate::saves::catalog::{Catalog, Entry, Issue};
 use std::{fmt::Write, time::Duration};
 const ROWS: usize = 14;
@@ -59,6 +60,7 @@ struct Confirmation {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status<'a> {
+    pub language: Lang,
     pub open: bool,
     pub selected: usize,
     pub selected_slot: Option<&'a str>,
@@ -70,6 +72,7 @@ pub struct Status<'a> {
     pub revision: u64,
 }
 pub struct Panel {
+    lang: Lang,
     open: bool,
     entries: Vec<Entry>,
     selected: usize,
@@ -84,6 +87,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            lang: Lang::En,
             open: false,
             entries: Vec::new(),
             selected: 0,
@@ -98,11 +102,19 @@ impl Default for Panel {
     }
 }
 impl Panel {
+    pub fn set_language(&mut self, lang: Lang) {
+        if self.lang != lang {
+            self.lang = lang;
+            self.confirm = None;
+            self.dirty = true;
+        }
+    }
     pub fn is_open(&self) -> bool {
         self.open
     }
     pub fn status(&self) -> Status<'_> {
         Status {
+            language: self.lang,
             open: self.open,
             selected: self.selected,
             selected_slot: self.entries.get(self.selected).map(|e| e.slot.as_str()),
@@ -129,6 +141,9 @@ impl Panel {
     /// Catalog is already bounded and source-validated on the worker. Stable
     /// identity survives refresh/reorder; changed contents reset source buttons.
     pub fn install(&mut self, catalog: Catalog) {
+        if let Some(lang) = catalog.language {
+            self.set_language(lang);
+        }
         let slot = self.entries.get(self.selected).map(|e| e.slot.as_str());
         let selected = slot
             .and_then(|slot| catalog.entries.iter().position(|e| e.slot == slot))
@@ -234,9 +249,9 @@ impl Panel {
         for line in &mut self.lines {
             line.clear();
         }
-        self.lines[0].push_str("SAVED GAMES");
+        self.lines[0].push_str(text(self.lang, "SAVED GAMES"));
         if self.issue.is_some() {
-            self.lines[0].push_str(" - INCOMPLETE");
+            self.lines[0].push_str(text(self.lang, " - INCOMPLETE"));
         }
         if let Some(summary) = self
             .entries
@@ -252,18 +267,23 @@ impl Panel {
         }
         let first = self.selected / PAGE * PAGE;
         if self.entries.is_empty() {
-            self.lines[2].push_str(if self.issue.is_some() {
-                "SAVE LIST IS INCOMPLETE"
-            } else {
-                "NO SAVED GAMES YET"
-            });
+            self.lines[2].push_str(text(
+                self.lang,
+                if self.issue.is_some() {
+                    "SAVE LIST IS INCOMPLETE"
+                } else {
+                    "NO SAVED GAMES YET"
+                },
+            ));
         } else {
             write!(
                 self.lines[1],
-                "{}-{} OF {} - NEWEST FIRST",
+                "{}-{} {} {} - {}",
                 first + 1,
                 (first + PAGE).min(self.entries.len()),
-                self.entries.len()
+                text(self.lang, "OF"),
+                self.entries.len(),
+                text(self.lang, "NEWEST FIRST")
             )
             .unwrap();
             if let Some(summary) = self.entries[self.selected].summary.as_ref() {
@@ -290,11 +310,12 @@ impl Panel {
                 let clock = (entry.clock % 86400.) as u32;
                 write!(
                     self.lines[row],
-                    "{mark} SAVE {} - {:02}:{:02} - {}",
+                    "{mark} {} {} - {:02}:{:02} - {}",
+                    text(self.lang, "SAVE"),
                     index + 1,
                     clock / 3600,
                     clock / 60 % 60,
-                    if entry.in_car { "CAR" } else { "ON FOOT" }
+                    text(self.lang, if entry.in_car { "CAR" } else { "ON FOOT" })
                 )
                 .unwrap();
                 let money = sop_core::money::js_round(entry.money);
@@ -304,8 +325,15 @@ impl Panel {
                     write!(self.lines[row + 1], "  {money:.2e} KC").unwrap();
                 }
             } else {
-                write!(self.lines[row], "{mark} SAVE {} - CANNOT OPEN", index + 1).unwrap();
-                self.lines[row + 1].push_str("  DELETE AVAILABLE");
+                write!(
+                    self.lines[row],
+                    "{mark} {} {} - {}",
+                    text(self.lang, "SAVE"),
+                    index + 1,
+                    text(self.lang, "CANNOT OPEN")
+                )
+                .unwrap();
+                self.lines[row + 1].push_str(text(self.lang, "  DELETE AVAILABLE"));
             }
         }
         let message = match snapshot.operation {
@@ -331,8 +359,11 @@ impl Panel {
                 },
             },
         };
-        self.lines[12].push_str(message);
-        self.lines[13].push_str("UP DOWN - ENTER LOAD - D DELETE - ESC BACK");
+        self.lines[12].push_str(text(self.lang, message));
+        self.lines[13].push_str(text(
+            self.lang,
+            "UP DOWN - ENTER LOAD - D DELETE - ESC BACK",
+        ));
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
     }

@@ -1,5 +1,12 @@
 //! Native pause controls. The host owns actual storage/restore work, input
 //! clearing, the audio context and scene replacement. No replacement save DTO.
+#[path = "native_ui_language.rs"]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "Pause and save children also compile independently in existing test carriers; Lang is the same canonical re-export"
+)]
+pub mod language;
+use language::{Lang, text};
 const ROWS: usize = 12;
 const WIDTH: usize = 48;
 const ITEMS: u8 = 5;
@@ -64,6 +71,7 @@ pub enum Action {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
+    pub language: Lang,
     pub open: bool,
     pub selected: u8,
     pub notice: Notice,
@@ -76,6 +84,7 @@ struct DisplayKey {
     snapshot: Snapshot,
 }
 pub struct Menu {
+    lang: Lang,
     open: bool,
     prior_pause: bool,
     selected: u8,
@@ -87,6 +96,7 @@ pub struct Menu {
 impl Default for Menu {
     fn default() -> Self {
         Self {
+            lang: Lang::En,
             open: false,
             prior_pause: false,
             selected: 0,
@@ -98,11 +108,22 @@ impl Default for Menu {
     }
 }
 impl Menu {
+    #[allow(
+        dead_code,
+        reason = "Integration owner applies actual startup profile language"
+    )]
+    pub fn set_language(&mut self, lang: Lang) {
+        if self.lang != lang {
+            self.lang = lang;
+            self.cache = None;
+        }
+    }
     pub fn is_open(&self) -> bool {
         self.open
     }
     pub fn status(&self) -> Status {
         Status {
+            language: self.lang,
             open: self.open,
             selected: self.selected,
             notice: self.notice,
@@ -214,8 +235,8 @@ impl Menu {
         for line in &mut self.lines {
             line.clear();
         }
-        self.lines[0].push_str("GAME PAUSED");
-        self.lines[1].push_str("MANUAL SAVE");
+        self.lines[0].push_str(text(self.lang, "GAME PAUSED"));
+        self.lines[1].push_str(text(self.lang, "MANUAL SAVE"));
         for (i, label) in [
             "RESUME",
             "SAVE GAME",
@@ -232,7 +253,7 @@ impl Menu {
             } else {
                 "   "
             });
-            line.push_str(label);
+            line.push_str(text(self.lang, label));
             let gate = match i {
                 1 => Some(snapshot.save),
                 2 => Some(snapshot.load),
@@ -241,7 +262,7 @@ impl Menu {
             if gate.is_some_and(|g| g != Gate::Ready)
                 || ((i == 1 || i == 2) && snapshot.operation != Operation::Idle)
             {
-                line.push_str(" - UNAVAILABLE");
+                line.push_str(text(self.lang, " - UNAVAILABLE"));
             }
         }
         let message = match snapshot.operation {
@@ -265,10 +286,10 @@ impl Menu {
                 }
             },
         };
-        self.lines[9].push_str(message);
-        self.lines[10].push_str("UP DOWN SELECT - ENTER CHOOSE");
-        self.lines[11].push_str("ESC RESUME - F10 SOUND");
-        debug_assert!(self.lines.iter().all(|l| l.len() <= WIDTH));
+        self.lines[9].push_str(text(self.lang, message));
+        self.lines[10].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
+        self.lines[11].push_str(text(self.lang, "ESC RESUME - F10 SOUND"));
+        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
     }
 }
@@ -280,5 +301,71 @@ fn gate_message(gate: Gate) -> &'static str {
         Gate::Busy => "PLEASE WAIT FOR THE CURRENT SAVE",
         Gate::Unsettled => "WAIT UNTIL YOU ARE BACK IN THE GAME",
         Gate::Unsupported => "NOT AVAILABLE IN THIS GAME YET",
+    }
+}
+
+#[cfg(test)]
+mod localized_tests {
+    use super::*;
+    #[test]
+    fn czech_pause_cache_all_status_widths_and_same_actual_actions() {
+        let ready = Snapshot {
+            save: Gate::Ready,
+            load: Gate::Ready,
+            operation: Operation::Idle,
+        };
+        let mut menu = Menu::default();
+        menu.toggle(true, Operation::Idle);
+        menu.set_language(Lang::Cs);
+        assert_eq!(menu.rows(ready)[4], " - Pokračovat");
+        assert_eq!(menu.rows(ready)[5], "   Uložit hru");
+        let revision = menu.status().revision;
+        menu.set_language(Lang::Cs);
+        menu.rows(ready);
+        assert_eq!(menu.status().revision, revision);
+        for notice in [
+            Notice::Saved,
+            Notice::Loaded,
+            Notice::NoSave,
+            Notice::ReadFailed,
+            Notice::WriteFailed,
+            Notice::UnsupportedSave,
+        ] {
+            menu.report(notice);
+            assert!(
+                menu.rows(ready)
+                    .iter()
+                    .all(|row| row.chars().count() <= WIDTH)
+            );
+        }
+        for gate in [
+            Gate::ProfileDisabled,
+            Gate::Preparing,
+            Gate::Busy,
+            Gate::Unsettled,
+            Gate::Unsupported,
+        ] {
+            menu.report(Notice::Unavailable(gate));
+            assert!(
+                menu.rows(Snapshot {
+                    save: gate,
+                    load: gate,
+                    ..ready
+                })
+                .iter()
+                .all(|row| row.chars().count() <= WIDTH)
+            );
+        }
+        menu.input(Key::Down, ready);
+        assert_eq!(menu.input(Key::Activate, ready), Action::SaveManual);
+        menu.set_language(Lang::En);
+        assert_eq!(menu.rows(ready)[5], " - SAVE GAME");
+        assert_eq!(
+            menu.input(Key::Close, ready),
+            Action::Resume {
+                restore_pause: true
+            }
+        );
+        assert_eq!(menu.status().language, Lang::En);
     }
 }

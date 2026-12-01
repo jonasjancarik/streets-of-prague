@@ -23,18 +23,15 @@ impl Formatting {
     pub fn read(store: &impl Storage) -> Self {
         // Same nullish stored-language rule as source i18n; the native host's
         // existing fallback is English. No query/language preference is written.
-        let lang = store.get_item("lang").ok().flatten().map_or(Lang::En, |s| {
-            if s.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("cs")) {
-                Lang::Cs
-            } else {
-                Lang::En
-            }
-        });
+        let lang = super::language::read(store);
         Self {
             lang,
             zone: TimeZone::get("Europe/Prague").ok(),
             now: Timestamp::now().as_millisecond() as f64,
         }
+    }
+    pub fn language(&self) -> Lang {
+        self.lang
     }
     fn t<'a>(&self, en: &'a str, cs: &'a str) -> &'a str {
         if self.lang == Lang::Cs { cs } else { en }
@@ -45,7 +42,7 @@ impl Formatting {
             .ok()
             .flatten()
             .is_some_and(|s| s.get().trim() != "null");
-        let mut place = text(data, &["street"])
+        let mut place = text(data, &["street"], self.lang)
             .unwrap_or_else(|| self.t("Somewhere in Prague", "Někde v Praze").into());
         if !in_car {
             place = bounded(&place, 30);
@@ -61,13 +58,13 @@ impl Formatting {
             self.age(data.at())
         );
         let vehicle = if in_car {
-            let kind = text(data, &["car", "type"]).unwrap_or_else(|| {
+            let kind = text(data, &["car", "type"], self.lang).unwrap_or_else(|| {
                 self.t("Vehicle text unavailable", "Název vozidla nedostupný")
                     .into()
             });
             // A label describes actual saved identity, not permission to load
             // that model. Exact named variants remain present when decodable.
-            match text(data, &["car", "variant"]) {
+            match text(data, &["car", "variant"], self.lang) {
                 Some(variant) => format!("{kind} - {variant}"),
                 None => kind,
             }
@@ -183,15 +180,15 @@ fn compact(n: f64) -> String {
 fn number(data: &SaveData, path: &[&str]) -> Option<f64> {
     data.field_value(path).ok().flatten()?.as_f64()
 }
-fn text(data: &SaveData, path: &[&str]) -> Option<String> {
+fn text(data: &SaveData, path: &[&str], lang: Lang) -> Option<String> {
     let raw = data.field_raw(path).ok().flatten()?;
     if raw.get().len() > RAW_TEXT_BYTES {
-        return Some("[text too long]".into());
+        return Some(super::language::text(lang, "[text too long]").into());
     }
     match serde_json::from_str::<Option<String>>(raw.get()) {
         Ok(Some(s)) => Some(bounded(&s, TEXT)),
         Ok(None) => None,
-        Err(_) => Some("[text unavailable]".into()),
+        Err(_) => Some(super::language::text(lang, "[text unavailable]").into()),
     }
 }
 pub fn bounded(text: &str, max: usize) -> String {

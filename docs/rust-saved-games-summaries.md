@@ -22,8 +22,8 @@ DST; unsupported date ranges/timezone availability say “Date unavailable”, n
 label host UTC as Prague time. Health/ticket are native read-only additions to the
 source menu description. Weekly ticket wrap/expiry is calculated without calling
 mutating Wallet methods or creating transit, grace, dodging or ticket-purchase state.
-Static panel controls remain the existing English native UI; this is not complete
-UI localization.
+The [pause/saved-menu language slice](rust-native-menu.md#menu-language) also
+localizes their static controls. This is not complete game UI localization.
 
 Only validated same-area saves receive summaries. Foreign-area saves remain omitted;
 unreadable/future-format entries remain visibly unopenable with Delete available.

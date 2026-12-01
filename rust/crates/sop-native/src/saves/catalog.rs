@@ -2,6 +2,8 @@
 //! never opaque save payloads. Partial source enumeration is visibly incomplete.
 use sop_app::persistence::{self, FileStorage, Storage};
 use std::{cell::Cell, io, path::Path};
+#[path = "../native_ui_language.rs"]
+pub mod language;
 #[path = "catalog_summary.rs"]
 pub mod summary;
 
@@ -29,6 +31,8 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Catalog {
     pub entries: Vec<Entry>,
+    /// Failed scans leave the host's cached language unchanged.
+    pub language: Option<language::Lang>,
     /// None means the scan finished, including a genuinely empty profile.
     pub issue: Option<Issue>,
 }
@@ -36,6 +40,7 @@ impl Catalog {
     fn failed(issue: Issue) -> Self {
         Self {
             entries: Vec::new(),
+            language: None,
             issue: Some(issue),
         }
     }
@@ -114,6 +119,7 @@ fn summarize<S: Storage<Error = io::Error>>(
         .collect();
     Catalog {
         entries,
+        language: Some(formatting.language()),
         issue: view.issue.get(),
     }
 }
