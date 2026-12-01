@@ -95,6 +95,11 @@ and 0.7247 damage; no collision-free driving claim follows. The carried-box view
 also exposes an attachment-height issue under review. No Courier reward, complete
 job, appearance or performance acceptance is claimed. Both failed attempts remain
 preserved while the real walking route and visible attachment are repaired.
+The next `4f19fbbf` candidate connects that walking API and its parcel unit repair;
+four actual parcel TPV/Eye/overhead views are reviewed. Its next ordinary run
+`1796130481369-19088` passes the pickup/bag/remount sequence but hits a genuine
+tunnel-preparation budget refusal on tile `49_58` during delivery. Courier
+completion remains unqualified while that world-builder error is repaired.
 
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds

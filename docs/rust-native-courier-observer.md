@@ -46,6 +46,21 @@ No pickup, reward or completed Courier job is qualified. The owned process
 exits cleanly. The failed receipt remains unchanged; ordinary control must
 handle the initial heading reversal without moving the body or inventing a road.
 
+Later frozen `4f19fbbf` supplies the real walking API and the repaired parcel
+units. Receipt `1796130250927-27236` retains a failed observer E selection after
+its photo backstep; the real car capsule gap was 1.51 m versus the parcel's 1.68 m,
+so Source correctly began boarding. The observer now walks to its actual drop
+position before pickup. Four parcel TPV/Eye/top images were reviewed separately;
+this does not turn the overall failed receipt into a completed-job result.
+
+The next receipt `1796130481369-19088` passes actual pickup, orange put-down,
+pickup and remount, then exposes tile `49_58`'s tunnel preparation budget refusal
+on the delivery drive. It records 200.15 unpaused simulated seconds in 21.57
+seconds of step-command time, with no readiness yields. Pickup had nine collisions
+and zero car damage in this run; the earlier 370-collision result stays recorded.
+The owned process exits cleanly. The tunnel error remains a real streaming blocker;
+no filtering, payout or completed Courier job is claimed.
+
 1. Restore the actual foot seed. Read the actual original Hatch and its authored
    front-door geometry, then walk to the nearer front door using ordinary Eye
    steering and enter with E/timed boarding. A car more than 25m away, blocked

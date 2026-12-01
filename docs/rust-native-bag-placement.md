@@ -86,3 +86,13 @@ Four affected renderer checks, 20 native carrier cases and strict native/render
 all-target checks pass; shared app/render Wasm compilation also passes. The next
 owned-game capture must judge the repaired back, full ground Eye and normal
 overhead views before appearance acceptance.
+
+Frozen `4f19fbbf` (source `5abdbc4f`) now supplies those actual views in
+`rust-courier-smoke/1796130250927-27236`. All four parcel captures were reviewed:
+carried TPV/top and ground Eye/top. The head remains visible above the carried
+box; the complete ground picture is readable at real standing eye height.
+Normal overhead retains the enlarged Source picture. This accepts the bounded
+parcel appearance repair, not full material/shadow parity or the whole job.
+The overall receipt stays failed: its later photo backstep made the car's Source
+capsule nearer than the bag, so E began boarding rather than pickup. The observer
+now walks back to its actual drop position before E; selection rules are intact.

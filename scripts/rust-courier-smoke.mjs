@@ -133,6 +133,9 @@ export async function main(argv){
     s=await shot('courier-orange-ground-eye','eye',{yaw,pitch});assert(s.capture_draw.ground_bag_draws>0);
     assert(Math.hypot(bag.x-s.game.walker.x,bag.y-s.game.walker.y)<2,'ordinary review moved outside Source bag pickup reach');
     s=await shot('courier-orange-ground-top','overhead');
+    // The photo backstep can make the real car's capsule nearer than the bag.
+    // Return through ordinary walking before asking Source E to pick it up.
+    s=await walk(dropFrom,.08);
     await call({op:'interact'});s=await call({op:'status'});carry(s,colour);
     assert(!s.cycles.contacts.bags.some(b=>b.bag_id===bag.bag_id),'pickup duplicated retained ground bag');await walk(exit);s=await board();
     mark('courier-ordinary-putdown-pickup-remount',s);return {performed:true,exit,away,bag,source_offset:.7};
