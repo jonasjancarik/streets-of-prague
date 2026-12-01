@@ -182,6 +182,10 @@ function valid(s) {
 async function call(value) {
   assert(active?.confirmed && !active.exited, 'only a confirmed owned child may receive commands');
   last = await send(value, active.port);
+  // A zero-step preparation receipt must still surface a real required-source
+  // failure immediately; waiting does not authorize hiding it until timeout.
+  if(rapierCheck&&last.physics?.io?.upgrade?.error)
+    assert.fail(`required R1 capture upgrade failed: ${last.physics.io.upgrade.error}`);
   return last;
 }
 async function ready(label) {
