@@ -89,7 +89,8 @@ pub fn plan(bytes: &[u8], index: &MapIndex, tile: &TileMetadata, ipr: &[u8]) -> 
         retained += borrowed + stone * 84 + 4096 + r.parents.len();
         primary += n / 3;
         let chunks = cells.values().map(|n| n.div_ceil(8192)).sum::<usize>();
-        // Expanded families reserve exact streams. Stone's deduplicated output
+        // Full-pair indexed families cannot exceed expanded exact streams.
+        // Stone's deduplicated output
         // uses growing Vecs: cover2x stream capacity without assuming dedup.
         // The aggregate chunk Vec may grow2x; count real source family/cells.
         typed += (typed_n - stone) * 84 + stone * 168 + chunks * 2 * size_of::<FacadeChunk>();
@@ -100,6 +101,7 @@ pub fn plan(bytes: &[u8], index: &MapIndex, tile: &TileMetadata, ipr: &[u8]) -> 
         "facade plan preparation budget"
     );
     let apply = retained
+        + display::INDEX_SCRATCH_BYTES
         + (primary * (3 * 84 + 16 + size_of::<FacadeChunk>()) + p.ipr_triangles * 3 * 44)
             .max(typed + normal * 44 + scratch + p.ipr_triangles * 64 + 8192);
     ensure!(apply <= MAX_PREPARATION_BYTES, "facade plan apply budget");

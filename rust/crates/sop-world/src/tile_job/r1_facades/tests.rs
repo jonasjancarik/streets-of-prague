@@ -46,6 +46,14 @@ fn actual_authentic_cache_has_bounded_sequenced_capture_and_same_support() {
             .into(),
     );
     let index = Arc::new(MapIndex::decode(&ready(data.read("index.json")).unwrap()).unwrap());
+    let id = match std::env::var("SOP_R1_FACADE_TILE")
+        .as_deref()
+        .unwrap_or("2_1")
+    {
+        "2_1" => crate::streaming::TileId(2, 1),
+        "2_2" => crate::streaming::TileId(2, 2),
+        _ => panic!("bounded actual fixture tile"),
+    };
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&data)).unwrap());
     let catalogue = Arc::new(
         crate::native_bins::Catalogue::decode(
@@ -55,28 +63,19 @@ fn actual_authentic_cache_has_bounded_sequenced_capture_and_same_support() {
         )
         .unwrap(),
     );
-    let baseline = ready(TileBytes::fetch(
-        &data,
-        &index,
-        crate::streaming::TileId(2, 1),
-    ))
-    .unwrap()
-    .build_r1(
-        index.clone(),
-        Some(sources.clone()),
-        Some(catalogue.clone()),
-        || false,
-    )
-    .unwrap();
-    let mut input = ready(TileBytes::fetch(
-        &data,
-        &index,
-        crate::streaming::TileId(2, 1),
-    ))
-    .unwrap();
+    let baseline = ready(TileBytes::fetch(&data, &index, id))
+        .unwrap()
+        .build_r1(
+            index.clone(),
+            Some(sources.clone()),
+            Some(catalogue.clone()),
+            || false,
+        )
+        .unwrap();
+    let mut input = ready(TileBytes::fetch(&data, &index, id)).unwrap();
     ready(input.fetch_facades(&cache, &data));
     let encoded = input.facade_staging_bytes;
-    let tile = TileMetadata::decode(&input.metadata, &index, 2, 1).unwrap();
+    let tile = TileMetadata::decode(&input.metadata, &index, id.0, id.1).unwrap();
     let raw = unpack(input.ipr.as_ref().unwrap()).unwrap();
     let plan = crate::facade_route::plan(
         input.facades.as_ref().unwrap().as_ref().unwrap(),
@@ -108,12 +107,7 @@ fn actual_authentic_cache_has_bounded_sequenced_capture_and_same_support() {
     let source = prepared.physics.as_ref().unwrap().as_ref().unwrap();
     let before = baseline.physics.as_ref().unwrap().as_ref().unwrap();
     source
-        .check_world(
-            &index,
-            &prepared.world,
-            crate::streaming::TileId(2, 1),
-            prepared.source_digest,
-        )
+        .check_world(&index, &prepared.world, id, prepared.source_digest)
         .unwrap();
     assert_eq!(baseline.source_digest, prepared.source_digest);
     assert_eq!(source.layers().len(), before.layers().len());

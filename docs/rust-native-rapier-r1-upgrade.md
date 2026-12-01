@@ -145,3 +145,38 @@ is retained in `physics.io.upgrade.error`; the observer now reports it immediate
 even on a zero-step readiness receipt, instead of hiding it behind a timeout.
 All three failed receipts remain unchanged. The next storage fix must preserve
 the complete original fine cache, expanded attributes and every draw family.
+
+## Actual neighboring fine-cache storage refusal and fix
+
+Receipt `rust-playable-route/1796160754357-15260` on frozen72196ed1/source48747286
+reached the real8m boundary at[69.0285,-64.0865] and correctly held. The unchanged
+directed directory's actual2_2 packet has43 groups/155,063 primary triangles;
+"24 groups" describes its Home2_1 packet, not every tile in that directory.
+Its33,519,696B artifact SHA256 is
+`43eb7bdba03390dce2a9982f7d8043adceafc494a0c9e60e262b0c654a344c51`.
+CPU preparation reproduces the failed102,786,071>100,663,296B receipt exactly.
+World.mesh is already empty. Breakdown: World2,006,785B, ordinary chunks7,746,564B,
+complete raw facade owner44,152,608B, live typed39,427,076B, IR4,184,272B,
+metadata allowance2,397,600B, plus actual owner/receipt records.
+
+The newer live facade families now index only exact complete80B pairs: all11
+fallback vertex words and9 source sidecar words, including signed zero. Indices
+retain the original triangle/corner order and winding; family/cell batches,
+bounds operations, fallback and full raw17-family source groups are unchanged.
+Frozen Stone2–4 preparation/API is unchanged. Family shaders use neither vertex
+nor primitive IDs. Each actual indexed output is expanded and compared against
+every original source pair in the CPU checks, without a pixel oracle.
+
+One at-most8192-triangle cold lookup is bounded8MiB before allocation and added
+to the existing apply-phase preflight. The lookup is dropped before exact-sized
+final streams are allocated. Existing384MiB worker,96MiB tile,64MiB Scene and
+shared cache/GPU limits remain unchanged. Actual2_2 now retains98,453,671B
+(2,209,625B spare); typed storage35,094,676B, saving4,332,400B. Raw owner, IR,
+support and all primary triangles remain identical. Its typed GPU payload is
+31,728,596B; normal payload remains5,702,060B. Largest planned phase remains
+385,852,294B within402,653,184B. Home2_1 also passes with all24 groups/155,200
+primary triangles,94,848,782B retained and31,454,960B typed GPU payload.
+
+The historical refusal remains failed. This CPU storage proof requires the same
+ordinary device-loss/neighbor crossing review; it is not an FPS or content-cut
+qualification.

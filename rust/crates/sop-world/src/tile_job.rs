@@ -754,6 +754,11 @@ impl TileBytes {
                 },
             ),
         ])?;
+        #[cfg(test)]
+        if capture_physics {eprintln!("R1 retained tile={:?} total={} World={} normal={} facadeOwner={} typed={} IR={} metadata={} meshCapacity={}",
+            self.id,cpu_budget_bytes,world.retained_bytes()?,chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum::<usize>(),
+            facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
+            physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
         Ok(PreparedTile {
             world,
             source_digest,

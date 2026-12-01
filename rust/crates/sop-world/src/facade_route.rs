@@ -136,7 +136,7 @@ impl PreparedTile {
         // sorting scratch; the old stone subset can remain independently owned.
         let max_output = self.primary_triangles
             * (3 * (44 + 36 + 4) + 16 + size_of::<FacadeChunk>())
-            + coarse.vertices.len() * 44;
+            + coarse.vertices.len() * 44 + if displays {display::INDEX_SCRATCH_BYTES}else{0};
         ensure!(
             max_output + self.retained <= MAX_PREPARATION_BYTES,
             "facade apply peak budget"
