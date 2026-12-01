@@ -41,6 +41,9 @@ export function bikeControl(s,way,segment){const c=s.game.car,p=way.points[segme
   const target=d<3?.65:1.15,along=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h),direction=reverse?-1:1;
   return{throttle:clamp((target-direction*along)*.65)*direction,steer:desired,handbrake:v>1.8};
 }
+// Source TwoWheel puts a foot down below.5m/s only with neutral throttle.
+// A nonzero opposite pedal still enables slope gravity or walking backwards.
+export function bikeStopControl(){return{handbrake:true};}
 function nearestStation(feed,system,p){let best=Infinity,at;for(const row of feed.stations)if(row[2]===system){const d=Math.hypot(row[0]-p[0],row[1]-p[1]);if(d<best){best=d;at=row;}}return{distance:best,row:at};}
 // A source edge may span the entire off-station interval without an interior
 // vertex. Cut only on that edge's measured polyline, at bounded2m stations. The
@@ -97,7 +100,7 @@ export async function observeSharedBikes(c,feed){
       const now=routeProgress(s,route,segment);segment=now.segment;
       if(now.station>best+.08){best=now.station;stalled=0;}else stalled++;assert(stalled<600,'ordinary shared Bike route obstructed');
     }
-    for(let n=0;n<360&&speed(s)>.08;n++)s=await step({handbrake:true,throttle:-Math.sign(s.game.car.vx*Math.cos(s.game.car.h)+s.game.car.vy*Math.sin(s.game.car.h))*.3},1);
+    for(let n=0;n<360&&speed(s)>.08;n++)s=await step(bikeStopControl(),1);
     assert(speed(s)<.1,'ordinary Bike did not stop');mark(label,s);return{steps,point:[s.game.car.x,s.game.car.y],clock:s.progress.clock};
   }
   const out=await ride(outbound,'shared-bike-ordinary-offstation-ride');assert(nearestStation(feed,system,[s.game.car.x,s.game.car.y]).distance>25);
@@ -118,7 +121,24 @@ export async function observeSharedBikes(c,feed){
   assert(rl&&Math.hypot(rdx,rdy)<1.8);await shot('shared-bike-return-pedestrian-eye','eye',{yaw:wrap(Math.atan2(rdy,rdx)-rw.h),pitch:Math.max(-.8,Math.min(.1,Math.atan2(returned.height+.7-rl.height,Math.hypot(rdx,rdy))))});await shot('shared-bike-return-top','overhead');
   return{completed:true,initial,approach,outbound:out,return:back,source_path_points:outbound.points.length,source_path_cut:outbound.cut,system,id,done:structuredClone(done),expected_money:money-done.paid,source_interval_cost:done.paid};
 }
-export async function selfTest(){const cost=await pricing();assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},0),1);assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},1.01),2);
+async function sourceStopCheck(){
+  // Execute actual source modules, without importing car.ts's model/render path.
+  const compile=p=>ts.transpileModule(readFileSync(new URL('../src/'+p,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+  const url=code=>'data:text/javascript;base64,'+Buffer.from(code).toString('base64');
+  const tune=url(compile('driveTune.ts')),wheel=compile('twoWheel.ts');assert(wheel.includes("'./driveTune.ts'"));
+  const {TwoWheel}=await import(url(wheel.replaceAll("'./driveTune.ts'",JSON.stringify(tune)))),{drivingSpec}=await import(tune);
+  const car=readFileSync(new URL('../src/car.ts',import.meta.url),'utf8'),ast=ts.createSourceFile('car.ts',car,ts.ScriptTarget.Latest,true);let literal;
+  function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText(ast)==='TYPES')literal=n.initializer.properties.find(p=>p.name?.getText(ast)==='bike').initializer.getText(ast);ts.forEachChild(n,visit);}visit(ast);assert(literal);
+  const spec=Function('return '+literal)(),S=drivingSpec(spec);
+  function stop(old){const c={x:0,y:0,h:0,w:0,vx:-.293,vy:0,braking:false,skidFront:0,skidBack:0,lean:0,pedaling:false},w=new TwoWheel();let steps=0;
+    for(;steps<360&&Math.hypot(c.vx,c.vy)>.08;steps++){const ctl=old?{handbrake:true,throttle:-Math.sign(c.vx)*.3}:bikeStopControl();ctl.steer=0;ctl.throttle??=0;
+      assert.equal(w.step(c,spec,S,ctl,ctl.throttle,1,.02,1/60),null);}
+    return{steps,speed:Math.hypot(c.vx,c.vy)};
+  }
+  // Focused Source control-branch check, not an actual-world height claim.
+  assert(stop(true).speed>.1,'fixture must retain the nonzero-throttle slope trap');const result=stop(false);assert(result.steps<360&&result.speed<.08,'neutral ordinary braking must permit Source foot-down stop');
+}
+export async function selfTest(){await sourceStopCheck();const cost=await pricing();assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},0),1);assert.equal(cost({price:0,per_min_pricing:[{start:0,interval:1,rate:1}]},1.01),2);
   const row={id:{slot:3,generation:2},x:2,y:0,held:false,rented:false,station_id:'actual'},base={game:{walker:{x:0,y:0}},shared_bikes:{requested:true,source_ready:true,source_error:null,runtime:{profile:'native_known_source_shared_bikes',fault:null,return_error:null,bikes:[row],active:[],done:[]}}};
   assert.deepEqual(pick(base),row);assert.throws(()=>pick({...base,shared_bikes:{...base.shared_bikes,runtime:{...base.shared_bikes.runtime,bikes:[{...row,held:true}]}}}));
   assert.throws(()=>book({...base,shared_bikes:{...base.shared_bikes,runtime:{...base.shared_bikes.runtime,bikes:[row,row]}}}));

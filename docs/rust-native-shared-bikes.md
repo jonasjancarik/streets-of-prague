@@ -241,3 +241,21 @@ goal, deadline, movement or rental rule is modified. Focused checks cover this
 actual long edge, a wholly station-covered route, and refusing to extrapolate
 past a short route. The failed live receipt remains preserved; this CPU correction
 requires an ordinary repeat on the same frozen binary.
+### Second live observer refusal and ordinary braking correction
+
+Receipt `1796151323009-38584` reached the genuine off-station road stop with the
+same51:1 lease, zero collisions and zero damage. It then failed the unchanged
+speed threshold while moving backward at about.293m/s. The observer had kept a
+nonzero opposite throttle together with the rear brake. Source `twoWheel.ts`
+96–106 intentionally lets low-speed negative input walk the bike backward and
+applies slope gravity whenever throttle is nonzero. Neutral input lets the rider
+put a foot down below.5m/s. The existing qualified cycle-mount observer already
+uses the rear brake with neutral throttle to stop.
+
+The shared-bike observer now uses that same ordinary neutral/rear-brake control,
+retaining the360-step bound and <.1m/s stop threshold. A single focused CPU check
+executes the actual Source TwoWheel and default tuning on a2% slope: the old
+feedback remains near.292m/s through360 steps; neutral control reaches <.08m/s in
+217 steps. This is a control-rule check, not a certificate of that live terrain's
+exact slope. No native movement, pose, surface, clock, rental rule or threshold
+changes. Both failed device receipts remain preserved for the same-binary repeat.
