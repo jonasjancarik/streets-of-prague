@@ -26,7 +26,8 @@ pub struct TileBytes {
 pub struct PreparedTile {
     pub world: Arc<World>,
     pub source_digest: [u8; 32],
-    pub chunks: Vec<crate::chunks::Chunk>,
+    pub chunks: Arc<Vec<crate::chunks::Chunk>>,
+    world_pin_bytes: usize,
     /// Immutable CPU cache survives GPU loss; the host prepares GPU resources.
     pub facades: Option<Arc<crate::facade_route::PreparedTile>>,
     pub facade_chunks: Vec<crate::facade_route::FacadeChunk>,
@@ -54,6 +55,21 @@ pub struct PreparedTile {
     pub encoded_bytes: usize,
 }
 impl PreparedTile {
+    /// Genuine retained World/metadata owner, excluding separately shared MapIndex.
+    pub fn ground_world_pin_bytes(&self) -> usize {
+        self.world_pin_bytes
+    }
+    /// This immutable chunk allocation is counted once in residency, and reserved
+    /// separately while a worker can outlive that resident. No geometry clone.
+    pub fn ground_chunks_pin_bytes(&self) -> usize {
+        self.chunks
+            .iter()
+            .map(crate::chunks::Chunk::retained_bytes)
+            .sum::<usize>()
+            + self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>()
+            + std::mem::size_of::<Vec<crate::chunks::Chunk>>()
+            + 2 * std::mem::size_of::<usize>()
+    }
     pub fn bin_catalogue(&self) -> Option<&Arc<crate::native_bins::Catalogue>> {
         self.bin_catalogue.as_ref()
     }
@@ -530,6 +546,7 @@ impl TileBytes {
                 .sum(),
             chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>(),
             std::mem::size_of::<PreparedTile>(),
+            std::mem::size_of::<Vec<crate::chunks::Chunk>>() + 2 * std::mem::size_of::<usize>(),
             metadata_budget,
             std::mem::size_of::<World>(),
             navigation_bytes,
@@ -549,6 +566,12 @@ impl TileBytes {
             facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
+        let world_pin_bytes = checked_bytes([
+            world.retained_bytes()?,
+            metadata_budget,
+            std::mem::size_of::<World>(),
+            2 * std::mem::size_of::<usize>(),
+        ])?;
         let world = Arc::new(world);
         let physics = match capture {
             Ok(Some(c)) => c
@@ -617,7 +640,8 @@ impl TileBytes {
         Ok(PreparedTile {
             world,
             source_digest,
-            chunks,
+            chunks: Arc::new(chunks),
+            world_pin_bytes,
             facades,
             facade_chunks,
             facade_error,

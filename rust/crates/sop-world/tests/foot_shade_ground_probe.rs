@@ -121,7 +121,27 @@ fn authored_contact_and_actual_prepared_render_support() -> Result<()> {
             );
             rows.push(serde_json::json!({"point":point,"render":render,"support":p.world.height(point[0],-point[2]),"terrain_support":p.world.terrain_height(point[0],-point[2]),"source_alpha":t.map(|v|v[3])}));
         }
-        reports.push(serde_json::json!({"r1_capture_requested":captured,"physics_error":p.physics.as_ref().err(),"source_digest":p.source_digest,"samples":rows}));
+        let chunk_bytes = p.chunks.iter().map(Chunk::retained_bytes).sum::<usize>()
+            + p.chunks.capacity() * std::mem::size_of::<Chunk>()
+            + std::mem::size_of::<Vec<Chunk>>()
+            + 2 * std::mem::size_of::<usize>();
+        assert_eq!(p.ground_chunks_pin_bytes(), chunk_bytes);
+        assert!(p.ground_world_pin_bytes() > 0);
+        assert!(p.ground_world_pin_bytes() + chunk_bytes < p.cpu_budget_bytes);
+        reports.push(serde_json::json!({"r1_capture_requested":captured,"physics_error":p.physics.as_ref().err(),"source_digest":p.source_digest,"samples":rows,
+            "world_pin_bytes":p.ground_world_pin_bytes(),"chunks_pin_bytes":chunk_bytes,"resident_bytes":p.cpu_budget_bytes}));
+        // A worker keeps exactly the original arrays, independently of residency.
+        let pinned = Arc::clone(&p.chunks);
+        assert!(Arc::ptr_eq(&pinned, &p.chunks));
+        let chunk_weak = Arc::downgrade(&p.chunks);
+        let world_weak = Arc::downgrade(&p.world);
+        let original_vertices = p.chunks[0].vertices.as_ptr();
+        drop(p);
+        assert!(world_weak.upgrade().is_none());
+        assert_eq!(pinned[0].vertices.as_ptr(), original_vertices);
+        assert!(chunk_weak.upgrade().is_some());
+        drop(pinned);
+        assert!(chunk_weak.upgrade().is_none());
     }
     let report = serde_json::to_string_pretty(&reports)?;
     println!("{report}");
