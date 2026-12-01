@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 mod avoidance;
+mod arrival;
 mod ejection;
 mod passenger;
 mod paths;

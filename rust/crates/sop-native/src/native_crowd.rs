@@ -26,6 +26,9 @@ use sop_core::{
 )]
 #[path = "native_crowd/mission.rs"]
 pub(crate) mod mission;
+#[allow(dead_code, reason = "Paid Metro arrival consumer is installed in the following checkpoint")]
+#[path = "native_crowd/arrival.rs"]
+pub(crate) mod arrival;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Pose {
     pub id: CityActorId,

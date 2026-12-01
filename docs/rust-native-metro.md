@@ -63,3 +63,26 @@ geometry and Source watch camera; and perform Source kept-actor-aware arrival.
 R1 wall-time debt must be discarded during the hold, without begin/finish_fixed.
 No-ticket/inspector behavior stays explicitly unavailable in the first paid slice.
 Command Travel is not an arrival primitive because it replaces unrelated owners.
+
+## Existing-person arrival seam
+
+`Crowd::relocate_at` performs Source main.ts1006–1007's exact edge/station,
+Walk/vx/vy writes, then the existing Crowd.place path (people.ts443–477). It
+moves the actual Civilian temporarily out of its vector and restores the same
+insertion index even on a fault. It does not construct/copy an actor or lease,
+reroll Look, reset animation/injury/jump, or own another movement solver.
+
+`NativeCrowd::preflight_arrival` refuses a retained pending constructor before
+RNG. `relocate_for_arrival(&PeopleSampler, &Ground, shared_rng)` runs once after
+real local preparation and keeps the actual active mission contact fixed. Its
+non-Clone receipt authenticates the same Crowd owner and lists only actual moved
+IDs. `arrival_support_ready(&receipt, &Ground)` may retry real support/extraction
+without rerunning placement/RNG. A genuine empty sampler leaves people in place;
+those unpicked people and distant kept contacts do not deadlock arrival.
+Unexpected errors after any draw/mutation latch the actual native Crowd fault.
+
+This relocates the already-admitted native bounded cohort. Source's complete
+peopleWanted density and add/trim producer are still missing and are not claimed
+by this seam. A logical actor test checks same leases/Look/order, the kept mission
+person, genuine empty selection and foreign-receipt refusal; it is not a GPU
+appearance-readiness claim.
