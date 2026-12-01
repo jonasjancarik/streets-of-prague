@@ -71,7 +71,10 @@ database is bundled by its existing `tzdb-bundle-always` feature.
 The selected public map directory is copied byte for byte, including its optional
 map-wide evidence. Its format 2 index must have 1–4,096 distinct tile IDs. Closure
 checks require every tile's metadata/height payload, declared IPR, TIN and level
-payloads, plus the real footfall density files. The check verifies presence and
+payloads, plus the real footfall density files and map-side `lines.json`. The
+streamed city-life mission worker reads that last file through `--data`, then
+adds Source named destinations compiled into the executable; it is not read
+from the public asset root. The check verifies presence and
 identity; it does not replace the game's GLB/audio/terrain decoding or readiness.
 The launchers do not offer stop-sign caches, external departures data, services
 or other unqualified command profiles. Extra manually supplied command-line flags
@@ -458,6 +461,69 @@ passes. The Root bundle was never modified or regenerated.
 That component check did not build or package a game. The existing **44d8 preview**
 and its qualified launch receipt remain unchanged; notices are not retroactively
 claimed for it.
+
+## Frozen db256 Taxi-offer preview, 1 December
+
+This new CPU package uses Root's frozen executable
+`db256cc9c17e5b4ad5f9d71126f9ad7e58790b9e3fb54ea83bde9b22e697b4d5`
+(35,533,824 bytes), checkpoint source
+`2bf0f886f94ff2a3130fd1ce505b68311ed66565`. The checkpoint and exact file hash
+were checked without executing it. The packager continues to mark the supplied
+source commit as unverified against the binary; this is not a reproducible-build
+or signing claim.
+
+Root's actual executable receipt
+`docs/evidence/rust-taxi-smoke/1796118956202-18152` qualifies the exact Avanta
+Taxi's ordinary lifecycle plus offers/K replacement, both briefing advances,
+approach to a genuine waiting fare and giving the job up. **Full pickup/dropoff
+and payment, close passenger appearance, audio output and FPS are unqualified.**
+Some offered Source locations lie outside this bundled small Ujezd map. The
+catalogue is not filtered or clipped to hide that boundary. Physical is the only
+handling mode and Taxi Eye uses the existing chase fallback.
+
+`Streets of Prague (native db256) & Taxi preview.zip` is 40,394,671 bytes,
+SHA-256 `4996156163eefe1cfe106c0f2e063284960e54f89a18d062d077170d97d12121`.
+It contains 665 payload files / 144,974,363 bytes, manifest SHA-256
+`9f38a8f9a57da5d511490034c6a5abbdb8f1213345360456dbd6bf7814e79dc6`.
+The output and fresh CPU extraction are retained in the save/UI lane's local
+`.codex-attachments/portable-native-20261201-db256` and
+`portable-native-extracted-20261201-db256` directories. Open `play.cmd` or
+`play-city-life.cmd` from the extracted complete folder; Node/Cargo are not
+needed to play. No profile, credential, protected plan or developer cache tree
+is included. The caches present are only the explicitly authenticated runtime
+preparations under `assets/native`.
+
+The 465-place actual-runtime capture used the same inputs now packaged:
+map index SHA-256
+`d908d74d9ab9bdc0ca6be5816a6d41bd8235d0b3992f0fb0087ff4ce7edf7052`
+and `public/data/ujezd_now/lines.json` SHA-256
+`f3b31e6f0ffe60fe3ba0bbbcbac9e48b1227f0149169662c329272c672b31340`
+(451,319 bytes). The named inputs are in the frozen executable. The line file
+was already in the earlier whole-map payload; the updated runtime specification
+now explicitly requires it and a focused test proves missing input refuses
+before output creation. Every data/asset/prepared/notices payload hash matches
+the prior 7e archive; no map or source destination was changed for packaging.
+
+Clean packager revision `63a76cd8` ran 26/26 CPU checks with the actual near,
+formed Sedan/Coupe and offline notices inputs. Fresh folder and ZIP extraction
+both pass the normal independent verifier. The PE contains 34 classified static
+system/API-set imports and zero delay imports; system/driver DLLs are not copied.
+All 15 missing Rust notice texts and other release/source/signing/platform gaps
+remain explicit. Developer diagnostic source-path counts remain a release gap;
+matched paths are not copied into the manifest.
+
+The fresh artifact README has a bounded, artifact-specific qualification section
+and the same honest limitations in manifest gaps. This was finalized only in
+the new folder: README byte/hash metadata was updated, then normal verification
+passed before ZIP creation. Frozen executable bytes and all other payloads were
+unchanged. Local scripts/receipts are `package-db256-{build,extract}.mjs` and
+`package-db256-*.log`; these tooling records are not included in the archive.
+
+**This artifact has not been launched here.** Root owns the subsequent serialized
+extracted-launcher/device check. No Rust build, game/browser/audio/GPU/performance
+run, network download or deployment occurred in this packaging lane. The old
+7e ZIP remains byte-identical at SHA-256
+`6c6cedeabb15ad013e8276c77d79ca12fa22af9b8badcf6519321973ebd62f72`.
 
 ## Connected 7e41 preview, 1 December
 
