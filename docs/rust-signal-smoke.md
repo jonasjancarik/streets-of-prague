@@ -20,12 +20,20 @@ The actual Újezd map supplies the target car head on
 phases differ. Source JSON/index/tile/source-code hashes are recorded.
 
 The cold child starts with `--tile1_2 --at=-185,-45`. The native original Hatch
-must actually be at `[-187,-40]`. CPU auditing checks the walker/Hatch centres,
-actual 3.9m×1.75m Hatch corners,75 pavement-route samples and ordinary TPV
+constructor origin must be `[-187,-40]`. CPU auditing checks the walker and
+constructor footprint, actual 3.9m×1.75m Hatch corners,75 pavement-route samples and ordinary TPV
 retraction-ray building outlines. This is **outline evidence only**; actual
 Native World readiness, finite support, solids, zero unintended collisions,
 Source avatar and camera checks remain live requirements. Unknown ground is
 never replaced with a constant reference floor.
+
+After the initial native tick, the observer separately checks the **current**
+`car.x/y/h`, actual body dimensions, four current corners and Source's three
+collision circles (radius `W/2+.02`, original lengthwise circle rule), plus finite
+native `car_support.gz`. These can differ from the cached constructor `origin`.
+Source `Car` assigns x/y directly; native `Car::new` caches origin at creation;
+Physical publish later derives its own origin, while plain-car presentation uses
+current x/y. No fixed translation is inferred between those fields.
 
 The child writes genuine manual `hand:1`, finishes all writes and exits. Existing
 `seedNoonSave` patches **only clock43200** in this newly owned evidence profile,
@@ -58,3 +66,11 @@ CPU syntax/source/observer checks pass without reading an executable, taking a
 device lease, building or launching a game/browser/GPU. The real integrated run
 and visual review remain pending until Root executes this observer. It makes no
 audio/FPS, full traffic, physical shared-post, knock, shadow, flare or mirror claim.
+
+Preserved first run `rust-signal-smoke/1796108012500-9304` (binary
+`0ba5ac2b32d101b271c26bc1dc0e1dc7c74cae6352823b5413aac6f965511d51`)
+prepared the real head bank but failed the observer's origin/centre assertion
+before scripted steps/noon seeding. Its cached origin was `[-187,-40,0]`, current
+plan centre `[-187,-38.61995122663266]`; cleanup observed a clean owned exit.
+The repaired CPU observer accepts that actual receipt and audits its real body
+footprint. The failed run remains failed; a new integrated run is still required.
