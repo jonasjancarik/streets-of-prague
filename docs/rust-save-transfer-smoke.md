@@ -57,8 +57,14 @@ extracted through the existing helper, not recreated in the observer.
    exact-auto/candidate transaction succeeds, scene epoch advances once, foot
    position/progress agree, source on-foot heading remains π/2 and auto equals
    the exact imported manual bytes. The manual slot and language remain intact.
-8. Shut down the owned child cleanly. The regular final autosave is allowed to
-   capture the now-loaded scene; it is not misreported as an import-side write.
+8. Reopen Saved Games, start one more valid import and leave it at **Preview
+   without confirming**. Record all manual-slot byte hashes and the existing
+   export hash, then request ordinary shutdown directly while that preview is
+   open. Require owned exit code 0, no timeout/forced cleanup, identical manual
+   slots and export, and a source-valid normal final autosave. The regular final
+   autosave is allowed to recapture the now-loaded scene; auto bytes need not
+   equal the earlier Load transaction, and no new manual import may appear.
+   This covers retiring an uncommitted modal preview before final-save admission.
 
 The small integrated refusals are foreign area, retained-work duplicate and
 existing export destination. Invalid/future JSON, malformed nested values,
@@ -121,3 +127,10 @@ Those checks pass at authoring. No live/device acceptance is claimed by this
 script-only checkpoint. Main/winit integration and serial execution belong to
 the integration owner; actual OS Save As and real file-drop acceptance remain
 explicitly open until separately observed.
+
+The first failed live receipt `1796101750152-17120` remains unchanged. It exposed
+the observer's expected-command-rejection handling and then a genuine pending-
+preview final-save gate during failure cleanup; that child required forced
+cleanup and is **not** a clean-exit pass. The integration owner's `bed330a7`
+quit repair is exercised by the final unconfirmed-preview scenario above; only
+a later observed complete run can qualify it.

@@ -88,6 +88,7 @@ async function main() {
   writeFileSync(inputPath, inputRaw, {flag: 'wx'}); writeFileSync(foreignPath, foreignRaw, {flag: 'wx'});
   const exportedPath = join(out, 'Source export - česká & 1.json');
   let active, last, deadline, aborted = false, passed = false, failure, manualSlot, importedSlot, baseProofSlot;
+  let quitPreviewReceipt;
   const trace = [], captures = [];
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   const before = new Map(signals.map(s => [s, process.listeners(s)]));
@@ -137,6 +138,8 @@ async function main() {
     const path = join(profile, name); assert(statSync(path).isFile(), 'unexpected profile subdirectory');
     return [name, hash(read(path, 16 * 1024 * 1024))];
   }));
+  const manualFiles = () => Object.fromEntries(Object.entries(profileFiles())
+    .filter(([name]) => name.startsWith(`kv-${Buffer.from('save:hand:').toString('hex')}`)));
   const stable = s => ({game: s.game, progress: s.progress, save: s.save, epoch: s.pause_menu.scene_epoch});
   function unchanged(s, frozen, files) {
     assert.deepEqual(stable(s), frozen, 'import/export advanced or replaced live game/progress/save session');
@@ -272,8 +275,25 @@ async function main() {
     assert.deepEqual(read(slotPath(profile, importedSlot), 16 * 1024 * 1024), importedRaw);
     assert.equal(read(join(profile, 'kv-6c616e67.json'), 128).toString(), 'cs'); await shot('loaded-foot-third');
     assert.equal(hash(read(slotPath(seedProfile, seedSlot), 1024 * 1024)), hash(seedBytes), 'external source seed mutated');
+    // Quit must retire an uncommitted preview before its normal final save,
+    // without confirming/importing it or cancelling an active write unsafely.
+    await openSaved();
+    const manualsBeforeQuit = manualFiles(), exportBeforeQuit = hash(read(exportedPath, 16 * 1024 * 1024));
+    await call({op: 'save_transfer', action: 'import', path: inputPath});
+    s = await wait(s => phase(s) === 'Preview' && !s.save_transfer.busy, 'unconfirmed preview before ordinary quit');
+    assert(s.game.paused && s.saved_games.state.open && !s.save.busy);
+    assert.deepEqual(manualFiles(), manualsBeforeQuit);
+    quitPreviewReceipt = {manual_files: manualsBeforeQuit, export_sha256: exportBeforeQuit,
+      request_generation: s.save_transfer.request_generation, confirmed: false};
+    mark('ordinary-quit-with-uncommitted-preview', s);
     await call({op: 'shutdown'}); const exit = await within(a.done, 20000, 'clean shutdown timed out');
     assert.equal(exit.code, 0, a.log); assert(!a.timeout && !/panicked|uncaptured GPU error/i.test(a.log)); clearTimeout(a.timer);
+    assert.deepEqual(manualFiles(), manualsBeforeQuit, 'quit confirmed/replaced/deleted an uncommitted manual import');
+    assert.equal(hash(read(exportedPath, 16 * 1024 * 1024)), exportBeforeQuit, 'quit changed the existing export');
+    const finalAuto = JSON.parse(read(slotPath(profile, 'auto'), 16 * 1024 * 1024));
+    assert.equal(finalAuto.v, 2); assert(validator.upgrade(structuredClone(finalAuto)), 'normal final autosave is not source-valid');
+    Object.assign(quitPreviewReceipt, {clean_exit_code: exit.code, manual_files_unchanged: true,
+      export_unchanged: true, final_auto_source_valid: true});
     passed = true;
   } catch (error) { failure = String(error.stack ?? error); throw error; }
   finally {
@@ -288,6 +308,7 @@ async function main() {
       os_drop_checked: false, os_save_as_checked: false, diagnostic_selected_paths: true, audio_output_checked: false,
       binary_sha256: binaryHash, source_validator_sha256: validator.sha256, source_seed_sha256: hash(seedBytes),
       manual_slot: manualSlot, imported_slot: importedSlot, baseline_proof_slot: baseProofSlot,
+      quit_preview: quitPreviewReceipt,
       input_sha256: hash(inputRaw), fixed_steps: fixed.stats, pid: active?.child.pid, args: active?.args,
       child_exited: active?.exited, captures, trace});
     for (const signal of signals) process.removeListener(signal, interrupted);
