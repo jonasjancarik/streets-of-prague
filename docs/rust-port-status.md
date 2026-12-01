@@ -227,6 +227,16 @@ performance gates stay open. Commands run about18.7×; three observer failures
 remain preserved. Next independent lanes are paid Metro/arrival foundations,
 surveyed pavement mosaic, and held R1 neighbor publication/retirement.
 
+The subsequent [visible Photo cursor qualification](rust-native-photo.md#visible-cursor-qualification-1-december)
+passes on frozen `b485c5f0`/source `9d3ffdfd`, receipt `1796160059302-22008`:
+four selected cursor/export/recreated/resumed views were reviewed, and the same
+ordinary combined route again has zero collisions. The fresh-foot Photo UI slice
+is accepted; rental/time-rewind, physical devices, wider coverage and full stage
+gates remain. Commands run about22.2×, not FPS. Separately requested R1 receipt
+`1796159972787-40060` exits during early GPU recovery because the support wrapper
+reports ready before actual ground pages re-upload. Its narrow real-readiness
+hold repair is in progress; no neighbor crossing acceptance is claimed.
+
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
 | R1: streamed colliders and loose bodies | Bounded Home contact/sleep, GPU retention, Source reconstruction and larger fine-facade profile qualified; real2_2 indexed bridge producer prepared | Live held atomic neighbor replacement/independent retirement, sleeping support across traversal, TIN/tunnels, broader contacts and interpolation |

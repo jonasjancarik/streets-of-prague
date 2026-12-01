@@ -121,3 +121,19 @@ keep native admission, canonical ownership and overwrite protection intact.
 The combined check advances219.367 simulated seconds in11.751 command seconds,
 about18.7×, with fixed1/60s physics and explicit held Photo commands. It is muted
 correctness evidence, not FPS/audio or complete Photo/platform qualification.
+
+## Visible cursor qualification, 1 December
+
+Frozen `b485c5f0` (source `9d3ffdfd`) passes the same combined ordinary scenario
+at `1796160059302-22008`, with R1 unrequested. Four selected oblique bar, clean
+export, recreated clean frame and fresh-resumed TPV views were reviewed; the
+selected row now has a visible chevron. Clean full-size PNG/no-overwrite,
+Source restoration, GPU recovery and zero-collision Physical/save/fresh lifecycle
+still pass. Unchanged camera/material policies reuse the earlier seven-view
+review; the earlier missing-cursor executable remains unchanged.
+
+Commands advance219.367 simulated seconds in9.895 command seconds (22.2×), not
+FPS/audio. This closes the bounded fresh-foot Photo control/UI/export slice.
+Physical dialog/keyboard, far-camera coverage and the documented active-rental
+minute-rewind edge remain open. The same binary's separately requested R1 early
+GPU-recovery failure is distinct evidence, not concealed by this default-path pass.
