@@ -51,3 +51,61 @@ packets with no refresh allocation, material WGSL validation and asset ownership
 GPU appearance, normal TPV/eye/100m-overhead readability and scene/device recovery
 require the integration owner's ordinary scenario. No visual or performance
 acceptance is claimed by the CPU export.
+
+## Native connection and observer
+
+`native_metro::Prepared::decode` binds the real map catalogue and canonical bank.
+Újezd proves there are no entrances within the source30m placement reach, so it
+does not decode or allocate the unused print bank. The Main child reads at most
+1 MiB from the existing data source, on startup only; parse/decompression stays
+on bounded workers. `State::refresh` receives actual Ground/camera; `draw` runs
+immediately before both window and capture draws. The proposed Main patch has
+no new CLI flag, keyboard action, gameplay clock or save-field mutation.
+
+`decode_request` admits one physical station-pair worker, including a stale job
+after a page reset. Its private context/serial/scene receipt cannot install into
+a foreign State. Matching completions clear the physical job before checking
+current demand. Already decoded pairs survive ordinary camera changes and GPU
+loss. A new renderer starts with empty detail slots; `gpu_reset` marks retained
+pairs for cold upload before the next packet. Whole menu loads reset placement
+and Source merge history while keeping immutable artwork.
+
+The focused CPU support probe builds actual Centrum tile5_10 and qualifies
+Malostranská entrance58/station9. Original `[-758.8,1035.1]` moves to
+`[-758.8,1034.1]`, angle0, actual height10.57845220921991. Starting foot position
+`[-758.3,1024.1]`, ordinary northward approach to `[-758.3,1030.5]`, and the genuine
+cold Hatch's constructor/settled envelope have finite, loaded, unblocked support.
+This check uses the native source grid and terrain, not a flat replacement.
+
+```powershell
+cargo test --manifest-path rust/Cargo.toml -p sop-native --test native_metro --locked --offline -- --include-ignored --nocapture
+node scripts/rust-metro-smoke.mjs --self-test
+```
+
+After integration, the device owner runs:
+
+```powershell
+node scripts/rust-metro-smoke.mjs --binary=ABSOLUTE_QUALIFIED_EXE
+```
+
+The observer owns its child, dynamic ports, isolated profile and GameLock. It
+creates an actual native on-foot hand:1, changes only its clock to noon after a
+clean shutdown, validates it with the original Source upgrader, then resumes
+without `--at`. It walks normally to the real marker and captures TPV, actual
+pedestrian eye, ordinary100m overhead, pause and retained GPU recreation. Captured
+packet/draw counts prove submission, not per-pixel visibility. All images still
+need human review; no lane GPU run has occurred.
+
+The initial retained CPU picture/catalogue owner is about9.44 MB including the
+embedded encoded bytes. Eight retained detail pairs plus one incoming pair keep
+the bounded owner below24 MiB. GPU arrays are25,143,340 bytes plus bounded vertex,
+index, pose/material/noFlip buffers (reported separately). Cold mip view/binding
+objects exist only at asset arrival; no pipeline/texture creation occurs on an
+unchanged frame. Driver allocation overhead, render targets, global lighting,
+shadows and the rest of the world remain separate accounting/qualification.
+
+The native lamp material consumes actual current `SourceLightingSnapshot.dark`;
+Source's global `LAMP_ON` is assigned later in its frame and can lag by one frame.
+This scheduling difference and the shared native lighting/shadow scope remain
+explicit. The overview icon/pole stay north-aligned; only the street casing and
+printed faces use the source placement angle.

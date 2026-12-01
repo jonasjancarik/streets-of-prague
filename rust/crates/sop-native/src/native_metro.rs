@@ -1,0 +1,370 @@
+//! Map-specific entrance pictures only. No metro interaction, tickets or rides.
+//! JSON/Canvas decompression belongs to bounded cold workers, not refresh().
+use anyhow::{Context, Result, ensure};
+use sop_core::{Camera, play::Ground};
+use sop_render::{
+    Renderer,
+    metro_markers::{Instance, MAX_VISIBLE},
+};
+use sop_world::{
+    MapIndex,
+    metro_markers::{Catalogue, Placements, View},
+    models::metro_markers::{DETAIL_SLOTS, PreparedMetroMarkers, Print},
+};
+use std::{mem::size_of, sync::Arc};
+
+pub struct Prepared {
+    pub catalogue: Arc<Catalogue>,
+    pub source: Option<PreparedMetroMarkers>,
+}
+impl Prepared {
+    /// Bytes MUST come from the same data root as index (metro.json has no CRS).
+    pub fn decode(index: Arc<MapIndex>, bytes: &[u8]) -> Result<Self> {
+        let catalogue = Arc::new(Catalogue::decode(index, bytes)?);
+        // Entrances farther than32m from every available map tile cannot reach
+        // loaded pavement with Source nearestWalkable(30). Újezd has none.
+        let potential = catalogue.entrances().iter().any(|e| {
+            [-32., 0., 32.].into_iter().any(|x| {
+                [-32., 0., 32.]
+                    .into_iter()
+                    .any(|y| catalogue.available([e.point[0] + x, e.point[1] + y]))
+            })
+        });
+        let source = potential
+            .then(|| PreparedMetroMarkers::canonical(&catalogue))
+            .transpose()?;
+        Ok(Self { catalogue, source })
+    }
+    pub fn cpu_bytes(&self) -> usize {
+        self.catalogue.retained_bytes()
+            + self
+                .source
+                .as_ref()
+                .map_or(0, PreparedMetroMarkers::retained_bytes)
+    }
+}
+struct Pending {
+    serial: u64,
+    epoch: u64,
+    station: usize,
+}
+pub struct DecodeRequest {
+    context: Arc<()>,
+    serial: u64,
+    epoch: u64,
+    station: usize,
+    source: PreparedMetroMarkers,
+}
+pub struct Completion {
+    context: Arc<()>,
+    serial: u64,
+    epoch: u64,
+    result: Result<Print>,
+}
+impl DecodeRequest {
+    pub fn run(self) -> Completion {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.source.station_print(self.station)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("metro print worker panicked")));
+        Completion {
+            context: self.context,
+            serial: self.serial,
+            epoch: self.epoch,
+            result,
+        }
+    }
+}
+pub struct State {
+    prepared: Arc<Prepared>,
+    placement: Placements,
+    instances: Vec<Instance>,
+    context: Arc<()>,
+    pictures: [Option<Print>; DETAIL_SLOTS],
+    uploaded: [bool; DETAIL_SLOTS],
+    wanted: [usize; DETAIL_SLOTS],
+    wanted_len: usize,
+    pending: Option<Pending>,
+    serial: u64,
+    epoch: u64,
+    error: Option<String>,
+}
+#[derive(serde::Serialize)]
+pub struct Status<'a> {
+    pub stations: usize,
+    pub entrances: usize,
+    pub mapped_entrances: usize,
+    pub source_ready: bool,
+    pub cpu_bytes: usize,
+    pub placement: sop_world::metro_markers::Status,
+    pub instances: usize,
+    pub detail_ready: usize,
+    pub detail_wanted: usize,
+    pub decode_pending: bool,
+    pub error: Option<&'a str>,
+}
+impl State {
+    pub fn new(prepared: Arc<Prepared>) -> Self {
+        Self {
+            placement: Placements::new(prepared.catalogue.clone()),
+            prepared,
+            instances: Vec::with_capacity(MAX_VISIBLE),
+            context: Arc::new(()),
+            pictures: std::array::from_fn(|_| None),
+            uploaded: [false; DETAIL_SLOTS],
+            wanted: [0; DETAIL_SLOTS],
+            wanted_len: 0,
+            pending: None,
+            serial: 0,
+            epoch: 0,
+            error: None,
+        }
+    }
+    pub fn prepared(&self) -> &Arc<Prepared> {
+        &self.prepared
+    }
+    pub fn source(&self) -> Option<&PreparedMetroMarkers> {
+        self.prepared.source.as_ref()
+    }
+    pub fn placements(&self) -> &Placements {
+        &self.placement
+    }
+    pub fn instances(&self) -> &[Instance] {
+        &self.instances
+    }
+    /// Source page-equivalent load resets pavement merging, not immutable assets.
+    /// A real in-flight decode remains pending until its matching completion.
+    pub fn reset_scene(&mut self) -> Result<()> {
+        self.epoch = self.epoch.checked_add(1).context("metro scene serial")?;
+        self.placement.reset();
+        self.instances.clear();
+        self.wanted_len = 0;
+        self.error = None;
+        Ok(())
+    }
+    pub fn gpu_reset(&mut self) {
+        self.uploaded = [false; DETAIL_SLOTS];
+    }
+    pub fn refresh(
+        &mut self,
+        world: &impl Ground,
+        camera: Camera,
+        source_radius: f64,
+        street: bool,
+    ) -> Result<()> {
+        self.instances.clear();
+        self.wanted_len = 0;
+        let result = self.refresh_inner(world, camera, source_radius, street);
+        if let Err(ref e) = result {
+            self.instances.clear();
+            self.wanted_len = 0;
+            self.record_error(e);
+        }
+        result
+    }
+    fn refresh_inner(
+        &mut self,
+        world: &impl Ground,
+        camera: Camera,
+        source_radius: f64,
+        street: bool,
+    ) -> Result<()> {
+        ensure!(
+            source_radius.is_finite() && (0.0..=4036.).contains(&source_radius),
+            "metro source view radius"
+        );
+        let source = &self.prepared.catalogue;
+        self.placement.sync(
+            View {
+                eye: [camera.eye[0], -camera.eye[2]],
+                radius: source_radius + 60.,
+                street,
+                few_reach: 1.25,
+            },
+            |x, y| {
+                if !source.available([x, y]) {
+                    Some(255)
+                } else {
+                    world.ready(x, y).then(|| world.base_cell(x, y))
+                }
+            },
+            |x, y| world.ready(x, y).then(|| world.height(x, y)),
+        )?;
+        for (i, row) in self.placement.rows().iter().enumerate() {
+            if !row.shown {
+                continue;
+            }
+            ensure!(
+                self.instances.len() < MAX_VISIBLE,
+                "metro visible entrance cap"
+            );
+            let station = source.entrances()[i].station;
+            if row.detail && !self.wanted[..self.wanted_len].contains(&station) {
+                ensure!(
+                    self.wanted_len < DETAIL_SLOTS,
+                    "metro simultaneous station print cap"
+                );
+                self.wanted[self.wanted_len] = station;
+                self.wanted_len += 1;
+            }
+            self.instances.push(Instance {
+                key: i as u32,
+                station,
+                root: [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [row.point[0], row.height.unwrap(), -row.point[1], 1.],
+                ],
+                angle: row.facing,
+                detail: row.detail,
+            });
+        }
+        Ok(())
+    }
+    /// One physical decode at a time, including stale scene completions. No
+    /// decompression, allocation or IO when the visible station set is unchanged.
+    pub fn decode_request(&mut self) -> Result<Option<DecodeRequest>> {
+        if self.pending.is_some() || self.error.is_some() {
+            return Ok(None);
+        }
+        let Some(station) = self.wanted[..self.wanted_len].iter().copied().find(|i| {
+            !self
+                .pictures
+                .iter()
+                .flatten()
+                .any(|p| p.station() == Some(*i))
+        }) else {
+            return Ok(None);
+        };
+        let Some(source) = self.source().cloned() else {
+            return Ok(None);
+        };
+        let serial = self.serial.checked_add(1).context("metro decode serial")?;
+        self.serial = serial;
+        self.pending = Some(Pending {
+            serial,
+            epoch: self.epoch,
+            station,
+        });
+        Ok(Some(DecodeRequest {
+            context: self.context.clone(),
+            serial,
+            epoch: self.epoch,
+            station,
+            source,
+        }))
+    }
+    pub fn complete(&mut self, completion: Completion) -> Result<bool> {
+        if !Arc::ptr_eq(&completion.context, &self.context)
+            || !self
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.serial == completion.serial && p.epoch == completion.epoch)
+        {
+            return Ok(false);
+        }
+        let pending = self.pending.take().unwrap();
+        if pending.epoch != self.epoch || !self.wanted[..self.wanted_len].contains(&pending.station)
+        {
+            return Ok(false);
+        }
+        let picture = match completion.result {
+            Ok(p) => p,
+            Err(e) => {
+                self.record_error(&e);
+                return Err(e);
+            }
+        };
+        ensure!(
+            picture.station() == Some(pending.station)
+                && self.source().is_some_and(|s| s.owns_print(&picture)),
+            "metro decoded print owner"
+        );
+        let slot = self
+            .pictures
+            .iter()
+            .position(|p| {
+                p.is_none()
+                    || !self.wanted[..self.wanted_len]
+                        .contains(&p.as_ref().unwrap().station().unwrap())
+            })
+            .context("metro decoded slot reservation")?;
+        self.pictures[slot] = Some(picture);
+        self.uploaded[slot] = false;
+        Ok(true)
+    }
+    /// Called only after actual-camera refresh, immediately before window/capture
+    /// draw. Cold completions upload into retained arrays; unchanged draws only
+    /// update the bounded pose/material buffers. Actual sky.dark supplies dark.
+    pub fn draw(
+        &mut self,
+        renderer: &mut Renderer,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        dark: f64,
+    ) -> Result<()> {
+        let Some(source) = self.source().cloned() else {
+            renderer.clear_metro_markers();
+            return Ok(());
+        };
+        if !renderer.metro_markers_ready() {
+            return Ok(());
+        }
+        for (i, p) in self.pictures.iter().enumerate() {
+            if !self.uploaded[i]
+                && let Some(p) = p
+            {
+                renderer.upload_metro_print(&source, i, p)?;
+                self.uploaded[i] = true;
+            }
+        }
+        renderer.update_metro_markers(
+            &source,
+            camera,
+            aspect,
+            street,
+            1.,
+            dark as f32,
+            &self.instances,
+        )
+    }
+    fn record_error(&mut self, error: &anyhow::Error) {
+        let s = error.to_string();
+        self.error = Some(s.chars().take(256).collect());
+    }
+    pub fn status(&self) -> Status<'_> {
+        Status {
+            stations: self.prepared.catalogue.stations().len(),
+            entrances: self.prepared.catalogue.entrances().len(),
+            mapped_entrances: self.prepared.catalogue.in_map_entrances(),
+            source_ready: self.source().is_some(),
+            cpu_bytes: size_of::<Self>()
+                + self.prepared.cpu_bytes()
+                + std::mem::size_of_val(self.placement.rows())
+                + self.instances.capacity() * size_of::<Instance>()
+                + self
+                    .pictures
+                    .iter()
+                    .flatten()
+                    .map(Print::retained_bytes)
+                    .sum::<usize>()
+                + self.error.as_ref().map_or(0, String::capacity),
+            placement: self.placement.status(),
+            instances: self.instances.len(),
+            detail_ready: self.wanted[..self.wanted_len]
+                .iter()
+                .filter(|&&s| {
+                    self.pictures
+                        .iter()
+                        .flatten()
+                        .any(|p| p.station() == Some(s))
+                })
+                .count(),
+            detail_wanted: self.wanted_len,
+            decode_pending: self.pending.is_some(),
+            error: self.error.as_deref(),
+        }
+    }
+}
