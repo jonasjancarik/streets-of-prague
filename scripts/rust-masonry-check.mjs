@@ -12,7 +12,7 @@ export function auditMasonry(cache){
 export function checkMasonryStatus(s){const m=s.masonry_material;assert(m?.ready&&!m.error,'source masonry material unavailable');assert(m.chunks>0);assert.equal(m.gpu_bytes,6291448);assert.equal(m.cpu_bytes,4718616);return m;}
 export function checkMasonryCapture(s,view){checkMasonryStatus(s);const d=s.capture_draw;assert(d);assert.equal(d.world_masonry_fallback_draws,0,'masonry fell back to FlatLit');if(view==='overhead')assert.equal(d.world_masonry_draws,0,'fine masonry leaked into ordinary overview');else assert(d.world_masonry_draws>0,'genuine masonry is not submitted');}
 export async function checkMasonry({call,step,shot,mark,source}){
- let state=await call({op:'status'});checkMasonryStatus(state);assert(!state.game.driving&&!state.game.paused&&!state.game.boarding.play);const actor=[state.game.walker.x,state.game.walker.y],goal=source.target.position;
+ let state=await call({op:'status'});checkMasonryStatus(state);assert(!state.game.driving&&!state.game.paused&&!state.game.boarding.play);const actor=[state.game.walker.x,state.game.walker.y],goal=source.target.position,heading=state.game.walker.h;
  async function captured(name,view){const metadata=await shot(name,view);const live=await call({op:'status'});assert.deepEqual(metadata.game,live.game,'material capture/status actor mismatch');return {...live,...metadata};}
  async function aim(view){await call({op:'view',view});await step({},24);for(let n=0;n<2;n++){state=await call({op:'status'});const w=state.game.walker,e=state.camera.eye;await call({op:'orbit',yaw:wrap(Math.atan2(-goal[2]-w.y,goal[0]-w.x)-w.h),pitch:Math.atan2(goal[1]-e[1],Math.hypot(goal[0]-e[0],goal[2]-e[2]))});await step({},12);}}
  await aim('third');let s=await captured('masonry-third','third');checkMasonryCapture(s,'third');
@@ -20,5 +20,12 @@ export async function checkMasonry({call,step,shot,mark,source}){
  const delta=s.camera.eye.map((v,i)=>v-goal[i]);assert(delta.reduce((v,n,i)=>v+n*source.target.normal[i],0)>2.,'eye is behind actual facade');
  s=await captured('masonry-overhead','overhead');checkMasonryCapture(s,'overhead');assert(Math.abs(s.camera.eye[1]-s.camera.target[1]-100)<1e-4);
  assert(Math.hypot(s.game.walker.x-actor[0],s.game.walker.y-actor[1])<.001,'material inspection moved the player');
- await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});await step({},24);mark('source-masonry-inspected');return{source,views:['third','eye','overhead'],visual_review_required:true};
+ // Source foot-eye controls consume orbit yaw into the actual walker heading.
+ // Restore through those same controls before returning to the route's TPV.
+ await call({op:'view',view:'eye'});await step({},24);state=await call({op:'status'});
+ await call({op:'orbit',yaw:wrap(heading-state.game.walker.h),pitch:0});await step({},12);
+ state=await call({op:'status'});assert(Math.abs(wrap(state.game.walker.h-heading))<1e-8,'material inspection did not restore actual route heading');
+ await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});await step({},24);
+ state=await call({op:'status'});assert(Math.abs(wrap(state.game.walker.h-heading))<1e-8);assert(Math.hypot(state.game.walker.x-actor[0],state.game.walker.y-actor[1])<.001);
+ mark('source-masonry-inspected');return{source,views:['third','eye','overhead'],visual_review_required:true};
 }

@@ -92,3 +92,10 @@ pipeline still targeted RGBA8UnormSrgb. Geometry remained present through the
 explicit FlatLit fallback. MASK_FORMAT now binds capability checks, texture
 allocation and mip-pipeline output to the same Source NoColorSpace format. CPU
 checks cannot replace the subsequent real device preparation and image review.
+
+The second receipt1796145663608-16204 on4abd7102 is separately retained as
+a failed whole route: material readiness/pictures passed, but eye-look turned the
+real walker and the observer returned to TPV without restoring that heading. The
+observer now retains the original heading, restores it using actual foot-eye
+orbit plus ordinary steps, and asserts both heading and position before the
+established forward-walk/boarding route. It never writes an actor pose.
