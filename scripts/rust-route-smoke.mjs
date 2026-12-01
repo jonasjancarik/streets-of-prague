@@ -2,6 +2,7 @@
 // Build the current release first, then: node scripts/rust-route-smoke.mjs
 // Optional --binary=PATH. The only launched game is this script's owned child.
 // --bins-check adds an ordinary pedestrian inspection to the noon route.
+// --fast --fast-control-batch=6 holds only cruise pursuit inputs for <=6 real1/60 steps.
 // --self-test-bins checks only source inputs/observer logic, without launching.
 import {spawn} from 'node:child_process';
 import {mkdirSync, writeFileSync, readFileSync, existsSync, statSync} from 'node:fs';
@@ -17,13 +18,16 @@ import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
+if(process.argv.includes('--self-test-control-batch')) { await selfTestControlBatch(); process.exit(0); }
 if(process.argv.includes('--self-test-bins')) { selfTestBins(); process.exit(0); }
 const option = name => process.argv.slice(2).find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
-const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
 const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
 const fast = process.argv.includes('--fast');
+const fastControlBatch = controlBatchOption(process.argv.slice(2));
+const cruiseStats={limit:fastControlBatch,control_updates:0,physics_steps:0,rpc_requests:0,simulated_seconds:0,requested_counts:Array(7).fill(0)};
+const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
 const radioCheck = process.argv.includes('--radio-check');
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 const wireCheck = process.argv.includes('--wire-check');
@@ -432,19 +436,65 @@ async function parkingTurn(s) {
   assert(Math.abs(wrap(s.game.car.h-(initial+Math.PI)))<.15,'parking manoeuvre did not face south');
   return s;
 }
-function pursuit(s, segment, start) {
-  const c = s.game.car, a = segment ? route[segment - 1] : start, b = route[segment];
+
+// Only the auto-pursuit cruise callsite uses this limit. Other step callers stay unchanged.
+// Host Step.count still runs tick/refresh/autosave/audio each1/60; JS feedback is held,
+// so optional batching changes control sampling and does not promise identical poses.
+function controlBatchOption(args) {
+  const values=args.filter(a=>a.startsWith('--fast-control-batch='));
+  assert(values.length<=1&&!args.includes('--fast-control-batch'),'one explicit --fast-control-batch=1..6');
+  if(!values.length)return 1;
+  assert(args.includes('--fast'),'cruise batching requires --fast (muted fixed-step correctness only)');
+  const value=values[0].slice('--fast-control-batch='.length);
+  assert(/^[1-6]$/.test(value),'--fast-control-batch must be an integer1..6');
+  return Number(value);
+}
+function cruiseStepCount(s,waypoint,input,limit) {
+  const c=s.game.car;
+  if(!s.game.driving||s.game.paused||s.game.boarding?.play||Math.hypot(c.x-waypoint[0],c.y-waypoint[1])<4
+    ||Math.abs(input.steer)>.25||Object.keys(input).some(k=>k!=='throttle'&&k!=='steer'))return 1;
+  return limit;
+}
+async function selfTestControlBatch() {
+  assert.equal(controlBatchOption([]),1);
+  assert.equal(controlBatchOption(['--fast']),1);
+  assert.equal(controlBatchOption(['--fast','--fast-control-batch=6']),6);
+  for(const args of [['--fast-control-batch=6'],['--fast','--fast-control-batch'],...['0','7','1.5','NaN'].map(n=>['--fast','--fast-control-batch='+n]),['--fast','--fast-control-batch=6','--fast-control-batch=2']])assert.throws(()=>controlBatchOption(args));
+  const s={game:{driving:true,paused:false,boarding:{play:null},car:{x:0,y:0,h:0,vx:3.5,vy:0}}};
+  const point=[30,0],control=pursuit(s,0,[0,0],[point]);
+  assert.deepEqual(control.input,{throttle:0,steer:0});
+  assert.equal(cruiseStepCount(s,point,control.input,6),6);
+  assert.equal(cruiseStepCount(s,point,control.input,1),1);
+  assert.equal(cruiseStepCount(s,[3.99,0],control.input,6),1);
+  assert.equal(cruiseStepCount(s,point,{...control.input,steer:.3},6),1);
+  assert.equal(cruiseStepCount(s,point,{...control.input,jump:true},6),1);
+  for(const game of [{...s.game,driving:false},{...s.game,paused:true},{...s.game,boarding:{play:{kind:'in'}}}])assert.equal(cruiseStepCount({game},point,control.input,6),1);
+  const requested=[],receipts=[{completed:0,reason:'ground'},{completed:2,reason:'yield'},{completed:4,reason:'complete'}];
+  const f=fixedStepper({fast:true,validate:v=>v,call:async command=>{
+    requested.push(structuredClone(command));const r=receipts.shift();assert(r);
+    return {game:{paused:false},batch:{...r,simulation_seconds:r.completed/60}};
+  }});
+  await f.step(control.input,6);
+  assert.deepEqual(requested.map(v=>v.count),[6,6,4]);
+  for(const v of requested){assert.equal(v.dt,1/60);assert.deepEqual(v.input,control.input);}
+  assert.equal(f.stats.completed,6);assert.equal(f.stats.requests,3);assert.equal(f.stats.readiness_yields,1);
+  assert(Math.abs(f.stats.simulated_seconds-.1)<1e-12);assert.equal(receipts.length,0);
+  console.log('Cruise batching parser/controller/readiness CPU checks passed (no game/device).');
+}
+
+function pursuit(s, segment, start, points=route) {
+  const c = s.game.car, a = segment ? points[segment - 1] : start, b = points[segment];
   const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy;
   const t = Math.max(0, Math.min(1, ((c.x - a[0]) * dx + (c.y - a[1]) * dy) / len2));
-  if (t > .98 && Math.hypot(c.x - b[0], c.y - b[1]) < (segment === route.length - 1 ? 3 : 7))
+  if (t > .98 && Math.hypot(c.x - b[0], c.y - b[1]) < (segment === points.length - 1 ? 3 : 7))
     return {reached: true};
   let left = 6, at = [a[0] + dx * t, a[1] + dy * t];
-  for (let k = segment; k < route.length; k++) {
-    const end = route[k], d = Math.hypot(end[0] - at[0], end[1] - at[1]);
+  for (let k = segment; k < points.length; k++) {
+    const end = points[k], d = Math.hypot(end[0] - at[0], end[1] - at[1]);
     if (d >= left) { at = [at[0] + (end[0] - at[0]) * left / d, at[1] + (end[1] - at[1]) * left / d]; break; }
     left -= d; at = end;
   }
-  const v = speed(s), distance = Math.hypot(at[0] - c.x, at[1] - c.y);
+  const v = Math.hypot(c.vx,c.vy), distance = Math.hypot(at[0] - c.x, at[1] - c.y);
   const error = Math.atan2(Math.sin(Math.atan2(at[1] - c.y, at[0] - c.x) - c.h),
     Math.cos(Math.atan2(at[1] - c.y, at[0] - c.x) - c.h));
   const curve = 2 * Math.sin(error) / Math.max(distance, 3);
@@ -639,17 +689,23 @@ try {
   } else {
   s=await parkingTurn(s);
   const routeStart = [s.game.car.x, s.game.car.y];
-  let segment = 0, peakSpeed = 0, binsInspected=false;
-  for (let frame = 0; frame < 24000 && segment < route.length; frame++) {
+  let segment = 0, peakSpeed = 0, binsInspected=false, nextDriveReport=0;
+  for (let update = 0; update < 24000 && cruiseStats.physics_steps < 24000 && segment < route.length; update++) {
     const control = pursuit(s, segment, routeStart);
     if (control.reached) { record(`waypoint-${segment}`, s); segment++; continue; }
-    s = await steps(control.input);
+    const count=Math.min(cruiseStepCount(s,route[segment],control.input,fastControlBatch),24000-cruiseStats.physics_steps);
+    const before={completed:fixed.stats.completed,requests:fixed.stats.requests,seconds:fixed.stats.simulated_seconds};
+    s = await steps(control.input,count);
+    cruiseStats.control_updates++;cruiseStats.requested_counts[count]++;
+    cruiseStats.physics_steps+=fixed.stats.completed-before.completed;
+    cruiseStats.rpc_requests+=fixed.stats.requests-before.requests;
+    cruiseStats.simulated_seconds+=fixed.stats.simulated_seconds-before.seconds;
     assert(s.game.driving && !s.game.boarding.play, 'route lost occupied vehicle');
     peakSpeed = Math.max(peakSpeed, speed(s));
     if(binsCheck&&!binsInspected&&segment===3&&s.game.car.x>65.5&&s.game.car.y<-207) {
       s=await inspectMappedBins(s);binsInspected=true;
     }
-    if (frame % 600 === 0) { record(`drive-step-${frame}`, s); console.log(`route ${frame / 60}s: segment ${segment}, ${s.game.car.x.toFixed(1)},${s.game.car.y.toFixed(1)}`); }
+    if (cruiseStats.physics_steps >= nextDriveReport) { record(`drive-step-${cruiseStats.physics_steps}`, s); console.log(`route ${(cruiseStats.simulated_seconds).toFixed(2)}s: segment ${segment}, ${s.game.car.x.toFixed(1)},${s.game.car.y.toFixed(1)}`); nextDriveReport=600*(Math.floor(cruiseStats.physics_steps/600)+1); }
     if (s.game.car.y > -48 && s.game.car.x > 55 && !existsSync(join(out, 'drive-eye.png'))) {
       if(wireCheck)await capture('wire-third','third');
       await capture('drive-eye', 'eye'); await capture('drive-top', 'overhead');
@@ -754,7 +810,7 @@ try {
   await capture('resumed-third', 'third'); record('resumed-foot-and-settings', s);
   await stop();
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,
-    fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,audio_range_check:audioRangeCheck,
+    fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
@@ -772,6 +828,6 @@ try {
     }
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
-  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
   slot.out();
 }
