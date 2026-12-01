@@ -14,6 +14,85 @@ use sop_world::{
     tile_job::PreparedTile,
 };
 use std::sync::Arc;
+
+#[test]
+fn actual_failed_fare_corridor_uses_metadata_without_world_or_population() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let index =
+        Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+    let coverage = Coverage::new(&index);
+    let from = [-4373.75_f64, 2443.97_f64];
+    let goal = [-3314.47, 1871.];
+    let samples = ((goal[0] - from[0]).hypot(goal[1] - from[1]) / 125.).ceil() as usize;
+    let mut nearby = sop_world::streaming::NearbyTiles::new(4096).unwrap();
+    let mut wanted = std::collections::BTreeSet::new();
+    for i in 0..=samples {
+        let t = i as f64 / samples as f64;
+        coverage
+            .around(
+                [
+                    from[0] + t * (goal[0] - from[0]),
+                    from[1] + t * (goal[1] - from[1]),
+                ],
+                500.,
+                &mut nearby,
+            )
+            .unwrap();
+        wanted.extend(nearby.entries().iter().map(|(_, tile)| *tile));
+    }
+    assert!(wanted.len() <= 128);
+    let wanted = wanted.into_iter().collect::<Vec<_>>();
+    let mut navigation = Navigation::default();
+    navigation
+        .reconcile_metadata(index.clone(), 1, &wanted)
+        .unwrap();
+    let mut largest_read = 0;
+    while let Some(work) = navigation.next_metadata_work().unwrap() {
+        let raw = std::fs::read(root.join(work.path())).unwrap();
+        largest_read = largest_read.max(raw.len());
+        assert!(raw.len() <= work.read_limit());
+        assert_eq!(
+            navigation.complete_metadata(work.prepare(raw)).unwrap(),
+            navigation::MetadataCompletion::Installed
+        );
+    }
+    assert!(
+        navigation.metadata_ready(),
+        "{}",
+        navigation.metadata_status()
+    );
+    assert_eq!(navigation.status()["world_tiles"], 0);
+    let reply = query(
+        &navigation,
+        &coverage,
+        Driver {
+            x: from[0],
+            y: from[1],
+            h: 0.,
+        },
+        goal,
+    );
+    let json = serde_json::to_value(&reply).unwrap();
+    assert_eq!(json["state"], "ready", "{json}");
+    assert_eq!(json["reached"], true, "{json}");
+    eprintln!(
+        "actual fare metadata tiles={} max_read={} graph_bytes={} route_m={} route_edges={}",
+        wanted.len(),
+        largest_read,
+        navigation.drive.budget().usage().bytes,
+        json["length"],
+        json["edges"].as_array().unwrap().len()
+    );
+    drop(reply);
+    navigation.reconcile_metadata(index, 1, &[]).unwrap();
+    assert!(navigation.drive.edges().is_empty() && navigation.walk.edges().is_empty());
+    assert_eq!(
+        navigation.drive.budget().usage().bytes,
+        512 * 1024,
+        "metadata table only after actual graph retirement"
+    );
+}
 fn index() -> Arc<MapIndex> {
     Arc::new(MapIndex::decode(br#"{"format":2,"area":"fixture","built":"route","size":[500,250],"origin":[0,0],"tile":250,"cols":2,"rows":1,"tiles":[[0,0,0],[1,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap())
 }

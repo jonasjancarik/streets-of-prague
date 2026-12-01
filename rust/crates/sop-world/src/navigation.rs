@@ -1,5 +1,5 @@
 //! Worker-owned source graph inputs, separate from collision/render readiness.
-use crate::TileMetadata;
+use crate::{MapIndex, TileMetadata, streaming::TileId};
 use anyhow::{Result, ensure};
 use sop_core::network::RawStreetEdge;
 pub struct Input {
@@ -8,15 +8,21 @@ pub struct Input {
 }
 impl Input {
     pub fn prepare(tile: &TileMetadata) -> Result<Self> {
+        Self::prepare_streets(&tile.drive, &tile.walk)
+    }
+    fn prepare_streets(
+        drive: &[crate::roads::Street],
+        walk: &[crate::roads::Street],
+    ) -> Result<Self> {
         let limits = sop_core::network::GraphLimits::default();
         ensure!(
-            tile.drive.len() <= limits.batch_edges && tile.walk.len() <= limits.batch_edges,
+            drive.len() <= limits.batch_edges && walk.len() <= limits.batch_edges,
             "navigation batch exceeds edge budget"
         );
         // Check counts before cloning pointer-rich arrays. Graph owners perform
         // their own complete numeric/text/topology admission before mutation.
         let mut points = 0usize;
-        for e in tile.drive.iter().chain(&tile.walk) {
+        for e in drive.iter().chain(walk) {
             for text in [&e.id, &e.hw]
                 .into_iter()
                 .chain(e.u.iter())
@@ -46,18 +52,76 @@ impl Input {
             );
         }
         let input = Self {
-            drive: tile
-                .drive
+            drive: drive
                 .iter()
                 .map(crate::roads::Street::graph_edge)
                 .collect::<Result<_>>()?,
-            walk: tile
-                .walk
+            walk: walk
                 .iter()
                 .map(crate::roads::Street::graph_edge)
                 .collect::<Result<_>>()?,
         };
         crate::streaming::checked_bytes([input.retained_bytes()])?;
+        Ok(input)
+    }
+    /// Metadata-only source reader. The actual modern tile must explicitly
+    /// contain both graph arrays; omission never certifies an empty graph.
+    /// Height, IPR, levels and unrelated JSON geometry are never prepared.
+    pub fn prepare_metadata(
+        index: &MapIndex,
+        id: TileId,
+        bytes: &[u8],
+        cancel: &impl Fn() -> bool,
+    ) -> Result<Self> {
+        ensure!(bytes.len() <= 512 * 1024, "navigation metadata read limit");
+        ensure!(!cancel(), "navigation metadata cancelled");
+        ensure!(
+            index.tiles.iter().any(|t| t[0] == id.0 && t[1] == id.1),
+            "navigation tile absent from map index"
+        );
+        #[derive(serde::Deserialize)]
+        struct Header<'a> {
+            i: u32,
+            j: u32,
+            r#box: [f64; 4],
+            #[serde(borrow)]
+            drive: &'a serde_json::value::RawValue,
+            #[serde(borrow)]
+            walk: &'a serde_json::value::RawValue,
+        }
+        let h: Header<'_> = serde_json::from_slice(bytes)?;
+        ensure!(
+            h.i == id.0 && h.j == id.1,
+            "navigation tile coordinates disagree"
+        );
+        let x = f64::from(id.0) * index.tile - index.origin[0];
+        let y = f64::from(id.1) * index.tile - index.origin[1];
+        for (actual, expected) in h.r#box.into_iter().zip([
+            x,
+            y,
+            (x + index.tile).min(index.size[0] - index.origin[0]),
+            (y + index.tile).min(index.size[1] - index.origin[1]),
+        ]) {
+            ensure!(
+                actual.is_finite() && (actual - expected).abs() < 0.02,
+                "navigation box disagrees with map origin/scale"
+            );
+        }
+        // Borrow row slices first, bounding the pointer-rich DTO count before
+        // decoding it with the same Street implementation used by full tiles.
+        let limits = sop_core::network::GraphLimits::default();
+        for raw in [h.drive, h.walk] {
+            let rows: Vec<&serde_json::value::RawValue> = serde_json::from_str(raw.get())?;
+            ensure!(
+                rows.len() <= limits.batch_edges,
+                "navigation metadata edge count"
+            );
+        }
+        ensure!(!cancel(), "navigation metadata cancelled");
+        let drive: Vec<crate::roads::Street> = serde_json::from_str(h.drive.get())?;
+        let walk: Vec<crate::roads::Street> = serde_json::from_str(h.walk.get())?;
+        let input = Self::prepare_streets(&drive, &walk)?;
+        ensure!(!cancel(), "navigation metadata cancelled");
         Ok(input)
     }
     pub fn retained_bytes(&self) -> usize {
@@ -123,5 +187,45 @@ mod tests {
             serde_json::from_str(r#"{"pts":[[0,0],[1,1]],"width":2}"#).unwrap();
         assert_eq!(edge.pts.len(), 2);
         assert!(edge.graph_edge().is_err());
+    }
+    #[test]
+    fn actual_praha_fare_metadata_matches_existing_full_tile_graph_parser() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let index = MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
+        for p in [[-4373.75, 2443.97], [-3314.47, 1871.]] {
+            let id = TileId(
+                ((p[0] + index.origin[0]) / index.tile).floor() as u32,
+                ((p[1] + index.origin[1]) / index.tile).floor() as u32,
+            );
+            let raw = std::fs::read(root.join(format!("tiles/{}_{}.json", id.0, id.1))).unwrap();
+            let full =
+                Input::prepare(&TileMetadata::decode(&raw, &index, id.0, id.1).unwrap()).unwrap();
+            let only = Input::prepare_metadata(&index, id, &raw, &|| false).unwrap();
+            assert!(!only.drive.is_empty());
+            assert_eq!(
+                serde_json::to_value((&only.drive, &only.walk)).unwrap(),
+                serde_json::to_value((&full.drive, &full.walk)).unwrap()
+            );
+        }
+    }
+    #[test]
+    fn metadata_absence_identity_limits_and_cancellation_are_not_empty_receipts() {
+        let index=MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[10,10],"origin":[0,0],"tile":10,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":10}}"#).unwrap();
+        for raw in [
+            br#"{"i":0,"j":0,"box":[0,0,10,10]}"#.as_slice(),
+            br#"{"i":1,"j":0,"box":[0,0,10,10],"drive":[],"walk":[]}"#,
+            br#"{"i":0,"j":0,"box":[1,0,10,10],"drive":[],"walk":[]}"#,
+        ] {
+            assert!(Input::prepare_metadata(&index, TileId(0, 0), raw, &|| false).is_err());
+        }
+        let raw = br#"{"i":0,"j":0,"box":[0,0,10,10],"drive":[],"walk":[]}"#;
+        assert!(Input::prepare_metadata(&index, TileId(0, 0), raw, &|| true).is_err());
+        assert!(
+            Input::prepare_metadata(&index, TileId(0, 0), &vec![b' '; 512 * 1024 + 1], &|| false)
+                .is_err()
+        );
+        let empty = Input::prepare_metadata(&index, TileId(0, 0), raw, &|| false).unwrap();
+        assert!(empty.drive.is_empty() && empty.walk.is_empty());
     }
 }

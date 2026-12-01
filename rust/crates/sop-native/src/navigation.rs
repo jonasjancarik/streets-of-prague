@@ -6,11 +6,32 @@ use sop_world::{
     tile_job::PreparedTile,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+#[path = "navigation_metadata.rs"]
+#[allow(
+    dead_code,
+    reason = "Metadata scheduler is installed by the application owner"
+)]
+mod metadata;
+#[allow(
+    unused_imports,
+    reason = "Opaque worker/event ABI for application integration"
+)]
+pub use metadata::{MetadataCompletion, MetadataFinished, MetadataKey, MetadataWork};
+struct TileReceipt {
+    batches: (DriveBatch, WalkBatch),
+    fingerprint: [u8; 32],
+    index: Arc<sop_world::MapIndex>,
+    worlds: usize,
+    metadata: bool,
+}
 pub struct Navigation {
     pub drive: DriveGraph,
     pub walk: WalkGraph,
     budget: GraphBudget,
-    receipts: BTreeMap<Ticket, (DriveBatch, WalkBatch)>,
+    receipts: BTreeMap<Ticket, TileId>,
+    tiles: BTreeMap<TileId, TileReceipt>,
+    metadata: metadata::State,
     errors: BTreeMap<Ticket, String>,
     pending: VecDeque<Ticket>,
     queued: BTreeSet<Ticket>,
@@ -35,6 +56,8 @@ impl Default for Navigation {
             walk: WalkGraph::with_budget(budget.clone()),
             budget,
             receipts: BTreeMap::new(),
+            tiles: BTreeMap::new(),
+            metadata: metadata::State::default(),
             errors: BTreeMap::new(),
             pending: VecDeque::new(),
             queued: BTreeSet::new(),
@@ -110,18 +133,7 @@ impl Navigation {
             .expect("navigation revision exhausted");
     }
     fn receipt(&self, tile: TileId) -> Option<&(DriveBatch, WalkBatch)> {
-        self.receipts
-            .range(
-                Ticket {
-                    tile,
-                    generation: 0,
-                }..=Ticket {
-                    tile,
-                    generation: u64::MAX,
-                },
-            )
-            .next_back()
-            .map(|(_, batch)| batch)
+        self.tiles.get(&tile).map(|t| &t.batches)
     }
     /// Validate the entire candidate set before exposing an iterator. An absent
     /// graph receipt is not an empty street. Flattening retains duplicates and
@@ -177,14 +189,45 @@ impl Navigation {
         if self.queued.remove(&ticket) {
             self.pending.retain(|t| *t != ticket);
         }
-        if let Some((drive, walk)) = self.receipts.remove(&ticket) {
-            self.changed();
-            // Receipts never cross graph owners. Routes/actors may retain Arc
-            // geometry after this removal, and its budget lease stays charged.
+        if let Some(tile) = self.receipts.remove(&ticket) {
+            let r = self
+                .tiles
+                .get_mut(&tile)
+                .expect("registered World navigation owner");
+            r.worlds = r
+                .worlds
+                .checked_sub(1)
+                .expect("World navigation owner count");
+            self.release_unowned(tile);
+        }
+    }
+    fn release_unowned(&mut self, tile: TileId) {
+        if self
+            .tiles
+            .get(&tile)
+            .is_some_and(|r| r.worlds == 0 && !r.metadata)
+        {
+            let r = self.tiles.remove(&tile).expect("unowned tile");
             self.drive
-                .release(drive)
+                .release(r.batches.0)
                 .expect("owning drive graph receipt");
-            self.walk.release(walk).expect("owning walk graph receipt");
+            self.walk
+                .release(r.batches.1)
+                .expect("owning walk graph receipt");
+            self.changed();
+        }
+    }
+    fn add_input(
+        &mut self,
+        input: sop_world::navigation::Input,
+    ) -> anyhow::Result<(DriveBatch, WalkBatch)> {
+        let drive = self.drive.add_batch(input.drive)?;
+        match self.walk.add_batch(input.walk) {
+            Ok(walk) => Ok((drive, walk)),
+            Err(error) => {
+                self.drive.release(drive).expect("owning rollback receipt");
+                Err(error.into())
+            }
         }
     }
     pub fn install_next(&mut self, cache: &Cache<PreparedTile>) {
@@ -199,27 +242,80 @@ impl Navigation {
         else {
             return;
         };
-        let result = (|| -> anyhow::Result<(DriveBatch, WalkBatch)> {
+        // A metadata worker can temporarily reserve the same graph memory.
+        // Preserve the queued World request rather than parking a false data
+        // error solely because this cold fingerprint staging is busy.
+        let staging = tile
+            .navigation
+            .as_ref()
+            .ok()
+            .map_or(Some(metadata::FINGERPRINT_STAGING), |i| {
+                metadata::FINGERPRINT_STAGING.checked_add(i.retained_bytes())
+            });
+        let Some(staging) = staging else {
+            self.errors
+                .insert(ticket, "navigation staging overflow".into());
+            return;
+        };
+        let Ok(_staging) = self.budget.reserve_memory(staging) else {
+            self.pending.push_front(ticket);
+            self.queued.insert(ticket);
+            return;
+        };
+        let result = (|| -> anyhow::Result<()> {
             let input = tile
                 .navigation
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            let drive = self.drive.add_batch(input.drive.clone())?;
-            match self.walk.add_batch(input.walk.clone()) {
-                Ok(walk) => Ok((drive, walk)),
-                Err(error) => {
-                    self.drive.release(drive).expect("owning rollback receipt");
-                    Err(error.into())
+            let fingerprint = metadata::fingerprint(input)?;
+            if let Some(r) = self.tiles.get_mut(&ticket.tile) {
+                anyhow::ensure!(
+                    r.fingerprint == fingerprint,
+                    "World/metadata navigation source mismatch"
+                );
+                if r.metadata {
+                    anyhow::ensure!(
+                        Arc::ptr_eq(&r.index, &tile.world.index),
+                        "foreign metadata map owner"
+                    );
                 }
-            }
-        })();
-        match result {
-            Ok(receipt) => {
-                self.receipts.insert(ticket, receipt);
+                r.worlds = r
+                    .worlds
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow::anyhow!("World navigation ownership overflow"))?;
+                r.metadata |= self.metadata.wants(ticket.tile);
+            } else {
+                let batches = self.add_input(sop_world::navigation::Input {
+                    drive: input.drive.clone(),
+                    walk: input.walk.clone(),
+                })?;
+                self.tiles.insert(
+                    ticket.tile,
+                    TileReceipt {
+                        batches,
+                        fingerprint,
+                        index: tile.world.index.clone(),
+                        worlds: 1,
+                        metadata: self.metadata.wants(ticket.tile),
+                    },
+                );
                 self.changed();
             }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.receipts.insert(ticket, ticket.tile);
+                self.metadata.clear_error(ticket.tile);
+            }
             Err(error) => {
-                self.errors.insert(ticket, format!("{error:#}"));
+                let message = format!("{error:#}");
+                self.metadata.world_failed(ticket.tile, &message);
+                if let Some(t) = self.tiles.get_mut(&ticket.tile) {
+                    t.metadata = false;
+                }
+                self.release_unowned(ticket.tile);
+                self.errors.insert(ticket, message);
             }
         }
     }
@@ -231,7 +327,7 @@ impl Navigation {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"revision":self.revision,"ready_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
+        serde_json::json!({"revision":self.revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
     }
 }
 
@@ -340,6 +436,241 @@ mod tests {
             cpu_budget_bytes: 1,
             encoded_bytes: 1,
         }
+    }
+    fn metadata_bytes(id: TileId) -> Vec<u8> {
+        let p = payload(id, false);
+        let input = p.navigation.as_ref().unwrap();
+        serde_json::to_vec(&serde_json::json!({"i":id.0,"j":id.1,"box":p.world.tiles[0].metadata.r#box,"drive":input.drive,"walk":input.walk})).unwrap()
+    }
+    #[test]
+    fn metadata_and_world_share_one_receipt_through_real_cache_generations_and_retirement() {
+        let mut cache = cache();
+        cache.reconcile([demand(0)]).unwrap();
+        let ticket = cache.requests()[0];
+        let p = payload(ticket.tile, false);
+        let index = p.world.index.clone();
+        let world = Arc::downgrade(&p.world);
+        cache.finish(ticket, Ok((p, 1)));
+        let mut nav = Navigation::default();
+        nav.queue(ticket);
+        nav.install_next(&cache);
+        let held = nav.drive.edges()[0].clone();
+        assert_eq!(held.refs(), 1);
+        nav.reconcile_metadata(index.clone(), 1, &[ticket.tile])
+            .unwrap();
+        assert!(nav.metadata_ready());
+        assert!(nav.next_metadata_work().unwrap().is_none());
+        for t in cache.reconcile([]).unwrap() {
+            nav.retire(t);
+        }
+        assert!(
+            world.upgrade().is_none(),
+            "metadata retained a rendered World"
+        );
+        assert!(Arc::ptr_eq(&held, &nav.drive.edges()[0]));
+        assert_eq!(held.refs(), 1);
+        cache.reconcile([demand(0)]).unwrap();
+        let fresh = cache.requests()[0];
+        let mut p = payload(fresh.tile, false);
+        Arc::get_mut(&mut p.world).unwrap().index = index.clone();
+        cache.finish(fresh, Ok((p, 1)));
+        nav.queue(fresh);
+        nav.install_next(&cache);
+        assert_eq!(nav.receipts.len(), 1);
+        assert!(nav.receipts.contains_key(&fresh));
+        assert!(Arc::ptr_eq(&held, &nav.drive.edges()[0]));
+        assert_eq!(held.refs(), 1, "same source tile registered twice");
+        nav.reconcile_metadata(index, 1, &[]).unwrap();
+        assert_eq!(held.refs(), 1);
+        for t in cache.reconcile([]).unwrap() {
+            nav.retire(t);
+        }
+        assert!(nav.drive.edges().is_empty());
+        let before = nav.budget.usage().bytes;
+        drop(held);
+        assert!(
+            nav.budget.usage().bytes < before,
+            "retired edge escaped shared accounting"
+        );
+    }
+    #[test]
+    fn metadata_work_world_race_cancel_failure_and_budget_are_owned_and_bounded() {
+        let index = payload(TileId(0, 0), false).world.index.clone();
+        let mut nav = Navigation::default();
+        nav.reconcile_metadata(index.clone(), 1, &[TileId(0, 0)])
+            .unwrap();
+        let block = nav.budget.reserve_memory(80 * 1024 * 1024).unwrap();
+        assert!(nav.next_metadata_work().unwrap().is_none());
+        assert!(!nav.metadata_ready());
+        drop(block);
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        assert_eq!(work.path(), "tiles/0_0.json");
+        assert_eq!(work.read_limit(), 512 * 1024);
+        let key = work.key();
+        let cancel = work.cancel_flag();
+        nav.reconcile_metadata(index.clone(), 2, &[TileId(1, 0)])
+            .unwrap();
+        assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
+        assert_eq!(nav.pending_metadata_jobs(), 1);
+        assert!(nav.next_metadata_work().unwrap().is_none());
+        assert_eq!(
+            nav.complete_metadata(work.prepare(metadata_bytes(TileId(0, 0))))
+                .unwrap(),
+            MetadataCompletion::Cancelled
+        );
+        assert!(nav.drive.edges().is_empty());
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        let newkey = work.key();
+        assert_eq!(
+            nav.metadata_worker_failed(key, "late old panic").unwrap(),
+            MetadataCompletion::Stale
+        );
+        assert_eq!(nav.pending_metadata_jobs(), 1);
+        drop(work);
+        assert_eq!(
+            nav.metadata_worker_failed(newkey, "actual joined panic")
+                .unwrap(),
+            MetadataCompletion::Failed
+        );
+        assert!(!nav.metadata_ready());
+        assert!(nav.next_metadata_work().unwrap().is_none());
+        nav.reconcile_metadata(index.clone(), 3, &[TileId(1, 0)])
+            .unwrap();
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        assert_eq!(
+            nav.complete_metadata(work.prepare(metadata_bytes(TileId(1, 0))))
+                .unwrap(),
+            MetadataCompletion::Installed
+        );
+        assert!(nav.metadata_ready());
+        assert_eq!(nav.drive.edges().len(), 1);
+        // A subsequent World completion adopts the already-ready tile batch.
+        let mut c = cache();
+        c.reconcile([demand(1)]).unwrap();
+        let t = c.requests()[0];
+        let mut p = payload(t.tile, false);
+        Arc::get_mut(&mut p.world).unwrap().index = index.clone();
+        c.finish(t, Ok((p, 1)));
+        nav.queue(t);
+        nav.install_next(&c);
+        assert!(nav.errors.is_empty());
+        assert_eq!(nav.drive.edges()[0].refs(), 1);
+        assert_eq!(nav.tiles.len(), 1);
+        assert_eq!(nav.pending_metadata_jobs(), 0);
+    }
+    #[test]
+    fn pending_metadata_world_race_preserves_source_owner_and_rejects_mismatches() {
+        let mut c = cache();
+        c.reconcile([demand(0)]).unwrap();
+        let ticket = c.requests()[0];
+        let p = payload(ticket.tile, false);
+        let index = p.world.index.clone();
+        let foreign = payload(ticket.tile, false).world.index.clone();
+        let mut nav = Navigation::default();
+        nav.reconcile_metadata(index.clone(), 1, &[ticket.tile])
+            .unwrap();
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        assert!(nav.reconcile_metadata(foreign, 1, &[ticket.tile]).is_err());
+        assert!(
+            nav.reconcile_metadata(index.clone(), 1, &[TileId(9, 9)])
+                .is_err()
+        );
+        assert_eq!(nav.pending_metadata_jobs(), 1);
+        assert!(
+            !work
+                .cancel_flag()
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        c.finish(ticket, Ok((p, 1)));
+        nav.queue(ticket);
+        nav.install_next(&c);
+        let edge = nav.drive.edges()[0].clone();
+        assert!(nav.metadata_ready());
+        for ticket in c.reconcile([]).unwrap() {
+            nav.retire(ticket);
+        }
+        assert_eq!(
+            edge.refs(),
+            1,
+            "pending demand lost the authoritative World batch"
+        );
+        assert_eq!(
+            nav.complete_metadata(work.prepare(metadata_bytes(TileId(0, 0))))
+                .unwrap(),
+            MetadataCompletion::Installed
+        );
+        assert!(Arc::ptr_eq(&edge, &nav.drive.edges()[0]));
+        assert_eq!(edge.refs(), 1);
+
+        // A later actual World cannot silently join a different source input.
+        c.reconcile([demand(0)]).unwrap();
+        let t = c.requests()[0];
+        let mut changed = payload(t.tile, false);
+        Arc::get_mut(&mut changed.world).unwrap().index = index.clone();
+        changed.navigation.as_mut().unwrap().drive[0].width = 6.;
+        c.finish(t, Ok((changed, 1)));
+        nav.queue(t);
+        nav.install_next(&c);
+        assert!(!nav.metadata_ready());
+        assert!(nav.errors.contains_key(&t));
+        assert!(nav.receipt(t.tile).is_none());
+        assert_eq!(edge.refs(), 0);
+        assert!(
+            nav.next_metadata_work().unwrap().is_none(),
+            "source failure retried without an explicit new demand epoch"
+        );
+        nav.reconcile_metadata(index, 2, &[]).unwrap();
+        assert!(nav.metadata_ready(), "empty demand is complete");
+    }
+    #[test]
+    fn redundant_metadata_io_failure_does_not_hide_authoritative_world() {
+        for panic in [false, true] {
+            let mut c = cache();
+            c.reconcile([demand(0)]).unwrap();
+            let t = c.requests()[0];
+            let p = payload(t.tile, false);
+            let mut nav = Navigation::default();
+            nav.reconcile_metadata(p.world.index.clone(), 1, &[t.tile])
+                .unwrap();
+            let work = nav.next_metadata_work().unwrap().unwrap();
+            let key = work.key();
+            c.finish(t, Ok((p, 1)));
+            nav.queue(t);
+            nav.install_next(&c);
+            let result = if panic {
+                drop(work);
+                nav.metadata_worker_failed(key, "redundant joined IO panic")
+                    .unwrap()
+            } else {
+                nav.complete_metadata(work.fetch_failed("redundant IO failure"))
+                    .unwrap()
+            };
+            assert_eq!(result, MetadataCompletion::Installed);
+            assert_eq!(nav.pending_metadata_jobs(), 0);
+            assert!(nav.metadata_ready());
+            assert_eq!(nav.drive.edges()[0].refs(), 1);
+        }
+        let mut c = cache();
+        c.reconcile([demand(0)]).unwrap();
+        let t = c.requests()[0];
+        let p = payload(t.tile, true);
+        let mut nav = Navigation::default();
+        nav.reconcile_metadata(p.world.index.clone(), 1, &[t.tile])
+            .unwrap();
+        let work = nav.next_metadata_work().unwrap().unwrap();
+        c.finish(t, Ok((p, 1)));
+        nav.queue(t);
+        nav.install_next(&c);
+        assert_eq!(
+            nav.complete_metadata(work.prepare(metadata_bytes(t.tile)))
+                .unwrap(),
+            MetadataCompletion::Failed
+        );
+        assert!(!nav.metadata_ready());
+        assert!(
+            nav.drive.edges().is_empty(),
+            "late metadata replaced a refused authoritative source input"
+        );
     }
     fn cache() -> Cache<PreparedTile> {
         Cache::new(Budget {
