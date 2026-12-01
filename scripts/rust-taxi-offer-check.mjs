@@ -25,7 +25,7 @@ export function mission(s){
   }
   return m;
 }
-export function waitingPerson(s){
+export function waitingPerson(s,{requireDraw=false}={}){
   const m=mission(s),p=m.passenger,c=s.crowd?.state;
   assert.equal(m.state,'on');assert.equal(m.step,1);assert.equal(m.steps,3);assert.equal(m.dialog.active,false);
   assert(p.reserved&&p.run===m.run&&p.pickup_person,'genuine waiting passenger lease absent');
@@ -42,7 +42,8 @@ export function waitingPerson(s){
   assert(Math.hypot(who.x-p.stand[0],who.y-p.stand[1])<3.05,'waiting actor is away from its actual Source stand');
   const pictures=s.extra_people;
   assert(pictures?.requested&&pictures.gpu_ready&&pictures.state?.ready,'independent real all-Look bank unavailable');
-  assert(pictures.state.people>=1&&pictures.state.visible>=1&&pictures.render?.visible>=1,'real extra-Crowd packet absent');
+  assert(pictures.state.people>=1&&pictures.state.visible>=1,'real extra-Crowd CPU packet absent');
+  if(requireDraw)assert(pictures.render?.visible>=1,'actual extra-Crowd submission absent after capture');
   return who;
 }
 export function releasedPerson(s,run,who){
@@ -101,7 +102,7 @@ export async function observeTaxiOffer({call,step,shot,mark,initialClock,recordR
   }
   const who=structuredClone(waitingPerson(s));assert(!baselineIds.includes(key(who.id)),'mission reused an existing person');
   mark('taxi-genuine-waiting-person',s);unchanged(s);
-  s=await shot('taxi-waiting-person-cohort-top','overhead');waitingPerson(s);
+  s=await shot('taxi-waiting-person-cohort-top','overhead');waitingPerson(s,{requireDraw:true});
   assert(s.capture_draw.simple_person_draws>0&&s.capture_draw.simple_person_instances>0,'waiting cohort was not submitted');
   s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);
   const paused={clock:s.progress.clock,car:s.game.car,passenger:structuredClone(s.crowd.state.poses.find(p=>key(p.id)===key(who.id))),left:mission(s).left};
@@ -122,6 +123,7 @@ export function selfTest(){
   const m={profile:'native_known_source_taxi_runtime',epoch:7,sequence:4,awaiting_receipt:false,state:'on',run:1,step:1,steps:3,cargo:null,progress:{done:0,failed:0,earned:0},plan:{from:{name:'A',x:5,y:0},to:{name:'B',x:10,y:0},pay:60,bonus:80,pickup_limit:90,dropoff_limit:120},dialog:{active:false},passenger:{profile:'native_known_source_mission_passenger',reserved:true,run:1,pickup_person:person.id,pending:null,hold:null,spawned:1,retired:0,stand:[5,0],fault:null},fault:null,last_error:null};
   const s={taxi_mission:{requested:true,available:true,ready:true,unavailable:null,runtime:m},pause_menu:{scene_epoch:7},player_vehicle:{id:{slot:0,generation:1}},crowd:{state:{poses:[person],fault:null,mission:{reserved:true,active:person.id}}},extra_people:{requested:true,gpu_ready:true,state:{ready:true,people:1,visible:1},render:{visible:1}}};
   assert.equal(waitingPerson(s),person);
+  const pendingDraw=structuredClone(s);pendingDraw.extra_people.render.visible=0;assert.equal(waitingPerson(pendingDraw),pendingDraw.crowd.state.poses[0]);assert.throws(()=>waitingPerson(pendingDraw,{requireDraw:true}));
   const missing=structuredClone(s);delete missing.taxi_mission.runtime;assert.throws(()=>mission(missing));
   const bad=structuredClone(s);bad.taxi_mission.runtime.last_error={kind:'unready',reason:'actual support missing'};assert.throws(()=>mission(bad));
   const foreign=structuredClone(s);foreign.taxi_mission.runtime.epoch++;assert.throws(()=>mission(foreign));
