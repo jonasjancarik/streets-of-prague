@@ -21,7 +21,7 @@ phases differ. Source JSON/index/tile/source-code hashes are recorded.
 
 The cold child starts with `--tile1_2 --at=-185,-45`. The native original Hatch
 constructor origin must be `[-187,-40]`. CPU auditing checks the walker and
-constructor footprint, actual 3.9m×1.75m Hatch corners,125 pavement-route samples and ordinary TPV
+constructor footprint, actual 3.9m×1.75m Hatch corners,150 paved-route samples and ordinary TPV
 retraction-ray building outlines. This is **outline evidence only**; actual
 Native World readiness, finite support, solids, zero unintended collisions,
 Source avatar and camera checks remain live requirements. Unknown ground is
@@ -41,13 +41,14 @@ then the actual `src/save.ts` reader validates the result. A new owned child
 resumes it. No user's profile is read or written, and no fabricated complete
 save document replaces real source capture.
 
-Ordinary fixed1/60 controls walk5m to the car-head inspection, then follow the
-short source pavement bend to `[-186.3,-21]` for a front-facing pedestrian lens view.
-Two small waypoints `[-185.5,-40]` and `[-185.5,-35]` clear the actual parked
-body before turning towards the crossing. Sampled Source Walker0.3m/collision
-circle clearance is recorded, rather than routing through the original origin.
-No
-placement/warp command is used. Captures include TPV, actual pedestrian eye and
+Ordinary fixed1/60 controls walk5m to the car-head TPV inspection, then walk back
+to `[-185.7,-37.2]` for a properly framed eye view. The source pavement bend via
+`[-185.5,-35]`, `[-187,-34]` and `[-186.3,-21]` clears the actual parked body.
+The final short step to `[-184.4,-18.35]` is on the genuine source **sett**
+(cobbled crossing), not the `roads.pavement` polygon. All150 samples are identified:
+129 pavement,21 sett. Native support/solids remain live gates. Sampled Source
+Walker0.3m/collision-circle clearance is recorded against the current body.
+No placement/warp command is used. Captures include TPV, actual pedestrian eye and
 the established100m overhead. They require real world and signal draws, both
 authored target heads in the gathered packet, correct camera-dependent LOD and
 actual Source phase at the capture's own shared clock. Aggregate submitted
@@ -59,6 +60,20 @@ The observer extracts the actual Source `light` function instead of inventing a
 color/phase model. It records all four car phases plus pedestrian go/stop and
 captures newly observed phase states. Previous draw status is not compared with
 newly advanced CPU time: strict phase/draw coherence uses actual capture metadata.
+
+Before close-eye capture, source heading and the actual camera must have a
+front-facing dot >=.92. The actual Source Polyline/offsetLine computes the car
+heading; the pedestrian heading retains its authored3°. Camera yaw/pitch are
+ordinary look controls aimed using the real published root, actual camera eye
+and Source lens offsets. Projecting the real authored housing bounds must keep
+the entire head inside32px margins and below190px, clear of the normal HUD.
+No HUD or geometry is hidden. Each eye capture retains that framing proof.
+
+The observer waits, using ordinary fixed steps, for both pedestrian stop and go,
+then captures `pedestrian-eye-stop` and `pedestrian-eye-go` at the same actual
+front position. Waiting is bounded56simseconds; the complete run stays below14
+captures. It does not set phases or change the shared clock. Actual red-standing
+and green-walking glyph readability remains a human visual check.
 
 Pause must freeze Game and Progress. Actual GPU destruction/recreation must keep
 Source provenance, head lifetime keys, retained resource sizes and frozen player
@@ -94,3 +109,11 @@ Read-only review of the current native capture writer confirmed `game`, `camera`
 and graphics come from that same capture command's status. No old draw packet is
 compared with a newly stepped clock. The observer retains all existing NativeCLI
 guards, and makes no runtime workaround or new placement/clock command.
+
+Third receipt `1796108832563-12248` is a functional **PASS** on the same0ba5
+binary:4335 fixed steps/69.45simseconds, zero readiness retries,101 phase samples,
+two clean-exit0 children and12 captures reviewed. Its pedestrian eye/third view
+showed the authored hood from the side; the car-eye housing was cropped/under
+the HUD. Those visible gaps remain open for that passed receipt. The subsequent
+observer-only frontal positions/framing/dual-glyph captures require a new Root
+run; they neither relabel that pass nor claim new pixel/renderer qualification.
