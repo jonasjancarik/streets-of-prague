@@ -1,0 +1,217 @@
+use super::*;
+/// One genuine standing mapped head. Root includes source heading, not lamp offsets.
+#[derive(Clone, Copy, Debug)]
+pub struct Instance {
+    pub root: [[f64; 4]; 4],
+    pub phase: sop_core::signals::Light,
+    pub walk: bool,
+    pub key: u64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct Packed {
+    relative: [[f32; 4]; 4],
+    world: [f32; 4],
+    flags: [u32; 4],
+}
+const _: () = assert!(size_of::<Packed>() == 96);
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct Uniform {
+    projection: [[f32; 4]; 4],
+    controls: [u32; 4],
+}
+const _: () = assert!(size_of::<Uniform>() == 80);
+/// Immutable actual camera/settings/time snapshot; this bank never advances phases.
+pub struct Frame {
+    pub(super) uniform: Uniform,
+    pub(super) camera: crate::CameraUniform,
+    pub(super) eye: glam::DVec3,
+    pub(super) street: bool,
+    pub(super) time: f64,
+}
+impl Frame {
+    pub fn new(
+        camera: sop_core::Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        time: f64,
+    ) -> Result<Self> {
+        ensure!(
+            time.is_finite() && (0.0..604800.).contains(&time),
+            "signal time outside actual weekly clock"
+        );
+        ensure!(
+            wear.is_finite() && (0.0..=1.).contains(&wear),
+            "signal wear outside source setting"
+        );
+        ensure!(
+            aspect.is_finite()
+                && aspect > 0.
+                && camera
+                    .eye
+                    .into_iter()
+                    .chain(camera.target)
+                    .chain(camera.up)
+                    .all(f64::is_finite)
+                && camera.fov.is_finite()
+                && camera.fov > 0.
+                && camera.fov < 180.
+                && camera.near.is_finite()
+                && camera.near > 0.
+                && camera.near < 4000.,
+            "invalid signal camera"
+        );
+        let eye = glam::DVec3::from_array(camera.eye);
+        let forward = glam::DVec3::from_array(camera.target) - eye;
+        ensure!(
+            forward.length_squared() > 0. && forward.cross(camera.up.into()).length_squared() > 0.,
+            "degenerate signal camera"
+        );
+        let (p, mut v) = camera.matrices(aspect);
+        let absolute = crate::CameraUniform::new(camera, aspect);
+        v.w_axis = glam::DVec4::W;
+        let relative = (p * v).as_mat4();
+        ensure!(
+            relative.is_finite()
+                && bytemuck::cast_slice::<_, f32>(std::slice::from_ref(&absolute))
+                    .iter()
+                    .all(|v| v.is_finite()),
+            "nonfinite signal camera matrix"
+        );
+        Ok(Self {
+            uniform: Uniform {
+                projection: relative.to_cols_array_2d(),
+                controls: [0, 0, u32::from(street), wear.to_bits()],
+            },
+            camera: absolute,
+            eye,
+            street,
+            time,
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub heads: usize,
+    pub cars: usize,
+    pub walks: usize,
+    pub street: bool,
+    pub time: f64,
+    /// Actual logical queue writes from the last successful update (not GPU cost).
+    pub upload_bytes: u64,
+    /// Source packet order, first eight only; not a complete visibility catalogue.
+    pub keys: [u64; 8],
+}
+#[derive(Clone, Copy)]
+struct Tagged {
+    pose: Packed,
+    key: u64,
+    walk: bool,
+}
+pub(super) struct Staging {
+    scratch: Vec<Tagged>,
+    pub poses: Vec<Packed>,
+    keys: Vec<u64>,
+    pub uniform: Uniform,
+    pub camera: crate::CameraUniform,
+    pub status: Status,
+}
+impl Staging {
+    pub fn new() -> Self {
+        Self {
+            scratch: Vec::with_capacity(MAX_HEADS),
+            poses: Vec::with_capacity(MAX_HEADS),
+            keys: Vec::with_capacity(MAX_HEADS),
+            uniform: bytemuck::Zeroable::zeroed(),
+            camera: bytemuck::Zeroable::zeroed(),
+            status: Status::default(),
+        }
+    }
+    /// Stage into bounded scratch first: rejection cannot alter the published packet.
+    pub fn prepare(
+        &mut self,
+        f: &Frame,
+        instances: impl IntoIterator<Item = Instance>,
+    ) -> Result<()> {
+        self.scratch.clear();
+        self.keys.clear();
+        for i in instances {
+            ensure!(
+                self.scratch.len() < MAX_HEADS,
+                "signal head capacity exceeded"
+            );
+            ensure!(
+                i.root.iter().flatten().all(|v| v.is_finite()),
+                "nonfinite signal head root"
+            );
+            let m = glam::DMat4::from_cols_array_2d(&i.root);
+            let x = m.x_axis;
+            let z = m.z_axis;
+            ensure!(
+                m.y_axis == glam::DVec4::Y
+                    && x.y == 0.
+                    && x.w == 0.
+                    && z.y == 0.
+                    && z.w == 0.
+                    && m.w_axis.w == 1.
+                    && (x.length_squared() - 1.).abs() < 1e-12
+                    && (z.length_squared() - 1.).abs() < 1e-12
+                    && x.dot(z).abs() < 1e-12
+                    && (x.truncate().cross(glam::DVec3::Y).dot(z.truncate()) - 1.).abs() < 1e-12
+                    && m.w_axis.truncate().abs().max_element() <= 600000.,
+                "signal root must be genuine standing rigid T*Ry"
+            );
+            let origin = m.w_axis.truncate();
+            let mut relative = m;
+            relative.w_axis = (origin - f.eye).extend(1.);
+            let packed = Packed {
+                relative: relative.as_mat4().to_cols_array_2d(),
+                world: origin.as_vec3().extend(1.).to_array(),
+                flags: [u32::from(i.phase.code()), u32::from(i.walk), 0, 0],
+            };
+            self.scratch.push(Tagged {
+                pose: packed,
+                key: i.key,
+                walk: i.walk,
+            });
+            self.keys.push(i.key);
+        }
+        self.keys.sort_unstable();
+        ensure!(
+            !self.keys.windows(2).any(|p| p[0] == p[1]),
+            "duplicate signal head identity"
+        );
+        let cars = self.scratch.iter().filter(|p| !p.walk).count();
+        let mut status = Status {
+            heads: self.scratch.len(),
+            cars,
+            walks: self.scratch.len() - cars,
+            street: f.street,
+            time: f.time,
+            ..Default::default()
+        };
+        self.poses.clear();
+        for walk in [false, true] {
+            for p in self.scratch.iter().filter(|p| p.walk == walk) {
+                if self.poses.len() < 8 {
+                    status.keys[self.poses.len()] = p.key;
+                }
+                self.poses.push(p.pose);
+            }
+        }
+        self.uniform = f.uniform;
+        self.uniform.controls[0] = cars as u32;
+        self.uniform.controls[1] = status.walks as u32;
+        self.camera = f.camera;
+        self.status = status;
+        Ok(())
+    }
+    pub fn cpu_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.scratch.capacity() * size_of::<Tagged>()
+            + self.poses.capacity() * size_of::<Packed>()
+            + self.keys.capacity() * 8
+    }
+}

@@ -39,6 +39,7 @@ pub mod city_cycles;
 pub mod ground_bags;
 mod native_wires;
 pub mod simple_people;
+pub mod signal_heads;
 pub mod stop_signs;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
