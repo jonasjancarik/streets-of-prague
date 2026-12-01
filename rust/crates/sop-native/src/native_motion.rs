@@ -964,6 +964,9 @@ impl NativeMotion {
         if game.body(hit.body).is_some() {
             game.refresh_transform(hit.body, ground)?;
         }
+        if let Some(i) = ai {
+            self.loose[i].vehicle.complete_source_contact_release();
+        }
         self.counters.standing_resolved += 1;
         Ok(())
     }
@@ -1241,6 +1244,19 @@ impl NativeMotion {
                     );
                 }
             }
+        }
+        if detached.is_some() {
+            let v = &mut self.loose[bi.ok_or(Error::Provider)?];
+            // Centre closing can release an actor even when the deepest pair
+            // yields no impulse. Retain its real post-pair pose before sealing
+            // vacancy too; the positive-hit branch already prepared it above.
+            if v.transform.is_none() {
+                v.transform = Some(
+                    presentation::car_transform(&v.vehicle.car, &v.vehicle.support, ground)
+                        .map_err(|_| Error::MissingBody)?,
+                );
+            }
+            v.vehicle.complete_source_contact_release();
         }
         Ok(())
     }

@@ -1,13 +1,16 @@
-//! Cold player-owned cabin admission. This is not a parked/traffic producer and
-//! never turns a detached unknown NPC cabin into a certified empty one.
+//! Cold player-owned cabin admission. Generic detach never proves vacancy;
+//! the separate completed source contact-release path is the only traffic proof.
 use super::*;
 use crate::vehicle::{self, BodyStyle};
 
 impl CityVehicle {
-    /// A genuine source-restored player cabin has no external driver. The proof
+    /// Source-restored player or completed ordinary contact-release cabin. Proof
     /// stays private in the linear owner through entry/exit; no setter exists.
     pub fn has_empty_cabin(&self) -> bool {
-        matches!(self.cabin, CabinProvenance::RestoredPlayer) && self.car.four_wheel().is_some()
+        matches!(
+            self.cabin,
+            CabinProvenance::RestoredPlayer | CabinProvenance::SourceContactReleased
+        ) && self.car.four_wheel().is_some()
     }
     /// Exact profile admission shared by live ownership and cold restore. Sedan
     /// None is an explicit NativeProfile; Van None is its genuine source base

@@ -728,7 +728,7 @@ impl NativeTraffic {
         self.traffic.vehicle_mut(id)
     }
     pub fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
-        self.traffic.detach(id)
+        self.traffic.detach_after_body_contact(id)
     }
     /// Retained pre-controller membership/order, source moving hash then resting
     /// hash. IDs actually retired by this NativeKnownActors step are excluded;
@@ -1725,7 +1725,25 @@ impl NativeTraffic {
                 * std::mem::size_of::<(Option<CityActorId>, u64)>()
     }
     pub fn status(&self) -> serde_json::Value {
+        // Explicit status/capture only, bounded by the existing 1024-agent cap.
+        // Profile support does NOT certify vacancy, support or GPU readiness.
+        let profiles: Vec<_> = self
+            .agents()
+            .iter()
+            .map(|a| {
+                let v = a.vehicle();
+                let p = v.car.four_wheel();
+                serde_json::json!({
+                    "id":v.id(),
+                    "class":p.map(|p|p.class),
+                    "body_style":p.map(|p|p.body_style),
+                    "variant":p.and_then(|p|p.variant.as_ref()),
+                    "supported_player_four_wheel":CityVehicle::supported_player_four_wheel(&v.car),
+                })
+            })
+            .collect();
         serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","full_crowd_population","trams","responders","furniture"],
+            "profiles":profiles,
             "people_snapshot":self.people.len(),"cycles":self.cycle_poses,"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),

@@ -243,13 +243,18 @@ impl SpawnCandidate {
     }
 }
 // Vacancy is provenance, not inferred from loose mode or absent cycle Look.
-// A detached traffic driver is deliberately still unknown to cabin admission.
+// Generic detach stays unknown. Only the completed, checked ordinary contact
+// release can seal the source's driverless loose-car transition.
 #[derive(Clone, Copy, Debug, Default)]
 enum CabinProvenance {
     #[default]
     Unknown,
     RestoredPlayer,
+    ContactReleasePending,
+    SourceContactReleased,
 }
+#[path = "traffic/contact_release.rs"]
+mod contact_release;
 #[path = "traffic/player_factory.rs"]
 mod player_factory;
 
@@ -498,6 +503,8 @@ impl Traffic {
         let mut agent = self.agents.remove(i);
         agent.vehicle.support.grounded = false;
         agent.vehicle.support.road_level = None;
+        // Generic retirement/manual release never certifies a source vacancy.
+        agent.vehicle.cabin = CabinProvenance::Unknown;
         Some(agent.vehicle)
     }
     /// Pure source spawn phase through the last expression before new Car().

@@ -22,7 +22,9 @@ budget or City ID allocation; this does not change the separate live profile che
 used to capture truthful damaged saves.
 
 Vacancy remains private `RestoredPlayer` provenance owned by the linear body lease.
-A detached traffic Van does not become an empty Van. No natural parked-car producer,
+Generic detach does not make a traffic Van empty. The separately qualified completed
+source contact-release transition can establish driverless loose provenance.
+No natural parked-car producer,
 theft, occupant deletion or passenger system is supplied here. The original Hatch
 retains its own body and identity when the restored Van is controlled.
 

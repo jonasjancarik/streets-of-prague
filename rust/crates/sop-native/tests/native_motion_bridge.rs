@@ -242,13 +242,20 @@ fn input<'a>(
 }
 #[test]
 fn actual_native_controller_hash_hands_same_car_to_loose_then_retains_one_render_pose() {
+    ordinary_contact("hatch", 16., 0.3, false);
+}
+#[test]
+fn actual_ordinary_van_contact_release_allows_same_lease_source_approach_only_after_completion() {
+    ordinary_contact("van", 10., 1.4, true);
+}
+fn ordinary_contact(kind: &str, speed: f64, offset: f64, expect_empty: bool) {
     let fixture: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
     let case = fixture["cases"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["kind"] == "hatch" && c["mode"] == "ordinary")
+        .find(|c| c["kind"] == kind && c["mode"] == "ordinary")
         .unwrap();
     let mut g = DriveGraph::default();
     let _batch = g
@@ -282,9 +289,51 @@ fn actual_native_controller_hash_hands_same_car_to_loose_then_retains_one_render
     let original = traffic.poses()[0];
     let id = original.id;
     let paint = original.paint;
+    let status = traffic.status();
+    let row = &status["profiles"][0];
+    let v = traffic.vehicle(id).unwrap();
+    assert_eq!(row["id"], serde_json::to_value(id).unwrap());
+    assert_eq!(
+        row["class"],
+        serde_json::to_value(v.car.four_wheel().unwrap().class).unwrap()
+    );
+    assert_eq!(
+        row["variant"],
+        serde_json::to_value(&v.car.four_wheel().unwrap().variant).unwrap()
+    );
+    assert_eq!(row["supported_player_four_wheel"], expect_empty);
+    if expect_empty {
+        use native_player_vehicle::{Error, NativePlayerVehicle};
+        use sop_core::crowd::Look;
+        let v = traffic.vehicle(id).unwrap();
+        assert!(!v.has_empty_cabin());
+        let mut foot = Game::default();
+        let door = v.car.interaction_geometry.doors[0];
+        [foot.walker.x, foot.walker.y] = v.car.interaction_vehicle().beside(door, 0.55);
+        foot.refresh_support(&Flat);
+        let mut player = NativePlayerVehicle::default();
+        player.prepare_original(&mut foot, &Flat).unwrap();
+        assert_eq!(
+            player
+                .try_interact_loose_with_cabins(
+                    &mut foot,
+                    &mut motion,
+                    &traffic,
+                    &Flat,
+                    &[],
+                    Look::SOURCE_SELF,
+                    &mut |_| true
+                )
+                .unwrap_err(),
+            Error::Occupied
+        );
+        assert!(traffic.vehicle(id).is_some());
+        assert!(motion.loose().is_empty());
+        assert_eq!(motion.reserved_returns(), 0);
+    }
     game.driving = true;
-    game.car = Car::new(original.x - 3.2, original.y - 0.3, 0.);
-    game.car.vx = 16.;
+    game.car = Car::new(original.x - 3.2, original.y - offset, 0.);
+    game.car.vx = speed;
     game.tick(&Flat, Controls::default(), 1. / 60.);
     motion
         .advance_loose_guarded(&Flat, 1. / 60., false)
@@ -320,6 +369,7 @@ fn actual_native_controller_hash_hands_same_car_to_loose_then_retains_one_render
     assert_eq!(pose.paint, paint);
     assert_eq!(bridge.merged_poses(&traffic).count(), 1);
     assert!(motion.events().iter().any(|e| e.detached == Some(id)));
+    assert_eq!(motion.loose()[0].vehicle().has_empty_cabin(), expect_empty);
     assert_eq!(ids.available(), 1023);
     let status = bridge.status(&motion);
     assert!(status["fault"].is_null());
@@ -429,18 +479,120 @@ fn actual_native_controller_hash_hands_same_car_to_loose_then_retains_one_render
     bridge
         .collide(&mut motion, &mut traffic, &mut game, &Flat)
         .unwrap();
+    if expect_empty {
+        use native_player_vehicle::{CabinAction, CabinProgress, Error, NativePlayerVehicle};
+        use sop_core::{crowd::Look, vehicle::FourWheelClass};
+        let vehicle = motion.loose()[0].vehicle();
+        assert_eq!(vehicle.car.four_wheel().unwrap().class, FourWheelClass::Van);
+        assert!(
+            vehicle.car.damage_state().unwrap().blows().is_empty(),
+            "actual oblique source contact needs no deformation bypass"
+        );
+        // Stop the original body with normal Physical inputs before its safe
+        // exit branch. The released actor continues its real loose coast.
+        for _ in 0..180 {
+            if game.car.speed() <= 2. {
+                break;
+            }
+            game.tick(
+                &Flat,
+                Controls {
+                    throttle: -1.,
+                    handbrake: true,
+                    ..Default::default()
+                },
+                1. / 60.,
+            );
+            motion
+                .advance_loose_guarded(&Flat, 1. / 60., false)
+                .unwrap();
+            bridge
+                .step_traffic(
+                    &g,
+                    &Flat,
+                    &mut traffic,
+                    &motion,
+                    &mut input(&game, &edges, &mut offscreen, true),
+                    &mut random,
+                    &mut |_| true,
+                )
+                .unwrap();
+            bridge
+                .collide(&mut motion, &mut traffic, &mut game, &Flat)
+                .unwrap();
+        }
+        assert!(game.interact_quick(&Flat));
+        assert!(!game.driving);
+        // CPU geometry fixture: stand at the ACTUAL released body's authored
+        // driver door. No body/lease/vacancy is spawned, reset or fabricated.
+        let vehicle = motion.loose()[0].vehicle();
+        let door = vehicle.car.interaction_geometry.doors[0];
+        [game.walker.x, game.walker.y] = vehicle.car.interaction_vehicle().beside(door, 0.55);
+        game.walker_support
+            .track(&Flat, game.walker.x, game.walker.y);
+        let mut player = NativePlayerVehicle::default();
+        player.prepare_original(&mut game, &Flat).unwrap();
+        assert_eq!(
+            player
+                .try_interact_loose_with_cabins(
+                    &mut game,
+                    &mut motion,
+                    &traffic,
+                    &Flat,
+                    &[],
+                    Look::SOURCE_SELF,
+                    &mut |_| false
+                )
+                .unwrap_err(),
+            Error::Unready
+        );
+        assert_eq!(motion.loose()[0].vehicle().id(), id);
+        assert_eq!(motion.reserved_returns(), 0);
+        // Owner-only CPU admission; actual GPU/cabin readiness remains the
+        // existing application callback, not a new Ready capability here.
+        let action = player
+            .try_interact_loose_with_cabins(
+                &mut game,
+                &mut motion,
+                &traffic,
+                &Flat,
+                &[],
+                Look::SOURCE_SELF,
+                &mut |_| true,
+            )
+            .unwrap();
+        assert!(matches!(action, CabinAction::Progress(CabinProgress::Entering(x)) if x == id));
+        assert_eq!(player.controlled_key(), native_motion::Key::City(id));
+        assert!(game.boarding.active());
+        assert_eq!(motion.reserved_returns(), 1);
+        assert!(motion.loose().is_empty());
+        assert!(
+            matches!(player.interact_owned_cabin(&mut game, &mut motion, &Flat).unwrap(), CabinAction::Progress(CabinProgress::Returned{id:x,cancelled:true}) if x == id)
+        );
+        assert_eq!(motion.loose()[0].vehicle().id(), id);
+        assert!(motion.loose()[0].vehicle().has_empty_cabin());
+        assert_eq!(motion.reserved_returns(), 0);
+        assert!(ids.is_live(id));
+    }
     drop(motion);
     assert_eq!(ids.available(), 1024);
 }
 #[test]
 fn real_native_ai_impacts_foreground_parked_car_through_the_second_pass() {
+    standing_contact("hatch", false);
+}
+#[test]
+fn actual_ordinary_van_standing_contact_seals_only_completed_same_lease_release() {
+    standing_contact("van", true);
+}
+fn standing_contact(kind: &str, expect_empty: bool) {
     let f: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
     let c = f["cases"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["kind"] == "hatch" && c["mode"] == "ordinary")
+        .find(|c| c["kind"] == kind && c["mode"] == "ordinary")
         .unwrap();
     let mut graph = DriveGraph::default();
     let _batch = graph
@@ -496,6 +648,7 @@ fn real_native_ai_impacts_foreground_parked_car_through_the_second_pass() {
     assert!(!game.car.damage_state().unwrap().undamaged());
     assert_eq!(motion.counters().standing_resolved, 1);
     assert_eq!(motion.loose().len(), 1);
+    assert_eq!(motion.loose()[0].vehicle().has_empty_cabin(), expect_empty);
     assert_eq!(motion.loose()[0].vehicle().id(), p.id);
     assert!(traffic.poses().is_empty());
     assert_eq!(bridge.loose_poses()[0].id, p.id);
