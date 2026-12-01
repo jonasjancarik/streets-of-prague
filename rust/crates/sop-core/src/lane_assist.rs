@@ -20,6 +20,26 @@ pub struct Driver {
     pub wheelbase: f64,
     pub radius: f64,
 }
+/// Source steerGuide.ts aimSteer, before lane-assist junction intent. This
+/// retains only which direction an almost-behind stick was already turning.
+#[derive(Default)]
+pub struct AimSteer {
+    off: f64,
+}
+impl AimSteer {
+    pub fn steer(&mut self, h: f64, v: f64, aim: f64, throttle: f64) -> Result<f64, Error> {
+        if ![h, v, aim, throttle].into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid("driving aim input"));
+        }
+        let back = v < -0.3 || throttle < 0. && v < 0.5;
+        let mut off = turn(h + if back { std::f64::consts::PI } else { 0. }, aim);
+        if off.abs() > 2.6 && self.off != 0. && off.signum() != self.off.signum() {
+            off = -off;
+        }
+        self.off = off;
+        Ok((off * 1.6).clamp(-1., 1.) * if back { -1. } else { 1. })
+    }
+}
 /// Source PhysicalHandling247: same steering travel as ordinary player input.
 /// Pure body-parameter math, also usable by a subsequent Rapier movement owner.
 pub fn steer_for_curvature(
@@ -300,10 +320,9 @@ fn steer(
             player_steer = 0.;
             continue;
         }
-        let target = if left >= look || cursor.next.is_none() {
-            e.path().at(cursor.station + look)
-        } else {
-            cursor.next.as_ref().unwrap().path().at(look - left)
+        let target = match cursor.next.as_ref() {
+            Some(next) if left < look => next.path().at(look - left),
+            _ => e.path().at(cursor.station + look),
         };
         let alpha = turn(car.h, (target.y - car.y).atan2(target.x - car.x));
         let dist = (target.x - car.x).hypot(target.y - car.y);

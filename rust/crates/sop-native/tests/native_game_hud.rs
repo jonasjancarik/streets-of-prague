@@ -43,6 +43,7 @@ fn input() -> Input<'static> {
         actor: Actor::Foot,
         flight: None,
         speed_kmh: 0.,
+        lane_assist: None,
         enter_vehicle: true,
         jobs_available: false,
         streaming: true,
@@ -251,4 +252,32 @@ fn actual_jobs_readiness_changes_only_save_hint_and_invalidates_the_cache() {
             assert_eq!(hud.revision(), before + 2);
         }
     }
+}
+
+#[test]
+fn actual_assist_limit_intent_release_and_cached_rows_keep_player_keys() {
+    let mut hud = State::default();
+    let mut i = Input {
+        lang: Lang::En,
+        actor: Actor::Car,
+        ..input()
+    };
+    let manual = hud.rows(i).to_vec();
+    assert!(manual[1].contains("SHIFT ASSIST"));
+    i.lane_assist = Some((50., 1));
+    let active = hud.rows(i).to_vec();
+    assert!(active[1].contains("LANE ASSIST 50 KM/H") && active[1].contains("LEFT"));
+    assert_eq!(active[2], manual[2]);
+    ALLOCS.with(|v| v.set(Some(0)));
+    for _ in 0..1000 {
+        std::hint::black_box(hud.rows(i));
+    }
+    assert_eq!(ALLOCS.with(|v| v.replace(None).unwrap()), 0);
+    i.lane_assist = Some((30., -1));
+    assert!(hud.rows(i)[1].contains("30 KM/H") && hud.rows(i)[1].contains("RIGHT"));
+    i.lane_assist = None;
+    assert_eq!(hud.rows(i), manual);
+    i.actor = Actor::Foot;
+    assert!(!hud.rows(i)[1].contains("LANE ASSIST"));
+    assert!(hud.rows(i).iter().all(|r| r.chars().count() <= WIDTH));
 }

@@ -53,6 +53,7 @@ mod native_metro_network;
 mod native_metro_trip;
 mod native_metro_arrival;
 mod native_metro_trip_main;
+mod native_lane_assist;
 mod native_metro_main;
 mod native_navigation_io;
 mod native_route_interest;
@@ -570,6 +571,7 @@ struct App {
     metro: Option<native_metro::State>,
     metro_error: Option<String>,
     metro_trip: native_metro_trip::State,
+    lane_assist: native_lane_assist::State,
     signal_head_source_error: Option<String>,
     signal_head_view_error: Option<String>,
     signal_head_placement: Option<native_signal_placement::State>,
@@ -1784,6 +1786,7 @@ impl App {
         self.photo.reset_on_commit();
         self.scene_epoch = epoch;
         self.metro_trip.reset_scene(epoch);
+        self.lane_assist.reset();
         self.physics.reset();
         self.controlled_appearance = appearance;
         self.controlled_view = controlled_view;
@@ -1872,6 +1875,7 @@ impl App {
         self.follow_error = None;
         self.scene_epoch = next_epoch;
         self.metro_trip.rebind(next_epoch);
+        self.lane_assist.reset();
         self.physics.reset();
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
@@ -2422,6 +2426,11 @@ impl App {
                 .prepare_boarding_step(&self.game, motion)
                 .map_err(|e| anyhow::anyhow!("cabin step: {e:?}"))?;
         }
+        // Source Shift assist filters ordinary input immediately before the SAME mover.
+        let assist_body=self.car_key();
+        let ctl=if let Some(stream)=&self.streaming {
+            self.lane_assist.filter(Some((&stream.navigation,&stream.coverage)),&self.game,assist_body,ctl)
+        }else{self.lane_assist.filter(None,&self.game,assist_body,ctl)};
         self.game.tick_with_options(&world, ctl, dt, play_options);
         if self.options.rapier_r1 {native_physics_host::initialize_driven_original(&self.player_vehicle,&mut self.game,&world)?;}
         // Bind genuine notifications to the occupied actor before a fall/exit
@@ -4368,6 +4377,7 @@ impl App {
         };
         record["photo"]=self.photo_status();
         record["metro_trip"]=self.metro_trip_status();
+        record["lane_assist"]=self.lane_assist.status();
         record["camera"] = serde_json::json!({"eye":camera.eye,"target":camera.target,"up":camera.up,"fov":camera.fov,"near":camera.near});
         record["size"] = serde_json::json!([width, height]);
         record["frames"] = self.frames.into();
@@ -5194,7 +5204,7 @@ impl App {
             steer:(self.keys.contains(&KeyCode::KeyA) || self.keys.contains(&KeyCode::ArrowLeft)) as u8 as f64
                 -(self.keys.contains(&KeyCode::KeyD) || self.keys.contains(&KeyCode::ArrowRight)) as u8 as f64,
             handbrake:self.game.driving && self.keys.contains(&KeyCode::Space),
-            run:self.keys.contains(&KeyCode::ShiftLeft), jump:self.input.jump, ..Default::default()
+            run:self.keys.contains(&KeyCode::ShiftLeft) || self.keys.contains(&KeyCode::ShiftRight), jump:self.input.jump, ..Default::default()
         });
     }
     fn mission_dialog_key(&mut self,key:native_mission_dialog::Key)->Result<bool> {
@@ -5916,6 +5926,7 @@ impl App {
                 actor,
                 flight: g.walker.flight.map(|f| f.open),
                 speed_kmh: c.speed() * 3.6,
+                lane_assist: self.lane_assist.hint(),
                 enter_vehicle: self.options.cycles,
                 streaming: self.streaming.is_some(),
                 view: g.view,
@@ -6128,6 +6139,7 @@ impl App {
         if value.get("game").is_some() {
             value["photo"] = self.photo_status();
             value["metro_trip"] = self.metro_trip_status();
+            value["lane_assist"] = self.lane_assist.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
                 "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true});
@@ -8521,6 +8533,7 @@ fn main() -> Result<()> {
         metro: None,
         metro_error: None,
         metro_trip: Default::default(),
+        lane_assist: Default::default(),
         signal_head_source_error: None,
         signal_head_view_error: None,
         signal_head_placement: None,

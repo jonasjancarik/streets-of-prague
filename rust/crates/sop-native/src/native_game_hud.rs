@@ -73,6 +73,8 @@ pub struct Input<'a> {
     /// Actual walker flight.open; None means no actual flight.
     pub flight: Option<bool>,
     pub speed_kmh: f64,
+    /// Actual last controller output: source speed limit and latched turn.
+    pub lane_assist: Option<(f64, i8)>,
     pub enter_vehicle: bool,
     /// Actual host readiness for ordinary J jobs. False preserves the base HUD.
     pub jobs_available: bool,
@@ -161,6 +163,7 @@ struct Key {
     actor: Actor,
     flight: Option<bool>,
     speed: Number,
+    lane_assist: Option<(Number, i8)>,
     enter_vehicle: bool,
     jobs_available: bool,
     streaming: bool,
@@ -206,6 +209,9 @@ impl State {
             } else {
                 input.speed_kmh
             }),
+            lane_assist: input
+                .lane_assist
+                .map(|(limit, intent)| (Number::new(limit), intent)),
             enter_vehicle: input.enter_vehicle,
             jobs_available: input.jobs_available,
             streaming: input.streaming,
@@ -284,6 +290,31 @@ impl State {
                 ),
             },
         });
+        if k.actor == Actor::Car && k.streaming {
+            self.lines[1].clear();
+            if let Some((limit, intent)) = k.lane_assist {
+                write!(
+                    self.lines[1],
+                    "{} {limit} KM/H  W/S {}  A/D {}{}",
+                    t("LANE ASSIST", "ASISTENT"),
+                    t("SPEED", "RYCHLOST"),
+                    t("TURN", "ODBOCIT"),
+                    if intent > 0 {
+                        if cs { " VLEVO" } else { " LEFT" }
+                    } else if intent < 0 {
+                        if cs { " VPRAVO" } else { " RIGHT" }
+                    } else {
+                        ""
+                    }
+                )
+                .unwrap();
+            } else {
+                self.lines[1].push_str(t(
+                    "W/S DRIVE  A/D STEER  SPACE BRAKE  SHIFT ASSIST",
+                    "W/S JÍZDA A/D ŘÍZENÍ MEZERNÍK RUČNÍ BRZDA SHIFT ASISTENT",
+                ));
+            }
+        }
         if k.flight.is_some() {
             self.lines[2].push_str(t("P PAUSE   R RESET", "P PAUZA   R OBNOVIT"));
         } else if matches!(k.actor, Actor::Bike | Actor::Moto) {
