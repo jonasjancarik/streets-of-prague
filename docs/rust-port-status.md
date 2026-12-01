@@ -68,6 +68,15 @@ at `1796145289368-30240`: raw linear mask/mip sRGB target mismatch, fallback
 walls retained. The corrected format leaf `653889da` is integrated for a new
 immutable candidate and visible repeat; the failed evidence remains unchanged.
 
+The corrected [masonry route](rust-native-masonry.md#connected-visual-and-playable-qualification-1-december)
+now passes at `1796145834201-46044` on the same frozen `4abd7102` after an
+observer-only heading-restoration fix. Real street-level walls,9 Eye masonry
+draws/0 fallback, normal overview exclusion, GPU recovery and the full
+walking/Physical2_1→2_2/return/save/fresh route pass with zero collisions.
+Eight selected views were reviewed. Commands run about9.4×; far coarse facades,
+local lighting/shadows, cockpit framing, audio/performance and full-stage gates
+remain open. The intervening failed heading-observer receipt is preserved too.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and

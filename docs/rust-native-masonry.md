@@ -99,3 +99,34 @@ real walker and the observer returned to TPV without restoring that heading. The
 observer now retains the original heading, restores it using actual foot-eye
 orbit plus ordinary steps, and asserts both heading and position before the
 established forward-walk/boarding route. It never writes an actor pose.
+
+## Connected visual and playable qualification, 1 December
+
+Receipt `docs/evidence/rust-playable-route/1796145834201-46044` completes on
+the same immutable `4abd7102` executable (source `653889da`), with the corrected
+heading observer. Actual kind0 walls render in TPV and at pedestrian Eye height:
+the Eye capture submits9 masonry draws and0 fallback draws. Normal100m overhead
+submits0 fine masonry draws. The source bank reports81 resident chunks,
+4,718,616 retained CPU bytes and6,291,448 mask GPU bytes, with no material error.
+
+GPU recreation retains the same CPU source and reinstalls the material before
+the next reviewed street view. Ordinary walking, timed Hatch entry, the Physical
+drive across2_1/2_2, return/exit, F10 settings, save and fresh-process resume all
+complete with zero route collisions. Eight selected material TPV/Eye/overhead,
+GPU-recreated, driving, return and resumed views were reviewed. Close wall
+modules, texture scale and relief are readable without missing walls or visible
+material seams in these views. Far coarse facades, incomplete local lamps/
+shadows and the existing close Hatch cockpit framing remain explicit limits;
+this bounded slice does not close full visual parity.
+
+The native feature/all-target Clippy command exits0, with its existing unused
+optional-Rapier manifest warning while Main has no live R1 consumer. Default
+release build and shared App/Render Wasm checks pass. Fixed1/60s commands cover
+212.35 simulated seconds in22.651 command-wall seconds (about9.4×), excluding
+startup/capture overhead. Muted correctness does not qualify audio, frame times,
+other devices or Rapier. Both earlier failed receipts remain unchanged.
+
+The subsequent observer-evidence-only commit retains the source audit, observer
+hash and returned heading/position receipt in future result/last JSON. It was
+not part of this already-completed run; the individual capture metadata above
+is the retained material/draw proof for this receipt.
