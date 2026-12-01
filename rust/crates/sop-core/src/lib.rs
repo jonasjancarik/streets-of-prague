@@ -7,6 +7,7 @@ pub mod damage;
 pub mod driving;
 pub mod flight;
 pub mod follow_camera;
+pub mod foot_courier;
 pub mod health;
 pub mod interaction;
 pub mod money;

@@ -1,0 +1,42 @@
+# Pedestrian Courier connection
+
+This slice connects the Source `src/footCourier.ts::courierWalk` and
+`src/missions.ts::handParcel` branch of the existing Courier job. It adds no
+movement controller or new job family. The native application still uses
+Physical as its only selectable handling mode.
+
+The first prerequisite, `sop_core::foot_courier::plan`, accepts the actual
+`WalkGraph`, the complete ordered `near(me,30)` query, the real walker point,
+and required fallible access/name/RNG providers. Edge identity is deduplicated
+before stable nearest sorting; foreign and retired query edges are refused.
+It preserves Source ground-edge filtering, start access, contact side order and
+three standing-room tests, adjacency order and preference for footpaths, four
+attempts, 64-edge loop guard and Source RNG consumption. Output retains actual
+sender/recipient names, points and travelled delivery distance. The randomized
+85–140m value is a minimum interval, not an upper bound on the returned distance;
+the actual subsequent valid contact determines pay and deadline.
+
+The operation reserves 2MiB temporary scratch and the bounded complete output
+on the same graph memory budget. It caps the complete near query and adjacency
+scratch at 16,384 entries, names at 4KiB each and work at 100,000 visits. Whole
+input refusal never truncates the Source choices. A required native preflight
+checks genuine owned local coverage before Source access or RNG; its radius is
+Source 200m contact travel +30m start projection plus actual graph-side offset
+and standing room. This is a readiness check, not a geometry substitute. A
+fully evaluated null result is distinct from missing coverage and allows the
+Source classic recipe fallback. A complete query with no eligible start needs
+neither World access nor RNG.
+
+Native connection remains pending: same-Crowd protected capacity and real
+sender/recipient construction, retained `courierLook`, exact stationary Flee
+intent, ordinary E handoff before bag/car interaction, shared parcel overlay,
+recipe-specific one-line briefing, and sealed mission receipts. The existing
+classic Courier remains unchanged by the planner prerequisite. Actual native
+admission must not be enabled merely because this helper compiles.
+
+The intended ordinary check uses a genuine same-map foot save, Eye view,
+J/accept/one-line briefing, actual walking directions to the sender, E pickup,
+the real connected neighbourhood walk and recipient E. It then verifies the
+existing Source Courier reward/reputation/save path, cancellation, pause and
+GPU recovery. The integration owner performs the game/device run; no visual,
+performance, stage or release qualification follows from the CPU helper checks.
