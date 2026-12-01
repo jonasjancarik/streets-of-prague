@@ -99,3 +99,22 @@ the real connected neighbourhood walk and recipient E. It then verifies the
 existing Source Courier reward/reputation/save path, cancellation, pause and
 GPU recovery. The integration owner performs the game/device run; no visual,
 performance, stage or release qualification follows from the CPU helper checks.
+
+`native_foot_courier::plan` is the synchronous native planning handoff: the
+actual Navigation, Coverage, Ground, Game and shared RNG are borrowed for one
+call. It obtains the complete Source near(30) once and pins that graph revision.
+Only plan creation constructs StreetNames from actual drive raw objects followed
+by walk raw objects; unnamed contacts use the real names.at(x,y,35), including
+genuine None. Updates and HUD proximity never rebuild that index or scan graphs.
+All name/query/planner storage contends with the same 128MiB GraphBudget.
+The native name snapshot limits build work to 20M and each query to 2M;
+planner and native clearance each retain their existing 100k work caps.
+
+Before Source RNG, the planner checks real native World readiness across its
+conservative contact rectangle and complete metadata coverage including the 35m
+name radius. The rectangle must fit the current actor's adjacent tile envelope;
+this adds no far terrain demand. Missing owners are Unready, not classic fallback.
+Only a fully evaluated null recipe permits that fallback. Unexpected missing
+support after actual random draws is a partial-effect Invalid error, avoiding a
+silent retry/reroll. These are NativeKnown support/collision checks, not a claim
+of complete Source effective-ground/fence/country parity.
