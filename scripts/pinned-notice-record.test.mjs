@@ -140,7 +140,14 @@ test('rejects malformed objects and arrays', () => {
   rejects((i) => { i.files = new Array(1); }, /files\[0\] must be a plain object/);
   rejects((i) => { i.packages[0].vcsInfo = JSON.stringify(i.packages[0].vcsInfo); }, /vcsInfo must be a plain object/);
   rejects((i) => { i.packages[0].vcsInfo.git = [COMMIT]; }, /vcsInfo\.git must be a plain object/);
-  rejects((i) => { delete i.packages[0].vcsInfo.path_in_vcs; }, /path_in_vcs must be a string/);
+});
+
+test('preserves an absent legacy package path as unknown, distinct from root', () => {
+  const input = fixture();
+  delete input.packages[0].vcsInfo.path_in_vcs;
+  assert.equal(createPinnedNoticeRecord(input).packages[0].pathInVcs, null);
+  assert.equal(createPinnedNoticeRecord(fixture()).packages[0].pathInVcs, '');
+  rejects((i) => { i.packages[0].vcsInfo.path_in_vcs = null; }, /path_in_vcs must be a string/);
 });
 
 const UNSAFE_PATHS = ['/LICENSE', '../LICENSE', 'docs/../LICENSE', './LICENSE', 'docs//LICENSE', 'docs/', 'docs\\LICENSE', 'C:/LICENSE', 'docs/a:b', 'LICENSE\n', 'LICENSE\u0000', 'docs/LICENSE.', 'docs/ LICENSE', 'docs/LICENS\u00c9', '...'];

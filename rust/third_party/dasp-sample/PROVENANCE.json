@@ -1,0 +1,30 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/rustaudio/sample",
+  "commit": "97c3bb9b2363c0b46ac1633858bf1054fd02a980",
+  "packages": [
+    {
+      "name": "dasp_sample",
+      "version": "0.11.0",
+      "lockedArchiveSha256": "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f",
+      "pathInVcs": null,
+      "vcsDirty": null
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE-MIT",
+      "bytes": 1087,
+      "sha256": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0",
+      "url": "https://raw.githubusercontent.com/rustaudio/sample/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-MIT"
+    },
+    {
+      "path": "LICENSE-APACHE",
+      "bytes": 561,
+      "sha256": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512",
+      "url": "https://raw.githubusercontent.com/rustaudio/sample/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-APACHE"
+    }
+  ],
+  "verification": "Published .crate archives were rehashed against Cargo.lock before extracting their own VCS metadata and repository URL. Original upstream file bytes were fetched over HTTPS at those exact commits and hashed verbatim. Absent path_in_vcs and dirty flags remain unknown (null); no pristine-source claim is made.",
+  "scope": "Original upstream project text supplement. Historical missing-installed-text findings and frozen packages stay unchanged. Corresponding source, source-file/vendored notices, linked-binary contents and complete release review remain separate."
+}

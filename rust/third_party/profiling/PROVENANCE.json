@@ -1,0 +1,37 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/aclysma/profiling",
+  "commit": "8271551172eb6fa4cba47369aedd93790c623df9",
+  "packages": [
+    {
+      "name": "profiling-procmacros",
+      "version": "1.0.18",
+      "lockedArchiveSha256": "4488a4a36b9a4ba6b9334a32a39971f77c1436ec82c38707bce707699cc3bbcb",
+      "pathInVcs": "profiling-procmacros",
+      "vcsDirty": null
+    },
+    {
+      "name": "profiling",
+      "version": "1.0.18",
+      "lockedArchiveSha256": "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5",
+      "pathInVcs": "profiling",
+      "vcsDirty": null
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE-MIT",
+      "bytes": 1093,
+      "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333",
+      "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT"
+    },
+    {
+      "path": "LICENSE-APACHE",
+      "bytes": 10818,
+      "sha256": "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551",
+      "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE"
+    }
+  ],
+  "verification": "Published .crate archives were rehashed against Cargo.lock before extracting their own VCS metadata and repository URL. Original upstream file bytes were fetched over HTTPS at those exact commits and hashed verbatim. Absent path_in_vcs and dirty flags remain unknown (null); no pristine-source claim is made.",
+  "scope": "Original upstream project text supplement. Historical missing-installed-text findings and frozen packages stay unchanged. Corresponding source, source-file/vendored notices, linked-binary contents and complete release review remain separate."
+}

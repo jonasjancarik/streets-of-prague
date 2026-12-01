@@ -205,3 +205,40 @@ or repository discovery; caller-supplied matching checksum strings alone cannot
 establish authenticity. Root separately computed those actual archive/file hashes.
 The affected package build/verify/tamper scenario passes with the added closure;
 no Rust dependencies, game runtime or frozen executable changed.
+
+## Combined original upstream supplements, 1 December
+
+Future native packages now retain 28 additional original-text/provenance files
+(151,279 bytes) for eight upstream projects: dasp/sample, gl_generator,
+khronos_api, meshopt-rs, profiling, rspirv, Symphonia and rstar. They cover the
+other 17 packages in the recorded feature-aware missing-installed-text list;
+the existing GilRs, Rapier and Parry supplements remain intact. Each published
+archive was rehashed against the current Cargo.lock before its own VCS metadata
+was extracted. Original files were downloaded at those exact commits and hashed
+verbatim. New files are under `rust/third_party/<project>/`; each project's
+`PROVENANCE.json` records its actual archive identities, file URLs and hashes.
+Examples include original [Symphonia LICENSE](https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE)
+and [meshopt-rs licenses](https://github.com/gwihlidal/meshopt-rs/tree/67c589e166a41be6f7e1e41360ecd7cb02f0b9c9).
+
+Three vendor supplements additionally retain original meshoptimizer, ANGLE and
+SPIRV-Headers texts, including the latter's referenced MIT and CC-BY files.
+Their `VENDORED-PROVENANCE.json` records the exact parent Git tree and verified
+submodule path/mode/commit before original vendor bytes were collected. This is
+not proof that every published source file equals its upstream submodule.
+Original text bytes have explicit Git `-text` attributes; JSON provenance uses LF.
+
+Claude CLI Opus high, resolved `claude-opus-5-5`, researched the public upstream
+locations for fifteen releases with WebFetch only. It received public release
+metadata, no private repository context or local tools. Root independently
+verified/archive-hashed the results, added actual profiling-procmacros and rstar
+records and verified the three public Git submodule links. Old Cargo VCS metadata
+may omit `path_in_vcs`; the helper now records unknown as null, distinct from an
+explicit empty repository-root path. An absent dirty flag also remains null.
+
+The original twenty missing-installed-text findings remain unchanged: manual
+upstream supplements do not rewrite those frozen inventories. Other in-file
+Khronos registry/generated-source notices, corresponding-source/distribution
+requirements, exact linked-binary contents and complete release review remain
+open. No full compliance or release claim follows from this collection. The
+eleven focused provenance checks and affected package build/verify/tamper scenario
+pass; no Rust rebuild, full game lifecycle or replacement ZIP is needed for it.

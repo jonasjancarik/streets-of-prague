@@ -108,7 +108,11 @@ export function createPinnedNoticeRecord(input, options = {}) {
     if (Object.hasOwn(git, 'dirty') && typeof dirty !== 'boolean') {
       fail(`${label}.vcsInfo.git.dirty must be a boolean when present`);
     }
-    const pathInVcs = safePath(own(vcs, 'path_in_vcs'), `${label}.vcsInfo.path_in_vcs`, true);
+    // Older published Cargo VCS records omit the package subdirectory. Unknown
+    // is not evidence that the crate came from the repository root.
+    const pathInVcs = Object.hasOwn(vcs, 'path_in_vcs')
+      ? safePath(own(vcs, 'path_in_vcs'), `${label}.vcsInfo.path_in_vcs`, true)
+      : null;
     // Absent dirty is reported as null, never upgraded to a pristine-source claim.
     return { name, version, lockedArchiveSha256: locked, pathInVcs, vcsDirty: typeof dirty === 'boolean' ? dirty : null };
   });

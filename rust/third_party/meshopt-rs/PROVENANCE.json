@@ -1,0 +1,30 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/gwihlidal/meshopt-rs",
+  "commit": "67c589e166a41be6f7e1e41360ecd7cb02f0b9c9",
+  "packages": [
+    {
+      "name": "meshopt",
+      "version": "0.7.0",
+      "lockedArchiveSha256": "a403c16e3ca5752600e1d4c5ba3ba2a6496f407ded66e767f05279514363f461",
+      "pathInVcs": "",
+      "vcsDirty": null
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE-MIT",
+      "bytes": 1071,
+      "sha256": "a8c45859b6a02f502545f33d1973e2d5a3a1b0e8b2beeb8f80a5e42c9a523267",
+      "url": "https://raw.githubusercontent.com/gwihlidal/meshopt-rs/67c589e166a41be6f7e1e41360ecd7cb02f0b9c9/LICENSE-MIT"
+    },
+    {
+      "path": "LICENSE-APACHE",
+      "bytes": 11357,
+      "sha256": "dcea10c83f859de2ef34b6c52ff9f6c1fbd551cdc317048dd6ee3c3d5ddc859c",
+      "url": "https://raw.githubusercontent.com/gwihlidal/meshopt-rs/67c589e166a41be6f7e1e41360ecd7cb02f0b9c9/LICENSE-APACHE"
+    }
+  ],
+  "verification": "Published .crate archives were rehashed against Cargo.lock before extracting their own VCS metadata and repository URL. Original upstream file bytes were fetched over HTTPS at those exact commits and hashed verbatim. Absent path_in_vcs and dirty flags remain unknown (null); no pristine-source claim is made.",
+  "scope": "Original upstream project text supplement. Historical missing-installed-text findings and frozen packages stay unchanged. Corresponding source, source-file/vendored notices, linked-binary contents and complete release review remain separate."
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/brendanzab/gl-rs",
+  "commit": "f150967b1c44ae888e6676f93f639ebc82771bdc",
+  "packages": [
+    {
+      "name": "khronos_api",
+      "version": "3.1.0",
+      "lockedArchiveSha256": "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc",
+      "pathInVcs": null,
+      "vcsDirty": null
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/brendanzab/gl-rs/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE"
+    }
+  ],
+  "verification": "Published .crate archives were rehashed against Cargo.lock before extracting their own VCS metadata and repository URL. Original upstream file bytes were fetched over HTTPS at those exact commits and hashed verbatim. Absent path_in_vcs and dirty flags remain unknown (null); no pristine-source claim is made.",
+  "scope": "Original upstream project text supplement. Historical missing-installed-text findings and frozen packages stay unchanged. Corresponding source, source-file/vendored notices, linked-binary contents and complete release review remain separate."
+}

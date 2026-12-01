@@ -1,0 +1,25 @@
+{
+  "schema": "sop-vendored-upstream-notice-supplement/1",
+  "sourceParent": {
+    "repository": "https://github.com/gwihlidal/meshopt-rs",
+    "commit": "67c589e166a41be6f7e1e41360ecd7cb02f0b9c9",
+    "path": "vendor",
+    "mode": "160000",
+    "treeUrl": "https://api.github.com/repos/gwihlidal/meshopt-rs/git/trees/67c589e166a41be6f7e1e41360ecd7cb02f0b9c9?recursive=1",
+    "treeBytes": 13426,
+    "treeSha256": "83af0e4d60cde28b6f1ac2ff83f86fd7ee8161a140903473e4db2e6764032936"
+  },
+  "repository": "https://github.com/zeux/meshoptimizer",
+  "commit": "9e1f07b159d3cb777f1c67ed31fc11fd117986f4",
+  "files": [
+    {
+      "path": "LICENSE.md",
+      "localFile": "meshoptimizer-LICENSE.md",
+      "bytes": 1079,
+      "sha256": "f03037ca7bad1e3eb7f4a63fa6084a8baabd5ba30d3c239a9a7f35705d873e26",
+      "url": "https://raw.githubusercontent.com/zeux/meshoptimizer/9e1f07b159d3cb777f1c67ed31fc11fd117986f4/LICENSE.md"
+    }
+  ],
+  "verification": "Original parent commit recursive Git tree was fetched and its exact gitlink mode/type/commit verified before original vendor license bytes were downloaded and hashed. This establishes an upstream supplement, not equivalence of every published crate source file to that submodule.",
+  "scope": "Historical missing-installed-text findings remain unchanged. Other vendored/generated source-file notices, corresponding-source and release review remain open."
+}

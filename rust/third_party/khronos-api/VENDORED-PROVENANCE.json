@@ -1,0 +1,25 @@
+{
+  "schema": "sop-vendored-upstream-notice-supplement/1",
+  "sourceParent": {
+    "repository": "https://github.com/brendanzab/gl-rs",
+    "commit": "f150967b1c44ae888e6676f93f639ebc82771bdc",
+    "path": "khronos_api/api_angle",
+    "mode": "160000",
+    "treeUrl": "https://api.github.com/repos/brendanzab/gl-rs/git/trees/f150967b1c44ae888e6676f93f639ebc82771bdc?recursive=1",
+    "treeBytes": 21728,
+    "treeSha256": "34ec9b22b326ed2a957f9257aeeb2ef3e2835cd1d42e8684ac32820c1e3dfcd2"
+  },
+  "repository": "https://github.com/google/angle",
+  "commit": "7403dd2cd3764fe96660fe09892e764e9ae1dbca",
+  "files": [
+    {
+      "path": "LICENSE",
+      "localFile": "angle-LICENSE",
+      "bytes": 1643,
+      "sha256": "bf4da21bd20bcfb5b60b7ecc67fa864a79be049e21d6178076887f178dd6c71a",
+      "url": "https://raw.githubusercontent.com/google/angle/7403dd2cd3764fe96660fe09892e764e9ae1dbca/LICENSE"
+    }
+  ],
+  "verification": "Original parent commit recursive Git tree was fetched and its exact gitlink mode/type/commit verified before original vendor license bytes were downloaded and hashed. This establishes an upstream supplement, not equivalence of every published crate source file to that submodule.",
+  "scope": "Historical missing-installed-text findings remain unchanged. Other vendored/generated source-file notices, corresponding-source and release review remain open."
+}

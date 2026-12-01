@@ -1,0 +1,39 @@
+{
+  "schema": "sop-vendored-upstream-notice-supplement/1",
+  "sourceParent": {
+    "repository": "https://github.com/gfx-rs/rspirv",
+    "commit": "8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4",
+    "path": "autogen/external/SPIRV-Headers",
+    "mode": "160000",
+    "treeUrl": "https://api.github.com/repos/gfx-rs/rspirv/git/trees/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4?recursive=1",
+    "treeBytes": 24589,
+    "treeSha256": "b370d17fede5eb040594790a2533e19ecea5786f41d400178ab633dc0371f14a"
+  },
+  "repository": "https://github.com/KhronosGroup/SPIRV-Headers",
+  "commit": "04f10f650d514df88b76d25e83db360142c7b174",
+  "files": [
+    {
+      "path": "LICENSE",
+      "localFile": "spirv-headers-LICENSE",
+      "bytes": 23503,
+      "sha256": "ea43b1de38a6f90c488800d66dec1ed671e68cda530266bc96951fb5b6307613",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/04f10f650d514df88b76d25e83db360142c7b174/LICENSE"
+    },
+    {
+      "path": "LICENSES/MIT.txt",
+      "localFile": "spirv-headers-MIT.txt",
+      "bytes": 1087,
+      "sha256": "6d7c9e9d7d12c8d3753bdb24417b84819ba4d6c2f025c37948113d86dc81eef9",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/04f10f650d514df88b76d25e83db360142c7b174/LICENSES/MIT.txt"
+    },
+    {
+      "path": "LICENSES/CC-BY-4.0.txt",
+      "localFile": "spirv-headers-CC-BY-4.0.txt",
+      "bytes": 17023,
+      "sha256": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/04f10f650d514df88b76d25e83db360142c7b174/LICENSES/CC-BY-4.0.txt"
+    }
+  ],
+  "verification": "Original parent commit recursive Git tree was fetched and its exact gitlink mode/type/commit verified before original vendor license bytes were downloaded and hashed. This establishes an upstream supplement, not equivalence of every published crate source file to that submodule.",
+  "scope": "Historical missing-installed-text findings remain unchanged. Other vendored/generated source-file notices, corresponding-source and release review remain open."
+}

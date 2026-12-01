@@ -1,0 +1,24 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://github.com/gfx-rs/rspirv",
+  "commit": "8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4",
+  "packages": [
+    {
+      "name": "spirv",
+      "version": "0.4.0+sdk-1.4.341.0",
+      "lockedArchiveSha256": "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f",
+      "pathInVcs": "spirv",
+      "vcsDirty": null
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE"
+    }
+  ],
+  "verification": "Published .crate archives were rehashed against Cargo.lock before extracting their own VCS metadata and repository URL. Original upstream file bytes were fetched over HTTPS at those exact commits and hashed verbatim. Absent path_in_vcs and dirty flags remain unknown (null); no pristine-source claim is made.",
+  "scope": "Original upstream project text supplement. Historical missing-installed-text findings and frozen packages stay unchanged. Corresponding source, source-file/vendored notices, linked-binary contents and complete release review remain separate."
+}
