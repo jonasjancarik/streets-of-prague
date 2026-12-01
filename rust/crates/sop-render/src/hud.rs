@@ -290,6 +290,7 @@ fn ascii_glyph(c: char) -> [u8; 7] {
         '-' => [0, 0, 0, 31, 0, 0, 0],
         '.' => [0, 0, 0, 0, 0, 6, 6],
         ':' => [0, 6, 6, 0, 6, 6, 0],
+        '>' => [16, 8, 4, 2, 4, 8, 16],
         _ => [0; 7],
     }
 }
@@ -301,14 +302,14 @@ mod tests {
 
     #[test]
     fn preexisting_glyphs_preserve_both_original_snapshots() {
-        // Captured before adding accents, retention or the newly visible percent.
-        // Keep the old blank percent cell in this frozen compatibility fixture.
+        // Captured before accents, retention, percent and the menu cursor.
+        // Keep their old blank cells in this frozen compatibility fixture.
         assert_ne!(glyph('%').body, [0; 7]);
         let cases = [
             (
                 vec![
                     (0u8..=127)
-                        .map(|c| if c == b'%' { ' ' } else { char::from(c) })
+                        .map(|c| if matches!(c, b'%' | b'>') { ' ' } else { char::from(c) })
                         .collect::<String>(),
                 ],
                 5772,
