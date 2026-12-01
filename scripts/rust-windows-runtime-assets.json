@@ -150,7 +150,10 @@
     { "from": "rust/third_party/chromium/canvas-path-LICENSE", "to": "licences/chromium-canvas-path-LICENSE.txt" },
     { "from": "rust/third_party/skia/LICENSE", "to": "licences/skia-LICENSE.txt" },
     { "from": "rust/third_party/three/LICENSE", "to": "licences/three-third-party-LICENSE.txt" },
-    { "from": "rust/third_party/v8/LICENSE", "to": "licences/v8-LICENSE.txt" }
+    { "from": "rust/third_party/v8/LICENSE", "to": "licences/v8-LICENSE.txt" },
+    {"from":"rust/third_party/gilrs/LICENSE-MIT","to":"licences/gilrs-LICENSE-MIT"},
+    {"from":"rust/third_party/gilrs/LICENSE-APACHE","to":"licences/gilrs-LICENSE-APACHE"},
+    {"from":"rust/third_party/gilrs/PROVENANCE.json","to":"licences/gilrs-PROVENANCE.json"}
   ],
   "publicLicenceFiles": ["audio/SOURCES.md", "rocketbox/LICENSE.md"]
 }

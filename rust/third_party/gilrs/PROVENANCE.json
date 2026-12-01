@@ -1,0 +1,15 @@
+{
+  "schema": "sop-upstream-notice-supplement/1",
+  "repository": "https://gitlab.com/gilrs-project/gilrs",
+  "commit": "07e286e24b046cf39e5c367daa2770b805a64692",
+  "packages": [
+    {"name":"gilrs","version":"0.11.2","lockedArchiveSha256":"902fb00d3f6398e635be22e5c837b303c501835cca7ac11a47bba138f7aafdd8","pathInVcs":"gilrs"},
+    {"name":"gilrs-core","version":"0.6.8","lockedArchiveSha256":"dc7f0ce6237abcc0523f2a5502b1e3fe5802daaae47ac14e166fe49551301ea9","pathInVcs":"gilrs-core"}
+  ],
+  "verification": "Cached published .crate archive SHA-256 values were checked against Cargo.lock. Each archive's .cargo_vcs_info.json names this exact upstream commit and package path. Original upstream root license bytes were fetched over HTTPS at that commit; no text was synthesized from Cargo license expressions.",
+  "files": [
+    {"path":"LICENSE-MIT","bytes":1091,"sha256":"74497fa3c93ebb5ec32d85de117469cb3fab3276f7c02426f14c0f19f31f4424","url":"https://gitlab.com/gilrs-project/gilrs/-/raw/07e286e24b046cf39e5c367daa2770b805a64692/LICENSE-MIT"},
+    {"path":"LICENSE-APACHE","bytes":10847,"sha256":"a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2","url":"https://gitlab.com/gilrs-project/gilrs/-/raw/07e286e24b046cf39e5c367daa2770b805a64692/LICENSE-APACHE"}
+  ],
+  "scope": "Supplemental original GilRs project texts. Existing SDL_GameControllerDB and other copied dependency notices remain separate. This does not certify complete license compliance or replace any frozen inventory/missing-installed-text finding. The existing 564d ZIP is unchanged; future packages include this supplement through runtime-assets licenceFiles."
+}

@@ -121,3 +121,28 @@ source obligations (including corresponding source/build/install information),
 toolchain/runtime redistribution and final binary dependency qualification
 remain release gates. The output records these gaps and makes no compliance or
 completed-release claim.
+
+## Pinned GilRs supplement, 1 December
+
+The installed `gilrs-core` 0.6.8 archive omits project license text. The installed
+`gilrs` 0.11.2 notice scan finds its nested SDL_GameControllerDB notice, which does
+not itself supply the GilRs project texts. Original GilRs root
+[MIT](https://gitlab.com/gilrs-project/gilrs/-/raw/07e286e24b046cf39e5c367daa2770b805a64692/LICENSE-MIT)
+and [Apache](https://gitlab.com/gilrs-project/gilrs/-/raw/07e286e24b046cf39e5c367daa2770b805a64692/LICENSE-APACHE)
+files are now retained verbatim under `rust/third_party/gilrs/`, with a separate
+`PROVENANCE.json`. Both published `.crate` archives were hashed against their
+locked checksums; each archive's own `.cargo_vcs_info.json` identifies the same
+exact upstream commit and package subdirectory. File byte counts and SHA-256
+are recorded and checked. No text was generated from a license expression.
+
+Future package builds copy both original texts and provenance through the
+existing `licenceFiles` closure. SDL and all other original notices remain.
+The frozen564d ZIP and its sixteen missing-installed-text findings are unchanged;
+this supplement is separate evidence, not a relabeling of that inventory or a
+complete compliance/release claim. Packages of feature-enabled Rapier binaries
+also need a matching feature-aware dependency inventory; the present playable
+564d archive is the default non-Rapier build.
+
+Existing package safety regressions pass 19 checks, with 7 optional cases skipped.
+The initial restricted run failed only while creating three Windows junction
+fixtures; the permitted rerun passes without weakening path/link guards.

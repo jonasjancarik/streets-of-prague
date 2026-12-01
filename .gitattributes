@@ -2,3 +2,5 @@
 rust/crates/sop-render/assets/cloud-r8.bin binary
 rust/crates/sop-render/assets/noise-r8.bin binary
 rust/shaders/dfg-rg16f.bin binary
+# Pinned upstream notice hashes are over the original LF bytes.
+rust/third_party/gilrs/LICENSE-* text eol=lf
