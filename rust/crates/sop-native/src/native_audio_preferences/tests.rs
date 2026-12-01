@@ -1,5 +1,87 @@
 use super::*;
 #[test]
+fn first_person_same_owner_preserves_motion_vr_other_keys_and_failed_write_memory() {
+    use preferences::{FirstPersonEdit, Motion};
+    let mut store = Store::default();
+    store.map.insert(
+        "firstPersonOptions".into(),
+        r#"{"fov":61,"sensitivity":135,"motion":"steady","vrShortView":true}"#.into(),
+    );
+    store.map.insert("mix".into(), r#"{"engine":1.35}"#.into());
+    store.map.insert("lang".into(), "cs".into());
+    store
+        .map
+        .insert("source-unowned".into(), "unchanged".into());
+    let mut session = loaded(store);
+    assert!(session.store.inner.writes.is_empty());
+    let audio_before = snapshot(session.audio());
+    assert_eq!(
+        session.apply_first_person(FirstPersonEdit {
+            fov: Some(200.),
+            ..Default::default()
+        }),
+        Ok(Persistence::Stored)
+    );
+    assert_eq!(session.first_person().fov, 80.);
+    assert_eq!(session.first_person().sensitivity, 135.);
+    assert_eq!(session.first_person().motion, Motion::Steady);
+    assert!(session.first_person().vr_short_view);
+    assert_eq!(session.store.inner.writes.len(), 1);
+    assert_eq!(session.store.inner.writes[0]["key"], "firstPersonOptions");
+    let encoded = &session.store.inner.map["firstPersonOptions"];
+    assert_eq!(
+        serde_json::from_str::<Value>(encoded).unwrap(),
+        json!({"fov":80.,"sensitivity":135.,"motion":"steady","vrShortView":true})
+    );
+    assert_eq!(session.store.inner.map["source-unowned"], "unchanged");
+    assert_eq!(session.store.inner.map["lang"], "cs");
+    assert_eq!(snapshot(session.audio()), audio_before);
+    session
+        .store
+        .inner
+        .write_fail
+        .insert("firstPersonOptions".into());
+    assert_eq!(
+        session.apply_first_person(FirstPersonEdit {
+            sensitivity: Some(24.4),
+            ..Default::default()
+        }),
+        Ok(Persistence::Failed)
+    );
+    assert_eq!(session.first_person().sensitivity, 25.);
+    assert!(session.diagnostics().last_write_error.is_some());
+    assert_eq!(session.first_person().motion, Motion::Steady);
+    assert!(session.first_person().vr_short_view);
+    let writes = session.store.inner.writes.len();
+    assert_eq!(
+        session.apply_first_person(FirstPersonEdit {
+            fov: Some(f64::NAN),
+            sensitivity: Some(150.),
+            ..Default::default()
+        }),
+        Err(Error::NonFiniteFirstPerson)
+    );
+    assert_eq!(session.first_person().sensitivity, 25.);
+    assert_eq!(session.store.inner.writes.len(), writes);
+    session.store.inner.write_fail.clear();
+    let reloaded = loaded(std::mem::take(&mut session.store.inner));
+    assert_eq!(reloaded.first_person().fov, 80.);
+    assert_eq!(
+        reloaded.first_person().sensitivity,
+        135.,
+        "failed preference write must not appear persisted"
+    );
+    let mut disabled = Session::load(None, false, context());
+    assert_eq!(
+        disabled.apply_first_person(FirstPersonEdit {
+            fov: Some(60.),
+            ..Default::default()
+        }),
+        Ok(Persistence::Disabled)
+    );
+    assert_eq!(disabled.first_person().fov, 60.);
+}
+#[test]
 fn attached_radio_uses_actual_source_writes_memory_on_failure_and_no_readback_or_full_retry() {
     let mut prefs = loaded(Store::default());
     let initial = prefs.initial_mix();

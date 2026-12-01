@@ -312,7 +312,7 @@ impl Menu {
         };
         self.lines[9].push_str(text(self.lang, message));
         self.lines[10].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
-        self.lines[11].push_str(text(self.lang, "ESC RESUME - F10 SOUND"));
+        self.lines[11].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
         self.lines[11].push_str(if self.lang == Lang::En {
             " | L ČEŠTINA"
         } else {

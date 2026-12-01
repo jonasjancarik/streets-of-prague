@@ -77,6 +77,7 @@ pub fn text(lang: Lang, en: &str) -> &str {
         "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
         "UP DOWN SELECT - ENTER CHOOSE" => "NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT",
         "ESC RESUME - F10 SOUND" => "ESC POKRAČOVAT - F10 ZVUK",
+        "ESC RESUME - F10 SOUND - F11 CAMERA" => "ESC POKRAČOVAT F10 ZVUK F11 KAMERA",
         " - INCOMPLETE" => " - Neúplný seznam",
         "SAVE LIST IS INCOMPLETE" => "Seznam uložených her je neúplný",
         "NO SAVED GAMES YET" => "Zatím nejsou žádné uložené hry",

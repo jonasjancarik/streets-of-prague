@@ -5,7 +5,8 @@ use sop_app::{
     persistence::{
         FileStorage, Storage,
         preferences::{
-            self, AudioPrefs, LoadContext, PersistenceOutcome, PreferenceEdit, Preferences,
+            self, AudioPrefs, FirstPersonEdit, FirstPersonPrefs, LoadContext, PersistenceOutcome,
+            PreferenceEdit, Preferences,
         },
     },
     sound::{ContextRequest, SourceContextClock},
@@ -173,6 +174,7 @@ pub struct Receipt {
 pub enum Error {
     UnsupportedControl,
     NonFiniteVolume,
+    NonFiniteFirstPerson,
     ClockIntentMismatch,
     StaleInitialMix,
     ForcedMuteNoContext,
@@ -248,6 +250,37 @@ where
     }
     pub fn audio(&self) -> &AudioPrefs {
         &self.prefs.audio
+    }
+    #[allow(
+        dead_code,
+        reason = "Camera preference consumers are integration-owned"
+    )]
+    pub fn first_person(&self) -> &FirstPersonPrefs {
+        &self.prefs.first_person
+    }
+    /// Source memory-before-caught-storage semantics, using the same profile
+    /// owner. Camera/mouse application belongs to Main, with no audio effect.
+    #[allow(
+        dead_code,
+        reason = "Camera preference consumers are integration-owned"
+    )]
+    pub fn apply_first_person(&mut self, edit: FirstPersonEdit) -> Result<Persistence, Error> {
+        if edit.fov.is_some_and(|v| !v.is_finite())
+            || edit.sensitivity.is_some_and(|v| !v.is_finite())
+        {
+            return Err(Error::NonFiniteFirstPerson);
+        }
+        let outcome = self
+            .prefs
+            .edit(PreferenceEdit::FirstPerson(edit), &mut self.store);
+        Ok(match self.mode {
+            ProfileMode::Disabled => Persistence::Disabled,
+            _ => match outcome {
+                PersistenceOutcome::NotNeeded => Persistence::Unchanged,
+                PersistenceOutcome::Stored => Persistence::Stored,
+                PersistenceOutcome::Failed => Persistence::Failed,
+            },
+        })
     }
     /// Canonical observed store, reused by source Radio construction/actions.
     /// No second profile/schema or unobserved write path is introduced.
@@ -458,3 +491,7 @@ fn bus_id(bus: preferences::Bus) -> audio::Bus {
 #[cfg(test)]
 #[path = "native_audio_preferences/tests.rs"]
 mod tests;
+// Integration adds the ordinary Main module; remove this carrier at that point.
+#[cfg(test)]
+#[path = "native_first_person_settings.rs"]
+mod first_person_panel;
