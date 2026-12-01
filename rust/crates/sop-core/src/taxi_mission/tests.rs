@@ -21,6 +21,8 @@ struct TestHost {
     classic: bool,
     foot: Option<crate::foot_courier::Walk>,
     sights: Option<Arc<Places>>,
+    fetch: bool,
+    fetch_results: VecDeque<FetchOutcome<u64>>,
 }
 impl TestHost {
     fn new() -> Self {
@@ -57,6 +59,8 @@ impl TestHost {
             classic: true,
             foot: None,
             sights: None,
+            fetch: false,
+            fetch_results: VecDeque::new(),
         }
     }
 }
@@ -87,6 +91,30 @@ impl Host<u64> for TestHost {
             .as_ref()
             .map(|_| ())
             .ok_or(Error::Unready("actual Tour catalogue"))
+    }
+    fn fetch_preflight(&mut self) -> Result<(), Error> {
+        if self.fetch {
+            Ok(())
+        } else {
+            Err(Error::Unready("actual existing-car Fetch provider"))
+        }
+    }
+    fn fetch_tick(
+        &mut self,
+        _run: u64,
+        step: FetchStep,
+        _plan: &Plan,
+        _dt: f64,
+    ) -> Result<FetchOutcome<u64>, Error> {
+        self.log.push(format!("fetch.tick:{step:?}"));
+        Ok(self
+            .fetch_results
+            .pop_front()
+            .unwrap_or(FetchOutcome::Pending))
+    }
+    fn fetch_end(&mut self, _run: u64) -> Result<(), Error> {
+        self.log.push("fetch.end".into());
+        Ok(())
     }
     fn sights(&mut self) -> Result<Arc<Places>, Error> {
         self.sights
@@ -772,4 +800,79 @@ fn complete_places_caps_fallback_ties_name_exclusions_and_budget() {
     assert!(holds > 1);
     m.stop(&mut h).unwrap();
     assert_eq!(Arc::strong_count(&h.places), 1);
+}
+
+#[test]
+fn fetch_source_turn_same_car_base_damage_then_wallet_counter_and_cleanup_order() {
+    let mut h = TestHost::new();
+    h.fetch = true;
+    h.sights = Some(
+        Places::new(
+            [("first", 500., 0.), ("tie", 200., 300.), ("next", 800., 0.)]
+                .map(|(name, x, y)| Place {
+                    name: name.into(),
+                    x,
+                    y,
+                })
+                .to_vec(),
+        )
+        .unwrap(),
+    );
+    let mut m = controller(0.);
+    m.auto = false;
+    m.enable_classic_courier_after_stop(0.).unwrap();
+    m.replace_tour_after_stop(Some(0.)).unwrap();
+    m.replace_fetch_after_stop(Some(7.)).unwrap();
+    let mut i = input();
+    i.vehicle = None;
+    m.key(Key::J, i, &mut h).unwrap();
+    m.key(Key::K, i, &mut h).unwrap();
+    m.key(Key::K, i, &mut h).unwrap();
+    assert_eq!(m.plan().unwrap().family(), Family::Fetch);
+    let p = m.plan().unwrap();
+    let (pay, bonus, pickup, delivery) = (p.pay, p.bonus, p.pickup_limit, p.dropoff_limit);
+    assert_eq!([p.from().x, p.from().y], [200., 0.]);
+    assert_eq!([p.to().x, p.to().y], [800., 0.]);
+    m.key(Key::J, i, &mut h).unwrap();
+    h.dialog_done = true;
+    let mut wallet = Wallet::default();
+    let balance = wallet.balance;
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    assert_eq!(m.active_step(), Some(MissionStep::Fetch(FetchStep::Take)));
+    h.fetch_results.push_back(FetchOutcome::Done {
+        cargo: Some(2),
+        pay: None,
+    });
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    assert_eq!(m.snapshot().cargo, Some(2));
+    assert_eq!(m.active_step(), Some(MissionStep::Fetch(FetchStep::Bring)));
+    i.car = Some(Car { key: 99 });
+    m.update(0.5, i, &mut h, &mut wallet).unwrap();
+    assert_eq!(m.snapshot().away, 0.5);
+    i.car = Some(Car { key: 2 });
+    let adjusted = crate::fetch_mission::damage_pay(pay, 60.).unwrap();
+    h.fetch_results.push_back(FetchOutcome::Done {
+        cargo: None,
+        pay: Some(adjusted),
+    });
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    let paid =
+        js_round(adjusted + bonus * ((pickup - 0.1) / pickup + (delivery - 0.6) / delivery) / 2.);
+    assert_eq!(wallet.balance, balance + paid);
+    assert_eq!(m.fetch_done(), Some(8.));
+    assert_eq!(m.progress().earned, paid);
+    assert_eq!(m.progress().failed, 0.);
+    assert_eq!(m.tour_done(), Some(0.));
+    assert_eq!(m.courier_done(), Some(0.));
+    assert!(m.next.is_none());
+    assert_eq!(h.earn[0]["what"], "fetch");
+    assert_eq!(h.earn[0]["earned"], 0.);
+    assert_eq!(h.log.iter().filter(|s| *s == "fetch.end").count(), 1);
+    let end = h.log.iter().position(|s| s == "fetch.end").unwrap();
+    let earn = h.log.iter().position(|s| s == "wallet.earn").unwrap();
+    assert!(end < earn);
+    assert!(
+        m.events()
+            .any(|e| matches!(e,Event::FetchDone{paid:p,pubs_rep:4.}if *p==paid))
+    );
 }

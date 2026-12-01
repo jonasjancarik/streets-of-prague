@@ -158,6 +158,8 @@ impl Prepared {
                         ),
                     ],
                 ),
+                (Family::Fetch,Lang::En)=>("mechanic","Jarka’s cousin Láďa",vec![plan.briefing()[0].into(),format!("It’s parked near {from}. Bring it to my yard at {to}. Every dent comes off your pay.")]),
+                (Family::Fetch,Lang::Cs)=>("mechanic","Jarčin bratranec Láďa",vec!["Jarka říká, že umíš řídit. Fajn. Potřebuju auto a majitel to zatím vědět nemusí.".into(),format!("Stojí u místa {from}. Přivez mi ho na dvůr: {to}. Každá promáčklina jde z tvý odměny.")]),
                 (Family::Tour, lang) => {
                     let [a, b, c] = plan
                         .tour()

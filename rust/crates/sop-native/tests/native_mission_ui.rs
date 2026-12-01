@@ -84,6 +84,9 @@ impl taxi::Host<u64> for Host {
     fn tour_preflight(&mut self) -> Result<(), taxi::Error> {
         Ok(())
     }
+    fn fetch_preflight(&mut self) -> Result<(), taxi::Error> {
+        Ok(())
+    }
     fn sights(&mut self) -> Result<Arc<taxi::Places>, taxi::Error> {
         taxi::Places::new(
             [
@@ -144,8 +147,11 @@ fn offer_family(a: &str, b: &str, family: taxi::Family) -> taxi::TaxiMission<u64
     if family != taxi::Family::Taxi {
         m.enable_classic_courier_after_stop(0.).unwrap();
     }
-    if family == taxi::Family::Tour {
+    if matches!(family, taxi::Family::Tour | taxi::Family::Fetch) {
         m.replace_tour_after_stop(Some(0.)).unwrap();
+    }
+    if family == taxi::Family::Fetch {
+        m.replace_fetch_after_stop(Some(0.)).unwrap();
     }
     let mut h = Host::new(a, b);
     assert!(
@@ -162,7 +168,11 @@ fn offer_family(a: &str, b: &str, family: taxi::Family) -> taxi::TaxiMission<u64
         )
         .unwrap()
     );
-    if family == taxi::Family::Tour {
+    for _ in 0..match family {
+        taxi::Family::Fetch => 2,
+        taxi::Family::Tour => 1,
+        _ => 0,
+    } {
         m.key(
             taxi::Key::K,
             taxi::Input {
@@ -179,6 +189,56 @@ fn offer_family(a: &str, b: &str, family: taxi::Family) -> taxi::TaxiMission<u64
     assert_eq!(m.snapshot().state, taxi::State::Offer);
     assert_eq!(m.plan().unwrap().family(), family);
     m
+}
+
+#[test]
+fn fetch_uses_actual_source_brief_and_cached_marked_car_goal_without_new_eligibility() {
+    let m = offer_family("Újezd", "Anděl", taxi::Family::Fetch);
+    let p = m.plan().unwrap();
+    let mut dialog = dialog::State::default();
+    let lease = dialog
+        .play(dialog::Prepared::job(1, p, Lang::En).unwrap())
+        .unwrap();
+    assert!(
+        dialog
+            .current_line()
+            .unwrap()
+            .text
+            .starts_with("Jarka says you drive.")
+    );
+    dialog.handle(dialog::Key::Enter);
+    assert!(
+        dialog
+            .current_line()
+            .unwrap()
+            .text
+            .contains("Every dent comes off your pay.")
+    );
+    dialog.handle(dialog::Key::E);
+    assert_eq!(dialog.completion(&lease), Ok(dialog::Completion::Finished));
+    let mut h = hud::State::default();
+    let mut s = on();
+    s.step = Some(1);
+    let unmarked = h.rows(input(&s, Some(p), Lang::En)).unwrap().join(" ");
+    assert!(unmarked.contains("Find the car near Újezd"));
+    let mut marked = input(&s, Some(p), Lang::En);
+    marked.fetch_marked = true;
+    let rows = h.rows(marked).unwrap();
+    fitted(rows);
+    assert!(rows.join(" ").contains("Get into the marked car"));
+    let builds = h.rebuilds();
+    ALLOCS.with(|a| a.set(Some(0)));
+    for _ in 0..100 {
+        let mut marked = input(&s, Some(p), Lang::En);
+        marked.fetch_marked = true;
+        h.rows(marked).unwrap();
+    }
+    assert_eq!(ALLOCS.with(|a| a.replace(None)), Some(0));
+    assert_eq!(h.rebuilds(), builds);
+    s.step = Some(2);
+    let rows = h.rows(input(&s, Some(p), Lang::Cs)).unwrap();
+    fitted(rows);
+    assert!(rows.join(" ").contains("Anděl"));
 }
 
 #[test]
@@ -243,6 +303,7 @@ fn input<'a>(
         busy: false,
         note: None,
         handoff: None,
+        fetch_marked: false,
     }
 }
 fn on() -> taxi::Snapshot<u64> {

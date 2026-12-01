@@ -31,4 +31,88 @@ source predicates. This bounded profile does not claim complete Fetch spawning.
 Current actual full-Praha receipt has613 complete mission places (603 tram stops
 plus10 named destinations). Initial live loose SUV29:1 and Pickup8:1 have dents
 and are not within45m of those nearby pickup locations; they are not ready demo
-substitutes. No live Fetch result is claimed by this logical prerequisite.
+substitutes. No live Fetch result is claimed by the checked CPU implementation.
+
+## Connected native boundary
+
+`NativeMissionFetch` retains only the actual run/marked body key and bounded
+diagnostic values. `Actual` borrows the same `HostBodies` and `NativeMotion` as
+the contact/ordinary-E paths: original Hatch first, then genuine loose insertion
+order, including the hosted member's real In/Out loose index. It does not scan
+occupied Traffic agents, clone a car, allocate an ID, drive it, or certify vacancy.
+The shared runtime queries this provider after Crowd/Bags and before body contacts
+through the existing host phase. Source `takeCar` publishes a first mark and
+returns false; a later actual occupied-key match begins `bringCar`.
+
+The additive host call is `native_mission_host::run_with_work`, with exactly the
+same arguments as `run_with_activities`. Existing wrappers keep Fetch closed.
+The narrow proposed Main patch replaces its three activity calls with this new
+overload, declares `native_mission_fetch`, and imports `Seed::fetch_done().ok()`
+through `NativeMissionRuntime::{new_with_work,replace_progress_with_work_after_stop}`
+and `native_mission_progress::State::new_with_work`. All three actual update paths,
+normal E, interrupted/Stop, reset and successful load share the existing owner and
+sealed receipt acknowledgement. Failed scene candidates preserve the old owner.
+
+Cold malformed/unsupported `jobs.done.fetch` disables only Fetch. Taxi/other
+owned counters remain available and the raw source field remains untouched.
+Completion synchronously preserves Source stop → Wallet.give/onEarn →
+done.fetch/earned → pubs+4. Pubs has no Source rivals. Dirty save patches write
+only actual changed paths; ordinary reset rebinds the current progress and
+cumulative capture rather than reseeding from an older save. No job itself is
+persisted. Nonempty dent cold-restoration limits remain unchanged.
+
+Status remains at `taxi_mission.runtime`: an actual offer/run has `id:"fetch"`,
+`plan.recipe:"fetch"`, the real from/to/pay/bonus/pickup_limit/dropoff_limit,
+and `progress.fetch_done`. `fetch` contains actual `mark`, `target`, `hold`,
+`last_mark`, `marks`, and `spawn_ready:false`. The mark is the real `Key`, so the
+ordinary original body is `"Foreground"`; it is not a fabricated City identity.
+Bring changes the target to the actual yard immediately on the pickup step.
+
+## Time and explicit availability limit
+
+`spawn_posts_unavailable` returns a pending Source step, never a successful spawn
+or a suspended runtime. `Missions.update` decrements the actual pickup deadline
+before `takeCar.tick` (Source `missions.ts658–668`). The normal world, offer and
+briefing clocks, actual shared RNG, cargo-away grace20s and timed-step bonus
+ratios keep their established owners and order. The unsupported fallback makes
+no constructor/RNG calls, and does not freeze Game or grant free time. The same
+real existing car may later become eligible. If none does before expiry, the
+ordinary job fails with Source's real timeout/penalty. This is a bounded
+availability profile, not full Source fallback population parity.
+
+## Ordinary check (Root runs the game)
+
+```powershell
+node scripts/rust-fetch-smoke.mjs --fast --binary=rust/target/release/sop-native.exe --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin
+```
+
+Default input is the unchanged genuine Praha foot save
+`rust-map-seed/1796120036036-47364/profile`, `hand:1796120040582`, SHA256
+`8669bda791f2321684fd23f93b99e3a5c8713a56fb8e50d11e6ed8c81cd469bd`,
+local `(-4191.7086831193865,2248.0276864637276)`. The observer copies it to an
+isolated profile and never patches coordinates, clock, Wallet or seed/population.
+It uses the shared exclusive game lock, immutable binary/input hashes, capped
+logs, owned PID cleanup and fixed1/60 stepping with preview5Hz/muted correctness
+mode. It does not qualify audio or FPS.
+
+Ordinary sequence: walk/E into the existing Hatch; J, K, K selects one Fetch
+quote; J and its two genuine phone advances accept; DriveWay approaches the
+selected pickup while the real deadline runs; stop, timed E exit, and WalkRoute
+toward that same pickup. Source must mark the original body only after the actual
+walker is more than25m away and the body is within strict45m of the pickup. A
+closer eligible different body is recorded as a failed scenario, never filtered
+or replaced. WalkRoute back to actual door/capsule reach, timed E entry, then
+the same real body/key becomes cargo. DriveWay to the unchanged yard and the
+real stopped15m delivery rule produces damage-adjusted base pay plus both actual
+remaining-time ratios. The delivered Hatch remains alive. Missing endpoint,
+blocked walking/entry, damaged-ineligible body, deadline or readiness is an honest
+bounded failure with receipt/path/cursor evidence, no reroll or runtime relaxation.
+
+The observer checks the complete same-body chain, Source hold-time advancement,
+pubs-only reputation, once-only reward, F5/menu/fresh/GPU and paid ordinary R.
+It captures actual marked-car pedestrian Eye from the retained rigid model and
+the actual world-space camera lens, plus top/third-person views for review.
+`node scripts/rust-fetch-smoke.mjs --self-test` launches no game/device. Focused
+CPU carriers exercise the actual owner/timed GetIn/cargo/Wallet/save/scope path,
+Source timer behavior while spawn-unready, malformed unowned counter preservation
+and bounded cached EN/CS UI. Live visual qualification remains Root-owned.

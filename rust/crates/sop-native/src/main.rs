@@ -55,6 +55,7 @@ mod native_bag_placement;
 #[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
 mod native_mission_runtime;
 mod native_mission_tour;
+mod native_mission_fetch;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
 mod native_mission_dialog;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
@@ -2802,7 +2803,7 @@ impl App {
                 self.missions.as_mut(), self.mission_progress.as_mut(), self.city_crowd.as_mut(),
                 self.mission_places.as_ref(), figures,
             ) {
-                native_mission_host::run_with_activities(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
@@ -2845,7 +2846,7 @@ impl App {
                             if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
                                 self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
                             ) {
-                                native_mission_host::run_with_activities(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
@@ -4691,7 +4692,7 @@ impl App {
             navigation:&stream.navigation, coverage:&stream.coverage,
         };
         match request {
-            MissionRequest::Run(action) => native_mission_host::run_with_activities(
+            MissionRequest::Run(action) => native_mission_host::run_with_work(
                 action,runtime,projection,frame,&mut self.progress.wallet,resources,native_mission_host::TourResources {sights:self.mission_sights.as_ref(),navigation}),
             MissionRequest::Exchange => native_mission_host::exchange_with_courier(
                 runtime,projection,frame,resources,navigation),
@@ -5105,13 +5106,14 @@ impl App {
         // Disable this family explicitly rather than inventing a zero counter.
         let courier_done=seed.courier_done().ok();
         let tour_done=seed.tour_done().ok();
+        let fetch_done=seed.fetch_done().ok();
         if let Some(runtime)=&mut self.missions {
-            runtime.replace_progress_with_activities_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done)?;
+            runtime.replace_progress_with_work_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done,fetch_done)?;
             runtime.set_language(epoch,lang)?;
-            self.mission_progress=Some(native_mission_progress::State::new_with_activities(seed,runtime.scope().clone()));
+            self.mission_progress=Some(native_mission_progress::State::new_with_work(seed,runtime.scope().clone()));
         } else {
-            let runtime=native_mission_runtime::NativeMissionRuntime::new_with_activities(epoch,seed.progress(),courier_done,tour_done,lang)?;
-            self.mission_progress=Some(native_mission_progress::State::new_with_activities(seed,runtime.scope().clone()));
+            let runtime=native_mission_runtime::NativeMissionRuntime::new_with_work(epoch,seed.progress(),courier_done,tour_done,fetch_done,lang)?;
+            self.mission_progress=Some(native_mission_progress::State::new_with_work(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
         }
         self.mission_unavailable=None;

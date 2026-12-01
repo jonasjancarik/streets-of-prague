@@ -30,7 +30,8 @@ impl Note {
             Event::Failed(reason) => Some(Self::Failed(reason)),
             Event::Done { paid, .. }
             | Event::CourierDone { paid, .. }
-            | Event::TourDone { paid, .. } => Some(Self::Done { paid }),
+            | Event::TourDone { paid, .. }
+            | Event::FetchDone { paid, .. } => Some(Self::Done { paid }),
             _ => None,
         }
     }
@@ -47,6 +48,7 @@ pub struct Input<'a, K> {
     /// Only the actual runtime's pure eligibility query may supply this prompt.
     /// The UI neither finds actors nor computes range/availability.
     pub handoff: Option<Handoff>,
+    pub fetch_marked: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Name {
@@ -86,6 +88,7 @@ enum NoteKey {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Cache {
+    fetch_marked: bool,
     lang: Lang,
     state: MissionState,
     family: Option<Family>,
@@ -186,6 +189,11 @@ impl State {
             MissionState::Offer => {
                 let family = k.family.ok_or(Error::Invalid)?;
                 self.scratch[0].push_str(match family {
+                    Family::Fetch => text(
+                        k.lang,
+                        "Jarka’s cousin Láďa - job offer",
+                        "Jarčin bratranec Láďa - nabídka práce",
+                    ),
                     Family::Taxi => text(
                         k.lang,
                         "Taxi dispatch - job offer",
@@ -231,6 +239,8 @@ impl State {
                             k.from, k.to
                         )
                     }
+                } else if family==Family::Fetch {
+                    if cs{write!(self.text,"U místa {} stojí auto, které Láďa chce mít u sebe na dvoře: {}. Pokud možno vcelku.",k.from,k.to)}else{write!(self.text,"There’s a car near {} that Láďa wants in his yard at {}. In one piece, if possible.",k.from,k.to)}
                 } else if family==Family::Tour {
                     let [a,b,c]=k.sights;
                     if cs {write!(self.text,"Turista čeká tady: {}. Chce z auta vidět {a}, {b} a {c} a pak zpátky.",k.from)}
@@ -268,6 +278,7 @@ impl State {
                     Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
                     Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
                     Family::Tour => text(k.lang, "Sightseeing tour", "Vyhlídková jízda"),
+                    Family::Fetch => text(k.lang, "Bring a car", "Přivez auto"),
                 };
                 self.scratch[0].push_str(title);
                 let step = k.step.ok_or(Error::Invalid)?;
@@ -304,6 +315,36 @@ impl State {
                     }
                 } else if k.steps == 3 && step == 0 {
                     self.text.push_str(title);
+                } else if family == Family::Fetch {
+                    if step == k.steps - 2 {
+                        if k.fetch_marked {
+                            self.text.push_str(text(
+                                k.lang,
+                                "Get into the marked car",
+                                "Nasedni do označeného auta",
+                            ));
+                        } else {
+                            write!(
+                                self.text,
+                                "{}{}",
+                                text(k.lang, "Find the car near ", "Najdi auto, stojí poblíž: "),
+                                k.from
+                            )
+                            .expect("String write");
+                        }
+                    } else {
+                        write!(
+                            self.text,
+                            "{}{}",
+                            text(
+                                k.lang,
+                                "Bring the car to the yard at ",
+                                "Přivez auto na dvůr: "
+                            ),
+                            k.to
+                        )
+                        .expect("String write");
+                    }
                 } else if k.pedestrian {
                     let pickup = step == k.steps - 2;
                     write!(
@@ -327,7 +368,7 @@ impl State {
                                 text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
                             Family::Courier =>
                                 text(k.lang, "Pick up the parcel at ", "Vyzvedni balík: "),
-                            Family::Tour => return Err(Error::Invalid),
+                            Family::Tour | Family::Fetch => return Err(Error::Invalid),
                         },
                         k.from
                     )
@@ -341,7 +382,7 @@ impl State {
                                 text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
                             Family::Courier =>
                                 text(k.lang, "Bring the parcel to ", "Doruč balík: "),
-                            Family::Tour => return Err(Error::Invalid),
+                            Family::Tour | Family::Fetch => return Err(Error::Invalid),
                         },
                         k.to
                     )
@@ -409,6 +450,11 @@ impl Cache {
         if [s.away, s.sure, s.note_left]
             .into_iter()
             .any(|n| !n.is_finite() || n < 0. || n > 1e9)
+        {
+            return Err(Error::Invalid);
+        }
+        if i.fetch_marked
+            && (i.plan.is_none_or(|p| p.family() != Family::Fetch) || s.state != MissionState::On)
         {
             return Err(Error::Invalid);
         }
@@ -526,6 +572,7 @@ impl Cache {
             None
         };
         Ok(Self {
+            fetch_marked: i.fetch_marked,
             lang: i.lang,
             state: s.state,
             family,

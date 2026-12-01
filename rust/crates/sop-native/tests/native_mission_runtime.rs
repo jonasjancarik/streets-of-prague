@@ -10,6 +10,9 @@ mod native_foot_courier;
 #[path = "../src/native_mission_dialog.rs"]
 mod native_mission_dialog;
 #[allow(dead_code)]
+#[path = "../src/native_mission_fetch.rs"]
+mod native_mission_fetch;
+#[allow(dead_code)]
 #[path = "../src/native_mission_handoff.rs"]
 mod native_mission_handoff;
 #[allow(dead_code)]
@@ -1331,4 +1334,270 @@ fn give_up_keeps_real_waiter_flee_zero_and_releases_only_future_slot() {
     assert_eq!(s["passenger"]["last_release"]["state"], "flee");
     assert_eq!(s["passenger"]["last_release"]["time"], 0.);
     assert_eq!(s["passenger"]["last_release"]["exists"], true);
+}
+#[test]
+fn fetch_real_original_owner_no_spawn_same_body_timed_entry_reward_save_and_scope() {
+    use native_mission_runtime::{Courier, CourierMode, Foot, TourResources};
+    let index=Arc::new(sop_world::MapIndex::decode(br#"{"format":2,"area":"fixture","built":"fetch","size":[2000,2000],"origin":[1000,1000],"tile":2000,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":2000}}"#).unwrap());
+    let coverage = sop_world::streaming::Coverage::new(&index);
+    let nav = navigation::Navigation::default();
+    let points = |rows: &[(&str, f64, f64)]| {
+        Places::new(
+            rows.iter()
+                .map(|&(name, x, y)| Place {
+                    name: name.into(),
+                    x,
+                    y,
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let places = points(&[("pickup", 200., 0.), ("yard", 800., 0.)]);
+    let sights = points(&[
+        ("first", 500., 0.),
+        ("next", 800., 0.),
+        ("third", 200., 300.),
+    ]);
+    let ids = CityIds::new(nav.walk.budget(), 32).unwrap();
+    let mut crowd =
+        native_crowd::NativeCrowd::new_with_capacity(&nav.walk, ids.clone(), 0, 8).unwrap();
+    let motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut game = Game::default();
+    game.driving = true;
+    let mut render = Ready(false);
+    let mut carry = CarryPictures {
+        on: std::rc::Rc::new(std::cell::Cell::new(true)),
+        calls: 0,
+    };
+    let mut carried = sop_core::driving::cycle::bags::Carried::default();
+    let mut rng = || 0.;
+    let mut lookup = Lookup {
+        known: Key::Foreground,
+        missing: false,
+        calls: 0,
+    };
+    let mut wallet = Wallet::default();
+    let seed = saves::mission::Seed::fresh();
+    let mut runtime = NativeMissionRuntime::new_with_work(
+        9,
+        seed.progress(),
+        Some(0.),
+        Some(0.),
+        Some(0.),
+        Lang::En,
+    )
+    .unwrap();
+    let mut projection =
+        native_mission_progress::State::new_with_work(seed, runtime.scope().clone());
+    {
+        let mut action = |r: &mut NativeMissionRuntime,
+                          p: &mut native_mission_progress::State,
+                          g: &Game,
+                          key: Option<tm::Key>,
+                          stop: bool| {
+            let cars = native_mission_fetch::Actual::new(g, &motion);
+            let mut context = Context {
+                epoch: r.epoch(),
+                ground: &World,
+                graph: &nav.walk,
+                crowd: &mut crowd,
+                me: if g.driving {
+                    [g.car.x, g.car.y]
+                } else {
+                    [g.walker.x, g.walker.y]
+                },
+                car: g.driving.then_some(ActualCar {
+                    key: Key::Foreground,
+                    car: &g.car,
+                }),
+                vehicle: None,
+                busy: false,
+                allowed: true,
+                wardrobe: Wardrobe::default(),
+                random: &mut rng,
+                render: &mut render,
+                protected_ejections: Ok(0),
+                places: &places,
+                cargo: &mut lookup,
+            };
+            let mut courier = Courier {
+                carried: &mut carried,
+                ready: &mut carry,
+                mode: CourierMode::Classic,
+                pubs_standing: p.standing().of(saves::mission::Faction::Pubs),
+            };
+            let foot = Foot {
+                navigation: &nav,
+                coverage: &coverage,
+                game: g,
+            };
+            let tour = Some(TourResources { sights: &sights });
+            if stop {
+                r.stop_with_work(&mut context, &mut courier, foot, tour, &cars)
+                    .unwrap();
+            } else if let Some(key) = key {
+                r.key_with_work(key, &mut context, &mut courier, foot, tour, &cars)
+                    .unwrap();
+            } else {
+                r.update_with_work(
+                    1. / 60.,
+                    &mut context,
+                    &mut wallet,
+                    &mut courier,
+                    foot,
+                    tour,
+                    &cars,
+                )
+                .unwrap();
+            }
+            courier_receipt(r, p)
+        };
+        action(
+            &mut runtime,
+            &mut projection,
+            &game,
+            Some(tm::Key::J),
+            false,
+        );
+        action(
+            &mut runtime,
+            &mut projection,
+            &game,
+            Some(tm::Key::K),
+            false,
+        );
+        action(
+            &mut runtime,
+            &mut projection,
+            &game,
+            Some(tm::Key::K),
+            false,
+        );
+        assert_eq!(runtime.plan().unwrap().family(), tm::Family::Fetch);
+        action(
+            &mut runtime,
+            &mut projection,
+            &game,
+            Some(tm::Key::J),
+            false,
+        );
+        assert_eq!(runtime.current_line().unwrap().who, "mechanic");
+        for key in [
+            native_mission_dialog::Key::E,
+            native_mission_dialog::Key::Enter,
+        ] {
+            runtime.handle_dialog(9, key).unwrap();
+            courier_receipt(&mut runtime, &mut projection);
+        }
+        action(&mut runtime, &mut projection, &game, None, false);
+        // Explicit CPU fixture location change, not a native actor command/live
+        // route claim. Existing-car behavior uses the genuine Game/HostBodies.
+        game.car = Car::new(200., 0., 0.);
+        game.car_support.track(&World, 200., 0.);
+        action(&mut runtime, &mut projection, &game, None, false);
+        assert_eq!(runtime.status()["fetch"]["hold"], "spawn_posts_unavailable");
+        assert!(runtime.status()["fetch"]["mark"].is_null());
+        assert!(motion.loose().is_empty());
+        let waiting = runtime.snapshot().left.unwrap();
+        action(&mut runtime, &mut projection, &game, None, false);
+        assert!(
+            (waiting - runtime.snapshot().left.unwrap() - 1. / 60.).abs() < 1e-10,
+            "unsupported spawn must not freeze/extend the actual pickup deadline"
+        );
+        game.driving = false;
+        game.walker.x = 170.;
+        game.walker.y = 0.;
+        action(&mut runtime, &mut projection, &game, None, false);
+        assert_eq!(runtime.status()["fetch"]["mark"], "Foreground");
+        assert!(
+            runtime.snapshot().cargo.is_none(),
+            "Source publication is a false first step"
+        );
+        action(&mut runtime, &mut projection, &game, None, false);
+        assert_eq!(runtime.snapshot().step, Some(1));
+        assert_eq!(runtime.target(), Some([200., 0.]));
+        game.walker.x = 199.75;
+        game.walker.y = -1.4;
+        assert!(game.interact(&World));
+        for _ in 0..360 {
+            game.tick(&World, Controls::default(), 1. / 60.);
+            action(&mut runtime, &mut projection, &game, None, false);
+            if game.driving && !game.boarding.active() {
+                break;
+            }
+        }
+        assert!(game.driving && !game.boarding.active());
+        assert_eq!(runtime.snapshot().cargo, Some(Key::Foreground));
+        assert_eq!(
+            runtime.target(),
+            Some([800., 0.]),
+            "same-call target must change to yard after pickup"
+        );
+        game.car.x = 800.;
+        game.car.y = 0.;
+        game.car.damage = 60.;
+        game.car.vx = 0.;
+        game.car.vy = 0.;
+        let before = serde_json::to_value(&game.car).unwrap();
+        let events = action(&mut runtime, &mut projection, &game, None, false);
+        assert_eq!(
+            before,
+            serde_json::to_value(&game.car).unwrap(),
+            "Source delivery neither deletes nor changes body"
+        );
+        assert_eq!(runtime.fetch_done(), Some(1.));
+        assert_eq!(projection.fetch_done(), Some(1.));
+        assert_eq!(projection.status().pubs, 4.);
+        assert_eq!(projection.status().taxis, 0.);
+        assert_eq!(projection.status().couriers, 0.);
+        let earn = events
+            .iter()
+            .position(|e| matches!(e, RuntimeEvent::Earn { .. }))
+            .unwrap();
+        let done = events
+            .iter()
+            .position(|e| matches!(e, RuntimeEvent::Core(tm::Event::FetchDone { .. })))
+            .unwrap();
+        assert!(earn < done);
+        assert!(!runtime.owns_fetch_car(Key::Foreground));
+        assert!(runtime.status()["fetch"]["mark"].is_null());
+        assert!(motion.loose().is_empty());
+        assert_eq!(ids.available(), 32);
+        action(&mut runtime, &mut projection, &game, None, true);
+    }
+    let paid = runtime.progress().earned;
+    assert_eq!(wallet.balance, 10000. + paid);
+    assert!(paid > 0.);
+    let capture = projection.capture().unwrap();
+    native_mission_host::rebind_after_stop(&mut runtime, &mut projection, 9, 10).unwrap();
+    assert_eq!(runtime.fetch_done(), Some(1.));
+    assert_eq!(
+        format!("{capture:?}"),
+        format!("{:?}", projection.capture().unwrap())
+    );
+    let fixture: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/fresh-save.json")).unwrap();
+    let baseline =
+        sop_app::persistence::decode(fixture["cases"][0]["expected_raw"].as_str().unwrap())
+            .unwrap();
+    let saved = projection
+        .capture()
+        .unwrap()
+        .patch(baseline.clone())
+        .unwrap();
+    let imported = saves::mission::Seed::read(&saved).unwrap();
+    assert_eq!(imported.fetch_done(), Ok(1.));
+    assert_eq!(imported.standing().of(saves::mission::Faction::Pubs), 4.);
+    assert_eq!(imported.progress().earned, paid);
+    for path in [&["rep", "taxis"][..], &["rep", "couriers"][..]] {
+        assert_eq!(
+            saved.field_raw(path).unwrap().map(|v| v.get().to_owned()),
+            baseline
+                .field_raw(path)
+                .unwrap()
+                .map(|v| v.get().to_owned()),
+            "Fetch must not invent rival changes"
+        );
+    }
 }

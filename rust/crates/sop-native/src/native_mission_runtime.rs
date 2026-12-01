@@ -3,6 +3,7 @@
 use crate::{
     native_crowd::NativeCrowd,
     native_mission_dialog as dialog,
+    native_mission_fetch::{self as fetch, NativeMissionFetch},
     native_mission_handoff::{self as handoff, Availability, NativeMissionHandoff},
     native_mission_hud as hud,
     native_mission_passenger::{self as passenger, ActualCar, NativeMissionPassenger, RenderReady},
@@ -81,6 +82,7 @@ pub struct Receipt<'a> {
     progress: Progress,
     courier_done: Option<f64>,
     tour_done: Option<f64>,
+    fetch_done: Option<f64>,
 }
 impl<'a> Receipt<'a> {
     pub fn scope(&self) -> &Scope {
@@ -109,6 +111,9 @@ impl<'a> Receipt<'a> {
     }
     pub fn tour_done(&self) -> Option<f64> {
         self.tour_done
+    }
+    pub fn fetch_done(&self) -> Option<f64> {
+        self.fetch_done
     }
 }
 /// Must resolve the actual SAME live car body, even when it is no longer driven.
@@ -190,6 +195,7 @@ pub struct NativeMissionRuntime {
     passenger: NativeMissionPassenger,
     handoff: NativeMissionHandoff,
     tour: NativeMissionTour,
+    fetch: NativeMissionFetch,
     dialog: dialog::State,
     hud: hud::State,
     prepared: Option<dialog::Prepared>,
@@ -232,6 +238,78 @@ impl NativeMissionRuntime {
         runtime.scheduler.replace_tour_after_stop(tour_done)?;
         Ok(runtime)
     }
+    fn require_fetch(&self, present: bool) -> Result<(), Error> {
+        if !present
+            && self
+                .plan()
+                .is_some_and(|p| p.family() == core::Family::Fetch)
+        {
+            Err(Error::Unready("actual existing-car Fetch provider"))
+        } else {
+            Ok(())
+        }
+    }
+    pub fn new_with_work(
+        epoch: u64,
+        progress: Progress,
+        courier_done: Option<f64>,
+        tour_done: Option<f64>,
+        fetch_done: Option<f64>,
+        lang: Lang,
+    ) -> Result<Self, Error> {
+        let mut runtime =
+            Self::new_with_activities(epoch, progress, courier_done, tour_done, lang)?;
+        runtime.scheduler.replace_fetch_after_stop(fetch_done)?;
+        Ok(runtime)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One borrowed actual frame with the same mission owners"
+    )]
+    pub fn update_with_work<G: Ground>(
+        &mut self,
+        dt: f64,
+        c: &mut Context<'_, G>,
+        wallet: &mut Wallet,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+        tour: Option<TourResources<'_>>,
+        cars: &dyn fetch::Cars,
+    ) -> Result<(), Error> {
+        self.update_impl(dt, c, wallet, Some(courier), Some(foot), tour, Some(cars))
+    }
+    pub fn key_with_work<G: Ground>(
+        &mut self,
+        key: core::Key,
+        c: &mut Context<'_, G>,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+        tour: Option<TourResources<'_>>,
+        cars: &dyn fetch::Cars,
+    ) -> Result<bool, Error> {
+        self.key_impl(key, c, Some(courier), Some(foot), tour, Some(cars))
+    }
+    pub fn stop_with_work<G: Ground>(
+        &mut self,
+        c: &mut Context<'_, G>,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+        tour: Option<TourResources<'_>>,
+        cars: &dyn fetch::Cars,
+    ) -> Result<(), Error> {
+        self.end(c, None, Some(courier), Some(foot), tour, Some(cars))
+    }
+    pub fn interrupted_with_work<G: Ground>(
+        &mut self,
+        c: &mut Context<'_, G>,
+        wasted: bool,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+        tour: Option<TourResources<'_>>,
+        cars: &dyn fetch::Cars,
+    ) -> Result<(), Error> {
+        self.end(c, Some(wasted), Some(courier), Some(foot), tour, Some(cars))
+    }
     fn require_tour(&self, present: bool) -> Result<(), Error> {
         if !present && self.plan().is_some_and(|p| p.tour().is_some()) {
             Err(Error::Unready("actual Tour sources and meeting consumer"))
@@ -248,7 +326,7 @@ impl NativeMissionRuntime {
         foot: Foot<'_>,
         tour: TourResources<'_>,
     ) -> Result<(), Error> {
-        self.update_impl(dt, c, wallet, Some(courier), Some(foot), Some(tour))
+        self.update_impl(dt, c, wallet, Some(courier), Some(foot), Some(tour), None)
     }
     pub fn key_with_activities<G: Ground>(
         &mut self,
@@ -258,7 +336,7 @@ impl NativeMissionRuntime {
         foot: Foot<'_>,
         tour: TourResources<'_>,
     ) -> Result<bool, Error> {
-        self.key_impl(key, c, Some(courier), Some(foot), Some(tour))
+        self.key_impl(key, c, Some(courier), Some(foot), Some(tour), None)
     }
     pub fn stop_with_activities<G: Ground>(
         &mut self,
@@ -267,7 +345,7 @@ impl NativeMissionRuntime {
         foot: Foot<'_>,
         tour: TourResources<'_>,
     ) -> Result<(), Error> {
-        self.end(c, None, Some(courier), Some(foot), Some(tour))
+        self.end(c, None, Some(courier), Some(foot), Some(tour), None)
     }
     pub fn interrupted_with_activities<G: Ground>(
         &mut self,
@@ -277,7 +355,7 @@ impl NativeMissionRuntime {
         foot: Foot<'_>,
         tour: TourResources<'_>,
     ) -> Result<(), Error> {
-        self.end(c, Some(wasted), Some(courier), Some(foot), Some(tour))
+        self.end(c, Some(wasted), Some(courier), Some(foot), Some(tour), None)
     }
     pub fn new_with_courier(
         epoch: u64,
@@ -309,6 +387,7 @@ impl NativeMissionRuntime {
             passenger: NativeMissionPassenger::new(),
             handoff: NativeMissionHandoff::new(),
             tour: NativeMissionTour::default(),
+            fetch: NativeMissionFetch::default(),
             dialog: Default::default(),
             hud: Default::default(),
             prepared: None,
@@ -337,6 +416,12 @@ impl NativeMissionRuntime {
     }
     pub fn tour_done(&self) -> Option<f64> {
         self.scheduler.tour_done()
+    }
+    pub fn fetch_done(&self) -> Option<f64> {
+        self.scheduler.fetch_done()
+    }
+    pub fn owns_fetch_car(&self, key: Key) -> bool {
+        self.fetch.owns(key)
     }
     pub fn snapshot(&self) -> Snapshot<Key> {
         self.scheduler.snapshot()
@@ -393,6 +478,18 @@ impl NativeMissionRuntime {
     pub fn current_line(&self) -> Option<&dialog::Line> {
         self.dialog.current_line()
     }
+    fn fetch_target(&self) -> Option<[f64; 2]> {
+        let plan = self.plan().filter(|p| p.family() == core::Family::Fetch)?;
+        match self.scheduler.active_step() {
+            Some(core::MissionStep::Fetch(core::FetchStep::Take)) => {
+                self.fetch.at().or(Some([plan.from().x, plan.from().y]))
+            }
+            Some(core::MissionStep::Fetch(core::FetchStep::Bring)) => {
+                Some([plan.to().x, plan.to().y])
+            }
+            _ => None,
+        }
+    }
     pub fn target(&self) -> Option<[f64; 2]> {
         self.view.and_then(|v| v.target)
     }
@@ -410,8 +507,11 @@ impl NativeMissionRuntime {
                     Some(core::MissionStep::Passenger(step)) => {
                         self.passenger.demand_at(step, self.tour.at(p.from()))
                     }
-                    None => [p.from().x, p.from().y],
+                    Some(core::MissionStep::Fetch(_)) | None => [p.from().x, p.from().y],
                 };
+            }
+            if p.family() == core::Family::Fetch {
+                return self.fetch_target().unwrap_or([p.from().x, p.from().y]);
             }
             if p.family() == core::Family::Courier {
                 let point = if self.passenger_step() == Some(PassengerStep::Dropoff) {
@@ -433,6 +533,7 @@ impl NativeMissionRuntime {
             progress: self.progress(),
             courier_done: self.courier_done(),
             tour_done: self.tour_done(),
+            fetch_done: self.fetch_done(),
         })
     }
     pub fn acknowledge(&mut self, scope: &Scope, sequence: u64) -> Result<(), Error> {
@@ -492,7 +593,7 @@ impl NativeMissionRuntime {
         c: &mut Context<'_, G>,
         wallet: &mut Wallet,
     ) -> Result<(), Error> {
-        self.update_impl(dt, c, wallet, None, None, None)
+        self.update_impl(dt, c, wallet, None, None, None, None)
     }
     pub fn update_with_courier<G: Ground>(
         &mut self,
@@ -501,7 +602,7 @@ impl NativeMissionRuntime {
         wallet: &mut Wallet,
         courier: &mut Courier<'_>,
     ) -> Result<(), Error> {
-        self.update_impl(dt, c, wallet, Some(courier), None, None)
+        self.update_impl(dt, c, wallet, Some(courier), None, None, None)
     }
     pub fn update_with_foot_courier<G: Ground>(
         &mut self,
@@ -511,7 +612,7 @@ impl NativeMissionRuntime {
         courier: &mut Courier<'_>,
         foot: Foot<'_>,
     ) -> Result<(), Error> {
-        self.update_impl(dt, c, wallet, Some(courier), Some(foot), None)
+        self.update_impl(dt, c, wallet, Some(courier), Some(foot), None, None)
     }
     fn require_foot(&self, present: bool) -> Result<(), Error> {
         if !present
@@ -533,6 +634,7 @@ impl NativeMissionRuntime {
         }
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)] // optional genuine providers preserve the existing public wrappers
     fn update_impl<G: Ground>(
         &mut self,
         dt: f64,
@@ -541,6 +643,7 @@ impl NativeMissionRuntime {
         courier: Option<&mut Courier<'_>>,
         foot: Option<Foot<'_>>,
         tour_resources: Option<TourResources<'_>>,
+        fetch_cars: Option<&dyn fetch::Cars>,
     ) -> Result<(), Error> {
         if !dt.is_finite() || dt < 0. || dt > 0.1 {
             return Err(Error::Invalid("mission actual dt"));
@@ -548,6 +651,7 @@ impl NativeMissionRuntime {
         self.require_courier(courier.is_some())?;
         self.require_foot(foot.is_some())?;
         self.require_tour(tour_resources.is_some())?;
+        self.require_fetch(fetch_cars.is_some())?;
         self.begin(c)?;
         let input = c.input();
         let mut earn = None;
@@ -560,6 +664,8 @@ impl NativeMissionRuntime {
                 foot_prepared: None,
                 tour: &mut self.tour,
                 tour_resources,
+                fetch: &mut self.fetch,
+                fetch_cars,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
                 lang: self.lang,
@@ -576,7 +682,7 @@ impl NativeMissionRuntime {
         key: core::Key,
         c: &mut Context<'_, G>,
     ) -> Result<bool, Error> {
-        self.key_impl(key, c, None, None, None)
+        self.key_impl(key, c, None, None, None, None)
     }
     pub fn key_with_courier<G: Ground>(
         &mut self,
@@ -584,7 +690,7 @@ impl NativeMissionRuntime {
         c: &mut Context<'_, G>,
         courier: &mut Courier<'_>,
     ) -> Result<bool, Error> {
-        self.key_impl(key, c, Some(courier), None, None)
+        self.key_impl(key, c, Some(courier), None, None, None)
     }
     pub fn key_with_foot_courier<G: Ground>(
         &mut self,
@@ -593,7 +699,7 @@ impl NativeMissionRuntime {
         courier: &mut Courier<'_>,
         foot: Foot<'_>,
     ) -> Result<bool, Error> {
-        self.key_impl(key, c, Some(courier), Some(foot), None)
+        self.key_impl(key, c, Some(courier), Some(foot), None, None)
     }
     fn key_impl<G: Ground>(
         &mut self,
@@ -602,10 +708,12 @@ impl NativeMissionRuntime {
         courier: Option<&mut Courier<'_>>,
         foot: Option<Foot<'_>>,
         tour_resources: Option<TourResources<'_>>,
+        fetch_cars: Option<&dyn fetch::Cars>,
     ) -> Result<bool, Error> {
         self.require_courier(courier.is_some())?;
         self.require_foot(foot.is_some())?;
         self.require_tour(tour_resources.is_some())?;
+        self.require_fetch(fetch_cars.is_some())?;
         if key == core::Key::J
             && self.snapshot().state == State::On
             && self.snapshot().sure > 0.
@@ -633,6 +741,8 @@ impl NativeMissionRuntime {
                 foot_prepared: None,
                 tour: &mut self.tour,
                 tour_resources,
+                fetch: &mut self.fetch,
+                fetch_cars,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
                 lang: self.lang,
@@ -699,14 +809,14 @@ impl NativeMissionRuntime {
         result
     }
     pub fn stop<G: Ground>(&mut self, c: &mut Context<'_, G>) -> Result<(), Error> {
-        self.end(c, None, None, None, None)
+        self.end(c, None, None, None, None, None)
     }
     pub fn stop_with_courier<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         courier: &mut Courier<'_>,
     ) -> Result<(), Error> {
-        self.end(c, None, Some(courier), None, None)
+        self.end(c, None, Some(courier), None, None, None)
     }
     pub fn stop_with_foot_courier<G: Ground>(
         &mut self,
@@ -714,14 +824,14 @@ impl NativeMissionRuntime {
         courier: &mut Courier<'_>,
         foot: Foot<'_>,
     ) -> Result<(), Error> {
-        self.end(c, None, Some(courier), Some(foot), None)
+        self.end(c, None, Some(courier), Some(foot), None, None)
     }
     pub fn interrupted<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         wasted: bool,
     ) -> Result<(), Error> {
-        self.end(c, Some(wasted), None, None, None)
+        self.end(c, Some(wasted), None, None, None, None)
     }
     pub fn interrupted_with_courier<G: Ground>(
         &mut self,
@@ -729,7 +839,7 @@ impl NativeMissionRuntime {
         wasted: bool,
         courier: &mut Courier<'_>,
     ) -> Result<(), Error> {
-        self.end(c, Some(wasted), Some(courier), None, None)
+        self.end(c, Some(wasted), Some(courier), None, None, None)
     }
     pub fn interrupted_with_foot_courier<G: Ground>(
         &mut self,
@@ -738,7 +848,7 @@ impl NativeMissionRuntime {
         courier: &mut Courier<'_>,
         foot: Foot<'_>,
     ) -> Result<(), Error> {
-        self.end(c, Some(wasted), Some(courier), Some(foot), None)
+        self.end(c, Some(wasted), Some(courier), Some(foot), None, None)
     }
     fn end<G: Ground>(
         &mut self,
@@ -747,10 +857,12 @@ impl NativeMissionRuntime {
         courier: Option<&mut Courier<'_>>,
         foot: Option<Foot<'_>>,
         tour_resources: Option<TourResources<'_>>,
+        fetch_cars: Option<&dyn fetch::Cars>,
     ) -> Result<(), Error> {
         self.require_courier(courier.is_some())?;
         self.require_foot(foot.is_some())?;
         self.require_tour(tour_resources.is_some())?;
+        self.require_fetch(fetch_cars.is_some())?;
         if self.handoff.owns() {
             let game = foot
                 .ok_or(Error::Unready("actual handoff cleanup frame"))?
@@ -768,6 +880,8 @@ impl NativeMissionRuntime {
                 foot_prepared: None,
                 tour: &mut self.tour,
                 tour_resources,
+                fetch: &mut self.fetch,
+                fetch_cars,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
                 lang: self.lang,
@@ -854,7 +968,12 @@ impl NativeMissionRuntime {
         c: &Context<'_, G>,
         foot: Option<Foot<'_>>,
     ) -> Result<(), Error> {
-        let target = if self.plan().is_some_and(|p| p.tour().is_some()) {
+        let target = if self
+            .plan()
+            .is_some_and(|p| p.family() == core::Family::Fetch)
+        {
+            self.fetch_target()
+        } else if self.plan().is_some_and(|p| p.tour().is_some()) {
             let plan = self.plan().expect("actual Tour plan");
             match self.scheduler.active_step() {
                 Some(core::MissionStep::Pass(_)) => self.scheduler.target().map(|p| [p.x, p.y]),
@@ -862,7 +981,7 @@ impl NativeMissionRuntime {
                     self.passenger
                         .step_at_point(step, self.tour.at(plan.from()), c.crowd)?
                 }
-                None => None,
+                Some(core::MissionStep::Fetch(_)) | None => None,
             }
         } else if let (Some(step), Some(plan)) = (self.passenger_step(), self.plan()) {
             if plan.family() == core::Family::Courier {
@@ -908,6 +1027,7 @@ impl NativeMissionRuntime {
                 busy: c.busy,
                 note: self.note,
                 handoff: prompt(self.view.and_then(|v| v.handoff)),
+                fetch_marked: self.fetch.mark().is_some(),
             })
             .map_err(ui)?;
         Ok(())
@@ -927,6 +1047,7 @@ impl NativeMissionRuntime {
                 busy: v.busy,
                 note: self.note,
                 handoff: prompt(v.handoff),
+                fetch_marked: self.fetch.mark().is_some(),
             })
             .map_err(ui)
     }
@@ -960,6 +1081,7 @@ impl NativeMissionRuntime {
             || self.snapshot().state != State::Idle
             || self.passenger.reserved()
             || self.handoff.owns()
+            || self.fetch.mark().is_some()
             || self.dialog.active()
         {
             return Err(Error::Invalid(
@@ -985,6 +1107,7 @@ impl NativeMissionRuntime {
         self.prepared = None;
         self.handoff = NativeMissionHandoff::new();
         self.tour.reset();
+        self.fetch.reset();
         // Source stop has already cleared the target. Keep its actual sampled
         // view for an existing completion note until the next real frame; no
         // new player position or timer is invented at the reset boundary.
@@ -998,12 +1121,15 @@ impl NativeMissionRuntime {
         next_epoch: u64,
         progress: Progress,
     ) -> Result<(), Error> {
-        if self.courier_done().is_some() || self.tour_done().is_some() {
+        if self.courier_done().is_some()
+            || self.tour_done().is_some()
+            || self.fetch_done().is_some()
+        {
             return Err(Error::Unready(
                 "Courier scope requires complete owned progress import",
             ));
         }
-        self.replace_progress_impl(epoch, next_epoch, progress, None, None)
+        self.replace_progress_impl(epoch, next_epoch, progress, None, None, None)
     }
     pub fn replace_progress_with_courier_after_stop(
         &mut self,
@@ -1012,12 +1138,12 @@ impl NativeMissionRuntime {
         progress: Progress,
         courier_done: Option<f64>,
     ) -> Result<(), Error> {
-        if self.tour_done().is_some() {
+        if self.tour_done().is_some() || self.fetch_done().is_some() {
             return Err(Error::Unready(
                 "Tour scope requires complete owned progress import",
             ));
         }
-        self.replace_progress_impl(epoch, next_epoch, progress, courier_done, None)
+        self.replace_progress_impl(epoch, next_epoch, progress, courier_done, None, None)
     }
     pub fn replace_progress_with_activities_after_stop(
         &mut self,
@@ -1027,7 +1153,30 @@ impl NativeMissionRuntime {
         courier_done: Option<f64>,
         tour_done: Option<f64>,
     ) -> Result<(), Error> {
-        self.replace_progress_impl(epoch, next_epoch, progress, courier_done, tour_done)
+        if self.fetch_done().is_some() {
+            return Err(Error::Unready(
+                "Fetch scope requires complete owned progress import",
+            ));
+        }
+        self.replace_progress_impl(epoch, next_epoch, progress, courier_done, tour_done, None)
+    }
+    pub fn replace_progress_with_work_after_stop(
+        &mut self,
+        epoch: u64,
+        next_epoch: u64,
+        progress: Progress,
+        courier_done: Option<f64>,
+        tour_done: Option<f64>,
+        fetch_done: Option<f64>,
+    ) -> Result<(), Error> {
+        self.replace_progress_impl(
+            epoch,
+            next_epoch,
+            progress,
+            courier_done,
+            tour_done,
+            fetch_done,
+        )
     }
     fn replace_progress_impl(
         &mut self,
@@ -1036,11 +1185,16 @@ impl NativeMissionRuntime {
         progress: Progress,
         courier_done: Option<f64>,
         tour_done: Option<f64>,
+        fetch_done: Option<f64>,
     ) -> Result<(), Error> {
         self.check(epoch)?;
+        if fetch_done.is_some_and(|v| !v.is_finite() || v < 0.) {
+            return Err(Error::Invalid("owned Fetch progress"));
+        }
         if next_epoch < epoch
             || self.passenger.reserved()
             || self.handoff.owns()
+            || self.fetch.mark().is_some()
             || self.dialog.active()
         {
             return Err(Error::Invalid(
@@ -1057,6 +1211,7 @@ impl NativeMissionRuntime {
         self.scheduler
             .replace_classic_courier_after_stop(courier_done)?;
         self.scheduler.replace_tour_after_stop(tour_done)?;
+        self.scheduler.replace_fetch_after_stop(fetch_done)?;
         self.epoch = next_epoch;
         self.scope = Scope(Arc::new(()));
         self.sequence = 0;
@@ -1066,6 +1221,7 @@ impl NativeMissionRuntime {
         self.run = None;
         self.handoff = NativeMissionHandoff::new();
         self.tour.reset();
+        self.fetch.reset();
         Ok(())
     }
     /// Whole scene replacement only, including a fused old source execution.
@@ -1082,6 +1238,7 @@ impl NativeMissionRuntime {
         self.passenger.reset_epoch(crowd)?;
         self.handoff.reset_epoch(crowd)?;
         self.tour.reset();
+        self.fetch.reset();
         self.dialog = Default::default();
         self.prepared = None;
         self.view = None;
@@ -1100,14 +1257,14 @@ impl NativeMissionRuntime {
             "from":{"name":v.from().name,"x":v.from().x,"y":v.from().y},
             "to":{"name":v.to().name,"x":v.to().x,"y":v.to().y},
             "pay":v.pay,"bonus":v.bonus,"pickup_limit":v.pickup_limit,"dropoff_limit":v.dropoff_limit,
-            "recipe":if v.tour().is_some(){"tour"}else if v.pedestrian().is_some(){"pedestrian"}else{"classic"},
+            "recipe":if v.family()==core::Family::Fetch{"fetch"}else if v.tour().is_some(){"tour"}else if v.pedestrian().is_some(){"pedestrian"}else{"classic"},
             "sights":v.tour().map(|t|t.sights().map(|p|serde_json::json!({"name":p.name,"x":p.x,"y":p.y}))),
             "distance":v.pedestrian().map(|walk|walk.distance())
         }));
         let current_line = self
             .current_line()
             .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text}));
-        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
+        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
     }
 }
 fn error_status(e: Error) -> serde_json::Value {
@@ -1127,6 +1284,8 @@ struct Adapter<'a, 'b, 'c, G> {
     foot_prepared: Option<crate::native_foot_courier::Prepared<'a, G>>,
     tour: &'a mut NativeMissionTour,
     tour_resources: Option<TourResources<'a>>,
+    fetch: &'a mut NativeMissionFetch,
+    fetch_cars: Option<&'a dyn fetch::Cars>,
     dialog: &'a mut dialog::State,
     prepared: &'a mut Option<dialog::Prepared>,
     lang: Lang,
@@ -1190,6 +1349,31 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             )?);
         }
         Ok(())
+    }
+    fn fetch_preflight(&mut self) -> Result<(), Error> {
+        self.fetch_cars
+            .ok_or(Error::Unready("actual existing-car Fetch provider"))?;
+        Ok(())
+    }
+    fn fetch_tick(
+        &mut self,
+        run: u64,
+        step: core::FetchStep,
+        plan: &Plan,
+        _dt: f64,
+    ) -> Result<core::FetchOutcome<Key>, Error> {
+        self.fetch.tick(
+            run,
+            step,
+            plan,
+            self.context.me,
+            self.context.ground,
+            self.fetch_cars
+                .ok_or(Error::Unready("actual existing-car Fetch provider"))?,
+        )
+    }
+    fn fetch_end(&mut self, run: u64) -> Result<(), Error> {
+        self.fetch.end(run)
     }
     fn tour_preflight(&mut self) -> Result<(), Error> {
         let resources = self
@@ -1316,6 +1500,11 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
                 self.handoff
                     .reserve(plan, &mut self.context.handoff(game))?;
             }
+            *self.prepared = briefing.then_some(prepared);
+            return Ok(());
+        }
+        if plan.family() == core::Family::Fetch {
+            self.fetch_preflight()?;
             *self.prepared = briefing.then_some(prepared);
             return Ok(());
         }

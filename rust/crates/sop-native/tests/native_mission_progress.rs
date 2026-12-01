@@ -8,6 +8,9 @@ mod native_foot_courier;
 #[path = "../src/native_mission_dialog.rs"]
 mod native_mission_dialog;
 #[allow(dead_code)]
+#[path = "../src/native_mission_fetch.rs"]
+mod native_mission_fetch;
+#[allow(dead_code)]
 #[path = "../src/native_mission_handoff.rs"]
 mod native_mission_handoff;
 #[path = "../src/native_mission_host.rs"]
