@@ -134,6 +134,14 @@ recreation and zero-collision streamed Physical/settings/save/fresh lifecycle.
 Commands run about18.7×. Infill is present but not separately close-viewed;
 precast/balcony glass are absent from this route and remain visually unqualified.
 
+The refreshed [a5 Windows streets preview](rust-windows-portable.md#a5-streets-preview-1-december)
+passes real extracted launchers, ordinary Physical play and local save/fresh
+resume at `1796151729089-40136`, with three clean processes and five reviewed
+views. The43.9MB ZIP includes current sign/paint/finish code, original GilRs
+project texts and a matching feature-aware notice bundle. Rapier is compiled
+but unrequested by these default launchers. Small-map/full-city delivery,
+twenty missing-installed-text findings and other release gates remain explicit.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and

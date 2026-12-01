@@ -786,3 +786,35 @@ text findings (now also gilrs-core) remain in the manifest and package gaps;
 no text was invented or missing result removed. Corresponding source, diagnostic
 source-path remapping, notice review, signing, clean-machine/platform acceptance
 and release gates remain open. Earlier ZIPs/inventories are unchanged.
+
+## a5 streets preview, 1 December
+
+The current local ZIP is
+`.codex-attachments/portable-native-20261201-a5/Streets of Prague (native a5) & streets.zip`:
+43,946,592 bytes, SHA-256
+`bd196972785e37862424658fe873b0caf74fd7f6775cb272c7ca48d5755afe0b`.
+It carries immutable `a5a20c71`, source
+`fec4db824d94e379a7fb350c2509934d931b9d37`, with the real Czech shop signs,
+seasonal paint and remaining facade-finish material in addition to the previous
+controller/mission/masonry/metalwork and formed-vehicle code. Rapier is compiled
+but unrequested by these launchers; driving remains interim custom Physical.
+The bounded R1 receipt is separate from this default launcher qualification.
+
+The715-file manifest covers152,470,193 bytes, SHA-256
+`12ac03f1c55366b0f974d6a40db91c36a78f242d7f73927703c34b90529aafd8`.
+Original folder and fresh ZIP extraction verify. Extracted-launcher receipt
+`rust-portable-smoke/1796151729089-40136` passes real `play.cmd` cold walking/
+entry/Physical driving/braking, manual save/fresh resume and `play-city-life.cmd`.
+All three owned processes exit cleanly; all five selected views were reviewed.
+Dark evening presentation and unfinished local lighting remain visible limits.
+The silent check advances12.4 simulated seconds in0.370 command seconds, about
+33.5×; startup/captures are excluded and this is not frame-time/audio acceptance.
+
+The matching feature-aware `/2` notice bundle includes296 registry crates,
+five workspace packages and523 selected texts/2,581,764 bytes, with20 explicit
+missing-installed-text findings. Original GilRs MIT/Apache texts and provenance
+are additionally included through the manual closure. No finding is rewritten
+as resolved or complete compliance. The same small25-tile Újezd/two-facade scope,
+full-city packaging/start-position work and source/signing/clean-machine/platform
+release gaps remain. Complete shared-bike return qualification is pending on
+separate genuine Praha inputs; this archive does not establish that lifecycle.
