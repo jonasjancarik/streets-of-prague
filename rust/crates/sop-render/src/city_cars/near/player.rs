@@ -18,6 +18,7 @@ pub struct DrivenInput {
     pub travel: [f64; 4],
     pub doors: [f32; 4],
     pub occupied: bool,
+    pub seated: bool,
     pub forward_speed: f64,
 }
 pub struct ControlledMotion {
@@ -74,6 +75,19 @@ impl ControlledMotion {
             "controlled motion body/lease changed"
         );
         view.validate()?;
+        ensure!(
+            !input.seated || input.occupied,
+            "seated body must be occupied"
+        );
+        if let Some(id) = view.cockpit {
+            ensure!(
+                id == input.id
+                    && input.occupied
+                    && input.seated
+                    && input.class == FourWheelClass::Sedan,
+                "cockpit body/occupied/seated proof mismatch"
+            );
+        }
         let body = source.get(self.class).context("controlled body missing")?;
         let uniform = CameraUniform::new(camera, aspect);
         ensure!(
@@ -136,6 +150,10 @@ impl ControlledMotion {
             && (input.position[0] - camera.eye[0]).powi(2)
                 + (input.position[1] + camera.eye[2]).powi(2)
                 < reach * reach;
+        ensure!(
+            view.cockpit.is_none() || near,
+            "cockpit body is not actual near packet"
+        );
         let mut motion = self.motion;
         let pose = if near {
             if motion.is_none() {
@@ -172,6 +190,19 @@ impl ControlledMotion {
     }
 }
 impl DrivenInstance {
+    pub(crate) fn check_cockpit(&self, view: NearView) -> Result<()> {
+        ensure!(
+            view.cockpit == Some(self.id())
+                && self.view.cockpit == view.cockpit
+                && view.street
+                && self.input.occupied
+                && self.input.seated
+                && self.input.class == FourWheelClass::Sedan
+                && self.near(),
+            "cockpit foreign/transition/unready controlled packet"
+        );
+        Ok(())
+    }
     /// Actual retained source wheel/plate packet, without advancing any clock.
     pub fn pose(&self) -> Option<HatchPose> {
         self.pose
@@ -381,6 +412,7 @@ mod tests {
             near: 0.1,
         };
         let view = NearView {
+            cockpit: None,
             street: true,
             reach: 12.,
         };
@@ -396,6 +428,7 @@ mod tests {
             heading: 0.,
             steering: 0.2,
             occupied: true,
+            seated: true,
             forward_speed: 0.,
             travel: [0.03, 0., 0.01, -0.01],
             doors: [0.6, 0., 0., 0.],
@@ -457,6 +490,67 @@ mod tests {
         assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
         assert_eq!(frame.cpu_bytes(), bytes);
         let plate = visual.registration();
+        let cockpit = NearView {
+            cockpit: Some(id),
+            ..view
+        };
+        visual
+            .prepare(&source, camera, 1.5, cockpit, input)
+            .unwrap()
+            .check_cockpit(cockpit)
+            .unwrap();
+        for (invalid, body) in [
+            (
+                NearView {
+                    cockpit: Some(leases[1].id()),
+                    ..view
+                },
+                input,
+            ),
+            (
+                NearView {
+                    street: false,
+                    ..cockpit
+                },
+                input,
+            ),
+            (
+                cockpit,
+                DrivenInput {
+                    seated: false,
+                    ..input
+                },
+            ),
+            (
+                cockpit,
+                DrivenInput {
+                    occupied: false,
+                    ..input
+                },
+            ),
+            (
+                cockpit,
+                DrivenInput {
+                    position: [1000., 1000.],
+                    ..input
+                },
+            ),
+        ] {
+            let before = (
+                visual.registration(),
+                visual.near,
+                visual.motion.map(|m| m.registration()),
+            );
+            assert!(visual.prepare(&source, camera, 1.5, invalid, body).is_err());
+            assert_eq!(
+                before,
+                (
+                    visual.registration(),
+                    visual.near,
+                    visual.motion.map(|m| m.registration())
+                )
+            );
+        }
         let duplicate = Instance {
             id,
             class: FourWheelClass::Sedan,
@@ -486,6 +580,7 @@ mod tests {
                 camera,
                 1.5,
                 NearView {
+                    cockpit: None,
                     street: false,
                     ..view
                 },

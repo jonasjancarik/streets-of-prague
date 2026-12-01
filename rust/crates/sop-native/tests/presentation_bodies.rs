@@ -121,6 +121,7 @@ fn actual_restored_sedan_body_and_source_exit_keep_original_hatch_separate_witho
         assert_eq!(c.class, sop_core::vehicle::FourWheelClass::Sedan);
         assert_eq!(c.lamps, 48);
         assert_eq!(c.occupied, game.driving);
+        assert!(c.driven_input().seated);
         assert_eq!(
             c.forward_speed,
             game.car.vx * game.car.h.cos() + game.car.vy * game.car.h.sin()
@@ -150,6 +151,7 @@ fn actual_restored_sedan_body_and_source_exit_keep_original_hatch_separate_witho
         b.city_four_wheel.unwrap().role,
         presentation::ControlledRole::Exiting
     ));
+    assert!(!b.city_four_wheel.unwrap().driven_input().seated);
     assert_eq!(owner.city_id(), Some(id));
     assert_eq!(b.frame.actors[1].transform.origin, hatch.origin);
 }

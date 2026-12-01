@@ -150,15 +150,24 @@ impl Instance {
 struct Staging {
     poses: Vec<FormedPose>,
     ids: Vec<u64>,
+    cockpit: Option<CityActorId>,
 }
 impl Staging {
     fn new() -> Self {
         Self {
             poses: Vec::with_capacity(MAX_INSTANCES),
             ids: Vec::with_capacity(MAX_INSTANCES),
+            cockpit: None,
         }
     }
     fn prepare(&mut self, instances: &[Instance]) -> Result<()> {
+        self.prepare_cockpit(instances, None)
+    }
+    fn prepare_cockpit(
+        &mut self,
+        instances: &[Instance],
+        cockpit: Option<CityActorId>,
+    ) -> Result<()> {
         ensure!(instances.len() <= MAX_INSTANCES, "formed instance cap");
         self.ids.clear();
         for i in instances {
@@ -170,10 +179,20 @@ impl Staging {
             self.ids.windows(2).all(|p| p[0] != p[1]),
             "duplicate formed CityID"
         );
+        ensure!(
+            cockpit.is_none()
+                || instances
+                    .iter()
+                    .any(|i| Some(i.id) == cockpit && i.occupied),
+            "cockpit not actual occupied formed cohort member"
+        );
         self.poses.clear();
         for i in instances {
-            self.poses.push(i.packed()?);
+            let mut pose = i.packed()?;
+            pose.controls[3] = f32::from(cockpit == Some(i.id));
+            self.poses.push(pose);
         }
+        self.cockpit = cockpit;
         Ok(())
     }
     fn bytes(&self) -> usize {
@@ -204,8 +223,12 @@ pub struct ReadyFormedSedan {
     staging: Staging,
     count: u32,
     camera: Option<CameraUniform>,
+    cockpit: Option<CityActorId>,
 }
 impl ReadyFormedSedan {
+    pub fn cockpit_id(&self) -> Option<CityActorId> {
+        self.cockpit
+    }
     pub fn owns(&self, s: &PreparedFormedSedan) -> bool {
         s.owns(&self.owner) && s.instruments().is_some_and(|p| p.owns(&self.instrument))
     }
@@ -299,6 +322,13 @@ impl ReadyFormedSedan {
     pub(crate) fn stage_instances(&mut self, instances: &[Instance]) -> Result<()> {
         self.staging.prepare(instances)
     }
+    pub(crate) fn stage_instances_with_cockpit(
+        &mut self,
+        instances: &[Instance],
+        id: Option<CityActorId>,
+    ) -> Result<()> {
+        self.staging.prepare_cockpit(instances, id)
+    }
     pub(crate) fn publish(&mut self, queue: &wgpu::Queue, frame: Frame) {
         if !self.staging.poses.is_empty() {
             queue.write_buffer(&self.poses, 0, bytemuck::cast_slice(&self.staging.poses));
@@ -306,10 +336,13 @@ impl ReadyFormedSedan {
         queue.write_buffer(&self.weather, 0, bytemuck::cast_slice(&frame.weather));
         self.count = self.staging.poses.len() as u32;
         self.camera = Some(frame.camera);
+        self.cockpit = self.staging.cockpit;
     }
     pub(crate) fn clear(&mut self) {
         self.count = 0;
         self.camera = None;
+        self.cockpit = None;
+        self.staging.cockpit = None;
         self.staging.poses.clear();
         self.staging.ids.clear();
     }
@@ -445,6 +478,12 @@ mod tests {
             assert!(code.contains("hinge.z> -1."));
             assert!(code.contains(".010"));
             assert!(code.contains("round(fract(painted)*16.)"));
+            assert!(code.contains("@location(10) @interpolate(flat) glass_hidden:u32"));
+            assert!(code.contains("o.glass_hidden=u32(car.controls.w)"));
+            assert!(code.contains(
+                "let color=shade(i,front,true);if(i.glass_hidden!=0u){discard;}return color;"
+            ));
+            assert!(!code.contains("o.coat"));
         }
         fn send<T: Send>(_: T) {}
         fn future(r: &Renderer, s: &PreparedFormedSedan) {
@@ -527,5 +566,76 @@ mod tests {
         assert!(stage.prepare(&[i, i]).is_err());
         i.forward_speed = f64::NAN;
         assert!(stage.prepare(&[i]).is_err());
+    }
+
+    #[test]
+    fn cockpit_mask_is_only_selected_glass_and_keeps_source_pose_and_capacity() {
+        let budget = sop_core::network::GraphBudget::new(sop_core::network::GraphLimits::default());
+        let ids = sop_core::city_identity::CityIds::new(&budget, 3).unwrap();
+        let a = ids.allocate().unwrap();
+        let b = ids.allocate().unwrap();
+        let foreign = ids.allocate().unwrap();
+        let pose = HatchPose {
+            model: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            paint: [0.2, 0.3, 0.4, 0.],
+            doors: [0.1, 0.2, 0.3, 0.4],
+            roll: [0.6, 0.8, 0., -123456.],
+            level: [0., 0., 0., 1.],
+            shift: [0.; 4],
+        };
+        let first = Instance {
+            id: a.id(),
+            pose,
+            physical: true,
+            occupied: true,
+            forward_speed: 2.,
+        };
+        let second = Instance {
+            id: b.id(),
+            ..first
+        };
+        let mut stage = Staging::new();
+        let capacity = stage.bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for n in 0..64 {
+            let input = if n % 2 == 0 {
+                [first, second]
+            } else {
+                [second, first]
+            };
+            stage.prepare_cockpit(&input, Some(a.id())).unwrap();
+            for (p, i) in stage.poses.iter().zip(input) {
+                assert_eq!(bytemuck::bytes_of(&p.source), bytemuck::bytes_of(&i.pose));
+                assert_eq!(&p.controls[..3], &i.packed().unwrap().controls[..3]);
+                assert_eq!(p.controls[3], f32::from(i.id == a.id()));
+            }
+        }
+        assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
+        let old = bytemuck::cast_slice::<FormedPose, u8>(&stage.poses).to_vec();
+        assert!(
+            stage
+                .prepare_cockpit(&[first, second], Some(foreign.id()))
+                .is_err()
+        );
+        assert!(
+            stage
+                .prepare_cockpit(
+                    &[
+                        Instance {
+                            occupied: false,
+                            ..first
+                        },
+                        second
+                    ],
+                    Some(a.id())
+                )
+                .is_err()
+        );
+        assert_eq!(bytemuck::cast_slice::<FormedPose, u8>(&stage.poses), old);
+        assert_eq!(stage.cockpit, Some(a.id()));
+        stage.prepare(&[first, second]).unwrap();
+        assert_eq!(stage.cockpit, None);
+        assert!(stage.poses.iter().all(|p| p.controls[3] == 0.));
+        assert_eq!(stage.bytes(), capacity);
     }
 }

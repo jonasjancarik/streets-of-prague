@@ -50,7 +50,8 @@ The only existing adapter addition is read-only
 creates motion/registration history. Existing near-bank `HatchPose` is **144 B**
 (model 64 + five vec4s). It stays unchanged. This private family's `FormedPose`
 is **160 B**, appending controls for actual occupancy, source dial factor,
-Physical state and zero padding. The dial factor uses source double arithmetic
+Physical state and the native per-instance cockpit glass mask (zero otherwise).
+The dial factor uses source double arithmetic
 `occupied ? 2 + min(1, abs(speed)*3.6/240) : 1`; the vertex derives its length
 using the genuine retained wheel phase. Rotation is normalized independently,
 so changing speed/ignition does not change wheel rotation or registration.

@@ -41,19 +41,18 @@ struct Out{
  @builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,
  @location(2) color:vec3<f32>,@location(3) plate:vec2<f32>,@location(4) lit:f32,
  @location(5) finish:f32,@location(6) dial:vec3<f32>,@location(7) engine:f32,
- @location(8) local_y:f32,@location(9) geometry_normal:vec3<f32>,@location(10) coat:f32,@location(11) depth:f32,
+ @location(8) local_y:f32,@location(9) geometry_normal:vec3<f32>,@location(10) @interpolate(flat) glass_hidden:u32,@location(11) depth:f32,
 };
 @vertex fn vs_main(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(5) hinge:vec3<f32>,@location(6) painted:f32,@builtin(instance_index) index:u32)->Out{
  let car=cars[index];var o:Out;var p=position;var n=normal;
  let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);
  o.color=color*mix(vec3(1.),car.paint.rgb,own-2.*lamp);o.lit=0.;
  if(lamp>.5){let flags=u32(car.paint.w);let tail=f32((flags/32u)%4u);o.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){o.lit=-1.;}}
- let brightness=dot(color,vec3(.3,.59,.11));let glazed=brightness<.04&&color.b>color.r*1.25;
- o.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);
+ let brightness=dot(color,vec3(.3,.59,.11));o.glass_hidden=u32(car.controls.w);
  o.finish=round(fract(painted)*16.);o.plate=vec2(-1.);o.dial=hinge;o.engine=length(car.roll.xy*select(1.,car.controls.y,car.controls.x>.5));o.local_y=position.y;
  if(hinge.z>4.5&&hinge.z<11.5){let slot=hinge.z-5.;let digit=select(f32(u32(floor(abs(car.roll.w)/pow(10.,clamp(6.-slot,0.,5.))))%10u),10.,slot==1.);o.plate=vec2((digit+.02+.96*hinge.x)/16.,.02+.96*hinge.y);}
  if(hinge.z<0.){
-  o.finish=select(4.,2.,brightness>.068);o.coat=mix(.045,.45,smoothstep(.045,.24,brightness));
+  o.finish=select(4.,2.,brightness>.068);
   let axle=vec3(hinge.x,-hinge.z-select(0.,2.,hinge.z< -1.),hinge.y);
   p=axle+wheel(p-axle,hinge,car.roll);n=wheel(n,hinge,car.roll);
   if(hinge.z> -1.){p.y=max(0.,p.y-(1.-smoothstep(0.,.045,p.y))*.010);}
@@ -103,4 +102,4 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  lit+=i.color*max(i.lit,0.)*1.6;return formed_fog(vec4(lit,alpha),i.depth);
 }
 @fragment fn fs_opaque(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return shade(i,front,false);}
-@fragment fn fs_glazing(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{return shade(i,front,true);}
+@fragment fn fs_glazing(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let color=shade(i,front,true);if(i.glass_hidden!=0u){discard;}return color;}

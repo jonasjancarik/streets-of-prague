@@ -1,0 +1,104 @@
+//! Native cockpit visibility, independent of desired SELF visibility and clocks.
+use crate::Renderer;
+use anyhow::{Context, Result, ensure};
+use sop_core::city_identity::CityActorId;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct CockpitVisibility {
+    pub original_hatch: bool,
+    pub city: Option<CityActorId>,
+    pub self_hidden: bool,
+}
+impl CockpitVisibility {
+    fn new(original_hatch: bool, city: Option<CityActorId>) -> Self {
+        Self {
+            original_hatch,
+            city,
+            self_hidden: original_hatch || city.is_some(),
+        }
+    }
+}
+impl Renderer {
+    /// Host supplies actual fully-seated original-body/camera association.
+    /// This flag cannot select a city body or manufacture missing cabin assets.
+    pub fn set_original_hatch_cockpit(&mut self, active: bool) -> Result<()> {
+        if active {
+            ensure!(
+                self.hatch.is_some(),
+                "original cockpit requires actual formed Hatch resources"
+            );
+            ensure!(
+                self.cockpit_visibility().city.is_none(),
+                "simultaneous original/city cockpit selection"
+            );
+        }
+        self.original_hatch_cockpit = active;
+        Ok(())
+    }
+    /// Stack-only diagnostics; shared city-avatar bank is deliberately unrelated.
+    pub fn cockpit_visibility(&self) -> CockpitVisibility {
+        CockpitVisibility::new(
+            self.original_hatch_cockpit,
+            self.near_city_cars.as_ref().and_then(|n| n.cockpit_id()),
+        )
+    }
+    pub(crate) fn cockpit_self_hidden(&self) -> bool {
+        self.cockpit_visibility().self_hidden
+    }
+    pub(crate) fn check_cockpit_visibility(&self, source: bool) -> Result<()> {
+        let s = self.cockpit_visibility();
+        ensure!(
+            !(s.original_hatch && s.city.is_some()),
+            "simultaneous cockpit bodies"
+        );
+        if s.original_hatch {
+            ensure!(self.hatch.is_some(), "original cockpit cabin removed");
+        }
+        if let Some(id) = s.city {
+            ensure!(
+                source,
+                "city cockpit cannot render through preformed Phong fallback"
+            );
+            let near = self
+                .near_city_cars
+                .as_ref()
+                .context("city cockpit near source removed")?;
+            ensure!(
+                near.cockpit_proven(id),
+                "city cockpit publication/body proof missing"
+            );
+            let formed = self
+                .formed_sedan
+                .as_ref()
+                .context("city cockpit formed family removed")?;
+            formed.check(self)?;
+            ensure!(
+                formed.ready.cockpit_id() == Some(id) && formed.ready.instance_count() > 0,
+                "city cockpit/formed mask mismatch"
+            );
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn self_mask_is_independent_and_original_clear_never_forces_visibility() {
+        assert_eq!(
+            CockpitVisibility::new(false, None),
+            CockpitVisibility::default()
+        );
+        assert!(CockpitVisibility::new(true, None).self_hidden);
+        let ids = sop_core::city_identity::CityIds::new(
+            &sop_core::network::GraphBudget::new(sop_core::network::GraphLimits::default()),
+            1,
+        )
+        .unwrap();
+        let lease = ids.allocate().unwrap();
+        assert_eq!(
+            CockpitVisibility::new(false, Some(lease.id())).city,
+            Some(lease.id())
+        );
+        assert!(CockpitVisibility::new(false, Some(lease.id())).self_hidden);
+    }
+}

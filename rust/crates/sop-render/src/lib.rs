@@ -12,6 +12,8 @@ pub mod building_plaster_mips;
 pub mod building_stone_frame;
 pub mod building_stone_material;
 mod canonical_hash;
+mod cockpit_visibility;
+pub use cockpit_visibility::CockpitVisibility;
 pub mod hatch;
 pub mod formed_sedan;
 mod native_formed_sedan;
@@ -89,6 +91,7 @@ pub struct Renderer {
     hatch_owner: std::sync::Arc<()>,
     detailed_avatar: Option<avatar::ReadyAvatar>,
     detailed_avatar_visible: bool,
+    original_hatch_cockpit: bool,
     lighting_owner: std::sync::Arc<()>,
     device_loss: device_loss::DeviceLossState,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
@@ -291,6 +294,7 @@ impl Renderer {
             hatch: None,
             detailed_avatar: None,
             detailed_avatar_visible: false,
+            original_hatch_cockpit: false,
             city_avatars: None,
             near_city_cars: None,
             formed_sedan: None,
@@ -885,6 +889,8 @@ impl Renderer {
         let profile = self.profiling && frame.is_some();
         self.check_native_wires_source()
             .expect("native wire bank must belong to this renderer and scene");
+        self.check_cockpit_visibility(false)
+            .expect("cockpit visibility must match actual renderer path");
         let draw_start = profile.then(Instant::now);
         let mut stats = DrawStats::default();
         let mut timer = self.timer.lock().unwrap();
@@ -1080,7 +1086,7 @@ impl Renderer {
             if let Some(avatar) = self
                 .detailed_avatar
                 .as_ref()
-                .filter(|_| self.detailed_avatar_visible)
+                .filter(|_| self.detailed_avatar_visible && !self.cockpit_self_hidden())
             {
                 avatar.draw(&mut pass, &mut stats);
             }
@@ -1092,7 +1098,9 @@ impl Renderer {
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, false, true);
             }
-            if let Some(hatch) = &self.hatch {
+            if let Some(hatch) = &self.hatch
+                && !self.original_hatch_cockpit
+            {
                 hatch.draw(&mut pass, true, &mut stats);
             }
             if let Some(signs) = &self.stop_signs {

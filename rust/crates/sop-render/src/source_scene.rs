@@ -446,6 +446,7 @@ impl Renderer {
         self.source_scene.as_ref()
     }
     pub fn deactivate_source_scene(&mut self) {
+        self.original_hatch_cockpit = false;
         self.clear_formed_sedan();
         self.source_scene = None;
     }
@@ -854,6 +855,8 @@ impl Renderer {
     }
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
         self.check_source_owner(&scene)?;
+        self.original_hatch_cockpit = false;
+        self.clear_formed_sedan_draws();
         self.source_scene = Some(scene);
         Ok(())
     }
@@ -1018,6 +1021,7 @@ impl Renderer {
             target.extent.width as f32 / target.extent.height as f32,
         );
         self.check_near_city_cars_source(&camera)?;
+        self.check_cockpit_visibility(true)?;
         self.check_formed_sedan_source(&camera)?;
         self.check_near_city_drivers_source()?;
         self.check_city_cycles_source()?;
@@ -1357,7 +1361,7 @@ impl Renderer {
                 stats.actor_draws += 1;
                 stats.triangles += u64::from(actor.count) / 3;
             }
-            if self.detailed_avatar_visible {
+            if self.detailed_avatar_visible && !self.cockpit_self_hidden() {
                 self.detailed_avatar.as_ref().unwrap().draw_with(
                     &mut pass,
                     &mut stats,
@@ -1375,7 +1379,9 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
-            hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
+            if !self.original_hatch_cockpit {
+                hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
+            }
             if let Some(signs) = &self.stop_signs {
                 signs.draw(&mut pass, &mut stats, true, true);
             }

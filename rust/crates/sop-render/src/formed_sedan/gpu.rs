@@ -486,6 +486,7 @@ impl Renderer {
             staging: Staging::new(),
             count: 0,
             camera: None,
+            cockpit: None,
         };
         ensure!(
             ready.retained_gpu_bytes() == OWNED_GPU_BYTES,

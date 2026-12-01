@@ -630,6 +630,7 @@ impl Renderer {
         // Fixed foreground car slot1 is replaced atomically, no double drawing.
         self.actors.truncate(1);
         self.hatch = Some(ready);
+        self.original_hatch_cockpit = false;
         self.source_generation = generation;
         Ok(())
     }

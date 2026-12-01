@@ -366,6 +366,7 @@ impl ControlledFourWheel {
     pub fn driven_input(self) -> sop_render::near_city_cars::player::DrivenInput {
         sop_render::near_city_cars::player::DrivenInput {
             occupied: self.occupied,
+            seated: matches!(self.role, ControlledRole::Seated),
             forward_speed: self.forward_speed,
             id: self.id,
             class: self.class,

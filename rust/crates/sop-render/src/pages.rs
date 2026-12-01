@@ -124,6 +124,7 @@ impl Renderer {
         self.vertex_count = 0;
         self.pages.clear();
         self.clear_formed_sedan_draws();
+        self.original_hatch_cockpit = false;
         if let Some(wires) = &mut self.native_wires {
             wires.clear();
         }

@@ -259,6 +259,7 @@ mod tests {
                 camera,
                 1.5,
                 NearView {
+                    cockpit: None,
                     street: true,
                     reach: 30.,
                 },
@@ -278,6 +279,7 @@ mod tests {
                     camera,
                     1.5,
                     NearView {
+                        cockpit: None,
                         street: true,
                         reach: 30.
                     }

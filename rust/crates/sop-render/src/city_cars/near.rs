@@ -24,12 +24,17 @@ pub mod player;
 pub struct NearView {
     pub street: bool,
     pub reach: f32,
+    pub cockpit: Option<CityActorId>,
 }
 impl NearView {
     fn validate(self) -> Result<()> {
         ensure!(
             [12., 16., 20., 30., 40., 60.].contains(&self.reach),
             "near traffic requires explicit source quality reach"
+        );
+        ensure!(
+            self.cockpit.is_none() || self.street,
+            "cockpit requires actual street view"
         );
         Ok(())
     }
@@ -103,6 +108,7 @@ struct Frame {
     packed: Vec<HatchPose>,
     formed: Vec<crate::formed_sedan::Instance>,
     formed_active: bool,
+    cockpit: Option<CityActorId>,
     ranges: [Range<u32>; 8],
     status: Status,
     camera: Option<CameraUniform>,
@@ -124,6 +130,7 @@ impl Frame {
             packed: Vec::with_capacity(MAX_INSTANCES),
             formed: Vec::new(),
             formed_active: false,
+            cockpit: None,
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
             camera: None,
@@ -512,6 +519,15 @@ pub struct ReadyNearCityCars {
     frame: Frame,
 }
 impl ReadyNearCityCars {
+    pub(crate) fn cockpit_id(&self) -> Option<CityActorId> {
+        self.frame.cockpit
+    }
+    pub(crate) fn cockpit_proven(&self, id: CityActorId) -> bool {
+        self.frame.cockpit == Some(id)
+            && self.frame.player == Some(id)
+            && self.frame.formed_active
+            && self.frame.status.near > 0
+    }
     pub(crate) fn token(&self) -> &Arc<()> {
         &self.token
     }
@@ -523,10 +539,12 @@ impl ReadyNearCityCars {
     pub(crate) fn clear_formed(&mut self) {
         self.frame.formed_active = false;
         self.frame.formed.clear();
+        self.frame.cockpit = None;
     }
     pub(crate) fn clear_draws(&mut self) {
         self.frame.formed_active = false;
         self.frame.formed.clear();
+        self.frame.cockpit = None;
         self.frame.pending = false;
         self.frame.status = Status::default();
         self.frame.ranges = std::array::from_fn(|_| 0..0);
@@ -913,6 +931,7 @@ impl Renderer {
         ready.check(self)?;
         ensure!(ready.owns(s), "near traffic model owner mismatch");
         self.clear_formed_sedan();
+        self.original_hatch_cockpit = false;
         self.near_city_cars = Some(ready);
         Ok(())
     }
@@ -996,6 +1015,19 @@ impl Renderer {
             .as_ref()
             .context("near traffic not prepared")?
             .check(self)?;
+        if view.cockpit.is_some() {
+            ensure!(
+                !self.original_hatch_cockpit,
+                "simultaneous original/city cockpit selection"
+            );
+            ensure!(
+                self.formed_sedan.is_some(),
+                "city cockpit requires genuine formed Sedan family, not Phong fallback"
+            );
+            player
+                .context("city cockpit requires actual controlled packet")?
+                .check_cockpit(view)?;
+        }
         let formed_frame = if let Some(installed) = &self.formed_sedan {
             installed.check(self)?;
             let w = weather.context("formed actual weather missing")?;
@@ -1019,7 +1051,8 @@ impl Renderer {
                 uniform.view_projection == p.camera.view_projection
                     && uniform.eye == p.camera.eye
                     && p.view.street == view.street
-                    && p.view.reach == view.reach,
+                    && p.view.reach == view.reach
+                    && p.view.cockpit == view.cockpit,
                 "controlled packet camera/view mismatch"
             );
         }
@@ -1039,7 +1072,9 @@ impl Renderer {
             far.frame
                 .prepare(camera, aspect, &far.bounds, near.frame.far.iter().copied())?;
         if let Some(installed) = &mut self.formed_sedan {
-            installed.ready.stage_instances(&near.frame.formed)?;
+            installed
+                .ready
+                .stage_instances_with_cockpit(&near.frame.formed, view.cockpit)?;
         }
         self.device_loss.check_owner(&self.lighting_owner)?;
         // Every old/far/new cohort is complete before the first GPU write.
@@ -1067,6 +1102,7 @@ impl Renderer {
         }
         near.frame.commit(status, ranges, cam);
         near.frame.player = player.map(|p| p.id());
+        near.frame.cockpit = view.cockpit;
         near.frame.formed_active = formed_frame.is_some() && !near.frame.formed.is_empty();
         if let Some(drivers) = &mut self.near_city_drivers {
             drivers.clear_draws();
@@ -1146,6 +1182,7 @@ mod tests {
         input[1].occupied = true;
         input[1].forward_speed = 8.;
         let view = NearView {
+            cockpit: None,
             street: true,
             reach: 12.,
         };
@@ -1204,6 +1241,7 @@ mod tests {
             .prepare_with_player(
                 camera(),
                 NearView {
+                    cockpit: None,
                     street: false,
                     reach: 12.,
                 },
@@ -1228,6 +1266,7 @@ mod tests {
         let lease = ids.allocate().unwrap();
         let mut car = instance(lease.id(), FourWheelClass::Sedan, 1.);
         let view = NearView {
+            cockpit: None,
             street: true,
             reach: 30.,
         };
@@ -1283,6 +1322,7 @@ mod tests {
         let b = ids.allocate().unwrap();
         let mut f = Frame::new();
         let view = NearView {
+            cockpit: None,
             street: true,
             reach: 30.,
         };
@@ -1309,6 +1349,7 @@ mod tests {
             &mut f,
             &[car],
             NearView {
+                cockpit: None,
                 street: false,
                 reach: 30.,
             },
@@ -1335,6 +1376,7 @@ mod tests {
                 &mut f,
                 &input,
                 NearView {
+                    cockpit: None,
                     street: true,
                     reach: 30.,
                 },
@@ -1359,6 +1401,7 @@ mod tests {
         let a = ids.allocate().unwrap();
         let mut f = Frame::new();
         let view = NearView {
+            cockpit: None,
             street: true,
             reach: 30.,
         };
