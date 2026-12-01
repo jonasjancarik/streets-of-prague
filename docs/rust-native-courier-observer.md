@@ -1,0 +1,96 @@
+# Classic Courier practical observer
+
+`scripts/rust-courier-smoke.mjs` is an external ordinary-control observer. It does
+not implement a mission, move actors directly, change clocks/RNG, or create a car.
+Root must connect the genuine Courier runtime and carried/ground-bag consumers
+before running it. CPU checks alone do not qualify gameplay or appearance.
+
+```powershell
+node scripts/rust-courier-smoke.mjs --self-test
+node scripts/rust-courier-smoke.mjs --binary=PATH_TO_NATIVE_EXE --near-traffic-cache=PATH_TO_REAL_BANK --bag-check
+```
+
+The default data directory is `public/data/praha_now`. The default seed is the
+genuine fresh native foot save in
+`docs/evidence/rust-map-seed/1796120036036-47364/profile`, slot
+`hand:1796120040582`. Override with `--data=DIR`, `--seed-profile=DIR`, and
+`--seed-slot=hand:NUMBER` when supplying another genuine same-map source save at
+the known safe geographic site. The original seed and its clock are copied
+unchanged into a fresh isolated profile. No car/heading/area patch is performed.
+The selected map projection/index/lines/signals, executable, near bank, Source
+files and observer helpers are hashed; the relevant inputs are checked again.
+
+The runner takes the shared exclusive game lock, starts its own directly spawned
+native child with a dynamic JSON-confirmed loopback port, and retains bounded
+logs, captures, failure receipts and observed child-exit cleanup. It uses actual
+`1/60` fixed steps, mute and 5Hz preview. No FPS, listening or PCM claim follows.
+There are at most two owned processes: the initial run and a fresh saved resume.
+
+## Ordinary scenario
+
+1. Restore the actual foot seed. Read the actual original Hatch and its authored
+   front-door geometry, then walk to the nearer front door using ordinary Eye
+   steering and enter with E/timed boarding. A car more than 25m away, blocked
+   walk or missing source resources fails explicitly; no body is relocated.
+2. While driving that same original Hatch, press ordinary J to offer and J to
+   accept the classic Courier. Check both actual first-time briefing lines and
+   advance them explicitly while the world keeps moving. K is not invoked: its
+   next-family/other-job consumer remains outside this checkpoint.
+3. Use current-map `DriveRoute` results, actual car steering geometry and ordinary
+   Physical inputs. Await explicit `route_navigation` readiness, matching the
+   actual current mission target, before authoritative queries. Pending metadata
+   advances real Source time through ordinary steps and awaited IO event turns.
+   A blocked/missing/outside/partial route is a real failure, never an empty road
+   or invented shortcut. Legacy binaries lacking this status retain the old
+   explicit missing-receipt wait, but still must have Courier DTOs to proceed.
+4. Observe the actual pickup within Source 12m and speed <=1.2m/s. The logical
+   shared owner must carry `#f2a51a`; its `parcel` flag remains false (that flag is
+   for the distinct footCourier handoff), and `back` remains orange even while
+   the mounted renderer correctly suppresses the carried picture.
+5. With `--bag-check`, stop, perform ordinary timed E exit, and walk outward from
+   the actual exit anchor. Capture the genuine carried picture in Third. E must
+   put down a new orange ground-bag ID at the Source .7m offset, and the next E
+   must pick up that same ground bag without leaving a duplicate. Return along
+   the actual walked path and remount the original Hatch. Other nearby vehicles,
+   blocked support, expired Source time or refused E actions fail honestly.
+6. Drive to the actual delivery place and stop within the same Source conditions.
+   Observe both goTo transitions at one fixed step, bind their actual `left/limit`
+   shares, and require the exact Source rounded payment, Courier done/earned,
+   wallet, couriers +4/taxis -2 and cleared carry owner. No fake person/boarding
+   animation is required: classic Courier uses `goTo`, not `handParcel` or Taxi.
+7. Check pause freezes, ordinary F5/source validation, real saved-games menu load,
+   actual device destruction/recovery, and a fresh-process same-slot resume.
+   Reward/progress/standing must survive without replay. Timed original-Hatch
+   resume boarding, when present, advances normally after checking the saved
+   cold clock. Third, actual driving Eye and normal overhead captures require
+   Root's visual review; source-body/cockpit claims come from the runtime, not
+   the view request alone.
+
+## Native contract and bounds
+
+The compatible outer path is `taxi_mission`, with `runtime.id == "courier"`
+during offer/on. The existing actual `plan`, `target`, `left`, `dialog`, `run`,
+`sequence`, receipt and fault fields are retained. Both runtime progress and its
+save projection expose actual `courier_done` alongside legacy Taxi `done`,
+`failed` and `earned`; the projection also exposes actual standing and dirty
+ownership. No classic Courier `cargo` or passenger lease is fabricated.
+
+`cycles.carried_bag` exposes `carried`, `parcel`, `back`, `interaction_ready`.
+`cycles.contacts.bags` supplies the actual `bag_id`, colour, position/height and
+pose. Optional visible checks use the capture's own
+`capture_draw.carried_bag_draws/carried_bag_instances` and `ground_bag_draws`.
+Capture JSON is a draw record bound to the returned full status's actor pose;
+it is never treated as an independent full command status.
+
+Each leg caps 256 authoritative queries/36,000 steps/180s wall time. Metadata
+waits have a separate 1,200-poll/7,200-step/60s wall budget and consume no query
+budget. Only the first eight complete directions are stored across both legs;
+up to 512 bounded hash/size summaries remain, including on failure. Each route
+must be reached and have an actual endpoint gap <=10m. There is no off-road
+fallback to conceal an unreachable Source place. Whole-session wall time is
+600s, each child 480s, logs 4MiB/child, JSON 16MiB/file and PNG 8MiB/capture.
+
+The focused CPU self-check executes the unmodified Source `goTo` function at its
+radius/speed/carry/end boundaries and tests observer payout, projection, owner,
+metadata-block and one-step-arrival checks. This is not a new image/precision
+corpus, a footCourier/contact qualification or a live Courier completion receipt.

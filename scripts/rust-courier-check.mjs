@@ -1,0 +1,95 @@
+// Classic driving Courier only: not Source's distinct handParcel footCourier.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import ts from 'typescript';
+import {driveCourierLeg,originalHatch,selfTest as routeTest} from './rust-courier-route.mjs';
+export const ORANGE='#f2a51a';
+const finite=x=>Number.isFinite(x);
+const normalized=x=>Math.max(-100,Math.min(100,Math.floor(x+.5)));
+export function mission(s){
+  const o=s.taxi_mission,m=o?.runtime;
+  assert(o?.requested&&o.available&&o.ready,`classic mission consumers unavailable: ${JSON.stringify(o)}`);
+  assert.equal(o.unavailable,null);assert(m&&['idle','offer','on'].includes(m.state));
+  assert.equal(m.epoch,s.pause_menu.scene_epoch);assert.equal(m.fault,null);assert.equal(m.last_error,null);
+  assert.equal(m.awaiting_receipt,false,'mission receipt not consumed');
+  for(const n of ['done','courier_done','failed','earned'])assert(finite(m.progress?.[n]),`Source progress ${n} absent`);
+  if(m.state!=='idle'){
+    assert.equal(m.id,'courier','another Source job is not a classic Courier');
+    for(const p of [m.plan?.from,m.plan?.to])assert(p&&typeof p.name==='string'&&p.name&&finite(p.x)&&finite(p.y));
+    for(const n of ['pay','bonus','pickup_limit','dropoff_limit'])assert(finite(m.plan[n])&&m.plan[n]>0);
+    assert.equal(m.cargo,null,'classic parcel was substituted with Taxi cargo');
+  }
+  return m;
+}
+export function projection(s){const p=s.taxi_mission.progress;
+  for(const n of ['done','courier_done','failed','earned','taxis','couriers','pubs'])assert(finite(p?.[n]),`Source projection ${n} absent`);
+  assert.equal(p.sequence,mission(s).sequence);return p;}
+export function assertPersisted(s,e){const p=projection(s);for(const n of ['done','courier_done','failed','earned','taxis','couriers','pubs'])assert.equal(p[n],e[n],`Courier projection ${n} lost/replayed`);assert.equal(s.progress.money,e.money);}
+export function assertSaved(s,e){assert.equal(s.money,e.money);assert.equal(s.jobs.done.courier,e.courier_done);assert.equal(s.jobs.done.taxi??0,e.done);assert.equal(s.jobs.failed,e.failed);assert.equal(s.jobs.earned,e.earned);for(const n of ['taxis','couriers','pubs'])assert.equal(s.rep[n]??0,e[n]);}
+export function carry(s,expected){const b=s.cycles?.carried_bag;assert(b&&b.interaction_ready,'actual shared parcel owner not ready');assert.equal(b.carried,expected);assert.equal(b.parcel,false,'classic carry was substituted with footCourier parcel ownership');assert.equal(b.back,expected);return b;}
+export function sourcePlan(plan){const d=Math.hypot(plan.from.x-plan.to.x,plan.from.y-plan.to.y),tens=x=>Math.round(x/10)*10;
+  assert.equal(plan.pay,tens(90+d*1.3/1000*220));assert.equal(plan.bonus,tens(plan.pay*.5));}
+export function payout(s,before,plan,ratios){
+  const m=mission(s),p=projection(s);assert.equal(m.state,'idle');assert(m.note_left>0&&m.note_left<=6);carry(s,null);
+  assert.equal(ratios.length,2);assert(ratios.every(x=>finite(x)&&x>=0&&x<=1));
+  const paid=Math.round(plan.pay+plan.bonus*(ratios[0]+ratios[1])/2);
+  const expected={...before.progress,courier_done:before.progress.courier_done+1,earned:before.progress.earned+paid,
+    taxis:normalized(before.projection.taxis-2),couriers:normalized(before.projection.couriers+4),pubs:before.projection.pubs,money:before.money+paid};
+  assertPersisted(s,expected);assert(p.dirty,'actual completion not marked for Source capture');return {paid,ratios,expected};
+}
+export async function observeCourier({call,step,shot,mark,recordRoute,bagReview}){
+  let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
+  assert.equal(m.progress.courier_done,0,'first-time briefing requires genuine unmodified zero Courier progress');carry(s,null);
+  const before={money:s.progress.money,progress:structuredClone(m.progress),projection:structuredClone(projection(s))};
+  const command=async action=>{const r=await call({op:'mission',action});assert.equal(r.mission_consumed,true,`ordinary ${action} refused: ${JSON.stringify(r.error??r.taxi_mission)}`);return r;};
+  s=await command('job');m=mission(s);assert.equal(m.state,'offer');sourcePlan(m.plan);const plan=structuredClone(m.plan);
+  mark('courier-j-source-offer',s);await shot('courier-offer','third');
+  s=await command('job');m=mission(s);assert(m.state==='on'&&m.step===0&&m.steps===3&&m.dialog.active&&m.dialog.line===1);
+  const run=m.run;assert(run>0);
+  for(let line=1;line<=2;line++){
+    const clock=s.progress.clock,text=m.current_line?.text;assert(text);
+    s=await shot(`courier-brief-${line}`,'third');m=mission(s);
+    assert(s.progress.clock>clock&&!s.game.paused&&m.dialog.active&&m.dialog.line===line&&m.current_line.text===text,'briefing did not preserve actual live world/dialog');
+    s=await command('next');m=mission(s);
+    if(line===1)assert(m.dialog.active&&m.dialog.line===2);
+  }
+  assert(!m.dialog.active);s=await step({},1);assert.equal(mission(s).step,1);
+  const ratios=[],boundaries={};
+  const onStep=(a,b,count)=>{const x=mission(a),y=mission(b);
+    const pickup=x.state==='on'&&x.step===1&&y.state==='on'&&y.step===2;
+    const delivered=y.progress.courier_done===before.progress.courier_done+1&&x.progress.courier_done===before.progress.courier_done;
+    if(!pickup&&!delivered)return;
+    assert.equal(count,1,'observe actual goTo boundary with one fixed step');assert.equal(x.run,run);
+    const p=pickup?plan.from:plan.to,limit=pickup?plan.pickup_limit:plan.dropoff_limit;
+    assert(Math.hypot(b.game.car.x-p.x,b.game.car.y-p.y)<=12&&Math.hypot(b.game.car.vx,b.game.car.vy)<=1.2,'Source goTo completed outside actual conditions');
+    assert(finite(x.left)&&x.left>0);ratios.push(Math.max(0,x.left-1/60)/limit);
+    boundaries[pickup?'pickup':'delivery']={clock:b.progress.clock,point:[b.game.car.x,b.game.car.y],left_before:x.left,limit,carried:structuredClone(b.cycles.carried_bag)};
+    carry(b,pickup?ORANGE:null);
+  };
+  const ctx={call,step,mission,mark,recordRoute,onStep};
+  const pickup=await driveCourierLeg(ctx,{stage:1,goal:[plan.from.x,plan.from.y]});
+  s=await call({op:'status'});assert(boundaries.pickup);carry(s,ORANGE);mark('courier-real-orange-parcel',s);
+  const bag=bagReview?await bagReview({carry,colour:ORANGE}):{performed:false,gap:'optional ordinary putdown/pickup not requested'};
+  const delivery=await driveCourierLeg(ctx,{stage:2,goal:[plan.to.x,plan.to.y]});
+  s=await call({op:'status'});assert(boundaries.delivery);const reward=payout(s,before,plan,ratios);
+  mark('courier-real-payout',s);await shot('courier-delivered-third','third');await shot('courier-delivered-top','overhead');
+  return {run,plan,before,pickup,bag,delivery,boundaries,...reward,completed:true,k_other_family_not_qualified:true};
+}
+export async function selfTest(){await routeTest();const plan={from:{x:0,y:0},to:{x:1000,y:0},pay:380,bonus:190};sourcePlan(plan);assert.throws(()=>sourcePlan({...plan,pay:390}));
+  const before={money:100,progress:{done:2,courier_done:0,failed:1,earned:7},projection:{taxis:-99,couriers:99,pubs:3}};
+  const expected={done:2,courier_done:1,failed:1,earned:482,taxis:-100,couriers:100,pubs:3};
+  const s={game:{driving:true},pause_menu:{scene_epoch:1},progress:{money:575},cycles:{carried_bag:{carried:null,parcel:false,back:null,interaction_ready:true}},taxi_mission:{requested:true,available:true,ready:true,unavailable:null,progress:{...expected,sequence:4,dirty:true},runtime:{state:'idle',epoch:1,sequence:4,fault:null,last_error:null,awaiting_receipt:false,note_left:6,progress:{done:2,courier_done:1,failed:1,earned:482}}}};
+  const proof=payout(s,before,plan,[.5,.5]);assert.equal(proof.paid,475);assertSaved({money:575,jobs:{done:{taxi:2,courier:1},failed:1,earned:482},rep:{taxis:-100,couriers:100,pubs:3}},proof.expected);
+  assert.throws(()=>payout(s,before,plan,[1,1]));assert.throws(()=>carry({...s,cycles:{carried_bag:{carried:ORANGE,parcel:true,back:null,interaction_ready:false}}},ORANGE));
+  // Execute the unmodified Source classic step, including exact radius/speed
+  // boundaries and its separate carry/end calls. No browser or game is started.
+  const raw=readFileSync(new URL('../src/missions.ts',import.meta.url),'utf8'),ast=ts.createSourceFile('missions.ts',raw,ts.ScriptTarget.Latest,true);
+  const extracted=ast.statements.flatMap(n=>ts.isVariableStatement(n)?n.declarationList.declarations.filter(d=>['far','STILL'].includes(d.name.getText(ast))).map(d=>'const '+d.getText(ast)+';'):ts.isFunctionDeclaration(n)&&n.name?.text==='goTo'?[n.getText(ast)]:[]).join('\n');
+  const js=ts.transpileModule(extracted+'\nexport {goTo};',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+  const {goTo}=await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+  let point={x:12,y:0},velocity=1.2;const calls=[],world={me:()=>point,car:()=>({speed:velocity}),carry:c=>calls.push(c)},step=goTo({x:0,y:0},{goal:'actual Source boundary',carry:ORANGE});
+  assert.equal(step.tick({},world),true);assert.deepEqual(calls,[ORANGE]);
+  point={x:12.0001,y:0};assert.equal(step.tick({},world),false);point={x:12,y:0};velocity=1.2001;assert.equal(step.tick({},world),false);
+  step.end({},world);assert.deepEqual(calls,[ORANGE,null]);velocity=0;
+  assert.equal(goTo({x:0,y:0},{goal:'actual Source delivery',carry:null}).tick({},world),true);assert.deepEqual(calls,[ORANGE,null,null]);
+}
