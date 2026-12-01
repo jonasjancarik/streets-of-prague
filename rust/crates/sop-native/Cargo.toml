@@ -29,4 +29,4 @@ rodio = { version = "=0.23.0", default-features = false, features = ["playback",
 symphonia = { version = "=0.5.5", default-features = false, features = ["mp3"] }
 jiff = { version = "=1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_NetworkManagement_Dns", "Win32_Foundation"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_NetworkManagement_Dns", "Win32_Foundation", "Win32_UI_Controls_Dialogs"] }
