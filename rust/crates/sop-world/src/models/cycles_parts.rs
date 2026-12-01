@@ -1,10 +1,13 @@
 //! Actual source dropped courier box meshes and CycleCranks unit box.
-use super::{Error, Limits, Vertex};
+use super::{BagColour, Error, Limits, Vertex};
 use crate::asset_hash::sha256;
 use sop_core::driving::CourierColour;
 use std::sync::Arc;
 #[path = "cycles_parts_descriptor.rs"]
 mod descriptor;
+#[path = "cycles_bags.rs"]
+mod pictures;
+pub use pictures::BagPose;
 const ENCODED: &[u8] = include_bytes!("../../../../assets/cycle-parts-v1.bin");
 pub struct BagMesh {
     vertices: [Vertex; 48],
@@ -26,6 +29,7 @@ pub struct CrankVertex {
 }
 struct Parts {
     bags: [BagMesh; 3],
+    pictures: [BagMesh; 5],
     crank: [CrankVertex; 24],
     indices: [u32; 36],
     colours: [[f32; 3]; 2],
@@ -47,6 +51,18 @@ impl PreparedParts {
             CourierColour::Green => 1,
             CourierColour::Blue => 2,
         }]
+    }
+    /// Actual Source ground/foot picture; geometry already contains SCALE1.35.
+    /// Existing ground courier meshes share the legacy bag() allocation.
+    pub fn bag_picture(&self, colour: BagColour, pose: BagPose) -> &BagMesh {
+        match (colour, pose) {
+            (BagColour::Courier(colour), BagPose::Ground) => self.bag(colour),
+            (BagColour::Courier(CourierColour::Pink), BagPose::Foot) => &self.0.pictures[0],
+            (BagColour::Courier(CourierColour::Green), BagPose::Foot) => &self.0.pictures[1],
+            (BagColour::Courier(CourierColour::Blue), BagPose::Foot) => &self.0.pictures[2],
+            (BagColour::Parcel, BagPose::Ground) => &self.0.pictures[3],
+            (BagColour::Parcel, BagPose::Foot) => &self.0.pictures[4],
+        }
     }
     pub fn crank_vertices(&self) -> &[CrankVertex; 24] {
         &self.0.crank
@@ -70,12 +86,18 @@ fn prepare(
     if cancel() {
         return Err(Error::Cancelled);
     }
-    let peak = ENCODED.len() + 3 * std::mem::size_of::<Parts>() + 512;
-    if bytes.len() > limits.encoded_bytes
+    // Both immutable encoded banks, final Arc and conservative stack/copy
+    // overlap during decoding; no runtime JS or extra picture owner.
+    let peak = ENCODED.len()
+        + pictures::ENCODED.len()
+        + 4 * std::mem::size_of::<Parts>()
+        + std::mem::size_of::<BagMesh>()
+        + 512;
+    if bytes.len() + pictures::ENCODED.len() > limits.encoded_bytes
         || peak > limits.bytes
-        || 168 > limits.vertices
-        || 252 > limits.indices
-        || bytes.len() * 3 > limits.work
+        || 408 > limits.vertices
+        || 612 > limits.indices
+        || (bytes.len() + pictures::ENCODED.len()) * 3 + 408 * 20 + 612 * 2 > limits.work
     {
         return Err(Error::Limit("cycle parts"));
     }
@@ -167,8 +189,10 @@ fn prepare(
     if cancel() {
         return Err(Error::Cancelled);
     }
+    let pictures = pictures::prepare(pictures::ENCODED, &bags, cancel)?;
     Ok(PreparedParts(Arc::new(Parts {
         bags,
+        pictures,
         crank,
         indices,
         colours,

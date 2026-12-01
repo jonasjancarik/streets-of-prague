@@ -1,0 +1,228 @@
+{
+  "schema": "SOPBAG01",
+  "version": 1,
+  "sourceScale": 1.35,
+  "threeRevision": "187",
+  "producer": "actual Source boxGeometry(kind,colour); separate ground/foot picture only",
+  "sources": [
+    {
+      "file": "src/car.ts",
+      "sha256": "51814db2120f636339c6bee408e4dc0afc82e4d31021f4c18c007157170f4d5b"
+    },
+    {
+      "file": "src/bags.ts",
+      "sha256": "6144550319e109f8ed86653b1522fe8bbcb183c501e54173b522bdea4b674f5b"
+    },
+    {
+      "file": "src/figures.ts",
+      "sha256": "ca8d184e9717568fc1f7f92e3bfe1cb3a64f8ed06e6d504eccb03cff40428d1d"
+    },
+    {
+      "file": "node_modules/three/src/geometries/BoxGeometry.js",
+      "sha256": "9b3799b446b031e55ac60795859f3f941cb8bd32579ea43d29f32d98cd661d7c"
+    },
+    {
+      "file": "node_modules/three/src/math/Color.js",
+      "sha256": "ca85450a15795f2c0963dc3589d8a7d9e83f2f857190771a8a993f9ceaf96d46"
+    },
+    {
+      "file": "node_modules/three/src/core/BufferGeometry.js",
+      "sha256": "cceef6122cb36ceec880d460730134327b59c3baa0e73a062531ffcead8e8ec1"
+    },
+    {
+      "file": "node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
+      "sha256": "7bda2a8ba836b2bcf67cb938d4b9e1bb5d1b1bc616817103ed858c0b58296ce7"
+    }
+  ],
+  "records": [
+    {
+      "id": 0,
+      "colour": "#d70f64",
+      "pose": "ground",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.302969753742218,
+          -0.06491529941558838,
+          -0.31049999594688416
+        ],
+        [
+          0.38409435749053955,
+          0.5622677206993103,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "c193343cc1e884a47eb8802ea2e737db06e68b6ab5733e35dd02fa37c97aab42"
+    },
+    {
+      "id": 1,
+      "colour": "#d70f64",
+      "pose": "foot",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.6619396209716797,
+          1.5132734775543213,
+          -0.31049999594688416
+        ],
+        [
+          -0.12496073544025421,
+          2.1327600479125977,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "d832346267d7567b22178068283d3f5720feade842ae7fc49acc198fa8a29358"
+    },
+    {
+      "id": 2,
+      "colour": "#2fbf71",
+      "pose": "ground",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.302969753742218,
+          -0.06491529941558838,
+          -0.31049999594688416
+        ],
+        [
+          0.38409435749053955,
+          0.5622677206993103,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "a9ce3bca0846cc3fcd9116f590b194d5d87d644083bd3efb4adf839e5608e9a1"
+    },
+    {
+      "id": 3,
+      "colour": "#2fbf71",
+      "pose": "foot",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.6619396209716797,
+          1.5132734775543213,
+          -0.31049999594688416
+        ],
+        [
+          -0.12496073544025421,
+          2.1327600479125977,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "3be786f0b0e4c1ef5d38f04e63515ee671efc060fe9bf5618998dcb97d924c3e"
+    },
+    {
+      "id": 4,
+      "colour": "#0a9fdc",
+      "pose": "ground",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.302969753742218,
+          -0.06491529941558838,
+          -0.31049999594688416
+        ],
+        [
+          0.38409435749053955,
+          0.5622677206993103,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "5dc4269bf820965efd87e9ae31ba2f7a25db86c830215058842ff1ebb9546689"
+    },
+    {
+      "id": 5,
+      "colour": "#0a9fdc",
+      "pose": "foot",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.6619396209716797,
+          1.5132734775543213,
+          -0.31049999594688416
+        ],
+        [
+          -0.12496073544025421,
+          2.1327600479125977,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "60083619b542e2cee15e06c06a8dafde42eca77ce920955aa9405e11df021ac6"
+    },
+    {
+      "id": 6,
+      "colour": "#f2a51a",
+      "pose": "ground",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.302969753742218,
+          -0.06491529941558838,
+          -0.31049999594688416
+        ],
+        [
+          0.38409435749053955,
+          0.5622677206993103,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "7f3ab829fe4c5c055f2d62a8947a3e124793b1d93e580b378df585d6973232d0"
+    },
+    {
+      "id": 7,
+      "colour": "#f2a51a",
+      "pose": "foot",
+      "vertices": 48,
+      "indices": 72,
+      "stride": 40,
+      "groups": [],
+      "bounds": [
+        [
+          -0.6619396209716797,
+          1.5132734775543213,
+          -0.31049999594688416
+        ],
+        [
+          -0.12496073544025421,
+          2.1327600479125977,
+          0.31049999594688416
+        ]
+      ],
+      "sha256": "c82c892f1de2b6f56a605c7508e1f12a446b133297a2da1d6c5a016a0ee1239f"
+    }
+  ],
+  "material": {
+    "kind": "MeshLambertMaterial",
+    "vertexColors": true,
+    "painted": 0,
+    "texture": null
+  },
+  "legacy": {
+    "file": "rust/assets/cycle-parts-v1.bin",
+    "sha256": "76a24879ddc99b68fd72b831e6a39afbe16b6bc2cc654f50df3c2259dc84d9ed",
+    "unchanged": true
+  },
+  "bytes": 18068,
+  "sha256": "2b9cb3d36a3a65f9d39589d30f69c978f5d430d139ea407560c3d58e7d349a0a"
+}

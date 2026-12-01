@@ -8,7 +8,8 @@ use std::{io::Read, sync::Arc};
 mod descriptor;
 #[path = "cycles_parts.rs"]
 mod parts;
-pub use parts::{BagMesh, CrankVertex, PreparedParts};
+pub use parts::{BagMesh, BagPose, CrankVertex, PreparedParts};
+pub use sop_core::driving::cycle::bags::BagColour;
 const ENCODED: &[u8] = include_bytes!("../../../../assets/cycles-v1.bin.gz");
 const DECODED_BYTES: usize = 2_751_152;
 const VERTICES: usize = 50_720;
