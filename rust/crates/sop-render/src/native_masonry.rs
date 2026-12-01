@@ -290,7 +290,7 @@ impl ReadyNativeMasonry {
         stone.bind_transform(pass);
     }
 }
-fn prepare_image(
+pub(crate) fn prepare_image(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     rgba: &[u8],

@@ -81,6 +81,7 @@ pub struct SourceFramePacket {
     native_windows: Option<crate::native_windows::NativeWindowFrame>,
     native_masonry: bool,
     native_metals: bool,
+    native_shop_signs: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AtmosphericFrame {
@@ -109,6 +110,7 @@ impl SourceFramePacket {
             native_windows: None,
             native_masonry: false,
             native_metals: false,
+            native_shop_signs: false,
         })
     }
     /// Shared lighting/grade/atmosphere packet only. Optional material writes
@@ -162,6 +164,7 @@ impl SourceFramePacket {
         self.native_windows = None;
         self.native_masonry = false;
         self.native_metals = false;
+        self.native_shop_signs = false;
         Ok(self)
     }
     pub fn with_native_display(mut self, close_relief: bool) -> Result<Self> {
@@ -173,6 +176,7 @@ impl SourceFramePacket {
         self.native_windows = None;
         self.native_masonry = false;
         self.native_metals = false;
+        self.native_shop_signs = false;
         Ok(self)
     }
     pub fn with_native_windows(mut self, room_detail: bool) -> Result<Self> {
@@ -183,6 +187,14 @@ impl SourceFramePacket {
         ));
         self.native_masonry = false;
         self.native_metals = false;
+        self.native_shop_signs = false;
+        Ok(self)
+    }
+    pub fn with_native_shop_signs(mut self) -> Result<Self> {
+        self.native_windows
+            .as_ref()
+            .context("shop signs require coherent windows/stone packet")?;
+        self.native_shop_signs = true;
         Ok(self)
     }
     pub fn with_native_metals(mut self) -> Result<Self> {
@@ -1161,6 +1173,22 @@ impl Renderer {
         } else {
             None
         };
+        let shop_signs = if packet.native_shop_signs {
+            if let (
+                Some(kit),
+                Some((windows, _, stone_kit)),
+                Some((display, _, _)),
+                Some((_, _, token)),
+            ) = (&self.native_shop_signs, windows, display, stone)
+            {
+                kit.check(&self.lighting_owner, token, stone_kit, display, windows)?;
+                Some((kit, stone_kit))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1319,6 +1347,7 @@ impl Renderer {
                             sop_world::facade_route::FacadeFamily::Atlas => windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
+                            sop_world::facade_route::FacadeFamily::ShopSign => shop_signs.is_some(),
                         };
                         let state = (chunk.family, typed);
                         if facade_state != Some(state) {
@@ -1342,6 +1371,10 @@ impl Renderer {
                                     let (kit, stone, windows) = metals.unwrap();
                                     kit.bind(&mut pass, stone, windows);
                                 }
+                                sop_world::facade_route::FacadeFamily::ShopSign if typed => {
+                                    let (kit, stone) = shop_signs.unwrap();
+                                    kit.bind(&mut pass, stone);
+                                }
                                 _ => {
                                     pass.set_pipeline(&source.world[0]);
                                     pass.set_bind_group(1, &source.empty, &[]);
@@ -1364,6 +1397,9 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Metal {
                             stats.world_metal_draws += 1;
                             stats.world_metal_fallback_draws += u64::from(!typed);
+                        } else if chunk.family == sop_world::facade_route::FacadeFamily::ShopSign {
+                            stats.world_shop_sign_draws += 1;
+                            stats.world_shop_sign_fallback_draws += u64::from(!typed);
                         } else {
                             stats.world_atlas_draws += 1;
                             stats.world_atlas_fallback_draws += u64::from(!typed);

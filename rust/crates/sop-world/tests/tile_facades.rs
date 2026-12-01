@@ -202,6 +202,7 @@ fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
         (6., true),
         (8., true),
         (15., true),
+        (13., true),
         (9., true),
         (5., true),
         (1., true),
@@ -230,6 +231,8 @@ fn supported_families_are_typed_once_and_other_kinds_keep_ordinary_fallback() {
                 c.family,
                 if kind == 0. {
                     sop_world::facade_route::FacadeFamily::Masonry
+                } else if kind == 13. {
+                    sop_world::facade_route::FacadeFamily::ShopSign
                 } else if kind == 6. || kind == 8. || kind == 15. {
                     sop_world::facade_route::FacadeFamily::Metal
                 } else if kind == 9. {

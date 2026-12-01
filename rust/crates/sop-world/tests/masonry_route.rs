@@ -68,6 +68,23 @@ fn actual_directed_route_retains_every_masonry_primary_and_ticket_stream() {
                 .iter()
                 .all(|a| matches!(a.detail[2], 6. | 8. | 15.))
         }));
+        let signs = chunks
+            .iter()
+            .filter(|c| c.family == FacadeFamily::ShopSign)
+            .collect::<Vec<_>>();
+        let sign_count = if key == "2_1" { 81 } else { 56 };
+        assert_eq!(
+            signs
+                .iter()
+                .map(|c| c.geometry.indices.len() / 3)
+                .sum::<usize>(),
+            sign_count
+        );
+        assert!(
+            signs
+                .iter()
+                .all(|c| c.geometry.attributes.iter().all(|a| a.detail[2] == 13.))
+        );
         let typed = chunks
             .iter()
             .map(|c| c.geometry.indices.len() / 3)

@@ -21,6 +21,8 @@ pub struct DrawStats {
     pub world_display_draws: u64,
     pub world_display_fallback_draws: u64,
     pub world_atlas_draws: u64,
+    pub world_shop_sign_draws: u64,
+    pub world_shop_sign_fallback_draws: u64,
     pub world_metal_draws: u64,
     pub world_metal_fallback_draws: u64,
     pub world_masonry_draws: u64,

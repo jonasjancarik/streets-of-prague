@@ -355,6 +355,9 @@ impl ReadyNativeWindow {
     pub(crate) fn masonry_tables(&self) -> wgpu::BindingResource<'_> {
         self._tables.as_entire_binding()
     }
+    pub(crate) fn material_frame_binding(&self) -> wgpu::BindingResource<'_> {
+        self.frame.as_entire_binding()
+    }
     pub(crate) fn material_layout(&self) -> &wgpu::BindGroupLayout {
         &self.material_layout
     }

@@ -128,6 +128,13 @@ fn every_primary_kind_has_one_visible_fine_path() {
             ..Mesh::default()
         };
         let families = p.apply_families(&mut complete).unwrap();
+        assert_eq!(
+            families
+                .iter()
+                .filter(|c| c.family == facade_route::FacadeFamily::ShopSign)
+                .count(),
+            usize::from(kind == 13)
+        );
         let typed = families
             .iter()
             .map(|c| c.geometry.indices.len() / 3)
