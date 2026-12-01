@@ -38,6 +38,8 @@ mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
 mod native_finish_main;
+mod native_foot_shade;
+mod native_foot_shade_main;
 mod native_paint_main;
 mod native_shop_signs_main;
 mod native_metro;
@@ -290,6 +292,8 @@ enum Event {
     ),
     StreamWires(Box<native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamWiresFailed(native_stream_wires::CompletionKey, String),
+    StreamFootShade(Box<native_foot_shade::Finished<sop_world::streaming::TemporaryCpu>>),
+    StreamFootShadeFailed(native_foot_shade::Key,String),
     NavigationMetadata(Box<navigation::MetadataFinished>),
     NavigationMetadataFailed(navigation::MetadataKey, String),
     SignalsReady(native_signals_io::Completed),
@@ -371,6 +375,7 @@ struct Gpu {
     masonry_error: Option<String>,
     metals_error: Option<String>,
     finish_error: Option<String>,
+    foot_shade_error:Option<String>,
     paint_error: Option<String>,
     shop_signs_error: Option<String>,
     formed_sedan_error: Option<String>,
@@ -3578,6 +3583,7 @@ impl App {
                 let mut masonry_error = None;
                 let mut metals_error = None;
                 let mut finish_error = None;
+                let mut foot_shade_error=None;
                 let mut paint_error = None;
                 let mut shop_signs_source = cached_shop_signs;
                 let mut shop_signs_error = None;
@@ -3693,6 +3699,11 @@ impl App {
                         {
                             metals_error = Some(format!("{error:#}"));
                             tracing::warn!(%error,"native metalwork unavailable; retaining FlatLit source geometry");
+                        }
+                        if renderer.native_windows_ready()
+                            && let Err(error)=renderer.prepare_foot_shade().await {
+                            foot_shade_error=Some(format!("{error:#}"));
+                            tracing::warn!(%error,"native contact shade unavailable; preserving actual ground");
                         }
                         if renderer.native_windows_ready()
                             && let Err(error) = renderer.prepare_native_finish().await
@@ -3886,6 +3897,7 @@ impl App {
                     masonry_error,
                     metals_error,
                     finish_error,
+                    foot_shade_error,
                     paint_error,
                     shop_signs_source,
                     shop_signs_error,
@@ -4309,6 +4321,7 @@ impl App {
         record["masonry_material"] = self.masonry_status();
         record["metal_material"] = self.metals_status();
         record["finish_material"] = self.finish_status();
+        record["foot_shade"] = self.foot_shade_status();
         record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
@@ -6029,6 +6042,7 @@ impl App {
             value["masonry_material"] = self.masonry_status();
             value["metal_material"] = self.metals_status();
             value["finish_material"] = self.finish_status();
+            value["foot_shade"] = self.foot_shade_status();
             value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -7015,6 +7029,17 @@ impl ApplicationHandler<Event> for App {
                         stream.start_navigation(&self.runtime, &self.proxy);
                     }
                 }
+            }
+            Event::StreamFootShade(done) => {
+                if let Some(stream)=&mut self.streaming {
+                    match stream.complete_foot_shade(*done) {
+                        Ok(accepted)=>self.profiler.marker("foot_shade_result",serde_json::json!({"accepted":accepted})),
+                        Err(error)=>tracing::warn!(%error,"contact shade result unavailable"),
+                    }
+                }
+            }
+            Event::StreamFootShadeFailed(key,error) => {
+                if let Some(stream)=&mut self.streaming {let _=stream.fail_foot_shade(&key,error);}
             }
             Event::StreamWires(done) => {
                 if let Some(stream) = &mut self.streaming {

@@ -14,6 +14,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 const MAX_HOMES: usize = 49;
+pub const MAX_OUTPUT_CPU_BYTES: usize = 3 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Limit,
@@ -473,6 +474,10 @@ impl State {
         match finished.result {
             Ok(geometry) => {
                 let bytes = geometry.retained_bytes() + 2 * std::mem::size_of::<usize>();
+                if bytes > MAX_OUTPUT_CPU_BYTES {
+                    row.error = Some("per-tile auxiliary CPU cap".into());
+                    return Ok(false);
+                }
                 if !cache.add_fine_cpu_bytes(row.home.ticket, bytes) {
                     row.error = Some("shared CPU budget".into());
                     return Ok(false);
@@ -548,7 +553,7 @@ impl State {
     }
     pub fn status(&self) -> serde_json::Value {
         let ready = self.rows.iter().filter_map(|r| r.ready.as_ref());
-        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.source_triangles).sum::<usize>(),"subfaces":ready.clone().map(|r|r.subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.vertices().len()).sum::<usize>(),"work":ready.clone().map(|r|r.work).sum::<u64>(),"quantized_area":ready.clone().map(|r|r.quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
+        serde_json::json!({"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.source_triangles).sum::<usize>(),"subfaces":ready.clone().map(|r|r.subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.vertices().len()).sum::<usize>(),"work":ready.clone().map(|r|r.work).sum::<u64>(),"quantized_area":ready.clone().map(|r|r.quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

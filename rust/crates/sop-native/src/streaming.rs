@@ -49,6 +49,8 @@ pub struct Streaming {
     joined: u64,
     wires: crate::native_stream_wires::State,
     wire_revision: u64,
+    pub(super) shades: crate::native_foot_shade::State,
+    shade_revision:u64,
     wire_backpressure: Option<&'static str>,
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
 }
@@ -56,6 +58,7 @@ impl Drop for Streaming {
     fn drop(&mut self) {
         self.navigation.cancel_metadata();
         self.wires.cancel_all();
+        self.shades.cancel_all();
         for cancel in self.physics_jobs.values(){cancel.store(true,std::sync::atomic::Ordering::Release);}
     }
 }
@@ -377,6 +380,8 @@ impl Streaming {
             joined: 1,
             wires,
             wire_revision: 1,
+            shades:crate::native_foot_shade::State::new()?,
+            shade_revision:u64::MAX,
             wire_backpressure: None,
             physics_jobs: BTreeMap::new(),
         })
@@ -488,6 +493,10 @@ impl Streaming {
             }
             self.last_demand = Some(Instant::now());
         }
+        if self.shade_revision!=self.joined {
+            self.shades.reconcile(&mut self.cache,Some(renderer))?;
+            self.shade_revision=self.joined;
+        }
         if self.wire_revision != self.joined {
             self.wires.reconcile(&self.cache)?;
             self.wire_revision = self.joined;
@@ -502,10 +511,10 @@ impl Streaming {
             );
         }
         if let Some(p)=physics.as_deref_mut()
-            && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs())? {
+            && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs())? {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }
-        let external=self.wires.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
+        let external=self.wires.pending_jobs()+self.shades.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
         let mut reserved=0;
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
@@ -540,6 +549,7 @@ impl Streaming {
             });
         }
         if external==0 {self.start_wire_job(runtime,proxy)?;}
+        self.start_foot_shade(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
         let mut bytes_left = 4 * 1024 * 1024;
         let mut ready: Vec<_> = self
             .cache
@@ -604,6 +614,7 @@ impl Streaming {
             }
         }
         self.upload_wires(renderer, &mut bytes_left)?;
+        self.shades.upload(&mut self.cache,renderer,&mut bytes_left)?;
         let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {
             game.camera.fresh = true;
@@ -665,8 +676,10 @@ impl Streaming {
     pub fn device_reset(&mut self) {
         self.uploads.clear();
         self.wires.gpu_reset();
+        self.shades.reset_render();
         self.cache.reset_render();
     }
+    pub(super) fn wires_pending(&self)->usize {self.wires.pending_jobs()}
     pub fn wire_status(&self) -> serde_json::Value {
         serde_json::json!({"cpu":self.wires.status(), "backpressure":self.wire_backpressure})
     }

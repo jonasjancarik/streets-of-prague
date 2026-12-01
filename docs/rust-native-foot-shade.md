@@ -128,3 +128,30 @@ Focused checks pass for actual worker publication, CPU retention over reset,
 pre-replacement release and final World reclamation, plus WGSL validation and
 old-GPU-owner receipt rejection. Application hooks and ordinary visual/device
 qualification remain the next integration gate.
+
+## Application admission and qualification
+
+The host uses the real Streaming cache and source-geometry revision. Its pending
+job is included in existing primary/physics/fine worker admission; it allocates
+no actor, clock or map demand. CPU completions and uploads are optional and do
+not gate gameplay. GPU reset clears old upload receipts with Cache.reset_render,
+while current CPU outputs remain retained for the new renderer. Actual ground
+retirement/source replacement invalidates dependent output by World and Chunk Arc.
+
+The optional shade output has a SEPARATE hard 3 MiB CPU allowance per tile,
+including its Arc header. It is not part of, and is not certified by, the existing
+96 MiB base PreparedTile/source-capture retained proof. The actual extra bytes
+are charged inclusively under the unchanged 768 MiB global cache budget. Thus
+Root's 24-group base of 99,325,422 bytes can have a shade aggregate above 96 MiB;
+that base proof must never be reported as a whole-resident/auxiliary proof.
+The smaller 15-group base remains a different qualified input. Status separates
+base bytes, inclusive cache bytes and actual auxiliary bytes/cap. Pin+preparation
+reservations share that same global budget; failure leaves the optional tile
+unavailable. The 512 MiB shared GPU budget is unchanged and charged before buffers.
+
+The runnable hooks prepare the kit cold with existing facade resources, run
+owned cancellable jobs, expose status/capture diagnostics and use the same actual
+SourceScene/camera/ground pages. Source f32 vertex data, support and R1 IR are
+unchanged. No new asset/CLI flag or texture is needed. Ordinary visual and actual
+device qualification remains Root-owned; CPU checks do not claim a submitted
+pixel, GPU recovery, Source pass parity, FPS or release qualification.
