@@ -21,7 +21,7 @@ phases differ. Source JSON/index/tile/source-code hashes are recorded.
 
 The cold child starts with `--tile1_2 --at=-185,-45`. The native original Hatch
 constructor origin must be `[-187,-40]`. CPU auditing checks the walker and
-constructor footprint, actual 3.9m×1.75m Hatch corners,75 pavement-route samples and ordinary TPV
+constructor footprint, actual 3.9m×1.75m Hatch corners,125 pavement-route samples and ordinary TPV
 retraction-ray building outlines. This is **outline evidence only**; actual
 Native World readiness, finite support, solids, zero unintended collisions,
 Source avatar and camera checks remain live requirements. Unknown ground is
@@ -42,7 +42,11 @@ resumes it. No user's profile is read or written, and no fabricated complete
 save document replaces real source capture.
 
 Ordinary fixed1/60 controls walk5m to the car-head inspection, then follow the
-short source pavement bend to `[-186.3,-21]` for a front-facing pedestrian lens view. No
+short source pavement bend to `[-186.3,-21]` for a front-facing pedestrian lens view.
+Two small waypoints `[-185.5,-40]` and `[-185.5,-35]` clear the actual parked
+body before turning towards the crossing. Sampled Source Walker0.3m/collision
+circle clearance is recorded, rather than routing through the original origin.
+No
 placement/warp command is used. Captures include TPV, actual pedestrian eye and
 the established100m overhead. They require real world and signal draws, both
 authored target heads in the gathered packet, correct camera-dependent LOD and
@@ -74,3 +78,19 @@ before scripted steps/noon seeding. Its cached origin was `[-187,-40,0]`, curren
 plan centre `[-187,-38.61995122663266]`; cleanup observed a clean owned exit.
 The repaired CPU observer accepts that actual receipt and audits its real body
 footprint. The failed run remains failed; a new integrated run is still required.
+
+Second receipt `1796108376938-7312` reached genuine cold capture/noon seeding,
+then the resume child was correctly rejected by NativeCLI because the observer
+combined `--resume` with `--at`. The cold child passed its clean-exit0 check;
+the rejected child also exited (`cleanup_observed:true`; its code was not stored
+by that observer version). That receipt remains failed. The shared pure launch
+argument builder now supplies `--at` **only** on the initial cold launch and
+`--resume hand:1` only on the next launch, preserving `--tile1_2` and the isolated
+source profile. CPU checks cover both groups against the current CLI contract.
+Future evidence includes each child's actual close code/signal/error.
+
+Read-only review of the current native capture writer confirmed `game`, `camera`,
+`capture_samples`, `capture_draw`, `traffic_signals` and `signal_heads`; Progress
+and graphics come from that same capture command's status. No old draw packet is
+compared with a newly stepped clock. The observer retains all existing NativeCLI
+guards, and makes no runtime workaround or new placement/clock command.
