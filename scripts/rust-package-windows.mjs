@@ -8,6 +8,7 @@
 //        [--source-commit <sha>] [--zip]
 //        [--facade-cache <dir of tiles/<i>_<j>.facades.bin>] [--near-traffic-cache <near-traffic-v1.bin>]
 //        [--formed-sedan-cache <formed-sedan-v1.bin>] (requires near traffic; auto-discovered sibling)
+//        [--formed-coupe-cache <formed-coupe-v1.bin>] (requires near traffic; auto-discovered sibling)
 //        [--dependency-notices <offline-generator-bundle>]
 //        [--strict-source-paths] (production hygiene; developer previews report it)
 //   node scripts/rust-package-windows.mjs verify <package dir>
@@ -245,6 +246,7 @@ const PREPARATION_KINDS = {
   'facade-tiles': { flag: '--facade-cache', needs: ['--stream', '--source-atmosphere'] },
   'near-traffic': { flag: '--near-traffic-cache', needs: ['--traffic'] },
   'formed-sedan': { flag: null, needs: ['--traffic'] },
+  'formed-coupe': { flag: null, needs: ['--traffic'] },
 };
 function validateSpec(spec) {
   if (spec?.schema !== 'sop-native-runtime-assets/1') fail('unknown runtime asset manifest schema');
@@ -271,9 +273,12 @@ function validateSpec(spec) {
   if (!Array.isArray(spec.launchers)||spec.launchers.length<1||spec.launchers.length>8) fail('launcher list budget');
   const names=new Set();
   const formed = Object.entries(preparations).find(([,p])=>p.kind==='formed-sedan');
+  const coupe = Object.entries(preparations).find(([,p])=>p.kind==='formed-coupe');
   const near = Object.entries(preparations).find(([,p])=>p.kind==='near-traffic');
   if (formed && (!near || formed[1].target !== 'assets/native/formed-sedan-v1.bin' || near[1].target !== 'assets/native/near-traffic-v1.bin')) fail('formed Sedan requires the exact near-traffic sibling targets');
   if (formed && ['cars.glb','sedan-street.glb','sedan-upholstery.webp'].some(file=>!formed[1].groups.some(g=>spec.groups[g].files.includes(file)))) fail('formed Sedan preparation lacks complete public asset closure');
+  if (coupe && (!near || coupe[1].target!=='assets/native/formed-coupe-v1.bin' || near[1].target!=='assets/native/near-traffic-v1.bin')) fail('formed Coupe requires the exact near-traffic sibling targets');
+  if (coupe && ['cars.glb','coupe-street.glb'].some(file=>!coupe[1].groups.some(g=>spec.groups[g].files.includes(file)))) fail('formed Coupe preparation lacks complete public asset closure');
   for (const launcher of spec.launchers) {
     safeRelative(launcher.file);
     if (!/^[a-z0-9-]+\.cmd$/.test(launcher.file)||names.has(launcher.file.toLowerCase())) fail('invalid or duplicate launcher');
@@ -297,6 +302,7 @@ function validateSpec(spec) {
         if (missing.length) fail(`launcher ${launcher.file} preparation ${name} needs ${missing.join(' ')}`);
       }
       if (formed && launcher.prepared.includes(formed[0]) && !launcher.prepared.includes(near[0])) fail('formed Sedan launcher must also use near traffic');
+      if (coupe && launcher.prepared.includes(coupe[0]) && !launcher.prepared.includes(near[0])) fail('formed Coupe launcher must also use near traffic');
     }
   }
   return spec;
@@ -349,6 +355,34 @@ export function formedSedanIdentity(cache, cars, sedan, upholstery) {
     carsSha256:p.cars_sha256,sedanSha256:p.sedan_sha256,upholsterySha256:p.upholstery_sha256,payloadSha256:payloadHash,
     decodedViewsSha256:p.decoded_views_sha256,sourceHashes:p.source_hashes,generatorSha256:p.generator_sha256,
     instruments:'binary-embedded; runtime attachment/readiness remains a separate qualification'};
+}
+const COUPE_HASH='013a9c6316303f94e7029db0338832dc2c88b38d96084b9b5e8b5471daa5f9e6';
+const COUPE_ASSET='6a29aa769b7fea7c302947a6150f52ce84db6b9608943c1d6d4f5556e280ae26';
+const COUPE_GAP='Optional formed Coupe is authenticated on CPU only; its sibling loader/source material family must be present in and device-qualified for the supplied executable.';
+/** Separate complete SOPCOUP1 source shell/trim profile. Authentication is CPU
+ * asset closure, not Meshopt/material/GPU or supplied-executable qualification. */
+export function formedCoupeIdentity(cache,cars,coupe){
+  if (!Buffer.isBuffer(cache)||cache.length<64||cache.length>16<<20||cache.toString('latin1',0,8)!=='SOPCOUP1') fail('formed Coupe cache header/byte budget');
+  const u32=o=>cache.readUInt32LE(o),metadata=u32(12),vertices=u32(16),indices=u32(20),stride=u32(24),payload=u32(28);
+  if(u32(8)!==1||metadata>256*1024||vertices!==33578||indices!==142824||stride!==52) fail('formed Coupe complete source counts/layout');
+  if(payload!==2317352||payload!==vertices*stride+indices*4||64+metadata+payload!==cache.length) fail('formed Coupe complete cache length');
+  if(sha256(cache.subarray(64))!==cache.toString('hex',32,64)) fail('formed Coupe whole cache checksum');
+  const p=metadataJson(cache,64,metadata,'formed Coupe');
+  if(p.format!=='sop-formed-coupe-v1'||p.source_stage!=='bodyGeometry-coupe-shell-trim-complete'||p.three_revision!=='187') fail('formed Coupe source stage/version');
+  for(const[name,bytes,expected]of[['cars',cars,FORMED_ASSETS.cars],['coupe',coupe,COUPE_ASSET]]){
+    if(!Buffer.isBuffer(bytes)||bytes.length>4<<20||sha256(bytes)!==expected) fail(`formed Coupe requires the canonical public ${name} asset`);
+  }
+  if(p.cars_sha256!==FORMED_ASSETS.cars||p.coupe_sha256!==COUPE_ASSET) fail('formed Coupe asset provenance');
+  const groups=[{start:0,count:140508,material:0},{start:140508,count:1116,material:1},{start:141624,count:1200,material:2}];
+  if(!sameJson(p.groups,groups)||!sameJson(p.finish_counts,[33336,0,0,0,0,0,0,0,242])||!sameJson(p.hinge_counts,[9096,1280,1280,0,0,8,8,8,8,8,8,8,0,3194])||!sameJson(p.wheel_marker_counts,[18384,288])) fail('formed Coupe complete groups/attribute inventory');
+  const sources=[...NEAR_SOURCES,'src/webgpu/vehicles.ts','src/wear.ts','src/webgpu/wear.ts'];
+  if(!p.source_hashes||!sameJson(Object.keys(p.source_hashes).sort(),sources.sort())||!Object.values(p.source_hashes).every(hex64)||!hex64(p.generator_sha256)) fail('formed Coupe source provenance');
+  const payloadHash=sha256(cache.subarray(64+metadata));
+  if(payloadHash!=='eb7e283161d5595742b08c2c16d80ff53e6d118b7a8ba0f4efc8865b790a5b79'||p.payload_sha256!==payloadHash||p.decoded_views_sha256!=='63e570585c396195b81c967f93dff45830da229be6deee4748791c790f2fab02') fail('formed Coupe canonical geometry identity');
+  if(sha256(cache)!==COUPE_HASH) fail('formed Coupe is not the audited complete runtime cache');
+  return{sha256:COUPE_HASH,bytes:cache.length,vertices,indices,stride,sourceStage:p.source_stage,threeRevision:p.three_revision,carsSha256:p.cars_sha256,coupeSha256:p.coupe_sha256,payloadSha256:payloadHash,
+    decodedViewsSha256:p.decoded_views_sha256,groups:p.groups,finishCounts:p.finish_counts,hingeCounts:p.hinge_counts,wheelMarkerCounts:p.wheel_marker_counts,sourceHashes:p.source_hashes,generatorSha256:p.generator_sha256,
+    runtime:'complete source Coupe shell/trim and original three surface groups; qualified executable/decoder/material/GPU admission remains separate'};
 }
 function metadataJson(bytes, start, length, what) {
   const text = bytes.toString('utf8', start, start + length);
@@ -453,6 +487,10 @@ export function facadeTileIdentity(rel, bytes, index, readData) {
 
 /** Identity of one supplied/packaged preparation; refuses anything incomplete. */
 function preparationIdentity(name, kind, files, index, readData, carsGlb, readPublic = () => null) {
+  if (kind === 'formed-coupe') {
+    if (files.length !== 1 || files[0].rel !== '') fail(`${name} must be exactly one file`);
+    return {name,kind,...formedCoupeIdentity(files[0].bytes,carsGlb,readPublic('coupe-street.glb'))};
+  }
   if (kind === 'formed-sedan') {
     if (files.length !== 1 || files[0].rel !== '') fail(`${name} must be exactly one file`);
     return {name,kind,...formedSedanIdentity(files[0].bytes,carsGlb,readPublic('sedan-street.glb'),readPublic('sedan-upholstery.webp'))};
@@ -687,6 +725,7 @@ function readmeText(spec, index, launchers, preparations, dependency = null) {
   const facades = preparations.find((p) => p.kind === 'facade-tiles');
   const near = preparations.find((p) => p.kind === 'near-traffic');
   const formed = preparations.find((p) => p.kind === 'formed-sedan');
+  const coupe = preparations.find((p) => p.kind === 'formed-coupe');
   const users = (name) => launchers.filter((l) => l.prepared?.includes(name)).map((l) => l.file).join(' and ');
   const prepared = preparations.length === 0
     ? ['Base preview: no prepared facades or near-car bank are included, so buildings',
@@ -697,7 +736,9 @@ function readmeText(spec, index, launchers, preparations, dependency = null) {
       ...(near ? [`  the near-car bank (${near.classes.length} source car classes), ${users(near.name)}.`]
         : ['  no near-car bank: nearby traffic keeps its simpler far bodies.']),
       ...(formed ? [`  the complete formed Sedan sibling and source textures, ${users(formed.name)};`,
-        '  runtime instrument/GPU readiness still requires a qualified executable.'] : ['  no formed Sedan cache: the near bank, if supplied, stays pre-formed.'])];
+        '  runtime instrument/GPU readiness still requires a qualified executable.'] : [coupe?'  no formed Sedan cache: Sedans keep the pre-formed near body.':'  no formed Sedan cache: the near bank, if supplied, stays pre-formed.']),
+      ...(coupe?[`  the complete formed Coupe sibling and source shell/trim, ${users(coupe.name)};`,
+        '  the executable must actually support its sibling loader and source GPU family.']:[])];
   return [
     'Streets of Prague - native Windows PREVIEW',
     '==========================================',
@@ -781,6 +822,7 @@ function git(repo, args) {
 }
 
 export function build(opts) {
+  if (opts.formedCoupeCache != null && opts.nearTrafficCache == null) fail('--formed-coupe-cache requires --near-traffic-cache');
   if (opts.formedSedanCache != null && opts.nearTrafficCache == null) fail('--formed-sedan-cache requires --near-traffic-cache');
   if (opts.sourceCommit != null && !/^[0-9a-f]{40}$/i.test(opts.sourceCommit)) fail('--source-commit must be a full40-digit git hash');
   const repo = realInput(opts.repo ?? resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'repository');
@@ -799,7 +841,7 @@ export function build(opts) {
   const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo);
 
   // Optional prepared inputs, each mapped to the one declared preparation of its kind.
-  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache']]
+  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache'], ['formed-coupe', opts.formedCoupeCache, 'formed Coupe cache']]
     .filter(([, path]) => path != null)
     .map(([kind, path, label]) => {
       const name = Object.keys(spec.preparations ?? {}).find((n) => spec.preparations[n].kind === kind) ?? fail(`runtime spec declares no ${kind} preparation`);
@@ -851,7 +893,7 @@ export function build(opts) {
       ? [{ rel: '', bytes: readRegular(p.path, 16 << 20) }]
       : walk(p.path, { entryLimit: 4096 }).map((f) => ({ rel: f.rel, bytes: readRegular(f.path, 64 << 20) }));
     for (const f of files) if (!sourcePathAudit(f.bytes).clean) fail(`${p.name} input contains host paths`);
-    const carsGlb = p.kind !== 'facade-tiles' ? readRegular(within(pub, 'cars.glb')) : null;
+    const carsGlb = p.kind !== 'facade-tiles' ? readRegular(within(pub, 'cars.glb'),p.kind==='formed-coupe'?4<<20:LIMITS.fileBytes) : null;
     const readPublic = (rel) => readRegular(within(pub,rel),4<<20);
     preparations.push({ ...preparationIdentity(p.name, p.kind, files, index, readData, carsGlb,readPublic), target: p.target, flag: PREPARATION_KINDS[p.kind].flag });
     for (const f of files) preparedFiles.push({ rel: f.rel ? `${p.target}/${f.rel}` : p.target, bytes: f.bytes, source: f.rel ? `prepared/${p.name}/${f.rel}` : `prepared/${p.name}` });
@@ -961,6 +1003,7 @@ export function build(opts) {
         ? ['Base preview: no prepared facade or near-traffic inputs were supplied; buildings stay coarse and nearby traffic keeps far bodies.']
         : ['Prepared inputs are checked for format, checksums and public map/model identity on CPU only; their GPU decoding and presentation are not validated by the packager.']),
       ...preparations.filter((p) => p.kind === 'facade-tiles').map((p) => `Prepared facades cover ${p.tiles.length} of ${index.tiles.length} map tiles; the others keep coarse buildings.`),
+      ...(preparations.some(p=>p.kind==='formed-coupe')?[COUPE_GAP]:[]),
       ...(!sourcePaths.clean ? ['Developer binary contains host source locations in diagnostic strings; use a remapped build for release.'] : []),
       ...(dependency ? dependencyGaps(dependency.identity) : ['Third-party Rust crate licence aggregation remains release work.']),
       'Corresponding source is not bundled; binary.sourceCommit is as supplied, not verified against the binary.',
@@ -1071,6 +1114,8 @@ export function verify(dir) {
     included.add(p.name);
   }
   if (preparations.some(p=>p.kind==='formed-sedan') && !preparations.some(p=>p.kind==='near-traffic')) fail('formed Sedan preparation requires near traffic');
+  if (preparations.some(p=>p.kind==='formed-coupe') && !preparations.some(p=>p.kind==='near-traffic')) fail('formed Coupe preparation requires near traffic');
+  if (preparations.some(p=>p.kind==='formed-coupe') && !manifest.gaps?.includes(COUPE_GAP)) fail('missing formed Coupe runtime qualification gap');
   if (!sameJson(spec.launchers.map((l) => describeLauncher(l, included)), manifest.launchers)) problems.push('launcher metadata differs from runtime spec');
   // Every prepared file lies under exactly one packaged preparation target.
   const preparedListed = [...listed.values()].filter((f) => f.role === 'prepared');
@@ -1145,11 +1190,12 @@ function parse(argv) {
   const [command, ...rest] = argv;
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
-    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--dependency-notices':'dependencyNotices' };
+    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--dependency-notices':'dependencyNotices' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;
     else if (a.startsWith('--dependency-notices=')) { opts.dependencyNotices=a.slice('--dependency-notices='.length); if(!opts.dependencyNotices)fail('--dependency-notices needs a value'); }
+    else if (a.startsWith('--formed-coupe-cache=')) { opts.formedCoupeCache=a.slice('--formed-coupe-cache='.length); if(!opts.formedCoupeCache)fail('--formed-coupe-cache needs a value'); }
     else if (a === '--strict-source-paths') opts.strictSourcePaths = true;
     else if (flags[a]) {
       if (i + 1 >= rest.length) fail(`${a} needs a value`);

@@ -498,3 +498,75 @@ same-launcher fresh resume and the city-life launcher. All five captures were
 reviewed. This muted check does not qualify audio, FPS, complete population or a
 release. The packager records the supplied source commit without independently
 proving executable provenance; signing and other platform gates remain open.
+
+## Optional complete formed Coupe input
+
+`--formed-coupe-cache PATH` (also `--formed-coupe-cache=PATH`) is an additive
+**packager** option requiring `--near-traffic-cache`. It packages exactly
+`assets/native/formed-coupe-v1.bin` beside `assets/native/near-traffic-v1.bin`,
+plus the canonical public `cars.glb` and `coupe-street.glb`. There is no native
+`--formed-coupe-cache` flag: the city-life launcher's existing near-traffic flag
+lets a supporting native loader discover the exact sibling. No arbitrary cache
+directory is copied. Omitting this option preserves the base/Sedan behavior;
+the Coupe-specific source GLB/cache is not included. Sedan admission stays
+separate and unchanged; both genuine families may be supplied together.
+
+Example for a **subsequently qualified executable that supports the sibling**:
+
+```powershell
+node scripts/rust-package-windows.mjs build `
+  --binary 'C:/qualified/sop-native.exe' `
+  --public 'C:/source/public' --data 'C:/source/public/data/ujezd_now' `
+  --near-traffic-cache 'C:/prepared/near-traffic-v1.bin' `
+  --formed-coupe-cache 'C:/prepared/formed-coupe-v1.bin' `
+  --out 'C:/preview/Streets of Prague (formed Coupe) & 1'
+node scripts/rust-package-windows.mjs verify 'C:/preview/Streets of Prague (formed Coupe) & 1'
+```
+
+The current audited complete cache is **2,326,882 bytes**, SHA-256
+`013a9c6316303f94e7029db0338832dc2c88b38d96084b9b5e8b5471daa5f9e6`:
+SOPCOUP1/version1,33,578 vertices,142,824 indices,52-byte stride and2,317,352
+geometry bytes. Metadata is capped256KiB, total cache16MiB; both raw GLBs are
+capped4MiB before their Coupe input reads. Checked source groups are
+`[0,140508,0]`, `[140508,1116,1]`, `[141624,1200,2]`, preserving the opaque,
+passenger-glass and coach-glass domains. Finish/hinge/wheel inventories, exact
+payload/decoded-view identities, source-stage/Three version, eight relative
+source fingerprints and generator provenance are retained. The whole canonical
+cache hash authenticates the remaining material/cabin/lamp/registration records;
+this does not reimplement or replace the bounded Rust Meshopt/runtime decoder.
+
+The raw `cars.glb` identity is `516f7d0a…b6d7`, `coupe-street.glb` is
+`6a29aa76…ae26`; the cache's declared hashes must match the actual selected public
+files. Wrong family/header/counts/groups, truncated/trailing data, checksum or
+payload changes, private metadata paths, mismatched source assets, missing near
+dependency or missing shell refuse **before output creation**. Existing output
+folders are never overwritten. Normal `verify` re-derives Coupe identity from
+the packaged files and checks the package-relative sibling/asset closure; merely
+updating outer file hashes cannot conceal tampered cache bytes or provenance.
+The manifest includes no absolute input cache/source paths.
+
+The required `package.gaps` finding says the formed Coupe is authenticated on
+CPU only and requires a supporting, device-qualified executable/source material
+family. Verification refuses removal of that finding. Existing project/asset/
+audio/Chromium/Three/Skia/V8 notices and all optional dependency-inventory findings
+remain; this feature does not complete licence/corresponding-source, signing,
+clean-machine or release qualification. The qualified0ba5 executable **predates
+the Coupe sibling loader**. Its separately built preview without Coupe detail
+stays unchanged; no new game package/ZIP or launch is claimed here.
+
+Focused CPU checks use the real read-only prepared caches/public GLBs and harmless
+Windows-system PE fixtures, including optional-family coexistence, spaces/`&`,
+CLI parsing, closure/refusal/privacy and independent tamper verification:
+
+```powershell
+$env:SOP_FORMED_COUPE_CACHE='C:/prepared/formed-coupe-v1.bin'
+$env:SOP_FORMED_SEDAN_CACHE='C:/prepared/formed-sedan-v1.bin'
+$env:SOP_NEAR_TRAFFIC_CACHE='C:/prepared/near-traffic-v1.bin'
+node --test scripts/rust-package-windows.test.mjs
+```
+
+Result: **22 pass,3 skip,0 fail** out of25. The three optional dependency-notice
+cases were not requested in this run. Initial sandbox junction-fixture refusals
+are preserved; the permitted rerun passes. No actual game binary was read or
+packaged, no archive/native build/download/game/browser/audio/GPU run was performed,
+and the real caches/public data and prior preview artifacts were not modified.

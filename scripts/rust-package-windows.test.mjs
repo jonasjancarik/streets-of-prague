@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
-  build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
+  build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
   sourcePathAudit, verify, walk,
 } from './rust-package-windows.mjs';
 
@@ -399,15 +399,19 @@ test('without preparations the base package is explicit and unchanged', () => {
   assert.ok(!existsSync(join(out, 'public/facades.webp')), 'facade textures ship only with prepared facades');
   assert.ok(!existsSync(join(out, 'public/sedan-street.glb')));
   assert.ok(!existsSync(join(out, 'public/sedan-upholstery.webp')));
+  assert.ok(!existsSync(join(out, 'public/coupe-street.glb')));
+  assert.ok(!existsSync(join(out, 'public/coupe-street.glb')));
   assert.equal(readFileSync(join(out, 'play.cmd'), 'utf8'), launcherText(spec.launchers[0], 'ujezd_now'));
   assert.match(readFileSync(join(out, 'README-PREVIEW.txt'), 'utf8'), /Base preview: no prepared facades or near-car bank/);
   assert.ok(result.gaps.some((g) => /Base preview/.test(g)));
   const manifest = JSON.parse(readFileSync(join(out, 'package-manifest.json'), 'utf8'));
   assert.deepEqual(manifest.launchers[1].prepared, []);
+  assert.ok(!manifest.preparations.some(p=>p.kind==='formed-coupe'));
 });
 
 const formedCache = process.env.SOP_FORMED_SEDAN_CACHE;
 const realNearCache = process.env.SOP_NEAR_TRAFFIC_CACHE;
+const coupeCache = process.env.SOP_FORMED_COUPE_CACHE;
 const formedSha = '8ec245533c008218feb122498ddd08b701fd53c34d8c50cd335ee193f7186304';
 const formedSources = () => ['cars.glb','sedan-street.glb','sedan-upholstery.webp'].map(file=>readFileSync(join(repo,'public',file)));
 
@@ -466,6 +470,53 @@ test('formed cache is an explicit validated near sibling with complete package c
   const wrong=join(f.root,'near masquerading as formed.bin');put(wrong,readFileSync(realNearCache));
   assert.throws(()=>build({...opts,formedSedanCache:wrong,out:join(f.out,'refused wrong bank')}),/header/);
   assert.ok(!existsSync(join(f.out,'refused wrong bank')));
+});
+
+const coupeSha='013a9c6316303f94e7029db0338832dc2c88b38d96084b9b5e8b5471daa5f9e6';
+const coupeSources=()=>['cars.glb','coupe-street.glb'].map(file=>readFileSync(join(repo,'public',file)));
+function rewriteCoupeMetadata(cache,mutate){const m=cache.readUInt32LE(12),p=JSON.parse(cache.subarray(64,64+m));mutate(p);const text=Buffer.from(JSON.stringify(p)),head=Buffer.from(cache.subarray(0,64)),body=Buffer.concat([text,cache.subarray(64+m)]);head.writeUInt32LE(text.length,12);Buffer.from(sha(body),'hex').copy(head,32);return Buffer.concat([head,body]);}
+test('formed Coupe authenticates the complete actual source cache, groups and raw assets', {skip:!coupeCache},()=>{
+  const cache=readFileSync(coupeCache),assets=coupeSources(),id=formedCoupeIdentity(cache,...assets);
+  assert.equal(id.sha256,coupeSha);assert.equal(id.bytes,2326882);assert.equal(id.vertices,33578);assert.equal(id.indices,142824);
+  assert.deepEqual(id.groups,[{start:0,count:140508,material:0},{start:140508,count:1116,material:1},{start:141624,count:1200,material:2}]);
+  assert.throws(()=>formedCoupeIdentity(nearBin(assets[0]),...assets),/header/);
+  if(formedCache)assert.throws(()=>formedCoupeIdentity(readFileSync(formedCache),...assets),/header/,'Sedan is not a Coupe cache');
+  assert.throws(()=>formedCoupeIdentity(Buffer.alloc((16<<20)+1),...assets),/budget/);
+  for(const [offset,value]of[[8,2],[16,33577],[20,142823],[24,32]]){const b=Buffer.from(cache);b.writeUInt32LE(value,offset);assert.throws(()=>formedCoupeIdentity(b,...assets),/counts/);}
+  assert.throws(()=>formedCoupeIdentity(cache.subarray(0,-1),...assets),/length/);
+  assert.throws(()=>formedCoupeIdentity(Buffer.concat([cache,Buffer.from([0])]),...assets),/length/);
+  const bad=Buffer.from(cache);bad[bad.length-1]^=1;assert.throws(()=>formedCoupeIdentity(bad,...assets),/checksum/);
+  for(const [change,pattern]of[
+    [p=>p.groups[2].count--,/groups/],[p=>p.format='sop-formed-sedan-v1',/stage/],
+    [p=>p.source_hashes['C:/Users/private/token']='0'.repeat(64),/host path/],
+    [p=>p.payload_sha256='0'.repeat(64),/geometry/],[p=>p.materials[0].shininess=67,/audited complete runtime/],
+  ])assert.throws(()=>formedCoupeIdentity(rewriteCoupeMetadata(cache,change),...assets),pattern);
+  for(let i=0;i<assets.length;i++){const wrong=assets.slice();wrong[i]=Buffer.from('other model');assert.throws(()=>formedCoupeIdentity(cache,...wrong),/canonical public/);}
+  assert.equal(sha(readFileSync(coupeCache)),coupeSha,'read-only real cache changed');
+});
+
+test('formed Coupe optional sibling has exact closure, CLI and independently verified manifest', {skip:!windows||!coupeCache||!realNearCache},()=>{
+  const f=fixture();for(const name of ['cars.glb','coupe-street.glb'])copyFileSync(join(repo,'public',name),join(f.pub,name));
+  const opts={...f.opts,nearTrafficCache:realNearCache,formedCoupeCache:coupeCache},out=join(f.out,'Formed Coupe (prepared) & 1');
+  const result=build({...opts,out});assert(result.gaps.some(g=>g.includes('formed Coupe is authenticated on CPU only')));
+  const path=join(out,'package-manifest.json'),m=JSON.parse(readFileSync(path)),p=m.preparations.find(p=>p.kind==='formed-coupe');
+  assert.equal(p.target,'assets/native/formed-coupe-v1.bin');assert.equal(p.flag,null);assert.equal(p.sha256,coupeSha);
+  assert.equal(sha(readFileSync(join(out,p.target))),coupeSha);for(const n of ['cars.glb','coupe-street.glb'])assert.deepEqual(readFileSync(join(out,'public',n)),readFileSync(join(repo,'public',n)));
+  assert(!existsSync(join(out,'public/sedan-street.glb')));assert(!existsSync(join(out,'public/sedan-upholstery.webp')));
+  assert(sourcePathAudit(Buffer.from(JSON.stringify(m))).clean,'private source path in package manifest');
+  assert(m.launchers[1].prepared.includes('formedCoupe')&&!m.launchers[0].prepared.includes('formedCoupe'));
+  const launcher=readFileSync(join(out,'play-city-life.cmd'),'utf8');assert.match(launcher,/--near-traffic-cache/);assert.doesNotMatch(launcher,/--formed-coupe/,'only the real near CLI option is passed');assert.equal(verify(out).ok,true);
+  const changed=structuredClone(m);changed.preparations.find(p=>p.kind==='formed-coupe').groups[1].count--;put(path,JSON.stringify(changed));assert.throws(()=>verify(out),/formedCoupe identity differs/);
+  const noGap=structuredClone(m);noGap.gaps=noGap.gaps.filter(g=>!g.startsWith('Optional formed Coupe'));put(path,JSON.stringify(noGap));assert.throws(()=>verify(out),/qualification gap/);
+  put(path,JSON.stringify(m));const target=join(out,p.target),original=readFileSync(target),tampered=Buffer.from(original);tampered[tampered.length-1]^=1;put(target,tampered);
+  const outer=structuredClone(m);outer.files.find(f=>f.path===p.target).sha256=sha(tampered);outer.preparations.find(p=>p.kind==='formed-coupe').sha256=sha(tampered);put(path,JSON.stringify(outer));assert.throws(()=>verify(out),/checksum/);put(target,original);put(path,JSON.stringify(m));assert.equal(verify(out).ok,true);
+  const refused=join(f.out,'Refused missing near');assert.throws(()=>build({...f.opts,formedCoupeCache:coupeCache,out:refused}),/requires --near-traffic-cache/);assert(!existsSync(refused));
+  const wrong=join(f.root,'near masquerading as Coupe.bin');put(wrong,readFileSync(realNearCache));const badOut=join(f.out,'Refused wrong cache');assert.throws(()=>build({...opts,formedCoupeCache:wrong,out:badOut}),/header/);assert(!existsSync(badOut));
+  const missing=join(f.out,'Refused missing shell');unlinkSync(join(f.pub,'coupe-street.glb'));assert.throws(()=>build({...opts,out:missing}),/ENOENT|coupe-street/);assert(!existsSync(missing));copyFileSync(join(repo,'public/coupe-street.glb'),join(f.pub,'coupe-street.glb'));
+  const specPath=join(f.root,'wrong sibling.json'),wrongSpec=structuredClone(spec);wrongSpec.preparations.formedCoupe.target='assets/native/arbitrary.bin';put(specPath,JSON.stringify(wrongSpec));const wrongOut=join(f.out,'Refused renamed sibling');assert.throws(()=>build({...opts,spec:specPath,out:wrongOut}),/exact near-traffic sibling/);assert(!existsSync(wrongOut));
+  const cliOut=join(f.out,'CLI Coupe & 1'),cli=spawnSync(process.execPath,[join(repo,'scripts/rust-package-windows.mjs'),'build','--binary',f.exe,'--public',f.pub,'--data',f.data,'--near-traffic-cache',realNearCache,`--formed-coupe-cache=${coupeCache}`,'--out',cliOut],{encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:2<<20});
+  assert.equal(cli.status,0,cli.stdout+cli.stderr);assert.equal(verify(cliOut).ok,true);
+  if(formedCache){for(const name of ['sedan-street.glb','sedan-upholstery.webp'])copyFileSync(join(repo,'public',name),join(f.pub,name));const both=join(f.out,'Both genuine formed families');build({...opts,formedSedanCache:formedCache,out:both});assert.equal(verify(both).ok,true);assert.equal(JSON.parse(readFileSync(join(both,'package-manifest.json'))).preparations.length,3);}
 });
 
 test('refuses mismatched, incomplete or unexpected prepared inputs before writing', () => {

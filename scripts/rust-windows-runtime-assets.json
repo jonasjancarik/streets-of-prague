@@ -78,6 +78,10 @@
       "reader": "sop-native/src/native_near_traffic.rs automatic formed-sedan-v1.bin sibling; complete PreparedFormedSedan source geometry/textures, genuine instruments embedded in the binary",
       "files": ["cars.glb", "sedan-street.glb", "sedan-upholstery.webp"]
     },
+    "formedCoupe": {
+      "reader": "sop-native/src/native_near_traffic.rs automatic formed-coupe-v1.bin sibling; complete PreparedFormedCoupe original shell/trim and three surface groups; executable loader and GPU family qualification required",
+      "files": ["cars.glb", "coupe-street.glb"]
+    },
     "facades": {
       "reader": "sop-native/src/main.rs prepare_stone/displays/windows (--facade-cache with --source-atmosphere; failures keep flat facade shading)",
       "files": [
@@ -101,6 +105,12 @@
       "target": "assets/native/formed-sedan-v1.bin",
       "groups": ["formedSedan"],
       "reader": "sop-native/src/native_near_traffic.rs prepare automatically reads the exact sibling of near-traffic-v1.bin; SOPFORM1 v1 complete canonical source packet; no standalone native CLI flag"
+    },
+    "formedCoupe": {
+      "kind": "formed-coupe",
+      "target": "assets/native/formed-coupe-v1.bin",
+      "groups": ["formedCoupe"],
+      "reader": "sop-native/src/native_near_traffic.rs prepare automatically reads the exact sibling of near-traffic-v1.bin; SOPCOUP1 v1 complete canonical source packet; no standalone native CLI flag"
     },
     "nearTraffic": {
       "kind": "near-traffic",
@@ -126,7 +136,7 @@
       "title": "Same, plus the traffic, first civilian and cycle previews",
       "args": ["--stream", "--source-atmosphere", "--traffic", "--crowd", "--cycles"],
       "groups": ["world", "sky", "audio", "ambience", "tram", "crowd"],
-      "prepared": ["facades", "nearTraffic", "formedSedan"]
+      "prepared": ["facades", "nearTraffic", "formedSedan", "formedCoupe"]
     }
   ],
   "licenceFiles": [
