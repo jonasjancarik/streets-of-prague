@@ -161,6 +161,20 @@ impl Panel {
         self.confirm = None;
         self.dirty = true;
     }
+    /// Root dispatches ordinary E here before gameplay input. Keep existing
+    /// Action/Operation enums and indexed navigation unchanged for integration.
+    #[allow(dead_code, reason = "Explicit export key is wired by the host")]
+    pub fn export_selected(&mut self, snapshot: Snapshot) -> Option<String> {
+        if !self.open || !snapshot.enabled || snapshot.operation != Operation::Idle {
+            return None;
+        }
+        let entry = self.entries.get(self.selected).filter(|e| e.readable)?;
+        let slot = entry.slot.clone();
+        self.confirm = None;
+        self.notice = Notice::None;
+        self.dirty = true;
+        Some(slot)
+    }
     fn expire(&mut self, now: Duration) {
         if self.confirm.as_ref().is_some_and(|c| now >= c.until) {
             self.confirm = None;
@@ -354,7 +368,7 @@ impl Panel {
                     Notice::None => match self.issue {
                         Some(Issue::Read) => "INCOMPLETE LIST - READ FAILED",
                         Some(Issue::Resource) => "SOME SAVES COULD NOT BE LISTED",
-                        None => "LEFT RIGHT PAGE - R REFRESH",
+                        None => "R REFRESH - E EXPORT - DROP JSON TO IMPORT",
                     },
                 },
             },

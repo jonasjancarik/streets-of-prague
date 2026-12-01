@@ -24,6 +24,52 @@ fn catalog(n: usize) -> Catalog {
     }
 }
 #[test]
+fn export_uses_selected_readable_slot_without_changing_indices_or_load_confirmation() {
+    let mut panel = Panel::default();
+    assert!(panel.export_selected(idle()).is_none());
+    panel.open();
+    panel.install(catalog(2));
+    assert_eq!(panel.export_selected(idle()).as_deref(), Some("hand:0"));
+    assert_eq!(panel.status().selected, 0);
+    assert!(
+        panel
+            .export_selected(Snapshot {
+                enabled: false,
+                ..idle()
+            })
+            .is_none()
+    );
+    assert!(
+        panel
+            .export_selected(Snapshot {
+                operation: Operation::Loading,
+                ..idle()
+            })
+            .is_none()
+    );
+    let mut unreadable = catalog(1);
+    unreadable.entries[0].readable = false;
+    panel.install(unreadable);
+    assert!(panel.export_selected(idle()).is_none());
+    panel.install(catalog(2));
+    for lang in [Lang::En, Lang::Cs] {
+        panel.set_language(lang);
+        assert!(
+            panel
+                .rows(idle(), Duration::ZERO)
+                .iter()
+                .all(|row| row.chars().count() <= WIDTH)
+        );
+    }
+    panel.input(Key::Activate, idle(), Duration::ZERO);
+    panel.export_selected(idle());
+    assert_eq!(
+        panel.input(Key::Activate, idle(), Duration::ZERO),
+        Action::Consumed,
+        "Export clears an armed Load"
+    );
+}
+#[test]
 fn czech_catalog_and_failed_scan_keep_language_without_changing_slot_commands() {
     let mut p = Panel::default();
     p.set_language(Lang::Cs);
