@@ -164,3 +164,29 @@ verification must check the actual owned runtime/projection independently of
 that admission gate. This receipt remains failed; fresh launch and GPU recovery
 are still pending. Its orange back TPV, full ground Eye and delivery pedestrian
 Eye were reviewed. The one process exits with code zero.
+
+## Qualified classic lifecycle, 1 December
+
+Receipt `1796132395956-47852` passes the complete classic Courier lifecycle on
+the unchanged frozen `6f08869b` executable. Actual remaining-time ratios
+0.1843859649 / 0.3588698140 pay exactly 454 Kč; money is 10,454, Courier done 1,
+earned 454, failed 0, couriers +4, taxis −2, with Taxi done and pubs unchanged.
+Ordinary E returns to the original Hatch. Pause holds clock/body/progress; F5,
+menu import, fresh-process resume and GPU recreation retain the exact values.
+Both owned processes exit with code zero. All 14 captures were reviewed,
+including the carried/ground parcel, completion, cockpit, TPV and normal overhead.
+This run has coarse city facades; cockpit/material completeness remains separate.
+
+The run executes 28,647 unchanged 1/60 s steps: 475.45 simulated seconds in
+57.33 seconds of control-command time, with no readiness yields. This is roughly
+8.3× command throughput, not a frame-time or audible-output measurement. Earlier
+failed receipts remain failed. Pedestrian Eye sender/recipient exchanges,
+unprompted offers and other job families remain open.
+
+The same executable's Taxi regression `1796132488114-6728` reaches its exact
+135 Kč payout, then exposes a real E interaction regression: a traffic-only
+profile incorrectly requires the absent Bags owner when remounting. That profile
+has no bag producer. The application repair requires a real owner for enabled
+cycles, an existing bag owner or actual carried state, while allowing ordinary
+car selection in an empty traffic-only profile. The new executable must repeat
+the Taxi lifecycle before that regression is qualified.
