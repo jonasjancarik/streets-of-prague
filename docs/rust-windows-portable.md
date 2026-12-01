@@ -1,5 +1,9 @@
 # Portable Windows preview
 
+Latest checked local artifact: [564d streets preview](#564d-streets-preview-1-december),
+including the current masonry and metalwork materials. Earlier artifacts and
+failed receipts below remain historical evidence.
+
 This packages an explicitly supplied native executable, local map and the runtime
 assets used by the two offered launch profiles. The player extracts the whole
 folder and opens `play.cmd`; no Cargo, Node, Python or server is needed to play.
@@ -739,3 +743,46 @@ cases were not requested in this run. Initial sandbox junction-fixture refusals
 are preserved; the permitted rerun passes. No actual game binary was read or
 packaged, no archive/native build/download/game/browser/audio/GPU run was performed,
 and the real caches/public data and prior preview artifacts were not modified.
+
+## 564d streets preview, 1 December
+
+The new local ZIP is
+`.codex-attachments/portable-native-20261201-564d/Streets of Prague (native 564d) & streets.zip`.
+It contains the immutable `564d2475` executable, source
+`7726a4b28b88095f290e6bba5ffd24723f0a5c48`, with current native controller,
+mission, masonry and brass/iron/frame code. The running handling mode remains
+Physical, with the interim legacy solver; live Rapier is not compiled/enabled.
+
+The archive is 42,121,808 bytes, SHA-256
+`527025cde23d3e9fe0e8bc9a0525465b421a83929e2a3fac2943a781498cb8aa`.
+The unpacked manifest covers 673 files / 148,110,329 bytes; executable SHA-256
+is `564d2475afc5fb100e1275521c4de9c655cea3e7553de2c710a36a8199118d7a`.
+Both original folder and a fresh ZIP extraction verify. Package manifest SHA-256
+is `2437afa48b2eec621b35a75eae8aac8bef654e3ea98413bdf79bdb834623715f`.
+Prepared facades cover the same two of 25 Újezd tiles, with genuine near traffic
+and formed Sedan/Coupe siblings. The new raw masonry mask is included through
+the authenticated optional-facade asset closure.
+
+Actual extracted-launcher receipt `1796146700573-33032` passes with a restricted
+PATH containing only the package and Windows system directories: `play.cmd`
+cold launch, ordinary walking/entry/Physical driving/braking, local manual save
+and a fresh launcher resume, then `play-city-life.cmd` population startup. All
+three launcher processes exit0. All five cold/occupied/overhead/resumed/city-life
+captures were reviewed. Existing dark evening lighting and incomplete local
+lamps remain visible limits. Commands cover 12.4 simulated seconds in 0.319
+command-wall seconds (about39×); startup/captures are excluded. This muted
+correctness check does not qualify audio, hardware controllers or frame times.
+
+The package keeps the small Újezd map and prior bounded feature scope. Complete
+Tour and metro-marker receipts use their separate Praha/Centrum inputs and are
+not established by this archive. Full Praha currently has 54,061 files /
+1,128,270,149 bytes, exceeding the packager's existing 20,000-entry tree bound;
+full-city delivery and suitable starting-place launchers remain explicit work.
+No dataset is truncated or relabeled to bypass that limit.
+
+The refreshed offline notices inventory contains 272 registry crates, five
+workspace packages and 484 copied notice texts / 2,343,356 bytes. Its16 missing
+text findings (now also gilrs-core) remain in the manifest and package gaps;
+no text was invented or missing result removed. Corresponding source, diagnostic
+source-path remapping, notice review, signing, clean-machine/platform acceptance
+and release gates remain open. Earlier ZIPs/inventories are unchanged.

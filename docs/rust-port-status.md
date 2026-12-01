@@ -87,6 +87,15 @@ remains1/60s and sharp turns/interactions single-step. It is correctness evidenc
 with held-input sampling recorded, not identical trajectories or frame times.
 The content lane now connects actual Source Czech shop-sign lettering.
 
+A refreshed [Windows streets preview](rust-windows-portable.md#564d-streets-preview-1-december)
+packages frozen `564d2475` with the small Újezd map, current facade materials and
+near/formed vehicle assets. Fresh ZIP-extraction receipt `1796146700573-33032`
+passes real launchers, ordinary walking/driving and local save/fresh resume:
+three clean processes, all five views reviewed. This replaces the earlier local
+preview as the current artifact, while retaining every older receipt. Full-city
+packaging, sixteen missing installed notice texts and other release gates remain
+open; this muted check qualifies neither audio/performance nor full-port parity.
+
 The integration owner also connects [native controller input](rust-native-gamepad.md)
 through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
 (source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and
