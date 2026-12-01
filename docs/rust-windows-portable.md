@@ -459,7 +459,35 @@ That component check did not build or package a game. The existing **44d8 previe
 and its qualified launch receipt remain unchanged; notices are not retroactively
 claimed for it.
 
-## Connected 0ba5 preview, 1 December
+## Connected 7e41 preview, 1 December
+
+The newer frozen executable
+`7e41986cf007d3822590f73fd19bb76d1fd11a7f68d2380a49233228df699c1c`
+comes from source `31fe3c84adc7dcd690f98cfd1f48891c4fe984f2` and connects the
+authentic formed Coupe with actual front/rear registration glyphs. Coupe receipt
+`1796111608423-16188` and affected Sedan/cockpit receipt `1796111066236-23532`
+pass on that executable, including ordinary Physical controls, Source saves,
+menu/fresh reload and GPU recovery. All 27 captures were reviewed.
+
+`Streets of Prague (native 7e41) & Coupe.zip` is 40,224,355 bytes, SHA-256
+`6c6cedeabb15ad013e8276c77d79ca12fa22af9b8badcf6519321973ebd62f72`.
+Its 665 payload files contain 144,545,476 bytes, package-manifest SHA-256
+`d226eb7239b3f9123245304a3b4010c56d5a22d72c2925a2de9326249a8e9a5f`.
+The exact optional Coupe cache and actual `coupe-street.glb` are included beside
+the unchanged Sedan and near-car banks. The previous offline notices inventory
+and all 15 missing-text findings remain explicit.
+
+Fresh extraction passes `docs/evidence/rust-portable-smoke/1796111803601-7892`:
+three clean processes, actual launchers, walking/entry/Physical driving, local
+save and fresh resume, plus the city-life launcher. All five views were reviewed.
+The city-life capture independently confirms the packaged Coupe source is GPU
+ready and owned, with no error and 2,317,368 owned GPU bytes; it has no near Coupe
+instance, so that capture is readiness evidence. The separate Coupe lifecycle
+above establishes the detailed draw. The packager itself still certifies CPU
+authentication only. This preview excludes the subsequent Taxi job-place and
+passenger/UI development; audio, FPS and platform/release gates remain open.
+
+## Earlier connected 0ba5 preview, 1 December
 
 The newer frozen executable
 `0ba5ac2b32d101b271c26bc1dc0e1dc7c74cae6352823b5413aac6f965511d51`

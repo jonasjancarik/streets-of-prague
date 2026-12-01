@@ -135,7 +135,7 @@ changing prior flags/ranges, and full overhead/clear fallback. Root owns Native
 loader/Main activation and the actual Coupe ordinary-control/visual/GPU-recovery
 scenario. Renderer integration alone does not establish those live results.
 
-## Standalone renderer leaf (not installed)
+## Renderer leaf contract
 
 `Renderer::prepare_formed_coupe(&PreparedFormedCoupe).await` requires the existing
 actual near bank, registration and installed SourceScene. It validates complete
@@ -177,3 +177,33 @@ payload is 4,634,736 B, excluding shared resources and opaque driver allocations
 Caller-owned CPU cache/assets/source can overlap cold preparation; actual decoded
 source retained CPU is 2,394,540 B, cache 2,326,882 B and the dropped decoder output
 379,500 B. These are logical payload counts, not a process RSS guarantee.
+
+## Connected native checkpoint, 1 December
+
+The native loader automatically reads the exact `formed-coupe-v1.bin` sibling of
+the near-traffic cache with the real `cars.glb` and `coupe-street.glb` inputs.
+Startup installs the ready kit after the near bank and SourceScene; failure keeps
+the existing source body and exposes the error. GPU recreation retains the CPU
+source and prepares a fresh kit. Actual shared weather drives both formed families.
+
+Frozen executable `7e41986c…699c1c`, built from `31fe3c84adc7dcd690f98cfd1f48891c4fe984f2`,
+passes `docs/evidence/rust-coupe-smoke/1796111608423-16188` with
+`--vehicle=coupe --formed-check`: cold quick seat, ordinary timed exit/walk,
+entry cancellation and same-ID remount, Physical throttle/steering, Source saves,
+pause, menu/fresh reload and GPU destruction/recovery. The scenario advances
+2,288 fixed steps, 36.133 simulated seconds, in 0.698 control-command seconds,
+with no readiness retries and two clean processes. This is accelerated correctness
+evidence, not a frame-time or audio measurement.
+
+All 15 captures were reviewed, including actual pedestrian-eye front/rear plates,
+TPV, normal overhead, cabin/SELF, driven, reloaded and recreated-device views.
+Both plates read the same actual registration `3A43542`; the old preformed-body
+blank-plate observation remains an accurate earlier receipt. Street captures
+report two formed draws, one genuine instance, matching class-4 range, four samples,
+2,317,368 owned GPU bytes and no CPU/GPU error. Overhead uses the original far body.
+Unsupported Coupe cockpit Eye still uses the established chase policy.
+
+The affected Sedan/cockpit lifecycle also passes on the same executable at
+`rust-sedan-smoke/1796111066236-23532` (all 12 views reviewed). Local probes,
+headlamps, dents, shadows and reflections retain their separately documented gates;
+this checkpoint does not close Stage 8 or the overall port.
