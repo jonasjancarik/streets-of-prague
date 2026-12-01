@@ -104,3 +104,22 @@ source give-up same-person Flee/time-zero cleanup, missing-cargo fused refusal,
 render preflight, epoch/scope rotation, output backpressure and no Core replay
 for dialog-only input. These checks do not qualify real Prague assets, GPU
 resources, a complete live fare, or the remaining NativeKnown world gaps.
+
+## Reset scope repair, 1 December
+
+An ordinary R reset on the previous `954814d0` executable reproduced a fatal
+`stale mission scene epoch` on the next step, even with no active Taxi job.
+Receipt `docs/evidence/rust-reset-citylife/1796123835467-31772` remains failed.
+Reset had advanced the scene epoch while retaining the old mission receipt scope.
+
+The native host now stops the previous run, preflights both runtime and progress
+projection, and rebinds their scope together before publishing the new scene
+epoch. Live progress, reputation, capture state and Source offer clocks survive;
+this does not reconstruct the wallet or replay rewards. R, reset/place/travel
+commands and startup placement share the ordered stop/rebind path.
+
+Focused paid-fare/progress regression checks and strict native checks pass.
+Frozen `3bef140a` also passes the actual idle city-life reset and next ordinary
+frame at `rust-reset-citylife/1796124803275-1532`, with matching epochs and clean
+exit. Its complete Taxi fare/reload receipt is recorded separately. A paid-fare
+R reset has CPU coverage but has not yet been exercised in the live application.

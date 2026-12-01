@@ -130,6 +130,17 @@ uses nine single-step waits over 291 ms. Launch/capture/other overhead is exclud
 from this acceleration ratio. This is roughly 16.6× accelerated correctness,
 not an FPS or audio qualification. The earlier failed receipts remain unchanged.
 
+The next frozen executable `3bef140a…74a2` (source `7241d5a3`) repeats the full
+fare at `rust-taxi-smoke/1796125081930-42948`, now with the authenticated real
+Praha TIN-backed starting facade tile. It again pays exactly 135 Kč and retains
+money 10,135, done 1, earned 135, failed 0, taxis +4, couriers −2 and pubs unchanged
+through F5, menu/fresh reload and GPU recreation. Both processes exit cleanly;
+all 17 images were reviewed. Street detail at the start is now visible, while
+the destination remains coarse. The existing clipped drop-off eye view remains
+unqualified. This run advances 21,270 fixed steps, including 352.50 unpaused
+simulated seconds in 21.69 seconds of step-command time, with no readiness yields
+(about 16.3×). Audio, frame times and broader parity remain separate gates.
+
 ## Explicit metadata readiness in the observer
 
 New hosts publish `route_navigation` with requested/ready/preparing/error and

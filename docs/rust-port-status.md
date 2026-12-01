@@ -70,6 +70,17 @@ The drop-off actor is clear in TPV; its eye view is clipped and broad-map facade
 remain coarse. Other job families, presentation/audio, real-time performance,
 platform acceptance and full Stages 4–10/B1 remain open. No stage is closed.
 
+The next frozen `3bef140a…74a2` (source `7241d5a3`) repeats the complete fare at
+`1796125081930-42948`, with all 17 captures reviewed and the same exact reward,
+progress/reputation, reload and GPU recovery results. Its starting street now
+uses [authenticated Praha TIN-backed facades](rust-native-praha-facades.md#connected-native-views-1-december),
+also reviewed in four cold TPV/real foot-eye/overhead views. Only one tile has
+this detail; the destination remains coarse. The
+[reset scope repair](rust-native-mission-runtime.md#reset-scope-repair-1-december)
+also passes an actual idle city-life R reset and next frame, preserving the
+previous failed receipt. These accelerated correctness checks do not qualify
+audio or FPS. The downloadable `db256` preview still predates these changes.
+
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
 are recorded per test; do not assume the Újezd and Praha builds have the same date.

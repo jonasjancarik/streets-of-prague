@@ -101,3 +101,26 @@ data when its environment variable is absent. Live TPV/eye/overhead views and
 all-or-fallback publication remain Root's serialized integration checks. Auxiliary
 frontages/clutter and optional road/ramp/kerb inputs remain the existing explicit
 presentation gaps; coarse roofs and unselected parents stay available.
+
+## Connected native views, 1 December
+
+Frozen executable `3bef140a…74a2` (source `7241d5a3`) adopts this authenticated
+cache on the real Praha map. Receipt
+`docs/evidence/rust-praha-facade-views/1796125032545-27848` passes cold TPV,
+genuine pedestrian eye, a sideways eye view and normal overhead, Source save
+validation and clean exit. All four images were reviewed. Windows, shopfronts,
+plinths and wall details are visible at street height; roofs and coarse building
+coverage remain intact overhead. The eye camera is 1.45–1.95 m above real support.
+All views retain 20 groups / 41 parents without family errors. Street atlas draw
+counts are 6, 4 and 12; overhead uses the existing coarse LOD with zero fine draws.
+
+The earlier receipt `1796124954660-40036` remains failed: its observer incorrectly
+required fine atlas draws overhead. Only that observer assertion changed; the
+native LOD and four reviewed images were preserved.
+
+The same binary and authenticated cache also complete the ordinary Physical
+Taxi fare in `rust-taxi-smoke/1796125081930-42948`, including save/reload and GPU
+recovery; all 17 images were reviewed. This qualifies one prepared starting tile,
+not detailed coverage of the whole route: the Karlovo destination is still coarse.
+Cache consistency and these views do not establish full appearance parity,
+real-time performance, audio quality or stage completion.
