@@ -35,6 +35,28 @@ impl NearView {
     }
 }
 #[derive(Clone, Copy)]
+pub struct WheelPicture {
+    pub steering: f64,
+    pub travel: [f64; 4],
+    pub doors: [f32; 4],
+    pub physical: bool,
+}
+impl WheelPicture {
+    fn validate(self) -> Result<()> {
+        ensure!(
+            self.steering.is_finite() && self.travel.iter().all(|v| v.is_finite()),
+            "nonfinite actual wheel picture"
+        );
+        ensure!(
+            self.doors
+                .iter()
+                .all(|v| v.is_finite() && (0. ..=1.1).contains(v)),
+            "invalid actual door picture"
+        );
+        Ok(())
+    }
+}
+#[derive(Clone, Copy)]
 pub struct Instance {
     pub id: CityActorId,
     pub class: FourWheelClass,
@@ -45,6 +67,7 @@ pub struct Instance {
     pub heading: f64,
     pub forward_speed: f64,
     pub angular_velocity: f64,
+    pub wheel_picture: Option<WheelPicture>,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
@@ -131,6 +154,9 @@ impl Frame {
         );
         self.ids.clear();
         for i in instances {
+            if let Some(picture) = i.wheel_picture {
+                picture.validate()?;
+            }
             super::validate_instance(super::Instance {
                 class: i.class,
                 model: i.model,
@@ -223,27 +249,40 @@ impl Frame {
                         h.motion.as_mut().unwrap()
                     };
                     let wheelbase = (mounts[class][0] - mounts[class][8]).abs();
-                    let steering = if i.forward_speed.abs() > 0.25 {
+                    let inferred = if i.forward_speed.abs() > 0.25 {
                         (i.angular_velocity * wheelbase / i.forward_speed)
                             .atan()
                             .clamp(-0.55, 0.55)
                     } else {
                         0.
                     };
-                    let mut wheels = motion.update(i.position, i.heading, steering, [0.; 4])?;
+                    let physical = i.wheel_picture.is_some_and(|p| p.physical);
+                    let (steering, travel) = if physical {
+                        let picture = i.wheel_picture.unwrap();
+                        (picture.steering, picture.travel)
+                    } else {
+                        (inferred, [0.; 4])
+                    };
+                    let mut wheels = motion.update(i.position, i.heading, steering, travel)?;
                     // Ordinary route traffic has no active Physical/suspension fit.
                     // Positive registration disables that shader branch, as source.
-                    wheels.roll[3] = wheels.roll[3].abs();
+                    if !physical {
+                        wheels.roll[3] = wheels.roll[3].abs();
+                    }
                     self.tagged.push(Tagged {
                         id: i.id,
                         class,
                         pose: HatchPose {
                             model: i.model,
                             paint: [i.paint[0], i.paint[1], i.paint[2], i.lamps as f32],
-                            doors: [0.; 4],
+                            doors: i.wheel_picture.map_or([0.; 4], |p| p.doors),
                             roll: wheels.roll,
-                            level: [0., 0., 0., 1.],
-                            shift: [0.; 4],
+                            level: if physical {
+                                wheels.level
+                            } else {
+                                [0., 0., 0., 1.]
+                            },
+                            shift: if physical { wheels.shift } else { [0.; 4] },
                         },
                     });
                 }
@@ -984,11 +1023,66 @@ mod tests {
             heading: 0.,
             forward_speed: 4.,
             angular_velocity: 0.1,
+            wheel_picture: None,
         }
     }
     fn commit(frame: &mut Frame, instances: &[Instance], view: NearView) {
         let (s, r) = frame.prepare(camera(), view, &mounts(), instances).unwrap();
         frame.commit(s, r, CameraUniform::new(camera(), 1.5));
+    }
+    #[test]
+    fn actual_returned_picture_dispatches_physical_motion_and_doors_without_changing_ai() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let mut car = instance(lease.id(), FourWheelClass::Sedan, 1.);
+        let view = NearView {
+            street: true,
+            reach: 30.,
+        };
+        let mut old = Frame::new();
+        let mut actual = Frame::new();
+        commit(&mut old, &[car], view);
+        let mut picture = WheelPicture {
+            steering: -0.3,
+            travel: [0.03, 0., 0.01, -0.01],
+            doors: [0.; 4],
+            physical: false,
+        };
+        car.wheel_picture = Some(picture);
+        commit(&mut actual, &[car], view);
+        assert_eq!(
+            bytemuck::bytes_of(&old.packed[0]),
+            bytemuck::bytes_of(&actual.packed[0]),
+            "nonphysical source traffic retains inferred steering and neutral travel"
+        );
+        picture.physical = true;
+        picture.doors[0] = 0.6;
+        car.wheel_picture = Some(picture);
+        commit(&mut actual, &[car], view);
+        let expected = HatchMotion::from_mounts(&mounts()[1], car.position)
+            .unwrap()
+            .update(car.position, car.heading, picture.steering, picture.travel)
+            .unwrap();
+        assert_eq!(actual.packed[0].doors, picture.doors);
+        assert!(actual.packed[0].roll[3] < 0.);
+        assert_eq!(actual.packed[0].roll[2], expected.roll[2]);
+        assert_eq!(actual.packed[0].level, expected.level);
+        assert_eq!(actual.packed[0].shift, expected.shift);
+        let previous = bytemuck::bytes_of(&actual.packed[0]).to_vec();
+        let mut bad = picture;
+        bad.travel[0] = f64::INFINITY;
+        car.wheel_picture = Some(bad);
+        assert!(actual.prepare(camera(), view, &mounts(), &[car]).is_err());
+        assert_eq!(bytemuck::bytes_of(&actual.packed[0]), previous);
+        car.wheel_picture = Some(picture);
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for n in 0..32 {
+            picture.doors[0] = 0.6 - n as f32 * 0.01;
+            car.wheel_picture = Some(picture);
+            commit(&mut actual, &[car], view);
+        }
+        let allocations = crate::city_cars::tests::ALLOCS.replace(None);
+        assert_eq!(allocations, Some(0));
     }
     #[test]
     fn source_lod_hysteresis_overhead_and_uninitialized_physical_are_explicit() {

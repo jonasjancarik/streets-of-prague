@@ -88,6 +88,18 @@ separate. Helper CPU tests cover actual-cache motion, cold adoption refusal,
 foreign phase/ID/class and explicit return planning; device restore execution
 remains an integration-owned check.
 
+Returned loose bodies supply the readonly native `wheel_picture` through the
+matching renderer `WheelPicture {steering, travel, doors, physical}` in each
+`near_city_cars::Instance`. Actual Physical snapshots use their current steering
+and travel with the existing sprung pose branch; ordinary nonphysical traffic
+keeps source AI steering and neutral travel. Both consume actual current door
+angles, without renderer-side easing or clocks. None retains the old traffic
+behavior. All fields preflight before aggregate writes; malformed data preserves
+the previous published pose. GPU streams remain 160 bytes per close instance;
+the optional CPU picture adds only bounded per-instance host staging, reported
+by the existing capacity-times-`size_of::<Instance>()` diagnostic. Far geometry
+still has its explicitly unsupported hinge/occupant detail.
+
 Actual collision dents/seat deformation, full coachwork/reflections and source
 overhead SELF occupant detail/animated far-body door hinges remain explicit
 presentation gaps. Driving Eye

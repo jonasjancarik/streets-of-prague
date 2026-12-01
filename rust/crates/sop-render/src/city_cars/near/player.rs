@@ -93,6 +93,7 @@ impl ControlledMotion {
             heading: input.heading,
             forward_speed: 0.,
             angular_velocity: 0.,
+            wheel_picture: None,
         };
         super::super::validate_instance(super::super::Instance {
             class: self.class,
@@ -424,6 +425,7 @@ mod tests {
                 heading: 0.,
                 forward_speed: 0.,
                 angular_velocity: 0.,
+                wheel_picture: None,
             })
             .collect();
         let mut frame = Frame::new();
