@@ -26,6 +26,14 @@ ownership/cancellation and resource-bound checks. Broad platform/device,
 long-session and performance qualification belong to their completion checkpoints.
 Frozen binaries remain immutable; GPU/performance runs remain serialized.
 
+The user's renewed instruction on 1 December makes the batch the default unit of
+integration: collect compatible complete playable features in one shared candidate,
+then build and run the affected scenarios together. Do not rebuild, freeze,
+document and repeat the full lifecycle for every material, UI or helper commit.
+Focused development checks and real integration failures still require attention;
+unchanged evidence is reused. Progress and tracker updates describe meaningful
+combined gameplay and remaining player-facing gaps rather than component sign-offs.
+
 Practical correctness uses accelerated fixed1/60s, muted execution with bounded
 preview/event turns. For the ordinary route, prefer the existing
 `--fast --fast-control-batch=6` option after its focused observer checks: eligible

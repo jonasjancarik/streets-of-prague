@@ -180,3 +180,29 @@ primary triangles,94,848,782B retained and31,454,960B typed GPU payload.
 The historical refusal remains failed. This CPU storage proof requires the same
 ordinary device-loss/neighbor crossing review; it is not an FPS or content-cut
 qualification.
+
+## Connected neighbor batch, 1 December
+
+Frozen `2a3230ba` / source `3d8c471e` passes the actual ordinary-control neighbor
+scenario at `rust-playable-route/1796162369576-39684`, with the complete original
+fine cache and new pavement. Both actual tile probes pass first: Home retains
+94,762,358 bytes and neighbor 98,546,351, within the unchanged 96 MiB limit.
+No source groups, corners, draw families or collision geometry were removed.
+
+The real row906 contact, natural sleep, early and later GPU recreation now
+continue through held atomic neighbor publication. The car crosses into 2_2 at
+[67.23556,-34.62839] and returns along the same mapped street to Home. Both
+colliders occupy 55,004,480 shape bytes, below the unchanged 66,060,288-byte
+combined limit. Neighbor retirement returns shape usage to 24,427,984 bytes;
+the sleeping Home body and its exact pose survive. Six distant optional tiles
+retired to admit cooking and all six restored. Preparation performs zero game
+step requests. This still does not promise uninterrupted optional-radius2 detail.
+
+Seven selected facade/neighbor/return/rest/recovery/load views were reviewed.
+The existing logical Source save reconstructs a new Scene rather than serializing
+Rapier internals. Strict Native feature Clippy and shared Wasm pass in the same
+candidate build. Correctness advances 235.18 simulation seconds in 25.54 command
+seconds, including 39 real readiness yields; no FPS/audio claim is made.
+All earlier failed receipts remain failed. Full-Praha/TIN/tunnel admission,
+broader contacts and interpolation remain required R1 work; the Hatch still uses
+the interim custom Physical solver, and required R2 driving remains unimplemented.

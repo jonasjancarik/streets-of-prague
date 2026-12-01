@@ -134,3 +134,29 @@ performance run is claimed.
 The package whitelist adds the two genuine public scans; the far bank belongs
 to the new binary. No new CLI flag/path is required. Existing frozen packages
 remain unchanged and receive no retroactive closure or qualification claim.
+
+## Connected batch, 1 December
+
+Frozen `2a3230ba` (source `3d8c471e`) passes the combined pavement/asphalt/Home
+shade and ordinary Physical route at `rust-playable-route/1796162327802-45172`.
+The walker reaches the real pavement through ordinary controls, views it at
+TPV, 1.75 m eye height and normal overhead, then returns within 0.125 m and
+restores heading. The route crosses 2_1/2_2, returns, exits, edits sound settings,
+saves and resumes in a fresh process; GPU recreation retains the material. Zero
+collisions are recorded. Five selected pavement/recreated/resumed views were
+reviewed for readable laying, intact ground and coherent close shading.
+The captured kit retains 10,747,976 CPU bytes and 14,330,528 GPU bytes, with
+292 resident pavement chunks. Missing relief/sky-view/mirrors remain explicit;
+clear-noon acceptance does not qualify every weather or ground surface.
+
+The same binary passes the separate R1 neighbor scenario, including pavement
+within both unchanged 96 MiB captured-tile limits. Combined CPU probes retain
+94,762,358 bytes for Home and 98,546,351 for the neighbor. Strict Native feature
+Clippy, shared App/Render Wasm and the affected package integrity/tampering test
+pass. The ordinary route advances 228.47 simulation seconds in 11.22 command
+seconds (about 20.4×); this is muted correctness, not rendering or audio timing.
+
+The earlier combined attempt `1796162293886-6412` stopped at Photo availability
+before pavement observation. Its failed receipt is preserved. Photo's production
+focus/modal/readiness guard stays intact; its observer repair is being handled
+without another Rust rebuild or full lifecycle replay for that helper alone.

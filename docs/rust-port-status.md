@@ -239,8 +239,24 @@ hold repair is in progress; no neighbor crossing acceptance is claimed.
 
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
-| R1: streamed colliders and loose bodies | Bounded Home contact/sleep, GPU retention, Source reconstruction and larger fine-facade profile qualified; real2_2 indexed bridge producer prepared | Live held atomic neighbor replacement/independent retirement, sleeping support across traversal, TIN/tunnels, broader contacts and interpolation |
+| R1: streamed colliders and loose bodies | Home contact/sleep, GPU retention, Source reconstruction, complete fine neighbor atomic replacement and independent retirement qualified | Full-Praha/TIN/tunnel admission, broader contacts and interpolation |
 | R2: Rapier-owned driving | Planned after R1; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
+
+The combined `2a3230ba` candidate (source `3d8c471e`) now connects actual
+[pavement mosaic](rust-native-pavement.md#connected-batch-1-december) to the
+walking/Physical streamed route, GPU recovery and fresh save/resume with zero
+collisions (`1796162327802-45172`). Five selected views were reviewed. On the
+same binary, [R1 neighbor traversal](rust-native-rapier-r1-upgrade.md#connected-neighbor-batch-1-december)
+passes real contact/sleep, early/later GPU recovery, held full fine replacement,
+crossing/return, sleeping support and independent collider retirement
+(`1796162369576-39684`); seven selected views were reviewed. All six optional
+trimmed tiles restored. Actual Home/neighbor packets fit the unchanged 96 MiB
+limit with their complete source content. The original memory/recovery failures
+remain preserved, as does a separate first-attempt Photo availability failure.
+Native feature Clippy, shared Wasm and affected package integrity pass as one
+batch. Ordinary command throughput is about 20.4×; no FPS/audio claim. Metro
+ticket/train/ride/arrival and actual-Praha R1 admission continue as complete
+feature work, with the next build deferred to compatible substantial integrations.
 
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),
