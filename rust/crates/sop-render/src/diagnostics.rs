@@ -32,6 +32,8 @@ pub struct DrawStats {
     pub near_city_car_instances: u64,
     pub formed_sedan_draws: u64,
     pub formed_sedan_instances: u64,
+    pub formed_coupe_draws: u64,
+    pub formed_coupe_instances: u64,
     pub near_city_driver_draws: u64,
     pub near_city_driver_instances: u64,
     pub city_cycle_draws: u64,

@@ -124,6 +124,7 @@ impl Renderer {
         self.vertex_count = 0;
         self.pages.clear();
         self.clear_formed_sedan_draws();
+        self.clear_formed_coupe_draws();
         self.original_hatch_cockpit = false;
         if let Some(bins) = &mut self.furniture_bins {
             bins.clear();

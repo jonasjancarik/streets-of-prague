@@ -83,6 +83,58 @@ deformation remain explicit NativeSunHemi gaps. No blank textures or fabricated
 radiance are supplied. CPU source integrity checks and compilation do not qualify
 visible appearance, performance, browser admission or full source parity.
 
+## Renderer activation
+
+The renderer exposes `install_formed_coupe(Arc<PreparedFormedCoupe>, ReadyFormedCoupe)`
+after cold preparation. It checks the source, renderer, actual near bank,
+registration and SourceScene owners before changing publication. Existing Sedan
+installation/API and its independent replacement flag are preserved. No per-car
+pose, registration, clock, resource or binding is added.
+
+`update_city_cars_with_player_and_weather` prepares the Coupe frame from the same
+actual camera and weather as the shared near batch. Source wear is the actual
+`WEAR.value` default 1 until a live graphics producer supplies a different setting.
+Owner/frame, actual controlled packet, all near/far geometry and Sedan staging
+preflights finish before the first GPU write. Coupe publishes only a dirty 16 B
+weather update; it then borrows the newly published class 4 pose range. The old
+no-weather near API rejects before writes if either formed family is installed.
+
+Only a current ready street Coupe publication suppresses that class's original
+opaque and glass draws. Missing/cleared resources keep the complete preformed
+body; far and overhead retain the original far bank. Source passes check all
+owners and the actual camera before timestamps/uniform writes, draw the Coupe
+opaque and contiguous passenger/cover glass ranges in the HDR scene, and reset
+groups 1/2. Drivers, SELF fitting and the original parked Hatch remain unchanged.
+
+Public diagnostics are `formed_coupe_ready`, `formed_coupe_owns`,
+`formed_coupe_instance_count`, `formed_coupe_status`, `retained_formed_coupe_bytes`,
+`retained_formed_coupe_buffer_bytes`, `retained_formed_coupe_texture_bytes`,
+`retained_formed_coupe_cpu_bytes` and `formed_coupe_source_cpu_bytes`. Status
+contains active/instances/samples, NativeSunHemi and source profile plus the
+separately shared registration byte line item. `DrawStats.formed_coupe_draws` and
+`formed_coupe_instances` report actual submission, with unique instances counted
+in the opaque call. Shared `near_city_car_instances` already counts the whole
+near cohort and is not incremented again for a replacement.
+
+Global buffer/texture totals now include each installed Sedan and Coupe kit once.
+Existing combined getters remain compatible; shared near poses and registration
+are excluded from the new kit totals. Immutable source CPU bytes are a separate
+shared-Arc line item, not an extra data copy.
+
+`clear_formed_coupe` immediately restores the preformed class 4 fallback.
+Near-bank replacement drops both formed families. SourceScene replacement or
+deactivation drops both scene-token-owned kits, so no stale material can remain
+installed. All-far publication and `begin_streaming` clear formed draw frames and
+replacement flags while retaining appropriate cold resources. No failed packet
+or invalid owner may partially publish a new cohort. GPU recreation uses the
+caller-retained immutable source and prepares fresh owners normally.
+
+Focused CPU checks preserve independent readiness, same-ID registration through
+near/far/return, no new pose copies, allocation-free staging, rejection without
+changing prior flags/ranges, and full overhead/clear fallback. Root owns Native
+loader/Main activation and the actual Coupe ordinary-control/visual/GPU-recovery
+scenario. Renderer integration alone does not establish those live results.
+
 ## Standalone renderer leaf (not installed)
 
 `Renderer::prepare_formed_coupe(&PreparedFormedCoupe).await` requires the existing

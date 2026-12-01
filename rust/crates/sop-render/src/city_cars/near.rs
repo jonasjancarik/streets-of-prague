@@ -108,6 +108,7 @@ struct Frame {
     packed: Vec<HatchPose>,
     formed: Vec<crate::formed_sedan::Instance>,
     formed_active: bool,
+    formed_coupe_active: bool,
     cockpit: Option<CityActorId>,
     ranges: [Range<u32>; 8],
     status: Status,
@@ -116,7 +117,9 @@ struct Frame {
 }
 impl Frame {
     fn replaces_body(&self, class: usize, source: bool) -> bool {
-        source && self.formed_active && CLASSES[class] == FourWheelClass::Sedan
+        source
+            && ((self.formed_active && CLASSES[class] == FourWheelClass::Sedan)
+                || (self.formed_coupe_active && CLASSES[class] == FourWheelClass::Coupe))
     }
     fn new() -> Self {
         Self {
@@ -130,6 +133,7 @@ impl Frame {
             packed: Vec::with_capacity(MAX_INSTANCES),
             formed: Vec::new(),
             formed_active: false,
+            formed_coupe_active: false,
             cockpit: None,
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
@@ -382,6 +386,27 @@ impl Frame {
         self.ranges = ranges;
         self.camera = Some(camera);
     }
+    fn publish_formed(&mut self, sedan: bool, coupe: bool, street: bool) {
+        self.formed_active = sedan && !self.formed.is_empty();
+        self.formed_coupe_active = coupe && street && !self.ranges[4].is_empty();
+    }
+    fn clear_formed_coupe(&mut self) {
+        self.formed_coupe_active = false;
+    }
+    fn clear_draws(&mut self) {
+        self.formed_active = false;
+        self.formed_coupe_active = false;
+        self.formed.clear();
+        self.cockpit = None;
+        self.pending = false;
+        self.status = Status::default();
+        self.ranges = std::array::from_fn(|_| 0..0);
+        self.camera = None;
+        self.player = None;
+        for h in &mut self.history {
+            h.near = false;
+        }
+    }
     fn cpu_bytes(&self) -> usize {
         size_of::<Self>()
             + (self.history.capacity() + self.next_history.capacity()) * size_of::<History>()
@@ -549,18 +574,14 @@ impl ReadyNearCityCars {
         self.frame.formed.clear();
         self.frame.cockpit = None;
     }
+    pub(crate) fn formed_coupe_active(&self) -> bool {
+        self.frame.formed_coupe_active
+    }
+    pub(crate) fn clear_formed_coupe(&mut self) {
+        self.frame.clear_formed_coupe();
+    }
     pub(crate) fn clear_draws(&mut self) {
-        self.frame.formed_active = false;
-        self.frame.formed.clear();
-        self.frame.cockpit = None;
-        self.frame.pending = false;
-        self.frame.status = Status::default();
-        self.frame.ranges = std::array::from_fn(|_| 0..0);
-        self.frame.camera = None;
-        self.frame.player = None;
-        for h in &mut self.frame.history {
-            h.near = false;
-        }
+        self.frame.clear_draws();
     }
     pub fn owns(&self, s: &PreparedNearTraffic) -> bool {
         s.owns(&self.owner)
@@ -940,6 +961,7 @@ impl Renderer {
         ready.check(self)?;
         ensure!(ready.owns(s), "near traffic model owner mismatch");
         self.clear_formed_sedan();
+        self.clear_formed_coupe();
         self.original_hatch_cockpit = false;
         self.near_city_cars = Some(ready);
         Ok(())
@@ -994,7 +1016,7 @@ impl Renderer {
         player: Option<&player::DrivenInstance>,
     ) -> Result<()> {
         ensure!(
-            self.formed_sedan.is_none(),
+            self.formed_sedan.is_none() && self.formed_coupe.is_none(),
             "installed formed family requires explicit actual batch weather"
         );
         self.update_city_cars_batch(camera, aspect, view, instances, player, None)
@@ -1049,6 +1071,20 @@ impl Renderer {
         } else {
             None
         };
+        let coupe_frame = if let Some(installed) = &self.formed_coupe {
+            let frame = crate::formed_coupe::Frame::new(
+                camera,
+                aspect,
+                weather.context("formed Coupe actual weather missing")?,
+                1.,
+            )?;
+            installed
+                .ready
+                .prepare_frame(self, &installed.source, &frame)?;
+            Some(frame)
+        } else {
+            None
+        };
         let near = self.near_city_cars.as_mut().unwrap();
         if let Some(p) = player {
             ensure!(
@@ -1098,6 +1134,12 @@ impl Renderer {
         if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
             installed.ready.publish(&self.queue, frame);
         }
+        let coupe_upload =
+            if let (Some(installed), Some(frame)) = (&mut self.formed_coupe, coupe_frame) {
+                installed.ready.publish(&self.queue, &frame)
+            } else {
+                0
+            };
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
             u.0 += (near.frame.packed.len() * INSTANCE_BYTES
@@ -1108,11 +1150,14 @@ impl Renderer {
                 u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
                 u.1 += 1 + u64::from(!near.frame.formed.is_empty());
             }
+            u.0 += coupe_upload;
+            u.1 += u64::from(coupe_upload > 0);
         }
         near.frame.commit(status, ranges, cam);
         near.frame.player = player.map(|p| p.id());
         near.frame.cockpit = view.cockpit;
-        near.frame.formed_active = formed_frame.is_some() && !near.frame.formed.is_empty();
+        near.frame
+            .publish_formed(formed_frame.is_some(), coupe_frame.is_some(), view.street);
         if let Some(drivers) = &mut self.near_city_drivers {
             drivers.clear_draws();
         }
@@ -1176,6 +1221,104 @@ mod tests {
             angular_velocity: 0.1,
             wheel_picture: None,
         }
+    }
+    #[test]
+    fn formed_coupe_and_sedan_readiness_are_independent_without_pose_copies_or_holes() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 3).unwrap();
+        let leases: Vec<_> = (0..3).map(|_| ids.allocate().unwrap()).collect();
+        let mut input = [
+            instance(leases[0].id(), FourWheelClass::Sedan, 1.),
+            instance(leases[1].id(), FourWheelClass::Coupe, 2.),
+            instance(leases[2].id(), FourWheelClass::Hatch, 3.),
+        ];
+        let view = NearView {
+            cockpit: None,
+            street: true,
+            reach: 12.,
+        };
+        let mut frame = Frame::new();
+        frame.formed.reserve_exact(MAX_INSTANCES);
+        let (s, r) = frame
+            .prepare_with_player(camera(), view, &mounts(), &input, None, true)
+            .unwrap();
+        assert_eq!(
+            frame.formed.len(),
+            1,
+            "only Sedan has its existing extra control packet"
+        );
+        let coupe_pose = frame.packed[r[4].start as usize];
+        let plate = coupe_pose.roll[3];
+        frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        frame.publish_formed(true, false, true);
+        assert!(frame.replaces_body(1, true));
+        assert!(
+            !frame.replaces_body(4, true),
+            "unready Coupe uses full original near body"
+        );
+        frame.publish_formed(true, true, true);
+        assert!(frame.replaces_body(1, true) && frame.replaces_body(4, true));
+        assert!(!frame.replaces_body(0, true) && !frame.replaces_body(4, false));
+        assert_eq!(
+            bytemuck::bytes_of(&coupe_pose),
+            bytemuck::bytes_of(&frame.packed[frame.ranges[4].start as usize])
+        );
+        frame.clear_formed_coupe();
+        assert!(
+            frame.formed_active && !frame.formed_coupe_active,
+            "Coupe clear cannot retire Sedan"
+        );
+        frame.publish_formed(false, true, true);
+        assert!(!frame.replaces_body(1, true) && frame.replaces_body(4, true));
+        let old_ranges = frame.ranges.clone();
+        let bad = [input[0], input[0]];
+        assert!(
+            frame
+                .prepare_with_player(camera(), view, &mounts(), &bad, None, false)
+                .is_err()
+        );
+        assert!(frame.formed_coupe_active);
+        assert_eq!(frame.ranges, old_ranges);
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for _ in 0..32 {
+            let (s, r) = frame
+                .prepare_with_player(camera(), view, &mounts(), &input, None, true)
+                .unwrap();
+            frame.commit(s, r, CameraUniform::new(camera(), 1.));
+            frame.publish_formed(true, true, true);
+        }
+        assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
+        input[1].position[0] = 100.;
+        input[1].model = glam::Mat4::from_translation(glam::vec3(100., 0., 0.)).to_cols_array_2d();
+        let (s, r) = frame
+            .prepare_with_player(camera(), view, &mounts(), &input, None, true)
+            .unwrap();
+        frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        frame.publish_formed(true, true, true);
+        assert!(frame.formed_active && !frame.formed_coupe_active);
+        assert_eq!(frame.status.far, 1);
+        assert!(frame.ranges[4].is_empty());
+        input[1] = instance(leases[1].id(), FourWheelClass::Coupe, 2.);
+        let (s, r) = frame
+            .prepare_with_player(camera(), view, &mounts(), &input, None, true)
+            .unwrap();
+        assert_eq!(frame.packed[r[4].start as usize].roll[3], plate);
+        frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        frame.publish_formed(true, true, true);
+        let top = NearView {
+            street: false,
+            ..view
+        };
+        let (s, r) = frame
+            .prepare_with_player(camera(), top, &mounts(), &input, None, true)
+            .unwrap();
+        frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        frame.publish_formed(true, true, false);
+        assert!(!frame.formed_active && !frame.formed_coupe_active);
+        assert_eq!(frame.status.far, 3);
+        frame.clear_draws();
+        assert_eq!(frame.status.near, 0);
+        assert!(frame.ranges.iter().all(|r| r.is_empty()));
+        assert!(frame.camera.is_none());
     }
     #[test]
     fn every_near_sedan_uses_same_actual_pose_and_survives_empty_far_fallback() {

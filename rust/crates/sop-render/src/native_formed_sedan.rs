@@ -69,6 +69,16 @@ impl Renderer {
             .as_ref()
             .map_or(0, |s| s.ready.retained_gpu_bytes())
     }
+    pub fn retained_formed_sedan_buffer_bytes(&self) -> u64 {
+        self.formed_sedan
+            .as_ref()
+            .map_or(0, |s| s.ready.buffer_bytes())
+    }
+    pub fn retained_formed_sedan_texture_bytes(&self) -> u64 {
+        self.formed_sedan
+            .as_ref()
+            .map_or(0, |s| s.ready.texture_bytes())
+    }
     pub fn retained_formed_sedan_cpu_bytes(&self) -> usize {
         self.formed_sedan.as_ref().map_or(0, |s| {
             std::mem::size_of::<Installed>() - std::mem::size_of::<ReadyFormedSedan>()

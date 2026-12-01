@@ -449,6 +449,7 @@ impl Renderer {
             drivers.clear_draws();
         }
         self.clear_formed_sedan_draws();
+        self.clear_formed_coupe_draws();
         Ok(())
     }
 }

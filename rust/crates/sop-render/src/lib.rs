@@ -21,6 +21,8 @@ pub mod hatch;
 mod hud;
 pub mod minimap;
 mod native_formed_sedan;
+mod native_formed_coupe;
+pub use native_formed_coupe::Status as FormedCoupeStatus;
 pub use hud::{HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
@@ -111,6 +113,7 @@ pub struct Renderer {
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
     formed_sedan: Option<native_formed_sedan::Installed>,
+    formed_coupe: Option<native_formed_coupe::Installed>,
     near_city_drivers: Option<near_city_drivers::ReadyNearCityDrivers>,
     city_cycles: Option<city_cycles::ReadyCityCycles>,
     simple_people: Option<simple_people::ReadySimplePeople>,
@@ -306,6 +309,7 @@ impl Renderer {
             city_avatars: None,
             near_city_cars: None,
             formed_sedan: None,
+            formed_coupe: None,
             near_city_drivers: None,
             city_cycles: None,
             simple_people: None,
@@ -849,6 +853,8 @@ impl Renderer {
             + self.retained_native_window_buffer_bytes()
             + self.retained_city_car_buffer_bytes()
             + self.retained_near_city_car_buffer_bytes()
+            + self.retained_formed_sedan_buffer_bytes()
+            + self.retained_formed_coupe_buffer_bytes()
             + self.retained_near_city_driver_buffer_bytes()
             + self.retained_city_cycle_buffer_bytes()
             + self.retained_simple_people_buffer_bytes()
@@ -885,6 +891,8 @@ impl Renderer {
             + self.retained_native_display_texture_bytes()
             + self.retained_native_window_texture_bytes()
             + self.retained_near_city_car_texture_bytes()
+            + self.retained_formed_sedan_texture_bytes()
+            + self.retained_formed_coupe_texture_bytes()
             + self.retained_stop_sign_texture_bytes()
             + self.retained_furniture_bin_texture_bytes()
             + self.retained_signal_head_texture_bytes()

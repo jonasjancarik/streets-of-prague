@@ -162,13 +162,16 @@ impl ReadyFormedCoupe {
         f: &Frame,
     ) -> Result<u64> {
         self.prepare_frame(r, s, f)?;
+        Ok(self.publish(&r.queue, f))
+    }
+    /// Parent has completed ALL near/far/family preflights before any GPU write.
+    pub(crate) fn publish(&mut self, queue: &wgpu::Queue, f: &Frame) -> u64 {
         let changed = self.frame.is_none_or(|old| old.weather != f.weather);
         if changed {
-            r.queue
-                .write_buffer(&self.weather, 0, bytemuck::cast_slice(&f.weather));
+            queue.write_buffer(&self.weather, 0, bytemuck::cast_slice(&f.weather));
         }
         self.frame = Some(*f);
-        Ok(if changed { 16 } else { 0 })
+        if changed { 16 } else { 0 }
     }
     /// Must be called with `check` before parent camera/uniform/timestamp writes.
     /// Current near range, not a second retained copy, defines this cohort.

@@ -450,6 +450,7 @@ impl Renderer {
         self.signal_heads = None;
         self.original_hatch_cockpit = false;
         self.clear_formed_sedan();
+        self.clear_formed_coupe();
         self.source_scene = None;
     }
     pub fn retained_source_scene_buffer_bytes(&self) -> u64 {
@@ -860,7 +861,9 @@ impl Renderer {
         self.furniture_bins = None;
         self.signal_heads = None;
         self.original_hatch_cockpit = false;
-        self.clear_formed_sedan_draws();
+        // Both detailed families are tied to the previous exact scene token.
+        self.clear_formed_sedan();
+        self.clear_formed_coupe();
         self.source_scene = Some(scene);
         Ok(())
     }
@@ -1029,6 +1032,7 @@ impl Renderer {
         self.check_signal_heads_source(&camera)?;
         self.check_cockpit_visibility(true)?;
         self.check_formed_sedan_source(&camera)?;
+        self.check_formed_coupe_source(&camera)?;
         self.check_near_city_drivers_source()?;
         self.check_city_cycles_source()?;
         self.check_simple_people_source()?;
@@ -1336,6 +1340,10 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if self.draw_formed_coupe(&mut pass, &mut stats, false) {
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if let Some(drivers) = &self.near_city_drivers {
                 drivers.draw(&mut pass, &mut stats, true);
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -1397,6 +1405,10 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if self.draw_formed_sedan(&mut pass, &mut stats, true) {
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if self.draw_formed_coupe(&mut pass, &mut stats, true) {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
