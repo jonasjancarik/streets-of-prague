@@ -66,6 +66,7 @@ pub struct Instance {
     pub position: [f64; 2],
     pub heading: f64,
     pub forward_speed: f64,
+    pub occupied: bool,
     pub angular_velocity: f64,
     pub wheel_picture: Option<WheelPicture>,
 }
@@ -88,6 +89,8 @@ struct Tagged {
     id: CityActorId,
     class: usize,
     pose: HatchPose,
+    occupied: bool,
+    forward_speed: f64,
 }
 struct Frame {
     sequence: u64,
@@ -98,12 +101,17 @@ struct Frame {
     far: Vec<super::Instance>,
     tagged: Vec<Tagged>,
     packed: Vec<HatchPose>,
+    formed: Vec<crate::formed_sedan::Instance>,
+    formed_active: bool,
     ranges: [Range<u32>; 8],
     status: Status,
     camera: Option<CameraUniform>,
     player: Option<CityActorId>,
 }
 impl Frame {
+    fn replaces_body(&self, class: usize, source: bool) -> bool {
+        source && self.formed_active && CLASSES[class] == FourWheelClass::Sedan
+    }
     fn new() -> Self {
         Self {
             sequence: 0,
@@ -114,6 +122,8 @@ impl Frame {
             far: Vec::with_capacity(MAX_INSTANCES),
             tagged: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
+            formed: Vec::new(),
+            formed_active: false,
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
             camera: None,
@@ -128,7 +138,7 @@ impl Frame {
         mounts: &[[f64; 16]; 8],
         instances: &[Instance],
     ) -> Result<(Status, [Range<u32>; 8])> {
-        self.prepare_with_player(camera, view, mounts, instances, None)
+        self.prepare_with_player(camera, view, mounts, instances, None, false)
     }
     fn prepare_with_player(
         &mut self,
@@ -137,6 +147,7 @@ impl Frame {
         mounts: &[[f64; 16]; 8],
         instances: &[Instance],
         player: Option<&player::DrivenInstance>,
+        collect_formed: bool,
     ) -> Result<(Status, [Range<u32>; 8])> {
         self.pending = true;
         ensure!(
@@ -199,6 +210,11 @@ impl Frame {
         }
         self.far.clear();
         self.tagged.clear();
+        self.formed.clear();
+        ensure!(
+            !collect_formed || self.formed.capacity() >= MAX_INSTANCES,
+            "prepare formed staging cold before near publication"
+        );
         let mut status = Status {
             candidates: instances.len() + usize::from(player.is_some()),
             ..Default::default()
@@ -240,6 +256,8 @@ impl Frame {
                         id: i.id,
                         class,
                         pose: p.pose.context("controlled close pose missing")?,
+                        occupied: i.occupied,
+                        forward_speed: i.forward_speed,
                     });
                 } else {
                     let motion = if let Some(m) = &mut h.motion {
@@ -284,6 +302,8 @@ impl Frame {
                             },
                             shift: if physical { wheels.shift } else { [0.; 4] },
                         },
+                        occupied: i.occupied,
+                        forward_speed: i.forward_speed,
                     });
                 }
                 status.near += 1;
@@ -332,6 +352,15 @@ impl Frame {
             for t in &self.tagged {
                 if t.class == class {
                     self.packed.push(t.pose);
+                    if collect_formed && CLASSES[class] == FourWheelClass::Sedan {
+                        self.formed.push(crate::formed_sedan::Instance {
+                            id: t.id,
+                            pose: t.pose,
+                            physical: t.pose.roll[3] < 0.,
+                            occupied: t.occupied,
+                            forward_speed: t.forward_speed,
+                        });
+                    }
                 }
             }
             start..self.packed.len() as u32
@@ -353,6 +382,7 @@ impl Frame {
             + self.far.capacity() * size_of::<super::Instance>()
             + self.tagged.capacity() * size_of::<Tagged>()
             + self.packed.capacity() * INSTANCE_BYTES
+            + self.formed.capacity() * size_of::<crate::formed_sedan::Instance>()
     }
 }
 fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
@@ -482,7 +512,21 @@ pub struct ReadyNearCityCars {
     frame: Frame,
 }
 impl ReadyNearCityCars {
+    pub(crate) fn token(&self) -> &Arc<()> {
+        &self.token
+    }
+    pub(crate) fn enable_formed(&mut self) -> Result<()> {
+        self.frame.formed.clear();
+        self.frame.formed.try_reserve_exact(MAX_INSTANCES)?;
+        Ok(())
+    }
+    pub(crate) fn clear_formed(&mut self) {
+        self.frame.formed_active = false;
+        self.frame.formed.clear();
+    }
     pub(crate) fn clear_draws(&mut self) {
+        self.frame.formed_active = false;
+        self.frame.formed.clear();
         self.frame.pending = false;
         self.frame.status = Status::default();
         self.frame.ranges = std::array::from_fn(|_| 0..0);
@@ -509,7 +553,7 @@ impl ReadyNearCityCars {
             + self.bodies.capacity() * size_of::<Body>()
             + self.cabins.iter().map(|c| c.capacity() * 8).sum::<usize>()
     }
-    fn check(&self, r: &Renderer) -> Result<()> {
+    pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
         ensure!(
             Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
@@ -556,7 +600,10 @@ impl ReadyNearCityCars {
         p.set_pipeline(pipeline);
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.material, &[]);
-        for (b, instances) in self.bodies.iter().zip(&self.frame.ranges) {
+        for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
+            if self.frame.replaces_body(class, source) {
+                continue;
+            }
             if instances.is_empty() {
                 continue;
             }
@@ -865,6 +912,7 @@ impl Renderer {
     ) -> Result<()> {
         ready.check(self)?;
         ensure!(ready.owns(s), "near traffic model owner mismatch");
+        self.clear_formed_sedan();
         self.near_city_cars = Some(ready);
         Ok(())
     }
@@ -917,10 +965,49 @@ impl Renderer {
         instances: &[Instance],
         player: Option<&player::DrivenInstance>,
     ) -> Result<()> {
+        ensure!(
+            self.formed_sedan.is_none(),
+            "installed formed family requires explicit actual batch weather"
+        );
+        self.update_city_cars_batch(camera, aspect, view, instances, player, None)
+            .map(|_| ())
+    }
+    pub fn update_city_cars_with_player_and_weather(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        view: NearView,
+        instances: &[Instance],
+        player: Option<&player::DrivenInstance>,
+        weather: crate::formed_sedan::Weather,
+    ) -> Result<Status> {
+        self.update_city_cars_batch(camera, aspect, view, instances, player, Some(weather))
+    }
+    fn update_city_cars_batch(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        view: NearView,
+        instances: &[Instance],
+        player: Option<&player::DrivenInstance>,
+        weather: Option<crate::formed_sedan::Weather>,
+    ) -> Result<Status> {
         self.near_city_cars
             .as_ref()
             .context("near traffic not prepared")?
             .check(self)?;
+        let formed_frame = if let Some(installed) = &self.formed_sedan {
+            installed.check(self)?;
+            let w = weather.context("formed actual weather missing")?;
+            Some(crate::formed_sedan::Frame::new(
+                camera,
+                aspect,
+                w.wet(),
+                w.snow(),
+            )?)
+        } else {
+            None
+        };
         let near = self.near_city_cars.as_mut().unwrap();
         if let Some(p) = player {
             ensure!(
@@ -940,12 +1027,22 @@ impl Renderer {
             .city_cars
             .as_mut()
             .context("far traffic not prepared")?;
-        let (status, ranges) =
-            near.frame
-                .prepare_with_player(camera, view, &near.mounts, instances, player)?;
+        let (status, ranges) = near.frame.prepare_with_player(
+            camera,
+            view,
+            &near.mounts,
+            instances,
+            player,
+            formed_frame.is_some(),
+        )?;
         let (cam, far_status, far_ranges) =
             far.frame
                 .prepare(camera, aspect, &far.bounds, near.frame.far.iter().copied())?;
+        if let Some(installed) = &mut self.formed_sedan {
+            installed.ready.stage_instances(&near.frame.formed)?;
+        }
+        self.device_loss.check_owner(&self.lighting_owner)?;
+        // Every old/far/new cohort is complete before the first GPU write.
         if !near.frame.packed.is_empty() {
             self.queue
                 .write_buffer(&near.instances, 0, bytemuck::cast_slice(&near.frame.packed));
@@ -954,22 +1051,30 @@ impl Renderer {
             self.queue
                 .write_buffer(&far.instances, 0, bytemuck::cast_slice(&far.frame.packed));
         }
+        if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
+            installed.ready.publish(&self.queue, frame);
+        }
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
             u.0 += (near.frame.packed.len() * INSTANCE_BYTES
                 + far.frame.packed.len() * super::INSTANCE_BYTES) as u64;
             u.1 +=
                 u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
+            if formed_frame.is_some() {
+                u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
+                u.1 += 1 + u64::from(!near.frame.formed.is_empty());
+            }
         }
         near.frame.commit(status, ranges, cam);
         near.frame.player = player.map(|p| p.id());
+        near.frame.formed_active = formed_frame.is_some() && !near.frame.formed.is_empty();
         if let Some(drivers) = &mut self.near_city_drivers {
             drivers.clear_draws();
         }
         far.frame.camera = Some(cam);
         far.frame.status = far_status;
         far.frame.ranges = far_ranges;
-        Ok(())
+        Ok(status)
     }
     pub(crate) fn check_near_city_cars_source(&self, camera: &CameraUniform) -> Result<()> {
         if let Some(c) = &self.near_city_cars {
@@ -1022,9 +1127,96 @@ mod tests {
             position: [x, 0.],
             heading: 0.,
             forward_speed: 4.,
+            occupied: true,
             angular_velocity: 0.1,
             wheel_picture: None,
         }
+    }
+    #[test]
+    fn every_near_sedan_uses_same_actual_pose_and_survives_empty_far_fallback() {
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 3).unwrap();
+        let leases: Vec<_> = (0..3).map(|_| ids.allocate().unwrap()).collect();
+        let mut input = [
+            instance(leases[0].id(), FourWheelClass::Sedan, 1.),
+            instance(leases[1].id(), FourWheelClass::Sedan, 2.),
+            instance(leases[2].id(), FourWheelClass::Hatch, 3.),
+        ];
+        input[0].occupied = false;
+        input[0].forward_speed = 0.;
+        input[1].occupied = true;
+        input[1].forward_speed = 8.;
+        let view = NearView {
+            street: true,
+            reach: 12.,
+        };
+        let mut frame = Frame::new();
+        frame.formed.reserve_exact(MAX_INSTANCES);
+        let (s, r) = frame
+            .prepare_with_player(camera(), view, &mounts(), &input, None, true)
+            .unwrap();
+        assert_eq!(s.near, 3);
+        assert_eq!(frame.formed.len(), 2);
+        assert!(!frame.formed[0].occupied);
+        assert!(frame.formed[1].occupied);
+        assert_eq!(frame.formed[1].forward_speed, 8.);
+        for (f, p) in frame
+            .formed
+            .iter()
+            .zip(&frame.packed[r[1].start as usize..r[1].end as usize])
+        {
+            assert_eq!(bytemuck::bytes_of(&f.pose), bytemuck::bytes_of(p));
+        }
+        let plate = frame.formed[0].pose.roll[3];
+        frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        frame.formed_active = true;
+        assert!(frame.replaces_body(1, true));
+        assert!(!frame.replaces_body(0, true));
+        assert!(!frame.replaces_body(1, false));
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for i in 0..32 {
+            input[0].occupied = i % 2 == 0;
+            let (s, r) = frame
+                .prepare_with_player(camera(), view, &mounts(), &input, None, true)
+                .unwrap();
+            assert_eq!(frame.formed[0].pose.roll[3], plate);
+            frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        }
+        assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
+        input[0].position[0] = 100.;
+        input[1].position[0] = 100.;
+        let (s, r) = frame
+            .prepare_with_player(camera(), view, &mounts(), &input, None, true)
+            .unwrap();
+        assert_eq!(s.far, 2);
+        assert!(frame.formed.is_empty());
+        frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        frame.formed_active = false;
+        let old_sequence = frame.sequence;
+        let old_status = frame.status;
+        assert!(
+            frame
+                .prepare_with_player(camera(), view, &mounts(), &[input[2], input[2]], None, true)
+                .is_err()
+        );
+        assert_eq!(frame.sequence, old_sequence);
+        assert_eq!(frame.status.near, old_status.near);
+        let (s, r) = frame
+            .prepare_with_player(
+                camera(),
+                NearView {
+                    street: false,
+                    reach: 12.,
+                },
+                &mounts(),
+                &input,
+                None,
+                true,
+            )
+            .unwrap();
+        assert_eq!(s.near, 0);
+        assert!(frame.formed.is_empty());
+        frame.commit(s, r, CameraUniform::new(camera(), 1.));
+        assert!(!frame.replaces_body(1, true));
     }
     fn commit(frame: &mut Frame, instances: &[Instance], view: NearView) {
         let (s, r) = frame.prepare(camera(), view, &mounts(), instances).unwrap();

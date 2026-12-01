@@ -1,9 +1,9 @@
 # Uninstalled formed Sedan forward kit
 
-This family prepares the complete genuine `sedan-street.glb` source assembly.
-It does not install a Renderer field, change a global pass, replace the current
-preformed bank or change Main/gameplay. Device execution and visible acceptance
-belong to the next parent integration.
+The cold preparer returns the complete genuine `sedan-street.glb` source assembly
+as an uninstalled kit. The optional renderer routing below connects it without
+changing Main/gameplay or removing the complete preformed fallback. Device
+execution and visible acceptance belong to the parent integration.
 
 The explicit material profile is `formed_sedan::Profile::NativeSunHemi`: the
 actual installed shared native sun, hemisphere and cloud state, plus matching
@@ -151,3 +151,73 @@ source speed/occupancy and unchanged registration/phase, zero-allocation pose
 packing and bounded preallocated duplicate-rejecting cohorts. Strict Clippy and
 shared Wasm are required before handoff. No GPU scene, device test, benchmark,
 half-float oracle or precision corpus is run in this lane.
+
+## Optional renderer routing
+
+Cold install, after the actual near bank and SourceScene exist:
+
+```rust
+renderer.install_formed_sedan(source_arc.clone(), ready)?;
+```
+
+Install checks source/Renderer/device/scene/profile/sample/near-bank identity and
+reserves its bounded cohort staging before mutation. It retains the SAME CPU
+source Arc for liveness, not a second geometry/texture copy. Explicit replacement
+requires `clear_formed_sedan()`; failure leaves the prior publication intact.
+No source-generation bump is made merely for installing this derived family.
+
+The production aggregate entry is additive:
+
+```rust
+renderer.update_city_cars_with_player_and_weather(
+    camera, aspect, view, npc_instances, controlled_packet,
+    formed_sedan::Weather::new(actual_wet, actual_snow)?,
+)?;
+```
+
+It returns the existing `near_city_cars::Status`. The old near update APIs stay
+exact for preformed/legacy callers; an installed formed family requires the new
+explicit weather entry and rejects the old entry before writes. There is no
+cached last-frame weather setter or second clock. The complete all-far API
+remains a fallback and clears near/formed/driver counts together after packing.
+
+`near_city_cars::Instance` now REQUIRES actual `occupied: bool`; its existing
+`forward_speed` stays explicit. `DrivenInput` adds those two fields. Native
+BodyFrame copies actual Game.driving and `vx*cos(h)+vy*sin(h)` into them, with
+Physical state kept separate. The parent maps genuine NPC/loose roles. The
+renderer does not assume every nearby body is occupied or substitute speed0.
+
+All near Sedans, including returned loose bodies, copy their SAME tagged 144 B
+poses/CityIds into the formed cohort. Thus exiting a controlled Sedan does not
+switch it back to the preformed model. Registration, steering/travel, doors and
+history are never recomputed by a second clock. Other classes and all driver
+extraction keep their existing data. The old full near pose bank is retained.
+
+Near, far and formed cohorts preflight before the first GPU write. Only a
+successfully published complete formed cohort suppresses the matching Sedan
+source-Phong opaque AND glazing draws; legacy drawing and uninstalled/failed
+preparation retain full fallback. HDR passes draw the genuine opaque/glazing
+family in the corresponding phases, before grade, and reset the family binds
+only when it actually drew. Camera/owner checks precede source draw writes.
+
+Near replacement and SourceScene deactivation retire the kit. Streaming start,
+all-far publication and empty/overhead cohorts clear formed counts and suppression
+coherently; device recreation starts with no kit. No first-use GPU resources or
+per-frame heap allocations are created. Cohort storage is reserved only at cold
+install. Its bytes and the extra tagged role/speed fields are included by the
+existing near-bank CPU capacity accounting.
+
+Getters are `formed_sedan_ready()`, `formed_sedan_owns(&source)`,
+`formed_sedan_instance_count()`, `retained_formed_sedan_bytes()` and
+`retained_formed_sedan_cpu_bytes()`. `formed_sedan_source_cpu_bytes()` reports
+the retained shared asset separately; do not add it again if Mvp already counted
+the same Arc. DrawStats adds actual `formed_sedan_draws` and
+`formed_sedan_instances`; generic near instances count each visible body once,
+and triangle totals include actual formed triangles. SourceKit extra uploads
+are counted as `160*count+16` bytes and one or two calls in the existing collector.
+
+The CPU cohort check covers two actual typed Sedan packets with differing
+occupancy/speed, unchanged shared source pose bytes/registration, repeated
+zero-allocation packing, far/overhead clearing, duplicate rejection and explicit
+legacy/preformed fallback selection. Hardware/lifecycle/visual acceptance is
+still unqualified until the parent runs the real route.

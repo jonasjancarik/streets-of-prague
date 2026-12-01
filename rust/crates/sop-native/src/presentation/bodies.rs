@@ -202,6 +202,8 @@ impl<'a> BodyContext<'a> {
                     position: [c.x, c.y],
                     heading: c.h,
                     steering: c.steer,
+                    occupied: self.game.driving,
+                    forward_speed: c.vx * c.h.cos() + c.vy * c.h.sin(),
                     travel: c.travel,
                     doors: c.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
                     lamps: u32::from(c.damage_state().map_or(0, |d| d.broken()))
@@ -354,6 +356,8 @@ pub struct ControlledFourWheel {
     pub position: [f64; 2],
     pub heading: f64,
     pub steering: f64,
+    pub occupied: bool,
+    pub forward_speed: f64,
     pub travel: [f64; 4],
     pub doors: [f32; 4],
     pub role: ControlledRole,
@@ -361,6 +365,8 @@ pub struct ControlledFourWheel {
 impl ControlledFourWheel {
     pub fn driven_input(self) -> sop_render::near_city_cars::player::DrivenInput {
         sop_render::near_city_cars::player::DrivenInput {
+            occupied: self.occupied,
+            forward_speed: self.forward_speed,
             id: self.id,
             class: self.class,
             model: self.transform.render_matrix_f64(),

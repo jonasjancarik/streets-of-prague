@@ -446,6 +446,7 @@ impl Renderer {
         self.source_scene.as_ref()
     }
     pub fn deactivate_source_scene(&mut self) {
+        self.clear_formed_sedan();
         self.source_scene = None;
     }
     pub fn retained_source_scene_buffer_bytes(&self) -> u64 {
@@ -1017,6 +1018,7 @@ impl Renderer {
             target.extent.width as f32 / target.extent.height as f32,
         );
         self.check_near_city_cars_source(&camera)?;
+        self.check_formed_sedan_source(&camera)?;
         self.check_near_city_drivers_source()?;
         self.check_city_cycles_source()?;
         self.check_simple_people_source()?;
@@ -1305,6 +1307,10 @@ impl Renderer {
                 cars.draw(&mut pass, &mut stats, true, false);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if self.draw_formed_sedan(&mut pass, &mut stats, false) {
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if let Some(drivers) = &self.near_city_drivers {
                 drivers.draw(&mut pass, &mut stats, true);
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -1363,6 +1369,10 @@ impl Renderer {
             hatch.draw_with(&mut pass, false, &mut stats, &source.hatch[0]);
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if self.draw_formed_sedan(&mut pass, &mut stats, true) {
+                pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);

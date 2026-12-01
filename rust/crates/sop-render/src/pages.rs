@@ -123,6 +123,7 @@ impl Renderer {
         self.vertices.clear();
         self.vertex_count = 0;
         self.pages.clear();
+        self.clear_formed_sedan_draws();
         if let Some(wires) = &mut self.native_wires {
             wires.clear();
         }

@@ -222,6 +222,8 @@ mod tests {
             position: [1., -8.],
             heading: 0.,
             steering: 0.,
+            occupied: true,
+            forward_speed: 0.,
             travel: [0.; 4],
             doors: [0.; 4],
             role: ControlledRole::Seated,

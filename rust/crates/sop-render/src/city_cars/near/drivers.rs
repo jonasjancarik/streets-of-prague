@@ -600,6 +600,8 @@ mod tests {
         frame.tagged.push(super::super::Tagged {
             id,
             class,
+            occupied: true,
+            forward_speed: 0.,
             pose: HatchPose {
                 model: root.to_cols_array_2d(),
                 paint: [0.; 4],

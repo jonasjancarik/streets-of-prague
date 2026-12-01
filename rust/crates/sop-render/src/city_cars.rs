@@ -448,6 +448,7 @@ impl Renderer {
         if let Some(drivers) = &mut self.near_city_drivers {
             drivers.clear_draws();
         }
+        self.clear_formed_sedan_draws();
         Ok(())
     }
 }

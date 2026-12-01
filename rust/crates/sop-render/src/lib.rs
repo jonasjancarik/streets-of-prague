@@ -14,6 +14,7 @@ pub mod building_stone_material;
 mod canonical_hash;
 pub mod hatch;
 pub mod formed_sedan;
+mod native_formed_sedan;
 mod hud;
 pub mod minimap;
 pub use hud::{HudRejection, HudStatus};
@@ -100,6 +101,7 @@ pub struct Renderer {
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
+    formed_sedan: Option<native_formed_sedan::Installed>,
     near_city_drivers: Option<near_city_drivers::ReadyNearCityDrivers>,
     city_cycles: Option<city_cycles::ReadyCityCycles>,
     simple_people: Option<simple_people::ReadySimplePeople>,
@@ -291,6 +293,7 @@ impl Renderer {
             detailed_avatar_visible: false,
             city_avatars: None,
             near_city_cars: None,
+            formed_sedan: None,
             near_city_drivers: None,
             city_cycles: None,
             simple_people: None,

@@ -17,6 +17,8 @@ pub struct DrivenInput {
     pub steering: f64,
     pub travel: [f64; 4],
     pub doors: [f32; 4],
+    pub occupied: bool,
+    pub forward_speed: f64,
 }
 pub struct ControlledMotion {
     owner: ModelIdentity,
@@ -91,7 +93,8 @@ impl ControlledMotion {
             lamps: input.lamps,
             position: input.position,
             heading: input.heading,
-            forward_speed: 0.,
+            forward_speed: input.forward_speed,
+            occupied: input.occupied,
             angular_velocity: 0.,
             wheel_picture: None,
         };
@@ -105,7 +108,7 @@ impl ControlledMotion {
                 && input
                     .position
                     .iter()
-                    .chain([&input.heading, &input.steering])
+                    .chain([&input.heading, &input.steering, &input.forward_speed])
                     .chain(input.travel.iter())
                     .all(|v| v.is_finite())
                 && input.lamps < 128,
@@ -392,6 +395,8 @@ mod tests {
             position: [1., -8.],
             heading: 0.,
             steering: 0.2,
+            occupied: true,
+            forward_speed: 0.,
             travel: [0.03, 0., 0.01, -0.01],
             doors: [0.6, 0., 0., 0.],
         };
@@ -428,6 +433,7 @@ mod tests {
                 position: [0., 0.],
                 heading: 0.,
                 forward_speed: 0.,
+                occupied: true,
                 angular_velocity: 0.,
                 wheel_picture: None,
             })
@@ -440,7 +446,7 @@ mod tests {
             input.model = DMat4::from_translation(glam::DVec3::new(input.position[0], 0., 8.));
             let p = visual.prepare(&source, camera, 1.5, view, input).unwrap();
             let (s, r) = frame
-                .prepare_with_player(camera, view, &mounts, &others, Some(&p))
+                .prepare_with_player(camera, view, &mounts, &others, Some(&p), false)
                 .unwrap();
             frame.commit(s, r, p.camera);
             frame.player = Some(id);
@@ -459,7 +465,7 @@ mod tests {
         let p = visual.prepare(&source, camera, 1.5, view, input).unwrap();
         assert!(
             frame
-                .prepare_with_player(camera, view, &mounts, &[duplicate], Some(&p))
+                .prepare_with_player(camera, view, &mounts, &[duplicate], Some(&p), false)
                 .is_err()
         );
         assert_eq!(frame.status.candidates, MAX_INSTANCES);
@@ -493,7 +499,7 @@ mod tests {
         let restored = visual.prepare(&source, camera, 1.5, view, input).unwrap();
         let mut recreated = Frame::new();
         let (s, r) = recreated
-            .prepare_with_player(camera, view, &mounts, &[], Some(&restored))
+            .prepare_with_player(camera, view, &mounts, &[], Some(&restored), false)
             .unwrap();
         recreated.commit(s, r, restored.camera);
         assert_eq!(restored.registration(), plate);

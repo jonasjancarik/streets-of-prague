@@ -22,6 +22,28 @@ pub const PREPARATION_WAIT: std::time::Duration = std::time::Duration::from_secs
 pub enum Profile {
     NativeSunHemi,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct Weather {
+    wet: f32,
+    snow: f32,
+}
+impl Weather {
+    pub fn new(wet: f32, snow: f32) -> Result<Self> {
+        ensure!(
+            [wet, snow]
+                .into_iter()
+                .all(|v| v.is_finite() && (0. ..=1.).contains(&v)),
+            "formed actual weather invalid"
+        );
+        Ok(Self { wet, snow })
+    }
+    pub fn wet(self) -> f32 {
+        self.wet
+    }
+    pub fn snow(self) -> f32 {
+        self.snow
+    }
+}
 #[derive(Clone, Copy)]
 pub struct Frame {
     camera: CameraUniform,
@@ -269,24 +291,30 @@ impl ReadyFormedSedan {
         instances: &[Instance],
     ) -> Result<()> {
         self.check(r, source)?;
-        self.staging.prepare(instances)?;
+        self.stage_instances(instances)?;
         r.device_loss.check_owner(&r.lighting_owner)?;
-        if !self.staging.poses.is_empty() {
-            r.queue
-                .write_buffer(&self.poses, 0, bytemuck::cast_slice(&self.staging.poses));
-        }
-        r.queue
-            .write_buffer(&self.weather, 0, bytemuck::cast_slice(&frame.weather));
-        self.count = instances.len() as u32;
-        self.camera = Some(frame.camera);
+        self.publish(&r.queue, frame);
         Ok(())
+    }
+    pub(crate) fn stage_instances(&mut self, instances: &[Instance]) -> Result<()> {
+        self.staging.prepare(instances)
+    }
+    pub(crate) fn publish(&mut self, queue: &wgpu::Queue, frame: Frame) {
+        if !self.staging.poses.is_empty() {
+            queue.write_buffer(&self.poses, 0, bytemuck::cast_slice(&self.staging.poses));
+        }
+        queue.write_buffer(&self.weather, 0, bytemuck::cast_slice(&frame.weather));
+        self.count = self.staging.poses.len() as u32;
+        self.camera = Some(frame.camera);
+    }
+    pub(crate) fn clear(&mut self) {
+        self.count = 0;
+        self.camera = None;
+        self.staging.poses.clear();
+        self.staging.ids.clear();
     }
     /// Parent installs/checks coherent group0 camera and group3 lighting/fog.
     /// Call opaque with the scene, glazing in its transparent phase before grade.
-    #[allow(
-        dead_code,
-        reason = "standalone prepared family; parent activation is a separate slice"
-    )]
     pub(crate) fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, glass: bool) {
         if self.count == 0 {
             return;
