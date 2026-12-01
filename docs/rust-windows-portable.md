@@ -259,3 +259,61 @@ preview QA, not release, signing or clean-machine qualification.
 
 `node scripts/rust-portable-smoke.mjs --self-test` only checks CPU quoting/port
 contracts and never starts a launcher or game.
+
+## Optional complete formed Sedan input
+
+The packager now accepts `--formed-sedan-cache=PATH` **only together with**
+`--near-traffic-cache=PATH`. This is a packager option, not a native game flag.
+It copies the exact prepared files to sibling paths
+`assets/native/near-traffic-v1.bin` and `assets/native/formed-sedan-v1.bin`.
+The city-life launcher passes only its existing near-traffic argument; the native
+loader discovers the formed sibling automatically. `play.cmd` does not enable
+traffic or claim this preparation. Omitting the option preserves the existing
+base/pre-formed preview and does not add the Sedan-specific public assets.
+
+This narrow profile admits the audited complete SOPFORM1 v1 cache SHA-256
+`8ec245533c008218feb122498ddd08b701fd53c34d8c50cd335ee193f7186304`
+(5,850,966 bytes; 84,006 vertices, 368,424 indices, 52-byte vertex layout).
+The 16 MiB cache/256 KiB metadata caps, complete lengths, checksums, canonical
+geometry hash, source-stage/provenance and decoded-view identity are checked.
+A SOPNEAR1 ordinary pre-formed Phong bank cannot masquerade as this input.
+Other complete-cache revisions need explicit requalification, rather than silently
+widening this admitted profile.
+
+The optional runtime-asset group includes the actual matching `cars.glb`,
+`sedan-street.glb` and `sedan-upholstery.webp`. It checks their canonical hashes
+and source caps (4 MiB per GLB, 512 KiB upholstery). Genuine instrument pixels
+are embedded in the qualified executable; the packager does not substitute a
+texture, inspect runtime instrument attachment or assert GPU readiness. Binary
+and licence qualification remain separate gates. The manifest records relative
+targets, exact cache/source hashes, counts and closure; verification re-derives
+them from packaged files. It refuses a missing near dependency, missing/changed
+source asset, wrong cache or mismatched manifest before accepting the folder.
+Explicit invalid inputs refuse before any output folder is created. Existing
+link/profile/credential/path checks and fresh-output policy remain in force.
+
+After the integration owner supplies a **frozen, device-qualified binary**, use
+the existing build command with these optional additions and a fresh output:
+
+```powershell
+node scripts/rust-package-windows.mjs build --binary="C:/qualified/sop-native.exe" --public="C:/source/public" --data="C:/source/public/data/ujezd_now" --near-traffic-cache="C:/prepared/near-traffic-v1.bin" --formed-sedan-cache="C:/prepared/formed-sedan-v1.bin" --out="C:/output/Streets of Prague (formed preview) & 1"
+node scripts/rust-package-windows.mjs verify "C:/output/Streets of Prague (formed preview) & 1"
+```
+
+CPU validation uses the real cache and public sources with the existing harmless
+Windows-system-PE fixture, not the changing developer game executable:
+
+```powershell
+$env:SOP_FORMED_SEDAN_CACHE='C:/prepared/formed-sedan-v1.bin'
+$env:SOP_NEAR_TRAFFIC_CACHE='C:/prepared/near-traffic-v1.bin'
+node --test scripts/rust-package-windows.test.mjs
+```
+
+All 20 packager tests pass with both actual caches supplied, including exact
+formed closure, dependency/refusal/tamper cases, privacy, PE imports, junction
+refusal and launcher path quoting. Windows junction fixtures require the same
+local permissions as the existing suite. No new game package, ZIP, game/device
+launch, browser, GPU run, build, download or release claim accompanies this slice.
+The existing 59cb ZIP and its receipts above are unchanged; actual new-binary
+artifact assembly and extracted-launcher acceptance remain with the integration
+owner after its current executable passes qualification.

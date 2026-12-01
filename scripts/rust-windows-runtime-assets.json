@@ -73,6 +73,10 @@
         "figures.glb"
       ]
     },
+    "formedSedan": {
+      "reader": "sop-native/src/native_near_traffic.rs automatic formed-sedan-v1.bin sibling; complete PreparedFormedSedan source geometry/textures, genuine instruments embedded in the binary",
+      "files": ["cars.glb", "sedan-street.glb", "sedan-upholstery.webp"]
+    },
     "facades": {
       "reader": "sop-native/src/main.rs prepare_stone/displays/windows (--facade-cache with --source-atmosphere; failures keep flat facade shading)",
       "files": [
@@ -90,6 +94,12 @@
       "target": "assets/native/facades",
       "groups": ["facades"],
       "reader": "sop-world/src/tile_job.rs fetch_facades tiles/{i}_{j}.facades.bin; facade_route.rs prepare SOPFACA1 v1 (missing tiles keep coarse buildings)"
+    },
+    "formedSedan": {
+      "kind": "formed-sedan",
+      "target": "assets/native/formed-sedan-v1.bin",
+      "groups": ["formedSedan"],
+      "reader": "sop-native/src/native_near_traffic.rs prepare automatically reads the exact sibling of near-traffic-v1.bin; SOPFORM1 v1 complete canonical source packet; no standalone native CLI flag"
     },
     "nearTraffic": {
       "kind": "near-traffic",
@@ -115,7 +125,7 @@
       "title": "Same, plus the traffic, first civilian and cycle previews",
       "args": ["--stream", "--source-atmosphere", "--traffic", "--crowd", "--cycles"],
       "groups": ["world", "sky", "audio", "ambience", "tram", "crowd"],
-      "prepared": ["facades", "nearTraffic"]
+      "prepared": ["facades", "nearTraffic", "formedSedan"]
     }
   ],
   "licenceFiles": [

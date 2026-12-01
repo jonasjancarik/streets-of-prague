@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
-  build, classifyDll, dataClosure, facadeTileIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
+  build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
   sourcePathAudit, verify, walk,
 } from './rust-package-windows.mjs';
 
@@ -330,11 +330,75 @@ test('without preparations the base package is explicit and unchanged', () => {
   assert.deepEqual(result.preparations, []);
   assert.ok(!existsSync(join(out, 'assets')));
   assert.ok(!existsSync(join(out, 'public/facades.webp')), 'facade textures ship only with prepared facades');
+  assert.ok(!existsSync(join(out, 'public/sedan-street.glb')));
+  assert.ok(!existsSync(join(out, 'public/sedan-upholstery.webp')));
   assert.equal(readFileSync(join(out, 'play.cmd'), 'utf8'), launcherText(spec.launchers[0], 'ujezd_now'));
   assert.match(readFileSync(join(out, 'README-PREVIEW.txt'), 'utf8'), /Base preview: no prepared facades or near-car bank/);
   assert.ok(result.gaps.some((g) => /Base preview/.test(g)));
   const manifest = JSON.parse(readFileSync(join(out, 'package-manifest.json'), 'utf8'));
   assert.deepEqual(manifest.launchers[1].prepared, []);
+});
+
+const formedCache = process.env.SOP_FORMED_SEDAN_CACHE;
+const realNearCache = process.env.SOP_NEAR_TRAFFIC_CACHE;
+const formedSha = '8ec245533c008218feb122498ddd08b701fd53c34d8c50cd335ee193f7186304';
+const formedSources = () => ['cars.glb','sedan-street.glb','sedan-upholstery.webp'].map(file=>readFileSync(join(repo,'public',file)));
+
+test('formed Sedan requires the exact complete real cache and matching public sources', {skip:!formedCache}, () => {
+  const cache=readFileSync(formedCache), assets=formedSources();
+  const identity=formedSedanIdentity(cache,...assets);
+  assert.equal(identity.sha256,formedSha);
+  assert.equal(identity.vertices,84006);assert.equal(identity.indices,368424);assert.equal(identity.bytes,5850966);
+  assert.throws(()=>formedSedanIdentity(nearBin(assets[0]),...assets),/header/);
+  const wrongCounts=Buffer.from(cache);wrongCounts.writeUInt32LE(84005,16);
+  assert.throws(()=>formedSedanIdentity(wrongCounts,...assets),/counts/);
+  const damaged=Buffer.from(cache);damaged[damaged.length-1]^=1;
+  assert.throws(()=>formedSedanIdentity(damaged,...assets),/checksum/);
+  const other=Buffer.from(cache);other[80]^=1;
+  Buffer.from(sha(other.subarray(64)),'hex').copy(other,32);
+  assert.throws(()=>formedSedanIdentity(other,...assets),/audited complete runtime/);
+  for(let i=0;i<assets.length;i++) {
+    const wrong=assets.slice();wrong[i]=Buffer.from('different source asset');
+    assert.throws(()=>formedSedanIdentity(cache,...wrong),/canonical public/);
+  }
+});
+
+test('formed cache is an explicit validated near sibling with complete package closure', {skip:!formedCache||!realNearCache}, () => {
+  const f=fixture();
+  for(const name of ['cars.glb','sedan-street.glb','sedan-upholstery.webp']) copyFileSync(join(repo,'public',name),join(f.pub,name));
+  const opts={...f.opts,nearTrafficCache:realNearCache,formedSedanCache:formedCache};
+  const out=join(f.out,'Formed Sedan (prepared) & 1');
+  const result=build({...opts,out});assert.equal(result.ok,true);
+  const path=join(out,'package-manifest.json');
+  const manifest=JSON.parse(readFileSync(path,'utf8'));
+  const formed=manifest.preparations.find(p=>p.kind==='formed-sedan');
+  assert.equal(formed.flag,null);assert.equal(formed.sha256,formedSha);
+  assert.equal(sha(readFileSync(join(out,'assets/native/formed-sedan-v1.bin'))),formedSha);
+  for(const file of ['cars.glb','sedan-street.glb','sedan-upholstery.webp']) {
+    assert.equal(sha(readFileSync(join(out,'public',file))),sha(readFileSync(join(repo,'public',file))));
+  }
+  assert.ok(!JSON.stringify(manifest).includes(resolve(formedCache)));
+  assert.ok(!JSON.stringify(manifest).includes(f.root));
+  const city=readFileSync(join(out,'play-city-life.cmd'),'utf8');
+  assert.match(city,/--near-traffic-cache "assets\\native\\near-traffic-v1.bin"/);
+  assert.doesNotMatch(city,/--formed-sedan/,'native discovers the sibling, no invented native flag');
+  assert.ok(manifest.launchers[1].prepared.includes('formedSedan'));
+  assert.ok(!manifest.launchers[0].prepared.includes('formedSedan'));
+  assert.equal(verify(out).ok,true);
+  const changed=structuredClone(manifest);changed.preparations.find(p=>p.kind==='formed-sedan').vertices--;
+  put(path,JSON.stringify(changed));assert.throws(()=>verify(out),/formedSedan identity differs/);
+  changed.preparations=changed.preparations.filter(p=>p.kind!=='near-traffic');
+  put(path,JSON.stringify(changed));assert.throws(()=>verify(out),/requires near traffic/);
+  put(path,JSON.stringify(manifest));
+  const refused=join(f.out,'refused dependency');
+  assert.throws(()=>build({...f.opts,formedSedanCache:formedCache,out:refused}),/requires --near-traffic-cache/);
+  assert.ok(!existsSync(refused));
+  const missing=join(f.out,'refused texture');unlinkSync(join(f.pub,'sedan-upholstery.webp'));
+  assert.throws(()=>build({...opts,out:missing}),/ENOENT|upholstery/);assert.ok(!existsSync(missing));
+  copyFileSync(join(repo,'public/sedan-upholstery.webp'),join(f.pub,'sedan-upholstery.webp'));
+  const wrong=join(f.root,'near masquerading as formed.bin');put(wrong,readFileSync(realNearCache));
+  assert.throws(()=>build({...opts,formedSedanCache:wrong,out:join(f.out,'refused wrong bank')}),/header/);
+  assert.ok(!existsSync(join(f.out,'refused wrong bank')));
 });
 
 test('refuses mismatched, incomplete or unexpected prepared inputs before writing', () => {

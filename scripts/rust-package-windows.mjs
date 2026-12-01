@@ -7,6 +7,7 @@
 //   node scripts/rust-package-windows.mjs build --binary <exe> --public <dir> --data <map dir> --out <new dir>
 //        [--source-commit <sha>] [--zip]
 //        [--facade-cache <dir of tiles/<i>_<j>.facades.bin>] [--near-traffic-cache <near-traffic-v1.bin>]
+//        [--formed-sedan-cache <formed-sedan-v1.bin>] (requires near traffic; auto-discovered sibling)
 //        [--strict-source-paths] (production hygiene; developer previews report it)
 //   node scripts/rust-package-windows.mjs verify <package dir>
 //   node scripts/rust-package-windows.mjs imports <exe>
@@ -134,6 +135,7 @@ function within(root, rel) {
 const PREPARATION_KINDS = {
   'facade-tiles': { flag: '--facade-cache', needs: ['--stream', '--source-atmosphere'] },
   'near-traffic': { flag: '--near-traffic-cache', needs: ['--traffic'] },
+  'formed-sedan': { flag: null, needs: ['--traffic'] },
 };
 function validateSpec(spec) {
   if (spec?.schema !== 'sop-native-runtime-assets/1') fail('unknown runtime asset manifest schema');
@@ -159,6 +161,10 @@ function validateSpec(spec) {
   for (const licence of spec.licenceFiles) { safeRelative(licence.from);safeRelative(licence.to); }
   if (!Array.isArray(spec.launchers)||spec.launchers.length<1||spec.launchers.length>8) fail('launcher list budget');
   const names=new Set();
+  const formed = Object.entries(preparations).find(([,p])=>p.kind==='formed-sedan');
+  const near = Object.entries(preparations).find(([,p])=>p.kind==='near-traffic');
+  if (formed && (!near || formed[1].target !== 'assets/native/formed-sedan-v1.bin' || near[1].target !== 'assets/native/near-traffic-v1.bin')) fail('formed Sedan requires the exact near-traffic sibling targets');
+  if (formed && ['cars.glb','sedan-street.glb','sedan-upholstery.webp'].some(file=>!formed[1].groups.some(g=>spec.groups[g].files.includes(file)))) fail('formed Sedan preparation lacks complete public asset closure');
   for (const launcher of spec.launchers) {
     safeRelative(launcher.file);
     if (!/^[a-z0-9-]+\.cmd$/.test(launcher.file)||names.has(launcher.file.toLowerCase())) fail('invalid or duplicate launcher');
@@ -181,6 +187,7 @@ function validateSpec(spec) {
         const missing=PREPARATION_KINDS[p.kind].needs.filter(f=>!launcher.args.includes(f));
         if (missing.length) fail(`launcher ${launcher.file} preparation ${name} needs ${missing.join(' ')}`);
       }
+      if (formed && launcher.prepared.includes(formed[0]) && !launcher.prepared.includes(near[0])) fail('formed Sedan launcher must also use near traffic');
     }
   }
   return spec;
@@ -193,6 +200,7 @@ function describeLauncher(launcher, included) {
 }
 function launcherPrepared(spec, launcher, included) {
   return (launcher.prepared ?? []).filter((n) => included.has(n))
+    .filter((n) => PREPARATION_KINDS[spec.preparations[n].kind].flag !== null)
     .map((n) => ({ flag: PREPARATION_KINDS[spec.preparations[n].kind].flag, target: spec.preparations[n].target }));
 }
 
@@ -202,6 +210,37 @@ const hex64 = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(val
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const NEAR_CLASSES = ['hatch', 'sedan', 'suv', 'van', 'coupe', 'estate', 'taxi', 'pickup'];
 const NEAR_SOURCES = ['src/car.ts', 'src/streetWheels.ts', 'src/passengerCabin.ts', 'src/registrationPlates.ts', 'src/sedanFinish.ts'];
+const FORMED_HASH = '8ec245533c008218feb122498ddd08b701fd53c34d8c50cd335ee193f7186304';
+const FORMED_ASSETS = {
+  cars: '516f7d0a8930584adbd87ea915ee5e31da9f4888cda52886a65947778cacb6d7',
+  sedan: 'ab55bf030980c9759c4f9810505c76a1096e2ce25c16bf10b83322c251798559',
+  upholstery: 'fc66e4b7b4d69fd614fc06fce9faf4d610aecf23a38580a84455803ea0528125',
+};
+/** Narrow audited complete SOPFORM1 profile; source/runtime decoder still owns
+ * meshopt, instruments and GPU readiness. Never accepts the Phong near-car bank. */
+export function formedSedanIdentity(cache, cars, sedan, upholstery) {
+  if (cache.length < 64 || cache.length > 16 << 20 || cache.toString('latin1',0,8)!=='SOPFORM1') fail('formed Sedan cache header/byte budget');
+  const u32=(o)=>cache.readUInt32LE(o);
+  const metadata=u32(12), vertices=u32(16), indices=u32(20), stride=u32(24), payload=u32(28);
+  if (u32(8)!==1 || metadata>256*1024 || vertices!==84006 || indices!==368424 || stride!==52) fail('formed Sedan complete source counts/layout');
+  if (payload!==vertices*stride+indices*4 || 64+metadata+payload!==cache.length) fail('formed Sedan complete cache length');
+  if (sha256(cache.subarray(64))!==cache.toString('hex',32,64)) fail('formed Sedan whole cache checksum');
+  if (sha256(cache)!==FORMED_HASH) fail('formed Sedan is not the audited complete runtime cache');
+  const p=metadataJson(cache,64,metadata,'formed Sedan');
+  if (p.format!=='sop-formed-sedan-v1' || p.source_stage!=='bodyGeometry-sedan-coachwork-complete' || p.three_revision!=='187') fail('formed Sedan source stage/version');
+  for (const [name,bytes,cap] of [['cars',cars,4<<20],['sedan',sedan,4<<20],['upholstery',upholstery,512<<10]]) {
+    if (!Buffer.isBuffer(bytes) || bytes.length>cap || sha256(bytes)!==FORMED_ASSETS[name]) fail(`formed Sedan requires the canonical public ${name} asset`);
+  }
+  if (p.cars_sha256!==FORMED_ASSETS.cars || p.sedan_sha256!==FORMED_ASSETS.sedan || p.upholstery_sha256!==FORMED_ASSETS.upholstery) fail('formed Sedan asset provenance');
+  const sources=[...NEAR_SOURCES,'src/webgpu/vehicles.ts'];
+  if (!p.source_hashes || !sameJson(Object.keys(p.source_hashes).sort(),sources.sort()) || !Object.values(p.source_hashes).every(hex64) || !hex64(p.generator_sha256)) fail('formed Sedan source provenance');
+  const payloadHash=sha256(cache.subarray(64+metadata));
+  if (payloadHash!=='dbe159921384b9ad8c92e348a815eb6cfabcc10fe9e8ac59fd22cd489d73f7d1' || p.payload_sha256!==payloadHash || p.decoded_views_sha256!=='263d9d724f3d86f9efd06356ce73d1abe92dc5efea6133c59041c86c3d214bd1') fail('formed Sedan canonical geometry identity');
+  return {sha256:FORMED_HASH,bytes:cache.length,vertices,indices,stride,sourceStage:p.source_stage,threeRevision:p.three_revision,
+    carsSha256:p.cars_sha256,sedanSha256:p.sedan_sha256,upholsterySha256:p.upholstery_sha256,payloadSha256:payloadHash,
+    decodedViewsSha256:p.decoded_views_sha256,sourceHashes:p.source_hashes,generatorSha256:p.generator_sha256,
+    instruments:'binary-embedded; runtime attachment/readiness remains a separate qualification'};
+}
 function metadataJson(bytes, start, length, what) {
   const text = bytes.toString('utf8', start, start + length);
   if (/\b[A-Za-z]:[\\/]/.test(text) || !sourcePathAudit(Buffer.from(text)).clean) fail(`${what} metadata contains a host path`);
@@ -304,7 +343,11 @@ export function facadeTileIdentity(rel, bytes, index, readData) {
 }
 
 /** Identity of one supplied/packaged preparation; refuses anything incomplete. */
-function preparationIdentity(name, kind, files, index, readData, carsGlb) {
+function preparationIdentity(name, kind, files, index, readData, carsGlb, readPublic = () => null) {
+  if (kind === 'formed-sedan') {
+    if (files.length !== 1 || files[0].rel !== '') fail(`${name} must be exactly one file`);
+    return {name,kind,...formedSedanIdentity(files[0].bytes,carsGlb,readPublic('sedan-street.glb'),readPublic('sedan-upholstery.webp'))};
+  }
   if (kind === 'near-traffic') {
     if (files.length !== 1 || files[0].rel !== '') fail(`${name} must be exactly one file`);
     return { name, kind, ...nearTrafficIdentity(files[0].bytes, carsGlb) };
@@ -493,7 +536,7 @@ export function dataClosure(index, readTile) {
 /** Batch launcher: relative paths after pushd, so spaces, parentheses and & in the
  * folder name never reach a parenthesised block or an unquoted argument. */
 export function launcherText(launcher, area, prepared = []) {
-  const flags = new Set(Object.values(PREPARATION_KINDS).map((k) => k.flag));
+  const flags = new Set(Object.values(PREPARATION_KINDS).map((k) => k.flag).filter(Boolean));
   for (const p of prepared) {
     if (!flags.has(p.flag) || !/^assets\/native\/[a-z0-9][a-z0-9.-]{0,63}$/.test(p.target)) fail(`unsafe prepared launcher input ${p.flag} ${p.target}`);
   }
@@ -534,6 +577,7 @@ export function launcherText(launcher, area, prepared = []) {
 function readmeText(spec, index, launchers, preparations) {
   const facades = preparations.find((p) => p.kind === 'facade-tiles');
   const near = preparations.find((p) => p.kind === 'near-traffic');
+  const formed = preparations.find((p) => p.kind === 'formed-sedan');
   const users = (name) => launchers.filter((l) => l.prepared?.includes(name)).map((l) => l.file).join(' and ');
   const prepared = preparations.length === 0
     ? ['Base preview: no prepared facades or near-car bank are included, so buildings',
@@ -542,7 +586,9 @@ function readmeText(spec, index, launchers, preparations) {
       ...(facades ? [`  facades for ${facades.tiles.length} of ${index.tiles.length} map tiles (${facades.tiles.map((t) => t.tile).join(', ')}), ${users(facades.name)};`,
         '  every other tile keeps coarse buildings.'] : ['  no prepared facades: buildings stay coarse.']),
       ...(near ? [`  the near-car bank (${near.classes.length} source car classes), ${users(near.name)}.`]
-        : ['  no near-car bank: nearby traffic keeps its simpler far bodies.'])];
+        : ['  no near-car bank: nearby traffic keeps its simpler far bodies.']),
+      ...(formed ? [`  the complete formed Sedan sibling and source textures, ${users(formed.name)};`,
+        '  runtime instrument/GPU readiness still requires a qualified executable.'] : ['  no formed Sedan cache: the near bank, if supplied, stays pre-formed.'])];
   return [
     'Streets of Prague - native Windows PREVIEW',
     '==========================================',
@@ -624,6 +670,7 @@ function git(repo, args) {
 }
 
 export function build(opts) {
+  if (opts.formedSedanCache != null && opts.nearTrafficCache == null) fail('--formed-sedan-cache requires --near-traffic-cache');
   if (opts.sourceCommit != null && !/^[0-9a-f]{40}$/i.test(opts.sourceCommit)) fail('--source-commit must be a full40-digit git hash');
   const repo = realInput(opts.repo ?? resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'repository');
   const binary = realInput(opts.binary ?? fail('--binary <sop-native.exe> is required'), 'binary');
@@ -640,7 +687,7 @@ export function build(opts) {
   const licenceFiles = spec.licenceFiles.map((l) => ({ from: within(repo, l.from), to: l.to }));
 
   // Optional prepared inputs, each mapped to the one declared preparation of its kind.
-  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache']]
+  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache']]
     .filter(([, path]) => path != null)
     .map(([kind, path, label]) => {
       const name = Object.keys(spec.preparations ?? {}).find((n) => spec.preparations[n].kind === kind) ?? fail(`runtime spec declares no ${kind} preparation`);
@@ -688,12 +735,13 @@ export function build(opts) {
   const readData = (rel) => (dataPaths.has(rel) ? readRegular(dataPaths.get(rel), 64 << 20) : null);
   const preparedFiles = [], preparations = [];
   for (const p of supplied) {
-    const files = p.kind === 'near-traffic'
+    const files = p.kind !== 'facade-tiles'
       ? [{ rel: '', bytes: readRegular(p.path, 16 << 20) }]
       : walk(p.path, { entryLimit: 4096 }).map((f) => ({ rel: f.rel, bytes: readRegular(f.path, 64 << 20) }));
     for (const f of files) if (!sourcePathAudit(f.bytes).clean) fail(`${p.name} input contains host paths`);
-    const carsGlb = p.kind === 'near-traffic' ? readRegular(within(pub, 'cars.glb')) : null;
-    preparations.push({ ...preparationIdentity(p.name, p.kind, files, index, readData, carsGlb), target: p.target, flag: PREPARATION_KINDS[p.kind].flag });
+    const carsGlb = p.kind !== 'facade-tiles' ? readRegular(within(pub, 'cars.glb')) : null;
+    const readPublic = (rel) => readRegular(within(pub,rel),4<<20);
+    preparations.push({ ...preparationIdentity(p.name, p.kind, files, index, readData, carsGlb,readPublic), target: p.target, flag: PREPARATION_KINDS[p.kind].flag });
     for (const f of files) preparedFiles.push({ rel: f.rel ? `${p.target}/${f.rel}` : p.target, bytes: f.bytes, source: f.rel ? `prepared/${p.name}/${f.rel}` : `prepared/${p.name}` });
   }
   const included = new Set(preparations.map((p) => p.name));
@@ -896,6 +944,7 @@ export function verify(dir) {
     if (!declared || declared.kind !== p.kind || declared.target !== p.target || PREPARATION_KINDS[p.kind].flag !== p.flag || included.has(p.name)) fail(`undeclared or duplicate packaged preparation ${p?.name}`);
     included.add(p.name);
   }
+  if (preparations.some(p=>p.kind==='formed-sedan') && !preparations.some(p=>p.kind==='near-traffic')) fail('formed Sedan preparation requires near traffic');
   if (!sameJson(spec.launchers.map((l) => describeLauncher(l, included)), manifest.launchers)) problems.push('launcher metadata differs from runtime spec');
   // Every prepared file lies under exactly one packaged preparation target.
   const preparedListed = [...listed.values()].filter((f) => f.role === 'prepared');
@@ -918,8 +967,9 @@ export function verify(dir) {
         try {
           const files = preparedListed.filter((f) => f.path === p.target || f.path.startsWith(`${p.target}/`))
             .map((f) => ({ rel: f.path === p.target ? '' : f.path.slice(p.target.length + 1), bytes: readRegular(join(root, ...f.path.split('/'))) }));
-          const cars = p.kind === 'near-traffic' && has('public/cars.glb') ? readRegular(join(root, 'public', 'cars.glb')) : Buffer.alloc(0);
-          const actual = { ...preparationIdentity(p.name, p.kind, files, index, readData, cars), target: p.target, flag: p.flag };
+          const cars = p.kind !== 'facade-tiles' && has('public/cars.glb') ? readRegular(join(root, 'public', 'cars.glb')) : Buffer.alloc(0);
+          const readPublic = (rel) => has(`public/${rel}`) ? readRegular(join(root,'public',rel),4<<20) : null;
+          const actual = { ...preparationIdentity(p.name, p.kind, files, index, readData, cars,readPublic), target: p.target, flag: p.flag };
           if (!sameJson(actual, p)) problems.push(`preparation ${p.name} identity differs from manifest`);
           for (const g of spec.preparations[p.name].groups) for (const f of spec.groups[g].files) if (!has(`public/${f}`)) problems.push(`preparation ${p.name} needs public/${f} (${g})`);
         } catch (e) {
@@ -968,7 +1018,7 @@ function parse(argv) {
   const [command, ...rest] = argv;
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
-    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache' };
+    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;
