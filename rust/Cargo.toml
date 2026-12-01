@@ -21,6 +21,7 @@ flate2 = "=1.1.5"
 wgpu = { version = "=30.0.2", features = ["webgl"] }
 winit = "=0.30.13"
 tracing = "=0.1.41"
+rapier3d-f64 = { version = "=0.36.1", default-features = false, features = ["dim3", "f64", "std"] }
 
 [profile.dev]
 opt-level = 1

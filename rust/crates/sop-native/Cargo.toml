@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 [features]
 compat = ["sop-app/compat", "sop-world/compat"]
+rapier-physics = ["dep:rapier3d-f64"]
 [[example]]
 name = "compatibility"
 required-features = ["compat"]
@@ -13,6 +14,7 @@ sop-core.workspace = true
 sop-world.workspace = true
 sop-app.workspace = true
 sop-render.workspace = true
+rapier3d-f64 = { workspace = true, optional = true }
 wgpu.workspace = true
 winit.workspace = true
 anyhow.workspace = true
