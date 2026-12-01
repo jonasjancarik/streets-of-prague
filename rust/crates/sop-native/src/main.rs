@@ -40,6 +40,8 @@ mod native_save_transfer;
 mod native_save_transfer_host;
 mod native_save_transfer_main;
 mod native_saved_games;
+mod native_signal_placement;
+mod native_signal_view;
 mod native_signals_io;
 mod native_stop_placement;
 mod native_stop_view;
@@ -282,6 +284,7 @@ struct Gpu {
     near_traffic_error: Option<String>,
     formed_sedan_error: Option<String>,
     bin_error: Option<String>,
+    signal_head_error: Option<String>,
     traffic_driver_error: Option<String>,
 }
 impl Gpu {
@@ -426,6 +429,9 @@ struct App {
     bin_view_error: Option<String>,
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
     signal_head_source_error: Option<String>,
+    signal_head_view_error: Option<String>,
+    signal_head_placement: Option<native_signal_placement::State>,
+    signal_head_instances: Vec<sop_render::signal_heads::Instance>,
     traffic_driver_source: Option<Arc<sop_world::models::traffic_drivers::PreparedTrafficDrivers>>,
     traffic_driver_error: Option<String>,
     near_instances: Vec<sop_render::near_city_cars::Instance>,
@@ -3043,6 +3049,7 @@ impl App {
         let near_traffic_source = self.near_traffic_source.clone();
         let formed_sedan_source = self.formed_sedan_source.clone();
         let bin_source = self.bin_source.clone();
+        let signal_head_source = self.signal_head_source.clone();
         let traffic_driver_source = self.traffic_driver_source.clone();
         let stop_sign_source = self.stop_sign_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
@@ -3319,6 +3326,7 @@ impl App {
                 let mut formed_sedan_error=None;
                 let mut traffic_driver_error=None;
                 let mut bin_error=None;
+                let mut signal_head_error=None;
                 if let Some(source)=near_traffic_source {
                     match renderer.prepare_near_city_cars(&source).await
                         .and_then(|ready|renderer.install_near_city_cars(ready,&source)) {
@@ -3359,6 +3367,13 @@ impl App {
                         Err(error) => bin_error = Some(format!("{error:#}")),
                     }
                 }
+                if let Some(source) = signal_head_source {
+                    match renderer.prepare_signal_heads(&source).await
+                        .and_then(|ready| renderer.install_signal_heads(&source, ready)) {
+                        Ok(()) => {},
+                        Err(error) => signal_head_error = Some(format!("{error:#}")),
+                    }
+                }
                 if immediate {
                     anyhow::ensure!(
                         surface
@@ -3396,6 +3411,7 @@ impl App {
                     near_traffic_error,
                     formed_sedan_error,
                     bin_error,
+                    signal_head_error,
                     traffic_driver_error,
                 })
             }
@@ -3586,6 +3602,7 @@ impl App {
     }
     fn capture(&mut self, path: &Path) -> Result<()> {
         self.update_bins()?;
+        self.update_signal_heads()?;
         let dimensions = self
             .gpu
             .as_ref()
@@ -3994,7 +4011,15 @@ impl App {
         serde_json::json!({"source_ready":self.signal_head_source.is_some(),
             "source_error":self.signal_head_source_error,
             "source_cpu_bytes":self.signal_head_source.as_ref().map(|source|source.retained_bytes()),
-            "render_ready":false})
+            "gpu_ready":self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.signal_heads_ready()),
+            "gpu_error":self.gpu.as_ref().and_then(|gpu|gpu.signal_head_error.as_deref()),
+            "gpu_bytes":self.gpu.as_ref().map_or(0,|gpu|gpu.renderer.retained_signal_head_gpu_bytes()),
+            "render_cpu_bytes":self.gpu.as_ref().map_or(0,|gpu|gpu.renderer.retained_signal_head_cpu_bytes()),
+            "view_error":self.signal_head_view_error,
+            "placement":self.signal_head_placement.as_ref().map(|placement|placement.status()),
+            "render":self.gpu.as_ref().and_then(|gpu|gpu.renderer.signal_head_status()),
+            "instances":self.signal_head_instances.iter().map(|instance|serde_json::json!({"key":instance.key,
+                "root":instance.root,"phase":instance.phase,"walk":instance.walk})).collect::<Vec<_>>()})
     }
     fn bins_status(&self) -> serde_json::Value {
         serde_json::json!({"cpu":self.streaming.as_ref().map(Streaming::bin_status),
@@ -4658,6 +4683,10 @@ impl App {
             self.cycle_error = Some(format!("{error:#}"));
         }
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
+        self.signal_head_view_error = self
+            .update_signal_heads()
+            .err()
+            .map(|error| format!("{error:#}"));
     }
     fn refresh_cycle_view(&mut self, dt: f64) -> Result<()> {
         let (
@@ -7013,6 +7042,9 @@ fn main() -> Result<()> {
         bin_view_error: None,
         signal_head_source: None,
         signal_head_source_error: None,
+        signal_head_view_error: None,
+        signal_head_placement: None,
+        signal_head_instances: Vec::with_capacity(sop_render::signal_heads::MAX_HEADS),
         traffic_driver_source: None,
         traffic_driver_error: None,
         near_instances: Vec::with_capacity(1024),

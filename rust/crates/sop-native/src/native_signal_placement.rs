@@ -282,6 +282,10 @@ impl State {
         }
         Ok(())
     }
+    #[allow(
+        dead_code,
+        reason = "Explicit receipt API; production reconciles actual graph revisions"
+    )]
     pub fn forget(&mut self, edges: &[Arc<DriveEdge>]) {
         for e in edges {
             if self

@@ -74,7 +74,6 @@ impl State {
             "source_hash":self.source.as_ref().map(|source|source.source_hash()),
             "cpu_bytes":self.source.as_ref().map(|source|source.retained_bytes()),
             "preparation_bytes":self.source.as_ref().map(|source|source.preparation_bytes()),
-            "counts":self.source.as_ref().map(|source|source.catalogue().counts()),
-            "heads_rendered":false})
+            "counts":self.source.as_ref().map(|source|source.catalogue().counts())})
     }
 }

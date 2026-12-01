@@ -155,6 +155,12 @@ impl ReadySignalHeads {
     pub fn retained_gpu_bytes(&self) -> u64 {
         self.plan.retained_buffers + self.plan.retained_textures
     }
+    pub fn buffer_bytes(&self) -> u64 {
+        self.plan.retained_buffers
+    }
+    pub fn texture_bytes(&self) -> u64 {
+        self.plan.retained_textures
+    }
     /// Bank staging only; the caller's immutable CPU asset is separately owned.
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<frame::Staging>() + self.staging.cpu_bytes()

@@ -38,8 +38,9 @@ pub mod city_cars;
 pub mod city_cycles;
 pub mod ground_bags;
 mod native_wires;
-pub mod simple_people;
+mod signal_head_wiring;
 pub mod signal_heads;
+pub mod simple_people;
 pub mod stop_signs;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
@@ -95,6 +96,7 @@ pub struct Renderer {
     detailed_avatar_visible: bool,
     original_hatch_cockpit: bool,
     furniture_bins: Option<furniture_bins::ReadyBins>,
+    signal_heads: Option<signal_heads::ReadySignalHeads>,
     lighting_owner: std::sync::Arc<()>,
     device_loss: device_loss::DeviceLossState,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
@@ -299,6 +301,7 @@ impl Renderer {
             detailed_avatar_visible: false,
             original_hatch_cockpit: false,
             furniture_bins: None,
+            signal_heads: None,
             city_avatars: None,
             near_city_cars: None,
             formed_sedan: None,
@@ -852,6 +855,7 @@ impl Renderer {
             + self.retained_stop_sign_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()
+            + self.retained_signal_head_buffer_bytes()
             + self.pages.values().map(|p| p.bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
@@ -882,6 +886,7 @@ impl Renderer {
             + self.retained_near_city_car_texture_bytes()
             + self.retained_stop_sign_texture_bytes()
             + self.retained_furniture_bin_texture_bytes()
+            + self.retained_signal_head_texture_bytes()
     }
     pub fn draw_frame(
         &self,

@@ -1,5 +1,21 @@
 # Retained native signal heads
 
+## Native application connection
+
+The application now installs the bank after its actual SourceScene, retains the
+canonical CPU model across GPU recovery, and rebuilds the GPU bank for the new
+owner. Actual graph registration, supported terrain/bridge roots and weekly phases
+feed a reusable instance packet from the camera view. Both ordinary refresh and
+independent capture update that packet before drawing. The parent checks bank and
+camera ownership before uniform writes, then encodes the five families in its
+opaque HDR pass with actual draw counters. Global buffer/texture totals include
+the bank once. Missing source/ground and preparation/view errors remain explicit.
+
+Strict native all-target Clippy passes with this wiring. Actual GPU/visual
+qualification is pending; the component results below do not substitute for it.
+
+## Bank contract
+
 `sop_render::signal_heads` prepares the original nine geometry parts and two
 raw optical atlases from `models::signal_heads::PreparedSignalHeads`. It adds no
 placements or timing state. Native placement must supply the actual loaded road

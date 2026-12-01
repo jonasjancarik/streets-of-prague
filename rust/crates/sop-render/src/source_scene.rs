@@ -447,6 +447,7 @@ impl Renderer {
     }
     pub fn deactivate_source_scene(&mut self) {
         self.furniture_bins = None;
+        self.signal_heads = None;
         self.original_hatch_cockpit = false;
         self.clear_formed_sedan();
         self.source_scene = None;
@@ -857,6 +858,7 @@ impl Renderer {
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
         self.check_source_owner(&scene)?;
         self.furniture_bins = None;
+        self.signal_heads = None;
         self.original_hatch_cockpit = false;
         self.clear_formed_sedan_draws();
         self.source_scene = Some(scene);
@@ -1024,6 +1026,7 @@ impl Renderer {
         );
         self.check_near_city_cars_source(&camera)?;
         self.check_furniture_bins_source(&camera)?;
+        self.check_signal_heads_source(&camera)?;
         self.check_cockpit_visibility(true)?;
         self.check_formed_sedan_source(&camera)?;
         self.check_near_city_drivers_source()?;
@@ -1300,6 +1303,16 @@ impl Renderer {
             }
             if let Some(bins) = &self.furniture_bins {
                 bins.draw(&mut pass, &mut stats);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if let Some(heads) = &self.signal_heads {
+                let mut drawn = crate::signal_heads::DrawCounts::default();
+                heads.draw(&mut pass, &mut drawn);
+                stats.signal_head_draws += drawn.draws;
+                stats.signal_head_instances += drawn.heads;
+                stats.signal_lamp_instances += drawn.lamps;
+                stats.triangles += drawn.triangles;
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }

@@ -7,9 +7,10 @@ phase/visibility and renderer wiring. No road/support result is invented here.
 Native cold loading now prepares the embedded bank beside the other retained
 world assets, and keeps its immutable owner across GPU recovery. Geometry readiness,
 logical CPU bytes and errors appear in `signal_heads` status. This preparation
-does not yet submit signal-head draws; placement and the GPU bank remain separate
-integration work. The native all-target Clippy check passes with the real shared
-model export and application loader.
+alone does not qualify signal-head draws. The native application now connects
+placement and the retained GPU bank; actual GPU/visual acceptance remains separate.
+The native all-target Clippy check passes with the real shared model export and
+application loader.
 
 `scripts/rust-generate-signal-heads.mjs` executes the actual geometry/material
 statements from the `Signals` constructor and actual `signalOptics.ts` functions
