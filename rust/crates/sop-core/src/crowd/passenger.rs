@@ -10,119 +10,6 @@ pub struct ParkedPerson {
     _allocation: OwnedAllocation,
 }
 
-#[cfg(test)]
-mod parked_tests {
-    use super::*;
-    use std::cell::Cell;
-    struct Empty;
-    impl Environment for Empty {
-        fn cell(&self, _: f64, _: f64) -> Result<u8, Error> {
-            Ok(0)
-        }
-        fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
-            Ok(false)
-        }
-        fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> {
-            Ok(None)
-        }
-        fn obstacles(
-            &self,
-            _: f64,
-            _: f64,
-            _: f64,
-            _: &mut dyn FnMut(Obstruction),
-        ) -> Result<(), Error> {
-            Ok(())
-        }
-    }
-    #[test]
-    fn parked_request_person_and_serial_are_same_owner_and_foreign_refusal_retains_receipt() {
-        let f: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json"))
-                .unwrap();
-        let mut graph = WalkGraph::default();
-        let _batch = graph
-            .add_batch(
-                serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap(),
-            )
-            .unwrap();
-        let mut c = Crowd::new(
-            &graph,
-            Limits {
-                people: 2,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let mut foreign = Crowd::new(
-            &graph,
-            Limits {
-                people: 2,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let ids = CityIds::new(graph.budget(), 8).unwrap();
-        let foreign_ids = CityIds::new(graph.budget(), 8).unwrap();
-        let count = Cell::new(0);
-        let mut r = || {
-            count.set(count.get() + 1);
-            0.5
-        };
-        c.prepare_spawn_at(&graph, &Empty, [0., 0.], None, Wardrobe::default(), &mut r)
-            .unwrap();
-        let appearance = c.pending().unwrap().appearance;
-        let request = c.pending_spawn;
-        let before_park = graph.budget().usage().bytes;
-        let mut parked = c.park_pending().unwrap();
-        let retained_charge = graph.budget().usage().bytes - before_park;
-        assert!(retained_charge >= std::mem::size_of::<ParkedPerson>());
-        assert!(c.pending().is_none());
-        assert_eq!(c.serial, 1);
-        assert!(foreign.restore_parked(&mut parked).is_err());
-        assert!(parked.is_some());
-        assert!(foreign.pending().is_none());
-        c.prepare_spawn_at(&graph, &Empty, [4., 0.], None, Wardrobe::default(), &mut r)
-            .unwrap();
-        assert!(c.park_pending().is_err()); // one bounded external receipt; second stays staged
-        assert!(c.pending().is_some());
-        c.admit(&ids, &mut |_| true).unwrap();
-        let draws = count.get();
-        assert_eq!(c.serial, 2);
-        let before_restore = graph.budget().usage().bytes;
-        c.restore_parked(&mut parked).unwrap();
-        assert_eq!(
-            graph.budget().usage().bytes,
-            before_restore - retained_charge
-        );
-        assert!(parked.is_none());
-        assert_eq!(c.pending_spawn, request);
-        c.prepare_spawn_at(&graph, &Empty, [0., 0.], None, Wardrobe::default(), &mut r)
-            .unwrap();
-        assert_eq!(count.get(), draws);
-        assert_eq!(c.pending().unwrap().appearance, appearance);
-        assert_eq!(c.serial, 2);
-        let mut wrong = Some(foreign_ids.allocate().unwrap());
-        assert!(c.admit_reserved(&ids, &mut wrong, &mut |_| true).is_err());
-        assert!(wrong.is_some());
-        assert!(c.pending().is_some());
-        let mut right = Some(ids.allocate().unwrap());
-        let id = c
-            .admit_reserved(&ids, &mut right, &mut |_| true)
-            .unwrap()
-            .unwrap();
-        assert!(right.is_none());
-        assert_eq!(
-            c.people()
-                .iter()
-                .find(|p| p.id() == id)
-                .unwrap()
-                .person()
-                .appearance,
-            appearance
-        );
-    }
-}
 impl ParkedPerson {
     pub fn person(&self) -> &Person {
         self.person.as_ref().expect("owned parked person")
@@ -327,5 +214,119 @@ impl Crowd {
     pub fn abandon_pending_for_epoch(&mut self) {
         self.pending = None;
         self.pending_spawn = None;
+    }
+}
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+    use std::cell::Cell;
+    struct Empty;
+    impl Environment for Empty {
+        fn cell(&self, _: f64, _: f64) -> Result<u8, Error> {
+            Ok(0)
+        }
+        fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, Error> {
+            Ok(false)
+        }
+        fn road(&self, _: f64, _: f64) -> Result<Option<bool>, Error> {
+            Ok(None)
+        }
+        fn obstacles(
+            &self,
+            _: f64,
+            _: f64,
+            _: f64,
+            _: &mut dyn FnMut(Obstruction),
+        ) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn parked_request_person_and_serial_are_same_owner_and_foreign_refusal_retains_receipt() {
+        let f: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json"))
+                .unwrap();
+        let mut graph = WalkGraph::default();
+        let _batch = graph
+            .add_batch(
+                serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap(),
+            )
+            .unwrap();
+        let mut c = Crowd::new(
+            &graph,
+            Limits {
+                people: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut foreign = Crowd::new(
+            &graph,
+            Limits {
+                people: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let ids = CityIds::new(graph.budget(), 8).unwrap();
+        let foreign_ids = CityIds::new(graph.budget(), 8).unwrap();
+        let count = Cell::new(0);
+        let mut r = || {
+            count.set(count.get() + 1);
+            0.5
+        };
+        c.prepare_spawn_at(&graph, &Empty, [0., 0.], None, Wardrobe::default(), &mut r)
+            .unwrap();
+        let appearance = c.pending().unwrap().appearance;
+        let request = c.pending_spawn;
+        let before_park = graph.budget().usage().bytes;
+        let mut parked = c.park_pending().unwrap();
+        let retained_charge = graph.budget().usage().bytes - before_park;
+        assert!(retained_charge >= std::mem::size_of::<ParkedPerson>());
+        assert!(c.pending().is_none());
+        assert_eq!(c.serial, 1);
+        assert!(foreign.restore_parked(&mut parked).is_err());
+        assert!(parked.is_some());
+        assert!(foreign.pending().is_none());
+        c.prepare_spawn_at(&graph, &Empty, [4., 0.], None, Wardrobe::default(), &mut r)
+            .unwrap();
+        assert!(c.park_pending().is_err()); // one bounded external receipt; second stays staged
+        assert!(c.pending().is_some());
+        c.admit(&ids, &mut |_| true).unwrap();
+        let draws = count.get();
+        assert_eq!(c.serial, 2);
+        let before_restore = graph.budget().usage().bytes;
+        c.restore_parked(&mut parked).unwrap();
+        assert_eq!(
+            graph.budget().usage().bytes,
+            before_restore - retained_charge
+        );
+        assert!(parked.is_none());
+        assert_eq!(c.pending_spawn, request);
+        c.prepare_spawn_at(&graph, &Empty, [0., 0.], None, Wardrobe::default(), &mut r)
+            .unwrap();
+        assert_eq!(count.get(), draws);
+        assert_eq!(c.pending().unwrap().appearance, appearance);
+        assert_eq!(c.serial, 2);
+        let mut wrong = Some(foreign_ids.allocate().unwrap());
+        assert!(c.admit_reserved(&ids, &mut wrong, &mut |_| true).is_err());
+        assert!(wrong.is_some());
+        assert!(c.pending().is_some());
+        let mut right = Some(ids.allocate().unwrap());
+        let id = c
+            .admit_reserved(&ids, &mut right, &mut |_| true)
+            .unwrap()
+            .unwrap();
+        assert!(right.is_none());
+        assert_eq!(
+            c.people()
+                .iter()
+                .find(|p| p.id() == id)
+                .unwrap()
+                .person()
+                .appearance,
+            appearance
+        );
     }
 }
