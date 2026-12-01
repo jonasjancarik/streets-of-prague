@@ -9,6 +9,7 @@ pub mod avatar;
 pub mod cycles;
 mod decoder;
 pub mod figure_parts;
+pub mod formed_coupe;
 pub mod formed_sedan;
 pub mod furniture_bins;
 mod hatch;
