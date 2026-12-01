@@ -28,7 +28,9 @@ impl Note {
             Event::NoWork => Some(Self::NoWork),
             Event::GaveUp => Some(Self::GaveUp),
             Event::Failed(reason) => Some(Self::Failed(reason)),
-            Event::Done { paid, .. } | Event::CourierDone { paid, .. } => Some(Self::Done { paid }),
+            Event::Done { paid, .. }
+            | Event::CourierDone { paid, .. }
+            | Event::TourDone { paid, .. } => Some(Self::Done { paid }),
             _ => None,
         }
     }
@@ -91,6 +93,8 @@ struct Cache {
     handoff: Option<Handoff>,
     from: Name,
     to: Name,
+    sights: [Name; 3],
+    tour_index: Option<usize>,
     offer: Option<i64>,
     minutes: Option<u64>,
     step: Option<usize>,
@@ -192,6 +196,11 @@ impl State {
                         "Fofr dispatch - job offer",
                         "Dispečink Fofru - nabídka práce",
                     ),
+                    Family::Tour => text(
+                        k.lang,
+                        "Taxi dispatch - job offer",
+                        "Dispečink taxi - nabídka práce",
+                    ),
                 });
                 if k.pedestrian {
                     if cs {
@@ -222,6 +231,10 @@ impl State {
                             k.from, k.to
                         )
                     }
+                } else if family==Family::Tour {
+                    let [a,b,c]=k.sights;
+                    if cs {write!(self.text,"Turista čeká tady: {}. Chce z auta vidět {a}, {b} a {c} a pak zpátky.",k.from)}
+                    else {write!(self.text,"A tourist at {} wants to see {a}, {b} and {c} from a car, and be brought back.",k.from)}
                 } else if cs {
                     write!(
                         self.text,
@@ -254,10 +267,42 @@ impl State {
                 let title = match family {
                     Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
                     Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
+                    Family::Tour => text(k.lang, "Sightseeing tour", "Vyhlídková jízda"),
                 };
                 self.scratch[0].push_str(title);
                 let step = k.step.ok_or(Error::Invalid)?;
-                if k.steps == 3 && step == 0 {
+                if family == Family::Tour {
+                    match k.tour_index {
+                        None => self.text.push_str(title),
+                        Some(0) => write!(
+                            self.text,
+                            "{}{}",
+                            text(k.lang, "Pick up the tourist at ", "Naber turistu: "),
+                            k.from
+                        )
+                        .expect("String write"),
+                        Some(n @ 1..=3) => write!(
+                            self.text,
+                            "{}{} ({n} {} 3)",
+                            text(k.lang, "Drive past ", "Projeď kolem: "),
+                            k.sights[n - 1],
+                            text(k.lang, "of", "z")
+                        )
+                        .expect("String write"),
+                        Some(4) => write!(
+                            self.text,
+                            "{}{}",
+                            text(
+                                k.lang,
+                                "Bring the tourist back to ",
+                                "Vrať turistu zpátky: "
+                            ),
+                            k.from
+                        )
+                        .expect("String write"),
+                        _ => return Err(Error::Invalid),
+                    }
+                } else if k.steps == 3 && step == 0 {
                     self.text.push_str(title);
                 } else if k.pedestrian {
                     let pickup = step == k.steps - 2;
@@ -282,6 +327,7 @@ impl State {
                                 text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
                             Family::Courier =>
                                 text(k.lang, "Pick up the parcel at ", "Vyzvedni balík: "),
+                            Family::Tour => return Err(Error::Invalid),
                         },
                         k.from
                     )
@@ -295,6 +341,7 @@ impl State {
                                 text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
                             Family::Courier =>
                                 text(k.lang, "Bring the parcel to ", "Doruč balík: "),
+                            Family::Tour => return Err(Error::Invalid),
                         },
                         k.to
                     )
@@ -408,11 +455,35 @@ impl Cache {
                 })?,
             )
         };
+        let is_tour = family == Some(Family::Tour);
+        let job_steps = if is_tour { 5 } else { 2 };
         if s.state == MissionState::On
-            && (!(2..=3).contains(&s.steps) || s.step.is_none_or(|step| step >= s.steps))
+            && (s.steps != job_steps && s.steps != job_steps + 1
+                || s.step.is_none_or(|step| step >= s.steps))
         {
             return Err(Error::Invalid);
         }
+        let sights = if is_tour {
+            let [a, b, c] = i
+                .plan
+                .ok_or(Error::Invalid)?
+                .tour()
+                .ok_or(Error::Invalid)?
+                .sights();
+            [
+                Name::new(place_name(i.lang, &a.name))?,
+                Name::new(place_name(i.lang, &b.name))?,
+                Name::new(place_name(i.lang, &c.name))?,
+            ]
+        } else {
+            [empty; 3]
+        };
+        let tour_index = if is_tour && s.state == MissionState::On {
+            s.step
+                .and_then(|step| step.checked_sub(usize::from(s.steps == 6)))
+        } else {
+            None
+        };
         let distance = if s.state == MissionState::On {
             if let Some(target) = i.target {
                 if i.me
@@ -462,6 +533,8 @@ impl Cache {
             handoff: i.handoff,
             from,
             to,
+            sights,
+            tour_index,
             offer,
             minutes,
             step: s.step,

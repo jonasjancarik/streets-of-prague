@@ -147,7 +147,13 @@ pub fn run<G: Ground, B: HostBodies>(
         frame,
         None,
         None,
+        None,
     )
+}
+#[derive(Clone, Copy)]
+pub struct TourResources<'a> {
+    pub sights: Option<&'a Arc<Places>>,
+    pub navigation: FootNavigation<'a>,
 }
 pub struct CourierResources<'a> {
     pub carried: &'a mut sop_core::driving::cycle::bags::Carried,
@@ -175,6 +181,7 @@ pub fn run_with_courier<G: Ground, B: HostBodies>(
         frame,
         Some(&mut courier),
         None,
+        None,
     )
 }
 pub fn run_with_foot_courier<G: Ground, B: HostBodies>(
@@ -199,6 +206,32 @@ pub fn run_with_foot_courier<G: Ground, B: HostBodies>(
         frame,
         Some(&mut courier),
         Some(navigation),
+        None,
+    )
+}
+pub fn run_with_activities<G: Ground, B: HostBodies>(
+    action: Action,
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+    frame: Frame<'_, G, B>,
+    wallet: &mut Wallet,
+    resources: CourierResources<'_>,
+    tour: TourResources<'_>,
+) -> Result<bool, Error> {
+    let mut courier = runtime::Courier {
+        carried: resources.carried,
+        ready: resources.ready,
+        mode: resources.mode,
+        pubs_standing: progress.standing().of(crate::saves::mission::Faction::Pubs),
+    };
+    run_impl(
+        Request::Run(action, wallet),
+        runtime,
+        progress,
+        frame,
+        Some(&mut courier),
+        Some(tour.navigation),
+        tour.sights.map(|sights| runtime::TourResources { sights }),
     )
 }
 pub fn exchange_with_courier<G: Ground, B: HostBodies>(
@@ -221,6 +254,7 @@ pub fn exchange_with_courier<G: Ground, B: HostBodies>(
         frame,
         Some(&mut courier),
         Some(navigation),
+        None,
     )
 }
 fn run_impl<G: Ground, B: HostBodies>(
@@ -230,6 +264,7 @@ fn run_impl<G: Ground, B: HostBodies>(
     frame: Frame<'_, G, B>,
     courier: Option<&mut runtime::Courier<'_>>,
     navigation: Option<FootNavigation<'_>>,
+    tour: Option<runtime::TourResources<'_>>,
 ) -> Result<bool, Error> {
     if navigation.is_some_and(|n| !std::ptr::eq(frame.graph, &n.navigation.walk)) {
         return Err(Error::Mission(mission::Error::Invalid(
@@ -301,35 +336,47 @@ fn run_impl<G: Ground, B: HostBodies>(
             (Some(c), Some(f)) => runtime.exchange_with_courier(&mut context, c, f),
             _ => Err(mission::Error::Unready("actual foot exchange resources")),
         },
-        Request::Run(action, wallet) => match (action, courier, foot) {
-            (Action::Update(dt), Some(c), Some(f)) => runtime
+        Request::Run(action, wallet) => match (action, courier, foot, tour) {
+            (Action::Update(dt), Some(c), Some(f), Some(t)) => runtime
+                .update_with_activities(dt, &mut context, wallet, c, f, t)
+                .map(|()| false),
+            (Action::Key(key), Some(c), Some(f), Some(t)) => {
+                runtime.key_with_activities(key, &mut context, c, f, t)
+            }
+            (Action::Stop, Some(c), Some(f), Some(t)) => runtime
+                .stop_with_activities(&mut context, c, f, t)
+                .map(|()| false),
+            (Action::Interrupted(wasted), Some(c), Some(f), Some(t)) => runtime
+                .interrupted_with_activities(&mut context, wasted, c, f, t)
+                .map(|()| false),
+            (Action::Update(dt), Some(c), Some(f), _) => runtime
                 .update_with_foot_courier(dt, &mut context, wallet, c, f)
                 .map(|()| false),
-            (Action::Key(key), Some(c), Some(f)) => {
+            (Action::Key(key), Some(c), Some(f), _) => {
                 runtime.key_with_foot_courier(key, &mut context, c, f)
             }
-            (Action::Stop, Some(c), Some(f)) => runtime
+            (Action::Stop, Some(c), Some(f), _) => runtime
                 .stop_with_foot_courier(&mut context, c, f)
                 .map(|()| false),
-            (Action::Interrupted(wasted), Some(c), Some(f)) => runtime
+            (Action::Interrupted(wasted), Some(c), Some(f), _) => runtime
                 .interrupted_with_foot_courier(&mut context, wasted, c, f)
                 .map(|()| false),
-            (Action::Update(dt), Some(c), None) => runtime
+            (Action::Update(dt), Some(c), None, _) => runtime
                 .update_with_courier(dt, &mut context, wallet, c)
                 .map(|()| false),
-            (Action::Key(key), Some(c), None) => runtime.key_with_courier(key, &mut context, c),
-            (Action::Stop, Some(c), None) => {
+            (Action::Key(key), Some(c), None, _) => runtime.key_with_courier(key, &mut context, c),
+            (Action::Stop, Some(c), None, _) => {
                 runtime.stop_with_courier(&mut context, c).map(|()| false)
             }
-            (Action::Interrupted(wasted), Some(c), None) => runtime
+            (Action::Interrupted(wasted), Some(c), None, _) => runtime
                 .interrupted_with_courier(&mut context, wasted, c)
                 .map(|()| false),
-            (Action::Update(dt), None, _) => {
+            (Action::Update(dt), None, _, _) => {
                 runtime.update(dt, &mut context, wallet).map(|()| false)
             }
-            (Action::Key(key), None, _) => runtime.key(key, &mut context),
-            (Action::Stop, None, _) => runtime.stop(&mut context).map(|()| false),
-            (Action::Interrupted(wasted), None, _) => {
+            (Action::Key(key), None, _, _) => runtime.key(key, &mut context),
+            (Action::Stop, None, _, _) => runtime.stop(&mut context).map(|()| false),
+            (Action::Interrupted(wasted), None, _, _) => {
                 runtime.interrupted(&mut context, wasted).map(|()| false)
             }
         },

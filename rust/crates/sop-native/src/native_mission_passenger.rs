@@ -166,6 +166,23 @@ impl NativeMissionPassenger {
         plan: &Plan,
         crowd: &NativeCrowd,
     ) -> Result<Option<[f64; 2]>, Error> {
+        self.step_at_point(
+            step,
+            match step {
+                PassengerStep::Pickup => [plan.from().x, plan.from().y],
+                PassengerStep::Dropoff => [plan.to().x, plan.to().y],
+            },
+            crowd,
+        )
+    }
+    /// Same Source actor/role, with an authenticated Source meeting callback's
+    /// current point. Legacy static Taxi wrappers remain unchanged.
+    pub fn step_at_point(
+        &self,
+        step: PassengerStep,
+        at: [f64; 2],
+        crowd: &NativeCrowd,
+    ) -> Result<Option<[f64; 2]>, Error> {
         let Some(token) = &self.token else {
             return Ok(None);
         };
@@ -177,14 +194,23 @@ impl NativeMissionPassenger {
             {
                 return Ok(Some([person.x, person.y]));
             }
-            return Ok(Some([plan.from().x, plan.from().y]));
+            return Ok(Some(at));
         }
-        Ok(Some([plan.to().x, plan.to().y]))
+        Ok(Some(at))
     }
     pub fn demand(&self, step: PassengerStep, plan: &Plan) -> [f64; 2] {
+        self.demand_at(
+            step,
+            match step {
+                PassengerStep::Pickup => [plan.from().x, plan.from().y],
+                PassengerStep::Dropoff => [plan.to().x, plan.to().y],
+            },
+        )
+    }
+    pub fn demand_at(&self, step: PassengerStep, at: [f64; 2]) -> [f64; 2] {
         self.pending.map(|p| p.point).unwrap_or_else(|| match step {
-            PassengerStep::Pickup => self.stand.unwrap_or([plan.from().x, plan.from().y]),
-            PassengerStep::Dropoff => [plan.to().x, plan.to().y],
+            PassengerStep::Pickup => self.stand.unwrap_or(at),
+            PassengerStep::Dropoff => at,
         })
     }
     pub fn tick<G: Ground>(
@@ -196,10 +222,32 @@ impl NativeMissionPassenger {
         dt: f64,
         c: &mut Context<'_, G>,
     ) -> Result<Outcome<Key>, Error> {
+        self.tick_at(
+            run,
+            step,
+            match step {
+                PassengerStep::Pickup => [plan.from().x, plan.from().y],
+                PassengerStep::Dropoff => [plan.to().x, plan.to().y],
+            },
+            cargo,
+            dt,
+            c,
+        )
+    }
+    pub fn tick_at<G: Ground>(
+        &mut self,
+        run: u64,
+        step: PassengerStep,
+        at: [f64; 2],
+        cargo: Option<Key>,
+        dt: f64,
+        c: &mut Context<'_, G>,
+    ) -> Result<Outcome<Key>, Error> {
         if self.fault.is_some() {
             return Err(Error::Faulted);
         }
-        if !dt.is_finite() || dt < 0. || dt > 0.1 || !c.me.into_iter().all(f64::is_finite) {
+        if !dt.is_finite() || dt < 0. || dt > 0.1 || !c.me.into_iter().chain(at).all(f64::is_finite)
+        {
             return Err(Error::Invalid("native mission frame"));
         }
         if c.car.as_ref().is_some_and(|a| {
@@ -220,7 +268,7 @@ impl NativeMissionPassenger {
         self.bind(run)?;
         self.last_work = NATIVE_OVERHEAD;
         self.hold = None;
-        let out = self.tick_inner(step, plan, cargo, dt, c);
+        let out = self.tick_inner(step, at, cargo, dt, c);
         if let Err(e) = out {
             self.fault = Some(e)
         }
@@ -268,7 +316,7 @@ impl NativeMissionPassenger {
     fn tick_inner<G: Ground>(
         &mut self,
         step: PassengerStep,
-        plan: &Plan,
+        at: [f64; 2],
         cargo: Option<Key>,
         dt: f64,
         c: &mut Context<'_, G>,
@@ -287,7 +335,6 @@ impl NativeMissionPassenger {
         }
         match step {
             PassengerStep::Pickup => {
-                let at = [plan.from().x, plan.from().y];
                 let d0 = distance(c.me[0] - at[0], c.me[1] - at[1]);
                 let mut p = c
                     .crowd
@@ -396,7 +443,7 @@ impl NativeMissionPassenger {
                 };
                 if Some(a.key) != cargo
                     || a.car.speed() > 1.2
-                    || distance(a.car.x - plan.to().x, a.car.y - plan.to().y) > 14.
+                    || distance(a.car.x - at[0], a.car.y - at[1]) > 14.
                 {
                     return Ok(Outcome::Pending);
                 }

@@ -20,6 +20,7 @@ struct TestHost {
     speed: Option<f64>,
     classic: bool,
     foot: Option<crate::foot_courier::Walk>,
+    sights: Option<Arc<Places>>,
 }
 impl TestHost {
     fn new() -> Self {
@@ -55,6 +56,7 @@ impl TestHost {
             speed: None,
             classic: true,
             foot: None,
+            sights: None,
         }
     }
 }
@@ -79,6 +81,17 @@ impl Host<u64> for TestHost {
     }
     fn courier_walk(&mut self) -> Result<Option<crate::foot_courier::Walk>, Error> {
         Ok(self.foot.take())
+    }
+    fn tour_preflight(&mut self) -> Result<(), Error> {
+        self.sights
+            .as_ref()
+            .map(|_| ())
+            .ok_or(Error::Unready("actual Tour catalogue"))
+    }
+    fn sights(&mut self) -> Result<Arc<Places>, Error> {
+        self.sights
+            .clone()
+            .ok_or(Error::Unready("actual Tour catalogue"))
     }
     fn courier_outcome(
         &mut self,
@@ -165,6 +178,105 @@ impl Host<u64> for TestHost {
         self.log.push("wallet.earn".into());
         self.earn.push(json!({"what":e.what,"amount":e.amount,"balance":w.balance,"done":p.done,"earned":p.earned}))
     }
+}
+
+#[test]
+fn tour_uses_source_turn_same_cargo_five_steps_two_timers_and_ordered_reward() {
+    let mut h = TestHost::new();
+    h.sights = Some(
+        Places::new(
+            [("first", 500., 0.), ("tie", 200., 300.), ("next", 800., 0.)]
+                .map(|(name, x, y)| Place {
+                    name: name.into(),
+                    x,
+                    y,
+                })
+                .to_vec(),
+        )
+        .unwrap(),
+    );
+    let mut m = controller(0.);
+    m.auto = false;
+    m.enable_classic_courier_after_stop(0.).unwrap();
+    m.replace_tour_after_stop(Some(0.)).unwrap();
+    let mut i = input();
+    i.vehicle = None;
+    m.key(Key::J, i, &mut h).unwrap();
+    assert_eq!(m.plan().unwrap().family(), Family::Courier);
+    m.key(Key::K, i, &mut h).unwrap();
+    assert_eq!(m.plan().unwrap().family(), Family::Tour);
+    let p = m.plan().unwrap();
+    let sights = p.tour().unwrap().sights().map(|p| [p.x, p.y]);
+    let limits = (p.pickup_limit, p.dropoff_limit);
+    m.key(Key::J, i, &mut h).unwrap();
+    assert_eq!(m.snapshot().steps, 6);
+    h.dialog_done = true;
+    h.results.extend([
+        Outcome::Done { cargo: Some(2) },
+        Outcome::Done { cargo: None },
+    ]);
+    let mut wallet = Wallet::default();
+    let before = wallet.balance;
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    assert_eq!(
+        m.active_step(),
+        Some(MissionStep::Passenger(PassengerStep::Pickup))
+    );
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    assert_eq!(m.active_step(), Some(MissionStep::Pass(1)));
+    assert!(m.snapshot().left.is_none());
+    i.me = [sights[0][0] + 90., sights[0][1]];
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    assert_eq!(
+        m.active_step(),
+        Some(MissionStep::Pass(1)),
+        "strict90m Source boundary"
+    );
+    i.car = Some(Car { key: 99 });
+    i.me = sights[0];
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    assert_eq!(
+        m.active_step(),
+        Some(MissionStep::Pass(1)),
+        "nearby wrong car cannot pass"
+    );
+    i.car = Some(Car { key: 2 });
+    for (n, at) in sights.into_iter().enumerate() {
+        assert_eq!(m.active_step(), Some(MissionStep::Pass(n + 1)));
+        i.me = at;
+        m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    }
+    assert_eq!(
+        m.active_step(),
+        Some(MissionStep::Passenger(PassengerStep::Dropoff))
+    );
+    assert_eq!(m.snapshot().left, Some(limits.1));
+    m.update(0.1, i, &mut h, &mut wallet).unwrap();
+    let paid =
+        js_round(950. + 200. * ((limits.0 - 0.1) / limits.0 + (limits.1 - 0.1) / limits.1) / 2.);
+    assert_eq!(wallet.balance, before + paid);
+    assert_eq!(m.tour_done(), Some(1.));
+    assert_eq!(m.courier_done(), Some(0.));
+    assert_eq!(m.progress().done, 0.);
+    assert_eq!(m.progress().earned, paid);
+    assert_eq!(h.earn.len(), 1);
+    assert_eq!(h.earn[0]["what"], "tour");
+    assert_eq!(h.earn[0]["done"], 0.);
+    assert_eq!(h.earn[0]["earned"], 0.);
+    assert!(
+        m.events()
+            .any(|e| matches!(e, Event::TourDone { taxi_rep: 3., .. }))
+    );
+    assert!(m.next.is_none(), "Source Tour has no automatic repeat");
+    assert_eq!(h.log.iter().filter(|s| s.starts_with("tick:")).count(), 2);
+    assert_eq!(
+        h.log
+            .iter()
+            .filter(|s| s.starts_with("end:"))
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["end:Pickup", "end:Dropoff"]
+    );
 }
 
 #[test]

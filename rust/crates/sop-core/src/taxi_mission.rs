@@ -28,12 +28,14 @@ pub const FOOT_COURIER_BRIEFING: [&str; 1] =
 pub enum Family {
     Taxi,
     Courier,
+    Tour,
 }
 impl Family {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Taxi => "taxi",
             Self::Courier => "courier",
+            Self::Tour => "tour",
         }
     }
 }
@@ -133,6 +135,7 @@ impl Selected {
 enum Recipe {
     Places { from: Selected, to: Selected },
     Pedestrian(crate::foot_courier::Walk),
+    Tour(crate::tour_mission::TourPlan),
 }
 #[derive(Debug)]
 pub struct Plan {
@@ -151,12 +154,14 @@ impl Plan {
         match &self.recipe {
             Recipe::Places { from, .. } => from.get(),
             Recipe::Pedestrian(w) => w.sender(),
+            Recipe::Tour(t) => t.from(),
         }
     }
     pub fn to(&self) -> &Place {
         match &self.recipe {
             Recipe::Places { to, .. } => to.get(),
             Recipe::Pedestrian(w) => w.recipient(),
+            Recipe::Tour(t) => t.from(),
         }
     }
     pub fn pedestrian(&self) -> Option<&crate::foot_courier::Walk> {
@@ -165,17 +170,51 @@ impl Plan {
             _ => None,
         }
     }
+    pub fn tour(&self) -> Option<&crate::tour_mission::TourPlan> {
+        match &self.recipe {
+            Recipe::Tour(t) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn step_count(&self) -> usize {
+        if self.tour().is_some() { 5 } else { 2 }
+    }
+    pub fn step(&self, index: usize) -> Option<MissionStep> {
+        if self.tour().is_some() {
+            match index {
+                0 => Some(MissionStep::Passenger(PassengerStep::Pickup)),
+                1..=3 => Some(MissionStep::Pass(index)),
+                4 => Some(MissionStep::Passenger(PassengerStep::Dropoff)),
+                _ => None,
+            }
+        } else {
+            match index {
+                0 => Some(MissionStep::Passenger(PassengerStep::Pickup)),
+                1 => Some(MissionStep::Passenger(PassengerStep::Dropoff)),
+                _ => None,
+            }
+        }
+    }
+    pub fn at(&self, index: usize) -> Option<&Place> {
+        match self.step(index)? {
+            MissionStep::Passenger(PassengerStep::Pickup) => Some(self.from()),
+            MissionStep::Passenger(PassengerStep::Dropoff) => Some(self.to()),
+            MissionStep::Pass(n) => Some(self.tour()?.sights()[n - 1]),
+        }
+    }
     pub fn briefing(&self) -> &[&str] {
         match (self.family, self.pedestrian().is_some()) {
             (Family::Taxi, _) => &BRIEFING,
             (Family::Courier, false) => &COURIER_BRIEFING,
             (Family::Courier, true) => &FOOT_COURIER_BRIEFING,
+            (Family::Tour, _) => &crate::tour_mission::BRIEFING,
         }
     }
     pub fn retained_bytes(&self) -> usize {
         match &self.recipe {
             Recipe::Places { from, to } => from.places.bytes + to.places.bytes,
             Recipe::Pedestrian(w) => w.retained_bytes(),
+            Recipe::Tour(t) => t.retained_bytes(),
         }
     }
 }
@@ -189,6 +228,11 @@ pub struct Progress {
 pub enum PassengerStep {
     Pickup,
     Dropoff,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionStep {
+    Passenger(PassengerStep),
+    Pass(usize),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -221,6 +265,14 @@ pub trait Host<K: Copy + Eq> {
     /// only classic here; native Foot Eye must prove its real required inputs.
     fn classic_courier(&mut self) -> Result<(), Error> {
         Err(Error::Unready("classic courier input"))
+    }
+    /// Full ordered source sightings and required native consumers, before turn
+    /// mutation. Legacy hosts remain explicitly Tour-closed.
+    fn tour_preflight(&mut self) -> Result<(), Error> {
+        Err(Error::Unready("Tour inputs and consumers"))
+    }
+    fn sights(&mut self) -> Result<Arc<Places>, Error> {
+        Err(Error::Unready("actual Tour sights"))
     }
     /// Legacy classic-only hosts preserve their explicit omitted foot branch.
     /// A native Foot host must override this with the actual planner: unavailable
@@ -293,6 +345,7 @@ pub enum Event<K> {
     OfferCleared,
     Started { run: u64, briefing: bool },
     StepBegun(PassengerStep),
+    PassBegun { ordinal: usize },
     Cargo(Option<K>),
     NoWork,
     GiveUpWarning,
@@ -302,6 +355,7 @@ pub enum Event<K> {
     BannerDone { paid: f64 },
     Done { paid: f64, taxi_rep: f64 },
     CourierDone { paid: f64, courier_rep: f64 },
+    TourDone { paid: f64, taxi_rep: f64 },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -356,6 +410,7 @@ pub struct TaxiMission<K: Copy + Eq, D> {
     event_len: usize,
     fault: Option<Error>,
     courier_done: Option<f64>,
+    tour_done: Option<f64>,
     turn: u64,
 }
 fn point(p: [f64; 2]) -> bool {
@@ -389,6 +444,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             event_len: 0,
             fault: None,
             courier_done: None,
+            tour_done: None,
             turn: 0,
         })
     }
@@ -419,10 +475,26 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     pub fn courier_done(&self) -> Option<f64> {
         self.courier_done
     }
+    pub fn replace_tour_after_stop(&mut self, done: Option<f64>) -> Result<(), Error> {
+        if self.fault.is_some() {
+            return Err(Error::Faulted);
+        }
+        if self.plan().is_some() || done.is_some_and(|v| !v.is_finite() || v < 0.) {
+            return Err(Error::Invalid(
+                "Tour enable requires stopped valid progress",
+            ));
+        }
+        self.tour_done = done;
+        Ok(())
+    }
+    pub fn tour_done(&self) -> Option<f64> {
+        self.tour_done
+    }
     fn done_for(&self, family: Family) -> f64 {
         match family {
             Family::Taxi => self.progress.done,
             Family::Courier => self.courier_done.expect("admitted courier family"),
+            Family::Tour => self.tour_done.expect("admitted Tour family"),
         }
     }
     /// Source resume calls stop(), then replaces saved progress on the existing
@@ -467,7 +539,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             },
             offer_left: self.offer.as_ref().map(|v| v.1),
             step: r.map(|v| v.step),
-            steps: r.map_or(0, |v| if v.briefing { 3 } else { 2 }),
+            steps: r.map_or(0, |v| v.plan.step_count() + usize::from(v.briefing)),
             left: r.and_then(|v| v.left),
             away: r.map_or(0., |v| v.away),
             pay: r.map_or_else(
@@ -478,6 +550,14 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             sure: self.sure,
             note_left: self.note_left,
         }
+    }
+    pub fn active_step(&self) -> Option<MissionStep> {
+        let r = self.run.as_ref()?;
+        r.plan.step(r.step.checked_sub(usize::from(r.briefing))?)
+    }
+    pub fn target(&self) -> Option<&Place> {
+        let r = self.run.as_ref()?;
+        r.plan.at(r.step.checked_sub(usize::from(r.briefing))?)
     }
     /// Conservative logical bound: at most two snapshots per plan, one current
     /// plan plus one replacement candidate; no per-update dynamic event buffer.
@@ -606,12 +686,31 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 Outcome::Pending
             }
         } else {
-            match r.plan.family {
-                Family::Taxi => {
-                    host.passenger_tick(r.id, passenger(r.step, r.briefing), &r.plan, r.cargo, dt)?
-                }
-                Family::Courier => {
-                    host.courier_outcome(r.id, passenger(r.step, r.briefing), &r.plan)?
+            let index = r.step - usize::from(r.briefing);
+            match r
+                .plan
+                .step(index)
+                .ok_or(Error::Invalid("actual mission step"))?
+            {
+                MissionStep::Passenger(step) => match r.plan.family {
+                    Family::Taxi | Family::Tour => {
+                        host.passenger_tick(r.id, step, &r.plan, r.cargo, dt)?
+                    }
+                    Family::Courier => host.courier_outcome(r.id, step, &r.plan)?,
+                },
+                MissionStep::Pass(_) => {
+                    let at = r
+                        .plan
+                        .at(index)
+                        .ok_or(Error::Invalid("actual Tour sight"))?;
+                    if r.cargo.is_some()
+                        && input.car.is_some_and(|c| Some(c.key) == r.cargo)
+                        && distance(input.me[0] - at.x, input.me[1] - at.y) < 90.
+                    {
+                        Outcome::Done { cargo: r.cargo }
+                    } else {
+                        Outcome::Pending
+                    }
                 }
             }
         };
@@ -631,7 +730,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                     r.spare_len += 1;
                 }
                 r.step += 1;
-                if r.step == if r.briefing { 3 } else { 2 } {
+                if r.step == r.plan.step_count() + usize::from(r.briefing) {
                     self.finish(host, wallet)
                 } else {
                     self.begin_step()
@@ -770,6 +869,10 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                         host.classic_courier()?;
                         Ok(Family::Courier)
                     }
+                    1 if self.tour_done.is_some() => {
+                        host.tour_preflight()?;
+                        Ok(Family::Tour)
+                    }
                     1 => Err(Error::Unready("source next job: sightseeing tour")),
                     2 => Err(Error::Unready("source next job: bring a car")),
                     3 => Err(Error::Unready("source next job: settle a debt")),
@@ -805,28 +908,33 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     }
     fn begin_step(&mut self) -> Result<(), Error> {
         let r = self.run.as_mut().expect("run");
-        let step = passenger(r.step, r.briefing);
+        let step = r
+            .plan
+            .step(r.step - usize::from(r.briefing))
+            .ok_or(Error::Invalid("actual mission step"))?;
         r.limit = match step {
-            PassengerStep::Pickup => r.plan.pickup_limit,
-            PassengerStep::Dropoff => r.plan.dropoff_limit,
+            MissionStep::Passenger(PassengerStep::Pickup) => r.plan.pickup_limit,
+            MissionStep::Passenger(PassengerStep::Dropoff) => r.plan.dropoff_limit,
+            MissionStep::Pass(_) => 0.,
         };
-        r.left = Some(r.limit);
-        self.emit(Event::StepBegun(step))
+        r.left = (r.limit > 0.).then_some(r.limit);
+        self.emit(match step {
+            MissionStep::Passenger(p) => Event::StepBegun(p),
+            MissionStep::Pass(ordinal) => Event::PassBegun { ordinal },
+        })
     }
     fn stop_inner<H: Host<K, Dialog = D>>(&mut self, host: &mut H) -> Result<(), Error> {
         if let Some(r) = &mut self.run {
             if let Some(dialog) = r.dialog.take() {
                 host.end_dialog(dialog)?
             }
-            let count = if r.briefing { r.step } else { r.step + 1 }.min(2);
+            let count = if r.briefing { r.step } else { r.step + 1 }.min(r.plan.step_count());
             for i in 0..count {
-                let step = if i == 0 {
-                    PassengerStep::Pickup
-                } else {
-                    PassengerStep::Dropoff
+                let Some(MissionStep::Passenger(step)) = r.plan.step(i) else {
+                    continue;
                 };
                 match r.plan.family {
-                    Family::Taxi => host.passenger_end(r.id, step)?,
+                    Family::Taxi | Family::Tour => host.passenger_end(r.id, step)?,
                     Family::Courier => host.courier_plan_end(r.id, step, &r.plan)?,
                 }
             }
@@ -907,6 +1015,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         match family {
             Family::Taxi => self.progress.done += 1.,
             Family::Courier => *self.courier_done.as_mut().expect("courier admission") += 1.,
+            Family::Tour => *self.tour_done.as_mut().expect("Tour admission") += 1.,
         }
         self.progress.earned += paid;
         self.note_left = 6.;
@@ -920,6 +1029,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 paid,
                 courier_rep: 4.,
             })?,
+            Family::Tour => self.emit(Event::TourDone { paid, taxi_rep: 3. })?,
         }
         Ok(())
     }
@@ -938,13 +1048,6 @@ pub fn courier_go_to(
         return Err(Error::Invalid("actual courier goTo input"));
     }
     Ok(distance(me[0] - spot.x, me[1] - spot.y) <= 12. && occupied_speed.is_none_or(|s| s <= 1.2))
-}
-fn passenger(step: usize, briefing: bool) -> PassengerStep {
-    if step == usize::from(briefing) {
-        PassengerStep::Pickup
-    } else {
-        PassengerStep::Dropoff
-    }
 }
 pub(crate) fn select<K: Copy + Eq, H: Host<K>>(
     host: &mut H,
@@ -1008,6 +1111,19 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
     host: &mut H,
     family: Family,
 ) -> Result<Option<Plan>, Error> {
+    if family == Family::Tour {
+        let sights = host.sights()?;
+        return crate::tour_mission::plan(me, host, sights).map(|p| {
+            p.map(|tour| Plan {
+                family,
+                pay: tour.pay,
+                bonus: tour.bonus,
+                pickup_limit: tour.pickup_limit,
+                dropoff_limit: tour.return_limit,
+                recipe: Recipe::Tour(tour),
+            })
+        });
+    }
     if family == Family::Courier
         && let Some(walk) = host.courier_walk()?
     {
@@ -1063,6 +1179,7 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
                 js_round(pay * 0.5 / 10.) * 10.,
             )
         }
+        Family::Tour => unreachable!("Tour uses its real round recipe"),
     };
     Ok(Some(Plan {
         family,

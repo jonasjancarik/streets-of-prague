@@ -31,6 +31,9 @@ mod native_mission_ready;
 #[path = "../src/native_mission_runtime.rs"]
 mod native_mission_runtime;
 #[allow(dead_code)]
+#[path = "../src/native_mission_tour.rs"]
+mod native_mission_tour;
+#[allow(dead_code)]
 #[path = "../src/native_motion.rs"]
 mod native_motion;
 #[allow(dead_code)]
@@ -106,6 +109,175 @@ fn classic_courier_actual_shared_carry_receipts_reward_save_reset_and_unready_pi
 #[test]
 fn classic_courier_ordinary_giveup_clears_same_carry_without_failed_or_reward() {
     run_classic_courier_actual(true);
+}
+
+#[test]
+fn tour_meeting_cache_uses_real_graph_one_source_person_and_releases_budget_on_stop() {
+    use native_mission_runtime::{Courier, CourierMode, Foot, TourResources};
+    let index=Arc::new(sop_world::MapIndex::decode(br#"{"format":2,"area":"fixture","built":"tour","size":[2000,2000],"origin":[1000,1000],"tile":2000,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":2000}}"#).unwrap());
+    let coverage = sop_world::streaming::Coverage::new(&index);
+    let mut nav = navigation::Navigation::default();
+    nav.reconcile_metadata(index, 1, &[sop_world::streaming::TileId(0, 0)])
+        .unwrap();
+    let work = nav.next_metadata_work().unwrap().unwrap();
+    let raw=serde_json::to_vec(&serde_json::json!({"i":0,"j":0,"box":[-1000,-1000,1000,1000],
+        "drive":[{"id":"road","u":"a","v":"b","hw":"residential","width":8,"pts":[[-900,0],[900,0]]}],
+        "walk":[{"id":"walk","u":"a","v":"b","hw":"footway","width":2,"pts":[[150,0],[250,0]]}]})).unwrap();
+    assert_eq!(
+        nav.complete_metadata(work.prepare(raw)).unwrap(),
+        navigation::MetadataCompletion::Installed
+    );
+    let points = |rows: &[(&str, f64, f64)]| {
+        Places::new(
+            rows.iter()
+                .map(|&(name, x, y)| Place {
+                    name: name.into(),
+                    x,
+                    y,
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let places = points(&[("pickup", 200., 30.), ("other", 800., 0.)]);
+    let sights = points(&[
+        ("first", 500., 0.),
+        ("second", 800., 0.),
+        ("third", 200., 300.),
+    ]);
+    let ids = CityIds::new(nav.walk.budget(), 32).unwrap();
+    let mut crowd =
+        native_crowd::NativeCrowd::new_with_capacity(&nav.walk, ids.clone(), 0, 8).unwrap();
+    crowd.sync_graph(&nav.walk, nav.revision()).unwrap();
+    let mut game = Game::default();
+    game.driving = true;
+    game.car.x = 0.;
+    game.car.y = 0.;
+    let mut ready = Ready(true);
+    let mut rng = || 0.;
+    let mut lookup = Lookup {
+        known: Key::Foreground,
+        missing: false,
+        calls: 0,
+    };
+    let mut carry = CarryPictures {
+        on: std::rc::Rc::new(std::cell::Cell::new(true)),
+        calls: 0,
+    };
+    let mut carried = sop_core::driving::cycle::bags::Carried::default();
+    let mut wallet = Wallet::default();
+    let seed = saves::mission::Seed::fresh();
+    let mut runtime =
+        NativeMissionRuntime::new_with_activities(8, seed.progress(), Some(0.), Some(0.), Lang::En)
+            .unwrap();
+    let mut projection =
+        native_mission_progress::State::new_with_activities(seed, runtime.scope().clone());
+    let mut action = |r: &mut NativeMissionRuntime,
+                      projection: &mut native_mission_progress::State,
+                      g: &Game,
+                      key: Option<tm::Key>,
+                      stop: bool| {
+        let mut c = Context {
+            epoch: 8,
+            ground: &World,
+            graph: &nav.walk,
+            crowd: &mut crowd,
+            me: [g.car.x, g.car.y],
+            car: Some(ActualCar {
+                key: Key::Foreground,
+                car: &g.car,
+            }),
+            vehicle: None,
+            busy: false,
+            allowed: true,
+            wardrobe: Wardrobe::default(),
+            random: &mut rng,
+            render: &mut ready,
+            protected_ejections: Ok(0),
+            places: &places,
+            cargo: &mut lookup,
+        };
+        let mut courier = Courier {
+            carried: &mut carried,
+            ready: &mut carry,
+            mode: CourierMode::Classic,
+            pubs_standing: 0.,
+        };
+        let foot = Foot {
+            navigation: &nav,
+            coverage: &coverage,
+            game: g,
+        };
+        let tour = TourResources { sights: &sights };
+        if stop {
+            r.stop_with_activities(&mut c, &mut courier, foot, tour)
+                .unwrap();
+        } else if let Some(key) = key {
+            r.key_with_activities(key, &mut c, &mut courier, foot, tour)
+                .unwrap();
+        } else {
+            r.update_with_activities(1. / 60., &mut c, &mut wallet, &mut courier, foot, tour)
+                .unwrap();
+        }
+        courier_receipt(r, projection);
+    };
+    action(
+        &mut runtime,
+        &mut projection,
+        &game,
+        Some(tm::Key::J),
+        false,
+    );
+    action(
+        &mut runtime,
+        &mut projection,
+        &game,
+        Some(tm::Key::K),
+        false,
+    );
+    assert_eq!(runtime.plan().unwrap().family(), tm::Family::Tour);
+    action(
+        &mut runtime,
+        &mut projection,
+        &game,
+        Some(tm::Key::J),
+        false,
+    );
+    for key in [
+        native_mission_dialog::Key::E,
+        native_mission_dialog::Key::Enter,
+    ] {
+        runtime.handle_dialog(8, key).unwrap();
+        native_mission_host::observe(&mut runtime, &mut projection).unwrap();
+    }
+    game.car.x = 150.;
+    action(&mut runtime, &mut projection, &game, None, false);
+    action(&mut runtime, &mut projection, &game, None, false);
+    let s = runtime.status();
+    assert!(s["tour"]["meeting"].is_array());
+    assert_ne!(s["tour"]["meeting"], serde_json::json!([200., 30.]));
+    assert_eq!(s["passenger"]["spawned"], 1);
+    let person = s["passenger"]["pickup_person"].clone();
+    assert!(!person.is_null());
+    let bytes = nav.walk.budget().usage().bytes;
+    action(&mut runtime, &mut projection, &game, None, true);
+    drop(action);
+    assert_eq!(runtime.status()["state"], "idle");
+    assert_eq!(runtime.status()["tour"]["meeting"], serde_json::Value::Null);
+    assert!(
+        nav.walk.budget().usage().bytes + 16 * 1024 <= bytes,
+        "Tour query charge must retire on source stop"
+    );
+    let retained = crowd
+        .poses()
+        .iter()
+        .find(|p| serde_json::to_value(p.id).unwrap() == person)
+        .unwrap();
+    assert_eq!(retained.state, sop_core::crowd::State::Flee);
+    assert_eq!(crowd.poses().len(), 1);
+    assert_eq!(wallet.balance, 10000.);
+    assert_eq!(runtime.tour_done(), Some(0.));
+    assert_eq!(projection.tour_done(), Some(0.));
 }
 #[test]
 fn foot_planning_missing_graph_retries_without_rng_fault_or_exchange_receipt() {

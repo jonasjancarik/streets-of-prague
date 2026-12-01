@@ -47,6 +47,94 @@ impl CargoLookup for MissingCargo {
     }
 }
 #[test]
+fn tour_projection_keeps_exact_source_odd_rival_rounding_and_owned_save_paths() {
+    let data = source_data()
+        .patched([SavePatch::from_raw(&["rep"], "{}")])
+        .unwrap();
+    let seed = Seed::read(&data).unwrap();
+    let runtime = NativeMissionRuntime::new_with_activities(
+        1,
+        seed.progress(),
+        seed.courier_done().ok(),
+        seed.tour_done().ok(),
+        Lang::En,
+    )
+    .unwrap();
+    let mut state = State::new_with_activities(seed, runtime.scope().clone());
+    let before = state.progress();
+    let after = Progress {
+        earned: before.earned + 1050.,
+        ..before
+    };
+    let wallet = Wallet::default();
+    let balance = wallet.balance;
+    let events = [Event::<Key>::TourDone {
+        paid: 1050.,
+        taxi_rep: 3.,
+    }];
+    assert_eq!(
+        state.observe_activities(
+            1,
+            after,
+            Some(seed.courier_done().ok()),
+            Some(Some(1.)),
+            events.iter()
+        ),
+        Ok(Observed::Applied)
+    );
+    assert_eq!(state.tour_done(), Some(1.));
+    assert_eq!(state.progress().done, before.done);
+    assert_eq!(state.standing().of(Faction::Taxis), 3.);
+    assert_eq!(
+        state.standing().of(Faction::Couriers),
+        -1.,
+        "Source Math.round(-1.5), not symmetric rounding"
+    );
+    assert_eq!(
+        wallet.balance, balance,
+        "projection cannot pay the reward again"
+    );
+    assert_eq!(
+        state.observe_activities(
+            1,
+            after,
+            Some(seed.courier_done().ok()),
+            Some(Some(1.)),
+            events.iter()
+        ),
+        Ok(Observed::Duplicate)
+    );
+    let saved = state.capture().unwrap().patch(data.clone()).unwrap();
+    let restored = Seed::read(&saved).unwrap();
+    assert_eq!(restored.tour_done(), Ok(1.));
+    assert_eq!(restored.courier_done(), seed.courier_done());
+    for path in [
+        &["jobs", "done", "taxi"][..],
+        &["jobs", "done", "other"][..],
+        &["jobs", "opaque"][..],
+    ] {
+        assert_eq!(
+            saved.field_raw(path).unwrap().unwrap().get(),
+            data.field_raw(path).unwrap().unwrap().get()
+        );
+    }
+    assert_eq!(
+        state.observe_activities(
+            2,
+            after,
+            Some(seed.courier_done().ok()),
+            Some(Some(2.)),
+            [Event::<Key>::TourDone {
+                paid: 1050.,
+                taxi_rep: 4.
+            }]
+            .iter()
+        ),
+        Err(Error::Invalid)
+    );
+    assert_eq!(state.tour_done(), Some(1.));
+}
+#[test]
 fn real_sealed_runtime_receipts_are_once_only_contiguous_and_scene_bound() {
     let seed = Seed::fresh();
     let mut runtime = NativeMissionRuntime::new(1, seed.progress(), Lang::En).unwrap();

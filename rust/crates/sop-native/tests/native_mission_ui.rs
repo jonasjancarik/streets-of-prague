@@ -81,6 +81,24 @@ impl taxi::Host<u64> for Host {
     fn classic_courier(&mut self) -> Result<(), taxi::Error> {
         Ok(())
     }
+    fn tour_preflight(&mut self) -> Result<(), taxi::Error> {
+        Ok(())
+    }
+    fn sights(&mut self) -> Result<Arc<taxi::Places>, taxi::Error> {
+        taxi::Places::new(
+            [
+                ("Národní divadlo", 500., 0.),
+                ("Karlův most", 800., 0.),
+                ("Rudolfinum", 200., 300.),
+            ]
+            .map(|(name, x, y)| taxi::Place {
+                name: name.into(),
+                x,
+                y,
+            })
+            .to_vec(),
+        )
+    }
     fn courier_walk(&mut self) -> Result<Option<sop_core::foot_courier::Walk>, taxi::Error> {
         Ok(self.walk.take())
     }
@@ -123,8 +141,11 @@ fn offer(a: &str, b: &str) -> taxi::TaxiMission<u64, ()> {
 }
 fn offer_family(a: &str, b: &str, family: taxi::Family) -> taxi::TaxiMission<u64, ()> {
     let mut m = taxi::TaxiMission::new(Default::default()).unwrap();
-    if family == taxi::Family::Courier {
+    if family != taxi::Family::Taxi {
         m.enable_classic_courier_after_stop(0.).unwrap();
+    }
+    if family == taxi::Family::Tour {
+        m.replace_tour_after_stop(Some(0.)).unwrap();
     }
     let mut h = Host::new(a, b);
     assert!(
@@ -141,9 +162,72 @@ fn offer_family(a: &str, b: &str, family: taxi::Family) -> taxi::TaxiMission<u64
         )
         .unwrap()
     );
+    if family == taxi::Family::Tour {
+        m.key(
+            taxi::Key::K,
+            taxi::Input {
+                me: [0., 0.],
+                vehicle: None,
+                car: None,
+                busy: false,
+                allowed: true,
+            },
+            &mut h,
+        )
+        .unwrap();
+    }
     assert_eq!(m.snapshot().state, taxi::State::Offer);
     assert_eq!(m.plan().unwrap().family(), family);
     m
+}
+
+#[test]
+fn tour_uses_source_two_lines_all_five_cards_and_retained_zero_alloc_rows() {
+    let m = offer_family("Újezd", "Anděl", taxi::Family::Tour);
+    let p = m.plan().unwrap();
+    let mut dialog = dialog::State::default();
+    let lease = dialog
+        .play(dialog::Prepared::job(1, p, Lang::Cs).unwrap())
+        .unwrap();
+    assert!(dialog.current_line().unwrap().text.starts_with("Turisti."));
+    dialog.handle(dialog::Key::Enter);
+    assert!(
+        dialog
+            .current_line()
+            .unwrap()
+            .text
+            .contains("Národní divadlo")
+    );
+    assert!(dialog.current_line().unwrap().text.contains("Karlův most"));
+    dialog.handle(dialog::Key::E);
+    assert_eq!(dialog.completion(&lease), Ok(dialog::Completion::Finished));
+    let mut hud = hud::State::default();
+    let mut snapshot = on();
+    snapshot.steps = 6;
+    for step in 0..6 {
+        snapshot.step = Some(step);
+        snapshot.left = if (2..=4).contains(&step) {
+            None
+        } else {
+            Some(100.)
+        };
+        let rows = hud.rows(input(&snapshot, Some(p), Lang::En)).unwrap();
+        fitted(rows);
+        let text = rows.join(" ");
+        assert!(text.contains("Sightseeing tour"));
+        if (2..=4).contains(&step) {
+            assert!(text.contains(&p.tour().unwrap().sights()[step - 2].name));
+            assert!(text.contains("of 3"));
+        }
+    }
+    let before = hud.rebuilds();
+    ALLOCS.with(|a| a.set(Some(0)));
+    for _ in 0..100 {
+        fitted(hud.rows(input(&snapshot, Some(p), Lang::En)).unwrap());
+    }
+    let allocations = ALLOCS.with(|a| a.replace(None)).unwrap();
+    assert_eq!(allocations, 0);
+    assert_eq!(hud.rebuilds(), before);
 }
 fn input<'a>(
     s: &'a taxi::Snapshot<u64>,

@@ -96,6 +96,13 @@ impl Prepared {
         let from = place_name(lang, &plan.from().name);
         let to = place_name(lang, &plan.to().name);
         let foot = plan.pedestrian().is_some();
+        if let Some(tour) = plan.tour() {
+            for at in tour.sights() {
+                if at.name.chars().count() > MAX_NAME || at.name.chars().any(char::is_control) {
+                    return Err(Error::Limit);
+                }
+            }
+        }
         if plan.briefing().len() != if foot { 1 } else { 2 } {
             return Err(Error::Invalid);
         }
@@ -151,6 +158,30 @@ impl Prepared {
                         ),
                     ],
                 ),
+                (Family::Tour, lang) => {
+                    let [a, b, c] = plan
+                        .tour()
+                        .ok_or(Error::Invalid)?
+                        .sights()
+                        .map(|p| place_name(lang, &p.name));
+                    if lang == Lang::Cs {
+                        ("driver","Dispečink taxi",vec![
+                        "Turisti. Platí v eurech a chtějí vidět všechno, aniž by vystoupili.".into(),
+                        format!("Naber je tady: {from}, projeď kolem: {a}, {b} a {c} a vrať je zpátky. Kolem památek pomalu, jestli to půjde."),
+                    ])
+                    } else {
+                        (
+                            "driver",
+                            "Taxi dispatch",
+                            vec![
+                                plan.briefing()[0].into(),
+                                format!(
+                                    "Pick them up at {from}, drive past {a}, {b} and {c}, and bring them back. Slowly past the sights, if you can."
+                                ),
+                            ],
+                        )
+                    }
+                }
             }
         };
         let lines: Vec<_> = lines

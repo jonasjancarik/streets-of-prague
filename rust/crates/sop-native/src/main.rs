@@ -41,6 +41,7 @@ mod native_mission_walk;
 mod native_bag_placement;
 #[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
 mod native_mission_runtime;
+mod native_mission_tour;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
 mod native_mission_dialog;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
@@ -245,6 +246,7 @@ enum Event {
     NavigationMetadataFailed(navigation::MetadataKey, String),
     SignalsReady(native_signals_io::Completed),
     MissionPlacesReady(Result<Arc<sop_core::taxi_mission::Places>, String>),
+    MissionSightsReady(Result<Arc<sop_core::taxi_mission::Places>,String>),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
@@ -485,6 +487,8 @@ struct App {
     city_crowd: Option<native_crowd::NativeCrowd>,
     mission_places: Option<Arc<sop_core::taxi_mission::Places>>,
     mission_places_error: Option<String>,
+    mission_sights:Option<Arc<sop_core::taxi_mission::Places>>,
+    mission_sights_error:Option<String>,
     missions: Option<native_mission_runtime::NativeMissionRuntime>,
     mission_progress: Option<native_mission_progress::State>,
     mission_unavailable: Option<String>,
@@ -2685,7 +2689,7 @@ impl App {
                 self.missions.as_mut(), self.mission_progress.as_mut(), self.city_crowd.as_mut(),
                 self.mission_places.as_ref(), figures,
             ) {
-                native_mission_host::run_with_foot_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                native_mission_host::run_with_activities(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
@@ -2697,7 +2701,7 @@ impl App {
                     allowed:true,
                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
-                },native_mission_host::FootNavigation { navigation:&stream.navigation, coverage:&stream.coverage })?;
+                },native_mission_host::TourResources {sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation { navigation:&stream.navigation, coverage:&stream.coverage }})?;
                 self.mission_updated=true;
             }
             if self.options.cycles {
@@ -2728,7 +2732,7 @@ impl App {
                             if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
                                 self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
                             ) {
-                                native_mission_host::run_with_foot_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                                native_mission_host::run_with_activities(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
@@ -2739,7 +2743,7 @@ impl App {
                                     allowed:true,
                                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
-                                },native_mission_host::FootNavigation { navigation:&stream.navigation, coverage:&stream.coverage }).map_err(|error| {
+                                },native_mission_host::TourResources {sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation { navigation:&stream.navigation, coverage:&stream.coverage }}).map_err(|error| {
                                     tracing::error!(%error,"mission update before body contacts failed");
                                     native_motion_bridge::Error::BeforeContacts
                                 })?;
@@ -4389,6 +4393,9 @@ impl App {
             "ready":self.mission_places.is_some(), "error":self.mission_places_error,
             "places":self.mission_places.as_ref().map(|p|p.items().len()),
             "cpu_bytes":self.mission_places.as_ref().map(|p|p.retained_bytes()),
+            "sights_ready":self.mission_sights.is_some(),"sights_error":self.mission_sights_error,
+            "sights":self.mission_sights.as_ref().map(|p|p.items().len()),
+            "sights_cpu_bytes":self.mission_sights.as_ref().map(|p|p.retained_bytes()),
             "taxi_runtime_available":self.missions.is_some() && self.mission_progress.is_some()})
     }
     fn people_status(&self) -> serde_json::Value {
@@ -4471,8 +4478,8 @@ impl App {
             navigation:&stream.navigation, coverage:&stream.coverage,
         };
         match request {
-            MissionRequest::Run(action) => native_mission_host::run_with_foot_courier(
-                action,runtime,projection,frame,&mut self.progress.wallet,resources,navigation),
+            MissionRequest::Run(action) => native_mission_host::run_with_activities(
+                action,runtime,projection,frame,&mut self.progress.wallet,resources,native_mission_host::TourResources {sights:self.mission_sights.as_ref(),navigation}),
             MissionRequest::Exchange => native_mission_host::exchange_with_courier(
                 runtime,projection,frame,resources,navigation),
         }.map_err(Into::into)
@@ -4884,19 +4891,14 @@ impl App {
         // An unsupported unowned field remains opaque in the source save.
         // Disable this family explicitly rather than inventing a zero counter.
         let courier_done=seed.courier_done().ok();
+        let tour_done=seed.tour_done().ok();
         if let Some(runtime)=&mut self.missions {
-            runtime.replace_progress_with_courier_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done)?;
+            runtime.replace_progress_with_activities_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done)?;
             runtime.set_language(epoch,lang)?;
-            self.mission_progress=Some(if courier_done.is_some() {
-                native_mission_progress::State::new_with_courier(seed,runtime.scope().clone())?
-            } else { native_mission_progress::State::new(seed,runtime.scope().clone()) });
+            self.mission_progress=Some(native_mission_progress::State::new_with_activities(seed,runtime.scope().clone()));
         } else {
-            let runtime=if let Some(done)=courier_done {
-                native_mission_runtime::NativeMissionRuntime::new_with_courier(epoch,seed.progress(),done,lang)?
-            } else { native_mission_runtime::NativeMissionRuntime::new(epoch,seed.progress(),lang)? };
-            self.mission_progress=Some(if courier_done.is_some() {
-                native_mission_progress::State::new_with_courier(seed,runtime.scope().clone())?
-            } else { native_mission_progress::State::new(seed,runtime.scope().clone()) });
+            let runtime=native_mission_runtime::NativeMissionRuntime::new_with_activities(epoch,seed.progress(),courier_done,tour_done,lang)?;
+            self.mission_progress=Some(native_mission_progress::State::new_with_activities(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
         }
         self.mission_unavailable=None;
@@ -6533,6 +6535,7 @@ impl ApplicationHandler<Event> for App {
                 self.ambience.loaded(result.map(|p| *p));
                 self.ambience.attach(self.sound.as_mut());
             }
+            Event::MissionSightsReady(result)=>{match result {Ok(sights)=>self.mission_sights=Some(sights),Err(error)=>self.mission_sights_error=Some(error)}}
             Event::MissionPlacesReady(result) => {
                 match result {
                     Ok(places) => self.mission_places = Some(places),
@@ -7803,6 +7806,8 @@ fn main() -> Result<()> {
                     None
                 };
                 if streamed && prepare_crowd {
+                    let sights=sop_world::mission_places::prepare_sights(&mvp.world.index).map_err(|e|format!("{e:#}"));
+                    let _=loader_proxy.send_event(Event::MissionSightsReady(sights));
                     let begin = Instant::now();
                     let result: Result<Arc<sop_core::taxi_mission::Places>> = async {
                         let raw = assets.inner.read_bounded("lines.json", 16 * 1024 * 1024).await?;
@@ -7966,6 +7971,8 @@ fn main() -> Result<()> {
         city_crowd: None,
         mission_places: None,
         mission_places_error: None,
+        mission_sights:None,
+        mission_sights_error:None,
         missions: None,
         mission_progress: None,
         mission_unavailable: None,

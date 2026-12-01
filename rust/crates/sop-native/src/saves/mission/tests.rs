@@ -40,6 +40,43 @@ fn source_seed_reads_only_owned_fields_and_strips_no_opaque_state() {
     assert_eq!(fresh.standing().saved(Faction::Taxis), None);
 }
 #[test]
+fn optional_tour_counter_keeps_legacy_jobs_and_raw_unsupported_source_fields() {
+    let data = raw()
+        .patched([SavePatch::from_raw(
+            &["jobs", "done", "tour"],
+            r#"{"future":"\udfff"}"#,
+        )])
+        .unwrap();
+    let before = persistence::encode(&data).unwrap();
+    let seed = Seed::read(&data).unwrap();
+    assert_eq!(seed.progress().done, 10.);
+    assert_eq!(seed.courier_done(), Ok(17.));
+    assert_eq!(seed.tour_done(), Err(Unavailable::TourCounter));
+    assert_eq!(persistence::encode(&data).unwrap(), before);
+    let capture = Capture::observed(
+        seed.progress(),
+        seed.standing(),
+        Changed {
+            done: true,
+            ..Changed::default()
+        },
+    )
+    .unwrap();
+    let saved = capture.patch(data.clone()).unwrap();
+    assert_eq!(
+        saved
+            .field_raw(&["jobs", "done", "tour"])
+            .unwrap()
+            .unwrap()
+            .get(),
+        data.field_raw(&["jobs", "done", "tour"])
+            .unwrap()
+            .unwrap()
+            .get()
+    );
+    assert_eq!(Seed::fresh().tour_done(), Ok(0.));
+}
+#[test]
 fn source_readable_unsupported_counters_disable_only_native_missions() {
     for (path, value, expected) in [
         (
@@ -141,6 +178,7 @@ fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot(
         },
         standing,
         Changed {
+            tour_done: false,
             done: true,
             courier_done: false,
             failed: false,
