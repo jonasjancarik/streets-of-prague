@@ -31,9 +31,19 @@ file-transfer write failures remain recorded. The next frozen executable
 `1796118166455-39224`: ordinary timed exit/cancel/remount, Physical driving,
 menu/fresh save reload and GPU recreation. All 11 chase, pedestrian-eye and
 overhead captures were reviewed; seated Eye retains chase. Both processes exit
-cleanly. Live approach/spawn, complete fare, audio and performance acceptance
-remain unproven; no stage is closed. Later road-direction development is outside
-that frozen lifecycle receipt and outside the downloadable preview.
+cleanly. That first lifecycle does not prove approach/spawn, a complete fare,
+audio or performance acceptance; no stage is closed. Later road-direction
+development is outside that frozen receipt and the downloadable preview.
+
+The next `db256cc9…97b4d5` executable (source `2bf0f886`) passes the real
+[Taxi offer/approach/give-up check](rust-native-taxi-integration.md#live-offer-approach-and-give-up)
+at `1796118956202-18152`, followed by its full ordinary owned-body lifecycle.
+It drives the genuine road graph into pickup range, creates the actual supported
+Crowd passenger, retains it through pause, and releases it through Source give-up
+without paying or altering progress. All 16 captures were reviewed; the distant
+cohort view does not qualify nearby passenger appearance. Both processes exit
+cleanly. Complete fare, nearby appearance, audio and performance remain open;
+earlier observer failures are preserved with their causes and corrections.
 
 Reference source: `aeab7ce9d6e1c944ebba6c4ee4b166ca2809d2cf`. At the Stage 3 checkpoint
 `f14cc32f`, `git diff --name-only <reference> HEAD -- src` was empty. Map builds
