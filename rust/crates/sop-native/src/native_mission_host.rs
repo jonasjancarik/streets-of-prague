@@ -27,6 +27,15 @@ pub enum Action {
     Stop,
     Interrupted(bool),
 }
+#[derive(Clone, Copy)]
+pub struct FootNavigation<'a> {
+    pub navigation: &'a crate::navigation::Navigation,
+    pub coverage: &'a sop_world::streaming::Coverage,
+}
+enum Request<'a> {
+    Run(Action, &'a mut Wallet),
+    Exchange,
+}
 pub struct Frame<'a, G, B> {
     pub epoch: u64,
     pub ground: &'a G,
@@ -131,7 +140,14 @@ pub fn run<G: Ground, B: HostBodies>(
     frame: Frame<'_, G, B>,
     wallet: &mut Wallet,
 ) -> Result<bool, Error> {
-    run_impl(action, runtime, progress, frame, wallet, None)
+    run_impl(
+        Request::Run(action, wallet),
+        runtime,
+        progress,
+        frame,
+        None,
+        None,
+    )
 }
 pub struct CourierResources<'a> {
     pub carried: &'a mut sop_core::driving::cycle::bags::Carried,
@@ -152,17 +168,80 @@ pub fn run_with_courier<G: Ground, B: HostBodies>(
         mode: resources.mode,
         pubs_standing: progress.standing().of(crate::saves::mission::Faction::Pubs),
     };
-    run_impl(action, runtime, progress, frame, wallet, Some(&mut courier))
+    run_impl(
+        Request::Run(action, wallet),
+        runtime,
+        progress,
+        frame,
+        Some(&mut courier),
+        None,
+    )
 }
-fn run_impl<G: Ground, B: HostBodies>(
+pub fn run_with_foot_courier<G: Ground, B: HostBodies>(
     action: Action,
     runtime: &mut NativeMissionRuntime,
     progress: &mut native_mission_progress::State,
     frame: Frame<'_, G, B>,
     wallet: &mut Wallet,
-    courier: Option<&mut runtime::Courier<'_>>,
+    resources: CourierResources<'_>,
+    navigation: FootNavigation<'_>,
 ) -> Result<bool, Error> {
+    let mut courier = runtime::Courier {
+        carried: resources.carried,
+        ready: resources.ready,
+        mode: resources.mode,
+        pubs_standing: progress.standing().of(crate::saves::mission::Faction::Pubs),
+    };
+    run_impl(
+        Request::Run(action, wallet),
+        runtime,
+        progress,
+        frame,
+        Some(&mut courier),
+        Some(navigation),
+    )
+}
+pub fn exchange_with_courier<G: Ground, B: HostBodies>(
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+    frame: Frame<'_, G, B>,
+    resources: CourierResources<'_>,
+    navigation: FootNavigation<'_>,
+) -> Result<bool, Error> {
+    let mut courier = runtime::Courier {
+        carried: resources.carried,
+        ready: resources.ready,
+        mode: resources.mode,
+        pubs_standing: progress.standing().of(crate::saves::mission::Faction::Pubs),
+    };
+    run_impl(
+        Request::Exchange,
+        runtime,
+        progress,
+        frame,
+        Some(&mut courier),
+        Some(navigation),
+    )
+}
+fn run_impl<G: Ground, B: HostBodies>(
+    request: Request<'_>,
+    runtime: &mut NativeMissionRuntime,
+    progress: &mut native_mission_progress::State,
+    frame: Frame<'_, G, B>,
+    courier: Option<&mut runtime::Courier<'_>>,
+    navigation: Option<FootNavigation<'_>>,
+) -> Result<bool, Error> {
+    if navigation.is_some_and(|n| !std::ptr::eq(frame.graph, &n.navigation.walk)) {
+        return Err(Error::Mission(mission::Error::Invalid(
+            "foreign foot navigation graph",
+        )));
+    }
     let game = frame.bodies.game();
+    let foot = navigation.map(|n| runtime::Foot {
+        navigation: n.navigation,
+        coverage: n.coverage,
+        game,
+    });
     let me = if game.driving {
         [game.car.x, game.car.y]
     } else {
@@ -217,21 +296,43 @@ fn run_impl<G: Ground, B: HostBodies>(
         places: frame.places,
         cargo: &mut cargo,
     };
-    let result = match (action, courier) {
-        (Action::Update(dt), Some(c)) => runtime
-            .update_with_courier(dt, &mut context, wallet, c)
-            .map(|()| false),
-        (Action::Key(key), Some(c)) => runtime.key_with_courier(key, &mut context, c),
-        (Action::Stop, Some(c)) => runtime.stop_with_courier(&mut context, c).map(|()| false),
-        (Action::Interrupted(wasted), Some(c)) => runtime
-            .interrupted_with_courier(&mut context, wasted, c)
-            .map(|()| false),
-        (Action::Update(dt), None) => runtime.update(dt, &mut context, wallet).map(|()| false),
-        (Action::Key(key), None) => runtime.key(key, &mut context),
-        (Action::Stop, None) => runtime.stop(&mut context).map(|()| false),
-        (Action::Interrupted(wasted), None) => {
-            runtime.interrupted(&mut context, wasted).map(|()| false)
-        }
+    let result = match request {
+        Request::Exchange => match (courier, foot) {
+            (Some(c), Some(f)) => runtime.exchange_with_courier(&mut context, c, f),
+            _ => Err(mission::Error::Unready("actual foot exchange resources")),
+        },
+        Request::Run(action, wallet) => match (action, courier, foot) {
+            (Action::Update(dt), Some(c), Some(f)) => runtime
+                .update_with_foot_courier(dt, &mut context, wallet, c, f)
+                .map(|()| false),
+            (Action::Key(key), Some(c), Some(f)) => {
+                runtime.key_with_foot_courier(key, &mut context, c, f)
+            }
+            (Action::Stop, Some(c), Some(f)) => runtime
+                .stop_with_foot_courier(&mut context, c, f)
+                .map(|()| false),
+            (Action::Interrupted(wasted), Some(c), Some(f)) => runtime
+                .interrupted_with_foot_courier(&mut context, wasted, c, f)
+                .map(|()| false),
+            (Action::Update(dt), Some(c), None) => runtime
+                .update_with_courier(dt, &mut context, wallet, c)
+                .map(|()| false),
+            (Action::Key(key), Some(c), None) => runtime.key_with_courier(key, &mut context, c),
+            (Action::Stop, Some(c), None) => {
+                runtime.stop_with_courier(&mut context, c).map(|()| false)
+            }
+            (Action::Interrupted(wasted), Some(c), None) => runtime
+                .interrupted_with_courier(&mut context, wasted, c)
+                .map(|()| false),
+            (Action::Update(dt), None, _) => {
+                runtime.update(dt, &mut context, wallet).map(|()| false)
+            }
+            (Action::Key(key), None, _) => runtime.key(key, &mut context),
+            (Action::Stop, None, _) => runtime.stop(&mut context).map(|()| false),
+            (Action::Interrupted(wasted), None, _) => {
+                runtime.interrupted(&mut context, wasted).map(|()| false)
+            }
+        },
     };
     observe(runtime, progress)?;
     result.map_err(Error::Mission)

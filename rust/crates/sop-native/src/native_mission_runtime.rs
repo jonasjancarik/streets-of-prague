@@ -2,7 +2,9 @@
 //! still separate. No runtime fallback invents a car, passenger or cargo state.
 use crate::{
     native_crowd::NativeCrowd,
-    native_mission_dialog as dialog, native_mission_hud as hud,
+    native_mission_dialog as dialog,
+    native_mission_handoff::{self as handoff, Availability, NativeMissionHandoff},
+    native_mission_hud as hud,
     native_mission_passenger::{self as passenger, ActualCar, NativeMissionPassenger, RenderReady},
     native_motion::Key,
 };
@@ -12,7 +14,7 @@ use sop_core::{
     driving::cycle::bags::{BagColour, Carried},
     money::{MoneyEvent, Wallet},
     network::WalkGraph,
-    play::Ground,
+    play::{Game, Ground},
     taxi_mission::{
         self as core, Error, Event as CoreEvent, Host, Input, Outcome, PassengerStep, Places, Plan,
         Progress, Snapshot, State, Vehicle,
@@ -38,6 +40,12 @@ pub struct Courier<'a> {
     pub ready: &'a mut dyn CarryReady,
     pub mode: CourierMode,
     pub pubs_standing: f64,
+}
+#[derive(Clone, Copy)]
+pub struct Foot<'a> {
+    pub navigation: &'a crate::navigation::Navigation,
+    pub coverage: &'a sop_world::streaming::Coverage,
+    pub game: &'a Game,
 }
 #[derive(Clone, Debug)]
 pub struct Scope(Arc<()>);
@@ -141,12 +149,26 @@ impl<G> Context<'_, G> {
             render: self.render,
         }
     }
+    fn handoff<'a>(&'a mut self, game: &'a Game) -> handoff::Context<'a, G> {
+        handoff::Context {
+            graph: self.graph,
+            ground: self.ground,
+            crowd: self.crowd,
+            game,
+            busy: self.busy,
+            wardrobe: self.wardrobe,
+            random: self.random,
+            render: self.render,
+            protected: self.protected_ejections,
+        }
+    }
 }
 #[derive(Clone, Copy)]
 struct View {
     me: [f64; 2],
     busy: bool,
     target: Option<[f64; 2]>,
+    handoff: Option<Availability>,
 }
 pub struct NativeMissionRuntime {
     epoch: u64,
@@ -156,6 +178,7 @@ pub struct NativeMissionRuntime {
     events: Vec<RuntimeEvent>,
     scheduler: core::TaxiMission<Key, dialog::Lease>,
     passenger: NativeMissionPassenger,
+    handoff: NativeMissionHandoff,
     dialog: dialog::State,
     hud: hud::State,
     prepared: Option<dialog::Prepared>,
@@ -188,6 +211,15 @@ fn active_step(s: Snapshot<Key>) -> Option<PassengerStep> {
         Some(PassengerStep::Dropoff)
     }
 }
+fn prompt(availability: Option<Availability>) -> Option<hud::Handoff> {
+    availability.filter(|a| a.near && !a.exchanged).map(|a| {
+        if a.pickup {
+            hud::Handoff::TakeParcel
+        } else {
+            hud::Handoff::HandOverParcel
+        }
+    })
+}
 impl NativeMissionRuntime {
     pub fn new_with_courier(
         epoch: u64,
@@ -217,6 +249,7 @@ impl NativeMissionRuntime {
             events,
             scheduler: core::TaxiMission::new(progress)?,
             passenger: NativeMissionPassenger::new(),
+            handoff: NativeMissionHandoff::new(),
             dialog: Default::default(),
             hud: Default::default(),
             prepared: None,
@@ -248,6 +281,36 @@ impl NativeMissionRuntime {
     }
     pub fn plan(&self) -> Option<&Plan> {
         self.scheduler.plan()
+    }
+    pub fn owns_handoff(&self) -> bool {
+        self.handoff.owns()
+    }
+    pub fn has_pedestrian_handoff(&self) -> bool {
+        active_step(self.snapshot()).is_some()
+            && self.plan().is_some_and(|p| p.pedestrian().is_some())
+    }
+    pub fn handoff_available(
+        &self,
+        game: &Game,
+        ground: &impl Ground,
+        crowd: &NativeCrowd,
+    ) -> Result<Option<Availability>, Error> {
+        let (Some(step), Some(plan)) = (active_step(self.snapshot()), self.plan()) else {
+            return Ok(None);
+        };
+        if plan.pedestrian().is_none() {
+            return Ok(None);
+        }
+        self.handoff
+            .availability(
+                step,
+                plan,
+                game,
+                ground,
+                crowd,
+                game.paused || self.dialog.active() || self.view.is_some_and(|v| v.busy),
+            )
+            .map(Some)
     }
     pub fn fault(&self) -> Option<Error> {
         self.fault
@@ -348,7 +411,7 @@ impl NativeMissionRuntime {
         c: &mut Context<'_, G>,
         wallet: &mut Wallet,
     ) -> Result<(), Error> {
-        self.update_impl(dt, c, wallet, None)
+        self.update_impl(dt, c, wallet, None, None)
     }
     pub fn update_with_courier<G: Ground>(
         &mut self,
@@ -357,7 +420,25 @@ impl NativeMissionRuntime {
         wallet: &mut Wallet,
         courier: &mut Courier<'_>,
     ) -> Result<(), Error> {
-        self.update_impl(dt, c, wallet, Some(courier))
+        self.update_impl(dt, c, wallet, Some(courier), None)
+    }
+    pub fn update_with_foot_courier<G: Ground>(
+        &mut self,
+        dt: f64,
+        c: &mut Context<'_, G>,
+        wallet: &mut Wallet,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+    ) -> Result<(), Error> {
+        self.update_impl(dt, c, wallet, Some(courier), Some(foot))
+    }
+    fn require_foot(&self, present: bool) -> Result<(), Error> {
+        if !present
+            && (self.handoff.owns() || self.plan().is_some_and(|p| p.pedestrian().is_some()))
+        {
+            return Err(Error::Unready("actual pedestrian Courier frame/navigation"));
+        }
+        Ok(())
     }
     fn require_courier(&self, present: bool) -> Result<(), Error> {
         if !present
@@ -377,11 +458,13 @@ impl NativeMissionRuntime {
         c: &mut Context<'_, G>,
         wallet: &mut Wallet,
         courier: Option<&mut Courier<'_>>,
+        foot: Option<Foot<'_>>,
     ) -> Result<(), Error> {
         if !dt.is_finite() || dt < 0. || dt > 0.1 {
             return Err(Error::Invalid("mission actual dt"));
         }
         self.require_courier(courier.is_some())?;
+        self.require_foot(foot.is_some())?;
         self.begin(c)?;
         let input = c.input();
         let mut earn = None;
@@ -389,6 +472,9 @@ impl NativeMissionRuntime {
             let mut host = Adapter {
                 context: c,
                 passenger: &mut self.passenger,
+                handoff: &mut self.handoff,
+                foot,
+                foot_prepared: None,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
                 lang: self.lang,
@@ -398,14 +484,14 @@ impl NativeMissionRuntime {
             };
             self.scheduler.update(dt, input, &mut host, wallet)
         };
-        self.finish(c, result, earn)
+        self.finish(c, result, earn, foot)
     }
     pub fn key<G: Ground>(
         &mut self,
         key: core::Key,
         c: &mut Context<'_, G>,
     ) -> Result<bool, Error> {
-        self.key_impl(key, c, None)
+        self.key_impl(key, c, None, None)
     }
     pub fn key_with_courier<G: Ground>(
         &mut self,
@@ -413,20 +499,41 @@ impl NativeMissionRuntime {
         c: &mut Context<'_, G>,
         courier: &mut Courier<'_>,
     ) -> Result<bool, Error> {
-        self.key_impl(key, c, Some(courier))
+        self.key_impl(key, c, Some(courier), None)
+    }
+    pub fn key_with_foot_courier<G: Ground>(
+        &mut self,
+        key: core::Key,
+        c: &mut Context<'_, G>,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+    ) -> Result<bool, Error> {
+        self.key_impl(key, c, Some(courier), Some(foot))
     }
     fn key_impl<G: Ground>(
         &mut self,
         key: core::Key,
         c: &mut Context<'_, G>,
         courier: Option<&mut Courier<'_>>,
+        foot: Option<Foot<'_>>,
     ) -> Result<bool, Error> {
         self.require_courier(courier.is_some())?;
+        self.require_foot(foot.is_some())?;
+        if key == core::Key::J
+            && self.snapshot().state == State::On
+            && self.snapshot().sure > 0.
+            && self.handoff.owns()
+        {
+            let game = foot
+                .ok_or(Error::Unready("actual handoff cleanup frame"))?
+                .game;
+            self.handoff.preflight_end(&mut c.handoff(game))?;
+        }
         self.begin(c)?;
         if self.dialog.active() {
             self.dialog.handle(dialog::Key::Other);
             // No Core call happened: do not replay its preceding owned batch.
-            return self.refresh(c).map(|_| true);
+            return self.refresh(c, foot).map(|_| true);
         }
         let input = c.input();
         let mut earn = None;
@@ -434,6 +541,9 @@ impl NativeMissionRuntime {
             let mut host = Adapter {
                 context: c,
                 passenger: &mut self.passenger,
+                handoff: &mut self.handoff,
+                foot,
+                foot_prepared: None,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
                 lang: self.lang,
@@ -444,25 +554,85 @@ impl NativeMissionRuntime {
             self.scheduler.key(key, input, &mut host)
         };
         let consumed = result.as_ref().copied().unwrap_or(false);
-        self.finish(c, result.map(|_| ()), earn)?;
+        self.finish(c, result.map(|_| ()), earn, foot)?;
         Ok(consumed)
     }
+    pub fn exchange_with_courier<G: Ground>(
+        &mut self,
+        c: &mut Context<'_, G>,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+    ) -> Result<bool, Error> {
+        self.check(c.epoch)?;
+        let Some(step) = active_step(self.snapshot()) else {
+            return Ok(false);
+        };
+        let Some(plan) = self.scheduler.plan().filter(|p| p.pedestrian().is_some()) else {
+            return Ok(false);
+        };
+        if !self
+            .handoff
+            .availability(step, plan, foot.game, c.ground, c.crowd, c.busy)?
+            .near
+        {
+            return Ok(false);
+        }
+        let run = self
+            .run
+            .ok_or(Error::Invalid("active handoff run absent"))?;
+        self.begin(c)?;
+        let before = self.handoff.exchanged(step);
+        let mut result = {
+            let plan = self
+                .scheduler
+                .plan()
+                .ok_or(Error::Invalid("active handoff plan absent"))?;
+            self.handoff
+                .exchange(run, step, plan, &mut c.handoff(foot.game), courier.carried)
+        };
+        if self.handoff.exchanged(step) != before {
+            self.events.push(RuntimeEvent::Carry {
+                carried: courier.carried.carried(),
+                parcel: courier.carried.parcel(),
+                back: courier.carried.back(),
+            });
+        }
+        // E did not call Core: never copy/replay its preceding event batch.
+        if let Err(error) = self.refresh(c, Some(foot))
+            && result.is_ok()
+        {
+            result = Err(error);
+        }
+        self.last_error = result.as_ref().err().copied();
+        if let Some(error) = self.last_error {
+            self.fault = Some(error);
+        }
+        result
+    }
     pub fn stop<G: Ground>(&mut self, c: &mut Context<'_, G>) -> Result<(), Error> {
-        self.end(c, None, None)
+        self.end(c, None, None, None)
     }
     pub fn stop_with_courier<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         courier: &mut Courier<'_>,
     ) -> Result<(), Error> {
-        self.end(c, None, Some(courier))
+        self.end(c, None, Some(courier), None)
+    }
+    pub fn stop_with_foot_courier<G: Ground>(
+        &mut self,
+        c: &mut Context<'_, G>,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+    ) -> Result<(), Error> {
+        self.end(c, None, Some(courier), Some(foot))
     }
     pub fn interrupted<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         wasted: bool,
     ) -> Result<(), Error> {
-        self.end(c, Some(wasted), None)
+        self.end(c, Some(wasted), None, None)
     }
     pub fn interrupted_with_courier<G: Ground>(
         &mut self,
@@ -470,21 +640,41 @@ impl NativeMissionRuntime {
         wasted: bool,
         courier: &mut Courier<'_>,
     ) -> Result<(), Error> {
-        self.end(c, Some(wasted), Some(courier))
+        self.end(c, Some(wasted), Some(courier), None)
+    }
+    pub fn interrupted_with_foot_courier<G: Ground>(
+        &mut self,
+        c: &mut Context<'_, G>,
+        wasted: bool,
+        courier: &mut Courier<'_>,
+        foot: Foot<'_>,
+    ) -> Result<(), Error> {
+        self.end(c, Some(wasted), Some(courier), Some(foot))
     }
     fn end<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         interrupted: Option<bool>,
         courier: Option<&mut Courier<'_>>,
+        foot: Option<Foot<'_>>,
     ) -> Result<(), Error> {
         self.require_courier(courier.is_some())?;
+        self.require_foot(foot.is_some())?;
+        if self.handoff.owns() {
+            let game = foot
+                .ok_or(Error::Unready("actual handoff cleanup frame"))?
+                .game;
+            self.handoff.preflight_end(&mut c.handoff(game))?;
+        }
         self.begin(c)?;
         let mut earn = None;
         let result = {
             let mut host = Adapter {
                 context: c,
                 passenger: &mut self.passenger,
+                handoff: &mut self.handoff,
+                foot,
+                foot_prepared: None,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
                 lang: self.lang,
@@ -498,13 +688,14 @@ impl NativeMissionRuntime {
                 self.scheduler.stop(&mut host)
             }
         };
-        self.finish(c, result, earn)
+        self.finish(c, result, earn, foot)
     }
     fn finish<G: Ground>(
         &mut self,
         c: &mut Context<'_, G>,
         mut result: Result<(), Error>,
         mut earn: Option<RuntimeEvent>,
+        foot: Option<Foot<'_>>,
     ) -> Result<(), Error> {
         // Core Cargo occurs before Wallet.onEarn, even though its owned records
         // are borrowed after return. Insert the actual synchronous receipt at
@@ -538,12 +729,15 @@ impl NativeMissionRuntime {
             result = self.passenger.release(c.crowd);
         }
         if self.scheduler.snapshot().state != State::On {
+            if result.is_ok() && self.handoff.owns() {
+                result = self.handoff.release(c.crowd);
+            }
             self.run = None;
         }
         if self.scheduler.snapshot().note_left <= 0. {
             self.note = None
         }
-        if let Err(e) = self.refresh(c)
+        if let Err(e) = self.refresh(c, foot)
             && result.is_ok()
         {
             result = Err(e)
@@ -552,13 +746,18 @@ impl NativeMissionRuntime {
         if let Some(e) = self.last_error
             && (!matches!(e, Error::Unready(_))
                 || self.scheduler.fault().is_some()
-                || self.passenger.fault().is_some())
+                || self.passenger.fault().is_some()
+                || self.handoff.owns() && self.snapshot().state != State::On)
         {
             self.fault = Some(e)
         }
         result
     }
-    fn refresh<G: Ground>(&mut self, c: &Context<'_, G>) -> Result<(), Error> {
+    fn refresh<G: Ground>(
+        &mut self,
+        c: &Context<'_, G>,
+        foot: Option<Foot<'_>>,
+    ) -> Result<(), Error> {
         let target = if let (Some(step), Some(plan)) = (active_step(self.snapshot()), self.plan()) {
             if plan.family() == core::Family::Courier {
                 let p = if step == PassengerStep::Pickup {
@@ -577,6 +776,19 @@ impl NativeMissionRuntime {
             me: c.me,
             busy: c.busy,
             target,
+            handoff: if let (Some(step), Some(plan)) = (active_step(self.snapshot()), self.plan()) {
+                if plan.pedestrian().is_some() {
+                    let foot = foot.ok_or(Error::Unready("actual handoff frame"))?;
+                    Some(
+                        self.handoff
+                            .availability(step, plan, foot.game, c.ground, c.crowd, c.busy)?,
+                    )
+                } else {
+                    None
+                }
+            } else {
+                None
+            },
         });
         let s = self.snapshot();
         self.hud
@@ -588,7 +800,7 @@ impl NativeMissionRuntime {
                 target,
                 busy: c.busy,
                 note: self.note,
-                handoff: None,
+                handoff: prompt(self.view.and_then(|v| v.handoff)),
             })
             .map_err(ui)?;
         Ok(())
@@ -607,7 +819,7 @@ impl NativeMissionRuntime {
                 target: v.target,
                 busy: v.busy,
                 note: self.note,
-                handoff: None,
+                handoff: prompt(v.handoff),
             })
             .map_err(ui)
     }
@@ -640,6 +852,7 @@ impl NativeMissionRuntime {
         if next_epoch <= epoch
             || self.snapshot().state != State::Idle
             || self.passenger.reserved()
+            || self.handoff.owns()
             || self.dialog.active()
         {
             return Err(Error::Invalid(
@@ -663,6 +876,7 @@ impl NativeMissionRuntime {
         self.last_error = None;
         self.run = None;
         self.prepared = None;
+        self.handoff = NativeMissionHandoff::new();
         // Source stop has already cleared the target. Keep its actual sampled
         // view for an existing completion note until the next real frame; no
         // new player position or timer is invented at the reset boundary.
@@ -700,7 +914,11 @@ impl NativeMissionRuntime {
         courier_done: Option<f64>,
     ) -> Result<(), Error> {
         self.check(epoch)?;
-        if next_epoch < epoch || self.passenger.reserved() || self.dialog.active() {
+        if next_epoch < epoch
+            || self.passenger.reserved()
+            || self.handoff.owns()
+            || self.dialog.active()
+        {
             return Err(Error::Invalid(
                 "mission import requires complete source stop",
             ));
@@ -718,6 +936,7 @@ impl NativeMissionRuntime {
         self.awaiting = false;
         self.last_error = None;
         self.run = None;
+        self.handoff = NativeMissionHandoff::new();
         Ok(())
     }
     /// Whole scene replacement only, including a fused old source execution.
@@ -732,6 +951,7 @@ impl NativeMissionRuntime {
             ));
         }
         self.passenger.reset_epoch(crowd)?;
+        self.handoff.reset_epoch(crowd)?;
         self.dialog = Default::default();
         self.prepared = None;
         self.view = None;
@@ -749,12 +969,14 @@ impl NativeMissionRuntime {
         let plan = self.plan().map(|v| serde_json::json!({
             "from":{"name":v.from().name,"x":v.from().x,"y":v.from().y},
             "to":{"name":v.to().name,"x":v.to().x,"y":v.to().y},
-            "pay":v.pay,"bonus":v.bonus,"pickup_limit":v.pickup_limit,"dropoff_limit":v.dropoff_limit
+            "pay":v.pay,"bonus":v.bonus,"pickup_limit":v.pickup_limit,"dropoff_limit":v.dropoff_limit,
+            "recipe":if v.pedestrian().is_some(){"pedestrian"}else{"classic"},
+            "distance":v.pedestrian().map(|walk|walk.distance())
         }));
         let current_line = self
             .current_line()
             .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text}));
-        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
+        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
     }
 }
 fn error_status(e: Error) -> serde_json::Value {
@@ -769,6 +991,9 @@ fn error_status(e: Error) -> serde_json::Value {
 struct Adapter<'a, 'b, 'c, G> {
     context: &'a mut Context<'b, G>,
     passenger: &'a mut NativeMissionPassenger,
+    handoff: &'a mut NativeMissionHandoff,
+    foot: Option<Foot<'a>>,
+    foot_prepared: Option<crate::native_foot_courier::Prepared<'a, G>>,
     dialog: &'a mut dialog::State,
     prepared: &'a mut Option<dialog::Prepared>,
     lang: Lang,
@@ -818,10 +1043,87 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             .courier
             .as_ref()
             .ok_or(Error::Unready("classic courier inputs"))?;
-        if c.mode == CourierMode::SourceFootEye {
-            return Err(Error::Unready("Source pedestrian Eye courier handoff"));
+        if c.mode == CourierMode::SourceFootEye && self.foot_prepared.is_none() {
+            let foot = self
+                .foot
+                .ok_or(Error::Unready("Source pedestrian Eye courier handoff"))?;
+            // Core invokes this family seam before changing its definition
+            // turn. Missing owners must be refused here, before any RNG.
+            self.foot_prepared = Some(crate::native_foot_courier::prepare(
+                foot.navigation,
+                foot.coverage,
+                self.context.ground,
+                foot.game,
+            )?);
         }
         Ok(())
+    }
+    fn courier_walk(&mut self) -> Result<Option<sop_core::foot_courier::Walk>, Error> {
+        let courier = self
+            .courier
+            .as_ref()
+            .ok_or(Error::Unready("actual Courier inputs"))?;
+        if courier.mode == CourierMode::Classic {
+            return Ok(None);
+        }
+        self.foot_prepared
+            .take()
+            .ok_or(Error::Unready("foot Courier pre-key snapshot"))?
+            .plan(self.context.random)
+    }
+    fn courier_outcome(
+        &mut self,
+        run: u64,
+        step: PassengerStep,
+        plan: &Plan,
+    ) -> Result<Outcome<Key>, Error> {
+        if plan.pedestrian().is_some() {
+            let game = self
+                .foot
+                .ok_or(Error::Unready("actual handoff frame"))?
+                .game;
+            self.handoff
+                .tick(run, step, plan, &mut self.context.handoff(game))
+        } else {
+            self.courier_tick(run, step, plan).map(|done| {
+                if done {
+                    Outcome::Done { cargo: None }
+                } else {
+                    Outcome::Pending
+                }
+            })
+        }
+    }
+    fn courier_plan_end(
+        &mut self,
+        run: u64,
+        step: PassengerStep,
+        plan: &Plan,
+    ) -> Result<(), Error> {
+        if plan.pedestrian().is_none() {
+            return self.courier_end(run, step);
+        }
+        let game = self
+            .foot
+            .ok_or(Error::Unready("actual handoff cleanup frame"))?
+            .game;
+        let courier = self
+            .courier
+            .as_mut()
+            .ok_or(Error::Unready("shared parcel owner"))?;
+        let callback = step == PassengerStep::Pickup && self.handoff.exchanged(step);
+        let before = *courier.carried;
+        let result =
+            self.handoff
+                .end_step(run, step, &mut self.context.handoff(game), courier.carried);
+        if (result.is_ok() && callback) || *courier.carried != before {
+            self.events.push(RuntimeEvent::Carry {
+                carried: courier.carried.carried(),
+                parcel: courier.carried.parcel(),
+                back: courier.carried.back(),
+            });
+        }
+        result
     }
     fn courier_tick(&mut self, _run: u64, step: PassengerStep, plan: &Plan) -> Result<bool, Error> {
         let spot = if step == PassengerStep::Pickup {
@@ -849,14 +1151,20 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
         self.dialog.preflight_play().map_err(ui)?;
         let prepared = dialog::Prepared::job_text(plan, self.lang).map_err(ui)?;
         if plan.family() == core::Family::Courier {
-            // The private Core Plan was already prepared through the genuine
-            // classic branch. A later view/vehicle change must not reinterpret
-            // that frozen recipe as a new pedestrian Eye/handParcel plan.
+            // The private recipe survives later view/vehicle changes.
             self.courier
                 .as_mut()
                 .ok_or(Error::Unready("shared carried owner"))?
                 .ready
                 .preflight(BagColour::Parcel)?;
+            if plan.pedestrian().is_some() {
+                let game = self
+                    .foot
+                    .ok_or(Error::Unready("actual handoff admission frame"))?
+                    .game;
+                self.handoff
+                    .reserve(plan, &mut self.context.handoff(game))?;
+            }
             *self.prepared = briefing.then_some(prepared);
             return Ok(());
         }
@@ -879,13 +1187,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
         plan: &Plan,
         lines: &[&str],
     ) -> Result<Self::Dialog, Error> {
-        if lines
-            != if plan.family() == core::Family::Taxi {
-                core::BRIEFING
-            } else {
-                core::COURIER_BRIEFING
-            }
-        {
+        if lines != plan.briefing() {
             return Err(Error::Invalid("foreign source briefing"));
         }
         let prepared = self

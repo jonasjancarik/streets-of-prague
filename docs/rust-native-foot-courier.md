@@ -119,6 +119,37 @@ support after actual random draws is a partial-effect Invalid error, avoiding a
 silent retry/reroll. These are NativeKnown support/collision checks, not a claim
 of complete Source effective-ground/fence/country parity.
 
+## Connected runtime, awaiting ordinary-play qualification
+
+Main now uses the full foot-aware host in all three mission update/action paths,
+including the before-contact hook and CPU fallback. A single shared frame also
+handles ordinary E before bag/car selection. Only a genuinely eligible contact
+consumes E; it changes the same parcel overlay, releases the same actor and
+publishes/acknowledges its own sealed receipt. It never copies the preceding
+Core event batch or pays directly. The next ordinary mission tick advances.
+
+The actual availability result drives HUD prompts and diagnostic status. Scene
+stop includes retained cleanup ownership even when the scheduler is idle.
+Normal Stop and confirmed give-up preflight a pending constructor before Core
+mutation; actual end still owns release. Private model-identity admission lets
+accepted contacts use authenticated CPU pictures across GPU absence while new
+admission keeps its real renderer/capacity checks. Save import and scope changes
+retain the existing progress/standing receipt owner and clear obsolete witnesses.
+
+Planning preparation now ends before its first RNG draw, during Core's pre-key
+family seam. The per-call snapshot retains the actual start, name index and
+budget leases once. Missing data therefore refuses before definition-turn
+mutation; a completed null still permits the Source classic fallback. A focused
+assembled regression proves repeated missing graph requests consume no RNG,
+leave Core unfaulted and do not manufacture E receipts; later genuine requests
+remain usable. Existing classic Courier and Taxi receipt regressions, strict
+native all-target Clippy and shared App/Render Wasm checks pass. The release
+build and first live sender/recipient exchange remain unqualified at this point.
+
+The current custom Physical solver remains the interim baseline under the new
+Rapier R1/R2 decision. This gameplay/ownership integration adds no replacement
+rigid-body solver and claims no new physics, audio or performance acceptance.
+
 For native ordinary J, call `prepare` from Core's existing pre-key family
 preflight and retain its non-Clone `Prepared` only within that synchronous key
 call. It pins the actual graph/support owners, name index and bounded candidate,

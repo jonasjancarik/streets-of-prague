@@ -34,6 +34,8 @@ mod native_mission_passenger;
 #[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
 mod native_mission_ready;
 mod native_mission_carry;
+mod native_mission_handoff;
+mod native_foot_courier;
 mod native_mission_walk;
 mod native_bag_placement;
 #[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
@@ -372,6 +374,10 @@ impl Gpu {
             ..Default::default()
         }))
     }
+}
+enum MissionRequest {
+    Run(native_mission_host::Action),
+    Exchange,
 }
 struct App {
     options: Options,
@@ -723,6 +729,10 @@ impl App {
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         self.flush_controlled_return()?;
+        if self.missions.as_ref().is_some_and(|runtime|runtime.has_pedestrian_handoff())
+            && self.mission_request(MissionRequest::Exchange)? {
+            return Ok(true);
+        }
         if self.player_vehicle.city_id().is_some() && self.game.car.four_wheel().is_some() {
             let mvp = self.mvp.as_ref().context("world is preparing")?;
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -2665,7 +2675,7 @@ impl App {
                 self.missions.as_mut(), self.mission_progress.as_mut(), self.city_crowd.as_mut(),
                 self.mission_places.as_ref(), figures,
             ) {
-                native_mission_host::run_with_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                native_mission_host::run_with_foot_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
@@ -2677,7 +2687,7 @@ impl App {
                     allowed:true,
                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
-                })?;
+                },native_mission_host::FootNavigation { navigation:&stream.navigation, coverage:&stream.coverage })?;
                 self.mission_updated=true;
             }
             if self.options.cycles {
@@ -2708,7 +2718,7 @@ impl App {
                             if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
                                 self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
                             ) {
-                                native_mission_host::run_with_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                                native_mission_host::run_with_foot_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
@@ -2719,7 +2729,7 @@ impl App {
                                     allowed:true,
                                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
-                                }).map_err(|error| {
+                                },native_mission_host::FootNavigation { navigation:&stream.navigation, coverage:&stream.coverage }).map_err(|error| {
                                     tracing::error!(%error,"mission update before body contacts failed");
                                     native_motion_bridge::Error::BeforeContacts
                                 })?;
@@ -4410,6 +4420,9 @@ impl App {
             "progress":self.mission_progress.as_ref().map(|p|p.status())})
     }
     fn mission_action(&mut self, action:native_mission_host::Action) -> Result<bool> {
+        self.mission_request(MissionRequest::Run(action))
+    }
+    fn mission_request(&mut self, request:MissionRequest) -> Result<bool> {
         let mvp = self.mvp.as_ref().context("mission world is preparing")?;
         let stream = self.streaming.as_ref().context("missions need streamed streets")?;
         let gpu = self.gpu.as_ref();
@@ -4433,14 +4446,24 @@ impl App {
             self.options.cycles || self.options.traffic && self.near_traffic_source.is_some(),
         );
         let bodies = self.player_vehicle.bodies(&mut self.game);
-        native_mission_host::run_with_courier(action,runtime,projection,native_mission_host::Frame {
+        let frame = native_mission_host::Frame {
             epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
             crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
             random:&mut ||self.random.draw(), busy, allowed:true,
-        },&mut self.progress.wallet,native_mission_host::CourierResources {
+        };
+        let resources = native_mission_host::CourierResources {
             carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
-        }).map_err(Into::into)
+        };
+        let navigation = native_mission_host::FootNavigation {
+            navigation:&stream.navigation, coverage:&stream.coverage,
+        };
+        match request {
+            MissionRequest::Run(action) => native_mission_host::run_with_foot_courier(
+                action,runtime,projection,frame,&mut self.progress.wallet,resources,navigation),
+            MissionRequest::Exchange => native_mission_host::exchange_with_courier(
+                runtime,projection,frame,resources,navigation),
+        }.map_err(Into::into)
     }
     fn key_controls(&mut self) {
         self.input = Controls {
@@ -4467,8 +4490,8 @@ impl App {
             return self.mission_dialog_key(native_mission_dialog::Key::Enter);
         }
         // Unknown courier progress keeps the legacy Taxi-only admission. The
-        // full host separately refuses Source Foot-Eye hand-offs and every
-        // unported job definition before accepting a new plan.
+        // full host proves actual pedestrian resources separately and refuses
+        // every unported job definition before accepting a new plan.
         if self.missions.as_ref().is_some_and(|m|m.snapshot().state==sop_core::taxi_mission::State::Idle)
             && !(self.game.driving && self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Taxi))
             && self.missions.as_ref().is_none_or(|m|m.courier_done().is_none()) {
@@ -4481,7 +4504,8 @@ impl App {
         }))
     }
     fn stop_missions_for_scene(&mut self) -> Result<()> {
-        if self.missions.as_ref().is_some_and(|m|m.snapshot().state != sop_core::taxi_mission::State::Idle || m.dialog_active()) {
+        if self.missions.as_ref().is_some_and(|m|m.snapshot().state != sop_core::taxi_mission::State::Idle
+            || m.dialog_active() || m.owns_handoff()) {
             self.mission_action(native_mission_host::Action::Stop)?;
         }
         Ok(())
@@ -4890,7 +4914,6 @@ impl App {
             let taxi = self.game.driving && self.game.car.four_wheel()
                 .is_some_and(|car|car.class==sop_core::vehicle::FourWheelClass::Taxi);
             taxi || runtime.courier_done().is_some()
-                && native_mission_carry::mode(&self.game)==native_mission_runtime::CourierMode::Classic
                 && (self.options.cycles || self.options.traffic && self.near_traffic_source.is_some())
                 && self.cycle_contacts.as_ref().is_some_and(|contacts|contacts.bag_interaction_ready())
                 && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.ground_bags_ready())

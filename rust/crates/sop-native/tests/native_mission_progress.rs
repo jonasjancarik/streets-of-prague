@@ -24,3 +24,12 @@ mod native_motion_bridge;
 mod native_traffic;
 #[path = "../src/saves.rs"]
 mod saves;
+#[allow(dead_code)]
+#[path = "../src/native_mission_handoff.rs"]
+mod native_mission_handoff;
+#[allow(dead_code)]
+#[path = "../src/native_foot_courier.rs"]
+mod native_foot_courier;
+#[allow(dead_code)]
+#[path = "../src/navigation.rs"]
+mod navigation;

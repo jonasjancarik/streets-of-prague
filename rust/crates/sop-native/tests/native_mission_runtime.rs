@@ -4,8 +4,14 @@
 #[path = "../src/native_crowd.rs"]
 mod native_crowd;
 #[allow(dead_code)]
+#[path = "../src/native_foot_courier.rs"]
+mod native_foot_courier;
+#[allow(dead_code)]
 #[path = "../src/native_mission_dialog.rs"]
 mod native_mission_dialog;
+#[allow(dead_code)]
+#[path = "../src/native_mission_handoff.rs"]
+mod native_mission_handoff;
 #[allow(dead_code)]
 #[path = "../src/native_mission_host.rs"]
 mod native_mission_host;
@@ -33,6 +39,9 @@ mod native_motion_bridge;
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+#[allow(dead_code)]
+#[path = "../src/navigation.rs"]
+mod navigation;
 #[allow(dead_code)]
 #[path = "../src/saves.rs"]
 mod saves;
@@ -97,6 +106,131 @@ fn classic_courier_actual_shared_carry_receipts_reward_save_reset_and_unready_pi
 #[test]
 fn classic_courier_ordinary_giveup_clears_same_carry_without_failed_or_reward() {
     run_classic_courier_actual(true);
+}
+#[test]
+fn foot_planning_missing_graph_retries_without_rng_fault_or_exchange_receipt() {
+    use native_mission_runtime::{Courier, CourierMode, Foot};
+    use sop_core::{driving::cycle::bags::Carried, play::View};
+    let nav = navigation::Navigation::default();
+    let index =
+        sop_world::MapIndex::decode(include_bytes!("../../../tests/fixtures/ujezd/index.json"))
+            .unwrap();
+    let coverage = sop_world::streaming::Coverage::new(&index);
+    let mut game = Game::default();
+    game.driving = false;
+    game.view = View::Eye;
+    game.walker_support.level = Some(0);
+    game.walker_support.height = Some(0.);
+    let me = [game.walker.x, game.walker.y];
+    assert!(coverage.at(me).is_some());
+    let ids = CityIds::new(nav.walk.budget(), 32).unwrap();
+    let mut crowd =
+        native_crowd::NativeCrowd::new_with_capacity(&nav.walk, ids.clone(), 0, 8).unwrap();
+    let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = draws.clone();
+    let mut random = move || {
+        count.set(count.get() + 1);
+        0.
+    };
+    let mut npc = Ready(false);
+    let mut cargo = Lookup {
+        known: Key::Foreground,
+        missing: true,
+        calls: 0,
+    };
+    let places = places();
+    let mut context = Context {
+        epoch: 7,
+        ground: &World,
+        graph: &nav.walk,
+        crowd: &mut crowd,
+        me,
+        car: None,
+        vehicle: None,
+        busy: false,
+        allowed: true,
+        wardrobe: Wardrobe::default(),
+        random: &mut random,
+        render: &mut npc,
+        protected_ejections: Ok(0),
+        places: &places,
+        cargo: &mut cargo,
+    };
+    let seed = saves::mission::Seed::fresh();
+    let mut runtime =
+        NativeMissionRuntime::new_with_courier(7, seed.progress(), 0., Lang::En).unwrap();
+    let mut projection =
+        native_mission_progress::State::new_with_courier(seed, runtime.scope().clone()).unwrap();
+    let available = std::rc::Rc::new(std::cell::Cell::new(true));
+    let mut pictures = CarryPictures {
+        on: available,
+        calls: 0,
+    };
+    let mut carried = Carried::default();
+    let mut courier = Courier {
+        carried: &mut carried,
+        ready: &mut pictures,
+        mode: CourierMode::SourceFootEye,
+        pubs_standing: 0.,
+    };
+    let foot = Foot {
+        navigation: &nav,
+        coverage: &coverage,
+        game: &game,
+    };
+    assert!(
+        !runtime
+            .exchange_with_courier(&mut context, &mut courier, foot)
+            .unwrap()
+    );
+    assert_eq!(runtime.sequence(), 0);
+    assert!(runtime.receipt().is_none());
+    for expected_sequence in 1..=2 {
+        assert!(matches!(
+            runtime.key_with_foot_courier(tm::Key::J, &mut context, &mut courier, foot),
+            Err(Error::Unready(_))
+        ));
+        assert_eq!(runtime.snapshot().state, State::Idle);
+        assert!(runtime.plan().is_none());
+        assert!(
+            runtime.fault().is_none(),
+            "temporary readiness latched Core"
+        );
+        assert_eq!(draws.get(), 0, "missing graph consumed shared RNG");
+        assert_eq!(runtime.sequence(), expected_sequence);
+        courier_receipt(&mut runtime, &mut projection);
+        assert!(
+            !runtime
+                .exchange_with_courier(&mut context, &mut courier, foot)
+                .unwrap()
+        );
+        assert_eq!(runtime.sequence(), expected_sequence);
+        assert!(
+            runtime.receipt().is_none(),
+            "false E replayed a preceding Core batch"
+        );
+    }
+    // A genuine later classic request remains usable on the same controller;
+    // missing foot data was neither a fallback nor a poisoned Source owner.
+    courier.mode = CourierMode::Classic;
+    assert!(
+        runtime
+            .key_with_foot_courier(tm::Key::J, &mut context, &mut courier, foot)
+            .unwrap()
+    );
+    courier_receipt(&mut runtime, &mut projection);
+    assert_eq!(runtime.snapshot().state, State::Offer);
+    assert!(runtime.plan().unwrap().pedestrian().is_none());
+    assert!(draws.get() > 0);
+    let actual = runtime.progress();
+    let expected = seed.progress();
+    assert_eq!(
+        (actual.done, actual.failed, actual.earned),
+        (expected.done, expected.failed, expected.earned)
+    );
+    assert_eq!(runtime.courier_done(), Some(0.));
+    assert_eq!(ids.available(), 32);
+    assert!(courier.carried.back().is_none());
 }
 fn run_classic_courier_actual(give_up: bool) {
     use native_mission_runtime::{Courier, CourierMode};

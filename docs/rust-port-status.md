@@ -6,6 +6,24 @@ user's scope change; do not add Arcade/Street modes from the older Stage 5 wordi
 This ledger records implementation and acceptance separately. Pending rows are
 required work, not optional follow-ups or claims of completion.
 
+The [1 December physics decision](../plans/042-rust-engine-port.md#physics-decision-1-december-rapier-foundation-driving-later)
+chooses Rapier as the native foundation. **R1 and R2 are planned, unimplemented
+required work.** R1 covers bounded streamed real-world colliders and a real
+loose-body/contact slice. R2 later replaces driving authority, starting with the
+Hatch, then heavy/two-wheel vehicles and every admitted road-vehicle class.
+Physical remains the sole handling mode. Existing custom-solver builds and
+Stages 1–3 evidence remain the usable interim baseline and historical acceptance.
+New generic rigid-body work targets Rapier, with one authority per body;
+intentional trajectories/tuning may change while rules, damage semantics,
+money, identity, boarding/jobs and logical Source-format saves stay compatible.
+Collider readiness/retirement and GPU recovery require their own evidence.
+No Rapier performance or browser-readiness gain is claimed.
+
+| Required physics slice | Implementation | Acceptance still required |
+| --- | --- | --- |
+| R1: streamed colliders and loose bodies | Preparation underway; optional pinned dependency fetched, no native adapter installed | Real Prague surfaces/layers and prop contact, stable IDs, bounded cooking/install/retirement, sleeping support, pause/load and GPU continuity |
+| R2: Rapier-owned driving | Planned after R1; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
+
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),
 including readable matching front/rear registration plates. Ordinary-control
