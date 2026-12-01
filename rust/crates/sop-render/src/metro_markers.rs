@@ -231,7 +231,7 @@ pub fn plan(source: &PreparedMetroMarkers, limits: &wgpu::Limits) -> Result<Prep
         "metro-marker material/array/pose limits unsupported"
     );
     let buffers =
-        (source.vertices().len() * 48 + source.indices().len() * 4 + size_of::<GpuData>() + 32)
+        (source.vertices().len() * 48 + source.indices().len() * 4 + size_of::<GpuData>() + 36)
             as u64;
     let textures = mips::retained_bytes();
     ensure!(
