@@ -227,6 +227,19 @@ pub enum SaveTransferAction {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
+    /// Input-only native pad harness. The actual native key/action/simulation
+    /// path consumes these standard device values; no bodies or outcomes are set.
+    PadStep {
+        connected: bool,
+        focused: bool,
+        #[serde(default)]
+        axes: [f64; 4],
+        #[serde(default)]
+        buttons: u16,
+        #[serde(default)]
+        triggers: [f64; 2],
+        count: Option<u32>,
+    },
     /// Manual save, or explicit source slot in an opt-in native profile.
     Save {
         slot: Option<String>,

@@ -40,6 +40,13 @@ and terrain-clipping inputs before collider readiness, and an independent conten
 lane preflights metro entrance markers. Their preparation does not establish
 installed gameplay, physics or metro rides.
 
+The integration owner is also connecting [native controller input](rust-native-gamepad.md)
+through the existing action dispatcher and shared Controls. Focus/modal/device
+latches and retained hint adaptation have focused CPU evidence; strict native
+and shared Wasm checks pass. The input-only ordinary-route observer is prepared,
+but its live run, physical hardware and complete input parity remain open. The
+frozen Courier/Taxi receipts above predate this controller change.
+
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
 | R1: streamed colliders and loose bodies | Preparation underway; optional pinned dependency fetched, no native adapter installed | Real Prague surfaces/layers and prop contact, stable IDs, bounded cooking/install/retirement, sleeping support, pause/load and GPU continuity |

@@ -17,6 +17,7 @@ import {checkRadio} from './rust-smoke-radio.mjs';
 import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
+import {padStepper,observePadFoot,observePadDriving} from './rust-gamepad-check.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
@@ -28,6 +29,9 @@ const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native
 const facadeCache = option('facade-cache');
 const deviceLoss = process.argv.includes('--device-loss');
 const fast = process.argv.includes('--fast');
+const gamepadCheck=process.argv.includes('--gamepad-check');
+assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
+let gamepadReceipt;
 const fastControlBatch = controlBatchOption(process.argv.slice(2));
 const cruiseStats={limit:fastControlBatch,control_updates:0,physics_steps:0,rpc_requests:0,simulated_seconds:0,requested_counts:Array(7).fill(0)};
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
@@ -310,6 +314,7 @@ async function stop() {
 }
 const fixed=fixedStepper({call,validate:valid,fast});
 const steps=fixed.step;
+const padFixed=padStepper({call,validate:valid});
 function retainedRecovery(before, after) {
   assert.deepEqual(after.game,before.game,'GPU recreation changed retained Game');
   assert.deepEqual(after.progress,before.progress,'GPU recreation changed retained progress');
@@ -597,6 +602,7 @@ try {
   const hatchStart=seedProfile?[s.game.walker.x-2,s.game.walker.y+5]:[1,-179];
   assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,
     seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');
+  if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
   await capture('cold-third');
   if(deviceLoss) {
     const before={game:s.game,progress:s.progress,facades:s.facades};
@@ -619,7 +625,7 @@ try {
   assert(s.game.distance_walked > 1, 'ordinary walking did not move');
   record('walked-to-hatch', s);
   await capture('walking-third');
-  s = await call({op: 'interact'});
+  s = gamepadCheck ? await padFixed.step({buttons:1<<2}) : await call({op: 'interact'});
   assert(s.game.boarding.play, 'ordinary interaction skipped timed boarding');
   for (let i = 0; i < 360; i++) {
     s = await steps();
@@ -627,6 +633,7 @@ try {
   }
   assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
   record('occupied-physical-hatch', s);
+  if(gamepadCheck)s=await padFixed.step({});
   if (occupiedRestoreCheck) {
     s=await saved('hand:1');
     const file=slot=>join(profile,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
@@ -707,6 +714,7 @@ try {
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
   } else {
   s=await parkingTurn(s);
+  if(gamepadCheck){Object.assign(gamepadReceipt,await observePadDriving({call,pad:padFixed.step,record}));s=await call({op:'status'});}
   const routeStart = [s.game.car.x, s.game.car.y];
   let segment = 0, peakSpeed = 0, binsInspected=false, nextDriveReport=0;
   for (let update = 0; update < 24000 && cruiseStats.physics_steps < 24000 && segment < route.length; update++) {
@@ -853,6 +861,7 @@ try {
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     first_person_check:firstPersonReceipt,
+    gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats}:undefined,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
     tiles: [...tiles], peak_speed: peakSpeed,
     engine_before: engineBefore, engine_after: engineAfter, trace}, null, 2));

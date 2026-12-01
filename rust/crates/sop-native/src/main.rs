@@ -1,3 +1,4 @@
+mod native_gamepad;
 mod assets;
 mod audio;
 mod benchmark;
@@ -390,6 +391,11 @@ struct App {
     streaming: Option<Streaming>,
     game: Game,
     input: Controls,
+    pad: native_gamepad::State,
+    pad_hints: native_gamepad::Hints,
+    pad_device: native_gamepad::Device,
+    keyboard_keys: std::collections::HashSet<KeyCode>,
+    input_focused: bool,
     progress: sop_app::progress::Progress,
     civil_clock: civil_time::PragueClock,
     saves: saves::Session,
@@ -1068,6 +1074,8 @@ impl App {
     }
     fn clear_play_input(&mut self) {
         self.keys.clear();
+        self.keyboard_keys.clear();
+        self.pad.suspend();
         self.input = Controls::default();
         self.mouse_down = false;
         self.mouse_position = None;
@@ -1990,6 +1998,8 @@ impl App {
         };
         if let Some(transition) = transition {
             self.keys.clear();
+            self.keyboard_keys.clear();
+            self.pad.suspend();
             self.input = Controls::default();
             self.mouse_down = false;
             self.mouse_position = None;
@@ -2974,6 +2984,8 @@ impl App {
         self.exit_write_started = false;
         self.game.paused = self.exit_previous_pause;
         self.keys.clear();
+        self.keyboard_keys.clear();
+        self.pad.suspend();
         self.input = Controls::default();
         self.sync_audio_state();
     }
@@ -4465,15 +4477,362 @@ impl App {
                 runtime,projection,frame,resources,navigation),
         }.map_err(Into::into)
     }
+    fn native_key(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        key: KeyCode,
+        state: ElementState,
+        repeat: bool,
+        from_pad: bool,
+    ) {
+        // Source L3 is radio only. Native keyboard R also has an interim reset
+        // action, which must not accidentally become a controller action.
+        if from_pad
+            && state == ElementState::Pressed
+            && key == KeyCode::KeyR
+            && !(self.game.driving && self.game.car.two_wheel().is_none() && self.radio.is_some())
+        {
+            return;
+        }
+        if !from_pad {
+            self.pad.keyboard_used();
+            if state == ElementState::Pressed {
+                self.keyboard_keys.insert(key);
+            } else {
+                self.keyboard_keys.remove(&key);
+            }
+        }
+        // A release from one device must not release another device's held key.
+        let held_elsewhere = state == ElementState::Released
+            && if from_pad {
+                self.keyboard_keys.contains(&key)
+            } else {
+                self.pad.key_down(key)
+            };
+        let state = if held_elsewhere {
+            ElementState::Pressed
+        } else {
+            state
+        };
+        let repeat = repeat || held_elsewhere;
+        if self.exit_requested {
+            return;
+        }
+        if self.menu_loading {
+            return;
+        }
+        if self.pending_restore.is_some() {
+            if state == ElementState::Pressed && key == KeyCode::Escape {
+                self.request_exit(event_loop);
+            }
+            return;
+        }
+        if self.transfer.is_open() {
+            if state == ElementState::Pressed && !repeat {
+                let transfer_key = match key {
+                    KeyCode::Enter => Some(native_save_transfer::Key::Confirm),
+                    KeyCode::Escape | KeyCode::KeyP => Some(native_save_transfer::Key::Cancel),
+                    _ => None,
+                };
+                if let Some(key) = transfer_key
+                    && let Err(error) = self.transfer_key(key)
+                {
+                    tracing::warn!(%error,"save transfer input unavailable");
+                }
+            }
+            self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
+        self.profiler.input(if from_pad {"gamepad"} else {"keyboard"});
+        if key == KeyCode::F11 || self.first_person_settings.is_open() {
+            if state == ElementState::Pressed && !repeat {
+                let action = match key {
+                    KeyCode::F11 => Some(FirstPersonSettingsAction::Toggle),
+                    KeyCode::Escape => Some(FirstPersonSettingsAction::Close),
+                    KeyCode::ArrowUp => Some(FirstPersonSettingsAction::Up),
+                    KeyCode::ArrowDown => Some(FirstPersonSettingsAction::Down),
+                    KeyCode::ArrowLeft => Some(FirstPersonSettingsAction::Left),
+                    KeyCode::ArrowRight => Some(FirstPersonSettingsAction::Right),
+                    KeyCode::Enter => Some(FirstPersonSettingsAction::Activate),
+                    _ => None,
+                };
+                if let Some(action) = action
+                    && let Err(error) = self.first_person_settings_action(action)
+                {
+                    tracing::warn!(%error,"camera setting unavailable");
+                }
+            }
+            self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
+        if key == KeyCode::F10 || self.audio_settings.is_open() {
+            if state == ElementState::Pressed && !repeat {
+                let action = match key {
+                    KeyCode::F10 => Some(AudioSettingsAction::Toggle),
+                    KeyCode::Escape => Some(AudioSettingsAction::Close),
+                    KeyCode::ArrowUp => Some(AudioSettingsAction::Up),
+                    KeyCode::ArrowDown => Some(AudioSettingsAction::Down),
+                    KeyCode::ArrowLeft => Some(AudioSettingsAction::Left),
+                    KeyCode::ArrowRight => Some(AudioSettingsAction::Right),
+                    KeyCode::Enter => Some(AudioSettingsAction::Activate),
+                    KeyCode::KeyM => Some(AudioSettingsAction::Mute),
+                    _ => None,
+                };
+                if let Some(action) = action
+                    && let Err(error) = self.settings_action(action)
+                {
+                    tracing::warn!(%error,"audio setting unavailable");
+                }
+            }
+            self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
+        if self.saved_games.is_open() {
+            if key == KeyCode::KeyE && state == ElementState::Pressed && !repeat {
+                if let Err(error) = self.transfer_export(None) {
+                    tracing::warn!(%error,"save export unavailable");
+                }
+                self.window.as_ref().unwrap().request_redraw();
+                return;
+            }
+            if state == ElementState::Pressed && !repeat {
+                let action = match key {
+                    KeyCode::Escape | KeyCode::KeyP => Some(SavedGamesAction::Back),
+                    KeyCode::ArrowUp => Some(SavedGamesAction::Up),
+                    KeyCode::ArrowDown => Some(SavedGamesAction::Down),
+                    KeyCode::ArrowLeft => Some(SavedGamesAction::Left),
+                    KeyCode::ArrowRight => Some(SavedGamesAction::Right),
+                    KeyCode::Enter => Some(SavedGamesAction::Activate),
+                    KeyCode::KeyD | KeyCode::Delete => Some(SavedGamesAction::Delete),
+                    KeyCode::KeyR => Some(SavedGamesAction::Refresh),
+                    _ => None,
+                };
+                if let Some(action) = action
+                    && let Err(error) = self.saved_action(action)
+                {
+                    tracing::warn!(%error,"saved games action unavailable");
+                }
+            }
+            self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
+        if self.missions.as_ref().is_some_and(|m| m.dialog_active()) && !self.pause_menu.is_open() {
+            if state == ElementState::Pressed && !repeat {
+                let dialog_key = match key {
+                    KeyCode::KeyE => native_mission_dialog::Key::E,
+                    KeyCode::Enter => native_mission_dialog::Key::Enter,
+                    KeyCode::Space => native_mission_dialog::Key::Space,
+                    _ => native_mission_dialog::Key::Other,
+                };
+                if let Err(error) = self.mission_dialog_key(dialog_key) {
+                    tracing::warn!(%error,"phone input unavailable");
+                }
+            }
+            // Source phone talk permits locomotion. A new Space
+            // press advances only the dialog, not jump/handbrake.
+            if state == ElementState::Released {
+                self.keys.remove(&key);
+            } else if key != KeyCode::Space {
+                self.keys.insert(key);
+            }
+            self.key_controls();
+            self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
+        if key == KeyCode::Escape || key == KeyCode::KeyP || self.pause_menu.is_open() {
+            if state == ElementState::Pressed && !repeat {
+                let action = match key {
+                    KeyCode::Escape if self.pause_menu.is_open() => Some(PauseMenuAction::Close),
+                    KeyCode::Escape | KeyCode::KeyP => Some(PauseMenuAction::Toggle),
+                    KeyCode::ArrowUp => Some(PauseMenuAction::Up),
+                    KeyCode::ArrowDown => Some(PauseMenuAction::Down),
+                    KeyCode::Enter => Some(PauseMenuAction::Activate),
+                    KeyCode::KeyL => Some(PauseMenuAction::Language),
+                    _ => None,
+                };
+                if let Some(action) = action
+                    && let Err(error) = self.pause_action(action, event_loop)
+                {
+                    tracing::warn!(%error,"pause menu action unavailable");
+                }
+            }
+            self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
+        if state == ElementState::Pressed {
+            self.keys.insert(key);
+        } else {
+            self.keys.remove(&key);
+        }
+        self.key_controls();
+        if self.streaming.is_some() && key == KeyCode::KeyQ && state == ElementState::Released {
+            self.audio_events
+                .horn(false, &self.game, self.sound.as_mut());
+        }
+        if state == ElementState::Pressed && !repeat {
+            match key {
+                KeyCode::KeyJ | KeyCode::KeyK => {
+                    let action = if key == KeyCode::KeyJ {
+                        sop_app::mvp::MissionAction::Job
+                    } else {
+                        sop_app::mvp::MissionAction::Another
+                    };
+                    if let Err(error) = self.mission_input(action) {
+                        tracing::warn!(%error,"job input unavailable");
+                    }
+                }
+                KeyCode::KeyQ => {
+                    if self.streaming.is_some() {
+                        self.audio_events
+                            .horn(true, &self.game, self.sound.as_mut());
+                    } else {
+                        self.game.orbit_yaw += 0.4;
+                        self.native_follow.looked();
+                    }
+                }
+                KeyCode::KeyM if self.streaming.is_some() => {
+                    let on = !self.audio_clock.on();
+                    if let Err(error) = self.set_audio_on(on) {
+                        tracing::warn!(%error,"audio setting rejected");
+                    } else if on {
+                        self.audio_gesture();
+                    }
+                }
+                KeyCode::Space if !self.game.driving && !self.game.paused => self.input.jump = true,
+                KeyCode::Escape => self.request_exit(event_loop),
+                KeyCode::F5 => {
+                    if let Err(error) = self.request_save(None) {
+                        tracing::warn!(%error,"manual save unavailable");
+                    }
+                }
+                KeyCode::KeyE
+                    if self.recovery.state.frozen <= 0. && self.recovery.pending.is_none() =>
+                {
+                    if let Err(error) = self.interact_native() {
+                        tracing::warn!(%error,"interaction refused");
+                    }
+                }
+                KeyCode::KeyP => self.game.paused = !self.game.paused,
+                KeyCode::KeyR
+                    if self.game.driving
+                        && self.game.car.two_wheel().is_none()
+                        && self.radio.is_some() =>
+                {
+                    let previous = self.keys.contains(&KeyCode::ShiftLeft)
+                        || self.keys.contains(&KeyCode::ShiftRight);
+                    if let Err(error) = self.radio_tune(previous) {
+                        tracing::warn!(%error,"radio station change refused");
+                    }
+                }
+                KeyCode::KeyR
+                    if self.recovery.state.wasted_t <= 0.
+                        && self.recovery.pending.is_none()
+                        && self.player_vehicle.city_id().is_none() =>
+                {
+                    let reset = self.stop_missions_for_scene().and_then(|_| {
+                        self.game.reset();
+                        self.reset_car_presentation()
+                    });
+                    if let Err(error) = reset {
+                        self.fail(event_loop, format!("native reset: {error:#}"));
+                    }
+                }
+                KeyCode::Digit1 => self.game.view = View::Third,
+                KeyCode::Digit2 => self.game.view = View::Overhead,
+                KeyCode::Digit3 => self.game.view = View::Eye,
+                KeyCode::KeyC => {
+                    self.game.orbit_yaw = 0.;
+                    self.game.orbit_pitch = 0.;
+                    self.native_follow.looked();
+                }
+                KeyCode::F12 => {
+                    self.refresh(0.);
+                    if let Err(error) = self.capture(Path::new("../screenshots/rust-stage2.png")) {
+                        tracing::error!(%error);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn apply_gamepad(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        raw: Option<native_gamepad::Raw>,
+        focused: bool,
+        dt: f64,
+    ) {
+        let panel = self.pause_menu.is_open()
+            || self.audio_settings.is_open()
+            || self.first_person_settings.is_open()
+            || self.saved_games.is_open()
+            || self.transfer.is_open();
+        let frame = self.pad.poll(
+            raw,
+            focused
+                && self.mvp.is_some()
+                && !self.exit_requested
+                && !self.menu_loading
+                && self.pending_restore.is_none(),
+            panel,
+            self.game.view != View::Overhead,
+            dt,
+        );
+        if frame.changes().any(|change| change.down) {
+            self.audio_gesture();
+        }
+        for change in frame.changes() {
+            self.native_key(
+                event_loop,
+                change.key,
+                if change.down {
+                    ElementState::Pressed
+                } else {
+                    ElementState::Released
+                },
+                false,
+                true,
+            );
+        }
+        if !panel && focused {
+            let [right, down] = frame.look_degrees;
+            if right != 0. || down != 0. {
+                let sensitivity = if self.game.driving {
+                    1.
+                } else {
+                    self.audio_preferences.first_person().sensitivity / 100.
+                };
+                self.game.orbit(
+                    self.game.orbit_yaw - right.to_radians() * sensitivity,
+                    self.game.orbit_pitch - down.to_radians() * sensitivity,
+                );
+                self.native_follow.looked();
+            }
+            self.key_controls();
+        }
+    }
+    fn poll_gamepad(&mut self, event_loop: &ActiveEventLoop, dt: f64) {
+        if self.options.scripted {
+            return;
+        }
+        let raw = self.pad_device.poll();
+        self.apply_gamepad(
+            event_loop,
+            raw,
+            self.input_focused && !self.occluded && !self.suspended,
+            dt,
+        );
+    }
     fn key_controls(&mut self) {
-        self.input = Controls {
+        self.input = self.pad.merge(Controls {
             throttle:(self.keys.contains(&KeyCode::KeyW) || self.keys.contains(&KeyCode::ArrowUp)) as u8 as f64
                 -(self.keys.contains(&KeyCode::KeyS) || self.keys.contains(&KeyCode::ArrowDown)) as u8 as f64,
             steer:(self.keys.contains(&KeyCode::KeyA) || self.keys.contains(&KeyCode::ArrowLeft)) as u8 as f64
                 -(self.keys.contains(&KeyCode::KeyD) || self.keys.contains(&KeyCode::ArrowRight)) as u8 as f64,
             handbrake:self.game.driving && self.keys.contains(&KeyCode::Space),
             run:self.keys.contains(&KeyCode::ShiftLeft), jump:self.input.jump, ..Default::default()
-        };
+        });
     }
     fn mission_dialog_key(&mut self,key:native_mission_dialog::Key)->Result<bool> {
         let runtime=self.missions.as_mut().context("missions are unavailable for this profile")?;
@@ -5054,15 +5413,14 @@ impl App {
         }
         let c = &g.car;
         if self.transfer.is_open() {
-            gpu.renderer
-                .hud(self.transfer.rows(), gpu.config.width, gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(self.transfer.rows(),self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.first_person_settings.is_open() {
             let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
                 prefs: self.audio_preferences.first_person(),
                 profile: self.audio_preferences.profile_mode(),
                 last: self.first_person_receipt,
             });
-            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
@@ -5081,20 +5439,19 @@ impl App {
                 profile: self.audio_preferences.profile_mode(),
                 last: self.audio_preference_receipt,
             });
-            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
             let rows = self
                 .saved_games
                 .rows(saved_snapshot, self.launched.elapsed());
-            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
-            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
-            gpu.renderer.hud(runtime.dialog_rows(),gpu.config.width,gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
         } else if !self.departures_hud.is_empty() {
-            gpu.renderer
-                .hud(&self.departures_hud, gpu.config.width, gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(&self.departures_hud,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if let Some(runtime) = self.missions.as_mut().filter(|m| {
             let s=m.snapshot();
             !self.progress.health.dead() && self.recovery.pending.is_none()
@@ -5174,7 +5531,7 @@ impl App {
                 jobs_available: jobs_available && phase==Phase::Active && self.recovery.state.frozen<=0.,
                 radio,
             });
-            gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         }
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
@@ -5359,6 +5716,9 @@ impl App {
         self.recover_observed_device_loss();
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
+            value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
+                "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
+                "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":false,"pad_hints":true});
             value["mission_places"] = self.mission_places_status();
             value["extra_people"] = self.people_status();
             value["taxi_mission"] = self.mission_status();
@@ -5425,11 +5785,113 @@ impl App {
         }
         value
     }
+    fn scripted_steps(
+        &mut self,
+        dt: f64,
+        input: Controls,
+        count: Option<u16>,
+        event_loop: &ActiveEventLoop,
+        pad: Option<(Option<native_gamepad::Raw>, bool)>,
+    ) -> serde_json::Value {
+        let mut error: Option<String> = None;
+        let count = count.unwrap_or(1);
+        if !self.options.scripted {
+            error = Some("step requires --scripted".into());
+        } else if self.suspended || self.occluded {
+            error = Some("application audio/simulation clock is held".into());
+        } else if !(1..=120).contains(&count) || (count > 1 && !self.options.mute) {
+            error = Some("batch count must be1..120; multiple steps require --mute".into());
+        } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
+            if count > 1 || self.options.test_render_hz.is_some() || pad.is_some() {
+                let at = Instant::now();
+                let elapsed_before = self.game.elapsed;
+                let mut completed = 0;
+                let mut reason = "complete";
+                for _ in 0..count {
+                    if let Some((raw, focused)) = pad {
+                        self.apply_gamepad(event_loop, raw, focused, dt);
+                    }
+                    if self.exit_requested || self.menu_loading || self.pending_restore.is_some() {
+                        reason = "lifecycle";
+                        break;
+                    }
+                    if self
+                        .streaming
+                        .as_ref()
+                        .is_some_and(|s| !s.can_tick_with_options(&self.game, self.play_options()))
+                    {
+                        reason = "ground";
+                        break;
+                    }
+                    if pad.is_none() {
+                        self.input = input;
+                    }
+                    match self.tick_game(dt) {
+                        Err(e) => {
+                            error = Some(format!("{e:#}"));
+                            break;
+                        }
+                        Ok(false) if !self.game.paused => {
+                            reason = "preparing";
+                            break;
+                        }
+                        Ok(_) => {}
+                    }
+                    self.input.jump = false;
+                    self.maybe_autosave();
+                    self.refresh(dt);
+                    self.update_audio_frame(dt);
+                    completed += 1;
+                    if self.follow_error.is_some() || self.presentation_error.is_some() {
+                        error = Some("batched source presentation lost ready support".into());
+                        break;
+                    }
+                    if at.elapsed() >= Duration::from_millis(25) && completed < count {
+                        reason = "yield";
+                        break;
+                    }
+                }
+                // Submit retained-buffer writes without forcing a FIFO
+                // present. World workers and UI get the next event turn.
+                if let Some(gpu) = &self.gpu {
+                    gpu.renderer.queue.submit([]);
+                }
+                if matches!(reason, "ground" | "preparing")
+                    && let Some(window) = &self.window
+                {
+                    window.request_redraw();
+                }
+                let mut result = self.execute_command(Command::Status, event_loop);
+                result["batch"] = serde_json::json!({"requested":count,"completed":completed,"reason":reason,
+                    "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.});
+                if let Some(error) = error {
+                    result["error"] = error.into();
+                }
+                return result;
+            }
+            error = Some("batch helper requires a batch or explicit controller input".into());
+        } else {
+            error = Some("invalid step or controls".into());
+        }
+
+        serde_json::json!({"error":error.unwrap_or_else(||"batch helper did not produce a receipt".into())})
+    }
     fn execute_command(
         &mut self,
         command: Command,
         event_loop: &ActiveEventLoop,
     ) -> serde_json::Value {
+        if let Command::PadStep {connected, focused, axes, buttons, triggers, count} = command {
+            let count = count.unwrap_or(1);
+            let raw = native_gamepad::Raw {id:0, axes, buttons, triggers};
+            if !self.options.scripted || !(1..=120).contains(&count) || (count>1 && !self.options.mute) || !raw.valid() {
+                return serde_json::json!({"error":"pad_step needs scripted mode, valid standard axes/triggers and1..120 steps (batch requires mute)"});
+            }
+            if self.exit_requested || self.menu_loading || self.pending_restore.is_some() || self.suspended || self.occluded {
+                return serde_json::json!({"error":"pad input/simulation lifecycle is held"});
+            }
+            return self.scripted_steps(1./60.,self.input,Some(count as u16),event_loop,Some((connected.then_some(raw),focused)));
+        }
         if matches!(command, Command::Shutdown) {
             self.request_exit(event_loop);
             return serde_json::json!({"ok":true});
@@ -5688,61 +6150,7 @@ impl App {
                     error = Some("batch count must be1..120; multiple steps require --mute".into());
                 } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
                     if count > 1 || self.options.test_render_hz.is_some() {
-                        let at = Instant::now();
-                        let elapsed_before = self.game.elapsed;
-                        let mut completed = 0;
-                        let mut reason = "complete";
-                        for _ in 0..count {
-                            if self.streaming.as_ref().is_some_and(|s| {
-                                !s.can_tick_with_options(&self.game, self.play_options())
-                            }) {
-                                reason = "ground";
-                                break;
-                            }
-                            self.input = input;
-                            match self.tick_game(dt) {
-                                Err(e) => {
-                                    error = Some(format!("{e:#}"));
-                                    break;
-                                }
-                                Ok(false) if !self.game.paused => {
-                                    reason = "preparing";
-                                    break;
-                                }
-                                Ok(_) => {}
-                            }
-                            self.input.jump = false;
-                            self.maybe_autosave();
-                            self.refresh(dt);
-                            self.update_audio_frame(dt);
-                            completed += 1;
-                            if self.follow_error.is_some() || self.presentation_error.is_some() {
-                                error =
-                                    Some("batched source presentation lost ready support".into());
-                                break;
-                            }
-                            if at.elapsed() >= Duration::from_millis(25) && completed < count {
-                                reason = "yield";
-                                break;
-                            }
-                        }
-                        // Submit retained-buffer writes without forcing a FIFO
-                        // present. World workers and UI get the next event turn.
-                        if let Some(gpu) = &self.gpu {
-                            gpu.renderer.queue.submit([]);
-                        }
-                        if matches!(reason, "ground" | "preparing")
-                            && let Some(window) = &self.window
-                        {
-                            window.request_redraw();
-                        }
-                        let mut result = self.execute_command(Command::Status, event_loop);
-                        result["batch"] = serde_json::json!({"requested":count,"completed":completed,"reason":reason,
-                            "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.});
-                        if let Some(error) = error {
-                            result["error"] = error.into();
-                        }
-                        return result;
+                        return self.scripted_steps(dt,input,Some(count),event_loop,None);
                     }
                     self.input = input;
                     if self
@@ -5763,6 +6171,7 @@ impl App {
                     error = Some("invalid step or controls".into());
                 }
             }
+            Command::PadStep {..} => unreachable!("handled before ordinary commands"),
             Command::Interact => match self.interact_native() {
                 Ok(true) => {}
                 Ok(false) => error = Some("interaction blocked, too far away or moving".into()),
@@ -5923,12 +6332,15 @@ impl ApplicationHandler<Event> for App {
         self.initialize();
     }
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.pad.focus_lost();
         self.suspended = true;
         self.generation += 1;
         self.initializing = false;
         self.gpu = None;
         self.sync_audio_state();
         self.keys.clear();
+        self.keyboard_keys.clear();
+        self.pad.suspend();
         self.input = Controls::default();
         self.mouse_down = false;
         self.audio_events
@@ -6434,7 +6846,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
-            } => self.audio_gesture(),
+            } => { self.pad.keyboard_used(); self.audio_gesture(); },
             _ => {}
         }
         match event {
@@ -6469,9 +6881,12 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Occluded(value) => {
                 self.occluded = value;
+                if value {self.pad.focus_lost();}
                 self.sync_audio_state();
                 if value {
                     self.keys.clear();
+                    self.keyboard_keys.clear();
+                    self.pad.suspend();
                     self.input = Controls::default();
                     self.mouse_down = false;
                     self.audio_events
@@ -6480,9 +6895,14 @@ impl ApplicationHandler<Event> for App {
                 self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
             }
+            WindowEvent::Focused(true) => { self.input_focused = true; }
             WindowEvent::Focused(false) => {
+                self.input_focused = false;
+                self.pad.focus_lost();
                 self.profiler.marker("focus_lost", serde_json::Value::Null);
                 self.keys.clear();
+                self.keyboard_keys.clear();
+                self.pad.suspend();
                 self.input = Controls::default();
                 self.mouse_down = false;
                 self.audio_events
@@ -6530,253 +6950,8 @@ impl ApplicationHandler<Event> for App {
                 self.mouse_position = Some((position.x, position.y));
             }
             WindowEvent::KeyboardInput { event, .. } if self.mvp.is_some() => {
-                if self.exit_requested {
-                    return;
-                }
-                if self.menu_loading {
-                    return;
-                }
-                if self.pending_restore.is_some() {
-                    if event.state == ElementState::Pressed
-                        && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                    {
-                        self.request_exit(event_loop);
-                    }
-                    return;
-                }
                 if let PhysicalKey::Code(key) = event.physical_key {
-                    if self.transfer.is_open() {
-                        if event.state == ElementState::Pressed && !event.repeat {
-                            let transfer_key = match key {
-                                KeyCode::Enter => Some(native_save_transfer::Key::Confirm),
-                                KeyCode::Escape | KeyCode::KeyP => {
-                                    Some(native_save_transfer::Key::Cancel)
-                                }
-                                _ => None,
-                            };
-                            if let Some(key) = transfer_key
-                                && let Err(error) = self.transfer_key(key)
-                            {
-                                tracing::warn!(%error,"save transfer input unavailable");
-                            }
-                        }
-                        self.window.as_ref().unwrap().request_redraw();
-                        return;
-                    }
-                    self.profiler.input("keyboard");
-                    if key == KeyCode::F11 || self.first_person_settings.is_open() {
-                        if event.state == ElementState::Pressed && !event.repeat {
-                            let action = match key {
-                                KeyCode::F11 => Some(FirstPersonSettingsAction::Toggle),
-                                KeyCode::Escape => Some(FirstPersonSettingsAction::Close),
-                                KeyCode::ArrowUp => Some(FirstPersonSettingsAction::Up),
-                                KeyCode::ArrowDown => Some(FirstPersonSettingsAction::Down),
-                                KeyCode::ArrowLeft => Some(FirstPersonSettingsAction::Left),
-                                KeyCode::ArrowRight => Some(FirstPersonSettingsAction::Right),
-                                KeyCode::Enter => Some(FirstPersonSettingsAction::Activate),
-                                _ => None,
-                            };
-                            if let Some(action) = action
-                                && let Err(error) = self.first_person_settings_action(action) {
-                                tracing::warn!(%error,"camera setting unavailable");
-                            }
-                        }
-                        self.window.as_ref().unwrap().request_redraw();
-                        return;
-                    }
-                    if key == KeyCode::F10 || self.audio_settings.is_open() {
-                        if event.state == ElementState::Pressed && !event.repeat {
-                            let action = match key {
-                                KeyCode::F10 => Some(AudioSettingsAction::Toggle),
-                                KeyCode::Escape => Some(AudioSettingsAction::Close),
-                                KeyCode::ArrowUp => Some(AudioSettingsAction::Up),
-                                KeyCode::ArrowDown => Some(AudioSettingsAction::Down),
-                                KeyCode::ArrowLeft => Some(AudioSettingsAction::Left),
-                                KeyCode::ArrowRight => Some(AudioSettingsAction::Right),
-                                KeyCode::Enter => Some(AudioSettingsAction::Activate),
-                                KeyCode::KeyM => Some(AudioSettingsAction::Mute),
-                                _ => None,
-                            };
-                            if let Some(action) = action
-                                && let Err(error) = self.settings_action(action)
-                            {
-                                tracing::warn!(%error,"audio setting unavailable");
-                            }
-                        }
-                        self.window.as_ref().unwrap().request_redraw();
-                        return;
-                    }
-                    if self.saved_games.is_open() {
-                        if key == KeyCode::KeyE
-                            && event.state == ElementState::Pressed
-                            && !event.repeat
-                        {
-                            if let Err(error) = self.transfer_export(None) {
-                                tracing::warn!(%error,"save export unavailable");
-                            }
-                            self.window.as_ref().unwrap().request_redraw();
-                            return;
-                        }
-                        if event.state == ElementState::Pressed && !event.repeat {
-                            let action = match key {
-                                KeyCode::Escape | KeyCode::KeyP => Some(SavedGamesAction::Back),
-                                KeyCode::ArrowUp => Some(SavedGamesAction::Up),
-                                KeyCode::ArrowDown => Some(SavedGamesAction::Down),
-                                KeyCode::ArrowLeft => Some(SavedGamesAction::Left),
-                                KeyCode::ArrowRight => Some(SavedGamesAction::Right),
-                                KeyCode::Enter => Some(SavedGamesAction::Activate),
-                                KeyCode::KeyD | KeyCode::Delete => Some(SavedGamesAction::Delete),
-                                KeyCode::KeyR => Some(SavedGamesAction::Refresh),
-                                _ => None,
-                            };
-                            if let Some(action) = action
-                                && let Err(error) = self.saved_action(action)
-                            {
-                                tracing::warn!(%error,"saved games action unavailable");
-                            }
-                        }
-                        self.window.as_ref().unwrap().request_redraw();
-                        return;
-                    }
-                    if self.missions.as_ref().is_some_and(|m|m.dialog_active()) && !self.pause_menu.is_open() {
-                        if event.state == ElementState::Pressed && !event.repeat {
-                            let dialog_key=match key {
-                                KeyCode::KeyE=>native_mission_dialog::Key::E,
-                                KeyCode::Enter=>native_mission_dialog::Key::Enter,
-                                KeyCode::Space=>native_mission_dialog::Key::Space,
-                                _=>native_mission_dialog::Key::Other,
-                            };
-                            if let Err(error)=self.mission_dialog_key(dialog_key) {
-                                tracing::warn!(%error,"phone input unavailable");
-                            }
-                        }
-                        // Source phone talk permits locomotion. A new Space
-                        // press advances only the dialog, not jump/handbrake.
-                        if event.state == ElementState::Released { self.keys.remove(&key); }
-                        else if key != KeyCode::Space { self.keys.insert(key); }
-                        self.key_controls();
-                        self.window.as_ref().unwrap().request_redraw();
-                        return;
-                    }
-                    if key == KeyCode::Escape || key == KeyCode::KeyP || self.pause_menu.is_open() {
-                        if event.state == ElementState::Pressed && !event.repeat {
-                            let action = match key {
-                                KeyCode::Escape if self.pause_menu.is_open() => {
-                                    Some(PauseMenuAction::Close)
-                                }
-                                KeyCode::Escape | KeyCode::KeyP => Some(PauseMenuAction::Toggle),
-                                KeyCode::ArrowUp => Some(PauseMenuAction::Up),
-                                KeyCode::ArrowDown => Some(PauseMenuAction::Down),
-                                KeyCode::Enter => Some(PauseMenuAction::Activate),
-                                KeyCode::KeyL => Some(PauseMenuAction::Language),
-                                _ => None,
-                            };
-                            if let Some(action) = action
-                                && let Err(error) = self.pause_action(action, event_loop)
-                            {
-                                tracing::warn!(%error,"pause menu action unavailable");
-                            }
-                        }
-                        self.window.as_ref().unwrap().request_redraw();
-                        return;
-                    }
-                    if event.state == ElementState::Pressed {
-                        self.keys.insert(key);
-                    } else {
-                        self.keys.remove(&key);
-                    }
-                    self.key_controls();
-                    if self.streaming.is_some()
-                        && key == KeyCode::KeyQ
-                        && event.state == ElementState::Released
-                    {
-                        self.audio_events
-                            .horn(false, &self.game, self.sound.as_mut());
-                    }
-                    if event.state == ElementState::Pressed && !event.repeat {
-                        match key {
-                            KeyCode::KeyJ | KeyCode::KeyK => {
-                                let action=if key==KeyCode::KeyJ {sop_app::mvp::MissionAction::Job} else {sop_app::mvp::MissionAction::Another};
-                                if let Err(error)=self.mission_input(action) { tracing::warn!(%error,"job input unavailable"); }
-                            }
-                            KeyCode::KeyQ => {
-                                if self.streaming.is_some() {
-                                    self.audio_events
-                                        .horn(true, &self.game, self.sound.as_mut());
-                                } else {
-                                    self.game.orbit_yaw += 0.4;
-                                    self.native_follow.looked();
-                                }
-                            }
-                            KeyCode::KeyM if self.streaming.is_some() => {
-                                let on = !self.audio_clock.on();
-                                if let Err(error) = self.set_audio_on(on) {
-                                    tracing::warn!(%error,"audio setting rejected");
-                                } else if on {
-                                    self.audio_gesture();
-                                }
-                            }
-                            KeyCode::Space if !self.game.driving && !self.game.paused => {
-                                self.input.jump = true
-                            }
-                            KeyCode::Escape => self.request_exit(event_loop),
-                            KeyCode::F5 => {
-                                if let Err(error) = self.request_save(None) {
-                                    tracing::warn!(%error,"manual save unavailable");
-                                }
-                            }
-                            KeyCode::KeyE
-                                if self.recovery.state.frozen <= 0.
-                                    && self.recovery.pending.is_none() =>
-                            {
-                                if let Err(error) = self.interact_native() {
-                                    tracing::warn!(%error,"interaction refused");
-                                }
-                            }
-                            KeyCode::KeyP => self.game.paused = !self.game.paused,
-                            KeyCode::KeyR
-                                if self.game.driving
-                                    && self.game.car.two_wheel().is_none()
-                                    && self.radio.is_some() =>
-                            {
-                                let previous = self.keys.contains(&KeyCode::ShiftLeft)
-                                    || self.keys.contains(&KeyCode::ShiftRight);
-                                if let Err(error) = self.radio_tune(previous) {
-                                    tracing::warn!(%error,"radio station change refused");
-                                }
-                            }
-                            KeyCode::KeyR
-                                if self.recovery.state.wasted_t <= 0.
-                                    && self.recovery.pending.is_none()
-                                    && self.player_vehicle.city_id().is_none() =>
-                            {
-                                let reset = self.stop_missions_for_scene().and_then(|_| {
-                                    self.game.reset();
-                                    self.reset_car_presentation()
-                                });
-                                if let Err(error) = reset {
-                                    self.fail(event_loop, format!("native reset: {error:#}"));
-                                }
-                            }
-                            KeyCode::Digit1 => self.game.view = View::Third,
-                            KeyCode::Digit2 => self.game.view = View::Overhead,
-                            KeyCode::Digit3 => self.game.view = View::Eye,
-                            KeyCode::KeyC => {
-                                self.game.orbit_yaw = 0.;
-                                self.game.orbit_pitch = 0.;
-                                self.native_follow.looked();
-                            }
-                            KeyCode::F12 => {
-                                self.refresh(0.);
-                                if let Err(error) =
-                                    self.capture(Path::new("../screenshots/rust-stage2.png"))
-                                {
-                                    tracing::error!(%error);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    self.native_key(event_loop, key, event.state, event.repeat, false);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -6826,6 +7001,7 @@ impl ApplicationHandler<Event> for App {
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f64();
                 self.last_frame = now;
+                self.poll_gamepad(event_loop, dt);
                 if self.started.is_some()
                     && self.gpu.is_some()
                     && !self.occluded
@@ -7680,6 +7856,7 @@ fn main() -> Result<()> {
         prague_seconds = civil_now.time.seconds,
         "native civil clock ready"
     );
+    let pad_device = native_gamepad::Device::new(!options.scripted);
     let mut app = App {
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
@@ -7695,6 +7872,11 @@ fn main() -> Result<()> {
         streaming: None,
         game: Game::default(),
         input: Controls::default(),
+        pad: Default::default(),
+        pad_hints: Default::default(),
+        pad_device,
+        keyboard_keys: Default::default(),
+        input_focused: true,
         progress,
         civil_clock,
         saves,
