@@ -117,3 +117,31 @@ forced U-turn. A real pinned-budget refusal, source error, obstruction
 or unexpected contact fails honestly. It then completes the existing pedestrian
 Eye, source save and new-Scene reconstruction checks. No lane game/GPU run or
 crossing acceptance is claimed by this implementation.
+
+## First live neighbor attempts, 1 December
+
+The original `b485c5f0` early-recovery failure is recorded in
+[R1 live admission](rust-native-rapier-r1-live.md#initial-gpu-recovery-admission-refusal).
+The repaired frozen `72196ed1` (source `48747286`) passes real early and later
+GPU recreation without resetting the CPU Scene. Receipt `1796160566084-37656`
+then stops at a shared observer assertion: gameplay coarse readiness precedes
+the retained fine-page reuploads. The observer now waits boundedly for original
+or better readiness while checking all retained Game, Progress, ticket and
+resource identities on every poll. It advances no game steps during that wait.
+
+The same executable reaches genuine row906 contact, natural sleep, later GPU
+recovery and the ordinary northbound street in `1796160754357-15260`. It holds
+at [69.02848,-64.08652], before the required8m footprint enters2_2. The actual
+2_2 fine-cache candidate refuses102,786,071B >96MiB(100,663,296B). This is a
+real retained-data refusal; the earlier16.10MB plain-neighbor proof did not
+include this fine packet. Home contact/sleep and existing owners remain intact;
+no neighbor publication or crossing occurred.
+
+The real shared-cache trim reduces469,239,909B to398,863,223B, leaving room
+for the unchanged384MiB worker. Seven distant optional tickets retire through
+their real hooks and later restore. Required/camera/support owners remain;
+this does not certify continuous optional-radius2 scenery. The source refusal
+is retained in `physics.io.upgrade.error`; the observer now reports it immediately
+even on a zero-step readiness receipt, instead of hiding it behind a timeout.
+All three failed receipts remain unchanged. The next storage fix must preserve
+the complete original fine cache, expanded attributes and every draw family.
