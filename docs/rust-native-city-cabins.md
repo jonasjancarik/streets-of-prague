@@ -96,7 +96,7 @@ checks the same-frame body is unchanged and the next step moves it normally.
 
 Main now connects the atomic saved-Sedan candidate, shared timed E controller,
 real body/SELF packets and acknowledged retained visual history. Compilation
-and strict native all-target Clippy pass; device acceptance is still pending.
+and strict native all-target Clippy pass; the bounded device receipt is below.
 The bounded save path requires `--traffic` and an actual `--near-traffic-cache`,
 without `--cycles`. It does not create parked cars or manufacture empty cabins.
 
@@ -105,7 +105,7 @@ saved dent blows refuse before lease allocation or `auto` publication until real
 deformation/seat fitting is prepared; saves continue preserving actual damage.
 Closing loose-door clocks and actual returned wheel/hinge pictures are connected
 to Main, including the actual positioned close events and same-ID picture refresh.
-Strict native all-target Clippy passes. Device acceptance, full vehicles and
+Strict native all-target Clippy passes. Broader device coverage, full vehicles and
 Stage 5 completion remain open.
 
 Returned four-wheel Pose packets retain optional WheelPicture copied from the
@@ -123,3 +123,35 @@ rather than falsely faulting when E transfers ownership before the next physics
 step. Missing/foreign peers remain errors. The strict legacy refresh is also
 available when no host transfer is possible. Counts remain bounded by existing
 owned city/pose capacities, and this adds no per-frame heap allocation.
+
+## Connected device receipt, 1 December
+
+`rust-sedan-smoke/1796086635586-43896` passes with binary
+`59cb7f01f4f73bf5030f7316454cb3a9c8576505fc66eebaff2d11ded44d7a0a`:
+source-valid named petrol Sedan quick restore, ordinary timed exit, walking,
+entry/cancellation and same-ID remount, short Physical drive/steer/brake, pause,
+timestamped manual saves, exact menu `auto`, fresh-process restore and real GPU
+destruction/recreation. Both seated exit-open and already-on-foot exit-rise
+saves follow actual `Game.driving`; pending entry also saves Walker/car:null.
+The original Hatch remains its actual separate body. A known logical radio field
+survives on-foot saves/remount without an audio device and never seeds that Hatch.
+
+Eleven captures cover TPV, ordinary driving Eye (chase), true pedestrian Eye and
+normal overhead. The pedestrian inspection uses ordinary walking and the actual
+returned body transform, not its stale unoccupied Physics origin. Prepared
+facades/windows, HUD and minimap are connected. Both owned processes cleanly
+exit. This is muted accelerated correctness, not audible quality or performance.
+The affected Bike/Moto/minimap receipt `1796086654446-45576` also passes on this
+same binary after the shared host/renderer changes.
+
+Failed receipts remain failed: `1796085833120-6776` panicked because the renderer
+incorrectly required driving throughout exit. Core emits LEFT at Open→Rise, then
+finishes the on-foot rise animation; the host now retains its actual body and
+joins source loose order at LEFT. `1796086381831-43900` completed gameplay/menu
+but failed GPU recovery because refresh latched temporary GPU absence as fatal.
+Refresh now preserves CPU history and visual clocks until resources are ready.
+Strict native all-target Clippy passes after both fixes.
+
+This closes the bounded first named-Sedan scenario only. Natural parked-car
+production, other vehicle profiles/theft/passengers, formed coachwork/dent
+fitting, far occupants/hinges, full world coverage and Stage 5 remain open.

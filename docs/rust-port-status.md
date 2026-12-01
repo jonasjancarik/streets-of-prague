@@ -90,11 +90,13 @@ device receipt. The [audio stack repair](rust-native-audio-stack.md) passes real
 normal-timing wall impacts and radio context recreation without increasing the
 1 MiB Windows stack reserve. Original overflow receipts remain failed.
 
-The next player slice is a genuine empty, named petrol Sedan: shared timed
-boarding, source-compatible saves and quick cold restore, retained cabin/SELF
-rendering and same-lifetime exit/remount. Ownership and typed-save prerequisites
-are integrated; live application wiring and acceptance remain pending. A traffic
-car's detached body is not proof of an empty cabin.
+The [first named petrol Sedan](rust-native-city-cabins.md#connected-device-receipt-1-december)
+now passes shared timed exit/entry/cancellation, genuine same-ID empty-cabin
+remount, Physical driving, logical radio preservation, manual/menu/fresh saves
+and GPU recovery. TPV, pedestrian Eye and normal overhead views were reviewed;
+the affected Bike/Moto/minimap receipt also passes. Original exit-phase and GPU
+hold failures remain preserved. Natural parking inputs and complete formed-body
+presentation are separate next slices; a detached traffic body proves no vacancy.
 
 [Accelerated practical checks](rust-fast-tests.md) keep every fixed physics step
 and feedback decision while batching constant input and reducing silent previews.
@@ -113,7 +115,7 @@ audio and performance qualifications keep normal timing.
 | 6 | In progress: ordinary source traffic, one live walking civilian, optional cycle riders with real Moto ejection/Down person/courier box, shared identity, retained instancing, individual terrain holds, passing/horns, active/standing car contacts and person capsules/perching | Complete population/world inputs, close Bike/crank and wider rider coverage, moving-car injury scenarios, props, parking/signals, full crowds/tours/passengers, police/emergency services, fire/destruction and interacting scenario groups |
 | 7 | In progress: real scheduled bus data, nearby walking HUD and source StopSign with ordinary walking/menu/device-recovery receipt | Live buses/trams/other public transport, boarding, boats/flight, fares/economy, missions/jobs/factions, navigation and interruption/time-jump rules |
 | 8 | In progress: retained source foreground, installed stone/display/windows/joinery with real day/night native draws and recovery, base lighting, fog/dome, near traffic bodies/seated drivers, shared mixer, foreground/passing/horns and real in-car radio with saved stations | Remaining materials, weather/lighting effects and details, complete live audio producers, localized UI/maps/accessibility and complete-scene performance acceptance |
-| 9 native | Source v1/v2 readers, atomic opt-in foot/hatch and owned Bike/Moto saves including admitted damage/radio fields and opaque metadata, timestamped catalog/load/delete UI, connected pause/manual-save/in-session-load menu and portable Windows preview tooling | Complete localized slot summaries, remaining save fields/transitions, services, full input/lifecycle, launcher/clean-machine/release qualification, macOS/Linux packaging and real-device matrix |
+| 9 native | Source v1/v2 readers, atomic opt-in foot/hatch and owned Bike/Moto/named petrol Sedan saves including admitted damage/radio fields and opaque metadata, actual boarding-role captures, timestamped catalog/load/delete UI, connected pause/manual-save/in-session-load menu and portable Windows preview tooling | Complete localized slot summaries, remaining save fields/transitions, services, full input/lifecycle, launcher/clean-machine/release qualification, macOS/Linux packaging and real-device matrix |
 | B1 / browser | Pending executed runtime | Shared Wasm checks exist; actual WebGPU host, DOM/audio/storage, replay and mobile checks remain. WebGL2/XR require separate implementation and device evidence |
 | 10 native | Pending | Final reconciled ledger, scenarios, visual/audio/save/recovery/long sessions, matched complete scenes and release artifact |
 | 10 overall | Pending | Browser parity, compatibility/VR acceptance, deployment/rollback and maintenance ownership; retain TypeScript until every required runtime capability works |

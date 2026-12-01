@@ -94,3 +94,21 @@ is an explicit external `--near-traffic-cache` input. Run them with
 Their cfg(test) CPU readiness constructor does not claim GPU readiness. Actual
 Prague assets/ground exercise one owned lease/return, no duplicate loose body,
 original Hatch, source raw/auto ordering and resource/ground/dent/identity refusal.
+
+## Connected capture and logical radio
+
+The [native device receipt](rust-native-city-cabins.md#connected-device-receipt-1-december)
+now passes manual/menu/fresh saves for the admitted named Sedan, including seated
+exit-open and already-on-foot exit-rise/entry captures. Actual `Game.driving`
+selects occupied car versus Walker/car:null, even while the host retains a body
+for the remaining boarding animation. Original failures stay documented there.
+
+Restored radio input is keyed to the actual body lifetime, with one shared
+`Arc<SaveData>` retaining that body's admitted value. `with_preserved_radio`
+copies only its finite raw radio field into an occupied, same-key snapshot;
+an actual `with_radio_station` write takes priority. This prevents a foot save
+from losing a known car field when no audio device exists, without seeding the
+original Hatch or serializing the rejected-number selection marker. File tests
+cover valid stations, fractional/large rejected numbers, foreign/on-foot refusal
+and actual-write precedence. They preserve admitted `field_raw` bytes; the shared
+source-compatible numeric normalization policy is unchanged.

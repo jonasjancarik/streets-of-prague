@@ -261,8 +261,17 @@ impl ForegroundPoses {
                     .matches_body(body.id, body.class, body.driven_input()),
                 "SELF city picture body/lease mismatch"
             );
-            if matches!(body.role, ControlledRole::Seated | ControlledRole::Exiting) {
+            if matches!(body.role, ControlledRole::Seated) {
                 anyhow::ensure!(game.driving, "seated city body has no controlled occupant");
+            }
+            if matches!(body.role, ControlledRole::Exiting) {
+                anyhow::ensure!(
+                    matches!(
+                        game.boarding.play,
+                        Some(sop_core::boarding::Play::Out { .. })
+                    ),
+                    "exiting city body has no actual boarding transition"
+                );
             }
             if game.driving && !picture.packet.near() {
                 renderer.detailed_avatar_visible(false)?;
