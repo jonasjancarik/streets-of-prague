@@ -11,7 +11,9 @@ export function photoFrame(s){const p=s.photo;assert(p?.active&&p.profile==='nat
   close(s.camera.fov,38);close(s.camera.near,1);close(s.camera.eye[1]-s.camera.target[1],p.picture.height);return p;}
 export function pngExtent(bytes){assert(bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));assert.equal(bytes.toString('ascii',12,16),'IHDR');return[bytes.readUInt32BE(16),bytes.readUInt32BE(20)];}
 export async function observePhoto({call,capture,record,out,ready}){
-  let s=await call({op:'view',view:'third'});const refused=await call({op:'photo',action:'toggle'});assert(refused.error&&!refused.photo.active,'Source Photo must not enter from TPV');
+  let s=await call({op:'view',view:'third'});
+  await assert.rejects(call({op:'photo',action:'toggle'}),/Photo requires actual ready overhead view/);
+  s=await call({op:'status'});assert(!s.photo.active&&s.game.view==='third','Source Photo refusal changed actual view/owner');
   s=await call({op:'view',view:'overhead'});assert(s.photo.available&&!s.game.paused);
   const before=owned(s),minute=Math.floor((s.progress.clock%86400)/60)*60,day=Math.floor(s.progress.clock/86400),factor=s.overhead_zoom.factor;
   s=await call({op:'photo',action:'toggle'});photoFrame(s);assert.deepEqual(owned(s),before,'Photo entry changed actual gameplay');
@@ -31,7 +33,11 @@ export async function observePhoto({call,capture,record,out,ready}){
   const exported=s.photo.last_export;assert(exported?.full_framebuffer&&exported.hud_omitted&&exported.minimap_omitted);
   assert.equal(exported.draw.hud_draws,0);assert.equal(exported.draw.minimap_draws,0);assert.equal(exported.path,path);
   assert.deepEqual([exported.width,exported.height],shown.size);assert.deepEqual(pngExtent(readFileSync(path)),[exported.width,exported.height]);assert(!existsSync(path.replace(/\.png$/,'.json')),'production Photo export wrote a diagnostic sidecar');
-  const duplicate=await call({op:'photo',action:'save',path});assert(duplicate.error,'Photo overwrote an existing export');
+  const originalPng=readFileSync(path);
+  await assert.rejects(call({op:'photo',action:'save',path}),/Photo destination already exists/);
+  s=await call({op:'status'});assert(s.photo.active,'refused overwrite lost the active Photo owner');
+  assert.deepEqual(s.photo.last_export,exported,'refused overwrite replaced the actual export receipt');
+  assert.deepEqual(readFileSync(path),originalPng,'refused overwrite changed the actual PNG');
   s=await call({op:'photo',action:'hide'});const bare=await capture('photo-hidden-bar');assert.equal(bare.capture_draw.hud_draws,0);assert.equal(bare.capture_draw.minimap_draws,0);
   const generation=s.graphics.generation;s=await call({op:'gpu_destroy'});s=await ready('photo-recreated-device');
   assert.equal(s.graphics.generation,generation+1);photoFrame(s);assert.deepEqual(owned(s),before);close(s.progress.clock,day*86400+855*60);
