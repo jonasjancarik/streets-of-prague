@@ -14,9 +14,9 @@ import {fixedStepper} from './rust-fixed-steps.mjs';
 import {checkIn} from './game-lock.mjs';
 const root=resolve(import.meta.dirname,'..');
 export const NAME='Schade|Avanta|1.4 T';
-export const SOURCE_NAMES=Object.freeze({sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S'});
-const NEAR_CLASS=Object.freeze({sedan:1,suv:2,van:3,coupe:4,estate:5});
-const SOURCE_ENGINE_IDS=Object.freeze({sedan:'sedan',suv:'suv',estate:'estate',coupe:'flat6'});
+export const SOURCE_NAMES=Object.freeze({sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8'});
+const NEAR_CLASS=Object.freeze({sedan:1,suv:2,van:3,coupe:4,estate:5,pickup:7});
+const SOURCE_ENGINE_IDS=Object.freeze({sedan:'sedan',suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8'});
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const option=n=>process.argv.slice(2).find(a=>a.startsWith(`--${n}=`))?.slice(n.length+3);
@@ -69,6 +69,9 @@ export async function selfTest(){
   const coupe=deriveSeed(seed,'coupe');assert.equal(coupe.car.variant,SOURCE_NAMES.coupe);assert(!('ram'in coupe.car));assert((await sourceValidator()).upgrade(coupe),'actual save.ts rejects named Coupe seed');
   const actualCoupe={...s,game:{driving:true,car:{class:'coupe',variant:{id:'flat6',name:SOURCE_NAMES.coupe}}},player_vehicle:{...s.player_vehicle,kind:'coupe'}};
   validateSeated(actualCoupe,'coupe');assert.throws(()=>validateSeated({...actualCoupe,game:{driving:true,car:{class:'coupe',variant:{id:'coupe',name:SOURCE_NAMES.coupe}}}},'coupe'));assert.throws(()=>validateSeated({...actualCoupe,game:{driving:true,car:{class:'coupe',variant:null}}},'coupe'));assert.equal(NEAR_CLASS.coupe,4);
+  const pickup=deriveSeed(seed,'pickup');assert.equal(pickup.car.variant,SOURCE_NAMES.pickup);assert(!('ram'in pickup.car));assert((await sourceValidator()).upgrade(pickup),'actual save.ts rejects named Pickup seed');
+  const actualPickup={...s,game:{driving:true,car:{class:'pickup',variant:{id:'v8',name:SOURCE_NAMES.pickup}}},player_vehicle:{...s.player_vehicle,kind:'pickup'}};
+  validateSeated(actualPickup,'pickup');assert.throws(()=>validateSeated({...actualPickup,game:{driving:true,car:{class:'pickup',variant:{id:'pickup',name:SOURCE_NAMES.pickup}}}},'pickup'));assert.throws(()=>validateSeated({...actualPickup,game:{driving:true,car:{class:'pickup',variant:null}}},'pickup'));assert.equal(NEAR_CLASS.pickup,7);
   assert.equal(NEAR_CLASS.suv,2);assert.equal(NEAR_CLASS.estate,5);assert.equal(NAME,SOURCE_NAMES.sedan);
 }
 async function main(){

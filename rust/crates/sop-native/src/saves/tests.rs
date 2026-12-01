@@ -35,14 +35,23 @@ pub(super) fn game() -> Game {
     game
 }
 pub(super) fn root() -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let scope = NEXT
+        .try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |v| v.checked_add(1),
+        )
+        .expect("save fixture scope exhausted");
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(3)
         .unwrap()
         .join(".codex-attachments")
         .join(format!(
-            "damaged-save-{}-{}",
+            "damaged-save-{}-{}-{}",
             std::process::id(),
+            scope,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

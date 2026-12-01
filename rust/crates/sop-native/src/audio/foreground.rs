@@ -1255,10 +1255,32 @@ mod tests {
     }
     #[test]
     fn actual_coupe_controls_keep_flat6_frame_and_pcm_without_a_device() {
+        actual_engine_pcm(
+            sop_core::vehicle::FourWheelClass::Coupe,
+            "Kronberg|Silhouette|3.0 S",
+            EngineKind::Flat6,
+            58.,
+        );
+    }
+    #[test]
+    fn actual_pickup_controls_keep_v8_frame_and_pcm_without_a_device() {
+        actual_engine_pcm(
+            sop_core::vehicle::FourWheelClass::Pickup,
+            "Prairie|Rancher|5.0 V8",
+            EngineKind::V8,
+            38.,
+        );
+    }
+    fn actual_engine_pcm(
+        class: sop_core::vehicle::FourWheelClass,
+        name: &str,
+        kind: EngineKind,
+        vmax: f64,
+    ) {
         use sop_core::{
             driving::{Car, Controls},
             play::{Game, Ground},
-            vehicle::{self, FourWheelClass},
+            vehicle,
         };
         struct Floor;
         impl Ground for Floor {
@@ -1271,13 +1293,8 @@ mod tests {
         }
         let mut game = Game::default();
         game.driving = true;
-        game.car = Car::from_profile(
-            vehicle::profile(FourWheelClass::Coupe, Some("Kronberg|Silhouette|3.0 S")).unwrap(),
-            0.,
-            0.,
-            0.,
-        )
-        .unwrap();
+        game.car =
+            Car::from_profile(vehicle::profile(class, Some(name)).unwrap(), 0., 0., 0.).unwrap();
         let (mut host, mut mixer) = Foreground::new(7);
         host.set_state(gate(true), false);
         let mut sum = 0.;
@@ -1298,8 +1315,8 @@ mod tests {
             let f = crate::native_audio::foreground(&game, input, 42, 1. / 60.);
             let actor = f.actor.unwrap();
             assert_eq!(actor.key, 42);
-            assert_eq!(actor.kind, EngineKind::Flat6);
-            assert_eq!(actor.vmax, 58.);
+            assert_eq!(actor.kind, kind);
+            assert_eq!(actor.vmax, vmax);
             assert_eq!(actor.speed, game.car.speed());
             assert_eq!(actor.forward_speed, game.car.forward());
             assert_eq!(f.throttle, input.throttle);
@@ -1319,7 +1336,7 @@ mod tests {
             let engines: Vec<_> = mixer.dsp.engines.iter().flatten().collect();
             assert_eq!(engines.len(), 1);
             assert_eq!(engines[0].key, 42);
-            assert_eq!(engines[0].kind, EngineKind::Flat6);
+            assert_eq!(engines[0].kind, kind);
             moving |= game.car.speed() > 1.;
         }
         let rms = (sum / f64::from(samples)).sqrt();
@@ -1327,7 +1344,8 @@ mod tests {
         assert!(rms > 1e-6 && peak > rms && peak < 1.);
         assert_eq!(host.stats().unsupported, 0);
         println!(
-            "Actual Coupe direct-foreground PCM: {samples} samples, RMS {:.4} dBFS, peak {:.4} dBFS; no device/LUFS/full-mixer equivalence claim",
+            "Actual {} direct-foreground PCM: {samples} samples, RMS {:.4} dBFS, peak {:.4} dBFS; no device/LUFS/full-mixer equivalence claim",
+            class.body_key(),
             20. * rms.log10(),
             20. * peak.log10()
         );

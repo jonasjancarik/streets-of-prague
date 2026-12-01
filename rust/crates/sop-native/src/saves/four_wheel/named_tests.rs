@@ -68,6 +68,10 @@ fn source_named_coupe_keeps_flat6_profile_and_undefined_ram_on_exact_capture_res
         "Kronberg|Silhouette|3.0 S",
     );
 }
+#[test]
+fn source_named_pickup_keeps_v8_profile_and_actual_undefined_optionals_on_capture_restore() {
+    captures(FourWheelClass::Pickup, "v8", 1, "Prairie|Rancher|5.0 V8");
+}
 fn captures(class: FourWheelClass, id: &str, expected: usize, first: &str) {
     let profiles: Vec<_> = vehicle::profiles()
         .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id == id))
@@ -144,6 +148,10 @@ fn estate_null_other_engine_or_deformation_refuses_without_rewriting_source_or_a
 fn coupe_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
     refusals(FourWheelClass::Coupe, "flat6", "Kronberg|Silhouette|3.0 S");
 }
+#[test]
+fn pickup_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+    refusals(FourWheelClass::Pickup, "v8", "Prairie|Rancher|5.0 V8");
+}
 fn refusals(class: FourWheelClass, id: &str, first: &str) {
     let root = root();
     let mut store = FileStorage::open(&root).unwrap();
@@ -166,6 +174,23 @@ fn refusals(class: FourWheelClass, id: &str, first: &str) {
         let data = source
             .patched([SavePatch::set(&["car", "variant"], json!(name))])
             .unwrap();
+        let raw = persistence::encode(&data).unwrap();
+        store.set_item("save:hand:1", &raw).unwrap();
+        assert!(load::read(&root, "hand:1", &index(), "#a03f3f").is_err());
+        assert_eq!(
+            store.get_item("save:hand:1").unwrap().as_deref(),
+            Some(raw.as_str())
+        );
+        assert_eq!(
+            store.get_item("save:auto").unwrap().as_deref(),
+            Some(old_auto.as_str())
+        );
+    }
+    for patch in [
+        SavePatch::set(&["car", "box"], json!("#d70f64")),
+        SavePatch::set(&["car", "ram"], json!(true)),
+    ] {
+        let data = source.patched([patch]).unwrap();
         let raw = persistence::encode(&data).unwrap();
         store.set_item("save:hand:1", &raw).unwrap();
         assert!(load::read(&root, "hand:1", &index(), "#a03f3f").is_err());

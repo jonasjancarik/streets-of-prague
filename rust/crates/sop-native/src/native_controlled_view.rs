@@ -198,6 +198,7 @@ mod tests {
             FourWheelClass::Suv,
             FourWheelClass::Estate,
             FourWheelClass::Coupe,
+            FourWheelClass::Pickup,
         ] {
             actual_motion_for_class(class);
         }

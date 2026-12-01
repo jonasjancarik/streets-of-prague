@@ -350,6 +350,9 @@ fn supported_four_wheel(c: &Car) -> bool {
                 sop_core::vehicle::FourWheelClass::Coupe => {
                     p.variant.as_ref().is_some_and(|v| v.id == "flat6")
                 }
+                sop_core::vehicle::FourWheelClass::Pickup => {
+                    p.variant.as_ref().is_some_and(|v| v.id == "v8")
+                }
                 _ => false,
             }
     })
@@ -441,6 +444,14 @@ mod tests {
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Coupe) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
                 && p.variant.as_ref().is_some_and(|v| v.id == "flat6");
+            assert_eq!(
+                supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
+                allowed
+            );
+        }
+        for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Pickup) {
+            let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
+                && p.variant.as_ref().is_some_and(|v| v.id == "v8");
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed

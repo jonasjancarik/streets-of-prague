@@ -103,11 +103,20 @@ fn source_for(
     variant: Option<&str>,
 ) -> (PathBuf, Arc<persistence::SaveData>, String) {
     let a = assets();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let scope = NEXT
+        .try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |v| v.checked_add(1),
+        )
+        .expect("cold fixture scope exhausted");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.codex-attachments")
         .join(format!(
-            "sedan-scene-{}-{}",
+            "sedan-scene-{}-{}-{}",
             std::process::id(),
+            scope,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -204,6 +213,11 @@ fn actual_named_estate_owns_one_lease_matching_cabin_and_original_hatch_before_e
 fn actual_named_coupe_owns_one_lease_matching_cabin_and_original_hatch_before_exact_auto() {
     actual_cold_scene(FourWheelClass::Coupe, Some("Kronberg|Silhouette|3.0 S"));
 }
+#[test]
+#[ignore = "requires actual Prague assets and SOP_NEAR_TRAFFIC_CACHE; CPU only"]
+fn actual_named_pickup_owns_one_lease_matching_cabin_and_original_hatch_before_exact_auto() {
+    actual_cold_scene(FourWheelClass::Pickup, Some("Prairie|Rancher|5.0 V8"));
+}
 fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     let a = assets();
     let (root, raw, old_auto) = source_for(class, variant);
@@ -217,6 +231,11 @@ fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     game.car.damage = 3.;
     let original = serde_json::to_value(&game.car).unwrap();
     let r = resume(&root);
+    assert_eq!(
+        r.owned_four_wheel_class(),
+        Some(class),
+        "cold input file belongs to this fixture class"
+    );
     let foot = r.target;
     let c = native_four_wheel_scene::prepare(
         r,

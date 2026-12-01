@@ -23,7 +23,7 @@ pub struct Restored {
     pub support: Support,
     pub paint: String,
 }
-/// Source base Van and named ordinary SUV/Estate/Coupe have undefined c.ram. Preserve
+/// Source base Van and named ordinary SUV/Estate/Coupe/Pickup have undefined c.ram. Preserve
 /// actual damage/blows and all opaque siblings while matching JSON omission.
 pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
     let raw = data
@@ -35,7 +35,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("van" | "suv" | "estate" | "coupe")
+            Some("van" | "suv" | "estate" | "coupe" | "pickup")
         ),
         "captured ordinary type mismatch"
     );
@@ -48,7 +48,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
 }
 /// No constructor RNG is invented. Sedan None is the existing explicit native
 /// base profile. Van None is its genuine source base (no VARIANTS.van exists).
-/// Named SUV/Estate/Coupe require their actual suv/estate/flat6 catalogue records.
+/// Named families require their actual suv/estate/flat6/v8 catalogue records.
 pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
     ensure!(
         matches!(
@@ -58,6 +58,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 | FourWheelClass::Suv
                 | FourWheelClass::Estate
                 | FourWheelClass::Coupe
+                | FourWheelClass::Pickup
         ),
         "owned four-wheel class is not prepared"
     );
@@ -70,6 +71,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
                 FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
                 FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
+                FourWheelClass::Pickup => p.variant.as_ref().is_some_and(|v| v.id == "v8"),
                 _ => false,
             },
         "saved four-wheel engine/body is not prepared"
@@ -122,6 +124,7 @@ pub(super) fn read(
         "suv" => FourWheelClass::Suv,
         "estate" => FourWheelClass::Estate,
         "coupe" => FourWheelClass::Coupe,
+        "pickup" => FourWheelClass::Pickup,
         _ => return Ok(None),
     };
     ensure!(

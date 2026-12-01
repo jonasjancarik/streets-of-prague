@@ -204,6 +204,18 @@ fn actual_named_coupe_uses_same_timed_exit_cancel_remount_and_physical_controlle
         .unwrap(),
     );
 }
+#[test]
+fn actual_named_pickup_uses_same_timed_exit_cancel_remount_and_physical_controller() {
+    timed_exit_remount_cancel(
+        Car::from_profile(
+            vehicle::profile(FourWheelClass::Pickup, Some("Prairie|Rancher|5.0 V8")).unwrap(),
+            1.,
+            -179.,
+            0.7,
+        )
+        .unwrap(),
+    );
+}
 fn timed_exit_remount_cancel(car: Car) {
     use native_player_vehicle::{CabinAction, CabinProgress};
     let expected_class = car.four_wheel().unwrap().class;
