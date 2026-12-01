@@ -20,6 +20,12 @@ use sop_core::{
     presentation::Transform,
     support::{EdgeHint, Support},
 };
+#[allow(
+    dead_code,
+    reason = "Real mission provider is additive until Root installs its live host"
+)]
+#[path = "native_crowd/mission.rs"]
+pub(crate) mod mission;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Pose {
     pub id: CityActorId,
@@ -164,6 +170,10 @@ pub struct NativeCrowd {
     steps: u64,
     last_traffic: Option<u64>,
     prepared: bool,
+    mission_owner: std::sync::Arc<()>,
+    mission_serial: u64,
+    mission: Option<mission::Reservation>,
+    pending_mission: Option<u64>,
 }
 impl NativeCrowd {
     pub fn new(graph: &WalkGraph, ids: CityIds, limit: usize) -> Result<Self, NetworkError> {
@@ -209,6 +219,10 @@ impl NativeCrowd {
             steps: 0,
             last_traffic: None,
             prepared: false,
+            mission_owner: std::sync::Arc::new(()),
+            mission_serial: 0,
+            mission: None,
+            pending_mission: None,
         })
     }
     pub fn spare_ejections(&self) -> usize {
@@ -218,6 +232,9 @@ impl NativeCrowd {
         let ambient = self.limit.saturating_sub(self.ambient_actors.len());
         self.core
             .available()
+            .saturating_sub(usize::from(
+                self.mission.as_ref().is_some_and(|r| r.active.is_none()),
+            ))
             .min(self.ids.available())
             .saturating_sub(ambient)
     }
@@ -298,6 +315,7 @@ impl NativeCrowd {
         if !self.core.retire(id) {
             return false;
         }
+        self.mission_retired(id);
         self.held[i] = held;
         self.held[last] = false;
         self.ambient_actors.retain(|p| *p != id);
@@ -308,7 +326,12 @@ impl NativeCrowd {
         true
     }
     pub fn pending(&self) -> Option<&Person> {
-        self.core.pending()
+        self.core.pending().or_else(|| {
+            self.mission
+                .as_ref()
+                .and_then(|r| r.parked.as_ref())
+                .map(|p| p.person())
+        })
     }
     pub fn poses(&self) -> &[Pose] {
         &self.poses
@@ -351,6 +374,8 @@ impl NativeCrowd {
     }
     pub fn retained_bytes(&self) -> usize {
         self.core.retained_bytes()
+            + 64
+            + std::mem::size_of::<mission::Reservation>()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
             + self.velocities.capacity() * std::mem::size_of::<Option<Velocity>>()
@@ -377,6 +402,9 @@ impl NativeCrowd {
         wardrobe: Wardrobe,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<bool, NetworkError> {
+        if self.pending_mission.is_some() {
+            return Ok(false);
+        }
         if let Some(e) = self.fault() {
             return Err(e);
         }
@@ -406,6 +434,9 @@ impl NativeCrowd {
         ground: &impl Ground,
         ready: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<Option<CityActorId>, NetworkError> {
+        if self.pending_mission.is_some() {
+            return Ok(None);
+        }
         if let Some(e) = self.fault() {
             return Err(e);
         }
@@ -809,7 +840,7 @@ impl NativeCrowd {
         serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"capacity":self.capacity,"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
             "pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
-            "fault":self.fault().map(|e|format!("{e:?}")),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","umbrellas"]})
+            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","umbrellas"]})
     }
 }
 fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {
