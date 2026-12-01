@@ -90,6 +90,17 @@ and a witnessed red-stop/green-resume junction remain open; the earlier short
 near-detail encounter failure is preserved. These checks are muted correctness
 evidence, not audio or performance qualification.
 
+Native source `747d3b9b` (binary `0ba5ac2b…1d51`) also passes genuine
+[V8 Pickup ownership](rust-native-owned-pickup.md#connected-native-lifecycle-1-december)
+and [mapped signal-head rendering](rust-native-signal-heads.md#connected-native-check-1-december).
+Pickup receipt `1796108172249-36928` covers the ordinary lifecycle with eleven
+reviewed views. Signal receipt `1796109872802-15044` adds ordinary walking, clear
+car lenses and pedestrian stop/go icons, actual phase changes, pause and GPU
+recreation. The full bins/wires/cockpit/Czech-settings route also passes
+(`1796108625100-48008`). These are muted correctness/appearance checks; signal
+glow/flare, shadows and knock behavior remain open. The earlier origin/CLI
+observer failures and the first pass's framing limitation remain recorded.
+
 The [live traffic preview](rust-native-traffic.md) now connects ten actual source
 cars, shared eight-class instancing, individual terrain holds, pause and real GPU
 recovery. Live passing sound uses the actual shared audio output and preferences;

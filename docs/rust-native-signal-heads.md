@@ -11,8 +11,38 @@ camera ownership before uniform writes, then encodes the five families in its
 opaque HDR pass with actual draw counters. Global buffer/texture totals include
 the bank once. Missing source/ground and preparation/view errors remain explicit.
 
-Strict native all-target Clippy passes with this wiring. Actual GPU/visual
-qualification is pending; the component results below do not substitute for it.
+Strict native all-target Clippy passes with this wiring. The bounded actual-device
+receipt below is separate from the component results.
+
+## Connected native check, 1 December
+
+Executable `0ba5ac2b32d101b271c26bc1dc0e1dc7c74cae6352823b5413aac6f965511d51`
+from native source `747d3b9b` passes
+`docs/evidence/rust-signal-smoke/1796109872802-15044`: actual mapped roots and
+ground, ordinary short walking/look controls, all four car-light phases, both
+pedestrian states, pause and retained GPU recovery. All thirteen captures were
+reviewed, including unobstructed car lenses and genuine eye-height red standing
+and green walking figures. Normal 100 m overhead views retain the source overview
+geometry. Source keys, CPU bytes, Game and Clock survive device recreation.
+The muted check completes 5,208 fixed steps / 84 unpaused simulation seconds,
+zero readiness retries and 0.7582 seconds of command processing; both owned
+processes close with code 0. These counters do not qualify FPS or sound.
+
+The full streamed Prague walking/Physical driving route also passes on that
+executable (`rust-playable-route/1796108625100-48008`), including bin inspection,
+wires, cockpit, Czech sound settings, menu/fresh reload and GPU recovery. Its
+13,944 fixed steps cover 231.9 simulation seconds with 8.2582 command seconds and
+zero readiness retries. Aggregate draws establish submitted cohorts, not per-ID
+raster coverage or a witnessed traffic red-stop/green-resume scene.
+
+Earlier receipts remain separate. `1796108012500-9304` failed an observer's
+constructor-origin versus settled-car-centre assumption; `1796108376938-7312`
+failed because the observer incorrectly combined `--resume` and `--at`.
+The first functional pass `1796108832563-12248` retained twelve reviewed captures,
+but its close pedestrian view showed a hood side and its car-eye framing clipped
+the head. The later script changes use ordinary walking/look to face the lenses;
+no native geometry, phase, collision or CLI guard was changed for these results.
+Overhead glow/flare, shadows/reflections and post collision/knock remain open.
 
 ## Bank contract
 
