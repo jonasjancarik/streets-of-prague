@@ -48,11 +48,11 @@ export async function approachPickup({call,step,mark,mission,recordRoute}){
         s=await step({handbrake:true},6);steps+=6;continue;
       }
       way=usableWay(s,goal);segment=1;
-      assert(directions.length<8,'bounded actual directions snapshots exhausted');
+      assert(directions.length<256,'bounded actual directions summaries exhausted');
       const saved=recordRoute(way,directions.length);assert(saved?.sha256&&saved.bytes<=2*1024*1024,'actual directions evidence not bounded');
       directions.push({revision:way.revision,from:way.from,goal:way.goal,reached:way.reached,gap:way.gap,length:way.length,points:way.points.length,edges:way.edges.length,...saved});
       best=progress(s,way,segment);sinceProgress=0;
-      mark('taxi-actual-source-directions',s);
+      if(directions.length===1)mark('taxi-actual-source-directions',s);
     }
     assert(segment<way.points.length,`source route ended outside pickup approach: ${gap(s,goal)}m`);
     const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,profile(s.game.car));

@@ -133,8 +133,11 @@ uses the actual serialized axles/radius, 6m/s cruise and 2m/s turn targets, with
 most6 real1/60 steps per cruise feedback update. It brakes once within100m and
 requires the stopped car to remain inside the unchanged Source110m spawn range.
 It caps wall time at120s, completed approach steps at12,000, query attempts at256
-and actual route snapshots at8; each <=2MiB route is a separate hashed evidence
-file. Continuous progress along the real polyline detects a blocked approach.
+and route summaries at256. Every actual query result retains its byte count and
+hash; only the first8 <=2MiB routes are also saved as full evidence files. Later
+summaries explicitly have `file:null,stored:false`. Navigation revision changes
+do not spend an eight-query movement allowance or add an unbounded trace row.
+Continuous progress along the real polyline detects a blocked approach.
 Traffic, Source timeout and real support holds are retained, not worked around.
 This corrects the earlier stationary observer: Source pickup places are120–450m
 away, so stationary waiting could not open the110m actor visibility gate.
