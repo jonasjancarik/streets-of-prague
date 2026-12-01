@@ -1,21 +1,24 @@
 // Offline source-data pipeline. No browser/game/native runtime bridge.
 import * as THREE from 'three';
+import Delaunator from 'delaunator';
+import Constrainautor from '@kninnug/constrainautor';
 import proj4 from 'proj4';
 import ts from 'typescript';
-import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,statSync} from 'node:fs';
 import {resolve,dirname,extname,relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
+import {prepareSourceTin,LIMITS as TIN_LIMITS} from './rust-facade-source-tin.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),args=process.argv.slice(2);
-const values=k=>args.flatMap((x,i)=>x===k?[args[i+1]]:[]),one=(k,d)=>values(k)[0]??d;
+const values=k=>args.flatMap((x,i)=>x===k?[args[i+1]]:x.startsWith(k+'=')?[x.slice(k.length+1)]:[]),one=(k,d)=>values(k)[0]??d;
 const data=resolve(one('--data',resolve(root,'public/data/ujezd_now'))),out=resolve(one('--out',resolve(root,'.codex-attachments/cache/facade-route')));
 const points=values('--point').map(s=>s.split(',').map(Number));if(!points.length)points.push([1,-181.12]);
 const reach=Number(one('--reach','84'));if(!(reach>0&&reach<=250)||points.some(p=>p.length!==2||!p.every(Number.isFinite)))throw Error('invalid route points/reach');
 const hash=b=>createHash('sha256').update(b).digest('hex'),sources={};let inputs={};
 function source(p){const b=readFileSync(resolve(root,p));sources[relative(root,resolve(root,p)).replaceAll('\\','/')]=hash(b);return b.toString('utf8');}
-function input(p){const b=readFileSync(resolve(data,p));inputs[p]=hash(b);return b;}
-const modules=new Map(),external={'three':THREE,'proj4':proj4};
+function input(p,limit=Infinity){const path=resolve(data,p);if(statSync(path).size>limit)throw Error('source input byte budget: '+p);const b=readFileSync(path);if(b.length>limit)throw Error('source input byte budget: '+p);inputs[p]=hash(b);return b;}
+const modules=new Map(),external={'three':THREE,'proj4':proj4,'delaunator':Delaunator,'@kninnug/constrainautor':Constrainautor};
 function load(path){
  const full=resolve(root,path);if(modules.has(full))return modules.get(full).exports;
  const module={exports:{}};modules.set(full,module);
@@ -33,9 +36,16 @@ let selected=ast.statements.filter(n=>select.has(n.name?.getText(ast))||(ts.isVa
 // Observation only: retain the source's original triangle identity after splitting.
 const needle='  paintWalls(pos, col, facade, base,';if(selected.split(needle).length!==2)throw Error('source parent observer anchor changed');
 selected=selected.replace(needle,'  observeParents(kept, own);\n'+needle);
-// Actual source ground wrappers, no invented flat terrain. The selected route has no TIN.
+// Actual source ground wrappers, including the same prepared TIN worker input.
 Object.assign(deps,load('src/roadProfiles.ts'),load('src/roadSurfaces.ts'),load('src/kerbDrop.ts'),load('src/map/bridgeWalk.ts'),load('src/magistrala.ts'));
-deps.tinSampler=()=>{throw Error('TIN route requires explicit source TIN preparation');};
+const tin=load('src/tin.ts');deps.tinSampler=tin.tinSampler;
+source('scripts/rust-facade-source-tin.mjs');source('package-lock.json');
+const dependencies={three:THREE.REVISION};
+for(const name of ['delaunator','@kninnug/constrainautor']){
+ const path=fileURLToPath(import.meta.resolve(name)),bytes=readFileSync(path);sources[`npm/${name}`]=hash(bytes);
+ let dir=dirname(path),pkg;for(let i=0;i<3;i++,dir=dirname(dir)){try{const p=JSON.parse(readFileSync(resolve(dir,'package.json')));if(p.name===name){pkg=p;break;}}catch{}}
+ if(!pkg)throw Error('source TIN dependency provenance missing: '+name);dependencies[name]={version:pkg.version,sha256:hash(bytes)};
+}
 let parents;
 deps.observeParents=(p,own)=>{parents=Uint32Array.from(p.slice(0,own));};
 const code=ts.transpileModule(selected,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
@@ -47,8 +57,12 @@ const fields=['position','normal','color','facade','sky','detail','footShade','s
 for(const key of tiles){
  if(!/^\d+_\d+$/.test(key))throw Error('invalid tile key');inputs={'index.json':hash(indexBytes)};
  const meta=JSON.parse(input(`tiles/${key}.json`)),raw=gunzipSync(input(`tiles/${key}.ipr.bin.gz`)),height=gunzipSync(input(`tiles/${key}.height.bin.gz`));
- if(index.tin?.tiles?.includes(key))throw Error('source TIN route preparation not yet supported');
  const ab=b=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),ground={hm:terrain.decodeHeights(ab(height),index.terrain.n,index.iprRef??0,index.terrain.unit??.1),labels:terrain.pointLabels(ab(height),index.terrain.n),box:meta.box,n:index.terrain.n,step:index.terrain.step,unit:index.terrain.unit??.1,ref:index.iprRef??0,terraces:meta.terraces,stepLines:meta.stepLines};
+ let tinReport=null;
+ if(index.tin?.tiles?.includes(key)){
+  if(index.tin.format!==tin.TIN_FORMAT)throw Error('required source TIN manifest format is unsupported');
+  const prepared=prepareSourceTin(input(`tiles/${key}.tin.bin.gz`,TIN_LIMITS.encoded),meta.box,tin);ground.tin=prepared.mesh;tinReport=prepared.report;
+ }
  const shapes=[];
  for(const [i,j]of index.tiles){if(Math.abs(i-meta.i)>1||Math.abs(j-meta.j)>1)continue;const m=i===meta.i&&j===meta.j?meta:JSON.parse(input(`tiles/${i}_${j}.json`));for(const b of m.buildings)if((b.minh??0)<3)shapes.push({rings:b.rings,h:b.h});}
  const footprints=meta.buildings.filter(b=>(b.minh??0)<3&&!b.part).map(b=>({rings:b.rings,h:b.h}));
@@ -80,7 +94,7 @@ for(const key of tiles){
   const header=Buffer.alloc(64);header.writeUInt32LE(pp.length,0);arrays.forEach((a,i)=>header.writeUInt32LE(a.length,4+i*4));
   chunks.push(header,Buffer.from(pp.buffer),...arrays.map(a=>Buffer.from(a.buffer)));payloadBytes+=bytes;selectedGroups+=cluster.length;
  }
- const provenance={version:1,area:index.area,built:index.built,size:index.size,origin:index.origin,bbox:index.bbox_wgs84,reference:index.iprRef??180,tile:[meta.i,meta.j],box:meta.box,ipr_sha256:hash(raw),ipr_triangles:raw.readUInt32LE(0),source_hashes:sources,input_hashes:inputs,node:process.versions,profile:{route_points:points,reach,budget,group_cap:groupCap,clutter:false,hide:[],mapped_frontages:false,ground:'actual source labelled height/terraces/steps; optional road/ramp/kerb layers absent from input; no TIN',sky:'actual skyView plus 3x3 neighboring source building outlines'},groups:chunks.length/14,selected_source_groups:selectedGroups};
+ const provenance={version:1,area:index.area,built:index.built,size:index.size,origin:index.origin,bbox:index.bbox_wgs84,reference:index.iprRef??180,tile:[meta.i,meta.j],box:meta.box,ipr_sha256:hash(raw),ipr_triangles:raw.readUInt32LE(0),source_hashes:sources,input_hashes:inputs,node:process.versions,profile:{route_points:points,reach,budget,group_cap:groupCap,clutter:false,hide:[],mapped_frontages:false,ground:tinReport?'actual source TIN over labelled height/terraces/steps; optional road/ramp/kerb layers absent from input':'actual source labelled height/terraces/steps; optional road/ramp/kerb layers absent from input; no TIN',tin:tinReport,dependencies,sky:'actual skyView lattice terrain plus 3x3 neighboring source building outlines'},groups:chunks.length/14,selected_source_groups:selectedGroups};
  provenance.groups=chunks.length/14;
  const metadata=Buffer.from(JSON.stringify(provenance));if(metadata.length>65536)throw Error('metadata cap');
  const prefix=Buffer.alloc(64);prefix.write('SOPFACA1');prefix.writeUInt32LE(1,8);prefix.writeUInt32LE(metadata.length,12);prefix.writeUInt32LE(provenance.groups,16);prefix.writeUInt32LE(provenance.ipr_triangles,20);
