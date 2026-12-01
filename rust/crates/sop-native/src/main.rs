@@ -2727,6 +2727,9 @@ impl App {
             self.clear_play_input();
             return;
         }
+        // A preview/result is uncommitted UI. Retire it before the ordinary
+        // final save; an actual write above must still acknowledge first.
+        self.transfer.cancel_read();
         if self.exit_requested {
             return;
         }
