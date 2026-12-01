@@ -7,8 +7,8 @@ This ledger records implementation and acceptance separately. Pending rows are
 required work, not optional follow-ups or claims of completion.
 
 The [1 December physics decision](../plans/042-rust-engine-port.md#physics-decision-1-december-rapier-foundation-driving-later)
-chooses Rapier as the native foundation. **R1 and R2 are planned, unimplemented
-required work.** R1 covers bounded streamed real-world colliders and a real
+chooses Rapier as the native foundation. **R1 is in progress and R2 is planned;
+neither required physics slice is qualified.** R1 covers bounded streamed real-world colliders and a real
 loose-body/contact slice. R2 later replaces driving authority, starting with the
 Hatch, then heavy/two-wheel vehicles and every admitted road-vehicle class.
 Physical remains the sole handling mode. Existing custom-solver builds and
@@ -40,16 +40,18 @@ and terrain-clipping inputs before collider readiness, and an independent conten
 lane preflights metro entrance markers. Their preparation does not establish
 installed gameplay, physics or metro rides.
 
-The integration owner is also connecting [native controller input](rust-native-gamepad.md)
-through the existing action dispatcher and shared Controls. Focus/modal/device
-latches and retained hint adaptation have focused CPU evidence; strict native
-and shared Wasm checks pass. The input-only ordinary-route observer is prepared,
-but its live run, physical hardware and complete input parity remain open. The
-frozen Courier/Taxi receipts above predate this controller change.
+The integration owner also connects [native controller input](rust-native-gamepad.md)
+through the existing action dispatcher and shared Controls. Frozen `9f91dcd1`
+(source `e054846a`) passes actual input-only walking/menu/jump/entry/pedals and
+the full Physical/streaming/settings/save/fresh route at `1796141596156-47288`;
+eight selected views were reviewed. The first jump-observer timing failure stays
+preserved. Focused native, strict native and shared Wasm checks pass. Physical
+hardware and complete input parity remain open; the Courier/Taxi receipts above
+predate this controller change.
 
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
-| R1: streamed colliders and loose bodies | Preparation underway; optional pinned dependency fetched, no native adapter installed | Real Prague surfaces/layers and prop contact, stable IDs, bounded cooking/install/retirement, sleeping support, pause/load and GPU continuity |
+| R1: streamed colliders and loose bodies | Bounded scene/cooking and opt-in real lattice/kerb/stair capture merged; no live physics admission | Actual prop contact, install/retirement and sleeping support, lifecycle/GPU continuity, TIN and structure producers |
 | R2: Rapier-owned driving | Planned after R1; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
 
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)

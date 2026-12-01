@@ -40,10 +40,17 @@ export async function observePadFoot({call,pad,capture,record}) {
   const clock=s.progress.clock;await capture('gamepad-pause-menu');
   s=await pad({buttons:1},1);assert(!s.pause_menu.state.open&&!s.game.paused,'A did not activate Resume');
   s=await pad({buttons:1},24);assert.equal(s.game.walker.z,0,'held menu A leaked into jump');
+  assert.notEqual(s.game.walker.animation.name,'jump','held menu A started a captured jump');
   assert(s.progress.clock>=clock);s=await pad({},1);
   s=await pad({focused:false,buttons:1},12);s=await pad({buttons:1},12);
   assert.equal(s.game.walker.z,0,'focus-resume held A leaked into jump');
-  s=await pad({},1);s=await pad({buttons:1},6);assert(s.game.walker.z>0,'fresh A did not jump');
+  assert.notEqual(s.game.walker.animation.name,'jump','focus-resume held A started a captured jump');
+  s=await pad({},1);s=await pad({buttons:1},6);
+  assert.equal(s.game.walker.animation.name,'jump','fresh A did not start the real captured jump');
+  const preparation=s.game.walker.animation.t;
+  // Source's captured clip has a grounded takeoff preparation; .1s is not airborne.
+  s=await pad({buttons:1},12);assert(s.game.walker.z>0,'captured jump did not reach its actual airborne phase');
+  const jump={preparation_t:preparation,airborne_t:s.game.walker.animation.t,airborne_z:s.game.walker.z};
   s=await pad({},90);assert.equal(s.game.walker.z,0);assert.equal(s.progress.money,initial.money);
   // Return with ordinary stick input, preserving the base route's real spawn.
   for(let n=0;n<600;n++) {
@@ -56,7 +63,7 @@ export async function observePadFoot({call,pad,capture,record}) {
   await call({op:'orbit',yaw:wrap(initial.heading-s.game.walker.h),pitch:0});s=await pad({},30);
   await capture('gamepad-returned-third','third');await capture('gamepad-returned-eye','eye');await capture('gamepad-returned-top','overhead');
   record('gamepad-focus-menu-jump-return',s);
-  return{input_path:'native standard pad -> existing key actions and Controls',hardware_qualified:false,foot:true,menu_latch:true,focus_latch:true,jump:true};
+  return{input_path:'native standard pad -> existing key actions and Controls',hardware_qualified:false,foot:true,menu_latch:true,focus_latch:true,jump};
 }
 export async function observePadDriving({call,pad,record}) {
   let s=await call({op:'status'});assert(s.game.driving&&!s.game.boarding.play);

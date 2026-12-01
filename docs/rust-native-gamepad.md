@@ -50,8 +50,8 @@ pause menu, checks modal/focus latches and a fresh jump, and returns to the real
 spawn with stick input. It enters the original Hatch with X, probes RT and A
 handbrake on the lane, checks disconnect release, then completes the existing
 walking/Physical/streaming/settings/save/fresh-reload route. Captures require
-TPV, pedestrian Eye and normal overhead review. The first live run is still
-pending; software injection cannot qualify physical controllers or OS focus.
+TPV, pedestrian Eye and normal overhead review. Software injection cannot qualify
+physical controllers or OS focus.
 
 Six focused native checks pass: action edges/disconnect, Source analogue values
 and keyboard fallback, modal/focus latching, no-background-redraw resume, bounded
@@ -62,7 +62,38 @@ unbatched clock locals during extraction; the prior single-step path was retaine
 and the shared batch helper corrected. The first Clippy run's redundant f64
 conversion was removed. These checks do not establish device/release acceptance.
 
-Remaining work includes the actual integrated route and visuals, physical pad
-connection/disconnection/focus and mixed keyboard tests, overhead zoom, full
+Remaining work includes physical pad connection/disconnection/focus and mixed
+keyboard tests, overhead zoom, full
 settings/save-management affordances and hint coverage, unsupported gameplay
 actions as those systems arrive, and macOS/Linux/browser/touch/XR qualification.
+
+## First connected software route, 1 December
+
+Frozen `9f91dcd14e65f58fdf1db174a1e6c4b2368007532771117f1c61b87e95af4e4a`
+(source `e054846a`) passes receipt `1796141596156-47288`: genuine pad-input
+walking/look, L3 reset suppression, modal/focus latches, captured jump, ordinary
+X entry into the original Hatch, RT acceleration/A handbrake and disconnect
+release. The existing Physical route then crosses2_1/2_2, returns/exits, changes
+F10 settings and retains its real save/preferences in a fresh process. Eight
+selected menu/TPV/pedestrian Eye/overhead/cockpit/lifecycle views were reviewed.
+Pad labels are readable; the existing coarse night world is not full lighting
+or appearance acceptance.
+
+The first receipt `1796141486544-31668` remains failed: its observer expected
+positive jump height at0.1s, although the genuine captured clip remains grounded
+through7/24s. The corrected observer requires the real Jump animation at0.1s,
+then the real airborne phase at0.3s (z0.09560494); it also checks animation state
+when rejecting a leaked menu/focus jump. The same immutable binary passes the
+repeat. No movement, timing, ground or reward rules were changed for this repair.
+
+Pad commands cover7.93 simulated seconds in0.203 command-wall seconds (about39×),
+and the broader route209.58s in16.14s (13×). Startup/captures are outside those
+ratios. They do not measure render performance or audible output.
+
+The user-requested Claude CLI worker (Opus high, resolved `claude-opus-5-5`)
+authored a standalone public GilRs probe in its isolated worktree. Safe mode,
+disabled tools and an explicit public-only prompt supplied no project source.
+After one overwritten-initialization warning was removed in review, its separate
+Cargo output compiles and runs on Windows: constructor succeeds,604 bounded polls
+over5.003s find zero controllers/events, and explicit drop exits0. This verifies
+the isolated backend startup/drop slice, not physical devices or in-game focus.
