@@ -71,6 +71,23 @@ and creates no per-frame resources. Changed frames and actual seat fitting at
 full 1024 actor capacity are allocation checked. GPU resource totals remain the
 existing near/far banks and original Hatch/SELF, counted once each.
 
+`native_controlled_view::State` owns at most one inline `(epoch, ControlledMotion)`
+and one inline `DrivenInstance`. Before a game lease transfer, call
+`can_adopt(nonzero_epoch)`; `adopt(epoch, motion)` refuses replacement before
+touching prior state. Root calls `prepare(Inputs {epoch, source, body,
+returned_id, renderer, camera, aspect, view})` only while the GPU bank is ready.
+Missing body plus missing return clears a stale drawable packet, but retains
+motion pending a real return. Only the exact returned ID from the private
+Motion/Bridge lease/pose, in the same epoch, permits history restore and CPU
+release. Contradictory/foreign IDs and epochs reject before mutation. GPU absence
+skips prepare and retains the pair; reset is only for whole-scene replacement.
+Hot `id`, `epoch`, `packet`, `retained_bytes` accessors avoid diagnostic JSON;
+`status()` deliberately allocates JSON only for diagnostics. Its `packet_ready`
+is prepared picture state, not proof of an actual draw. Real draw receipts remain
+separate. Helper CPU tests cover actual-cache motion, cold adoption refusal,
+foreign phase/ID/class and explicit return planning; device restore execution
+remains an integration-owned check.
+
 Actual collision dents/seat deformation, full coachwork/reflections and source
 overhead SELF occupant detail/animated far-body door hinges remain explicit
 presentation gaps. Driving Eye
