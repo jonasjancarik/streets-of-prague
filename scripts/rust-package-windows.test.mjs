@@ -109,6 +109,7 @@ function fixture() {
   put(join(data, 'index.json'), JSON.stringify(index));
   put(join(data, 'footfall.json'), '{}');
   put(join(data, 'footfall.png'));
+  put(join(data, 'lines.json'), '{"lines":[]}');
   put(join(data, 'tiles/0_0.json'), JSON.stringify({ ipr: { n: 1 } }));
   put(join(data, 'tiles/0_0.height.bin.gz'));
   put(join(data, 'tiles/0_0.ipr.bin.gz'));
@@ -217,6 +218,24 @@ test('refuses missing assets and incomplete maps before writing', () => {
   f = fixture();
   unlinkSync(join(f.data, 'footfall.png'));
   assert.throws(() => build({ ...f.opts, out: join(f.out, 'pkg') }), /data\/footfall\.png/);
+});
+test('requires genuine map-side mission input and preserves its authenticated bytes', () => {
+  const f = fixture(), out = join(f.out, 'Mission inputs');
+  const lines = Buffer.from('{"lines":[],"fixture":"complete source input supplied by caller"}');
+  writeFileSync(join(f.data, 'lines.json'), lines);
+  const result = build({ ...f.opts, out });
+  assert.equal(result.ok, true);
+  const m = JSON.parse(readFileSync(join(out, 'package-manifest.json')));
+  const row = m.files.find(f => f.path === 'public/data/ujezd_now/lines.json');
+  assert.equal(row.role, 'data');
+  assert.equal(row.bytes, lines.length);
+  assert.equal(row.sha256, createHash('sha256').update(lines).digest('hex'));
+  assert.deepEqual(readFileSync(join(out, row.path)), lines);
+  assert(!existsSync(join(out, 'public/lines.json')), 'mission reader uses --data, not public root');
+  unlinkSync(join(f.data, 'lines.json'));
+  const refused = join(f.out, 'Missing mission input');
+  assert.throws(() => build({ ...f.opts, out: refused }), /data\/lines\.json/);
+  assert(!existsSync(refused));
 });
 
 test('refuses overlapping, linked and forbidden inputs', () => {
