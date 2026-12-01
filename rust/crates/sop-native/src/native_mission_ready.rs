@@ -1,0 +1,27 @@
+//! Admission borrows the same real FigureKit, Model and installed GPU bank used
+//! to draw the actual Crowd. A cycle gameplay flag is never a rendering proof.
+use crate::native_mission_passenger::RenderReady;
+use sop_core::{crowd::Person, taxi_mission::Error};
+use sop_render::Renderer;
+use sop_world::models::{Model, avatar::AvatarLook, figure_parts::PreparedFigureParts};
+
+pub struct Pictures<'a> {
+    pub renderer: &'a Renderer,
+    pub model: &'a Model,
+    pub figures: &'a PreparedFigureParts,
+}
+impl RenderReady for Pictures<'_> {
+    fn preflight(&mut self) -> Result<(), Error> {
+        if !self.renderer.simple_people_ready() || !self.figures.owns(self.model) {
+            return Err(Error::Unready("actual all-Look Crowd renderer"));
+        }
+        Ok(())
+    }
+    fn person(&mut self, person: &Person) -> bool {
+        let look = person.appearance.look;
+        self.preflight().is_ok()
+            && look.hex.iter().all(|&v| v <= 0xffffff)
+            && AvatarLook::from_hex(look.hex, look.sleeves)
+                .is_ok_and(|converted| converted.validate().is_ok())
+    }
+}

@@ -26,6 +26,10 @@ mod native_follow;
 mod native_four_wheel_scene;
 mod native_game_hud;
 mod native_minimap;
+#[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
+mod native_mission_passenger;
+#[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
+mod native_mission_ready;
 mod native_motion;
 mod native_motion_bridge;
 mod native_near_traffic;
