@@ -28,6 +28,11 @@ There are at most two owned processes: the initial run and a fresh saved resume.
 
 ## Ordinary scenario
 
+The child uses the ordinary city-life `--cycles` profile as well as traffic and
+crowds. That profile currently prepares the actual shared bag owner and all
+Ground/Foot meshes; traffic plus near-car assets alone does not prepare them.
+Missing consumers must refuse acceptance rather than be treated as ready.
+
 1. Restore the actual foot seed. Read the actual original Hatch and its authored
    front-door geometry, then walk to the nearer front door using ordinary Eye
    steering and enter with E/timed boarding. A car more than 25m away, blocked

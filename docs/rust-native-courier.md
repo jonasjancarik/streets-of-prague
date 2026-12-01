@@ -111,3 +111,24 @@ metadata corridor and minimap consume that target. Runtime output remains the
 existing reserved32 records; Core16 +Earn1 +at most2 carry callbacks fit its
 preflight19 allowance. No second update clock, graph scan or per-step JSON parse
 is introduced. Live ordinary-control verification remains the application lane.
+
+## Connected application wiring
+
+The application now uses the full shared-owner host in its three update/action
+paths, including the before-contact hook and CPU fallback. Stop, interruption,
+reset and load use that same owner; Carry observations are never replayed.
+Fresh/imported known Courier counts construct the matching sealed projection.
+An unsupported unowned counter narrows the stopped controller to legacy Taxi
+without resetting Source offer clocks or changing the opaque save field.
+
+Admission proves the installed eight-mesh bank and actual bag interactions.
+The current city-life `--cycles` profile supplies those owners. The cached HUD
+shows `J JOBS` / `J ZAKÁZKY` only for an available supported manual job. Successful
+whole-save load clears manual carried state after the qualified candidate commits,
+matching Source's new Bags owner; ordinary same-page reset does not add that clear.
+
+Strict native/render all-target checks pass for the assembled application. This
+records connected implementation; release-build and ordinary-control Courier
+route, bag appearance and reload/GPU checks are still pending. Source pedestrian
+Eye exchanges, unprompted Courier offers, other job definitions, portraits and
+broader stage/release acceptance remain open.

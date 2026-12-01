@@ -32,6 +32,7 @@ mod native_route_interest;
 mod native_mission_passenger;
 #[allow(dead_code, reason = "Actual mission runtime is wired in the next application slice")]
 mod native_mission_ready;
+mod native_mission_carry;
 #[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
 mod native_mission_runtime;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
@@ -1597,6 +1598,9 @@ impl App {
             self.cycle_contacts.take(),
             std::mem::replace(&mut self.cycle_visuals, cycles),
         );
+        // Source load creates a new Bags owner; saves do not persist a carried
+        // bag. Clear only after the qualified candidate and writes commit.
+        self.carried_bag = Default::default();
         if let Some(people) = &mut self.people_visuals {
             people.reset();
         }
@@ -2438,6 +2442,11 @@ impl App {
                 .navigation
                 .traffic_edges(&stream.coverage, at, &mut self.city_nearby)
         };
+        let courier_mode = native_mission_carry::mode(&self.game);
+        let mut carry_ready = native_mission_carry::Ready::from_owners(
+            Some(&gpu.renderer), self.cycle_contacts.as_ref(),
+            self.options.cycles || self.options.traffic && self.near_traffic_source.is_some(),
+        );
         let mut bodies = self.player_vehicle.bodies(&mut self.game);
         let mut frame = native_traffic::Frame {
             game: bodies.game(),
@@ -2588,7 +2597,7 @@ impl App {
                 self.missions.as_mut(), self.mission_progress.as_mut(), self.city_crowd.as_mut(),
                 self.mission_places.as_ref(), figures,
             ) {
-                native_mission_host::run(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                native_mission_host::run_with_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
@@ -2597,7 +2606,9 @@ impl App {
                         || self.audio_settings.is_open() || self.pause_menu.is_open() || self.transfer.is_open(),
                     // JOBS.taxi has no minimum-standing requirement.
                     allowed:true,
-                },&mut self.progress.wallet)?;
+                },&mut self.progress.wallet,native_mission_host::CourierResources {
+                    carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
+                })?;
                 self.mission_updated=true;
             }
             if self.options.cycles {
@@ -2628,7 +2639,7 @@ impl App {
                             if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
                                 self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
                             ) {
-                                native_mission_host::run(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                                native_mission_host::run_with_courier(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
@@ -2636,7 +2647,9 @@ impl App {
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
                                         || self.audio_settings.is_open() || self.pause_menu.is_open() || self.transfer.is_open(),
                                     allowed:true,
-                                },&mut self.progress.wallet).map_err(|error| {
+                                },&mut self.progress.wallet,native_mission_host::CourierResources {
+                                    carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
+                                }).map_err(|error| {
                                     tracing::error!(%error,"mission update before body contacts failed");
                                     native_motion_bridge::Error::BeforeContacts
                                 })?;
@@ -4343,13 +4356,20 @@ impl App {
             || self.recovery.pending.is_some() || self.progress.health.dead()
             || self.transfer.is_open() || self.audio_settings.is_open() || self.pause_menu.is_open();
         let ground = GroundView::new(&mvp.world,Some(stream));
+        let courier_mode = native_mission_carry::mode(&self.game);
+        let mut carry_ready = native_mission_carry::Ready::from_owners(
+            gpu.map(|g|&g.renderer), self.cycle_contacts.as_ref(),
+            self.options.cycles || self.options.traffic && self.near_traffic_source.is_some(),
+        );
         let bodies = self.player_vehicle.bodies(&mut self.game);
-        native_mission_host::run(action,runtime,projection,native_mission_host::Frame {
+        native_mission_host::run_with_courier(action,runtime,projection,native_mission_host::Frame {
             epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
             crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
             random:&mut ||self.random.draw(), busy, allowed:true,
-        },&mut self.progress.wallet).map_err(Into::into)
+        },&mut self.progress.wallet,native_mission_host::CourierResources {
+            carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
+        }).map_err(Into::into)
     }
     fn key_controls(&mut self) {
         self.input = Controls {
@@ -4375,10 +4395,12 @@ impl App {
         if matches!(action,sop_app::mvp::MissionAction::Next) {
             return self.mission_dialog_key(native_mission_dialog::Key::Enter);
         }
-        // Other job definitions remain separate work; do not pretend that the
-        // Taxi-only scheduler supplies ordinary on-foot courier offers.
+        // Unknown courier progress keeps the legacy Taxi-only admission. The
+        // full host separately refuses Source Foot-Eye hand-offs and every
+        // unported job definition before accepting a new plan.
         if self.missions.as_ref().is_some_and(|m|m.snapshot().state==sop_core::taxi_mission::State::Idle)
-            && !(self.game.driving && self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Taxi)) {
+            && !(self.game.driving && self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Taxi))
+            && self.missions.as_ref().is_none_or(|m|m.courier_done().is_none()) {
             return Ok(false);
         }
         self.mission_action(native_mission_host::Action::Key(match action {
@@ -4405,13 +4427,22 @@ impl App {
             }
         };
         let lang=self.pause_menu.status().language;
+        // An unsupported unowned field remains opaque in the source save.
+        // Disable this family explicitly rather than inventing a zero counter.
+        let courier_done=seed.courier_done().ok();
         if let Some(runtime)=&mut self.missions {
-            runtime.replace_progress_after_stop(runtime.epoch(),epoch,seed.progress())?;
+            runtime.replace_progress_with_courier_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done)?;
             runtime.set_language(epoch,lang)?;
-            self.mission_progress=Some(native_mission_progress::State::new(seed,runtime.scope().clone()));
+            self.mission_progress=Some(if courier_done.is_some() {
+                native_mission_progress::State::new_with_courier(seed,runtime.scope().clone())?
+            } else { native_mission_progress::State::new(seed,runtime.scope().clone()) });
         } else {
-            let runtime=native_mission_runtime::NativeMissionRuntime::new(epoch,seed.progress(),lang)?;
-            self.mission_progress=Some(native_mission_progress::State::new(seed,runtime.scope().clone()));
+            let runtime=if let Some(done)=courier_done {
+                native_mission_runtime::NativeMissionRuntime::new_with_courier(epoch,seed.progress(),done,lang)?
+            } else { native_mission_runtime::NativeMissionRuntime::new(epoch,seed.progress(),lang)? };
+            self.mission_progress=Some(if courier_done.is_some() {
+                native_mission_progress::State::new_with_courier(seed,runtime.scope().clone())?
+            } else { native_mission_progress::State::new(seed,runtime.scope().clone()) });
             self.missions=Some(runtime);
         }
         self.mission_unavailable=None;
@@ -4779,6 +4810,15 @@ impl App {
             },
         );
         let play_options = self.play_options();
+        let jobs_available = self.mission_ready() && self.missions.as_ref().is_some_and(|runtime| {
+            let taxi = self.game.driving && self.game.car.four_wheel()
+                .is_some_and(|car|car.class==sop_core::vehicle::FourWheelClass::Taxi);
+            taxi || runtime.courier_done().is_some()
+                && native_mission_carry::mode(&self.game)==native_mission_runtime::CourierMode::Classic
+                && (self.options.cycles || self.options.traffic && self.near_traffic_source.is_some())
+                && self.cycle_contacts.as_ref().is_some_and(|contacts|contacts.bag_interaction_ready())
+                && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.ground_bags_ready())
+        });
         let Some(gpu) = &mut self.gpu else {
             return;
         };
@@ -5025,6 +5065,7 @@ impl App {
                 rounded_money: progress_hud.rounded_money,
                 hp: progress_hud.health_visible.then_some(progress_hud.hp),
                 save: Save::from_message(&self.saves.message),
+                jobs_available: jobs_available && phase==Phase::Active && self.recovery.state.frozen<=0.,
                 radio,
             });
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
@@ -7632,11 +7673,8 @@ fn main() -> Result<()> {
     app.audio_settings.set_language(language);
     app.transfer.set_language(language);
     if app.options.stream && app.options.traffic && app.options.crowd {
-        let seed=saves::mission::Seed::fresh();
-        let runtime=native_mission_runtime::NativeMissionRuntime::new(u64::from(app.scene_epoch),seed.progress(),language)
-            .map_err(|e|anyhow::anyhow!("mission startup: {e}"))?;
-        app.mission_progress=Some(native_mission_progress::State::new(seed,runtime.scope().clone()));
-        app.missions=Some(runtime);
+        app.install_mission_seed(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch))
+            .context("mission startup")?;
     }
     event_loop.run_app(&mut app)?;
     if let Some(path) = &app.options.metrics_out {
