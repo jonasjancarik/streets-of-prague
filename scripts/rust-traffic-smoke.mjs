@@ -3,6 +3,8 @@
 // Build current release first; --facade-cache=PATH must name the directed cache.
 // --noon seeds only clock through an isolated native manual save/resume.
 // --seconds=10..60 controls ordinary idle simulation (default30), not wall time.
+// --signals-check requires the actual map table and an exercised logical provider;
+// it does not claim an observed red stop or rendered signal heads.
 import {spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync, existsSync, statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -31,6 +33,7 @@ const honk=process.argv.includes('--honk');
 const lane=honk||process.argv.includes('--lane-check');
 const displays=process.argv.includes('--display-check');
 const atlas=process.argv.includes('--atlas-check');
+const signalsCheck=process.argv.includes('--signals-check');
 const menu=process.argv.includes('--menu-check');
 const near=option('near-traffic-cache');
 const nearCache=near?resolve(root,near):null;
@@ -50,6 +53,7 @@ const facadeCache = resolve(root, option('facade-cache'));
 assert(statSync(facadeCache).isDirectory(), 'facade cache must be an existing directory');
 const binary = resolve(root, option('binary') ?? `rust/target/release/sop-native${process.platform === 'win32' ? '.exe' : ''}`);
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
+const signalsHash=signalsCheck?[...createHash('sha256').update(readFileSync(join(root,'public/data/ujezd_now/signals.json'))).digest()]:null;
 const out = join(root, 'docs/evidence/rust-traffic-smoke', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out)); mkdirSync(out, {recursive: true});
 const profile = join(out, 'profile'), sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -113,6 +117,15 @@ function valid(s, population = false) {
     assert(r.class_counts.every(n=>Number.isInteger(n)&&n>=0&&n<=1024));
     if (population) assert(ids.length > 0, `no admitted traffic; pending=${JSON.stringify(s.traffic.state.pending)}`);
   } else if (population) assert.fail('traffic coordinator did not initialize');
+  if(signalsCheck&&(population||s.traffic.state?.active>0)){
+    const source=s.traffic_signals,provider=s.traffic.state.signals;
+    assert(source?.requested&&source.ready&&!source.pending&&source.error===null,'actual signal source unavailable');
+    assert(provider?.requested&&provider.ready,'native traffic did not install its required signal provider');
+    assert.deepEqual(source.source_hash,signalsHash,'signal source differs from the actual map input');
+    assert.deepEqual(provider.source_hash,signalsHash,'traffic provider substituted another signal table');
+    assert.deepEqual(provider.counts,source.counts);
+    assert(source.cpu_bytes>0&&provider.source_cpu_bytes>0&&provider.adapter_bytes>0);
+  }
   if(displays&&s.graphics?.ready&&!s.graphics.initializing){
     assert(s.display_material?.ready&&s.display_material.chunks>0,'prepared native display material missing');
     assert(s.display_material.cpu_bytes>0&&s.display_material.gpu_bytes>0,'display material ownership is unaccounted');
@@ -146,7 +159,7 @@ function valid(s, population = false) {
 function mark(label, s = last) {
   assert(trace.length < (cycles?96:48), 'bounded traffic trace exhausted');
   trace.push({label, process_run:runNumber, frame:s.frames, game:{elapsed:s.game.elapsed,walker:[s.game.walker.x,s.game.walker.y],paused:s.game.paused,driving:s.game.driving,car:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h,damage:s.game.car.damage}},
-    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,near_traffic:s.near_traffic,motion:s.motion,crowd:s.crowd,cycles:s.cycles,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
+    progress:s.progress,vehicle_damage:s.vehicle_damage,traffic:s.traffic,traffic_signals:s.traffic_signals,near_traffic:s.near_traffic,motion:s.motion,crowd:s.crowd,cycles:s.cycles,traffic_audio:s.traffic_audio,contact_audio:s.contact_audio,audio_context:s.audio_context,graphics:s.graphics});
 }
 async function ready(label, afterGeneration = -1) {
   const until = Date.now()+90000;
@@ -411,10 +424,18 @@ try {
     assert.deepEqual(damage(s.vehicle_damage),expected);mark('damaged-car-resumed',s);
     await shot('damaged-car-resumed','third');
   }
+  const signalsReceipt=signalsCheck?{
+    source:s.traffic_signals,provider:s.traffic.state.signals,
+    advancing_samples:trace.filter(row=>row.traffic?.state?.signals?.queries.queried>0).length,
+    sampled_non_green:trace.some(row=>row.traffic?.state?.signals?.queries.held>0),
+    sampled_stopping_distance:trace.some(row=>row.traffic?.state?.signals?.queries.stopping>0),
+    red_stop_green_resume_qualified:false,heads_rendered_qualified:false,
+  }:null;
+  if(signalsCheck)assert(signalsReceipt.advancing_samples>0,'no actual controller signal query was observed');
   await stopOwned();
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'),binaryHash,'executable changed');
   writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,full_density_qualified:false,collision_transfer_qualified:!!impactReceipt,impact:impactReceipt,damaged_save_reload:damagedSave,global_source_parity:false,
-    visual_review_required:true,cycles:cycleReceipt,fast_correctness:fast,fixed_steps:fixed.stats,test_throughput:testThroughput,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,lane_wait_checked:lane,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
+    visual_review_required:true,signals:signalsReceipt,cycles:cycleReceipt,fast_correctness:fast,fixed_steps:fixed.stats,test_throughput:testThroughput,near_traffic_cache:nearCache,civilian_checked:crowd,person:personReceipt,menu:menuReceipts,audio_output_checked:audio,lane_wait_checked:lane,natural_honk_checked:honk,display_material_checked:displays,atlas_material_checked:atlas,binary,binary_sha256:binaryHash,facade_cache:facadeCache,simulation_seconds:seconds,moving_ids:[...moved],noon_source_save_seed:noonSeed,
     natural_encounter:{nearest_m:nearest,approach_observations:approaches,stopped_near_player_observations:stoppedNearPlayer,forced_encounter:false},trace,captures},null,2));
   console.log(`Passed actual moving/drawn traffic, pause freeze and device recreation: ${out}`);
 }catch(error){

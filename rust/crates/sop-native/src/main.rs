@@ -40,6 +40,7 @@ mod native_save_transfer;
 mod native_save_transfer_host;
 mod native_save_transfer_main;
 mod native_saved_games;
+mod native_signals_io;
 mod native_stop_placement;
 mod native_stop_view;
 mod native_stream_wires;
@@ -210,6 +211,7 @@ enum Event {
     ),
     StreamWires(Box<native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamWiresFailed(native_stream_wires::CompletionKey, String),
+    SignalsReady(native_signals_io::Completed),
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
@@ -444,6 +446,7 @@ struct App {
     departures_hud_revision: Option<u64>,
     stop_sign_source: Option<Arc<sop_world::models::stop_signs::PreparedStopSigns>>,
     city_traffic: Option<native_traffic::NativeTraffic>,
+    traffic_signals: native_signals_io::State,
     city_motion: Option<(
         native_motion::NativeMotion,
         native_motion_bridge::NativeMotionBridge,
@@ -2213,6 +2216,11 @@ impl App {
         if !gpu.renderer.city_cars_ready() {
             return Ok(());
         }
+        // Requested traffic never treats an unavailable signal table as all green.
+        // Hold before population, RNG, loose motion and controller updates.
+        let Some(signals) = self.traffic_signals.source() else {
+            return Ok(());
+        };
         let at = if self.game.driving {
             [self.game.car.x, self.game.car.y]
         } else {
@@ -2245,6 +2253,14 @@ impl App {
                 ));
             }
         }
+        let traffic = self.city_traffic.as_mut().expect("city owner prepared");
+        if !traffic.signal_status().requested {
+            traffic.require_signals();
+        }
+        if !traffic.signal_status().ready {
+            traffic.install_signals(signals.clone(), stream.index())?;
+        }
+        traffic.set_signal_time(self.progress.clock.t)?;
         let world = GroundView::new(&mvp.world, Some(stream));
         if self.options.crowd && gpu.renderer.city_avatars_ready() {
             if self.city_crowd.is_none() {
@@ -3757,6 +3773,7 @@ impl App {
         record["traffic"] = serde_json::json!({"state":self.city_traffic.as_ref().map(|t|t.status()),
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
+        record["traffic_signals"] = self.traffic_signals.status();
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["crowd"] = self.crowd_status();
         record["near_traffic"] = self.near_traffic_status();
@@ -4806,6 +4823,7 @@ impl App {
                 "cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
+            value["traffic_signals"] = self.traffic_signals.status();
             value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
             value["crowd"] = self.crowd_status();
             value["near_traffic"] = self.near_traffic_status();
@@ -5586,6 +5604,17 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                 }
+                if self.options.traffic
+                    && let Some(stream) = &self.streaming
+                {
+                    self.traffic_signals.request(
+                        self.options.data.clone(),
+                        stream.index().clone(),
+                        stream.navigation.drive.budget().clone(),
+                        &self.runtime,
+                        self.proxy.clone(),
+                    );
+                }
                 self.mvp = Some(mvp);
                 if !self.options.mute {
                     self.audio_source = Some(clips.clone());
@@ -5593,6 +5622,10 @@ impl ApplicationHandler<Event> for App {
                     self.audio_request(self.audio_clock.start());
                 }
                 self.initialize();
+            }
+            Event::SignalsReady(completed) => {
+                self.traffic_signals
+                    .complete(completed, self.streaming.as_ref().map(Streaming::index));
             }
             Event::StreamWires(done) => {
                 if let Some(stream) = &mut self.streaming {
@@ -6979,6 +7012,7 @@ fn main() -> Result<()> {
         departures_hud_revision: None,
         stop_sign_source: None,
         city_traffic: None,
+        traffic_signals: Default::default(),
         city_motion: None,
         city_nearby: sop_world::streaming::NearbyTiles::new(4096)
             .expect("bounded city nearby tiles"),

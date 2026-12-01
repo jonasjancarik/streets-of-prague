@@ -49,6 +49,9 @@ impl Drop for Streaming {
     }
 }
 impl Streaming {
+    pub fn index(&self) -> &Arc<MapIndex> {
+        &self.index
+    }
     pub fn joined(&self) -> u64 {
         self.joined
     }

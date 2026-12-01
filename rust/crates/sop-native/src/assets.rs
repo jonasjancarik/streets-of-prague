@@ -49,6 +49,16 @@ impl AssetSource for Assets {
         }
     }
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
+        self.read_bounded(path, MAX_ASSET_BYTES).await
+    }
+}
+impl Assets {
+    /// A cold subsystem may admit less than the general world-asset byte limit.
+    pub async fn read_bounded(&self, path: &str, limit: usize) -> Result<Vec<u8>> {
+        ensure!(
+            limit <= MAX_ASSET_BYTES,
+            "asset byte limit exceeds world budget"
+        );
         validate_path(path)?;
         let mut bytes = Vec::new();
         match self {
@@ -56,7 +66,7 @@ impl AssetSource for Assets {
                 let mut file = tokio::fs::File::open(root.join(path))
                     .await
                     .with_context(|| format!("read {}", root.join(path).display()))?
-                    .take((MAX_ASSET_BYTES + 1) as u64);
+                    .take((limit + 1) as u64);
                 file.read_to_end(&mut bytes).await?;
             }
             Self::Http { base, client } => {
@@ -70,23 +80,23 @@ impl AssetSource for Assets {
                     .with_context(|| format!("GET {url}"))?;
                 if let Some(length) = response.content_length() {
                     ensure!(
-                        length <= MAX_ASSET_BYTES as u64,
+                        length <= limit as u64,
                         "HTTP asset exceeds byte budget: {url}"
                     );
                 }
                 while let Some(chunk) = response.chunk().await? {
                     ensure!(
-                        bytes.len() + chunk.len() <= MAX_ASSET_BYTES,
+                        bytes
+                            .len()
+                            .checked_add(chunk.len())
+                            .is_some_and(|n| n <= limit),
                         "HTTP asset exceeds byte budget: {url}"
                     );
                     bytes.extend_from_slice(&chunk);
                 }
             }
         }
-        ensure!(
-            bytes.len() <= MAX_ASSET_BYTES,
-            "asset exceeds byte budget: {path}"
-        );
+        ensure!(bytes.len() <= limit, "asset exceeds byte budget: {path}");
         tracing::debug!(path, bytes = bytes.len(), "asset read");
         Ok(bytes)
     }
@@ -106,6 +116,7 @@ mod tests {
                 "404 Not Found",
                 "404 Not Found",
                 "503 Service Unavailable",
+                "200 OK",
             ] {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut request = [0; 2048];
@@ -129,7 +140,9 @@ mod tests {
         );
         assert!(source.read_optional("index.json").await?.is_none());
         assert!(source.read_optional("index.json").await.is_err());
+        assert!(source.read_bounded("index.json", 1).await.is_err());
         let local = Assets::Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        assert!(local.read_bounded("Cargo.toml", 1).await.is_err());
         assert!(
             local
                 .read_optional("missing-optional-manifest.json")

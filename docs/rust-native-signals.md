@@ -1,5 +1,30 @@
 # Native mapped traffic signals: logical provider
 
+## Native application wiring, 1 December
+
+The production `--traffic` path now requests the actual map's `signals.json` once
+on a cold worker after the streamed index and navigation budget exist. Local and
+HTTP reads apply a 4 MiB limit before buffering the format. The completion checks
+the retained map-index identity; each new traffic owner checks that same index and
+actual graph budget before installation. Missing, rejected and failed inputs stay
+visible in `traffic_signals` status, with traffic held before population or motion.
+They never create an empty table or placeholder phases.
+
+The host supplies the actual `Progress.clock.t` before each traffic update. The
+shared provider checks it against `Frame.clock`, and GPU recovery or same-map save
+loading retains the immutable table. Source status reports its raw hash, counts,
+logical bytes and preparation bound separately from the traffic owner's provider
+and query state. `rust-traffic-smoke.mjs --signals-check` verifies the installed
+actual input and records exercised queries; it does not qualify a live junction's
+red-stop/green-resume behavior or rendered heads by inference.
+
+Strict native all-target Clippy and the affected bounded local/HTTP asset-reader
+check pass. The first sandboxed HTTP fixture was denied by Windows socket access
+error 10013; the permitted loopback-only run passes without source changes.
+An actual device receipt for this wiring is still pending.
+
+## Component boundary
+
 This checkpoint ports source `Signals.light` and `Signals.ahead` for the existing
 ordinary traffic controller. It does not install a native provider, draw signal
 heads, create posts or qualify a live junction. Main/NativeTraffic wiring and an
