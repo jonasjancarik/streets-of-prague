@@ -3,7 +3,9 @@
 use crate::native_mission_passenger::RenderReady;
 use sop_core::{crowd::Person, taxi_mission::Error};
 use sop_render::Renderer;
-use sop_world::models::{Model, avatar::AvatarLook, figure_parts::PreparedFigureParts};
+use sop_world::models::{
+    Model, ModelIdentity, avatar::AvatarLook, figure_parts::PreparedFigureParts,
+};
 
 pub struct Pictures<'a> {
     pub renderer: Option<&'a Renderer>,
@@ -11,6 +13,19 @@ pub struct Pictures<'a> {
     pub figures: &'a PreparedFigureParts,
 }
 impl RenderReady for Pictures<'_> {
+    fn admission_owner(&self) -> Option<ModelIdentity> {
+        self.figures.owns(self.model).then(|| self.model.identity())
+    }
+    fn retained_person(&mut self, owner: &ModelIdentity, person: &Person) -> bool {
+        if self.renderer.is_some_and(Renderer::simple_people_ready) {
+            return false;
+        }
+        let look = person.appearance.look;
+        self.model.owns(owner)
+            && self.figures.owns(self.model)
+            && look.hex.iter().all(|&v| v <= 0xffffff)
+            && AvatarLook::from_hex(look.hex, look.sleeves).is_ok_and(|v| v.validate().is_ok())
+    }
     fn preflight(&mut self) -> Result<(), Error> {
         if self.renderer.is_none_or(|r| !r.simple_people_ready()) || !self.figures.owns(self.model)
         {

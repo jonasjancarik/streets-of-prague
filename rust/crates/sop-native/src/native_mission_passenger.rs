@@ -26,6 +26,20 @@ pub trait RenderReady {
     fn preflight_people(&mut self, _required: usize) -> Result<(), Error> {
         Err(Error::Unready("aggregate people renderer capacity"))
     }
+    /// Opaque CPU asset identity, captured privately by the accepted handoff
+    /// owner ONLY after successful real GPU/aggregate admission.
+    fn admission_owner(&self) -> Option<sop_world::models::ModelIdentity> {
+        None
+    }
+    /// Accepted handoff continuity only. General passengers and new admission
+    /// retain the strict ordinary person/preflight path.
+    fn retained_person(
+        &mut self,
+        _owner: &sop_world::models::ModelIdentity,
+        _person: &Person,
+    ) -> bool {
+        false
+    }
     fn person(&mut self, person: &Person) -> bool;
 }
 pub struct ActualCar<'a> {

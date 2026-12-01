@@ -8,6 +8,9 @@ mod native_mission_handoff;
 #[path = "../src/native_mission_passenger.rs"]
 mod native_mission_passenger;
 #[allow(dead_code)]
+#[path = "../src/native_mission_ready.rs"]
+mod native_mission_ready;
+#[allow(dead_code)]
 #[path = "../src/native_motion.rs"]
 mod native_motion;
 #[allow(dead_code)]
@@ -174,6 +177,77 @@ fn car() -> Car {
         0.,
     )
     .unwrap()
+}
+
+#[test]
+fn retained_picture_requires_actual_same_cpu_model_parts_and_look_without_opening_gpu_admission() {
+    use sop_world::models::{Model, figure_parts::PreparedFigureParts};
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/figures.glb"),
+    )
+    .unwrap();
+    let mut model = Model::decode(&bytes, true).unwrap();
+    model.prepare_actions().unwrap();
+    let parts = PreparedFigureParts::prepare(&model, &bytes).unwrap();
+    let mut foreign = Model::decode(&bytes, true).unwrap();
+    foreign.prepare_actions().unwrap();
+    let other_parts = PreparedFigureParts::prepare(&foreign, &bytes).unwrap();
+    let (g, _batch) = graph();
+    let ids = CityIds::new(g.budget(), 32).unwrap();
+    let mut crowd = NativeCrowd::new_with_capacity(&g, ids, 0, 8).unwrap();
+    crowd.sync_graph(&g, 1).unwrap();
+    let world = World {
+        missing: Cell::new(false),
+        blocked: Cell::new(false),
+    };
+    let token = crowd.reserve_contact_mission(&g, 0).unwrap();
+    crowd
+        .spawn_contact_mission(
+            &token,
+            &g,
+            &world,
+            [0., 0.],
+            true,
+            Wardrobe::default(),
+            &mut || 0.5,
+            &mut |_| false,
+            100000,
+        )
+        .unwrap();
+    let mut person = crowd.pending().unwrap().clone();
+    let owner = model.identity();
+    let mut pictures = native_mission_ready::Pictures {
+        renderer: None,
+        model: &model,
+        figures: &parts,
+    };
+    assert!(
+        pictures.preflight_people(8).is_err(),
+        "CPU identity must never authorize new GPU admission"
+    );
+    assert!(
+        !pictures.person(&person),
+        "general person path remains strict"
+    );
+    assert!(pictures.retained_person(&owner, &person));
+    let mut other = native_mission_ready::Pictures {
+        renderer: None,
+        model: &foreign,
+        figures: &other_parts,
+    };
+    assert!(
+        !other.retained_person(&owner, &person),
+        "identical source bytes are still a foreign owner"
+    );
+    let mut wrong = native_mission_ready::Pictures {
+        renderer: None,
+        model: &model,
+        figures: &other_parts,
+    };
+    assert!(!wrong.retained_person(&owner, &person));
+    person.appearance.look.hex[0] = 0x1000000;
+    assert!(!pictures.retained_person(&owner, &person));
+    crowd.abandon_mission_epoch(&token).unwrap();
 }
 
 fn pedestrian_plan(g: &WalkGraph, world: &World) -> TaxiMission<Key, ()> {

@@ -13,6 +13,7 @@ use sop_core::{
     play::{Game, Ground, View},
     taxi_mission::{Error, Failure, Outcome, PassengerStep, Plan},
 };
+use sop_world::models::ModelIdentity;
 const MAX_WORK: usize = 100_000;
 pub struct Context<'a, G> {
     pub graph: &'a WalkGraph,
@@ -51,6 +52,7 @@ pub struct NativeMissionHandoff {
     hold: Option<&'static str>,
     last_release: Option<Release>,
     pending: Option<(PassengerStep, [f64; 2])>,
+    picture_owner: Option<ModelIdentity>,
 }
 impl Default for NativeMissionHandoff {
     fn default() -> Self {
@@ -65,6 +67,13 @@ fn net(e: NetworkError) -> Error {
 }
 fn index(step: PassengerStep) -> usize {
     usize::from(step == PassengerStep::Dropoff)
+}
+fn picture_ready(
+    owner: Option<&ModelIdentity>,
+    ready: &mut dyn RenderReady,
+    p: &sop_core::crowd::Person,
+) -> bool {
+    ready.person(p) || owner.is_some_and(|o| ready.retained_person(o, p))
 }
 fn point(plan: &Plan, step: PassengerStep) -> Result<[f64; 2], Error> {
     if plan.pedestrian().is_none() {
@@ -178,6 +187,7 @@ impl NativeMissionHandoff {
             hold: None,
             last_release: None,
             pending: None,
+            picture_owner: None,
         }
     }
     pub fn owns(&self) -> bool {
@@ -192,7 +202,9 @@ impl NativeMissionHandoff {
         if self.pending.is_some()
             && !c
                 .crowd
-                .contact_cleanup_ready(self.token()?, c.ground, &mut |p| c.render.person(p))
+                .contact_cleanup_ready(self.token()?, c.ground, &mut |p| {
+                    picture_ready(self.picture_owner.as_ref(), c.render, p)
+                })
                 .map_err(net)?
         {
             return Err(Error::Unready(
@@ -217,6 +229,7 @@ impl NativeMissionHandoff {
             .and_then(|n| n.checked_add(1))
             .ok_or(Error::Limit("handoff picture obligations"))?;
         c.render.preflight_people(required)?;
+        let picture_owner = c.render.admission_owner();
         self.token = Some(
             c.crowd
                 .reserve_contact_mission(c.graph, protected)
@@ -228,6 +241,7 @@ impl NativeMissionHandoff {
         self.hold = None;
         self.last_release = None;
         self.pending = None;
+        self.picture_owner = picture_owner;
         Ok(())
     }
     fn token(&self) -> Result<&MissionToken, Error> {
@@ -327,7 +341,7 @@ impl NativeMissionHandoff {
                     i == 0,
                     c.wardrobe,
                     c.random,
-                    &mut |p| c.render.person(p),
+                    &mut |p| picture_ready(self.picture_owner.as_ref(), c.render, p),
                     MAX_WORK,
                 )
                 .map_err(net)?;
@@ -440,7 +454,7 @@ impl NativeMissionHandoff {
                     step == PassengerStep::Pickup,
                     c.wardrobe,
                     c.random,
-                    &mut |p| c.render.person(p),
+                    &mut |p| picture_ready(self.picture_owner.as_ref(), c.render, p),
                     MAX_WORK,
                 )
                 .map_err(net)?;

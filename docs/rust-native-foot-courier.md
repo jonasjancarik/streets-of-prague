@@ -78,6 +78,21 @@ does not evict people or lower density. Runtime/Host composition and ordinary E
 wiring remain the integration owner's work; these actor APIs alone do not open
 pedestrian job admission.
 
+Normal Stop and confirmed give-up first call the pure `preflight_end` while the
+original context exists. It checks the exact pending constructor, staging,
+native support and pictures without RNG/adoption, allowing temporary refusal
+before Core mutates or fuses. Actual `end_step` still owns Source cleanup.
+
+Only after successful real GPU/aggregate admission does the private handoff
+owner capture the existing opaque `ModelIdentity`. During GPU-bank absence its
+future contacts may use authenticated CPU FigureParts for that same model and
+valid actual Look. The certificate is a small identity Arc, not a cloned Model
+or GPU owner, and release/reset drops it. Foreign models (even identical source
+bytes), foreign parts and invalid Looks refuse. New acceptance and ordinary
+Taxi/general person admission remain strict; no manually supplied readiness
+flag opens this path. This avoids turning accepted-job GPU recovery into an
+artificial pending-appearance timeout/cleanup fault.
+
 The intended ordinary check uses a genuine same-map foot save, Eye view,
 J/accept/one-line briefing, actual walking directions to the sender, E pickup,
 the real connected neighbourhood walk and recipient E. It then verifies the
