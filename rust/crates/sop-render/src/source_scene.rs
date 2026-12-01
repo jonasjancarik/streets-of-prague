@@ -448,6 +448,7 @@ impl Renderer {
     pub fn deactivate_source_scene(&mut self) {
         self.furniture_bins = None;
         self.signal_heads = None;
+        self.metro_markers = None;
         self.original_hatch_cockpit = false;
         self.clear_formed_sedan();
         self.clear_formed_coupe();
@@ -860,6 +861,7 @@ impl Renderer {
         self.check_source_owner(&scene)?;
         self.furniture_bins = None;
         self.signal_heads = None;
+        self.metro_markers = None;
         self.original_hatch_cockpit = false;
         // Both detailed families are tied to the previous exact scene token.
         self.clear_formed_sedan();
@@ -1038,6 +1040,7 @@ impl Renderer {
         self.check_simple_people_source()?;
         self.check_ground_bags_source()?;
         self.check_stop_signs_source(&camera)?;
+        self.check_metro_markers_source(&camera)?;
         self.check_native_wires_source()?;
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
@@ -1322,6 +1325,11 @@ impl Renderer {
             }
             stats.world_encode_ms = elapsed(world_start);
             let actor_start = self.profiling.then(Instant::now);
+            if let Some(markers) = &self.metro_markers {
+                markers.draw(&mut pass, &mut stats, true, false);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if let Some(signs) = &self.stop_signs {
                 signs.draw(&mut pass, &mut stats, true, false);
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -1414,6 +1422,11 @@ impl Renderer {
             }
             if !self.original_hatch_cockpit {
                 hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
+            }
+            if let Some(markers) = &self.metro_markers {
+                markers.draw(&mut pass, &mut stats, true, true);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(signs) = &self.stop_signs {
                 signs.draw(&mut pass, &mut stats, true, true);

@@ -2,7 +2,7 @@
 //! Decoding is cold/worker work. This module creates neither entrances nor rides.
 use super::ModelIdentity;
 use crate::{asset_hash::sha256, metro_markers::Catalogue};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, ops::Range, sync::Arc};
 mod descriptor {
@@ -350,6 +350,9 @@ impl PreparedMetroMarkers {
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Bank>()
+            + 16
+            + CACHE.len()
+            + self.0.meta.print_sha256.capacity()
             + self.0.vertices.capacity() * 48
             + self.0.indices.capacity() * 4
             + self
@@ -403,10 +406,12 @@ mod tests {
             let picture = p.station_print(i).unwrap();
             assert_eq!(picture.station(), Some(i));
             assert!(p.owns_print(&picture));
-            assert!(picture
-                .textures()
-                .iter()
-                .all(|t| t.rgba().len() == 256 * 656 * 4));
+            assert!(
+                picture
+                    .textures()
+                    .iter()
+                    .all(|t| t.rgba().len() == 256 * 656 * 4)
+            );
         }
         let other = PreparedMetroMarkers::canonical(&catalogue).unwrap();
         assert!(!other.owns(&p.identity()));

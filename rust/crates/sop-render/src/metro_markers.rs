@@ -1,0 +1,889 @@
+//! Retained Source metro pictures; no rides, post registration or knock.
+//! The bank consumes actual native placement and cold decoded Canvas prints.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::Camera;
+use sop_world::models::{ModelIdentity, metro_markers::PreparedMetroMarkers};
+use std::{mem::size_of, sync::Arc};
+use wgpu::util::DeviceExt;
+mod mips;
+mod shader;
+pub use shader::shader;
+pub const MAX_VISIBLE: usize = 128;
+#[derive(Clone, Copy)]
+pub struct Instance {
+    pub key: u32,
+    pub station: usize,
+    pub root: [[f64; 4]; 4],
+    pub angle: f64,
+    pub detail: bool,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    world: [f32; 4],
+    relative: [f32; 4],
+    rotation: [f32; 2],
+    printed: u32,
+    icon: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuData {
+    projection: [[f32; 4]; 4],
+    view: [[f32; 4]; 4],
+    poses: [Packed; MAX_VISIBLE],
+}
+impl GpuData {
+    fn upload(&self, n: usize) -> &[u8] {
+        if n == 0 {
+            &[]
+        } else {
+            &bytemuck::bytes_of(self)[..128 + 48 * n]
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Tagged {
+    pose: Packed,
+    depth: f64,
+    order: usize,
+}
+#[derive(Clone, Copy, Default, Debug, serde::Serialize)]
+pub struct Status {
+    pub visible: usize,
+    pub detailed: usize,
+    pub pending_detail: usize,
+    pub street: bool,
+    pub keys: [u32; 8],
+}
+struct Frame {
+    data: GpuData,
+    scratch: Vec<Tagged>,
+    camera: crate::CameraUniform,
+    wear: f32,
+    dark: f32,
+    status: Status,
+}
+impl Frame {
+    fn new() -> Self {
+        Self {
+            data: bytemuck::Zeroable::zeroed(),
+            scratch: Vec::with_capacity(MAX_VISIBLE),
+            camera: bytemuck::Zeroable::zeroed(),
+            wear: 1.,
+            dark: 0.,
+            status: Status::default(),
+        }
+    }
+    #[allow(clippy::too_many_arguments)] // Actual Source camera/material inputs, no inferred state.
+    fn prepare(
+        &mut self,
+        source: &PreparedMetroMarkers,
+        loaded: &[Option<usize>; 8],
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        dark: f32,
+        instances: &[Instance],
+    ) -> Result<(Status, crate::CameraUniform)> {
+        ensure!(
+            instances.len() <= MAX_VISIBLE
+                && wear.is_finite()
+                && (0.0..=1.).contains(&wear)
+                && dark.is_finite()
+                && (0.0..=1.).contains(&dark),
+            "metro-marker packet/material bounds"
+        );
+        ensure!(
+            camera
+                .eye
+                .into_iter()
+                .chain(camera.target)
+                .chain(camera.up)
+                .all(f64::is_finite)
+                && aspect.is_finite()
+                && aspect > 0.
+                && camera.fov.is_finite()
+                && camera.fov > 0.
+                && camera.fov < 180.
+                && camera.near.is_finite()
+                && camera.near > 0.
+                && camera.near < 4000.,
+            "invalid metro-marker camera"
+        );
+        let eye = glam::DVec3::from_array(camera.eye);
+        let forward = (glam::DVec3::from_array(camera.target) - eye)
+            .try_normalize()
+            .context("metro zero camera direction")?;
+        let (p, mut v) = camera.matrices(aspect);
+        let absolute = crate::CameraUniform::new(camera, aspect);
+        v.w_axis = glam::DVec4::W;
+        let projection = (p * v).as_mat4();
+        ensure!(projection.is_finite(), "metro camera projection");
+        // Validate whole packet before touching retained frame. No duplicate/unknown head keys.
+        for (i, s) in instances.iter().enumerate() {
+            ensure!(
+                instances[..i].iter().all(|o| o.key != s.key)
+                    && s.key < 4096
+                    && s.angle.is_finite()
+                    && s.root.iter().flatten().all(|v| v.is_finite()),
+                "metro invalid pose/key"
+            );
+            source.generic_for(s.station)?;
+            let mut expected = glam::DMat4::IDENTITY.to_cols_array_2d();
+            expected[3] = s.root[3];
+            ensure!(
+                s.root == expected
+                    && s.root[3][3] == 1.
+                    && s.root[3][..3].iter().all(|v| v.abs() <= 600000.),
+                "metro root must be genuine T(x,height,-y)"
+            );
+        }
+        let mut status = Status {
+            visible: instances.len(),
+            street,
+            ..Default::default()
+        };
+        self.scratch.clear();
+        for (i, s) in instances.iter().enumerate() {
+            let root = glam::DVec3::from_array(s.root[3][..3].try_into().unwrap());
+            let mut printed = source.generic_for(s.station)? as u32;
+            if street && s.detail {
+                if let Some(slot) = loaded.iter().position(|v| *v == Some(s.station)) {
+                    printed = 6 + slot as u32;
+                    status.detailed += 1;
+                } else {
+                    status.pending_detail += 1;
+                }
+            }
+            if i < 8 {
+                status.keys[i] = s.key;
+            }
+            self.scratch.push(Tagged {
+                pose: Packed {
+                    world: [root.x as f32, root.y as f32, root.z as f32, 1.],
+                    relative: [
+                        (root.x - eye.x) as f32,
+                        (root.y - eye.y) as f32,
+                        (root.z - eye.z) as f32,
+                        0.,
+                    ],
+                    rotation: [s.angle.cos() as f32, s.angle.sin() as f32],
+                    printed,
+                    icon: source.icon_for(s.station)? as u32,
+                },
+                depth: (root - eye).dot(forward),
+                order: i,
+            });
+        }
+        self.scratch
+            .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.order.cmp(&b.order)));
+        self.data.projection = projection.to_cols_array_2d();
+        self.data.view = v.as_mat4().to_cols_array_2d();
+        for (i, p) in self.scratch.iter().enumerate() {
+            self.data.poses[i] = p.pose;
+        }
+        Ok((status, absolute))
+    }
+    fn cpu_bytes(&self) -> usize {
+        size_of::<Self>() + self.scratch.capacity() * size_of::<Tagged>()
+    }
+    fn check_camera(&self, camera: &crate::CameraUniform) -> Result<()> {
+        ensure!(
+            bytemuck::bytes_of(&self.camera) == bytemuck::bytes_of(camera),
+            "metro camera VP/eye/aspect mismatch"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PreparationPlan {
+    pub retained_buffers: u64,
+    pub retained_textures: u64,
+    pub uploaded_base_bytes: u64,
+    pub mip_passes: u32,
+    pub temporary_uniform_bytes: u64,
+}
+pub fn plan(source: &PreparedMetroMarkers, limits: &wgpu::Limits) -> Result<PreparationPlan> {
+    ensure!(
+        limits.max_bind_groups >= 4
+            && limits.max_bindings_per_bind_group >= 6
+            && limits.max_vertex_buffers >= 1
+            && limits.max_vertex_attributes >= 5
+            && limits.max_vertex_buffer_array_stride >= 48
+            && limits.max_storage_buffers_per_shader_stage >= 1
+            && limits.max_storage_buffer_binding_size >= size_of::<GpuData>() as u64
+            && limits.max_buffer_size >= source.vertices().len() as u64 * 48
+            && limits.max_sampled_textures_per_shader_stage >= 7
+            && limits.max_samplers_per_shader_stage >= 3
+            // Camera + material + shared light + source atmosphere.
+            && limits.max_uniform_buffers_per_shader_stage >= 4
+            && limits.max_inter_stage_shader_variables >= 8
+            && limits.max_texture_dimension_2d >= 1024
+            && limits.max_texture_array_layers >= 14,
+        "metro-marker material/array/pose limits unsupported"
+    );
+    let buffers =
+        (source.vertices().len() * 48 + source.indices().len() * 4 + size_of::<GpuData>() + 32)
+            as u64;
+    let textures = mips::retained_bytes();
+    ensure!(
+        buffers + textures <= 32 * 1024 * 1024,
+        "metro-marker retained GPU byte bound"
+    );
+    Ok(PreparationPlan {
+        retained_buffers: buffers,
+        retained_textures: textures,
+        uploaded_base_bytes: 6 * 2 * 256 * 656 * 4 + 3 * 64 * 64 * 4,
+        mip_passes: 6 * 2 * 9 + 3 * 6,
+        temporary_uniform_bytes: 4,
+    })
+}
+struct Scene {
+    token: Arc<()>,
+    profile: SourceProfile,
+    samples: u32,
+}
+pub struct ReadyMetroMarkers {
+    owner: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Option<Scene>,
+    source: PreparedMetroMarkers,
+    loaded: [Option<usize>; 8],
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    poses: wgpu::Buffer,
+    material: wgpu::Buffer,
+    _pose_layout: wgpu::BindGroupLayout,
+    _material_layout: wgpu::BindGroupLayout,
+    pose_bind: wgpu::BindGroup,
+    material_bind: wgpu::BindGroup,
+    textures: mips::Textures,
+    _sampler: wgpu::Sampler,
+    _icon_sampler: wgpu::Sampler,
+    legacy: [wgpu::RenderPipeline; 4],
+    pipelines: Option<[wgpu::RenderPipeline; 4]>,
+    frame: Frame,
+    plan: PreparationPlan,
+}
+impl ReadyMetroMarkers {
+    pub fn owns(&self, s: &PreparedMetroMarkers) -> bool {
+        s.owns(&self.owner)
+    }
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner) && self.generation == r.source_generation,
+            "metro-marker renderer/generation mismatch"
+        );
+        match (&self.scene, &r.source_scene) {
+            (Some(a), Some(b)) => {
+                r.check_source_owner(b)?;
+                ensure!(
+                    Arc::ptr_eq(&a.token, b.city_token())
+                        && a.profile == b.profile()
+                        && a.samples == b.sample_count(),
+                    "metro-marker scene/profile owner mismatch"
+                );
+            }
+            (None, None) => {}
+            _ => anyhow::bail!("metro-marker scene replaced; cold preparation required"),
+        };
+        Ok(())
+    }
+    pub fn retained_cpu_bytes(&self) -> usize {
+        size_of::<Self>() - size_of::<Frame>() + self.frame.cpu_bytes()
+    }
+    fn bind<'a>(&'a self, p: &mut wgpu::RenderPass<'a>) {
+        p.set_bind_group(1, &self.pose_bind, &[]);
+        p.set_bind_group(2, &self.material_bind, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+        transparent: bool,
+    ) {
+        if self.frame.status.visible == 0 || transparent && self.frame.status.street {
+            return;
+        }
+        let pipelines = if source {
+            self.pipelines.as_ref().unwrap()
+        } else {
+            &self.legacy
+        };
+        self.bind(p);
+        let parts: &[usize] = if transparent {
+            &[3]
+        } else if self.frame.status.street {
+            &[0, 1]
+        } else {
+            &[2]
+        };
+        for &role in parts {
+            let range = self.source.ranges()[role].clone();
+            p.set_pipeline(&pipelines[role]);
+            p.draw_indexed(range.clone(), 0, 0..self.frame.status.visible as u32);
+            stats.actor_draws += 1;
+            stats.metro_marker_draws += 1;
+            stats.metro_marker_transparent_draws += u64::from(transparent);
+            stats.triangles +=
+                u64::from(range.end - range.start) * self.frame.status.visible as u64 / 3;
+        }
+        if !transparent {
+            stats.metro_marker_instances += self.frame.status.visible as u64;
+            stats.metro_marker_detailed_instances += self.frame.status.detailed as u64;
+        }
+    }
+}
+fn pipeline(
+    r: &Renderer,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    role: usize,
+    source: bool,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    const ATTR: [wgpu::VertexAttribute; 5] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2,4=>Uint32];
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("source MetroMarker family"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_stop"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 48,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTR,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(["fs_frame", "fs_print", "fs_pole", "fs_icon"][role]),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: if source { SCENE_FORMAT } else { r.format },
+                    blend: if role == 3 {
+                        Some(wgpu::BlendState::ALPHA_BLENDING)
+                    } else {
+                        None
+                    },
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub fn clear_metro_markers(&mut self) {
+        if let Some(bank) = &mut self.metro_markers {
+            bank.frame.status = Status::default();
+        }
+    }
+    pub async fn prepare_metro_markers(
+        &self,
+        s: &PreparedMetroMarkers,
+    ) -> Result<ReadyMetroMarkers> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let plan = plan(s, &self.device.limits())?;
+        crate::building_plaster_mips::validate_format(
+            self.adapter.get_texture_format_features(mips::FORMAT),
+            self.adapter.get_downlevel_capabilities().flags,
+        )?;
+        let scene = self.source_scene.as_ref().map(|s| Scene {
+            token: s.city_token().clone(),
+            profile: s.profile(),
+            samples: s.sample_count(),
+        });
+        if let Some(s) = &self.source_scene {
+            self.check_source_owner(s)?;
+        }
+        let shared = if let Some(s) = &scene {
+            let light = self
+                .shared_lighting
+                .as_ref()
+                .context("metro-marker lighting missing")?;
+            Some(
+                if s.profile == SourceProfile::BaseLightingAtmosphereNoPost {
+                    &self
+                        .shared_atmosphere
+                        .as_ref()
+                        .context("metro-marker atmosphere missing")?
+                        .layout
+                } else {
+                    light.layout()
+                },
+            )
+        } else {
+            None
+        };
+        let legacy_code = shader(None)?;
+        let source_code = scene
+            .as_ref()
+            .map(|s| shader(Some(s.profile)))
+            .transpose()?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cold MetroMarker mip/resource preparation"),
+            });
+        let textures = mips::prepare(self, s, &mut encoder)?;
+        let vertices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("original MetroMarker vertices"),
+                contents: bytemuck::cast_slice(s.vertices()),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let indices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("original MetroMarker indices"),
+                contents: bytemuck::cast_slice(s.indices()),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained metro-marker poses"),
+            size: size_of::<GpuData>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let material = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("source metro steel rough/metal/wear"),
+                contents: bytemuck::cast_slice(&[0.69f32, 0.16, 1., 0.025, 0., 0., 0., 0.]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let pose_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("retained MetroMarker pose array"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: std::num::NonZeroU64::new(size_of::<GpuData>() as u64),
+                    },
+                    count: None,
+                }],
+            });
+        let texture_entry = |binding, dimension| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: dimension,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let material_layout =
+            self.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("source MetroMarker Canvas arrays/material"),
+                    entries: &[
+                        texture_entry(0, wgpu::TextureViewDimension::D2Array),
+                        texture_entry(1, wgpu::TextureViewDimension::D2Array),
+                        texture_entry(2, wgpu::TextureViewDimension::D2Array),
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 5,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 4,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: std::num::NonZeroU64::new(32),
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("source Canvas clamp linear mip anisotropy4"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let icon_sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Source overview Canvas linear mip anisotropy1"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let pose_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("retained source stop poses"),
+            layout: &pose_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: poses.as_entire_binding(),
+            }],
+        });
+        let material_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("retained MetroMarker source bitmaps/material"),
+            layout: &material_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&textures.views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&textures.views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&textures.views[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: material.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&icon_sampler),
+                },
+            ],
+        });
+        let make = |code: String, shared: Option<&wgpu::BindGroupLayout>, samples| {
+            let mut groups = vec![
+                Some(&self.camera_layout),
+                Some(&pose_layout),
+                Some(&material_layout),
+            ];
+            if let Some(shared) = shared {
+                groups.push(Some(shared));
+            }
+            let layout = self
+                .device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("coherent metro-marker layouts"),
+                    bind_group_layouts: &groups,
+                    immediate_size: 0,
+                });
+            let module = self
+                .device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("actual MetroMarker material families"),
+                    source: wgpu::ShaderSource::Wgsl(code.into()),
+                });
+            std::array::from_fn(|role| {
+                pipeline(self, &module, &layout, role, shared.is_some(), samples)
+            })
+        };
+        let legacy = make(legacy_code, None, 1);
+        let pipelines = source_code.map(|code| make(code, shared, scene.as_ref().unwrap().samples));
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let submission = self.queue.submit([encoder.finish()]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        if let Some(e) = validation.or(oom) {
+            anyhow::bail!("complete MetroMarker GPU preparation: {e}");
+        }
+        let ready = ReadyMetroMarkers {
+            owner: s.identity(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene,
+            source: s.clone(),
+            loaded: [None; 8],
+            vertices,
+            indices,
+            poses,
+            material,
+            _pose_layout: pose_layout,
+            _material_layout: material_layout,
+            pose_bind,
+            material_bind,
+            textures,
+            _sampler: sampler,
+            _icon_sampler: icon_sampler,
+            legacy,
+            pipelines,
+            frame: Frame::new(),
+            plan,
+        };
+        ready.check(self)?;
+        Ok(ready)
+    }
+    pub fn install_metro_markers(
+        &mut self,
+        ready: ReadyMetroMarkers,
+        s: &PreparedMetroMarkers,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(ready.owns(s), "metro-marker prepared asset owner mismatch");
+        self.metro_markers = Some(ready);
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)] // Same actual-camera/material packet as the other retained families.
+    pub fn update_metro_markers(
+        &mut self,
+        s: &PreparedMetroMarkers,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        wear: f32,
+        dark: f32,
+        instances: &[Instance],
+    ) -> Result<()> {
+        let bank = self
+            .metro_markers
+            .as_ref()
+            .context("stop signs not prepared")?;
+        bank.check(self)?;
+        ensure!(
+            bank.owns(s),
+            "metro-marker frame model/catalog owner mismatch"
+        );
+        let bank = self.metro_markers.as_mut().unwrap();
+        let (status, camera) = bank.frame.prepare(
+            s,
+            &bank.loaded,
+            camera,
+            aspect,
+            street,
+            wear,
+            dark,
+            instances,
+        )?;
+        if status.visible > 0 {
+            let bytes = bank.frame.data.upload(status.visible);
+            self.queue.write_buffer(&bank.poses, 0, bytes);
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += bytes.len() as u64;
+                u.1 += 1;
+            }
+        }
+        if bank.frame.wear != wear || bank.frame.dark != dark {
+            self.queue.write_buffer(
+                &bank.material,
+                0,
+                bytemuck::cast_slice(&[0.69f32, 0.16, wear, 0.025 + 0.43 * dark, 0., 0., 0., 0.]),
+            );
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += 32;
+                u.1 += 1;
+            }
+        }
+        bank.frame.status = status;
+        bank.frame.camera = camera;
+        bank.frame.wear = wear;
+        bank.frame.dark = dark;
+        Ok(())
+    }
+    /// Cold station completion only; texture arrays and pipelines remain retained.
+    pub fn upload_metro_print(
+        &mut self,
+        source: &PreparedMetroMarkers,
+        slot: usize,
+        picture: &sop_world::models::metro_markers::Print,
+    ) -> Result<()> {
+        ensure!(
+            slot < 8 && source.owns_print(picture) && picture.station().is_some(),
+            "metro print upload owner/slot"
+        );
+        let bank = self.metro_markers.as_ref().context("metro not prepared")?;
+        bank.check(self)?;
+        ensure!(bank.owns(source), "metro print model owner");
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cold metro station texture upload"),
+            });
+        bank.textures
+            .upload_pair(self, &mut encoder, 6 + slot as u32, picture);
+        self.queue.submit([encoder.finish()]);
+        self.metro_markers.as_mut().unwrap().loaded[slot] = picture.station();
+        Ok(())
+    }
+    pub fn metro_markers_ready(&self) -> bool {
+        self.metro_markers
+            .as_ref()
+            .is_some_and(|b| b.check(self).is_ok())
+    }
+    pub fn metro_marker_status(&self) -> Option<Status> {
+        self.metro_markers.as_ref().map(|b| b.frame.status)
+    }
+    pub fn retained_metro_marker_buffer_bytes(&self) -> u64 {
+        self.metro_markers
+            .as_ref()
+            .map_or(0, |b| b.plan.retained_buffers)
+    }
+    pub fn retained_metro_marker_texture_bytes(&self) -> u64 {
+        self.metro_markers.as_ref().map_or(0, |b| b.textures.bytes)
+    }
+    /// Staging/handles only; immutable CPU pixels/geometry share source owner.
+    pub fn retained_metro_marker_cpu_bytes(&self) -> usize {
+        self.metro_markers
+            .as_ref()
+            .map_or(0, ReadyMetroMarkers::retained_cpu_bytes)
+    }
+    pub(crate) fn check_metro_markers_source(&self, camera: &crate::CameraUniform) -> Result<()> {
+        if let Some(b) = &self.metro_markers
+            && b.frame.status.visible > 0
+        {
+            b.check(self)?;
+            ensure!(
+                b.pipelines.is_some(),
+                "metro-marker source camera/profile mismatch"
+            );
+            b.frame.check_camera(camera)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn source() -> PreparedMetroMarkers {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../public/data/centrum_now");
+        let index = Arc::new(
+            sop_world::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap(),
+        );
+        let catalogue = sop_world::metro_markers::Catalogue::decode(
+            index,
+            &std::fs::read(root.join("metro.json")).unwrap(),
+        )
+        .unwrap();
+        PreparedMetroMarkers::canonical(&catalogue).unwrap()
+    }
+    #[test]
+    fn actual_assets_bounded_frame_does_not_allocate_and_rejects_foreign_rows() {
+        let source = source();
+        let plan = plan(&source, &wgpu::Limits::default()).unwrap();
+        assert!(plan.retained_textures < 26 * 1024 * 1024);
+        let camera = Camera {
+            eye: [-14., 2., 32.],
+            target: [-14., 2., 20.],
+            up: [0., 1., 0.],
+            fov: 55.,
+            near: 0.2,
+        };
+        let input = Instance {
+            key: 4,
+            station: 2,
+            root: glam::DMat4::from_translation(glam::dvec3(-14., 0., 28.)).to_cols_array_2d(),
+            angle: 0.4,
+            detail: true,
+        };
+        let mut f = Frame::new();
+        let mut loaded = [None; 8];
+        loaded[0] = Some(2);
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for _ in 0..32 {
+            let (s, c) = f
+                .prepare(&source, &loaded, camera, 1.5, true, 1., 0.4, &[input])
+                .unwrap();
+            f.status = s;
+            f.camera = c;
+        }
+        let n = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(f.status.detailed, 1);
+        assert_eq!(f.data.poses[0].printed, 6);
+        let old = bytemuck::bytes_of(&f.data).to_vec();
+        assert!(
+            f.prepare(&source, &loaded, camera, 1.5, true, 1., 0., &[input, input])
+                .is_err()
+        );
+        assert_eq!(old, bytemuck::bytes_of(&f.data));
+        let (s, _) = f
+            .prepare(&source, &[None; 8], camera, 1.5, true, 1., 0., &[input])
+            .unwrap();
+        assert_eq!(s.pending_detail, 1);
+        assert!(f.data.poses[0].printed < 6);
+    }
+    #[test]
+    fn all_material_profiles_and_storage_validate_without_gpu() {
+        for p in [
+            None,
+            Some(SourceProfile::BaseLightingNoPost),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost),
+        ] {
+            let code = shader(p).unwrap();
+            let m = wgpu::naga::front::wgsl::parse_str(&code)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&m)
+            .unwrap();
+            assert_eq!(m.entry_points.len(), 5);
+        }
+        assert_eq!(size_of::<Packed>(), 48);
+        assert_eq!(size_of::<GpuData>(), 128 + 128 * 48);
+        fn compile_send(r: &Renderer, s: &PreparedMetroMarkers) {
+            fn send(_: impl Send) {}
+            send(r.prepare_metro_markers(s));
+        }
+        let _ = compile_send;
+    }
+}

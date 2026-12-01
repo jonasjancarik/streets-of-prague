@@ -45,6 +45,7 @@ mod signal_head_wiring;
 pub mod signal_heads;
 pub mod simple_people;
 pub mod stop_signs;
+pub mod metro_markers;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
@@ -119,6 +120,7 @@ pub struct Renderer {
     simple_people: Option<simple_people::ReadySimplePeople>,
     ground_bags: Option<ground_bags::ReadyGroundBags>,
     stop_signs: Option<stop_signs::ReadyStopSigns>,
+    metro_markers: Option<metro_markers::ReadyMetroMarkers>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
@@ -315,6 +317,7 @@ impl Renderer {
             simple_people: None,
             ground_bags: None,
             stop_signs: None,
+            metro_markers: None,
             native_wires: None,
             lighting_owner,
             device_loss,
@@ -860,6 +863,7 @@ impl Renderer {
             + self.retained_simple_people_buffer_bytes()
             + self.retained_ground_bag_buffer_bytes()
             + self.retained_stop_sign_buffer_bytes()
+            + self.retained_metro_marker_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()
             + self.retained_signal_head_buffer_bytes()
@@ -894,6 +898,7 @@ impl Renderer {
             + self.retained_formed_sedan_texture_bytes()
             + self.retained_formed_coupe_texture_bytes()
             + self.retained_stop_sign_texture_bytes()
+            + self.retained_metro_marker_texture_bytes()
             + self.retained_furniture_bin_texture_bytes()
             + self.retained_signal_head_texture_bytes()
     }
@@ -1055,6 +1060,9 @@ impl Renderer {
                 .map(|t| t.elapsed().as_secs_f64() * 1000.)
                 .unwrap_or(0.);
             let actors_start = profile.then(Instant::now);
+            if let Some(markers) = &self.metro_markers {
+                markers.draw(&mut pass,&mut stats,false,false);
+            }
             if let Some(signs) = &self.stop_signs {
                 signs.draw(&mut pass, &mut stats, false, false);
             }
@@ -1122,6 +1130,9 @@ impl Renderer {
                 && !self.original_hatch_cockpit
             {
                 hatch.draw(&mut pass, true, &mut stats);
+            }
+            if let Some(markers) = &self.metro_markers {
+                markers.draw(&mut pass,&mut stats,false,true);
             }
             if let Some(signs) = &self.stop_signs {
                 signs.draw(&mut pass, &mut stats, false, true);
