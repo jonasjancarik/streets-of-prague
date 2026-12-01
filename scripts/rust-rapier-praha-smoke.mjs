@@ -19,6 +19,20 @@ import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const slotPath=(p,s)=>join(p,'kv-'+Buffer.from('save:'+s).toString('hex')+'.json');
+export function initializingStatus(s){
+  assert(s&&typeof s==='object','actual native status required');
+  assert(!s.error&&!s.failure&&!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,
+    `native initialization failure: ${JSON.stringify(s)}`);
+  if(s.game)return false;
+  assert.equal(s.ready,false,'unexpected pre-game status; initializing native replies ready:false');
+  return true;
+}
+function readinessSelfTest(){
+  assert(initializingStatus({ready:false}));
+  assert(!initializingStatus({ready:false,game:{elapsed:0}}));
+  for(const s of [{},{ready:true},{ready:false,error:'real IO error'},{ready:false,failure:'real initialization failure'},
+    {ready:false,physics:{error:'actual source refusal'}}])assert.throws(()=>initializingStatus(s));
+}
 function read(p,limit){assert(statSync(p).size<=limit,'bounded input: '+p);return readFileSync(p);}
 function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=16*1024*1024);writeFileSync(p,b);}
 export function sourcePlan(index,reference,mapped){
@@ -30,7 +44,7 @@ export function sourcePlan(index,reference,mapped){
     walking_point:project([78,-211]),
     route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
 }
-export function selfTest(){oldTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+export function selfTest(){oldTest();readinessSelfTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert(Math.hypot(p.rows[1].point[0]+4113.1,p.rows[1].point[1]-2217.7)<.001);console.log('Praha R1 source/projection observer checks passed; no game/device.');
@@ -56,11 +70,11 @@ export async function main(argv){
   const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
-  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(s.game)last=s;return s;}
+  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(command.op==='status'||s.game)last=s;return s;}
   function valid(s){assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);return s;}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,physics:s.physics,bins:s.bins,graphics:s.graphics});}
-  async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const s=valid(await call({op:'status'}));
+  async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkR1(s);assert.deepEqual(s.physics.home,source.home);assert.deepEqual(s.physics.home_rows,source.rows.map(r=>r.row));mark(label,s);return s;}await sleep(30);
   }throw Error('real source readiness timeout: '+label);}
   async function start(slot){assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
