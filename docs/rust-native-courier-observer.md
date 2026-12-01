@@ -253,3 +253,26 @@ still verifies that body key, reward and source-save lifecycle. This changes no
 mission-arrival radius, collision geometry or runtime eligibility. On-foot
 delivery and source on-foot saving remain legitimate game behavior; remount is
 this observer's separate lifecycle check, not a production completion gate.
+
+## Persistence before the new scene's first ordinary tick
+
+Receipt `1796131901070-20184` completed449, returned and remounted the original
+Hatch, then F5 saved the real money10449/Courier1/earned449/failed0/standing.
+The actual menu load restored those values at epoch3/sequence0 and the exact
+saved clock, with an available idle mission owner and no pending receipt/fault.
+Its acceptance `ready` flag was false and traffic state null at Game.elapsed0.
+This is the scripted first-tick lifecycle, not lost progress or an asynchronous
+resource preparation that status polling can complete. The old observer
+incorrectly required job-acceptance readiness in its persistence assertion.
+
+`mission()` remains strict for accepting/running jobs. `assertPersisted()` now
+independently requires the actual available idle owner, current scene epoch,
+consumed receipt, matching runtime/projection sequence, no active plan/cargo/
+dialog/passenger reservation, exact counters/standing and wallet. It cannot
+accept an absent/foreign/faulted owner or mismatched runtime progress merely
+because a projection happens to match. It accepts completed persistence before
+the first ordinary tick without advancing a clock or advertising a new job.
+Existing world/GPU readiness waits and exact cold save-clock assertions remain
+unchanged. CPU checks replay that actual saved-load DTO and reject wrong
+ownership, receipt, sequence, runtime/projection counters, wallet or reservation;
+the actual menu/fresh/GPU lifecycle still needs Root's serialized repeat.

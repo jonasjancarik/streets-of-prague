@@ -6,10 +6,12 @@ import {driveCourierLeg,originalHatch,selfTest as routeTest} from './rust-courie
 export const ORANGE='#f2a51a';
 const finite=x=>Number.isFinite(x);
 const normalized=x=>Math.max(-100,Math.min(100,Math.floor(x+.5)));
-export function mission(s){
+function ownedRuntime(s){
   const o=s.taxi_mission,m=o?.runtime;
-  assert(o?.requested&&o.available&&o.ready,`classic mission consumers unavailable: ${JSON.stringify(o)}`);
+  assert(o?.requested&&o.available,`classic mission owner unavailable: ${JSON.stringify(o)}`);
+  assert.equal(typeof o.ready,'boolean','actual acceptance readiness absent');
   assert.equal(o.unavailable,null);assert(m&&['idle','offer','on'].includes(m.state));
+  assert(Number.isSafeInteger(m.epoch)&&m.epoch>0&&Number.isSafeInteger(m.sequence)&&m.sequence>=0,'invalid actual mission owner/receipt identity');
   assert.equal(m.epoch,s.pause_menu.scene_epoch);assert.equal(m.fault,null);assert.equal(m.last_error,null);
   assert.equal(m.awaiting_receipt,false,'mission receipt not consumed');
   for(const n of ['done','courier_done','failed','earned'])assert(finite(m.progress?.[n]),`Source progress ${n} absent`);
@@ -21,10 +23,21 @@ export function mission(s){
   }
   return m;
 }
-export function projection(s){const p=s.taxi_mission.progress;
+export function mission(s){const m=ownedRuntime(s);assert(s.taxi_mission.ready,`classic mission consumers unavailable: ${JSON.stringify(s.taxi_mission)}`);return m;}
+function checkedProjection(s,m){const p=s.taxi_mission.progress;
   for(const n of ['done','courier_done','failed','earned','taxis','couriers','pubs'])assert(finite(p?.[n]),`Source projection ${n} absent`);
-  assert.equal(p.sequence,mission(s).sequence);return p;}
-export function assertPersisted(s,e){const p=projection(s);for(const n of ['done','courier_done','failed','earned','taxis','couriers','pubs'])assert.equal(p[n],e[n],`Courier projection ${n} lost/replayed`);assert.equal(s.progress.money,e.money);}
+  assert.equal(p.sequence,m.sequence);return p;}
+export function projection(s){return checkedProjection(s,mission(s));}
+export function assertPersisted(s,e){
+  // A loaded idle owner already proves persistence before an ordinary first
+  // tick initializes traffic. This is not permission to accept a new job.
+  const m=ownedRuntime(s),p=checkedProjection(s,m);
+  assert.equal(m.state,'idle');assert.equal(m.id,null);assert.equal(m.plan,null);assert.equal(m.cargo,null);
+  assert.equal(m.dialog?.active,false);assert.equal(m.passenger?.reserved,false);
+  for(const n of ['done','courier_done','failed','earned'])assert.equal(m.progress[n],e[n],`Courier runtime ${n} lost/replayed`);
+  for(const n of ['done','courier_done','failed','earned','taxis','couriers','pubs'])assert.equal(p[n],e[n],`Courier projection ${n} lost/replayed`);
+  assert.equal(s.progress.money,e.money);
+}
 export function assertSaved(s,e){assert.equal(s.money,e.money);assert.equal(s.jobs.done.courier,e.courier_done);assert.equal(s.jobs.done.taxi??0,e.done);assert.equal(s.jobs.failed,e.failed);assert.equal(s.jobs.earned,e.earned);for(const n of ['taxis','couriers','pubs'])assert.equal(s.rep[n]??0,e[n]);}
 export function carry(s,expected){const b=s.cycles?.carried_bag;assert(b&&b.interaction_ready,'actual shared parcel owner not ready');assert.equal(b.carried,expected);assert.equal(b.parcel,false,'classic carry was substituted with footCourier parcel ownership');assert.equal(b.back,expected);return b;}
 export function sourcePlan(plan){const d=Math.hypot(plan.from.x-plan.to.x,plan.from.y-plan.to.y),tens=x=>Math.round(x/10)*10;
@@ -79,9 +92,18 @@ export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,
 export async function selfTest(){await routeTest();const plan={from:{x:0,y:0},to:{x:1000,y:0},pay:380,bonus:190};sourcePlan(plan);assert.throws(()=>sourcePlan({...plan,pay:390}));
   const before={money:100,progress:{done:2,courier_done:0,failed:1,earned:7},projection:{taxis:-99,couriers:99,pubs:3}};
   const expected={done:2,courier_done:1,failed:1,earned:482,taxis:-100,couriers:100,pubs:3};
-  const s={game:{driving:true},pause_menu:{scene_epoch:1},progress:{money:575},cycles:{carried_bag:{carried:null,parcel:false,back:null,interaction_ready:true}},taxi_mission:{requested:true,available:true,ready:true,unavailable:null,progress:{...expected,sequence:4,dirty:true},runtime:{state:'idle',epoch:1,sequence:4,fault:null,last_error:null,awaiting_receipt:false,note_left:6,progress:{done:2,courier_done:1,failed:1,earned:482}}}};
+  const s={game:{driving:true},pause_menu:{scene_epoch:1},progress:{money:575},cycles:{carried_bag:{carried:null,parcel:false,back:null,interaction_ready:true}},taxi_mission:{requested:true,available:true,ready:true,unavailable:null,progress:{...expected,sequence:4,dirty:true},runtime:{state:'idle',id:null,plan:null,cargo:null,dialog:{active:false},passenger:{reserved:false},epoch:1,sequence:4,fault:null,last_error:null,awaiting_receipt:false,note_left:6,progress:{done:2,courier_done:1,failed:1,earned:482}}}};
   const proof=payout(s,before,plan,[.5,.5]);assert.equal(proof.paid,475);assertSaved({money:575,jobs:{done:{taxi:2,courier:1},failed:1,earned:482},rep:{taxis:-100,couriers:100,pubs:3}},proof.expected);
   assert.throws(()=>payout(s,before,plan,[1,1]));assert.throws(()=>carry({...s,cycles:{carried_bag:{carried:ORANGE,parcel:true,back:null,interaction_ready:false}}},ORANGE));
+  const loaded=structuredClone(s);loaded.taxi_mission.ready=false;loaded.pause_menu.scene_epoch=3;loaded.taxi_mission.runtime.epoch=3;
+  loaded.taxi_mission.runtime.sequence=0;loaded.taxi_mission.progress.sequence=0;loaded.taxi_mission.progress.dirty=false;loaded.game.elapsed=0;loaded.progress.clock=126837;
+  const unchanged=structuredClone(loaded);assertPersisted(loaded,proof.expected);assert.deepEqual(loaded,unchanged,'persistence check must not bootstrap a simulation tick');
+  assert.throws(()=>mission(loaded),/consumers unavailable/);assert.throws(()=>projection(loaded),/consumers unavailable/);
+  for(const mutate of [x=>{x.taxi_mission.available=false;},x=>{x.taxi_mission.runtime.epoch=2;},x=>{x.taxi_mission.progress.sequence=1;},
+    x=>{x.taxi_mission.runtime.awaiting_receipt=true;},x=>{x.taxi_mission.runtime.fault='actual fault';},x=>{x.taxi_mission.runtime.progress.courier_done=2;},
+    x=>{x.taxi_mission.progress.earned++;},x=>{x.progress.money++;},x=>{x.taxi_mission.runtime.passenger.reserved=true;}]){
+    const invalid=structuredClone(loaded);mutate(invalid);assert.throws(()=>assertPersisted(invalid,proof.expected));
+  }
   // Execute the unmodified Source classic step, including exact radius/speed
   // boundaries and its separate carry/end calls. No browser or game is started.
   const raw=readFileSync(new URL('../src/missions.ts',import.meta.url),'utf8'),ast=ts.createSourceFile('missions.ts',raw,ts.ScriptTarget.Latest,true);

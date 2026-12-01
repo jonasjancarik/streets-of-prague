@@ -96,6 +96,9 @@ export async function main(argv){
     assert(s.detailed_avatar?.gpu_ready&&s.shared_lighting?.hdr_samples===4);originalHatch(s,{occupied:false});return s;}
   function mark(label,s=last){assert(trace.length<64);trace.push({label,run:active?.number,game:s.game,progress:s.progress,taxi_mission:s.taxi_mission,cycles:s.cycles,courier_route:s.courier_route,courier_walk:s.courier_walk,player_vehicle:s.player_vehicle,graphics:s.graphics});}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
+  // Whole-load readiness must preserve the saved clock. The new scene's
+  // traffic initializes on its first ordinary step; completed-job persistence
+  // is checked without pretending that acceptance is already ready.
   async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});
     assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy){valid(s);mark(label,s);return s;}await sleep(30);
