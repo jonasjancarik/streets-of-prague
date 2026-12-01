@@ -105,3 +105,19 @@ saved dent blows refuse before lease allocation or `auto` publication until real
 deformation/seat fitting is prepared; saves continue preserving actual damage.
 Closing loose-door clocks and actual returned wheel/hinge pictures are the next
 connected producer slice. Full vehicles and Stage 5 acceptance remain open.
+
+Returned four-wheel Pose packets retain optional WheelPicture copied from the
+actual Car (steering, travel, four current door angles, actual suspension-present
+flag). No clock or synthetic steering runs during snapshot extraction. Source
+Car.swing is advanced separately once per render: current Game target, actual
+parked original, then Motion loose insertion order. Each non-Game close delivers
+DoorShut {key,x,y,count} immediately; Events::doors_at uses that actual point with
+the unchanged current player listener, shared event sequence and backend.
+
+After clocks, refresh_loose_wheel_pictures_owned(motion,host) updates only these
+retained fields without world queries or transform work. It first validates all
+IDs/classes. A stale loose packet for an actual same-ID host body is removed
+rather than falsely faulting when E transfers ownership before the next physics
+step. Missing/foreign peers remain errors. The strict legacy refresh is also
+available when no host transfer is possible. Counts remain bounded by existing
+owned city/pose capacities, and this adds no per-frame heap allocation.

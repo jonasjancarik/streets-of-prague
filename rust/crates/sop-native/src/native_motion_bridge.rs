@@ -211,6 +211,52 @@ impl NativeMotionBridge {
     pub fn loose_poses(&self) -> &[Pose] {
         &self.poses
     }
+    #[allow(
+        dead_code,
+        reason = "Host installs loose-picture refresh after actual door clocks"
+    )]
+    pub fn refresh_loose_wheel_pictures(&mut self, motion: &NativeMotion) -> Result<(), Error> {
+        self.refresh_wheel_pictures(motion, &|_| None)
+    }
+    #[allow(
+        dead_code,
+        reason = "Host installs same-owner transfer-aware picture refresh"
+    )]
+    pub fn refresh_loose_wheel_pictures_owned(
+        &mut self,
+        motion: &NativeMotion,
+        host: &impl native_motion::HostBodies,
+    ) -> Result<(), Error> {
+        self.refresh_wheel_pictures(motion, &|key| host.body(key).map(|b| b.car.kind()))
+    }
+    fn refresh_wheel_pictures(
+        &mut self,
+        motion: &NativeMotion,
+        owned: &impl Fn(Key) -> Option<VehicleKind>,
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        for pose in &self.poses {
+            let kind = motion
+                .vehicle(pose.id)
+                .map(|v| v.car.kind())
+                .or_else(|| owned(Key::City(pose.id)));
+            if kind != Some(VehicleKind::FourWheel(pose.class)) {
+                return self.latch(Err(Error::Ownership));
+            }
+        }
+        // Missing loose IDs are removed only after actual same-ID host proof.
+        self.poses.retain_mut(|p| {
+            if let Some(v) = motion.vehicle(p.id) {
+                p.wheel_picture = native_traffic::WheelPicture::from_car(&v.car);
+                true
+            } else {
+                false
+            }
+        });
+        Ok(())
+    }
     pub fn merged_poses<'a>(
         &'a self,
         traffic: &'a NativeTraffic,

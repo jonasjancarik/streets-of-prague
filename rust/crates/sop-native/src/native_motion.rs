@@ -221,6 +221,27 @@ pub struct ContactEvent {
     pub kinematic_a: bool,
     pub kinematic_b: bool,
 }
+/// Actual Car.swing notification, copied before any owner replacement.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct DoorShut {
+    pub key: Key,
+    pub x: f64,
+    pub y: f64,
+    pub count: u8,
+}
+pub(crate) fn door_step_ready(car: &sop_core::driving::Car, dt: f64) -> Result<(), Error> {
+    if !dt.is_finite() || dt < 0. {
+        return Err(Error::Motion(native_car::Error::Invalid));
+    }
+    if let Some(door) = car.door {
+        if door.into_iter().any(|v| !v.is_finite()) {
+            return Err(Error::Contact(body_contact::Error::Invalid));
+        }
+        body_contact::validate(car).map_err(Error::Contact)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Counters {
     pub queries: usize,
@@ -336,6 +357,46 @@ impl NativeMotion {
             .iter()
             .filter(|v| v.vehicle.car.two_wheel().is_some() && v.vehicle.car.rider.is_some())
             .count()
+    }
+    #[allow(
+        dead_code,
+        reason = "Additive cycle host API; standalone four-wheel harness remains compatible"
+    )]
+    pub fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle> {
+        self.index(id).map(|i| &self.loose[i].vehicle)
+    }
+    /// Source render clock, once for each actual loose body in insertion order.
+    /// No movement/Physics or world query is performed. Validate all data first.
+    #[allow(
+        dead_code,
+        reason = "Host installs actual loose-door render clock separately"
+    )]
+    pub fn advance_loose_doors(
+        &mut self,
+        dt: f64,
+        notify: &mut impl FnMut(DoorShut),
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fatal {
+            return Err(e);
+        }
+        if !dt.is_finite() || dt < 0. {
+            return Err(Error::Motion(native_car::Error::Invalid));
+        }
+        for v in &self.loose {
+            door_step_ready(&v.vehicle.car, dt)?;
+        }
+        for v in &mut self.loose {
+            let count = v.vehicle.car.swing_doors(dt);
+            if count > 0 {
+                notify(DoorShut {
+                    key: Key::City(v.vehicle.id()),
+                    x: v.vehicle.car.x,
+                    y: v.vehicle.car.y,
+                    count,
+                });
+            }
+        }
+        Ok(())
     }
     #[allow(
         dead_code,

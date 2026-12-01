@@ -292,6 +292,21 @@ impl Events {
         count: u8,
         game: &Game,
         camera: Option<Camera>,
+        sound: Option<&mut audio::Sound>,
+    ) {
+        self.doors_at(count, [game.car.x, game.car.y], game, camera, sound);
+    }
+    /// Same source listener/spatial/sequence for an actual non-Game car.
+    #[allow(
+        dead_code,
+        reason = "Host routes actual loose/parked Car.swing notifications"
+    )]
+    pub fn doors_at(
+        &mut self,
+        count: u8,
+        source: [f64; 2],
+        game: &Game,
+        camera: Option<Camera>,
         mut sound: Option<&mut audio::Sound>,
     ) {
         let (east, north) = if game.driving {
@@ -304,8 +319,7 @@ impl Events {
             let r = f.cross(glam::DVec3::from(c.up)).try_normalize()?;
             Some(EarRight { x: r.x, z: r.z })
         });
-        let spatial =
-            DoorSpatial::from_positions(Listener { east, north, right }, [game.car.x, game.car.y]);
+        let spatial = DoorSpatial::from_positions(Listener { east, north, right }, source);
         // swing_doors returns a COUNT, not a bitmask or manufactured door IDs.
         for _ in 0..count {
             self.sequence = self
@@ -761,6 +775,25 @@ mod tests {
         events.reset(2, None);
         assert_eq!(events.surface_t, 0.);
         assert_eq!(events.surface(), None);
+    }
+    #[test]
+    fn loose_door_notification_uses_actual_source_not_replacement_game_car() {
+        let mut game = Game::default();
+        game.car.x = 100.;
+        game.car.y = 100.;
+        game.walker.x = 1.;
+        game.walker.y = 2.;
+        let mut events = Events::default();
+        events.doors_at(2, [4., 6.], &game, None, None);
+        assert_eq!(events.total, 2);
+        assert_eq!(events.recent.len(), 2);
+        for (i, e) in events.recent.iter().enumerate() {
+            assert_eq!(e.spatial.distance, 5.);
+            assert_eq!([e.spatial.east, e.spatial.north], [3., 4.]);
+            assert_eq!(e.stamp.sequence, i as u64 + 1);
+        }
+        events.doors_at(0, [4., 6.], &game, None, None);
+        assert_eq!(events.total, 2);
     }
     #[test]
     fn shut_count_is_not_a_mask_and_listener_is_actor_not_camera_eye() {

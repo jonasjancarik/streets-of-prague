@@ -140,6 +140,36 @@ impl NativePlayerVehicle {
         }
         result
     }
+    /// Clock only the real parked original, never the current Game target.
+    #[allow(
+        dead_code,
+        reason = "Host installs actual parked-door render clock separately"
+    )]
+    pub fn advance_parked_doors(
+        &mut self,
+        dt: f64,
+        notify: &mut impl FnMut(native_motion::DoorShut),
+    ) -> Result<(), Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if !dt.is_finite() || dt < 0. {
+            return Err(Error::InvalidGame);
+        }
+        if let Some(p) = &mut self.parked {
+            native_motion::door_step_ready(&p.car, dt).map_err(Error::Motion)?;
+            let count = p.car.swing_doors(dt);
+            if count > 0 {
+                notify(native_motion::DoorShut {
+                    key: Key::Foreground,
+                    x: p.car.x,
+                    y: p.car.y,
+                    count,
+                });
+            }
+        }
+        Ok(())
+    }
     /// Once per actual render refresh, AFTER the owned presentation preflight.
     /// SELF gets driven cadence and never consumes an NPC rider ordinal.
     pub fn advance_presentation(

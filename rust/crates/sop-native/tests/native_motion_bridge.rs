@@ -511,3 +511,86 @@ fn real_native_ai_impacts_foreground_parked_car_through_the_second_pass() {
     assert_eq!(ids.available(), 1023);
     assert!(bridge.fault().is_none());
 }
+
+#[test]
+fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
+    use native_player_vehicle::NativePlayerVehicle;
+    use sop_core::{
+        crowd::Look,
+        support::Support,
+        traffic::CityVehicle,
+        vehicle::{self, BodyStyle, FourWheelClass},
+    };
+    let graph = DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 8).unwrap();
+    let profile = vehicle::profiles()
+        .find(|p| {
+            p.class == FourWheelClass::Sedan
+                && p.body_style == BodyStyle::Default
+                && p.variant.as_ref().is_some_and(|v| v.id == "sedan")
+        })
+        .unwrap();
+    let car = Car::from_profile(profile, 10., 20., 0.).unwrap();
+    let mut support = Support::default();
+    support.track(&Flat, car.x, car.y);
+    let mut vehicle =
+        CityVehicle::from_restored_four_wheel(graph.budget(), &ids, car, support, "#123456")
+            .unwrap();
+    let id = vehicle.id();
+    vehicle.car.open_door(1, true);
+    vehicle.car.swing_doors(0.1);
+    vehicle.car.open_door(1, false);
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let transfer = motion.reserve_control_return(vehicle).unwrap();
+    motion.return_controlled(transfer).unwrap();
+    let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+    let mut bridge = NativeMotionBridge::new().unwrap();
+    bridge.refresh_poses(&motion, &mut traffic, &Flat).unwrap();
+    let transform = bridge.loose_poses()[0].transform;
+    assert!(bridge.loose_poses()[0].wheel_picture.unwrap().doors[0] > 0.);
+    let mut shut = Vec::new();
+    motion
+        .advance_loose_doors(0.2, &mut |e| shut.push(e))
+        .unwrap();
+    assert_eq!(shut.len(), 1);
+    assert_eq!(shut[0].key, native_motion::Key::City(id));
+    assert_eq!([shut[0].x, shut[0].y], [10., 20.]);
+    assert_eq!(shut[0].count, 1);
+    motion
+        .advance_loose_doors(1., &mut |e| shut.push(e))
+        .unwrap();
+    assert_eq!(shut.len(), 1);
+    bridge.refresh_loose_wheel_pictures(&motion).unwrap();
+    assert_eq!(bridge.loose_poses()[0].id, id);
+    assert_eq!(
+        bridge.loose_poses()[0].wheel_picture.unwrap().doors,
+        [0.; 4]
+    );
+    assert_eq!(
+        bridge.loose_poses()[0].transform.render_matrix(),
+        transform.render_matrix()
+    );
+    let mut game = Game::default();
+    let mut player = NativePlayerVehicle::default();
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let transfer = motion.take_for_control(id).unwrap();
+    player
+        .adopt_restored_four_wheel(&mut game, transfer, &motion, &Flat, Look::SOURCE_SELF)
+        .unwrap();
+    bridge
+        .refresh_loose_wheel_pictures_owned(&motion, &player.bodies(&mut game))
+        .unwrap();
+    assert!(bridge.loose_poses().is_empty());
+    let parked = player.parked_mut().unwrap();
+    parked.car.open_door(1, true);
+    parked.car.swing_doors(0.1);
+    parked.car.open_door(1, false);
+    player
+        .advance_parked_doors(0.2, &mut |e| shut.push(e))
+        .unwrap();
+    assert_eq!(shut.len(), 2);
+    assert_eq!(shut[1].key, native_motion::Key::Foreground);
+    assert_eq!(shut[1].count, 1);
+    assert!(ids.is_live(id));
+    assert_eq!(player.controlled_key(), native_motion::Key::City(id));
+}
