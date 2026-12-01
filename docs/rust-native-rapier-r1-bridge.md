@@ -1,0 +1,64 @@
+# R1 next boundary: genuine Újezd 2_2 bridge source
+
+This is the first cold producer checkpoint for the ordinary northbound
+2_1→2_2 crossing at y=-56.12, then return. It does **not** make 2_2 physics-ready
+or qualify that drive. Root owns actual game/device runs; none occurred here.
+
+Actual 2_2 has no TIN, but has one declared bridge level +1 with three polygons,
+an authenticated 322 B level-height file, eight surveyed flights and nineteen
+terraces. The roads.bridge polygons cannot be relabelled as level-zero solid
+roads. Source groundLayers keeps lower ground separate from actual bridge slab
+and deck layers. Cosmetic deck paint remains a separate presentation gap; no
+H+.12 support or missing floor is invented to satisfy readiness.
+
+`bridges::slab_with_source` and `World::bridge_mesh_with_source` expose actual
+f64 source faces before Float32 upload, including the same winding decision for
+fascia, parapets, balusters and rails. Coordinates are map [east, north, height
+relative to reference]; World supplies the actual declared level and level-height
+wrapper. Source capture refuses a missing declared height. Default rendering
+retains its existing explicit terrain fallback and geometry/material/role ranges.
+The requested source path retains one bounded extra f64 drape-point vector;
+default draping keeps its old allocations/math. Callback errors stop preparation.
+
+Actual 2_2 CPU results:
+
+| Bridge-only quantity | Result |
+| --- | ---: |
+| Deck / wall and rail triangles | 2,747 / 8,188 |
+| Vertices / authored degenerates retained | 32,805 / 608 |
+| Partial IR retained / growth peak | 1,050,816 / 1,296,576 B |
+| Prospective existing cook shape reservation | 4,382,192 B |
+| Converted inputs | 918,540 B |
+| Home shape + bridge-only shape | 37,595,664 B |
+
+These are a **lower bound**, not the complete 2_2 cook or a new Scene admission.
+Ground, road, kerb, steps, stairs, buildings and barriers still need their real
+complete captured producers. The unchanged 64 MiB Scene, 32 MiB IR,
+262,144-vertex input, 384 MiB worker and 96 MiB retained-tile limits still apply.
+The diagnostic `Collector::observed_stats` cannot seal or install anything;
+`finish` on this partial capture correctly refuses MissingTerrain. The ordinary
+`build_r1` producer gate remains closed for structured tiles in this checkpoint.
+
+The focused checks reuse the existing source bridge cases and verify exact
+default-versus-observed upload bytes, face positions/axes/winding, complete face
+counts and unchanged ranges. They also cover cancellation/refusal and missing
+height. The actual 2_2 case uses original native level data and confirms all
+10,935 bridge triangles while retaining the partial-world readiness refusal.
+No numerical/pixel corpus or solver tuning was added.
+
+Pinned original inputs (Újezd built 2026-11-25):
+
+| Input | SHA256 |
+| --- | --- |
+| index.json |d908d74d9ab9bdc0ca6be5816a6d41bd8235d0b3992f0fb0087ff4ce7edf7052|
+| tiles/2_2.json |cb71ddd0922872b2de9b33c6f55fca3259cfc76a1657fca29c98e197b6821517|
+| tiles/2_2.height.bin.gz |e4c7d7398815a3fc494e1c05038c5645ca40c823f2d94337f11e037df1e96aa5|
+| tiles/2_2.levels.bin.gz |7f6b17a59e6a115f1bef841b468cbd02f140c74fe2bf48d480ecb638e317c6b5|
+| tiles/2_2.ipr.bin.gz |2449b5cd4c3d00ef25896b32c81de0b1fae54974c46003e8c0cf3cd1cf3c370c|
+
+Next in the same lane: complete actual ground/level/kerb capture and measure the
+whole 2_2 under current caps; then held atomic resident-source upgrades and
+retirement of unneeded collider chunks. Old World/chunk owners stay charged
+until replacement is ready; required unsealed support holds before the 8 m
+footprint. Home sleeping-bin support remains pinned. TIN/full Praha is subsequent
+required work, not an alternative flat-terrain path.

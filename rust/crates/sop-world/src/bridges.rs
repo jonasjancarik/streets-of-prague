@@ -7,6 +7,14 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use serde::Deserialize;
+/// Authored slab surface versus its actual fascia/parapet/rail faces. No
+/// geometry is recovered from the returned Float32 mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Deck,
+    Wall,
+}
+type Emit<'a> = dyn FnMut(Part, [[f64; 3]; 3]) -> Result<()> + 'a;
 
 #[derive(Debug, Deserialize)]
 pub struct DeckSurface {
@@ -182,7 +190,13 @@ fn fitted(s: Option<&DeckSurface>, x: f64, y: f64) -> bool {
 }
 // Render coordinates, double until the final upload. Wind every quad toward its
 // supplied normal so double-sided lighting agrees on both sides of a parapet.
-fn quad(mesh: &mut Mesh, mut p: [[f64; 3]; 4], n: [f64; 3], color: [f32; 3]) -> Result<()> {
+fn quad(
+    mesh: &mut Mesh,
+    mut p: [[f64; 3]; 4],
+    n: [f64; 3],
+    color: [f32; 3],
+    emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+) -> Result<()> {
     ensure!(
         mesh.vertices.len() < 6_291_456 && p.iter().flatten().chain(&n).all(|v| v.is_finite()),
         "invalid or excessive bridge geometry"
@@ -192,6 +206,8 @@ fn quad(mesh: &mut Mesh, mut p: [[f64; 3]; 4], n: [f64; 3], color: [f32; 3]) -> 
     if u.cross(v).dot(glam::DVec3::from(n)) < 0. {
         p.swap(1, 3);
     }
+    emit([p[0], p[1], p[2]])?;
+    emit([p[0], p[2], p[3]])?;
     for i in [0, 1, 2, 0, 2, 3] {
         mesh.vertices.push(Vertex {
             position: p[i].map(|x| x as f32),
@@ -209,9 +225,15 @@ struct Rail<'a> {
     len: f64,
     ux: f64,
     uy: f64,
+    emit: &'a mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
 }
 impl<'a> Rail<'a> {
-    fn new(mesh: &'a mut Mesh, side: &'a Side, color: [f32; 3]) -> Self {
+    fn new(
+        mesh: &'a mut Mesh,
+        side: &'a Side,
+        color: [f32; 3],
+        emit: &'a mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Self {
         let len = (side.b[0] - side.a[0]).hypot(side.b[1] - side.a[1]);
         Self {
             mesh,
@@ -220,6 +242,7 @@ impl<'a> Rail<'a> {
             len,
             ux: (side.b[0] - side.a[0]) / len,
             uy: (side.b[1] - side.a[1]) / len,
+            emit,
         }
     }
     fn at(&self, s: f64, c: f64, z: f64) -> [f64; 3] {
@@ -282,7 +305,7 @@ impl<'a> Rail<'a> {
                 [-self.ux, 0., self.uy],
             ),
         ] {
-            quad(self.mesh, ps, n, self.color)?;
+            quad(self.mesh, ps, n, self.color, self.emit)?;
         }
         if bottom {
             quad(
@@ -295,6 +318,7 @@ impl<'a> Rail<'a> {
                 ],
                 [0., -1., 0.],
                 self.color,
+                self.emit,
             )?;
         }
         Ok(())
@@ -366,7 +390,7 @@ impl<'a> Rail<'a> {
                     [self.ux, 0., -self.uy],
                 ),
             ] {
-                quad(self.mesh, p, n, self.color)?;
+                quad(self.mesh, p, n, self.color, self.emit)?;
             }
         }
         Ok(())
@@ -412,6 +436,7 @@ impl<'a> Rail<'a> {
                         [p[3], p[2], p[1], p[0]],
                         ring(i + 0.5, j + 0.5).1,
                         self.color,
+                        self.emit,
                     )?;
                 }
             }
@@ -429,8 +454,59 @@ pub fn slab(
     stone: bool,
     surveyed: Option<&DeckSurface>,
 ) -> Result<Mesh> {
+    slab_inner(polys, bounds, mask, height, terrain, stone, surveyed, None)
+}
+/// Genuine f64 source faces in map [east,north,height-relative] coordinates,
+/// observed before upload. The caller supplies readiness/coverage/byte limits
+/// and may cancel/refuse by returning an error from the bounded face callback.
+#[allow(clippy::too_many_arguments)]
+pub fn slab_with_source(
+    polys: &[Polygon],
+    bounds: [f64; 4],
+    mask: &Mask,
+    height: impl Fn(f64, f64) -> f64,
+    terrain: impl Fn(f64, f64) -> f64,
+    stone: bool,
+    surveyed: Option<&DeckSurface>,
+    emit: &mut Emit<'_>,
+) -> Result<Mesh> {
+    slab_inner(
+        polys,
+        bounds,
+        mask,
+        height,
+        terrain,
+        stone,
+        surveyed,
+        Some(emit),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn slab_inner(
+    polys: &[Polygon],
+    bounds: [f64; 4],
+    mask: &Mask,
+    height: impl Fn(f64, f64) -> f64,
+    terrain: impl Fn(f64, f64) -> f64,
+    stone: bool,
+    surveyed: Option<&DeckSurface>,
+    mut emit: Option<&mut Emit<'_>>,
+) -> Result<Mesh> {
     let color = [crate::linear(142), crate::linear(139), crate::linear(132)];
-    let mut top = crate::drape::polygons(polys, 2., &height, color)?;
+    let mut top = if let Some(source) = emit.as_deref_mut() {
+        let mut geometry = crate::drape::Geometry::polygons(polys)?;
+        geometry.subdivide(2.)?;
+        geometry.mesh_with_source(&height, color, &mut |triangle| source(Part::Deck, triangle))?
+    } else {
+        crate::drape::polygons(polys, 2., &height, color)?
+    };
+    let mut wall_emit = |triangle: [[f64; 3]; 3]| {
+        if let Some(source) = emit.as_deref_mut() {
+            source(Part::Wall, triangle.map(|[x, h, z]| [x, -z, h]))
+        } else {
+            Ok(())
+        }
+    };
     let mut walls = Mesh::default();
     let mut steel = Mesh::default();
     let mut run = 0.;
@@ -455,8 +531,9 @@ pub fn slab(
                 ],
                 out,
                 color,
+                &mut wall_emit,
             )?;
-            let mut rail = Rail::new(&mut walls, &side, color);
+            let mut rail = Rail::new(&mut walls, &side, color, &mut wall_emit);
             rail.stone(run)?;
             run += rail.len;
         } else {
@@ -478,6 +555,7 @@ pub fn slab(
                 ],
                 out,
                 color,
+                &mut wall_emit,
             )?;
             quad(
                 &mut walls,
@@ -489,6 +567,7 @@ pub fn slab(
                 ],
                 inn,
                 color,
+                &mut wall_emit,
             )?;
             quad(
                 &mut walls,
@@ -500,12 +579,14 @@ pub fn slab(
                 ],
                 [0., 1., 0.],
                 color,
+                &mut wall_emit,
             )?;
             if rail {
                 Rail::new(
                     &mut steel,
                     &side,
                     [crate::linear(129), crate::linear(144), crate::linear(139)],
+                    &mut wall_emit,
                 )
                 .steel()?;
             }

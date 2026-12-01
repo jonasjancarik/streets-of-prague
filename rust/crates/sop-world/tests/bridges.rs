@@ -64,6 +64,54 @@ fn source_slabs_fascia_stone_balusters_and_surveyed_rails() {
             c.surveyed.as_ref(),
         )
         .unwrap();
+        let mut observed_faces = Vec::new();
+        let observed = bridges::slab_with_source(
+            &c.polys,
+            c.r#box,
+            &mask,
+            |x, y| 8. + 0.02 * x + 0.01 * y + 0.003 * x * x,
+            |x, y| {
+                if c.joined {
+                    8. + 0.02 * x + 0.01 * y + 0.003 * x * x - 0.4
+                } else {
+                    0.
+                }
+            },
+            c.stone,
+            c.surveyed.as_ref(),
+            &mut |_, triangle| {
+                assert!(observed_faces.len() < mesh.vertices.len() / 3);
+                observed_faces.push(
+                    triangle.map(|[x, y, h]| sop_core::render_position(x, y, h).map(f32::to_bits)),
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            bytemuck::cast_slice::<sop_world::Vertex, u8>(&mesh.vertices),
+            bytemuck::cast_slice::<sop_world::Vertex, u8>(&observed.vertices),
+            "{} exact source-observer upload",
+            c.name
+        );
+        assert_eq!(mesh.double_sided, observed.double_sided);
+        assert_eq!(mesh.render_roles.len(), observed.render_roles.len());
+        assert_eq!(mesh.visibility.len(), observed.visibility.len());
+        assert_eq!(mesh.materials.len(), observed.materials.len());
+        let mut uploaded_faces = mesh
+            .vertices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| t.map(|v| v.position.map(f32::to_bits)))
+            .collect::<Vec<_>>();
+        uploaded_faces.sort_unstable();
+        observed_faces.sort_unstable();
+        assert_eq!(
+            uploaded_faces, observed_faces,
+            "{} actual source axes/winding/all faces",
+            c.name
+        );
         let got = mesh
             .vertices
             .iter()
@@ -114,4 +162,53 @@ fn invalid_bridge_inputs_fail_before_unbounded_preparation() {
     let mut g = sop_world::drape::Geometry::default();
     assert!(g.subdivide(f64::NAN).is_err());
     assert!(g.subdivide(0.).is_err());
+}
+
+#[test]
+fn source_visitor_refusal_and_missing_height_never_return_partial_mesh() {
+    let polys = vec![vec![vec![[0., 0.], [2., 0.], [2., 2.], [0., 2.], [0., 0.]]]];
+    let mask = Mask {
+        cells: vec![255; 16],
+        width: 4,
+        height: 4,
+        bounds: [0., 0., 2., 2.],
+    };
+    let mut calls = 0;
+    assert!(
+        bridges::slab_with_source(
+            &polys,
+            mask.bounds,
+            &mask,
+            |_, _| 5.,
+            |_, _| 0.,
+            false,
+            None,
+            &mut |_, _| {
+                calls += 1;
+                anyhow::bail!("actual caller cancellation/limit")
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(calls, 1);
+    assert!(
+        bridges::slab_with_source(
+            &polys,
+            mask.bounds,
+            &mask,
+            |_, _| f64::NAN,
+            |_, _| 0.,
+            false,
+            None,
+            &mut |_, _| {
+                calls += 1;
+                Ok(())
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(
+        calls, 1,
+        "missing declared height must not emit a fake floor"
+    );
 }

@@ -597,6 +597,25 @@ impl<'a> Collector<'a> {
         })();
         self.reject(result)
     }
+    /// Cold diagnostic only. This does not certify coverage or produce an
+    /// installable receipt; `finish` still validates every required producer.
+    pub fn observed_stats(&self) -> Stats {
+        Stats {
+            layers: self.layers.len(),
+            vertices: self.vertices,
+            triangles: self.triangles,
+            degenerate_triangles: self.layers.iter().map(|l| l.degenerate).sum(),
+            overlap_triangles: self
+                .layers
+                .iter()
+                .filter(|l| l.role == Role::RoadOverlayTerrain)
+                .map(|l| l.triangles.len())
+                .sum(),
+            retained_bytes: self.owned,
+            peak_bytes: self.peak,
+            work: self.work,
+        }
+    }
     pub fn finish(mut self, world: Arc<World>) -> Result<Prepared> {
         self.take(Kind::ALL.len() + self.layers.len())?;
         if !Arc::ptr_eq(&self.index, &world.index)
@@ -669,21 +688,7 @@ impl<'a> Collector<'a> {
         {
             return Err(Error::Missing(Kind::Terrain));
         }
-        let stats = Stats {
-            layers: self.layers.len(),
-            vertices: self.vertices,
-            triangles: self.triangles,
-            degenerate_triangles: self.layers.iter().map(|l| l.degenerate).sum(),
-            overlap_triangles: self
-                .layers
-                .iter()
-                .filter(|l| l.role == Role::RoadOverlayTerrain)
-                .map(|l| l.triangles.len())
-                .sum(),
-            retained_bytes: self.owned,
-            peak_bytes: self.peak,
-            work: self.work,
-        };
+        let stats = self.observed_stats();
         Ok(Prepared {
             index: self.index,
             world,

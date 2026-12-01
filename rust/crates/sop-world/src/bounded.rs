@@ -7,8 +7,14 @@ fn point(p: [f64; 2], h: f64) -> [f32; 3] {
     sop_core::render_position(p[0], p[1], h)
 }
 mod physics;
+#[cfg(test)]
+#[path = "bounded/bridge_source_tests.rs"]
+mod bridge_source_tests;
 pub(crate) use physics::IprSpan;
 pub type Polygon = Vec<Vec<[f64; 2]>>;
+/// Cold f64 bridge faces with their actual declared source level. Returning an
+/// error cancels/refuses the preparation; this callback is not a ready receipt.
+pub type BridgeSource<'a> = dyn FnMut(i32, crate::bridges::Part, [[f64; 3]; 3]) -> Result<()> + 'a;
 #[derive(Debug, Deserialize)]
 pub struct Building {
     pub rings: Polygon,
@@ -1131,6 +1137,19 @@ impl World {
         Some(self.unmasked_level_height(level, structure, x, y))
     }
     fn add_bridges(&mut self) -> Result<()> {
+        let mesh = self.bridge_mesh(None)?;
+        self.structure_triangles = mesh.vertices.len() / 3;
+        self.mesh.append(mesh);
+        Ok(())
+    }
+    /// Cold actual-level geometry, before Float32 upload. This does not seal a
+    /// physics receipt or imply the other required World producers are ready.
+    /// Missing declared deck height refuses; default rendering keeps its
+    /// historical explicit terrain fallback unchanged.
+    pub fn bridge_mesh_with_source(&self, emit: &mut BridgeSource<'_>) -> Result<Mesh> {
+        self.bridge_mesh(Some(emit))
+    }
+    fn bridge_mesh(&self, mut source: Option<&mut BridgeSource<'_>>) -> Result<Mesh> {
         let tile = &self.tiles[0].metadata;
         let mut mesh = Mesh::default();
         let stone = crate::bridges::stone_levels(tile, &self.levels)?;
@@ -1139,23 +1158,26 @@ impl World {
                 continue;
             }
             let terrain = |x, y| self.ground(x, y);
+            let capture = source.is_some();
             let height = |x, y| {
                 let h = self.unmasked_level_height(l, s, x, y);
-                if h.is_nan() { terrain(x, y) } else { h }
+                if h.is_nan() && !capture { terrain(x, y) } else { h }
             };
-            mesh.append(crate::bridges::slab(
-                &s.polys,
-                tile.r#box,
-                &l.mask,
-                height,
-                terrain,
-                stone.contains(&s.level),
-                s.deck_surface.as_ref(),
-            )?);
+            let geometry = if let Some(source) = source.as_deref_mut() {
+                crate::bridges::slab_with_source(
+                    &s.polys, tile.r#box, &l.mask, height, terrain,
+                    stone.contains(&s.level), s.deck_surface.as_ref(),
+                    &mut |part, tri| source(s.level, part, tri),
+                )?
+            } else {
+                crate::bridges::slab(
+                    &s.polys, tile.r#box, &l.mask, height, terrain,
+                    stone.contains(&s.level), s.deck_surface.as_ref(),
+                )?
+            };
+            mesh.append(geometry);
         }
-        self.structure_triangles = mesh.vertices.len() / 3;
-        self.mesh.append(mesh);
-        Ok(())
+        Ok(mesh)
     }
     fn level_floor(&self, l: &crate::levels::Level, s: &Structure, x: f64, y: f64) -> f64 {
         let h = self.unmasked_level_height(l, s, x, y);

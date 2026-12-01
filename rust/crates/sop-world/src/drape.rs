@@ -125,6 +125,50 @@ impl Geometry {
             ..Default::default()
         })
     }
+    /// Same draped source points/indices, observed before Float32 upload. The
+    /// default mesh path keeps its original allocation/math; only callers that
+    /// request source faces retain this bounded extra f64 point vector.
+    pub(crate) fn mesh_with_source(
+        &self,
+        height: impl Fn(f64, f64) -> f64,
+        color: [f32; 3],
+        emit: &mut dyn FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Result<Mesh> {
+        self.bounded()?;
+        let positions = self
+            .points
+            .iter()
+            .map(|&[x, y]| {
+                let h = height(x, y);
+                ensure!(h.is_finite(), "nonfinite draped source height");
+                Ok([x, y, h])
+            })
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            self.indices.iter().all(|i| *i < positions.len()),
+            "draped source index"
+        );
+        for tri in self.indices.as_chunks::<3>().0 {
+            emit(tri.map(|i| positions[i]))?;
+        }
+        let uploaded = positions
+            .iter()
+            .map(|&[x, y, h]| sop_core::render_position(x, y, h))
+            .collect::<Vec<_>>();
+        Ok(Mesh {
+            vertices: self
+                .indices
+                .iter()
+                .map(|&i| Vertex {
+                    position: uploaded[i],
+                    normal: [0., 1., 0.],
+                    color,
+                    uv: [0.; 2],
+                })
+                .collect(),
+            ..Default::default()
+        })
+    }
 }
 
 pub fn polygons(
