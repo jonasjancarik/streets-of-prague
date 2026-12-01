@@ -696,6 +696,7 @@ impl NativeMotionBridge {
                         angular_velocity: c.w,
                         loose: true,
                         broken: c.damage_state().map_or(0, |d| d.broken()),
+                        wheel_picture: native_traffic::WheelPicture::from_car(c),
                         transform,
                     }),
                 }

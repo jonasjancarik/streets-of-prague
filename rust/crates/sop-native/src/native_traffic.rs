@@ -297,6 +297,27 @@ impl ExternalBody {
         })
     }
 }
+/// Retained source wheel/door picture copied from the actual same body. No
+/// animation clock or synthetic steering is run while building a snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct WheelPicture {
+    pub steering: f64,
+    pub travel: [f64; 4],
+    pub doors: [f32; 4],
+    pub physical: bool,
+}
+impl WheelPicture {
+    pub fn from_car(car: &Car) -> Option<Self> {
+        car.four_wheel()?;
+        Some(Self {
+            steering: car.steer,
+            travel: car.travel,
+            doors: car.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
+            physical: car.physical.is_some(),
+        })
+    }
+}
+
 /// Owned compact render input. Traffic Car's Physical origin is not updated by
 /// route motion: current x/y/h plus tracked support are authoritative here.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -316,6 +337,7 @@ pub struct Pose {
     pub angular_velocity: f64,
     pub loose: bool,
     pub broken: u8,
+    pub wheel_picture: Option<WheelPicture>,
     pub transform: Transform,
 }
 struct Pending {
@@ -1631,6 +1653,7 @@ impl NativeTraffic {
                     angular_velocity: c.w,
                     loose: false,
                     broken: c.damage_state().map_or(0, |d| d.broken()),
+                    wheel_picture: WheelPicture::from_car(c),
                     transform,
                 }),
             }
