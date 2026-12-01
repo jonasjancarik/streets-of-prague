@@ -5,7 +5,7 @@ mod graph;
 pub(crate) use graph::Lease as OwnedAllocation;
 pub use graph::{
     BudgetUsage, DriveBatch, DriveEdge, DriveGraph, EdgeSerial, GraphBudget, GraphLimits, GraphMemory,
-    ReleaseError, WalkBatch, WalkEdge, WalkGraph,
+    ReleaseError, WalkBatch, WalkEdge, WalkGraph, WalkGraphIdentity,
 };
 pub type Point = [f64; 2];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -604,6 +604,9 @@ impl DriveGraph {
         Ok(last.cloned())
     }
 }
+/// Small shared owner pin; the capturing receipt charges this value/header.
+#[derive(Clone, Debug)]
+pub struct WalkGraphIdentity(Arc<()>);
 #[derive(Debug)]
 pub struct WalkGraph {
     budget: GraphBudget,
@@ -625,6 +628,12 @@ fn no_strolling(hw: &str) -> bool {
     )
 }
 impl WalkGraph {
+    pub fn identity(&self) -> WalkGraphIdentity {
+        WalkGraphIdentity(self.owner.clone())
+    }
+    pub fn owns_identity(&self, identity: &WalkGraphIdentity) -> bool {
+        Arc::ptr_eq(&self.owner, &identity.0)
+    }
     pub fn owns_edge(&self, e: &WalkEdge) -> bool {
         Arc::ptr_eq(&self.owner, &e.owner)
     }

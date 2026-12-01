@@ -10,6 +10,7 @@ pub mod fetch_mission;
 pub mod flight;
 pub mod follow_camera;
 pub mod foot_courier;
+pub mod footfall;
 pub mod health;
 pub mod interaction;
 pub mod money;
