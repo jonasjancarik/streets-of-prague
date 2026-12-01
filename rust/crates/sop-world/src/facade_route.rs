@@ -15,6 +15,11 @@ pub const MAX_PREPARATION_BYTES: usize = 256 * 1024 * 1024;
 pub const MAX_WORK: usize = 200_000_000;
 const HEADER: usize = 64;
 mod display;
+mod plan;
+pub use plan::{Plan, plan};
+fn typed_kind(kind: usize, complete: bool) -> bool {
+    (2..=4).contains(&kind) || (complete && matches!(kind,0..=1|5..=16))
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FacadeFamily {
     Stone,
@@ -147,14 +152,7 @@ impl PreparedTile {
                     .counts
                     .iter()
                     .enumerate()
-                    .filter(|(k, _)| {
-                        !(2..=4).contains(k)
-                            && !(displays
-                                && matches!(
-                                    *k,
-                                    0..=1 | 5..=16
-                                ))
-                    })
+                    .filter(|(k, _)| !typed_kind(*k, displays))
                     .map(|(_, n)| n * 3)
                     .sum::<usize>(),
         )?;
@@ -183,13 +181,7 @@ impl PreparedTile {
             let f = g.facade.complete().input();
             for t in 0..f.position.len() / 9 {
                 let kind = f.detail[t * 12 + 2] as usize;
-                if (2..=4).contains(&kind)
-                    || (displays
-                        && matches!(
-                            kind,
-                            0..=1 | 5..=16
-                        ))
-                {
+                if typed_kind(kind, displays) {
                     continue;
                 }
                 for v in t * 3..t * 3 + 3 {
@@ -297,12 +289,12 @@ struct Record {
     parents: std::ops::Range<usize>,
     fields: [std::ops::Range<usize>; 12],
 }
-pub fn prepare(
+fn scan(
     bytes: &[u8],
     index: &MapIndex,
     tile: &TileMetadata,
     ipr_decoded: &[u8],
-) -> Result<PreparedTile> {
+) -> Result<(Provenance, Vec<Record>)> {
     ensure!(
         bytes.len() >= HEADER && bytes.len() <= MAX_CACHE_BYTES && &bytes[..8] == b"SOPFACA1",
         "facade cache magic/byte budget"
@@ -407,6 +399,16 @@ pub fn prepare(
         });
     }
     ensure!(cursor == bytes.len(), "facade trailing payload");
+    Ok((p, records))
+}
+pub fn prepare(
+    bytes: &[u8],
+    index: &MapIndex,
+    tile: &TileMetadata,
+    ipr_decoded: &[u8],
+) -> Result<PreparedTile> {
+    let (p, records) = scan(bytes, index, tile, ipr_decoded)?;
+    let meta_len = word(bytes, 12)?;
     let mut groups = Vec::with_capacity(p.groups);
     let mut retained = bytes.len() + meta_len * 8 + p.groups * size_of::<Group>();
     let mut counts = [0; 17];

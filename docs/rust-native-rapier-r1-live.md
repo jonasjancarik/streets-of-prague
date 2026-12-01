@@ -35,8 +35,10 @@ ineligible. No render mesh is cooked, and no primitive floor fills missing input
 
 `--rapier-r1` requires `--stream --source-atmosphere` and a build with feature
 `rapier-physics`. A build without that feature refuses before loading. This first
-resource profile explicitly refuses `--facade-cache`: the separate facade256MiB
-preparation overlap is not yet admitted. Genuine pristine IPR buildings remain.
+original resource profile refused `--facade-cache`. The bounded optional
+[sequenced facade path](rust-native-rapier-r1-facades.md) now admits only caches
+whose actual phases/retained tile fit the existing limits. Pristine IPR is always
+captured first; the larger directed cache still refuses the96MiB retained cap.
 TIN/structures, oversized or missing **required collider** producers refuse; no
 fallback changes the solver. Ordinary render/restore neighbors use the existing
 genuine World preparation and remain `physics: Ok(None)`. Their playable World

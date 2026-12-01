@@ -7,6 +7,7 @@ fn point(p: [f64; 2], h: f64) -> [f32; 3] {
     sop_core::render_position(p[0], p[1], h)
 }
 mod physics;
+pub(crate) use physics::IprSpan;
 pub type Polygon = Vec<Vec<[f64; 2]>>;
 #[derive(Debug, Deserialize)]
 pub struct Building {
@@ -112,6 +113,7 @@ impl World {
             true,
             TileSurfaces::default(),
             None,
+            None,
         )
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
@@ -176,6 +178,7 @@ impl World {
             false,
             surfaces,
             None,
+            None,
         )
     }
     /// Opt-in R1 build: source f64 collider faces beside coherent kerb support.
@@ -186,9 +189,11 @@ impl World {
         building_triangles: usize,
         surfaces: TileSurfaces,
         capture: &mut crate::physics_source::Collector<'_>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, IprSpan)> {
         let bounds = tile.metadata.r#box;
-        Self::build(
+        let pristine = IprSpan::pristine(&mesh)?;
+        let mut span = None;
+        let world = Self::build(
             index,
             vec![tile],
             mesh,
@@ -197,7 +202,9 @@ impl World {
             false,
             surfaces,
             Some(capture),
-        )
+            Some(&mut span),
+        )?;
+        Ok((world, pristine.at(span.context("captured IPR append span missing")?)))
     }
     // Keep source owners explicit at the one cold builder boundary.
     #[allow(clippy::too_many_arguments)]
@@ -210,6 +217,7 @@ impl World {
         perimeter: bool,
         surfaces: TileSurfaces,
         mut capture: Option<&mut crate::physics_source::Collector<'_>>,
+        ipr_span: Option<&mut Option<usize>>,
     ) -> Result<Self> {
         let captured = capture.is_some();
         ensure!(
@@ -659,6 +667,9 @@ impl World {
                 ] {
                     c.absent(kind)?;
                 }
+            }
+            if let Some(span) = ipr_span {
+                *span = Some(world.mesh.vertices.len());
             }
             physics::append(&mut world.mesh, buildings.unwrap(), captured)?;
             // The source draws the surveyed treads over the underlying ground

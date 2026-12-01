@@ -8,6 +8,72 @@ const METADATA: usize = 256 * 1024;
 const IPR: usize = 1024 * 1024;
 const HEIGHTS: usize = 1024 * 1024;
 pub const RETAINED_BYTES: usize = 96 * 1024 * 1024;
+/// Logical phase bounds, not allocator/RSS measurements. `persistent` includes
+/// actual encoded facade/index Vec capacities until those Vecs are dropped.
+#[derive(Clone, Copy, Debug)]
+pub struct FacadePhases {
+    pub capture: usize,
+    pub prepare: usize,
+    pub apply: usize,
+    pub splice: usize,
+    pub partition: usize,
+}
+fn phase_sum(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
+    parts.into_iter().try_fold(0usize, |sum, n| {
+        sum.checked_add(n).context("R1 phase byte overflow")
+    })
+}
+pub fn facade_phases(
+    encoded: usize,
+    persistent: usize,
+    world_vertices: usize,
+    p: &crate::facade_route::Plan,
+) -> Result<FacadePhases> {
+    ensure!(
+        world_vertices <= 262_144 && p.normal_vertices <= 3_000_000,
+        "R1 facade phase vertex bound"
+    );
+    let vertices = world_vertices
+        .checked_add(p.normal_vertices)
+        .context("R1 facade vertex overflow")?;
+    let phases = FacadePhases {
+        // Original bounded capture recipe totals336MiB; keep facade Vecs live.
+        capture: phase_sum([336 * 1024 * 1024, encoded])?,
+        prepare: phase_sum([persistent, p.prepare_peak])?,
+        apply: phase_sum([persistent, p.apply_peak, p.normal_vertices * 44])?,
+        splice: phase_sum([
+            persistent,
+            p.retained_bound,
+            p.typed_bytes_bound,
+            vertices * 44,
+            p.normal_vertices * 44,
+            1024 * 1024,
+        ])?,
+        // Conservatively includes old mesh, grouped triangle refs, index/vertex
+        // growth and per-chunk lookup scratch, plus policies/records. Raw cache
+        // is actually dropped first; retaining its credit here is conservative.
+        partition: phase_sum([
+            persistent,
+            p.retained_bound,
+            p.typed_bytes_bound,
+            vertices * 640,
+            1024 * 1024,
+        ])?,
+    };
+    ensure!(
+        [
+            phases.capture,
+            phases.prepare,
+            phases.apply,
+            phases.splice,
+            phases.partition
+        ]
+        .into_iter()
+        .all(|n| n <= WORKER_BYTES),
+        "R1 facade phase exceeds384MiB: {phases:?}"
+    );
+    Ok(phases)
+}
 
 fn decoded(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     ensure!(bytes.len() <= READ_BYTES, "R1 encoded input limit");
@@ -24,27 +90,38 @@ fn decoded(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 impl TileBytes {
-    /// Dedicated native qualification path. Optional facade preparation has an
-    /// independent256MiB peak and is explicitly not combined in this first384MiB
-    /// admission. No optional failure silently selects an uncaptured solver.
+    /// Dedicated native qualification path. Facade phases run only after
+    /// genuine source capture, under the SAME384MiB worker permit.
     pub fn build_r1(
-        self,
+        mut self,
         index: Arc<MapIndex>,
         sources: Option<Arc<crate::tile_sources::TileSources>>,
         catalogue: Option<Arc<crate::native_bins::Catalogue>>,
         cancelled: impl Fn() -> bool,
     ) -> Result<PreparedTile> {
         ensure!(!cancelled(), "R1 tile cancelled");
+        // Optional fetch failure can already have destroyed its cache Vec.
+        // Charge only actual live buffers; keep its explicit error diagnostic.
+        self.facade_staging_bytes = self
+            .facades
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map_or(0, Vec::capacity)
+            + self.facade_index.as_ref().map_or(0, Vec::capacity);
         ensure!(
-            matches!(self.facades, Ok(None)),
-            "R1 facade preparation is not admitted"
+            336 * 1024 * 1024 + self.facade_staging_bytes <= WORKER_BYTES,
+            "R1 live facade staging exceeds capture phase budget"
         );
         ensure!(
             self.tin.is_none() && self.levels.is_none(),
             "R1 TIN/structure producer unavailable"
         );
         ensure!(
-            self.encoded_bytes <= 3 * READ_BYTES,
+            self.metadata.capacity()
+                + self.heights.capacity()
+                + self.ipr.as_ref().map_or(0, Vec::capacity)
+                <= 3 * READ_BYTES,
             "R1 aggregate encoded inputs"
         );
         let metadata = decoded(&self.metadata, METADATA)?;
@@ -89,7 +166,9 @@ impl TileBytes {
         );
         ensure!(
             prepared.cpu_budget_bytes <= RETAINED_BYTES,
-            "R1 retained tile limit"
+            "R1 retained tile limit: {} > {}",
+            prepared.cpu_budget_bytes,
+            RETAINED_BYTES
         );
         Ok(prepared)
     }
@@ -107,5 +186,25 @@ mod tests {
         assert!(decoded(&bytes, 256).is_err());
         assert_eq!(decoded(&bytes, 257).unwrap().len(), 257);
         assert_eq!(WORKER_BYTES, 384 * 1024 * 1024);
+    }
+    #[test]
+    fn facade_phases_count_live_encoded_overlap_and_refuse_without_new_allowance() {
+        let mut p = crate::facade_route::Plan {
+            prepare_peak: 0,
+            retained_bound: 0,
+            apply_peak: 0,
+            normal_vertices: 0,
+            typed_bytes_bound: 0,
+            primary_triangles: 0,
+        };
+        assert_eq!(
+            facade_phases(48 * 1024 * 1024, 0, 0, &p).unwrap().capture,
+            WORKER_BYTES
+        );
+        assert!(facade_phases(48 * 1024 * 1024 + 1, 0, 0, &p).is_err());
+        p.prepare_peak = WORKER_BYTES + 1;
+        assert!(facade_phases(0, 0, 0, &p).is_err());
+        p.normal_vertices = usize::MAX;
+        assert!(facade_phases(0, 0, 0, &p).is_err());
     }
 }

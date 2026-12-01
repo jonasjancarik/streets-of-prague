@@ -199,7 +199,7 @@ struct Options {
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_atmosphere: bool,
     /// Temporary R1 qualification admission, not a handling mode.
-    #[arg(long, requires_all=["stream","source_atmosphere"], conflicts_with="facade_cache")]
+    #[arg(long, requires_all=["stream","source_atmosphere"])]
     rapier_r1: bool,
     #[arg(long, default_value = "../public")]
     assets: String,

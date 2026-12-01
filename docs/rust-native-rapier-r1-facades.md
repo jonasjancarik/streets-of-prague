@@ -1,0 +1,91 @@
+# R1 and genuine fine facades: bounded coexistence
+
+This adds optional fine rendering to the already qualified mapped-bin contact
+slice. Rapier exclusively moves detached props; the temporary original-Hatch
+proxy and all Source support/collider inputs are unchanged. R2 driving, TIN and
+structure capture, broader prop families and complete fine-city coverage remain
+open. No game/device/performance run was made in this lane.
+
+The next actual scenario is the same saved Újezd walk/E/Hatch street approach,
+mapped row906 contact, ordinary reverse, natural sleep, pause, GPU recreation
+and Source save/load. It additionally requires real fine-facade TPV/pedestrian
+Eye draws and the normal overhead coarse policy. Root owns the serialized run
+and image review.
+
+```powershell
+cargo build -p sop-native --release --features rapier-physics
+node scripts/rust-route-smoke.mjs --rapier-r1-check --fast --seed-profile=docs/evidence/rust-traffic-smoke/1796071307065-18068/profile --facade-cache=.codex-attachments/cache/facade-route --binary=rust/target/release/sop-native.exe
+```
+
+## Actual cache scope and refusal
+
+Reuse the existing ignored cache; do not overwrite either artifact. The compact
+`facade-route/tiles/2_1.facades.bin` is16,779,500B,
+SHA256`6119105d879afb793988c36a6eff03225566b0978d663d3b21168c374bf7535c`.
+Its actual index SHA is
+`d908d74d9ab9bdc0ca6be5816a6d41bd8235d0b3992f0fb0087ff4ce7edf7052`.
+SOPFACA1 authenticates the unchanged map/tile/IPR and encoded input hashes.
+The observer uses the existing pre-launch authenticator, including neighbor
+inputs, and retains that manifest in its evidence.
+
+The compact cache has15 complete parent groups and77,618 primary triangles.
+Unselected parents retain coarse geometry. Every selected parent's full primary
+wall is retained, including all typed streams and their ordinary FlatLit
+fallbacks. This is bounded representative content, not a performance cut or a
+claim of full fine coverage.
+
+The larger authentic `facade-directed-route`24-group cache was tried first. Its
+worker phases fit, but the actual final tile was106,586,494B (before the shared
+Chunk-Arc header's32B addition), exceeding the
+unchanged96MiB(100,663,296B) retained cap. The explicit refusal remains. No group
+or triangle was silently dropped to make that packet fit.
+
+## Preparation and ownership
+
+Pristine f64 IPR collider capture precedes any facade decoding. The existing
+captured World builder records an opaque span at the actual final pristine-IPR
+append, with an exact vertex-byte digest. Once capture/clipping scratch is gone,
+the worker authenticates and plans the cache, prepares all selected families,
+and transactionally replaces only that span. All other vertex bytes, sidedness,
+visibility, materials and ground render-role ranges survive exactly. The source
+262,144-vertex/collider caps are not relaxed. One final World Arc, IR owner,
+PreparedTile and ticket are published; GPU commit still requires all normal and
+typed buffers before parent replacement becomes visible.
+
+The same384MiB worker permit covers sequential phases. Encoded cache **and**
+index Vec capacities remain charged while actually alive across capture,
+prepare, apply and splice. The R1 path explicitly drops both before partition
+and receipt publication; only then is staging credit removed from final retained
+bytes. Existing default-path accounting remains unchanged.
+
+The plan includes actual World buffers, conservative32MiB IR allowance, live
+source inputs/decoded IPR capacities, metadata/receipts, facade owner/streams,
+old/new render meshes and conservative grouping/index/lookup/growth scratch.
+This is logical bounded ownership, not a measurement of allocator/RSS overhead.
+No cache768MiB, Scene64MiB, GPU512MiB, two-job or4MiB upload allowance is raised.
+
+Compact actual CPU probe with the shared immutable Chunk-Arc header:
+
+| Quantity | Bytes |
+| --- | ---: |
+| Encoded cache/index live capacities |16,790,562|
+| Capture phase plan |369,112,098|
+| Prepare / apply plans |105,308,117 /118,283,033|
+| Splice / partition plans |125,559,745 /282,500,377|
+| Final retained tile |64,245,182|
+| Immutable facade owner / genuine IR |22,013,484 /11,200,704|
+| Normal / typed GPU payload |4,156,724 /18,138,296|
+
+The focused real-data CPU probe checks every IR layer's positions/triangles and
+sampled support against captured no-facade preparation, final World/IR identity,
+all77,618 primary triangles, per-chunk upload bounds and retained ownership.
+Small tests cover authenticated span corruption/refusal, exact prefix/suffix
+ranges and render roles, phase overflow/admission, and unchanged old facade
+APIs. The observer retains actual Home owner/ticket/bytes through GPU recreation
+and same-map load, while the physics Scene correctly resets only on Source load.
+
+CPU probe (local cache intentionally not committed): set
+`SOP_R1_FACADE_CACHE` to the absolute compact directory and run
+`cargo test -p sop-world --lib actual_authentic_cache -- --ignored --nocapture`.
+To reproduce the directed refusal, use its directory and set
+`SOP_R1_EXPECT_RETAINED_REFUSAL=1`; unset that variable for the compact success.

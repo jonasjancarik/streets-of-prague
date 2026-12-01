@@ -5,6 +5,255 @@ use super::*;
 use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
 use crate::stair_ground::{Limits, Mask};
 pub(super) const TRIANGLES: usize = 131_072;
+/// Authenticated render-only span from the actual pristine IPR append. This
+/// does not expose a path for recovering physical faces from a display mesh.
+pub(crate) struct IprSpan {
+    start: usize,
+    count: usize,
+    digest: [u8; 32],
+}
+impl IprSpan {
+    pub(super) fn pristine(mesh: &Mesh) -> Result<Self> {
+        ensure!(
+            mesh.visibility.is_empty()
+                && mesh.materials.is_empty()
+                && mesh.double_sided.is_empty()
+                && mesh.render_roles.is_empty(),
+            "R1 expected pristine IPR mesh"
+        );
+        Ok(Self {
+            start: 0,
+            count: mesh.vertices.len(),
+            digest: crate::asset_hash::sha256(bytemuck::cast_slice(&mesh.vertices)),
+        })
+    }
+    pub(super) fn at(mut self, start: usize) -> Self {
+        self.start = start;
+        self
+    }
+    fn check(&self, mesh: &Mesh) -> Result<()> {
+        let end = self
+            .start
+            .checked_add(self.count)
+            .context("IPR span overflow")?;
+        let vertices = mesh
+            .vertices
+            .get(self.start..end)
+            .context("IPR span missing")?;
+        ensure!(
+            crate::asset_hash::sha256(bytemuck::cast_slice(vertices)) == self.digest,
+            "IPR render span changed after capture"
+        );
+        ensure!(
+            mesh.visibility
+                .iter()
+                .all(|r| r.vertices.end <= self.start || r.vertices.start >= end)
+                && mesh
+                    .materials
+                    .iter()
+                    .all(|r| r.vertices.end <= self.start || r.vertices.start >= end)
+                && mesh
+                    .double_sided
+                    .iter()
+                    .all(|r| r.end <= self.start || r.start >= end)
+                && mesh
+                    .render_roles
+                    .iter()
+                    .all(|r| r.vertices.end <= self.start || r.vertices.start >= end),
+            "IPR span intersects non-pristine render policy"
+        );
+        Ok(())
+    }
+    pub(crate) fn copy(&self, mesh: &Mesh) -> Result<Mesh> {
+        self.check(mesh)?;
+        let mut out = Mesh::default();
+        out.vertices.try_reserve_exact(self.count)?;
+        out.vertices
+            .extend_from_slice(&mesh.vertices[self.start..self.start + self.count]);
+        Ok(out)
+    }
+    /// All allocation/validation precedes mutation. Prefix/suffix vertices and
+    /// their policies remain exact; only the authenticated raw IPR is replaced.
+    pub(crate) fn replace(&self, mesh: &mut Mesh, replacement: Mesh) -> Result<()> {
+        self.check(mesh)?;
+        let end = self.start + self.count;
+        let added = replacement.vertices.len();
+        let new_len = mesh.vertices.len() - self.count + added;
+        let shift = |n: usize| {
+            if n <= self.start {
+                n
+            } else {
+                n - self.count + added
+            }
+        };
+        let mut next = Mesh::default();
+        next.vertices.try_reserve_exact(new_len)?;
+        next.double_sided
+            .try_reserve_exact(mesh.double_sided.len() + replacement.double_sided.len())?;
+        next.visibility
+            .try_reserve_exact(mesh.visibility.len() + replacement.visibility.len())?;
+        next.materials
+            .try_reserve_exact(mesh.materials.len() + replacement.materials.len())?;
+        next.render_roles
+            .try_reserve_exact(mesh.render_roles.len() + replacement.render_roles.len())?;
+        next.vertices
+            .extend_from_slice(&mesh.vertices[..self.start]);
+        next.vertices.extend_from_slice(&replacement.vertices);
+        next.vertices.extend_from_slice(&mesh.vertices[end..]);
+        for r in &mesh.double_sided {
+            next.double_sided.push(shift(r.start)..shift(r.end));
+        }
+        next.double_sided.extend(
+            replacement
+                .double_sided
+                .into_iter()
+                .map(|r| r.start + self.start..r.end + self.start),
+        );
+        for r in &mesh.visibility {
+            next.visibility.push(crate::VisibilityRange {
+                vertices: shift(r.vertices.start)..shift(r.vertices.end),
+                policy: r.policy,
+            });
+        }
+        next.visibility
+            .extend(
+                replacement
+                    .visibility
+                    .into_iter()
+                    .map(|r| crate::VisibilityRange {
+                        vertices: r.vertices.start + self.start..r.vertices.end + self.start,
+                        policy: r.policy,
+                    }),
+            );
+        for r in &mesh.materials {
+            next.materials.push(crate::MaterialRange {
+                vertices: shift(r.vertices.start)..shift(r.vertices.end),
+                family: r.family,
+            });
+        }
+        next.materials.extend(
+            replacement
+                .materials
+                .into_iter()
+                .map(|r| crate::MaterialRange {
+                    vertices: r.vertices.start + self.start..r.vertices.end + self.start,
+                    family: r.family,
+                }),
+        );
+        for r in &mesh.render_roles {
+            next.render_roles.push(crate::render_roles::Range {
+                vertices: shift(r.vertices.start)..shift(r.vertices.end),
+                role: r.role,
+            });
+        }
+        next.render_roles
+            .extend(
+                replacement
+                    .render_roles
+                    .into_iter()
+                    .map(|r| crate::render_roles::Range {
+                        vertices: r.vertices.start + self.start..r.vertices.end + self.start,
+                        role: r.role,
+                    }),
+            );
+        next.double_sided.sort_unstable_by_key(|r| r.start);
+        next.visibility.sort_unstable_by_key(|r| r.vertices.start);
+        next.materials.sort_unstable_by_key(|r| r.vertices.start);
+        next.render_roles.sort_unstable_by_key(|r| r.vertices.start);
+        next.validate_materials()?;
+        crate::render_roles::validate(&next.render_roles, next.vertices.len())?;
+        *mesh = next;
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod span_tests {
+    use super::*;
+    fn mesh(x: f32) -> Mesh {
+        Mesh {
+            vertices: vec![
+                crate::Vertex {
+                    position: [x, 0., 0.],
+                    normal: [0., 1., 0.],
+                    color: [1.; 3],
+                    uv: [0.; 2]
+                };
+                3
+            ],
+            ..Mesh::default()
+        }
+    }
+    #[test]
+    fn authenticated_ipr_splice_preserves_all_other_vertices_and_ranges() {
+        let mut world = mesh(1.);
+        crate::render_roles::mark(&mut world, crate::render_roles::Role::GroundBase).unwrap();
+        let raw = mesh(2.);
+        let span = IprSpan::pristine(&raw).unwrap().at(3);
+        world.append(raw);
+        let mut suffix = mesh(3.);
+        suffix.double_sided.push(0..3);
+        suffix.visibility.push(crate::VisibilityRange {
+            vertices: 0..3,
+            policy: crate::Visibility {
+                street_only: true,
+                ..Default::default()
+            },
+        });
+        suffix.materials.push(crate::MaterialRange {
+            vertices: 0..3,
+            family: crate::MaterialFamily::TunnelWall,
+        });
+        crate::render_roles::mark(&mut suffix, crate::render_roles::Role::GroundTread).unwrap();
+        world.append(suffix);
+        let before = bytemuck::cast_slice::<crate::Vertex, u8>(&world.vertices).to_vec();
+        let mut replacement = span.copy(&world).unwrap();
+        replacement.visibility.push(crate::VisibilityRange {
+            vertices: 0..3,
+            policy: crate::Visibility {
+                above_only: true,
+                ..Default::default()
+            },
+        });
+        replacement.append(mesh(4.));
+        span.replace(&mut world, replacement).unwrap();
+        assert_eq!(
+            &bytemuck::cast_slice::<crate::Vertex, u8>(&world.vertices)[..132],
+            &before[..132]
+        );
+        assert_eq!(
+            &bytemuck::cast_slice::<crate::Vertex, u8>(&world.vertices)[396..],
+            &before[264..]
+        );
+        assert_eq!(world.double_sided, [9..12]);
+        assert_eq!(world.materials[0].vertices, 9..12);
+        assert_eq!(world.materials[0].family, crate::MaterialFamily::TunnelWall);
+        assert_eq!(world.render_roles[0].vertices, 0..3);
+        assert_eq!(world.render_roles[1].vertices, 9..12);
+        assert_eq!(
+            world.render_roles[1].role,
+            crate::render_roles::Role::GroundTread
+        );
+        assert_eq!(world.visibility[0].vertices, 3..6);
+        assert!(world.visibility[0].policy.above_only);
+        assert_eq!(world.visibility[1].vertices, 9..12);
+    }
+    #[test]
+    fn changed_span_or_crossing_policy_cannot_replace_geometry() {
+        let mut world = mesh(1.);
+        let span = IprSpan::pristine(&world).unwrap().at(0);
+        world.vertices[0].normal[0] = 1.;
+        let before = bytemuck::cast_slice::<crate::Vertex, u8>(&world.vertices).to_vec();
+        assert!(span.replace(&mut world, mesh(2.)).is_err());
+        assert_eq!(
+            bytemuck::cast_slice::<crate::Vertex, u8>(&world.vertices),
+            before
+        );
+        let mut world = mesh(1.);
+        let span = IprSpan::pristine(&world).unwrap().at(0);
+        crate::render_roles::mark(&mut world, crate::render_roles::Role::GroundBase).unwrap();
+        assert!(span.copy(&world).is_err());
+    }
+}
 /// Bound the simultaneous source Mesh and its reallocation/partition copies.
 /// Default builds still use their original append path and capacities.
 pub(super) fn append(target: &mut Mesh, source: Mesh, captured: bool) -> Result<()> {

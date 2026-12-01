@@ -23,7 +23,7 @@ import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mj
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {padStepper,observePadFoot,observePadDriving} from './rust-gamepad-check.mjs';
-import {observe as observeR1,audit as auditR1,selfTest as selfTestR1} from './rust-rapier-r1-check.mjs';
+import {observe as observeR1,audit as auditR1,selfTest as selfTestR1,checkFacadeCapture} from './rust-rapier-r1-check.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
@@ -90,10 +90,10 @@ assert(!firstPersonCheck||(!radioCheck&&!occupiedRestoreCheck),
   '--first-person-check uses the complete walking/driving route');
 assert(!binsCheck || (seedProfile && !radioCheck && !occupiedRestoreCheck),
   '--bins-check requires a genuine noon --seed-profile and the complete route branch');
-assert(!rapierCheck||(seedProfile&&!facadeCache&&!binsCheck&&!radioCheck&&!occupiedRestoreCheck&&!gamepadCheck&&!masonryCheck&&!firstPersonCheck&&!wireCheck),
-  "first --rapier-r1-check requires a genuine noon seed and its bounded standalone physics branch");
+assert(!rapierCheck||(seedProfile&&!binsCheck&&!radioCheck&&!occupiedRestoreCheck&&!gamepadCheck&&!masonryCheck&&!firstPersonCheck&&!wireCheck&&!paintCheck&&!finishCheck&&!metalworkCheck&&!shopSignsCheck),
+  "--rapier-r1-check requires a genuine noon seed and its bounded physics branch; authenticated fine facades are optional");
 const binReference = binsCheck||rapierCheck ? readBinReference() : null;
-const r1Inputs=rapierCheck?auditR1(root):null;
+const r1Inputs=rapierCheck?auditR1(root,facadeCache?resolve(root,facadeCache):null):null;
 const binCaptures = [];
 const expectedSamples = Number(option('samples') ?? 4);
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
@@ -458,7 +458,9 @@ async function capture(name, view) {
   }
   if(rapierCheck){
     assert.deepEqual(captured.game,binStatus.game,"R1 draw/status game coherence");
-    return {...binStatus,...captured};
+    const observed={...binStatus,...captured};
+    checkFacadeCapture(observed,view,name,r1Inputs.facades);
+    return observed;
   }
   if(binsCheck) {
     // Capture JSON is a draw record. Bind it to actual live status, rather than
@@ -691,6 +693,12 @@ try {
   assert(s.game.distance_walked > 1, 'ordinary walking did not move');
   record('walked-to-hatch', s);
   await capture('walking-third');
+  if(rapierCheck&&facadeCache) {
+    const eye=await capture('r1-facade-walking-eye','eye');
+    assert(!eye.game.driving&&eye.camera.eye[1]-eye.ground>=1.5&&eye.camera.eye[1]-eye.ground<=1.95);
+    await capture('r1-facade-walking-top','overhead');
+    await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:0});
+  }
   s = gamepadCheck ? await padFixed.step({buttons:1<<2}) : await call({op: 'interact'});
   assert(s.game.boarding.play, 'ordinary interaction skipped timed boarding');
   for (let i = 0; i < 360; i++) {
@@ -701,7 +709,7 @@ try {
   record('occupied-physical-hatch', s);
   if(gamepadCheck)s=await padFixed.step({});
   if (rapierCheck) {
-    const result=await observeR1({call,step:steps,shot:capture,mark:record,ready,parkingTurn,inspectBins:inspectMappedBins,walkTo:walkBinsTo,turnTo:turnBinsTo,saved,menuReload,source:binReference});
+    const result=await observeR1({call,step:steps,shot:capture,mark:record,ready,parkingTurn,inspectBins:inspectMappedBins,walkTo:walkBinsTo,turnTo:turnBinsTo,saved,menuReload,source:binReference,facadeProof:r1Inputs.facades});
     await stop();
     writeFileSync(join(out,"result.json"),JSON.stringify({passed:true,correctness_only:true,performance_qualified:false,binary,binary_sha256:binaryHash,source_seed_sha256:seedHash,source:binReference,r1_inputs:r1Inputs,fixed_steps:fixed.stats,r1:result,trace},null,2));
     console.log(`Passed bounded mapped-bin R1 ordinary controls: ${out}`);

@@ -257,6 +257,7 @@ impl Streaming {
                     "groups":facades.groups().len(),"parents":facades.replacement_parents().count(),
                     "primary_triangles":facades.primary_triangles(),"kinds":facades.triangle_counts(),
                     "prepared_cpu_bytes":facades.retained_bytes(),
+                    "tile_cpu_bytes":tile.cpu_budget_bytes,
                     "facade_chunks":tile.facade_chunks.len(),
                     "facade_gpu_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>(),
                     "stone_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Stone).count(),

@@ -10,6 +10,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 pub mod physics_budget;
+mod r1_facades;
 
 pub struct TileBytes {
     pub id: TileId,
@@ -335,7 +336,7 @@ impl TileBytes {
         )
     }
     pub fn build_with_sources_and_coverage_and_bins_and_physics(
-        self,
+        mut self,
         index: Arc<MapIndex>,
         sources: Option<Arc<crate::tile_sources::TileSources>>,
         coverage: &[crate::native_wires::Coverage],
@@ -475,6 +476,7 @@ impl TileBytes {
         let mut facades = None;
         let mut facade_chunks = Vec::new();
         let mut facade_error = self.facades.as_ref().err().cloned();
+        let mut captured_ipr = None;
         if let Some(counts) = &tile.ipr {
             let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
             if let Ok(Some(c)) = &mut capture {
@@ -483,7 +485,11 @@ impl TileBytes {
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr(&ipr, &bytes)?;
             building_triangles = ipr.vertices.len() / 3;
-            if let Ok(Some(cache)) = &self.facades {
+            if capture_physics {
+                // Keep the genuine raw IPR and coarse render input until ALL
+                // source capture/clip scratch is gone. No facade copies yet.
+                captured_ipr = Some(bytes);
+            } else if let Ok(Some(cache)) = &self.facades {
                 let result = (|| -> Result<_> {
                     let prepared = crate::facade_route::prepare(cache, &index, &tile, &bytes)?;
                     prepared.check_input(
@@ -538,19 +544,57 @@ impl TileBytes {
             levels,
             roofs: Some(roofs),
         };
-        let mut world = if let Ok(Some(c)) = &mut capture {
-            World::streamed_tile_with_capture(index, tile, mesh, building_triangles, surfaces, c)?
-        } else {
-            World::streamed_tile_with_surfaces(
+        let (mut world, ipr_span) = if let Ok(Some(c)) = &mut capture {
+            let (world, span) = World::streamed_tile_with_capture(
                 index,
                 tile,
                 mesh,
-                terrain_triangles,
                 building_triangles,
                 surfaces,
-            )?
+                c,
+            )?;
+            (world, Some(span))
+        } else {
+            (
+                World::streamed_tile_with_surfaces(
+                    index,
+                    tile,
+                    mesh,
+                    terrain_triangles,
+                    building_triangles,
+                    surfaces,
+                )?,
+                None,
+            )
         };
         world.install_carriageway(carriageway);
+        if capture_physics {
+            if let (Ok(Some(_)), Some(ipr), Some(span)) =
+                (&self.facades, captured_ipr.as_deref(), ipr_span)
+            {
+                let result = self.apply_captured_facades(
+                    &mut world,
+                    span,
+                    ipr,
+                    captured_ipr.as_ref().map_or(0, Vec::capacity),
+                    metadata_budget + navigation_bytes + parking_bytes + sound_bytes,
+                    &cancelled,
+                );
+                match result {
+                    Ok((owner, chunks)) => {
+                        facades = Some(owner);
+                        facade_chunks = chunks;
+                    }
+                    Err(error) => facade_error = Some(format!("{error:#}")),
+                }
+            }
+            // These allocations are REALLY gone before partition/receipts.
+            // Default path accounting intentionally stays unchanged.
+            self.facades = Ok(None);
+            self.facade_index = None;
+            self.facade_staging_bytes = 0;
+        }
+        drop(captured_ipr);
         let chunks = crate::chunks::partition(&world.mesh, 64.)?;
         world.mesh = Mesh::default();
         let cpu_budget_bytes = checked_bytes([

@@ -5,8 +5,9 @@ import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {pursuit} from './rust-driving-controls.mjs';
+import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
-export function audit(root) {
+export function audit(root,facadeDirectory=null) {
   const paths=['rust/Cargo.lock','rust/Cargo.toml','rust/crates/sop-native/Cargo.toml',
     'rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-native/src/native_physics/backend.rs',
     'rust/crates/sop-native/src/native_physics/cook.rs','rust/crates/sop-native/src/native_physics/bins.rs',
@@ -15,12 +16,35 @@ export function audit(root) {
     'rust/crates/sop-world/src/bounded/physics.rs','rust/crates/sop-world/src/tile_job/physics_budget.rs',
     'rust/crates/sop-world/src/physics_source.rs','rust/crates/sop-world/src/physics_source/kerbs.rs',
     'public/data/ujezd_now/tiles/2_1.ipr.bin.gz','scripts/rust-rapier-r1-check.mjs'];
-  return Object.fromEntries(paths.map(path=>{
+  const inputs=Object.fromEntries(paths.map(path=>{
     const file=join(root,path);assert(statSync(file).size<=4*1024*1024,'bounded R1 provenance input');
     const bytes=readFileSync(file);
     if(path==='rust/Cargo.lock')assert(/name = "rapier3d-f64"\r?\nversion = "0\.36\.1"/.test(bytes.toString()));
     return [path,{bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}];
   }));
+  if(facadeDirectory)inputs.facades=authenticateInitialFacadeCache({directory:facadeDirectory,
+    data:join(root,'public/data/ujezd_now'),indexRaw:readFileSync(join(root,'public/data/ujezd_now/index.json')),point:[2.7,-184]});
+  return inputs;
+}
+const families=['stone','display','atlas','shop_sign','paint','metal','finish','masonry'];
+export function facadeSnapshot(s,proof) {
+  if(!proof)return null;
+  assert(s.facades?.requested&&s.facades.errors.length===0,'R1 fine cache rejected');
+  const home=s.facades.tiles.find(t=>t.ticket.tile[0]===2&&t.ticket.tile[1]===1);
+  assert(home&&['coarse','fine'].includes(home.readiness),'captured Home fine buffers not atomically published');
+  assert.equal(home.groups,proof.groups);assert(home.primary_triangles>0&&home.parents>0&&home.facade_chunks>0);
+  assert(home.tile_cpu_bytes<=96*1024*1024&&home.tile_cpu_bytes>=home.prepared_cpu_bytes,'actual captured fine tile retained bound');
+  const {readiness,...owned}=home;return owned;
+}
+export function checkFacadeCapture(s,view,name,proof) {
+  if(!proof)return;
+  facadeSnapshot(s,proof);
+  if(view==='overhead')for(const family of families)
+    assert.equal(s.capture_draw[`world_${family}_draws`],0,'fine source family leaked into normal overhead');
+  if(['cold-third','r1-facade-walking-eye'].includes(name)) {
+    assert(s.capture_draw.world_stone_draws>0,'fine source stone absent from the actual street capture');
+    for(const family of families)assert.equal(s.capture_draw[`world_${family}_fallback_draws`],0,'source family unexpectedly used FlatLit');
+  }
 }
 export function check(s) {
   const p=s.physics;
@@ -54,7 +78,7 @@ function separated(s) {
   return detached.length>0&&detached.every(p=>!p.proxy_contact
     &&Math.hypot(c.x-p.model[3][0],c.y+p.model[3][2])>distance);
 }
-export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source}) {
+export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof=null}) {
   let s=await call({op:'status'});check(s);
   const start={elapsed:s.game.elapsed,steps:s.physics.scene.steps};
   s=await parkingTurn(s);
@@ -109,12 +133,14 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   await shot('r1-rest-third','third');await shot('r1-rest-top','overhead');
   await call({op:'pause',value:true});s=await call({op:'status'});
   const frozen={game:s.game,progress:s.progress,physics:retained(s)};
+  const frozenFacades=facadeSnapshot(s,facadeProof);
   s=await step({throttle:1},120);
   assert.deepEqual({game:s.game,progress:s.progress,physics:retained(s)},frozen,'pause advanced/replayed physics');
   const generation=s.graphics.generation;await call({op:'gpu_destroy'});
   s=await ready('r1-retained-device-recreation');
   assert.equal(s.graphics.generation,generation+1);assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
   assert.deepEqual({game:s.game,progress:s.progress,physics:retained(s)},frozen,'GPU loss replaced the CPU owner');
+  assert.deepEqual(facadeSnapshot(s,facadeProof),frozenFacades,'GPU loss replaced fine tile/whole-parent owner');
   await shot('r1-retained-recreated-third','third');await call({op:'pause',value:false});
   s=await call({op:'interact'});assert.equal(s.game.boarding.play?.kind,'out');
   for(let i=0;i<360&&(s.game.driving||s.game.boarding.play);i++)s=await step({handbrake:true});
@@ -131,9 +157,12 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   const loaded=check(s);assert.notEqual(loaded.epoch,beforeLoad.epoch);
   assert.equal(loaded.scene.steps,0);assert(loaded.poses.every(p=>!p.detached),'Source load must reconstruct props, not invent saved Rapier state');
   assert.equal(s.progress.clock,clock);
+  assert.deepEqual(facadeSnapshot(s,facadeProof),frozenFacades,'same-map Source load lost authenticated fine tile ownership');
   await shot('r1-loaded-standing-third','third');mark('r1-source-load-reset',s);
   return {accepted,retreat:{steps:retreatSteps,distance:retreatDistance,direction:'ordinary reverse along just-driven street',
     clear_of_proxy:true},after_contact:beforeLoad,after_load:retained(s),fixed_boundaries:steps,
+    fine_facades:facadeProof?{authentication:facadeProof,owner:facadeSnapshot(s,facadeProof),
+      scope:'complete selected parent groups only; other coarse buildings retained; source colliders/support unchanged'}:null,
     source_save_scope:'logical Source save; Rapier internals/prop poses are not serialized',
     legacy_hatch_authority:'temporary kinematic proxy; Rapier exclusively moves detached props',
     visual_review_required:true,performance_qualified:false,audio_contact_qualified:false};
@@ -149,5 +178,13 @@ export function selfTest(){
   assert(reverse.throttle<0&&Math.abs(reverse.steer)<1e-12);
   assert(separated({...s,game:{car:{x:5,y:0,interaction_geometry:{length:3.9,width:1.75}}},
     physics:{...s.physics,poses:s.physics.poses.map(p=>({...p,detached:true}))}}));
+  const proof={groups:15},fine={facades:{requested:true,errors:[],tiles:[{ticket:{tile:[2,1],generation:1},readiness:'coarse',groups:15,
+    parents:4,primary_triangles:10,facade_chunks:2,tile_cpu_bytes:64*1024*1024,prepared_cpu_bytes:22*1024*1024}]},
+    capture_draw:Object.fromEntries(families.flatMap(f=>[[`world_${f}_draws`,0],[`world_${f}_fallback_draws`,0]]))};
+  checkFacadeCapture(fine,'overhead','normal-top',proof);
+  fine.capture_draw.world_stone_draws=1;checkFacadeCapture(fine,'eye','r1-facade-walking-eye',proof);
+  const bad=structuredClone(fine);bad.facades.tiles[0].tile_cpu_bytes=97*1024*1024;
+  assert.throws(()=>facadeSnapshot(bad,proof));
+  assert.throws(()=>checkFacadeCapture(fine,'overhead','normal-top',proof));
   console.log('Passed bounded R1 observer contract checks; no game/device.');
 }
