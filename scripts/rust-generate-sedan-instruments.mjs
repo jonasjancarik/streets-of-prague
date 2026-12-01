@@ -1,0 +1,71 @@
+// Genuine sedanFinish.ts Canvas2D asset only. No game/GPU/network/source edits.
+// Writes a small versioned native-derived asset and one ignored review PNG.
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {resolve,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
+import ts from 'typescript';
+import {chromium} from 'playwright';
+const root=resolve(import.meta.dirname,'..');
+const out=resolve(root,process.argv[2]??'.codex-attachments/cache/sedan-instruments');
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const raw=readFileSync(join(root,'src/sedanFinish.ts'),'utf8'),lf=raw.replace(/\r\n/g,'\n');
+const sourceHashes=[...new Set([raw,lf,lf.replace(/\n/g,'\r\n')].map(s=>hash(Buffer.from(s))))];
+const ast=ts.createSourceFile('sedanFinish.ts',raw,ts.ScriptTarget.Latest,true);
+const declarations=ast.statements.filter(s=>ts.isFunctionDeclaration(s)?s.name?.text==='sedanInstruments':ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(ast)==='instruments'));
+assert.equal(declarations.length,2,'actual source declaration boundary');
+const selected=declarations.map(s=>s.getText(ast)).join('\n');
+const program=ts.transpileModule(selected,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+const core=readFileSync(new URL('./three.core.js',import.meta.resolve('three')),'utf8');
+const coreBody=core.replace(/export\s*\{[^}]*\};?\s*$/,'return {CanvasTexture,SRGBColorSpace,REVISION};');
+assert.notEqual(coreBody,core,'actual Three core export boundary');
+assert(Buffer.byteLength(coreBody)+Buffer.byteLength(program)<8*1024*1024);
+const fonts=['arial.ttf'].map(name=>{const b=readFileSync('C:/Windows/Fonts/'+name);return{name,bytes:b.length,sha256:hash(b)};});
+mkdirSync(out,{recursive:true});
+const temp=join(out,'chrome-temp');mkdirSync(temp,{recursive:true});
+const flags=['--disable-gpu','--disable-software-rasterizer','--disable-webgl','--disable-background-networking','--disable-component-update','--no-first-run','--enable-automation'];
+let browser;const deadline=Date.now()+90000;
+const bounded=async(promise,limit=30000)=>{let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('bounded CPU asset export timeout')),Math.min(limit,Math.max(1,deadline-Date.now())));})]);}finally{clearTimeout(timer);}};
+try{
+ browser=await bounded(chromium.launchPersistentContext(join(temp,`profile-${Date.now()}-${process.pid}`),{channel:'chrome',headless:true,chromiumSandbox:true,serviceWorkers:'block',timeout:30000,args:flags,ignoreDefaultArgs:['--enable-unsafe-swiftshader'],env:{...process.env,TEMP:temp,TMP:temp}}));
+ const page=browser.pages()[0]??await bounded(browser.newPage());
+ const session=await bounded(browser.newCDPSession(page)),version=await bounded(session.send('Browser.getVersion'));
+ const {arguments:actualFlags}=await bounded(session.send('Browser.getBrowserCommandLine'));
+ assert(!actualFlags.some(f=>f==='--no-sandbox'||f==='--disable-setuid-sandbox'),'sandbox bypass forbidden');
+ assert(flags.every(f=>actualFlags.includes(f)),'actual CPU-only flags');
+ const context=browser,messages=[],requests=[];
+ await context.route('**/*',r=>{requests.push(r.request().url());return r.abort();});
+ page.on('pageerror',e=>messages.push(String(e)));
+ const result=await bounded(page.evaluate(async({coreBody,program})=>{
+  const THREE=new Function(coreBody)(),exports={},labels=[];
+  const original=HTMLCanvasElement.prototype.getContext,seen=new WeakSet();
+  HTMLCanvasElement.prototype.getContext=function(kind,...args){if(kind!=='2d')throw Error('CPU asset forbids '+kind);const g=original.call(this,kind,...args);if(!seen.has(g)){seen.add(g);const text=g.fillText;g.fillText=function(value,x,y,...rest){labels.push({text:String(value),font:g.font,x,y});return text.call(g,value,x,y,...rest);};}return g;};
+  await document.fonts.load('12px Arial');await document.fonts.load('9px Arial');await document.fonts.ready;
+  new Function('THREE','exports',program)(THREE,exports);
+  const texture=exports.sedanInstruments();if(texture!==exports.sedanInstruments())throw Error('actual source texture cache');
+  const c=texture.image,g=c.getContext('2d'),rgba=g.getImageData(0,0,c.width,c.height).data;
+  const encode=bytes=>{let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s);};
+  const state={color_space:texture.colorSpace,wrap_s:texture.wrapS,wrap_t:texture.wrapT,min_filter:texture.minFilter,mag_filter:texture.magFilter,anisotropy:texture.anisotropy,generate_mipmaps:texture.generateMipmaps,flip_y:texture.flipY,premultiply_alpha:texture.premultiplyAlpha,format:texture.format,type:texture.type};
+  g.font='12px Arial';const metric=g.measureText('0 30 60 90 120 150 180 210 240 km/h').width;
+  return{width:c.width,height:c.height,rgba:encode(rgba),png:c.toDataURL('image/png').split(',')[1],state,labels,three:THREE.REVISION,platform:navigator.platform,user_agent:navigator.userAgent,font_metrics:{arial12_width:metric,arial12_available:document.fonts.check('12px Arial'),arial9_available:document.fonts.check('9px Arial')}};
+ },{coreBody,program}),30000);
+ assert.equal(requests.length,0,'no network/module requests');assert.equal(messages.length,0,'no source errors');
+ assert.deepEqual([result.width,result.height,result.three],[512,256,'187']);
+ assert.deepEqual(result.state,{color_space:'srgb',wrap_s:1001,wrap_t:1001,min_filter:1008,mag_filter:1006,anisotropy:4,generate_mipmaps:true,flip_y:true,premultiply_alpha:false,format:1023,type:1009});
+ assert.deepEqual(result.labels.map(x=>x.text),['0','30','60','90','120','150','180','210','240','km/h']);
+ const pixels=Buffer.from(result.rgba,'base64');assert.equal(pixels.length,512*256*4);assert(pixels.every((b,i)=>i%4!==3||b===255),'source background is opaque');
+ const metadata={version:1,source:'src/sedanFinish.ts::sedanInstruments',source_sha256:sourceHashes,source_function_lf_sha256:hash(Buffer.from(selected.replace(/\r\n/g,'\n'))),three_revision:result.three,three_core_sha256:hash(Buffer.from(core)),generator_lf_sha256:hash(Buffer.from(readFileSync(fileURLToPath(import.meta.url),'utf8').replace(/\r\n/g,'\n'))),browser:{product:version.product,revision:version.revision,js_version:version.jsVersion,platform:result.platform,user_agent:result.user_agent},fonts,font_metrics:result.font_metrics,state:result.state,labels:result.labels,width:512,height:256,rgba_sha256:hash(pixels),rgba_bytes:pixels.length,rows:'canvas_top_left',mip_levels:10,gpu_rgba8_mip_bytes:699052,qualification:'Executed unchanged source instrument declarations and actual Three CanvasTexture in blank Chrome Canvas2D; GPU/software rasterizer disabled, sandbox retained, no network/game/context/upload/sampling/performance qualification.'};
+ const json=Buffer.from(JSON.stringify(metadata));assert(json.length<=64*1024);
+ const header=Buffer.alloc(64);header.write('SOPSDI01');[1,json.length,512,256,4,pixels.length].forEach((n,i)=>header.writeUInt32LE(n,8+i*4));Buffer.from(hash(pixels),'hex').copy(header,32);
+ const cache=Buffer.concat([header,json,pixels]);assert(cache.length<=1024*1024);
+ const zipped=gzipSync(cache,{level:9});assert(zipped.length<=256*1024);
+ const assets=join(root,'rust/assets');mkdirSync(assets,{recursive:true});
+ writeFileSync(join(assets,'sedan-instruments-v1.bin.gz'),zipped);
+ writeFileSync(join(assets,'sedan-instruments-v1.json'),JSON.stringify({...metadata,cache_sha256:hash(cache),cache_bytes:cache.length,gzip_sha256:hash(zipped),gzip_bytes:zipped.length},null,2)+'\n');
+ writeFileSync(join(out,'sedan-instruments.png'),Buffer.from(result.png,'base64'));
+ writeFileSync(join(out,'sedan-instruments-v1.bin'),cache);
+ console.log(JSON.stringify({cache_sha256:hash(cache),rgba_sha256:hash(pixels),cache_bytes:cache.length,gzip_bytes:zipped.length,preview:join(out,'sedan-instruments.png'),browser:metadata.browser,labels:result.labels,gpu:false,sandbox_bypass:false},null,2));
+}catch(error){writeFileSync(join(out,`failed-${Date.now()}.json`),JSON.stringify({qualified:false,error:String(error),gpu:false}));throw error;}
+finally{if(browser)await bounded(browser.close(),10000);}

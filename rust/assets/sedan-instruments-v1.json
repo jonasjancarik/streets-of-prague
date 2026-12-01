@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "source": "src/sedanFinish.ts::sedanInstruments",
+  "source_sha256": [
+    "4da488ca5e61c877319cf132968ccf534c045a9f766155110cf5358bc56a5a24",
+    "fa749706b5ae078a765f493ca9447da2b3d97a26c48be50062a65887814d9f1d"
+  ],
+  "source_function_lf_sha256": "ef6f62ef49bf3111b7dacc81e68f905714e8f0da2d263c4759ae01ef0ea18402",
+  "three_revision": "187",
+  "three_core_sha256": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
+  "generator_lf_sha256": "58140b2655be4bf5d5dc8a6e1bd8ea2187d6f22d05daa4f5d02d3c7061d3c82f",
+  "browser": {
+    "product": "Chrome/158.0.8127.89",
+    "revision": "@1de57fa19722fa6d6841d4f596c394d015580656",
+    "js_version": "15.8.62.31",
+    "platform": "Win32",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+  },
+  "fonts": [
+    {
+      "name": "arial.ttf",
+      "bytes": 1045956,
+      "sha256": "edfbd22a3d088fc2f5d7c79b8c9c732df6dc878a60f0a80be0f92a3c7a634404"
+    }
+  ],
+  "font_metrics": {
+    "arial12_width": 202.833984375,
+    "arial12_available": true,
+    "arial9_available": true
+  },
+  "state": {
+    "color_space": "srgb",
+    "wrap_s": 1001,
+    "wrap_t": 1001,
+    "min_filter": 1008,
+    "mag_filter": 1006,
+    "anisotropy": 4,
+    "generate_mipmaps": true,
+    "flip_y": true,
+    "premultiply_alpha": false,
+    "format": 1023,
+    "type": 1009
+  },
+  "labels": [
+    {
+      "text": "0",
+      "font": "12px Arial",
+      "x": 226.5070681861153,
+      "y": 106.48099318881889
+    },
+    {
+      "text": "30",
+      "font": "12px Arial",
+      "x": 215.68654878987786,
+      "y": 85.47165654517806
+    },
+    {
+      "text": "60",
+      "font": "12px Arial",
+      "x": 218.25930100844994,
+      "y": 61.98002373193978
+    },
+    {
+      "text": "90",
+      "font": "12px Arial",
+      "x": 233.3705836022056,
+      "y": 43.810681295246106
+    },
+    {
+      "text": "120",
+      "font": "12px Arial",
+      "x": 256,
+      "y": 37
+    },
+    {
+      "text": "150",
+      "font": "12px Arial",
+      "x": 278.6294163977944,
+      "y": 43.8106812952461
+    },
+    {
+      "text": "180",
+      "font": "12px Arial",
+      "x": 293.74069899155006,
+      "y": 61.98002373193974
+    },
+    {
+      "text": "210",
+      "font": "12px Arial",
+      "x": 296.31345121012214,
+      "y": 85.47165654517804
+    },
+    {
+      "text": "240",
+      "font": "12px Arial",
+      "x": 285.4929318138847,
+      "y": 106.48099318881889
+    },
+    {
+      "text": "km/h",
+      "font": "9px Arial",
+      "x": 256,
+      "y": 103
+    }
+  ],
+  "width": 512,
+  "height": 256,
+  "rgba_sha256": "8eac0d6850bbca4f8dce7a35e6e426ce79420f7f67cac8ee28aa62774a58dd45",
+  "rgba_bytes": 524288,
+  "rows": "canvas_top_left",
+  "mip_levels": 10,
+  "gpu_rgba8_mip_bytes": 699052,
+  "qualification": "Executed unchanged source instrument declarations and actual Three CanvasTexture in blank Chrome Canvas2D; GPU/software rasterizer disabled, sandbox retained, no network/game/context/upload/sampling/performance qualification.",
+  "cache_sha256": "ae4703b2a64abf1a0a72cb4ffe2d328f89daf21e7fda4ea8c48a8b745474c22c",
+  "cache_bytes": 526743,
+  "gzip_sha256": "f0198e8b433f08a6f3ee4f6d62204eec222a37ae14bcab09b6d65970897bd15a",
+  "gzip_bytes": 21751
+}

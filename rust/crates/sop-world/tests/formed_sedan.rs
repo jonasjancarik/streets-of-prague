@@ -1,4 +1,6 @@
-use sop_world::models::formed_sedan::{MAX_CACHE_BYTES, PreparedFormedSedan};
+use sop_world::models::formed_sedan::{
+    MAX_CACHE_BYTES, PreparedFormedSedan, textures::InstrumentTexture,
+};
 fn root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -20,7 +22,7 @@ fn canonical_complete_formed_sedan_keeps_all_geometry_finishes_and_missing_rende
     let cars = std::fs::read(root().join("public/cars.glb")).unwrap();
     let form = std::fs::read(root().join("public/sedan-street.glb")).unwrap();
     let weave = std::fs::read(root().join("public/sedan-upholstery.webp")).unwrap();
-    let p = PreparedFormedSedan::decode(&cache, &cars, &form, Some(&weave)).unwrap();
+    let mut p = PreparedFormedSedan::decode(&cache, &cars, &form, Some(&weave)).unwrap();
     assert_eq!(
         (p.body.vertices.len(), p.body.indices.len()),
         (84006, 368424)
@@ -49,6 +51,26 @@ fn canonical_complete_formed_sedan_keeps_all_geometry_finishes_and_missing_rende
     let mut wrong_cars = cars.clone();
     *wrong_cars.last_mut().unwrap() ^= 1;
     assert!(PreparedFormedSedan::decode(&cache, &wrong_cars, &form, None).is_err());
+    let instruments = std::sync::Arc::new(InstrumentTexture::from_embedded().unwrap());
+    p.attach_instruments(instruments.clone()).unwrap();
+    p.attach_instruments(instruments.clone()).unwrap();
+    assert!(p.instruments().unwrap().owns(&instruments.identity()));
+    assert!(
+        p.attach_instruments(std::sync::Arc::new(
+            InstrumentTexture::from_embedded().unwrap()
+        ))
+        .is_err()
+    );
+    assert_eq!(p.readiness()["instruments"]["source_ready"], true);
+    assert_eq!(p.readiness()["instruments"]["gpu_mips_ready"], false);
+    assert_eq!(p.readiness()["render_ready"], false);
+    assert!(
+        !p.readiness()["missing"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "source_instrument_pixels")
+    );
     println!(
         "complete formed Sedan cache={} geometry={} retainedCPU={} meshoptDecoded={} texturesGPUrequired=2097152 renderReady=false",
         cache.len(),

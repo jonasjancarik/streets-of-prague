@@ -1,5 +1,6 @@
 //! Complete canonical source coachwork CPU packet. It is NOT render readiness:
 //! the old Phong bank cannot consume its Physical finishes/gauges/coach glass.
+pub mod textures;
 use super::{
     ModelIdentity, decoder,
     near_traffic::{Body, Draw, NearTrafficVertex, Surface},
@@ -52,6 +53,7 @@ pub struct PreparedFormedSedan {
     pub encoded_bytes: usize,
     pub meshopt_decoded_bytes: usize,
     upholstery: Option<Vec<u8>>,
+    instruments: Option<Arc<textures::InstrumentTexture>>,
     metadata_reservation: usize,
     owner: ModelIdentity,
 }
@@ -106,6 +108,35 @@ impl PreparedFormedSedan {
     pub fn upholstery_source(&self) -> Option<&[u8]> {
         self.upholstery.as_deref()
     }
+    pub fn instruments(&self) -> Option<&Arc<textures::InstrumentTexture>> {
+        self.instruments.as_ref()
+    }
+    /// Cold optional source-resource attachment. Geometry cache and owner stay
+    /// unchanged; replacing a previously attached texture owner is explicit error.
+    pub fn attach_instruments(&mut self, pixels: Arc<textures::InstrumentTexture>) -> Result<()> {
+        ensure!(
+            pixels.matches_source(
+                self.provenance
+                    .source_hashes
+                    .get("src/sedanFinish.ts")
+                    .context("formed instrument source owner missing")?
+            ),
+            "formed/instrument source mismatch"
+        );
+        if let Some(old) = &self.instruments {
+            ensure!(
+                Arc::ptr_eq(old, &pixels),
+                "formed instrument owner replacement"
+            );
+            return Ok(());
+        }
+        ensure!(
+            self.retained_bytes() + pixels.retained_bytes() <= MAX_RETAINED_BYTES,
+            "formed with instrument retained CPU cap"
+        );
+        self.instruments = Some(pixels);
+        Ok(())
+    }
     /// Conservative logical metadata reservation plus exact payload capacities;
     /// allocator/driver RSS is not implied. No decoded pixels are retained.
     pub fn retained_bytes(&self) -> usize {
@@ -113,13 +144,24 @@ impl PreparedFormedSedan {
             + self.body.retained_bytes()
             + self.metadata_reservation
             + self.upholstery.as_ref().map_or(0, Vec::capacity)
+            + self.instruments.as_ref().map_or(0, |t| t.retained_bytes())
     }
     pub fn readiness(&self) -> Value {
+        let mut missing = vec![
+            "coachwork_Physical_material",
+            "coachglass_material",
+            "decoded_upload_textures",
+            "actual_occupied_speed_input",
+            "complete_GPU_family_preparation",
+        ];
+        if self.instruments.is_none() {
+            missing.insert(0, "source_instrument_pixels");
+        }
         serde_json::json!({"geometry_cpu_ready":true,"render_ready":false,"material_family":"cars-coachwork/cars-coachglass",
             "vertices":self.body.vertices.len(),"indices":self.body.indices.len(),"geometry_bytes":self.body.bytes(),"retained_cpu_bytes":self.retained_bytes(),"meshopt_decoded_bytes":self.meshopt_decoded_bytes,
-            "instruments":{"source_ready":false,"source":"sedanFinish.ts::sedanInstruments","size":[512,256],"color_space":"srgb","wrap":"clamp","anisotropy":4,"mip_gpu_rgba8_bytes":699052},
+            "instruments":{"source_ready":self.instruments.is_some(),"source":"sedanFinish.ts::sedanInstruments","size":[512,256],"color_space":"srgb","wrap":"clamp","anisotropy":4,"mip_gpu_rgba8_bytes":699052,"retained_cpu_bytes":self.instruments.as_ref().map(|t|t.retained_bytes()),"decoded_base_ready":self.instruments.is_some(),"gpu_mips_ready":false},
             "upholstery":{"source_ready":self.upholstery.is_some(),"encoded_bytes":self.upholstery.as_ref().map(Vec::len),"size":[512,512],"color_space":"linear","wrap":"repeat","anisotropy":4,"mip_gpu_rgba8_bytes":1398100,"decoded_upload_ready":false},
-            "required_gpu_texture_bytes":2097152,"missing":["source_instrument_pixels","coachwork_Physical_material","coachglass_material","decoded_upload_textures","actual_occupied_speed_input","complete_GPU_family_preparation"]})
+            "required_gpu_texture_bytes":2097152,"missing":missing})
     }
     pub fn decode(
         cache: &[u8],
@@ -374,6 +416,7 @@ impl PreparedFormedSedan {
             encoded_bytes: cache.len(),
             meshopt_decoded_bytes,
             upholstery: upholstery.map(<[u8]>::to_vec),
+            instruments: None,
             metadata_reservation,
             owner: ModelIdentity(Arc::new(())),
         };
