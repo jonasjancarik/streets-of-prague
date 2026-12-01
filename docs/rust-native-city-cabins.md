@@ -91,3 +91,17 @@ and skips only the duplicate coast in the same frame. The next real step coasts
 normally. This is not a streaming hold or a new clock, and does not zero motion.
 The focused regression keeps velocity nonzero through the actual timed exit,
 checks the same-frame body is unchanged and the next step moves it normally.
+
+## Native application connection
+
+Main now connects the atomic saved-Sedan candidate, shared timed E controller,
+real body/SELF packets and acknowledged retained visual history. Compilation
+and strict native all-target Clippy pass; device acceptance is still pending.
+The bounded save path requires `--traffic` and an actual `--near-traffic-cache`,
+without `--cycles`. It does not create parked cars or manufacture empty cabins.
+
+Source preformed detailed Sedan geometry is the current picture scope. Nonempty
+saved dent blows refuse before lease allocation or `auto` publication until real
+deformation/seat fitting is prepared; saves continue preserving actual damage.
+Closing loose-door clocks and actual returned wheel/hinge pictures are the next
+connected producer slice. Full vehicles and Stage 5 acceptance remain open.

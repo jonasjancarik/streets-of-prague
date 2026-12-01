@@ -42,6 +42,10 @@ impl Ready {
         })
     }
     #[cfg(test)]
+    #[allow(
+        dead_code,
+        reason = "Used by the explicit actual-asset scene carrier; the main test target has no prepared scene fixture"
+    )]
     pub fn cpu_only(near: &PreparedNearTraffic) -> Self {
         Self {
             hatch: true,
