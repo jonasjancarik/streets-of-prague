@@ -95,6 +95,41 @@ receipts beyond render residency and exhausts its bounded retries while stopped.
 There is no payout or completed fare. This is a navigation-loading integration
 blocker, not evidence that missing graph coverage is an empty road network.
 
+## First live completed fare
+
+Frozen executable `954814d0108d2e76d160785f5c70ba66bd11f0ebdf68250c9c9325c6dc34b776`
+from `c8717a0b0d59cff58afe76c14c705126b4302234` passes the same genuine Praha
+scenario at `docs/evidence/rust-taxi-smoke/1796122692833-12668`. The bounded
+metadata service now prepares actual route graphs independently of render
+residency. The ordinary Physical drive reaches Karlovo náměstí; Source completes
+at 13.998 m and 0.87 m/s, within its unchanged 14 m / 1.2 m/s conditions.
+
+Pickup retires person `4:1` once into actual controlled cargo `City(0:1)`.
+Drop-off creates a supported, moving person `4:2`, preserving full-generation
+identity. The actual spare-time ratios produce exactly 135 Kč: money 10,135,
+done 1, earned 135, failed 0, taxis +4, couriers −2 and pubs unchanged. F5, menu
+reload, fresh process and GPU recovery retain those exact values without replay.
+The subsequent timed exit/cancel/remount and short Physical drive also pass.
+
+The recorded ordinary pickup/delivery journey covers 2.312 km with zero player
+collisions and zero car damage; the delivery road path is 1.76 km. These are
+observations of this one route and seed, not a city-wide collision acceptance.
+
+Both owned processes exit cleanly. All 17 captures were reviewed: completion
+text, car and drop-off person are visible in TPV, with normal overhead and
+pedestrian-eye car checks. The eye view clips the person's head behind the
+minimap, so it does not qualify a full nearby-person eye view. Praha currently
+uses coarse facades on this run; no unrelated Újezd cache is substituted.
+Portrait/card styling, wider appearance parity, other mission families, audio,
+real-time performance and platform acceptance remain open. No stage is closed.
+
+The observer advances 21,521 fixed steps, including 356.68 unpaused simulated
+seconds in 21.47 seconds of step-command time, with no ground-readiness yields.
+Metadata waits advance ordinary Source time and are counted separately; delivery
+uses nine single-step waits over 291 ms. Launch/capture/other overhead is excluded
+from this acceleration ratio. This is roughly 16.6× accelerated correctness,
+not an FPS or audio qualification. The earlier failed receipts remain unchanged.
+
 ## Explicit metadata readiness in the observer
 
 New hosts publish `route_navigation` with requested/ready/preparing/error and
