@@ -29,6 +29,7 @@ mod native_four_wheel_scene;
 mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
+mod native_metals_main;
 mod native_metro;
 mod native_metro_main;
 mod native_navigation_io;
@@ -322,6 +323,7 @@ struct Gpu {
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
+    metals_error: Option<String>,
     formed_sedan_error: Option<String>,
     formed_coupe_error: Option<String>,
     bin_error: Option<String>,
@@ -3445,6 +3447,7 @@ impl App {
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
                 let mut masonry_error = None;
+                let mut metals_error = None;
                 let source_target = if source_lighting {
                     let state = source_state.context("requested source lighting inputs absent")?;
                     let extent = SourceExtent::new(config.width, config.height)?;
@@ -3550,6 +3553,12 @@ impl App {
                         {
                             masonry_error = Some(format!("{error:#}"));
                             tracing::warn!(%error, "native masonry unavailable; retaining FlatLit source geometry");
+                        }
+                        if renderer.native_windows_ready()
+                            && let Err(error) = renderer.prepare_native_metals().await
+                        {
+                            metals_error = Some(format!("{error:#}"));
+                            tracing::warn!(%error,"native metalwork unavailable; retaining FlatLit source geometry");
                         }
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
@@ -3721,6 +3730,7 @@ impl App {
                     facade_atlas_source,
                     masonry_source,
                     masonry_error,
+                    metals_error,
                     near_traffic_error,
                     formed_sedan_error,
                     formed_coupe_error,
@@ -4138,6 +4148,7 @@ impl App {
         record["display_material"] = serde_json::json!({"ready":r.native_displays_ready(),"gpu_bytes":r.retained_native_display_bytes(),"chunks":r.world_display_chunks(),
             "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["masonry_material"] = self.masonry_status();
+        record["metal_material"] = self.metals_status();
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
             "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
@@ -5816,6 +5827,7 @@ impl App {
                 "ready":gpu.renderer.native_displays_ready(),"gpu_bytes":gpu.renderer.retained_native_display_bytes(),"chunks":gpu.renderer.world_display_chunks(),
                 "cpu_bytes":self.display_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
             value["masonry_material"] = self.masonry_status();
+            value["metal_material"] = self.metals_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
                 "ready":gpu.renderer.native_windows_ready(),"gpu_bytes":gpu.renderer.retained_native_window_bytes(),"chunks":gpu.renderer.world_atlas_chunks(),
                 "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();

@@ -98,5 +98,6 @@ pub fn sky_frame(
         .with_native_stone(camera, extent, wet, true)?
         .with_native_display(true)?
         .with_native_windows(true)?
-        .with_native_masonry()
+        .with_native_masonry()?
+        .with_native_metals()
 }

@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
+import {auditMetalwork,checkMetalwork,checkMetalworkStatus,checkMetalworkCapture} from './rust-metalwork-check.mjs';
 import {auditMasonry,checkMasonry,checkMasonryStatus,checkMasonryCapture} from './rust-masonry-check.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
 import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
@@ -37,6 +38,12 @@ const fastControlBatch = controlBatchOption(process.argv.slice(2));
 const cruiseStats={limit:fastControlBatch,control_updates:0,physics_steps:0,rpc_requests:0,simulated_seconds:0,requested_counts:Array(7).fill(0)};
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
 const radioCheck = process.argv.includes('--radio-check');
+const metalworkCheck=process.argv.includes('--metalwork-check');
+assert(!metalworkCheck||(facadeCache&&option('seed-profile')),'--metalwork-check requires genuine noon --seed-profile and --facade-cache');
+const metalworkSource=metalworkCheck?auditMetalwork(resolve(root,facadeCache)):null;
+const metalworkObserverSha=metalworkCheck?createHash('sha256').update(readFileSync(new URL('./rust-metalwork-check.mjs',import.meta.url))).digest('hex'):null;
+let metalworkReceipt=null;
+const metalworkEvidence=()=>metalworkCheck?{source:metalworkSource,observer_sha256:metalworkObserverSha,receipt:metalworkReceipt}:undefined;
 const masonryCheck=process.argv.includes('--masonry-check');
 assert(!masonryCheck||(facadeCache&&option('seed-profile')),'--masonry-check requires genuine noon --seed-profile and --facade-cache');
 const masonrySource=masonryCheck?auditMasonry(resolve(root,facadeCache)):null;
@@ -611,6 +618,7 @@ try {
     seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');
   if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
   if(masonryCheck){masonryReceipt=await checkMasonry({call,step:steps,shot:capture,mark:record,source:masonrySource});s=await call({op:'status'}); }
+  if(metalworkCheck){metalworkReceipt=await checkMetalwork({call,step:steps,shot:capture,mark:record,source:metalworkSource});s=await call({op:'status'});}
   await capture('cold-third');
   if(deviceLoss) {
     const before={game:s.game,progress:s.progress,facades:s.facades};
@@ -622,10 +630,12 @@ try {
     assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
     retainedRecovery(before,s);
     if(masonryCheck)checkMasonryStatus(s);
+    if(metalworkCheck)checkMetalworkStatus(s);
     if(binsCheck)assert.deepEqual(binResources(s),binsBefore,'device recreation changed retained bin source/bank budgets');
     assert(s.stone_material.ready && (fast || (s.audio.device && s.audio_context.running)));
     const recovered=await capture('recreated-third');
     if(masonryCheck)checkMasonryCapture(recovered,'third');
+    if(metalworkCheck)checkMetalworkCapture(recovered,'third');
   }
   await capture('cold-eye', 'eye');
   await capture('cold-top', 'overhead');
@@ -669,7 +679,7 @@ try {
     await capture('quick-restored-pedestrian-eye','eye');
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
-      performance_qualified:false,masonry_check:masonryEvidence(),audio_output_checked:!fast,fast_correctness:fast,
+      performance_qualified:false,masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),audio_output_checked:!fast,fast_correctness:fast,
       scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
       binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
@@ -718,7 +728,7 @@ try {
     assert.equal(s.audio_preferences.radio_station_index,station);
     await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
     await stop();
-    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,masonry_check:masonryEvidence(),
+    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),
       scope:'native real source radio PCM, R/F10, hold/mute, exit/reentry, exact save, menu audio-context recreation and fresh occupied resume',
       binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
@@ -866,7 +876,7 @@ try {
   }
   await capture('resumed-third', 'third'); record('resumed-foot-and-settings', s);
   await stop();
-  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,masonry_check:masonryEvidence(),
+  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
@@ -887,6 +897,6 @@ try {
     }
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
-  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,masonry_check:masonryEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
   slot.out();
 }
