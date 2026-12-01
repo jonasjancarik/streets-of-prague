@@ -8,8 +8,26 @@ use crate::{
 use anyhow::{Context, Result};
 use sop_core::{
     play::{Game, Ground},
-    presentation::car_transform,
+    presentation::{ExtractError, car_transform},
 };
+/// Support::View supplies heights on the selected level, but does not forward
+/// Ground::ready. Probe the actual source owner before asking it for any pose.
+fn actual_support_pose(
+    car: &sop_core::driving::Car,
+    support: &sop_core::support::Support,
+    ground: &impl Ground,
+) -> Result<Option<[[f64; 4]; 4]>> {
+    match sop_core::play::native_car::readiness(car, ground, native_physics_main::DT) {
+        Ok(()) => {}
+        Err(sop_core::play::native_car::Error::Unready) => return Ok(None),
+        Err(error) => anyhow::bail!("R1 actual support readiness: {error:?}"),
+    }
+    match car_transform(car, support, ground) {
+        Ok(pose) => Ok(Some(pose.render_matrix_f64().to_cols_array_2d())),
+        Err(ExtractError::Unready) => Ok(None),
+        Err(error) => anyhow::bail!("R1 actual support pose: {error:?}"),
+    }
+}
 pub fn initialize_driven_original(
     player: &crate::native_player_vehicle::NativePlayerVehicle,
     game: &mut Game,
@@ -17,11 +35,7 @@ pub fn initialize_driven_original(
 ) -> Result<()> {
     if player.controls(game, Key::Foreground) && game.car.physical.is_none() {
         anyhow::ensure!(
-            sop_core::play::native_car::ready(
-                &game.car,
-                &game.car_support.view(ground),
-                native_physics_main::DT
-            ),
+            sop_core::play::native_car::ready(&game.car, ground, native_physics_main::DT),
             "R1 genuine driven transition support unavailable"
         );
         game.car.physical = Some(Box::new(
@@ -122,16 +136,13 @@ impl App {
         if self.player_vehicle.controls(&self.game, Key::Foreground)
             && self.game.car.physical.is_none()
         {
-            if !sop_core::play::native_car::ready(
-                &self.game.car,
-                &self.game.car_support.view(&ground),
-                native_physics_main::DT,
-            ) {
+            if actual_support_pose(&self.game.car, &self.game.car_support, &ground)?.is_none() {
+                self.physics.hold_support();
                 return Ok(());
             }
             initialize_driven_original(&self.player_vehicle, &mut self.game, &ground)?;
         }
-        let (car, _) = self
+        let (car, support) = self
             .player_vehicle
             .body(&self.game, Key::Foreground)
             .context("R1 original Hatch owner absent")?;
@@ -139,6 +150,10 @@ impl App {
             LegacyHatchRole::DrivenPhysical
         } else {
             LegacyHatchRole::NullControl
+        };
+        let Some(matrix) = actual_support_pose(car, support, &ground)? else {
+            self.physics.hold_support();
+            return Ok(());
         };
         self.physics.configure(
             u64::from(self.scene_epoch),
@@ -148,18 +163,6 @@ impl App {
             role,
             &stream.cache,
         )?;
-        let (car, support) = self
-            .player_vehicle
-            .body(&self.game, Key::Foreground)
-            .unwrap();
-        if !sop_core::play::native_car::ready(car, &support.view(&ground), native_physics_main::DT)
-        {
-            return Ok(());
-        }
-        let matrix = car_transform(car, support, &ground)
-            .map_err(|e| anyhow::anyhow!("R1 actual support pose: {e:?}"))?
-            .render_matrix_f64()
-            .to_cols_array_2d();
         self.physics.refresh_demands(matrix)?;
         self.physics.synchronize(&stream.cache)
     }
@@ -173,6 +176,10 @@ impl App {
             return Ok(false);
         }
         self.synchronize_r1()?;
+        if !self.physics.ready() {
+            self.physics.discard_wall_debt();
+            return Ok(false);
+        }
         let (Some(mvp), Some(stream), Some(assets), Some(gpu)) =
             (&self.mvp, &self.streaming, &self.bin_source, &self.gpu)
         else {
@@ -189,11 +196,7 @@ impl App {
         // Source creates Physical on a genuine driven transition. A parked
         // null-control car is never repeatedly initialized after planting.
         if controlled && self.game.car.physical.is_none() {
-            if !sop_core::play::native_car::ready(
-                &self.game.car,
-                &self.game.car_support.view(&ground),
-                dt,
-            ) {
+            if !sop_core::play::native_car::ready(&self.game.car, &ground, dt) {
                 self.physics.discard_wall_debt();
                 return Ok(false);
             }
@@ -203,14 +206,10 @@ impl App {
             .player_vehicle
             .body(&self.game, Key::Foreground)
             .unwrap();
-        if !sop_core::play::native_car::ready(car, &support.view(&ground), dt) {
-            self.physics.discard_wall_debt();
+        let Some(matrix) = actual_support_pose(car, support, &ground)? else {
+            self.physics.hold_support();
             return Ok(false);
-        }
-        let matrix = car_transform(car, support, &ground)
-            .map_err(|e| anyhow::anyhow!("R1 actual pre-step pose: {e:?}"))?
-            .render_matrix_f64()
-            .to_cols_array_2d();
+        };
         self.physics.begin_fixed(
             u64::from(self.scene_epoch),
             dt,
@@ -269,6 +268,70 @@ mod tests {
             pointer,
             std::ptr::from_ref(game.car.physical.as_deref().unwrap())
         );
+        assert_eq!(game.elapsed, 0.);
+    }
+    #[test]
+    fn actual_page_readiness_holds_before_any_height_query_and_keeps_real_errors() {
+        use std::cell::Cell;
+        struct Pages {
+            stage: u8,
+            queries: Cell<usize>,
+            bad_height: bool,
+        }
+        impl Ground for Pages {
+            fn ready(&self, x: f64, y: f64) -> bool {
+                self.stage == 2 || (self.stage == 1 && x == 1. && y == -179.)
+            }
+            fn height(&self, _: f64, _: f64) -> f64 {
+                assert_eq!(
+                    self.stage, 2,
+                    "unready page must not supply a fallback height"
+                );
+                self.queries.set(self.queries.get() + 1);
+                if self.bad_height { f64::NAN } else { 7. }
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+        }
+        let game = Game::default();
+        for stage in [0, 1] {
+            let ground = Pages {
+                stage,
+                queries: Cell::new(0),
+                bad_height: false,
+            };
+            // Reproduce the old false-positive readiness path precisely.
+            assert!(sop_core::play::native_car::ready(
+                &game.car,
+                &game.car_support.view(&ground),
+                native_physics_main::DT
+            ));
+            assert!(
+                actual_support_pose(&game.car, &game.car_support, &ground)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(ground.queries.get(), 0);
+        }
+        let ground = Pages {
+            stage: 2,
+            queries: Cell::new(0),
+            bad_height: false,
+        };
+        assert_eq!(
+            actual_support_pose(&game.car, &game.car_support, &ground)
+                .unwrap()
+                .unwrap()[3][1],
+            7.
+        );
+        assert_eq!(ground.queries.get(), 4);
+        let bad = Pages {
+            bad_height: true,
+            ..ground
+        };
+        assert!(actual_support_pose(&game.car, &game.car_support, &bad).is_err());
+        assert!(game.car.physical.is_none());
         assert_eq!(game.elapsed, 0.);
     }
 }

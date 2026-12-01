@@ -266,3 +266,23 @@ as a separate slice. Structured/TIN physics producers, required-neighbor capture
 upgrades, interpolation, generic contact/damage/spill/audio consumers, reciprocal
 car response and Rapier driving R2 remain required work. This bounded profile
 does not close R1, a stage, browser or release acceptance.
+
+## Initial GPU-recovery admission refusal
+
+Receipt `rust-playable-route/1796159972787-40060` on frozen `b485c5f0`
+(source `9d3ffdfd`) failed before contact after initial device recreation:
+`R1 actual support pose: Unready`. It remains a failed receipt. The CPU source
+and Scene survived; real streamed coarse pages were still being reuploaded.
+The host had checked readiness through `Support::View`, which supplies selected
+level heights but does not forward `Ground::ready`. Its default true result
+could not certify the actual page owner used by `car_transform`.
+
+Admission now probes the actual GroundView with the existing native footprint,
+and only typed `Unready` holds. No support height is queried until those pages
+are ready. The hold discards wall debt and an unfinished snapshot, without
+resetting the CPU Scene, props, source owners or counters. Invalid/nonfinite
+poses still refuse explicitly. Both cold/partial-page and already admitted
+source-owner CPU cases cover hold and resume; no GPU/device acceptance is
+claimed by those checks. `physics.support_unready` remains latched through CPU
+cook completion until a fresh actual host pose releases it. The practical
+observer keeps `--device-loss` enabled.

@@ -103,6 +103,7 @@ impl State {
         Ok(0)
     }
     pub fn discard_wall_debt(&mut self) {}
+    pub fn hold_support(&mut self) {}
     pub fn discard_planned(&mut self, _n: usize) {}
     pub fn ready(&self) -> bool {
         !self.requested

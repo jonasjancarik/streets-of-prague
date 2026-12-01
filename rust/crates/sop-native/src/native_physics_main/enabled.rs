@@ -86,6 +86,7 @@ pub struct State {
     error: Option<String>,
     before: Option<[[f64; 4]; 4]>,
     ready: bool,
+    support_unready: bool,
     knocks: u64,
     last_knocks: Vec<crate::native_physics::Knock>,
 }
@@ -115,6 +116,7 @@ impl State {
             error: None,
             before: None,
             ready: false,
+            support_unready: false,
             knocks: 0,
             last_knocks: Vec::new(),
         }
@@ -280,6 +282,7 @@ impl State {
         self.before = None;
         self.ready = false;
         self.knocks = 0;
+        self.support_unready = false;
         self.last_knocks = last_knocks;
         self.clock = Default::default();
         self.add_demand(HOME)?;
@@ -306,6 +309,9 @@ impl State {
             p.iter().all(|v| v.is_finite()),
             "R1 Hatch support point invalid"
         );
+        // A fresh actual host pose releases the page/support hold. An unrelated
+        // CPU cook completion/synchronize must not release it during recovery.
+        self.support_unready = false;
         self.required.clear();
         self.add_demand(HOME)?;
         let scene = self.scene.as_ref().unwrap();
@@ -644,14 +650,20 @@ impl State {
         self.clock.discard();
         self.before = None;
     }
+    /// Temporary actual support/page readiness, without replacing CPU owners.
+    pub fn hold_support(&mut self) {
+        self.support_unready = true;
+        self.ready = false;
+        self.discard_wall_debt();
+    }
     pub fn discard_planned(&mut self, n: usize) {
         self.clock.discard_planned(n);
         self.before = None;
     }
     pub fn ready(&self) -> bool {
-        !self.requested || self.ready
+        !self.requested || (self.ready && !self.support_unready)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":"rapier_r1_mapped_bins_legacy_hatch_proxy","epoch":self.epoch,"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

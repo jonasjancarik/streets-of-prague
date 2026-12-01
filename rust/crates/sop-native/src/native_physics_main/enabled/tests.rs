@@ -98,6 +98,57 @@ fn pose(game: &sop_core::play::Game, world: &sop_world::bounded::World) -> [[f64
         .to_cols_array_2d()
 }
 #[test]
+fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
+    let (mut state, mut cache, game, world) = setup();
+    let ticket = cache.resident(HOME).unwrap().ticket;
+    let owner = std::ptr::from_ref(state.scene.as_ref().unwrap());
+    let before = pose(&game, &world);
+    // Cold surface loss before the first actual bin admission/cook.
+    state.hold_support();
+    assert!(!state.ready());
+    assert_eq!(state.scene.as_ref().unwrap().status().props, 0);
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    cache.reset_render();
+    state.complete(&cache, work.prepare()).unwrap();
+    // The host's actual-page preflight holds even though CPU sources are ready.
+    state.hold_support();
+    state.synchronize(&cache).unwrap();
+    assert!(
+        !state.ready(),
+        "CPU source completion cannot release actual page hold"
+    );
+    assert_eq!(state.status()["support_unready"], true);
+    let frozen = serde_json::to_value(state.scene.as_ref().unwrap().poses()).unwrap();
+    assert_eq!(state.scene.as_ref().unwrap().status().props, 2);
+    assert_eq!(state.realtime_steps(30., true).unwrap(), 0);
+    assert_eq!(std::ptr::from_ref(state.scene.as_ref().unwrap()), owner);
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+    assert_eq!(cache.resident(HOME).unwrap().ticket, ticket);
+    assert!(Arc::ptr_eq(
+        &cache
+            .resident(HOME)
+            .unwrap()
+            .payload
+            .as_ref()
+            .unwrap()
+            .world,
+        &world
+    ));
+    // Explicit CPU fixture page acknowledgement; no GPU/device is constructed.
+    assert!(cache.coarse_ready(ticket, 0));
+    state.refresh_demands(before).unwrap();
+    state.synchronize(&cache).unwrap();
+    assert!(state.ready());
+    assert_eq!(state.status()["support_unready"], false);
+    assert_eq!(
+        serde_json::to_value(state.scene.as_ref().unwrap().poses()).unwrap(),
+        frozen
+    );
+    assert_eq!(std::ptr::from_ref(state.scene.as_ref().unwrap()), owner);
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+    assert_eq!(game.elapsed, 0.);
+}
+#[test]
 fn actual_source_owner_cooks_once_pins_support_and_steps_at_the_real_game_boundary() {
     let (mut state, mut cache, mut game, world) = setup();
     let before = pose(&game, &world);
