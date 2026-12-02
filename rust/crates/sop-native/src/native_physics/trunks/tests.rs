@@ -5,6 +5,124 @@ use std::{
     task::{Context, Poll, Waker},
 };
 struct Files(PathBuf);
+#[test]
+fn actual_police_route_row26_distinguishes_empty_crown_space_from_canonical_wood() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 60)))
+        .unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(index, Some(context), None, || false)
+        .unwrap();
+    let models = PreparedTrees::prepare().unwrap();
+    let trees = &tile.world.standing.as_ref().unwrap().instances;
+    let broadleaf = trees.count() - trees.big - trees.shrubs - trees.conifers;
+    let i = 26;
+    let kind = usize::from(i >= broadleaf);
+    let template = Template::prepare(&models, kind + 4).unwrap();
+    // Exact held ordinary-route pose/velocity from preserved failed receipt
+    // 1796237461421-23096. This is a geometry replay, not an actor/RNG rewrite.
+    let m = DMat4::from_cols_array_2d(&[
+        [
+            0.036903247072752166,
+            -0.0006229666952419907,
+            0.9993186490144091,
+            0.,
+        ],
+        [
+            -0.001462276517645895,
+            0.999998701444123,
+            0.0006773901783699593,
+            0.,
+        ],
+        [
+            -0.9993177733348252,
+            -0.001486278091216433,
+            0.03690228820225405,
+            0.,
+        ],
+        [
+            -4183.028133325417,
+            11.522095292713994,
+            -2010.371980552336,
+            1.,
+        ],
+    ]);
+    let mut car = sop_core::driving::Car::new(m.w_axis.x, -m.w_axis.z, -1.5338846913067816);
+    car.vx = 0.6941980864830012;
+    car.vy = -21.865624648228245;
+    let d = car.dimensions();
+    let spin = DVec3::new(
+        0.06229154272731101,
+        0.011944426005357445,
+        -0.1199042032950719,
+    )
+    .length();
+    let peer = 0.39458818320781575_f64.hypot(9.483676128838852);
+    let extra = (car.speed() + 2.5 * peer + spin * d.length) * DT + 2. * 9. * DT * DT + 0.05;
+    let body = Bounds::points([-d.length / 2., d.length / 2.].into_iter().flat_map(|x| {
+        [0., d.height].into_iter().flat_map(move |y| {
+            [-d.width / 2., d.width / 2.]
+                .into_iter()
+                .map(move |z| m.transform_point3(DVec3::new(x, y, z)))
+        })
+    }))
+    .expand(extra);
+    let upper = template
+        .upper_bounds(trees.matrices[i], trees.yearly[i], trees.outlines[i])
+        .unwrap();
+    assert!(
+        body.overlaps(upper.expand(0.05)),
+        "actual old broad-phase refusal must reproduce"
+    );
+    let mut work = 0;
+    let hit = upper_contact(
+        &models,
+        kind + 4,
+        trees.matrices[i],
+        trees.yearly[i],
+        trees.outlines[i],
+        body.expand(0.05),
+        &mut work,
+    )
+    .unwrap();
+    eprintln!(
+        "actual row26 root={:?} year={} outline={:?} body={:?}/{:?} upper={:?}/{:?} triangles_hit={hit} work={work}; retained trunk records={}",
+        [
+            trees.matrices[i][12],
+            trees.matrices[i][13],
+            trees.matrices[i][14]
+        ],
+        trees.yearly[i],
+        trees.outlines[i],
+        body.min,
+        body.max,
+        upper.min,
+        upper.max,
+        Trunks::records_bytes()
+    );
+    assert!(
+        !hit,
+        "genuine canonical wood intersection still requires its physical consumer"
+    );
+    let p = DVec3::ZERO;
+    let b = Bounds {
+        min: DVec3::splat(-1.),
+        max: DVec3::splat(1.),
+    };
+    assert!(triangle_box([p, DVec3::X, DVec3::Y], b).unwrap());
+    assert!(
+        triangle_box([p; 3], b).unwrap(),
+        "degenerate point inside remains conservative"
+    );
+    assert!(
+        triangle_box([DVec3::new(1. + f64::EPSILON, 0., 0.); 3], b).unwrap(),
+        "near-bound contact remains a refusal"
+    );
+    assert!(triangle_box([DVec3::splat(f64::NAN); 3], b).is_err());
+}
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(p))?)

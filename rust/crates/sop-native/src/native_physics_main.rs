@@ -4,6 +4,7 @@
 #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Default host uses only the scripted DT validator; scheduler is R1-only"))]
 pub mod clock;
 use anyhow::{Result, ensure};
+pub(super) const SCENE_RESERVATION:usize=96*1024*1024;
 pub use clock::DT;
 impl State {
     pub fn new_mode(requested:bool,r2:bool)->Result<Self>{let mut state=Self::new(requested);state.enable_r2(r2)?;Ok(state)}

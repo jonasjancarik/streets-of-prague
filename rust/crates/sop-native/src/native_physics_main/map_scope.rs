@@ -9,6 +9,8 @@ use sop_world::{
     tile_sources::TileSources,
 };
 use std::{mem::size_of, sync::Arc};
+#[cfg(feature = "rapier-physics")]
+use std::sync::Mutex;
 pub struct MapScope {
     index: Arc<MapIndex>,
     coverage: Arc<Coverage>,
@@ -19,6 +21,9 @@ pub struct MapScope {
     coverage_bytes: usize,
     source_bytes: usize,
     catalogue_bytes: usize,
+    scene_credit: Arc<TemporaryCpu>,
+    #[cfg(feature = "rapier-physics")]
+    scene_credit_lock: Mutex<()>,
     // Drop payload owners before their charge. Cloned scopes never duplicate it.
     charge: TemporaryCpu,
 }
@@ -58,6 +63,13 @@ impl MapScope {
         let charge = cache
             .reserve_temporary_cpu(bytes)
             .context("R1 shared map source exceeds cache CPU budget")?;
+        // Required Scene credit precedes optional resident tiles and native
+        // asset consumers. State borrows this SAME charge, never a duplicate.
+        let scene_credit = Arc::new(
+            cache
+                .reserve_temporary_cpu(super::SCENE_RESERVATION)
+                .context("R1 required Scene reservation exceeds cache CPU budget")?,
+        );
         let scope = Arc::new(Self {
             index,
             coverage,
@@ -68,6 +80,9 @@ impl MapScope {
             coverage_bytes,
             source_bytes,
             catalogue_bytes,
+            scene_credit,
+            #[cfg(feature = "rapier-physics")]
+            scene_credit_lock: Mutex::new(()),
             charge,
         });
         debug_assert!(scope.coverage().matches_index(scope.index()));
@@ -85,7 +100,43 @@ impl MapScope {
     pub fn bytes(&self) -> usize {
         self.bytes
     }
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn scene_credit(
+        &self,
+        cache: &Cache<PreparedTile>,
+    ) -> Result<Option<Arc<TemporaryCpu>>> {
+        ensure!(
+            self.uses_cache(cache),
+            "foreign cache for required Scene credit"
+        );
+        let _lock = self
+            .scene_credit_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("required Scene credit lock poisoned"))?;
+        if Arc::strong_count(&self.scene_credit) == 1 {
+            return Ok(Some(self.scene_credit.clone()));
+        }
+        // Cancelled/old Scene work still owns the original charge. Actual
+        // overlapping storage needs separately charged credit or a real hold.
+        Ok(cache
+            .reserve_temporary_cpu(super::SCENE_RESERVATION)
+            .map(Arc::new))
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn reclaim_scene_credit(
+        &self,
+        current: &Arc<TemporaryCpu>,
+    ) -> Result<Option<Arc<TemporaryCpu>>> {
+        if Arc::ptr_eq(current, &self.scene_credit) {
+            return Ok(None);
+        }
+        let _lock = self
+            .scene_credit_lock
+            .lock()
+            .map_err(|_| anyhow::anyhow!("required Scene credit lock poisoned"))?;
+        Ok((Arc::strong_count(&self.scene_credit) == 1).then(|| self.scene_credit.clone()))
+    }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"bytes":self.bytes(),"index_bytes":self.index_bytes,"coverage_bytes_bound":self.coverage_bytes,"source_bytes":self.source_bytes,"catalogue_bytes":self.catalogue_bytes,"counted_by":"StreamingMapScope"})
+        serde_json::json!({"bytes":self.bytes(),"index_bytes":self.index_bytes,"coverage_bytes_bound":self.coverage_bytes,"source_bytes":self.source_bytes,"catalogue_bytes":self.catalogue_bytes,"counted_by":"StreamingMapScope","required_scene_reservation_bytes":self.scene_credit.bytes(),"required_scene_credit_lent":Arc::strong_count(&self.scene_credit)>1})
     }
 }

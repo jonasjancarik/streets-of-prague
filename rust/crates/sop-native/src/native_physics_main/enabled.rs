@@ -25,7 +25,7 @@ const HOME: TileId = TileId(2, 1);
 // The real Home/northern boundary alone retains 68,137,456 shape bytes.
 // Reserve this native Scene share from the existing 768 MiB cache before
 // optional scenery; do not lower collider fidelity or increase that cache.
-const SCENE_RESERVATION: usize = 96 * 1024 * 1024;
+use super::SCENE_RESERVATION;
 const SHAPES: usize = SCENE_RESERVATION - crate::native_physics::OWNER_RECORD_BYTES;
 // Final shape topology plus bounded host records. Sealed-worker conversion
 // overlap is separately charged beside its escaping source pin. Backend opaque
@@ -121,6 +121,10 @@ impl Drop for State {
     }
 }
 impl State {
+    fn reclaim_scene_credit(&mut self)->Result<()>{
+        if self.scene.is_some()&&let(Some(scope),Some(current))=(&self.map_scope,&self._charge)&&let Some(reserved)=scope.reclaim_scene_credit(current)?{self._charge=Some(reserved);}
+        Ok(())
+    }
     pub fn enable_r2(&mut self,requested:bool)->Result<()> {
         ensure!(self.scene.is_none()&&!requested||self.scene.is_none()&&self.requested,"R2 admission requires the shared Scene before configuration");
         self.r2_requested=requested;Ok(())
@@ -394,9 +398,7 @@ impl State {
             .context("R1 owner-record bound overflow")?;
         ensure!(records <= crate::native_physics::OWNER_RECORD_BYTES, "R1 owner-record reservation limit");
         ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).is_some_and(|n|n<=crate::native_physics::OWNER_RECORD_BYTES),"R2 full local Scene/host record reservation limit");
-        let charge = cache
-            .reserve_temporary_cpu(SCENE_RESERVATION)
-            .context("R1 shared CPU reservation unavailable")?;
+        let Some(charge)=scope.scene_credit(cache)? else{self.ready=false;return Ok(());};
         let assets = Arc::new(bins::Assets::prepare(model)?);
         for &row in &home_rows {
             bins::Seed::from_receipt(receipt.clone(), row, &assets)?;
@@ -443,7 +445,7 @@ impl State {
         self.scene = Some(scene);
         self.assets = Some(assets);
         self.map = Some(index);
-        self._charge = Some(Arc::new(charge));
+        self._charge = Some(charge);
         self.nearby = Some(nearby);
         self.required = required;
         self.failed = failed;
@@ -535,6 +537,7 @@ impl State {
         if !self.requested || self.scene.is_none() {
             return Ok(());
         }
+        self.reclaim_scene_credit()?;
         if let Some(e) = &self.error {
             self.ready = false;
             anyhow::bail!("{e}");
@@ -692,10 +695,12 @@ impl State {
     }
     pub fn complete(&mut self, cache: &Cache<PreparedTile>, done: Finished) -> Result<bool> {
         if self.pending.as_ref().is_none_or(|p| p.key != done.key) {
+            drop(done);self.reclaim_scene_credit()?;
             return Ok(false);
         }
         self.pending = None;
         if done.key.epoch != self.epoch {
+            drop(done);self.reclaim_scene_credit()?;
             return Ok(false);
         }
         let current = cache
@@ -706,6 +711,7 @@ impl State {
             .and_then(Option::as_ref)
             .is_some_and(|p| Arc::ptr_eq(p, &done.source));
         if !current {
+            drop(done);self.reclaim_scene_credit()?;
             return Ok(false);
         }
         let result = done.result.map_err(anyhow::Error::msg).and_then(|c| {

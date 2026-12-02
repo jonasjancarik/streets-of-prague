@@ -1,4 +1,5 @@
 use super::*;
+use super::super::DT;
 use sop_world::{
     AssetSource, native_bins::Catalogue, streaming::Budget, tile_job::TileBytes,
     tile_sources::TileSources,
@@ -9,6 +10,51 @@ use std::{
     task::{Context as TaskContext, Poll, Waker},
 };
 struct Files(PathBuf);
+
+#[test]
+fn required_scene_credit_precedes_stop_bank_and_full_optional_residency(){
+    let(mut state,cache,game,_)=setup();
+    let scope=state.map_scope.as_ref().unwrap().clone();state.reset();
+    let _stop_bank=cache.reserve_temporary_cpu(sop_world::models::stop_bank::PREPARE_CREDIT).unwrap();
+    let _optional=cache.reserve_temporary_cpu(cache.cpu_headroom()-1024).unwrap();
+    let before=cache.counts().cpu_bytes;
+    assert!(cache.reserve_temporary_cpu(SCENE_RESERVATION).is_none(),"old late-reservation recipe must really fail under this pressure");
+    state.configure(2,scope.clone(),Arc::new(PreparedBins::prepare().unwrap()),&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
+    assert!(state.scene.is_some(),"required early credit remains available for the real cold Scene");
+    assert_eq!(cache.counts().cpu_bytes,before,"Scene borrows exactly the existing96MiB, not another charge");
+    assert_eq!(game.elapsed,0.);
+    assert_eq!(scope.status()["required_scene_reservation_bytes"],SCENE_RESERVATION);
+}
+#[test]
+fn full_cache_waits_for_cancelled_scene_credit_without_double_lending(){
+    let(mut state,mut cache,game,world)=setup();
+    let scope=state.map_scope.as_ref().unwrap().clone();state.refresh_demands(pose(&game,&world)).unwrap();
+    let work=state.plan(&cache,0).unwrap().unwrap();state.reset();
+    let cook_credit=Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
+    let _optional=cache.reserve_temporary_cpu(cache.cpu_headroom()-1024).unwrap();
+    let before=cache.counts().cpu_bytes;
+    let model=Arc::new(PreparedBins::prepare().unwrap());
+    state.configure(2,scope.clone(),model.clone(),&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
+    assert!(state.scene.is_none(),"escaping old cook still owns the original96MiB; new Scene must wait");
+    // Exactly the live synchronize_r1 continuation after configure: no error,
+    // no stale owner readiness, no fixed-step credit while acknowledgement waits.
+    state.refresh_demands(pose(&game,&world)).unwrap();state.synchronize(&cache).unwrap();
+    assert!(!state.ready());assert_eq!(state.realtime_steps(DT,true).unwrap(),0);
+    assert_eq!(cache.counts().cpu_bytes,before);assert_eq!(state.pending_jobs(),1);
+    assert!(!state.complete(&cache,work.prepare()).unwrap());
+    let released=cache.counts().cpu_bytes;
+    state.configure(2,scope,model,&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
+    assert!(state.scene.is_some());assert_eq!(cache.counts().cpu_bytes,released,"acknowledged old ownership returns the same early credit");
+    let matrix=pose(&game,&world);state.refresh_demands(matrix).unwrap();state.synchronize(&cache).unwrap();
+    let first=state.plan_with_worker_credit(&cache,0,Some(&cook_credit)).unwrap().unwrap();
+    assert!(state.complete(&cache,first.prepare()).unwrap());
+    assert!(cache.coarse_ready(cache.resident(HOME).unwrap().ticket,0));
+    state.refresh_demands(matrix).unwrap();state.synchronize(&cache).unwrap();assert!(state.ready());
+    assert!(state.begin_fixed(2,DT,&game.car,LegacyHatchRole::NullControl,matrix,&cache).unwrap());
+    assert!(state.finish_fixed(2,DT,&game.car,LegacyHatchRole::NullControl,matrix).unwrap());
+    assert_eq!(state.scene.as_ref().unwrap().steps(),1);
+    assert_eq!(game.elapsed,0.);
+}
 
 #[test]
 fn sealed_source_recook_uses_existing_worker_credit_when_cache_is_full(){
@@ -433,9 +479,10 @@ fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_res
     .unwrap();
     assert!(Arc::ptr_eq(scope.coverage(), &coverage));
     let shared = scope.bytes();
-    assert_eq!(cache.counts().cpu_bytes, shared);
+    assert_eq!(cache.counts().cpu_bytes, shared+SCENE_RESERVATION);
     let foreign = Cache::<PreparedTile>::new(Budget::default()).unwrap();
     assert!(!scope.uses_cache(&foreign));
+    assert!(scope.scene_credit(&foreign).is_err());
     cache
         .reconcile([Demand {
             tile: home,
@@ -478,7 +525,7 @@ fn actual_praha_home_uses_complete_catalogue_and_shared_map_through_cook_and_res
     drop(scope);
     assert_eq!(
         cache.counts().cpu_bytes,
-        shared,
+        shared+SCENE_RESERVATION,
         "escaped map owner remains charged"
     );
     drop(job);

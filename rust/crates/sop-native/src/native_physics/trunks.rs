@@ -14,6 +14,123 @@ pub(super) const CAPACITY: usize = 2;
 const VERTICES: usize = 45;
 const TRIANGLES: usize = 64;
 const SOURCE_RADIUS: f64 = 0.086;
+/// A broad crown box includes empty space between branches. This narrow proof
+/// uses only the actual shared canonical wood triangles and Source rest fit;
+/// it never installs a fake crown or waives a genuine upper-wood intersection.
+fn triangle_box(points: [DVec3; 3], body: Bounds) -> Result<bool, Error> {
+    if points.iter().any(|p| !p.is_finite())
+        || !body.min.is_finite()
+        || !body.max.is_finite()
+        || !body.min.cmple(body.max).all()
+    {
+        return Err(Error::Invalid);
+    }
+    let centre = (body.min + body.max) * 0.5;
+    let half = (body.max - body.min) * 0.5;
+    let p = points.map(|v| v - centre);
+    let edges = [p[1] - p[0], p[2] - p[1], p[0] - p[2]];
+    let mut axes = [DVec3::ZERO; 13];
+    axes[..3].copy_from_slice(&[DVec3::X, DVec3::Y, DVec3::Z]);
+    axes[3] = edges[0].cross(edges[1]);
+    for (i, e) in edges.into_iter().enumerate() {
+        for (j, a) in [DVec3::X, DVec3::Y, DVec3::Z].into_iter().enumerate() {
+            axes[4 + i * 3 + j] = e.cross(a);
+        }
+    }
+    for axis in axes {
+        if !axis.is_finite() {
+            return Err(Error::Invalid);
+        }
+        if axis.length_squared() <= f64::MIN_POSITIVE {
+            continue;
+        }
+        let projections = p.map(|p| p.dot(axis));
+        let lo = projections.into_iter().fold(f64::INFINITY, f64::min);
+        let hi = projections.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        let r = half.dot(axis.abs());
+        if ![lo, hi, r].into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid);
+        }
+        let near = 16. * f64::EPSILON * (lo.abs() + hi.abs() + r + 1.);
+        if lo > r + near || hi < -r - near {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Actual canonical Source part, fit, outline and swept body remain explicit"
+)]
+fn upper_contact(
+    source: &PreparedTrees,
+    part: usize,
+    matrix: [f32; 16],
+    year: f32,
+    outline: [f32; 8],
+    body: Bounds,
+    work: &mut usize,
+) -> Result<bool, Error> {
+    let m = DMat4::from_cols_array(&matrix.map(f64::from));
+    let stem = (f64::from(year) / 4.).floor() / 128.;
+    let top = ((stem + 0.52) * 0.17).max(2.2 / m.y_axis.y.max(0.1)) - stem;
+    let rise = (0.2 - top) / 1.5;
+    if !m.is_finite()
+        || !stem.is_finite()
+        || !rise.is_finite()
+        || outline.iter().any(|v| !v.is_finite())
+    {
+        return Err(Error::Invalid);
+    }
+    let fit = |y: f64| 0.2 - (0.2 - y) * rise;
+    let point = |v: sop_world::models::standing_trees::Vertex| {
+        let p = DVec3::from_array(v.position.map(f64::from));
+        let radius = p.x.hypot(p.z);
+        let t = (-p.z).atan2(p.x) / (std::f64::consts::PI / 4.);
+        let mut shape = 0.;
+        for (k, value) in outline.into_iter().enumerate() {
+            let d = t - k as f64 + 4.;
+            let w = (1. - (d - (d / 8.).floor() * 8. - 4.).abs()).max(0.);
+            shape += f64::from(value) * w;
+        }
+        let f = ((radius - 0.15) / 0.35).clamp(0., 1.);
+        let wide = 1. + (shape - 1.) * f * f * (3. - 2. * f);
+        let y = if v.part[1] >= 0. {
+            (-stem - 0.01) * (1. - f64::from(v.part[1])) + fit(-1.3) * f64::from(v.part[1])
+        } else if p.y < 0.2 {
+            fit(p.y)
+        } else {
+            p.y
+        };
+        m.transform_point3(DVec3::new(p.x * wide, y, p.z * wide))
+    };
+    let part = source.parts().get(part).ok_or(Error::Invalid)?;
+    let end = part.first.checked_add(part.count).ok_or(Error::Limit)? as usize;
+    for tri in source
+        .indices()
+        .get(part.first as usize..end)
+        .ok_or(Error::Invalid)?
+        .as_chunks::<3>()
+        .0
+    {
+        *work += 1;
+        if *work > 65536 {
+            return Err(Error::Limit);
+        }
+        let v = tri.map(|i| source.vertices()[i as usize]);
+        if !v.iter().all(|v| v.part[0] > 0.5) || !v.iter().any(|v| v.part[1] < 0.) {
+            continue;
+        }
+        *work += 3;
+        if *work > 65536 {
+            return Err(Error::Limit);
+        }
+        if triangle_box(v.map(point), body)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 // Same conservative source-trimesh formula as cook.rs, including conversion.
 pub(super) const SHAPE_BYTES: usize = VERTICES * 48 + TRIANGLES * 256 + 4096;
 #[derive(Clone, Copy, Default)]
@@ -25,6 +142,7 @@ struct Template {
     vertices: [Vertex; VERTICES],
     triangles: [[u32; 3]; TRIANGLES],
     upper: Bounds,
+    junction: u64,
 }
 impl Template {
     fn prepare(source: &PreparedTrees, part: usize) -> Result<Self, Error> {
@@ -36,6 +154,7 @@ impl Template {
                 min: DVec3::splat(f64::INFINITY),
                 max: DVec3::splat(f64::NEG_INFINITY),
             },
+            junction: 0,
         };
         let (mut vertices, mut triangles) = (0, 0);
         let mut ids = [u32::MAX; VERTICES];
@@ -95,7 +214,13 @@ impl Template {
         {
             let vertices = tri.map(|id| source.vertices()[id as usize]);
             if vertices.iter().all(|v| v.part[0] > 0.5) && vertices.iter().any(|v| v.part[1] < 0.) {
-                for v in vertices {
+                for (&id, v) in tri.iter().zip(vertices) {
+                    if v.part[1] >= 0. {
+                        // Mixed junction triangles use the actual grown stem
+                        // endpoint, not the crown's fit of its original Y.
+                        let at = ids.iter().position(|&i| i == id).ok_or(Error::ForeignSource)?;
+                        out.junction |= 1 << at;
+                    }
                     let p = DVec3::from_array(v.position.map(f64::from));
                     out.upper.min = out.upper.min.min(p);
                     out.upper.max = out.upper.max.max(p);
@@ -147,15 +272,23 @@ impl Template {
         let ys = [fit(min.y), fit(max.y), fit(0.2_f64.clamp(min.y, max.y))];
         let y_min = ys.into_iter().fold(f64::INFINITY, f64::min);
         let y_max = ys.into_iter().fold(f64::NEG_INFINITY, f64::max);
-        Ok(Bounds::points(
-            [min.x * wide, max.x * wide].into_iter().flat_map(|x| {
+        let corners = [min.x * wide, max.x * wide].into_iter().flat_map(|x| {
                 [y_min, y_max].into_iter().flat_map(move |y| {
                     [min.z * wide, max.z * wide]
                         .into_iter()
                         .map(move |z| m.transform_point3(DVec3::new(x, y, z)))
                 })
-            }),
-        ))
+            });
+        let mut junction_mask = self.junction;
+        let junction = std::iter::from_fn(|| {
+            if junction_mask == 0 {return None;}
+            let i = junction_mask.trailing_zeros() as usize;
+            junction_mask &= junction_mask - 1;
+            let v = self.vertices[i];
+            let y = (-stem - 0.01) * (1. - v.rise) + top * v.rise;
+            Some(m.transform_point3(DVec3::new(v.position[0], y, v.position[2])))
+        });
+        Ok(Bounds::points(corners.chain(junction)))
     }
     fn positions(&self, matrix: [f32; 16], year: f32) -> Result<([DVec3; VERTICES], f64), Error> {
         let m = DMat4::from_cols_array(&matrix.map(f64::from));
@@ -470,7 +603,7 @@ impl Scene {
         matrix: [[f64; 4]; 4],
         input: &actors::Inputs,
     ) -> Result<Option<(TileId, usize)>, Error> {
-        self.prepare_r2_trunks_pair(epoch,source,car,matrix,input,None)
+        self.prepare_r2_trunks_pair(epoch, source, car, matrix, input, None)
     }
     pub fn prepare_r2_trunks_pair(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,
         car:&sop_core::driving::Car,matrix:[[f64;4];4],input:&actors::Inputs,
@@ -618,7 +751,7 @@ impl Scene {
                 let kind = usize::from(i >= broadleaf);
                 let mature = i < broadleaf + trees.big && (i >= broadleaf || crown > 3.2);
                 if mature {
-                    work += 8;
+                    work += 8 + bank.templates[kind].junction.count_ones() as usize;
                     if work > 65536 {
                         return Err(Error::Limit);
                     }
@@ -632,7 +765,17 @@ impl Scene {
                         if work > 65536 {
                             return Err(Error::Limit);
                         }
-                        if body.overlaps(upper.expand(0.05)) {
+                        if body.overlaps(upper.expand(0.05))
+                            && upper_contact(
+                                source,
+                                kind + 4,
+                                matrix,
+                                *trees.yearly.get(i).ok_or(Error::Invalid)?,
+                                *trees.outlines.get(i).ok_or(Error::Invalid)?,
+                                body.expand(0.05),
+                                &mut work,
+                            )?
+                        {
                             hold = Some(((chunk.ticket.tile, i), "unsupported_upper_wood_contact"));
                             break 'chunks;
                         }
@@ -661,7 +804,7 @@ impl Scene {
                 if work > 65536 {
                     return Err(Error::Limit);
                 }
-                let (points, top) = bank.templates[kind].positions(matrix, year)?;
+                let (points, _) = bank.templates[kind].positions(matrix, year)?;
                 let bounds = Bounds::points(points);
                 let relevant = bodies
                     .iter()
@@ -673,10 +816,8 @@ impl Scene {
                     if work > 65536 {
                         return Err(Error::Limit);
                     }
-                    if body.max.y >= top - 0.01 {
-                        hold = Some(((chunk.ticket.tile, i), "unsupported_upper_wood_contact"));
-                        break 'chunks;
-                    }
+                    // Every real upper-wood triangle was already checked
+                    // above. Height alone cannot make empty crown space solid.
                     needed |= body.overlaps(bounds.expand(0.05));
                 }
                 if !needed {
