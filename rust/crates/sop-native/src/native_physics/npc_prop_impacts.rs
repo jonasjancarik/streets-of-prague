@@ -462,6 +462,16 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, id: CityActorId) -> Batch
 }
 
 #[cfg(test)]
+pub(crate) fn intrinsic_audio_fixture(epoch:u64,sequence:u64,id:CityActorId)->Batch{
+    use sop_core::driving::motion::{Impact,ImpactKind};
+    let mut effects=Effects::default();effects.begin(epoch,sequence);
+    effects.intrinsic(0,id,[Some(Impact{kind:ImpactKind::Car,speed:5.,x:1.,y:2.,mass:1450.}),Some(Impact{kind:ImpactKind::Wall,speed:4.,x:2.,y:3.,mass:1450.})],0.,4.).unwrap();
+    effects.finish();effects.take(epoch,sequence).unwrap()
+}
+
+
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -485,12 +495,3 @@ mod tests {
         assert!(prior + extra < 2 * 1024 * 1024);
     }
 }
-
-#[cfg(test)]
-pub(crate) fn intrinsic_audio_fixture(epoch:u64,sequence:u64,id:CityActorId)->Batch{
-    use sop_core::driving::motion::{Impact,ImpactKind};
-    let mut effects=Effects::default();effects.begin(epoch,sequence);
-    effects.intrinsic(0,id,[Some(Impact{kind:ImpactKind::Car,speed:5.,x:1.,y:2.,mass:1450.}),Some(Impact{kind:ImpactKind::Wall,speed:4.,x:2.,y:3.,mass:1450.})],0.,4.).unwrap();
-    effects.finish();effects.take(epoch,sequence).unwrap()
-}
-

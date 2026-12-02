@@ -39,118 +39,6 @@ impl Guard {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    struct Flat;
-    impl Ground for Flat {
-        fn height(&self, _x: f64, _y: f64) -> f64 {
-            0.
-        }
-        fn solid(&self, _x: f64, _y: f64) -> bool {
-            false
-        }
-    }
-    #[test]
-    fn bus_native_owner_keeps_lease_render_pause_and_inspector_stop_without_new_body() {
-        let mut graph = DriveGraph::default();
-        let raw = serde_json::json!([{"id":"native-bus-road","u":"a","v":"b","pts":[[0.,0.],[300.,0.]],"hw":"residential","width":8.,"oneway":true}]);
-        let batch = graph
-            .add_batch(serde_json::from_value(raw).unwrap())
-            .unwrap();
-        let edge = graph.get("native-bus-road").unwrap().clone();
-        let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1024).unwrap();
-        let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
-        traffic.prepare_buses(&graph).unwrap();
-        let line = sop_core::buses::Line::prepare(
-            "176".into(),
-            "Owned CPU lifecycle".into(),
-            edge.path().clone(),
-            vec![
-                sop_core::buses::Halt {
-                    along: 100.,
-                    name: "Board".into(),
-                    platform: None,
-                },
-                sop_core::buses::Halt {
-                    along: 220.,
-                    name: "Alight".into(),
-                    platform: None,
-                },
-            ],
-            graph.budget(),
-        )
-        .unwrap();
-        let start = sop_core::buses::Start {
-            line,
-            edge,
-            station: 6.,
-            along: 6.,
-        };
-        let before = ids.available();
-        traffic
-            .preflight_bus_start(&graph, &start, &mut |_| Ok(()))
-            .unwrap();
-        let id = traffic
-            .admit_bus(&graph, start, &Flat, &mut || 0.5)
-            .unwrap();
-        assert_eq!(ids.available(), before - 1);
-        assert_eq!(traffic.agents().len(), 1);
-        assert_eq!(traffic.poses()[0].id, id);
-        assert!(traffic.vehicle(id).unwrap().car.physical.is_none());
-        // Source controller reaches its actual stop; no host car placement/injection.
-        for _ in 0..1800 {
-            let mut query = |_, _, _: &mut sop_core::traffic::ObstacleBuffer| Ok(());
-            let mut input = sop_core::traffic::ControllerInputs {
-                near: &mut query,
-                external_cars: &[],
-                emergencies: &[],
-                signals: sop_core::traffic::SignalProvider::Absent,
-            };
-            traffic
-                .traffic
-                .update(&graph, 1. / 60., &mut input, &mut || 0.5)
-                .unwrap();
-            if traffic.traffic.bus_agent(id).unwrap().bus().unwrap().dwell > 1.6 {
-                traffic
-                    .traffic
-                    .update(&graph, 1. / 60., &mut input, &mut || 0.5)
-                    .unwrap();
-                break;
-            }
-        }
-        let at = {
-            let c = &traffic.vehicle(id).unwrap().car;
-            [c.x, c.y]
-        };
-        let mut ride = sop_core::buses::Ride::new(&graph);
-        traffic.board_bus(&mut ride, id, at).unwrap();
-        traffic.set_bus_passenger(Some(&ride)).unwrap();
-        assert_eq!(traffic.bus_passenger, Some(id));
-        let prior = traffic.vehicle(id).unwrap().car.door;
-        traffic.advance_bus_doors(0.).unwrap();
-        assert_eq!(traffic.vehicle(id).unwrap().car.door, prior);
-        traffic.advance_bus_doors(0.25).unwrap();
-        assert!(traffic.vehicle(id).unwrap().car.door.unwrap()[2] > 0.);
-        assert_eq!(traffic.vehicle(id).unwrap().id(), id);
-        assert_eq!(ids.available(), before - 1);
-        traffic.traffic.agents_mut_bus(id).unwrap().dwell = 0.1;
-        traffic.hold_bus(id).unwrap();
-        assert_eq!(
-            traffic.traffic.bus_agent(id).unwrap().bus().unwrap().dwell,
-            0.6
-        );
-        traffic.leave_bus(&mut ride).unwrap();
-        traffic.set_bus_passenger(Some(&ride)).unwrap();
-        assert_eq!(traffic.bus_passenger, None);
-        assert!(!traffic.traffic.bus_agent(id).unwrap().hired());
-        assert_eq!(traffic.agents().len(), 1);
-        drop(ride);
-        drop(traffic);
-        assert_eq!(ids.available(), before);
-        drop(batch);
-    }
-}
 impl NativeTraffic {
     pub(crate) fn advance_bus_doors(&mut self, dt: f64) -> Result<(), NetworkError> {
         if !dt.is_finite() || dt < 0. {
@@ -307,5 +195,119 @@ impl NativeTraffic {
     }
     pub(crate) fn bus_navigation_status(&self) -> serde_json::Value {
         self.bus_navigation.as_ref().map(|g|serde_json::json!({"prepared":true,"before_step":g.before.map(|v|v.0),"errors":g.errors.iter().map(|(id,e)|serde_json::json!({"id":id,"error":format!("{e}")})).collect::<Vec<_>>(),"bytes":g.bytes()})).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Flat;
+    impl Ground for Flat {
+        fn height(&self, _x: f64, _y: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _x: f64, _y: f64) -> bool {
+            false
+        }
+    }
+    #[test]
+    fn bus_native_owner_keeps_lease_render_pause_and_inspector_stop_without_new_body() {
+        let mut graph = DriveGraph::default();
+        let raw = serde_json::json!([{"id":"native-bus-road","u":"a","v":"b","pts":[[0.,0.],[300.,0.]],"hw":"residential","width":8.,"oneway":true}]);
+        let batch = graph
+            .add_batch(serde_json::from_value(raw).unwrap())
+            .unwrap();
+        let edge = graph.get("native-bus-road").unwrap().clone();
+        let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&graph, ids.clone(), Default::default()).unwrap();
+        traffic.prepare_buses(&graph).unwrap();
+        let line = sop_core::buses::Line::prepare(
+            "176".into(),
+            "Owned CPU lifecycle".into(),
+            edge.path().clone(),
+            vec![
+                sop_core::buses::Halt {
+                    along: 100.,
+                    name: "Board".into(),
+                    platform: None,
+                },
+                sop_core::buses::Halt {
+                    along: 220.,
+                    name: "Alight".into(),
+                    platform: None,
+                },
+            ],
+            graph.budget(),
+        )
+        .unwrap();
+        let start = sop_core::buses::Start {
+            line,
+            edge,
+            station: 6.,
+            along: 6.,
+        };
+        let before = ids.available();
+        traffic
+            .preflight_bus_start(&graph, &start, &mut |_| Ok(()))
+            .unwrap();
+        let id = traffic
+            .admit_bus(&graph, start, &Flat, &mut || 0.5)
+            .unwrap();
+        assert_eq!(ids.available(), before - 1);
+        assert_eq!(traffic.agents().len(), 1);
+        assert_eq!(traffic.poses()[0].id, id);
+        assert!(traffic.vehicle(id).unwrap().car.physical.is_none());
+        // Source controller reaches its actual stop; no host car placement/injection.
+        for _ in 0..1800 {
+            let mut query = |_, _, _: &mut sop_core::traffic::ObstacleBuffer| Ok(());
+            let mut input = sop_core::traffic::ControllerInputs {
+                near: &mut query,
+                external_cars: &[],
+                emergencies: &[],
+                signals: sop_core::traffic::SignalProvider::Absent,
+            };
+            traffic
+                .traffic
+                .update(&graph, 1. / 60., &mut input, &mut || 0.5)
+                .unwrap();
+            if traffic.traffic.bus_agent(id).unwrap().bus().unwrap().dwell > 1.6 {
+                traffic
+                    .traffic
+                    .update(&graph, 1. / 60., &mut input, &mut || 0.5)
+                    .unwrap();
+                break;
+            }
+        }
+        let at = {
+            let c = &traffic.vehicle(id).unwrap().car;
+            [c.x, c.y]
+        };
+        let mut ride = sop_core::buses::Ride::new(&graph);
+        traffic.board_bus(&mut ride, id, at).unwrap();
+        traffic.set_bus_passenger(Some(&ride)).unwrap();
+        assert_eq!(traffic.bus_passenger, Some(id));
+        let prior = traffic.vehicle(id).unwrap().car.door;
+        traffic.advance_bus_doors(0.).unwrap();
+        assert_eq!(traffic.vehicle(id).unwrap().car.door, prior);
+        traffic.advance_bus_doors(0.25).unwrap();
+        assert!(traffic.vehicle(id).unwrap().car.door.unwrap()[2] > 0.);
+        assert_eq!(traffic.vehicle(id).unwrap().id(), id);
+        assert_eq!(ids.available(), before - 1);
+        traffic.traffic.agents_mut_bus(id).unwrap().dwell = 0.1;
+        traffic.hold_bus(id).unwrap();
+        assert_eq!(
+            traffic.traffic.bus_agent(id).unwrap().bus().unwrap().dwell,
+            0.6
+        );
+        traffic.leave_bus(&mut ride).unwrap();
+        traffic.set_bus_passenger(Some(&ride)).unwrap();
+        assert_eq!(traffic.bus_passenger, None);
+        assert!(!traffic.traffic.bus_agent(id).unwrap().hired());
+        assert_eq!(traffic.agents().len(), 1);
+        drop(ride);
+        drop(traffic);
+        assert_eq!(ids.available(), before);
+        drop(batch);
     }
 }
