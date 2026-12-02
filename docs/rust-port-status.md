@@ -1,5 +1,23 @@
 # Rust engine port: remaining-stage ledger
 
+The new [general bridge/held-paint slice](rust-native-general-decks.md#connected-native-acceptance-2-december)
+passes real Jiráskův bridge receipt`1796197263337-37760` on frozen`08f001c2`:
+cold/noon resume, genuine32m level-one walk, return and GPU recreation, four
+reviewed Eye/TPV/overhead/recreated pictures and two clean native exits. Asphalt,
+paving and road markings are readable. The still-unrendered river remains an
+explicit gap, not accepted water or full-scene parity.
+
+The same candidate's Van launch first exposed a missing observer flag (fixed
+without rebuilding), then real Ujezd signed tree fitting before its first step.
+Police startup exposed a shared near-car wheel binding absent from its layout.
+Rider receipt`1796197795856-25048` exposes genuine330m street-metadata demand
+while optional full render packets are queued under reserved cooking credit.
+Root`b3dae852`/`acc80a01` repair these together: exact signed Source fitting,
+shared police pose ABI and metadata-only traffic lookahead. Actual missing
+consumers still refuse; only zero-step same-epoch pending graph work can retry.
+The failed receipts stay failed. The next affected Native/Render build reuses
+unchanged Core/World/App and accepted material evidence.
+
 Frozen `8bff9076` (Rust `d5cce80b`) now passes the genuine
 [tram street/bridge route](rust-native-static-tram.md#connected-native-route-2-december):
 walking, streamed Physical driving, GPU recovery, settings and Source save/reload,

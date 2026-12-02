@@ -112,3 +112,20 @@ support receipts, bank/draw proof, binary/observer SHA, clean owned exits and
 four images. It does not claim per-pixel identity, R1 Centrum, audio, FPS or
 performance qualification. Root owns the serialized GPU run and readable paint,
 mask/seam, sidedness and ground-clearance review.
+
+## Connected native acceptance, 2 December
+
+Frozen `08f001c2` (Rust `9961df2d`) passes ordinary receipt
+`1796197263337-37760`: cold supported start, Source-validated noon save/resume,
+real bridge entry and32m level-one walking, GPU recreation and return to ground.
+Root reviewed all four Eye/TPV/normal-overhead/recreated pictures. Asphalt,
+paving, solid/dashed paint and deck joins remain visible; held paint reads at
+normal overhead zoom and the recreated picture keeps the same material/actor.
+Both owned native children exit0, with no readiness retry. Fixed1/60 commands
+cover50.633 simulated seconds in8.989 command seconds (about5.63×).
+
+This accepts the bounded general deck/paint view, not full Stage4/8, underside
+scene coverage, R1 Centrum, water, railway/station finishes, sound or performance.
+The surrounding unrendered river remains an explicit presentation gap. The
+separate Van/police/rider failures on this combined candidate do not relabel
+this passed material route or close their own acceptance gates.
