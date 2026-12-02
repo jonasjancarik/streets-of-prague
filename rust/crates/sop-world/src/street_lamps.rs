@@ -1,5 +1,7 @@
 //! Immutable real lamps.bin.gz survey. Original row identities and Source100m
 //! cell order survive indexing. Generated fill, posts and collision are separate.
+pub mod bridge;
+pub mod rails;
 use crate::{MapIndex, asset_hash::sha256};
 #[cfg(test)]
 use anyhow::Context;
@@ -20,6 +22,14 @@ pub struct Row {
     pub point: [f64; 2],
     pub kind: u8,
 }
+/// Bounded actual tile-owner relocation. Order zero retains the initial cell
+/// position; positive serials append after existing cell entries, like Source.
+#[derive(Clone, Copy, Debug)]
+pub struct Position {
+    pub id: u32,
+    pub point: [f64; 2],
+    pub order: u64,
+}
 #[derive(Clone, Copy)]
 struct Entry {
     cell: i64,
@@ -28,6 +38,8 @@ struct Entry {
 pub struct Source {
     index: Weak<MapIndex>,
     rows: Vec<Row>,
+    pub relocated: usize,
+    pub suppressed: usize,
     cells: Vec<Entry>,
     hash: [u8; 32],
     work: u64,
@@ -53,7 +65,7 @@ impl Source {
             + size_of::<MapIndex>()
             + 16
             + n * (size_of::<Row>() + size_of::<Entry>());
-        let preparation = encoded.len() + raw_len + 1 + bytes + 65536;
+        let preparation = encoded.len() + raw_len + 1 + bytes + 65536 + bridge::PREPARATION_BYTES;
         ensure!(
             preparation <= PREPARATION_BYTES,
             "lamp survey decode/sort overlap"
@@ -74,6 +86,10 @@ impl Source {
             rows.capacity() == n && cells.capacity() == n,
             "lamp reserved exact capacities"
         );
+        let bridge = bridge::Bridge::prepare(index)?;
+        let mut placement_work = 0;
+        let mut relocated = 0;
+        let mut suppressed = 0;
         for id in 0..n {
             let at = 4 + id * 8;
             let x = f32::from_le_bytes(raw[at..at + 4].try_into()?) as f64;
@@ -86,26 +102,50 @@ impl Source {
                     && kind <= 9,
                 "lamp actual survey coordinates/kind"
             );
+            let kind = if kind == 9 { 7 } else { kind };
+            let placement = if let Some(b) = bridge
+                .as_ref()
+                .filter(|_| kind == 4 || ![5, 6].contains(&kind))
+            {
+                b.place_counted([x, y], kind == 4, &mut placement_work)?
+            } else {
+                bridge::Placement::Unchanged
+            };
+            let (point, kind) = match placement {
+                bridge::Placement::Unchanged => ([x, y], kind),
+                bridge::Placement::Suppressed => {
+                    suppressed += 1;
+                    ([x, y], 255)
+                }
+                bridge::Placement::Parapet(p) => {
+                    relocated += 1;
+                    (p, 8)
+                }
+            };
             rows.push(Row {
                 id: id as u32,
-                point: [x, y],
-                kind: if kind == 9 { 7 } else { kind },
+                point,
+                kind,
             });
-            cells.push(Entry {
-                cell: cell(x, y),
-                row: id as u32,
-            });
+            if kind != 255 {
+                cells.push(Entry {
+                    cell: cell(point[0], point[1]),
+                    row: id as u32,
+                });
+            }
         }
         let comparisons = std::cell::Cell::new(0u64);
         cells.sort_unstable_by(|a, b| {
             comparisons.set(comparisons.get() + 1);
             (a.cell, a.row).cmp(&(b.cell, b.row))
         });
-        let work = n as u64 * 12 + comparisons.get();
+        let work = n as u64 * 12 + comparisons.get() + placement_work;
         ensure!(work <= MAX_WORK, "lamp survey indexed work cap");
         Ok(Self {
             index: Arc::downgrade(index),
             rows,
+            relocated,
+            suppressed,
             cells,
             hash: sha256(encoded),
             work,
@@ -143,8 +183,26 @@ impl Source {
         point: [f64; 2],
         radius: f64,
         limit: usize,
+        put: impl FnMut(Row),
+    ) -> Result<usize> {
+        self.near_with_positions(point, radius, limit, &[], put)
+    }
+    pub fn near_with_positions(
+        &self,
+        point: [f64; 2],
+        radius: f64,
+        limit: usize,
+        positions: &[Position],
         mut put: impl FnMut(Row),
     ) -> Result<usize> {
+        ensure!(
+            positions.len() <= 128
+                && positions.windows(2).all(|p| p[0].order <= p[1].order)
+                && positions.iter().all(|p| (p.id as usize) < self.rows.len()
+                    && self.rows[p.id as usize].kind == 8
+                    && p.point.into_iter().all(f64::is_finite)),
+            "lamp bounded actual parapet overlay"
+        );
         ensure!(
             point.into_iter().all(f64::is_finite)
                 && radius.is_finite()
@@ -166,13 +224,35 @@ impl Source {
                 let key = (x + 2048) * 4096 + y + 2048;
                 let first = self.cells.partition_point(|e| e.cell < key);
                 for entry in self.cells[first..].iter().take_while(|e| e.cell == key) {
-                    let row = self.rows[entry.row as usize];
+                    let mut row = self.rows[entry.row as usize];
+                    if let Some(p) = positions.iter().find(|p| p.id == row.id) {
+                        if p.order > 0 || cell(p.point[0], p.point[1]) != key {
+                            continue;
+                        }
+                        row.point = p.point;
+                    }
                     if (row.point[0] - point[0]).abs() < radius
                         && (row.point[1] - point[1]).abs() < radius
                     {
                         if count == limit {
                             return Ok(count);
                         }
+                        put(row);
+                        count += 1;
+                    }
+                }
+                for p in positions
+                    .iter()
+                    .filter(|p| p.order > 0 && cell(p.point[0], p.point[1]) == key)
+                {
+                    if (p.point[0] - point[0]).abs() < radius
+                        && (p.point[1] - point[1]).abs() < radius
+                    {
+                        if count == limit {
+                            return Ok(count);
+                        }
+                        let mut row = self.rows[p.id as usize];
+                        row.point = p.point;
                         put(row);
                         count += 1;
                     }

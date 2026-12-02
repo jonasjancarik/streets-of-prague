@@ -166,3 +166,218 @@ async fn actual_home_packet_has_real_height_known_street_and_retained_owner() ->
     );
     Ok(())
 }
+struct CharlesEnv<'a>(&'a [sop_world::tile_job::PreparedTile]);
+impl Environment for CharlesEnv<'_> {
+    fn terrain(&self, p: [f64; 2]) -> Option<f64> {
+        self.0.iter().find_map(|t| t.world.lamp_terrain(p[0], p[1]))
+    }
+    fn deck(&self, p: [f64; 2]) -> anyhow::Result<Option<f64>> {
+        self.0
+            .iter()
+            .find(|t| t.world.lamp_terrain(p[0], p[1]).is_some())
+            .ok_or_else(|| anyhow::anyhow!("actual neighbor pending"))?
+            .world
+            .lamp_deck(p[0], p[1])
+    }
+    fn rail(&self, p: [f64; 2]) -> anyhow::Result<Option<[f64; 3]>> {
+        let mut best = 1.6 * 1.6;
+        let mut foot = None;
+        for t in self.0 {
+            if let Some(r) = t.lamp_rails.as_ref().map_err(|e| anyhow::anyhow!("{e}"))? {
+                if let Some(at) = r.nearest(&t.world, t.source_digest, p)? {
+                    let d = (at[0] - p[0]).powi(2) + (at[1] - p[1]).powi(2);
+                    if d < best {
+                        best = d;
+                        foot = Some(at);
+                    }
+                }
+            }
+        }
+        Ok(foot)
+    }
+    fn facing(&self, _p: [f64; 2], _work: &mut u64) -> anyhow::Result<Option<f64>> {
+        Ok(None)
+    }
+}
+#[tokio::test]
+#[ignore = "actual three Praha Charles tile/query owners; CPU only"]
+async fn actual_charles_complete_source_relocation_and_live_query_ownership() -> anyhow::Result<()>
+{
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&files.read("index.json").await?)?);
+    let source = Loaded::prepare(files.read("lamps.bin.gz").await?, index.clone()).await?;
+    assert_eq!((source.survey.relocated, source.survey.suppressed), (33, 9));
+    let mut tiles = Vec::new();
+    for id in [TileId(52, 64), TileId(53, 64), TileId(54, 64)] {
+        let tile = TileBytes::fetch(&files, &index, id)
+            .await?
+            .build(index.clone())?;
+        let rails = tile
+            .lamp_rails
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+            .as_ref()
+            .expect("actual Source Charles query");
+        assert!(rails.owns(&tile.world, tile.source_digest));
+        assert!(
+            rails
+                .nearest(&tile.world, [0; 32], [-4000., 3000.])
+                .is_err()
+        );
+        assert!(rails.retained_bytes() <= sop_world::street_lamps::rails::RETAINED_BYTES);
+        assert!(rails.preparation_bytes <= sop_world::street_lamps::rails::PREPARATION_BYTES);
+        eprintln!(
+            "Charles tile={id:?} rails={} query={} phase={} packet={}",
+            rails.rails().len(),
+            rails.retained_bytes(),
+            rails.preparation_bytes,
+            tile.cpu_budget_bytes
+        );
+        tiles.push(tile);
+    }
+    let env = CharlesEnv(&tiles);
+    let rows: Vec<_> = source
+        .survey
+        .rows()
+        .iter()
+        .filter(|r| r.kind == 8)
+        .collect();
+    let mut aligned = 0;
+    let mut no_rail = 0;
+    for row in &rows {
+        if let Some(at) = env.rail(row.point)? {
+            assert!(at.into_iter().all(f64::is_finite));
+            assert!((at[0] - row.point[0]).hypot(at[1] - row.point[1]) < 1.6);
+            aligned += 1;
+        } else {
+            // Source nearestRailFoot intentionally returns undefined beyond
+            // strict1.6m. Complete evaluation is distinct from missing owner;
+            // the actual deckAt/terrain path remains the Source fallback.
+            assert!(env.terrain(row.point).is_some());
+            assert!(env.deck(row.point)?.is_some());
+            no_rail += 1;
+            eprintln!("Charles completed NoRail Source row={}", row.id);
+        }
+    }
+    assert!(aligned > 0);
+    assert_eq!(aligned + no_rail, 33);
+    eprintln!("Charles aligned={aligned} completedNoRail={no_rail}");
+    let point = rows[16].point;
+    let mut state = State::new()?;
+    let view = state.view(
+        1,
+        Actor {
+            point,
+            velocity: [0.; 2],
+            height: 100.,
+            lead: 0.3,
+        },
+        1.,
+        None,
+        true,
+        55.,
+        1.5,
+        0.,
+    )?;
+    let owners = state.sync_owners(Some(tiles.iter().map(|t| &t.world)))?;
+    state.prepare(&source, &env, view, 1, owners, 0., true, 1., 79200.)?;
+    assert_eq!(state.status.parapet_rows, 33);
+    assert_eq!(state.status.suppressed_rows, 9);
+    assert!(state.status.models > 0 && state.status.high > 0 && state.status.glows > 0);
+    let first = rows[0];
+    let foot = env.rail(first.point)?.unwrap();
+    let mut actual = None;
+    source.survey.near_with_positions(
+        [foot[0], foot[1]],
+        0.1,
+        5600,
+        &[sop_world::street_lamps::Position {
+            id: first.id,
+            point: [foot[0], foot[1]],
+            order: 1,
+        }],
+        |r| {
+            if r.id == first.id {
+                actual = Some(r.point)
+            }
+        },
+    )?;
+    assert_eq!(actual, Some([foot[0], foot[1]]));
+    // Foreign digest/cancellation cannot publish a replacement query. Drop of
+    // the actual owner invalidates the existing Weak receipt without a pin.
+    // The actual replacement/capture builder creates a new World and a new
+    // exact query even when the source bytes/digest are unchanged.
+    let replacement = TileBytes::fetch(&files, &index, TileId(53, 64))
+        .await?
+        .build_with_sources_and_coverage_and_bins_and_physics(
+            index.clone(),
+            None,
+            &[],
+            None,
+            true,
+            || false,
+        )?;
+    let old = &tiles[1];
+    let old_query = old.lamp_rails.as_ref().unwrap().as_ref().unwrap();
+    let next_query = replacement
+        .lamp_rails
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .as_ref()
+        .expect("actual replacement rail query");
+    assert!(!old_query.owns(&replacement.world, replacement.source_digest));
+    assert!(next_query.owns(&replacement.world, replacement.source_digest));
+    assert!(replacement.cpu_budget_bytes <= 96 * 1024 * 1024);
+    eprintln!(
+        "Charles captured replacement packet={} query={} physics_ready={}",
+        replacement.cpu_budget_bytes,
+        next_query.retained_bytes(),
+        replacement.physics.as_ref().is_ok_and(Option::is_some)
+    );
+    let mut t = tiles.pop().unwrap();
+    let r = t.lamp_rails.as_ref().unwrap().as_ref().unwrap();
+    let raw = files.read("tiles/54_64.json").await?;
+    assert!(
+        sop_world::street_lamps::rails::prepare(
+            &t.world,
+            t.source_digest,
+            b"{}",
+            131072,
+            8 * 1024 * 1024,
+            &|| false
+        )
+        .is_err()
+    );
+    assert!(
+        sop_world::street_lamps::rails::prepare(
+            &t.world,
+            t.source_digest,
+            &raw,
+            131072,
+            8 * 1024 * 1024,
+            &|| true
+        )
+        .is_err()
+    );
+    assert!(
+        sop_world::street_lamps::rails::prepare(
+            &t.world,
+            t.source_digest,
+            &raw,
+            0,
+            8 * 1024 * 1024,
+            &|| false
+        )
+        .is_err()
+    );
+    assert!(r.owns(&t.world, t.source_digest));
+    let weak = Arc::downgrade(&t.world);
+    let kept_query = std::mem::replace(&mut t.lamp_rails, Ok(None))
+        .unwrap()
+        .unwrap();
+    drop(t);
+    assert!(weak.upgrade().is_none());
+    assert!(!kept_query.rails().is_empty());
+    Ok(())
+}

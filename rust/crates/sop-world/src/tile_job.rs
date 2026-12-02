@@ -48,6 +48,8 @@ impl WorldPin {
     }
 }
 pub struct PreparedTile {
+    /// Cold actual Charles clipDecks rail-foot query; never retained across World replacement.
+    pub lamp_rails:Result<Option<Box<crate::street_lamps::rails::Prepared>>,String>,
     pub world: Arc<World>,
     pub land_use:Result<Option<crate::land_use::Prepared>,String>,
     pub mapped_fences:Result<Option<Box<crate::mapped_fences::Prepared>>,String>,
@@ -867,6 +869,15 @@ impl TileBytes {
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,static_tram.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
+        let lamp_rails=(||->Result<Option<Box<crate::street_lamps::rails::Prepared>>>{
+            if !crate::street_lamps::rails::requested(&world){return Ok(None)}
+            // Actual encoded inputs/final owners remain live during this preparation.
+            let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
+            let phase=physics_budget::WORKER_BYTES.checked_sub(live).context("Charles remaining phase")?.min(crate::street_lamps::rails::PREPARATION_BYTES);
+            let retained=if capture_physics {physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("Charles remaining R1 packet")?}else{crate::street_lamps::rails::RETAINED_BYTES};
+            Ok(crate::street_lamps::rails::prepare(&world,source_digest,&decoded_metadata,retained,phase,&cancelled)?.map(Box::new))
+        })().map_err(|e|format!("{e:#}"));
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,lamp_rails.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
         ensure!(!cancelled(),"tile preparation cancelled");
         #[cfg(test)]
         if capture_physics {eprintln!("R1 retained tile={:?} total={} World={} normal={} facadeOwner={} typed={} IR={} metadata={} meshCapacity={}",
@@ -874,7 +885,7 @@ impl TileBytes {
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
             physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
         Ok(PreparedTile {
-            world,land_use,mapped_fences,static_tram,
+            world,land_use,mapped_fences,static_tram,lamp_rails,
             source_digest,
             chunks: Arc::new(chunks),
             world_pin,

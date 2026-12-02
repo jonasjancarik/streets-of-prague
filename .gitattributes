@@ -38,3 +38,6 @@ rust/assets/street-lamps-v1.bin.gz binary
 
 rust/assets/street-lamps-v1.json text eol=lf
 rust/crates/sop-world/src/models/street_lamps_descriptor.rs text eol=lf
+
+# Original Source clipDecks production topology; canonical generator --check.
+rust/assets/charles-lamp-boundaries-v1.json text eol=lf

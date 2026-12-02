@@ -5,7 +5,7 @@ use sop_render::street_lamps::{Glow, Input, Model, Pool};
 use sop_world::{
     MapIndex,
     models::street_lamps::Prepared,
-    street_lamps::{Row, Source},
+    street_lamps::{Position, Row, Source},
 };
 use std::{
     mem::size_of,
@@ -19,13 +19,6 @@ pub struct Loaded {
 }
 impl Loaded {
     pub async fn prepare(encoded: Vec<u8>, index: Arc<MapIndex>) -> Result<Arc<Self>> {
-        let b = index
-            .bbox_wgs84
-            .context("lamp source geographic map bounds")?;
-        ensure!(
-            !(14.4073113 > b[0] && 14.4073113 < b[2] && 50.0871793 > b[1] && 50.0871793 < b[3]),
-            "Charles Bridge mapped-lamp parapet provider pending"
-        );
         ensure!(
             encoded.len() <= sop_world::street_lamps::MAX_ENCODED,
             "lamp encoded input cap"
@@ -150,6 +143,10 @@ struct Placed {
     high: bool,
 }
 pub trait Environment {
+    /// A matching current World/metadata query is required for a Charles row.
+    fn rail(&self, _p: [f64; 2]) -> Result<Option<[f64; 3]>> {
+        anyhow::bail!("Charles actual rail owner pending")
+    }
     fn terrain(&self, p: [f64; 2]) -> Option<f64>;
     fn deck(&self, p: [f64; 2]) -> Result<Option<f64>>;
     fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>>;
@@ -167,6 +164,10 @@ pub struct Status {
     pub work: u64,
     pub cpu_bytes: usize,
     pub source_rows: usize,
+    pub parapet_rows: usize,
+    pub parapet_ready: usize,
+    pub parapet_pending: usize,
+    pub suppressed_rows: usize,
 }
 pub struct State {
     owners: Vec<Weak<sop_world::bounded::World>>,
@@ -175,6 +176,10 @@ pub struct State {
     pub view: Option<View>,
     last: Option<(View, f64, u64, u64, bool)>,
     near: Vec<Row>,
+    positions: Vec<Position>,
+    rail_heights: Vec<(u32, Option<Option<f64>>)>,
+    position_serial: u64,
+    positions_initialized: bool,
     placed: Vec<Placed>,
     parts: [Vec<Model>; 11],
     pub models: Vec<Model>,
@@ -262,6 +267,10 @@ impl State {
             view: None,
             last: None,
             near: Vec::new(),
+            positions: Vec::new(),
+            rail_heights: Vec::new(),
+            position_serial: 0,
+            positions_initialized: false,
             placed: Vec::new(),
             parts: std::array::from_fn(|_| Vec::new()),
             models: Vec::new(),
@@ -289,6 +298,10 @@ impl State {
             view: None,
             last: None,
             near: reserve(MAX_NEAR)?,
+            positions: reserve(128)?,
+            rail_heights: reserve(128)?,
+            position_serial: 0,
+            positions_initialized: false,
             placed: reserve(MAX_NEAR)?,
             parts,
             models: reserve(28080)?,
@@ -305,6 +318,8 @@ impl State {
                 + 16)
             + size_of::<Self>()
             + s.near.capacity() * size_of::<Row>()
+            + s.positions.capacity() * size_of::<Position>()
+            + s.rail_heights.capacity() * size_of::<(u32, Option<Option<f64>>)>()
             + s.placed.capacity() * size_of::<Placed>()
             + (s.models.capacity() + s.parts.iter().map(Vec::capacity).sum::<usize>()) * 64
             + s.pools.capacity() * 48
@@ -402,6 +417,10 @@ impl State {
         if self.origin.epoch != Some(epoch) {
             self.last = None;
             self.input = None;
+            self.positions.clear();
+            self.rail_heights.clear();
+            self.position_serial = 0;
+            self.positions_initialized = false;
         }
         let v = self
             .origin
@@ -448,11 +467,54 @@ impl State {
             self.glows.clear();
             self.input = None;
             self.last = None;
-            source
-                .survey
-                .near(view.point, view.radius * 1.25 + 40., MAX_NEAR, |r| {
-                    self.near.push(r)
-                })?;
+            if !self.positions_initialized {
+                for r in source.survey.rows().iter().filter(|r| r.kind == 8) {
+                    ensure!(
+                        self.positions.len() < 128,
+                        "Charles finite relocation overlay"
+                    );
+                    self.positions.push(Position {
+                        id: r.id,
+                        point: r.point,
+                        order: 0,
+                    });
+                }
+                self.positions_initialized = true;
+            }
+            self.rail_heights.clear();
+            self.positions.sort_unstable_by_key(|p| p.id);
+            for p in &mut self.positions {
+                let original = source.survey.rows()[p.id as usize].point;
+                let h = match env.rail(original) {
+                    Ok(Some(at)) => {
+                        ensure!(
+                            at.into_iter().all(f64::is_finite),
+                            "Charles real foot finite"
+                        );
+                        let cell = |q: [f64; 2]| q.map(|v| (v / 100.).floor() as i64);
+                        if cell(p.point) != cell([at[0], at[1]]) {
+                            self.position_serial = self
+                                .position_serial
+                                .checked_add(1)
+                                .context("Charles append order exhausted")?;
+                            p.order = self.position_serial;
+                        }
+                        p.point = [at[0], at[1]];
+                        Some(Some(at[2]))
+                    }
+                    Ok(None) => Some(None),
+                    Err(_) => None,
+                };
+                self.rail_heights.push((p.id, h));
+            }
+            self.positions.sort_unstable_by_key(|p| (p.order, p.id));
+            source.survey.near_with_positions(
+                view.point,
+                view.radius * 1.25 + 40.,
+                MAX_NEAR,
+                &self.positions,
+                |r| self.near.push(r),
+            )?;
             let mut work = 0;
             let mut pending = 0;
             let mut close = 0;
@@ -463,7 +525,19 @@ impl State {
                     continue;
                 };
                 let k = source.models.metadata().kinds[row.kind as usize];
-                let mut deck = None;
+                let rail_state = if row.kind == 8 {
+                    self.rail_heights
+                        .iter()
+                        .find(|(id, _)| *id == row.id)
+                        .and_then(|(_, h)| *h)
+                } else {
+                    Some(None)
+                };
+                if rail_state.is_none() {
+                    pending += 1;
+                    continue;
+                }
+                let mut deck = rail_state.flatten();
                 let mut missing = false;
                 let reach = if k.raise != 0. {
                     8
@@ -472,7 +546,7 @@ impl State {
                 } else {
                     0
                 };
-                if reach > 0 {
+                if reach > 0 && deck.is_none() {
                     'rings: for r in (0..=reach).step_by(2) {
                         for j in 0..if r == 0 { 1 } else { 8 } {
                             charge(&mut work)?;
@@ -565,6 +639,14 @@ impl State {
                 *n = p.len() as u32;
                 self.models.extend_from_slice(p);
             }
+            self.status.parapet_rows = source.survey.relocated;
+            self.status.parapet_ready = self
+                .rail_heights
+                .iter()
+                .filter(|(_, h)| h.is_some())
+                .count();
+            self.status.parapet_pending = self.rail_heights.len() - self.status.parapet_ready;
+            self.status.suppressed_rows = source.survey.suppressed;
             self.status.near = self.near.len();
             self.status.pending = pending;
             self.status.models = self.models.len();

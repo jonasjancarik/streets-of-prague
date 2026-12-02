@@ -27,6 +27,35 @@ impl Env<'_> {
     }
 }
 impl Environment for Env<'_> {
+    fn rail(&self, p: [f64; 2]) -> Result<Option<[f64; 3]>> {
+        let stream = self
+            .stream
+            .context("Charles actual resident query pending")?;
+        let mut foot = None;
+        let mut best = 1.6 * 1.6;
+        let mut owned = false;
+        for tile in stream.cache.residents().filter_map(|r| r.payload.as_ref()) {
+            let b = tile.world.bounds;
+            if p[0] < b[0] - 1.6 || p[0] > b[2] + 1.6 || p[1] < b[1] - 1.6 || p[1] > b[3] + 1.6 {
+                continue;
+            }
+            let rails = tile
+                .lamp_rails
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let Some(rails) = rails else { continue };
+            owned = true;
+            if let Some(at) = rails.nearest(&tile.world, tile.source_digest, p)? {
+                let d = (at[0] - p[0]).powi(2) + (at[1] - p[1]).powi(2);
+                if d < best {
+                    best = d;
+                    foot = Some(at);
+                }
+            }
+        }
+        anyhow::ensure!(owned, "Charles complete actual rail owner pending");
+        Ok(foot)
+    }
     fn terrain(&self, p: [f64; 2]) -> Option<f64> {
         self.world(p)?.lamp_terrain(p[0], p[1])
     }
@@ -118,15 +147,15 @@ impl App {
                 height: 120. + c.vx.hypot(c.vy) * 3.4,
                 lead: 0.7,
             }
-        } else if let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.active()) {
+        } else if let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
             // Source passenger camera: seat() publishes the actual tram
             // velocity onto Walker; the ride's scale controls overhead reach.
-            let w=&self.game.walker;
+            let w = &self.game.walker;
             Actor {
-                point:[w.x,w.y],
-                velocity:[w.vx,w.vy],
-                height:125.+(owner.ride.scale-1.)*12.,
-                lead:0.5,
+                point: [w.x, w.y],
+                velocity: [w.vx, w.vy],
+                height: 125. + (owner.ride.scale - 1.) * 12.,
+                lead: 0.5,
             }
         } else {
             let w = &self.game.walker;
@@ -206,6 +235,6 @@ impl App {
         }
     }
     pub(super) fn street_lamp_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":false,"dynamic_headlights":false,"post_physics":false})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":false,"dynamic_headlights":false,"post_physics":false})
     }
 }
