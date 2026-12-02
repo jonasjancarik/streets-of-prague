@@ -1350,6 +1350,12 @@ impl Ground for Streaming {
     }
 }
 
+impl Streaming {
+ pub(super) fn finish_close(&mut self,finished:crate::native_close_facades::Finished,renderer:Option<&mut Renderer>)->Result<bool>{let mut state=std::mem::take(&mut self.close);let result=state.finish(finished,&mut self.cache,renderer,&mut self.shades);self.close=state;result}
+ #[allow(clippy::too_many_arguments)]
+ pub(super) fn update_close(&mut self,epoch:u64,eye:[f64;3],active:bool,walker:Option<[f64;2]>,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>)->Result<()>{let other=self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.pending_jobs();let mut state=std::mem::take(&mut self.close);let result=state.advance(epoch,self.joined,eye,active,walker,&mut self.cache,&mut self.shades,physics,renderer,self.source.clone(),runtime,proxy,other);self.close=state;result}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1557,10 +1563,4 @@ mod tests {
             .is_err()
         );
     }
-}
-
-impl Streaming {
- pub(super) fn finish_close(&mut self,finished:crate::native_close_facades::Finished,renderer:Option<&mut Renderer>)->Result<bool>{let mut state=std::mem::take(&mut self.close);let result=state.finish(finished,&mut self.cache,renderer,&mut self.shades);self.close=state;result}
- #[allow(clippy::too_many_arguments)]
- pub(super) fn update_close(&mut self,epoch:u64,eye:[f64;3],active:bool,walker:Option<[f64;2]>,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>)->Result<()>{let other=self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.pending_jobs();let mut state=std::mem::take(&mut self.close);let result=state.advance(epoch,self.joined,eye,active,walker,&mut self.cache,&mut self.shades,physics,renderer,self.source.clone(),runtime,proxy,other);self.close=state;result}
 }
