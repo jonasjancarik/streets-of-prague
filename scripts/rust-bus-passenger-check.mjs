@@ -2,6 +2,7 @@
 // money, clock or position injection; the caller owns launch/GPU serialization.
 import assert from 'node:assert/strict';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
+import {trafficDetours} from './rust-bus-traffic-walk.mjs';
 export const SOURCE_STOP={route:152,halt:3,reference:'176',name:'Švandovo divadlo',point:[-4367.343110375505,2111.3184667353926]};
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
 const encoded=id=>id.generation*4294967296+id.slot+3;
@@ -11,8 +12,8 @@ export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResum
   let s=await call({op:'status'});bus(s);assert(!s.game.driving&&!s.buses.active);
   // The actual source path puts this stop on the westbound176 lane. Walking
   // targets its real pavement side; placed sign coordinates are then authoritative.
-  const approach=[-4364.590744043468,2114.220962140086];
-  await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:approach,label:'bus176-platform',endpointGap:9,arrived:s=>s.buses.stop?.name===SOURCE_STOP.name&&s.buses.stop.lines.some(l=>l.route===SOURCE_STOP.route&&l.halt===SOURCE_STOP.halt),guard:s=>{bus(s);assert(!s.buses.active);}});
+  const approach=[-4364.590744043468,2114.220962140086],onObstruction=trafficDetours().onObstruction;
+  await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:approach,label:'bus176-platform',endpointGap:9,onObstruction,arrived:s=>s.buses.stop?.name===SOURCE_STOP.name&&s.buses.stop.lines.some(l=>l.route===SOURCE_STOP.route&&l.halt===SOURCE_STOP.halt),guard:s=>{bus(s);assert(!s.buses.active);}});
   s=await call({op:'status'});assert(s.buses.stop.placed);mark('actual-bus176-platform',s);
   let wait=0;const due=[];
   while(true){
