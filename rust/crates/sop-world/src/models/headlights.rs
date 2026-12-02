@@ -40,6 +40,8 @@ pub fn colours() -> [[f32; 3]; 2] {
         [crate::linear(255), crate::linear(42), crate::linear(26)],
     ]
 }
+/// Original Source tram CABIN #fff0d8, converted only at cold preparation.
+pub fn cabin_colour() -> [f32; 3] { [crate::linear(255), crate::linear(240), crate::linear(216)] }
 #[cfg(test)]
 mod tests {
     use super::*;

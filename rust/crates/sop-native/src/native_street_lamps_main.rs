@@ -236,7 +236,7 @@ impl App {
         }
     }
     pub(super) fn street_lamp_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"frame_input_ready":self.street_lamps.input.is_some(),"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"vehicles":self.street_lamps.vehicles.status,"vehicle_samples":self.street_lamps.vehicles.samples(),"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":false,"dynamic_headlights":true,"post_physics":false})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"frame_input_ready":self.street_lamps.input.is_some(),"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"vehicles":self.street_lamps.vehicles.status,"vehicle_samples":self.street_lamps.vehicles.samples(),"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":false,"dynamic_headlights":true,"dynamic_tram_lights":true,"tram_lights":self.street_lamps.trams.status,"tram_light_samples":self.street_lamps.trams.samples(),"post_physics":false})
     }
 }
 
@@ -533,6 +533,89 @@ impl App {
             self.street_lamps.glows.len(),
         )?;
         gpu.renderer
-            .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)
+            .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)?;
+        self.update_tram_lights()
+    }
+}
+
+impl App {
+    fn update_tram_lights(&mut self) -> Result<()> {
+        let Some(source) = self.street_lamp_source.as_ref() else {
+            return Ok(());
+        };
+        let Some(view) = self
+            .street_lamps
+            .view
+            .filter(|_| self.street_lamps.input.is_some() && self.street_lamps.error.is_none())
+        else {
+            return Ok(());
+        };
+        let Some(gpu) = self
+            .gpu
+            .as_mut()
+            .filter(|g| g.renderer.street_lamps_ready())
+        else {
+            return Ok(());
+        };
+        let base = gpu
+            .renderer
+            .street_lamp_status()
+            .context("tram current light base")?;
+        let on = self
+            .lighting_state
+            .context("actual tram light sky frame")?
+            .dark;
+        let lights = &mut self.street_lamps.trams;
+        lights.begin(
+            on,
+            [view.point[0], view.point[1], view.radius],
+            [base.pools, base.glows],
+        )?;
+        if let Some(owner) = self.tram_service.owner.as_ref() {
+            let mvp = self.mvp.as_ref().context("tram actual World owner")?;
+            let env = Env {
+                world: &mvp.world,
+                stream: self.streaming.as_ref(),
+                navigation: None,
+            };
+            for v in owner.service.actors().iter().filter(|v| v.pictured) {
+                if self.tram_service.gpu_error.is_some() || owner.pictures.missing().is_some() {
+                    lights.pending();
+                    continue;
+                }
+                let Some(picture) = gpu.renderer.tram_light_picture(&owner.models, v.id.0)? else {
+                    lights.pending();
+                    continue;
+                };
+                let mut ground = [f64::NAN; 3];
+                for (i, p) in v.parts.iter().enumerate() {
+                    ground[i] = match owner.pictures.height(v.id, i) {
+                        Some(h) => h,
+                        None => env.terrain([p.x, p.y]).unwrap_or(f64::NAN),
+                    };
+                }
+                if !ground.into_iter().all(f64::is_finite) {
+                    lights.pending();
+                    continue;
+                }
+                let mut body = crate::native_tram_lights::Body {
+                    id: v.id,
+                    parts: v.parts,
+                    ground,
+                    below: [f64::NAN; 5],
+                    picture,
+                };
+                for (i, p) in body.pool_origins().into_iter().enumerate() {
+                    body.below[i] = env.terrain(p).unwrap_or(f64::NAN);
+                }
+                if !body.below.into_iter().all(f64::is_finite) {
+                    lights.pending();
+                    continue;
+                }
+                lights.push(body)?;
+            }
+        }
+        gpu.renderer
+            .append_tram_lights(&source.models, &lights.pools, &lights.glows)
     }
 }

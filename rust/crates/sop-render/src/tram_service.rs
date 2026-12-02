@@ -9,6 +9,8 @@ use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
+mod lights;
+pub use lights::{FittedLight, LightPicture};
 pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
 const DRAWS: usize = 79;
 const GPU_LIMIT: u64 = 64 * 1024 * 1024;

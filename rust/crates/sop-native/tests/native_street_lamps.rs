@@ -2,6 +2,9 @@
 #[path = "../src/native_street_lamps.rs"]
 mod native_street_lamps;
 #[allow(dead_code)]
+#[path = "../src/native_tram_lights.rs"]
+mod native_tram_lights;
+#[allow(dead_code)]
 #[path = "../src/native_vehicle_lights.rs"]
 mod native_vehicle_lights;
 use native_street_lamps::*;

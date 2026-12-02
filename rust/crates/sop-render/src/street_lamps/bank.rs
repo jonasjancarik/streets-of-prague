@@ -39,6 +39,8 @@ pub struct Status {
     pub shadow_level: u8,
     pub vehicle_pools: usize,
     pub vehicle_glows: usize,
+    pub tram_pools: usize,
+    pub tram_glows: usize,
 }
 struct Part {
     buffer: wgpu::Buffer,
@@ -64,6 +66,7 @@ pub(crate) struct Ready {
     ranges: [Range<u32>; 11],
     status: Status,
     vehicle_frame: u64,
+    tram_frame: u64,
     samples: u32,
 }
 fn shader() -> Result<String> {
@@ -495,6 +498,7 @@ impl Renderer {
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
             vehicle_frame: 0,
+            tram_frame: 0,
             samples,
         });
         Ok(())
@@ -620,6 +624,8 @@ impl Renderer {
             shadow_level: 0,
             vehicle_pools: 0,
             vehicle_glows: 0,
+            tram_pools: 0,
+            tram_glows: 0,
         };
         Ok(())
     }
@@ -696,6 +702,25 @@ impl Renderer {
         s.status.uploads += (pools.len() * 48 + glows.len() * 32) as u64;
         s.vehicle_frame = s.status.frame;
         Ok(())
+    }
+    /// Source tram tail of the same accepted frame, strictly after CoreCar pools.
+    pub fn append_tram_lights(&mut self, source:&Prepared, pools:&[Pool], glows:&[Glow])->Result<()> {
+        let s=self.street_lamps.as_ref().context("tram light base bank missing")?;
+        s.check(self)?;
+        ensure!(s.source.identity().same(&source.identity()) && s.status.frame>0
+            && s.vehicle_frame==s.status.frame && s.tram_frame!=s.status.frame,
+            "tram light owner/current CoreCar frame");
+        ensure!(s.status.pools+pools.len()<=MAX_POOLS && s.status.glows+glows.len()<=MAX_GLOWS,"Source combined tram pool/glow cap");
+        ensure!(bytemuck::cast_slice::<Pool,f32>(pools).iter().chain(bytemuck::cast_slice::<Glow,f32>(glows)).all(|v|v.is_finite()),"finite tram lights");
+        ensure!(pools.iter().all(|p|[0.,1.,2.,3.].contains(&p.at[3]) && p.shape[2]>0. && p.shape[2]<=32.
+            && p.shape[3]>0. && p.shape[3]<=8. && p.colour.iter().all(|v|(0. ..=8.).contains(v)))
+            && glows.iter().all(|g|g.at[3]==1. && g.colour.iter().all(|v|(0. ..=2.).contains(v))),"Source tram pool/marker domains");
+        let s=self.street_lamps.as_mut().unwrap();
+        if !pools.is_empty(){self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::cast_slice(pools));}
+        if !glows.is_empty(){self.queue.write_buffer(&s.glows,(s.status.glows*32)as u64,bytemuck::cast_slice(glows));}
+        s.status.pools+=pools.len();s.status.glows+=glows.len();s.status.high+=pools.iter().filter(|p|p.at[3]>=2.).count();
+        s.status.tram_pools=pools.len();s.status.tram_glows=glows.len();s.status.uploads+=(pools.len()*48+glows.len()*32)as u64;
+        s.tram_frame=s.status.frame;Ok(())
     }
     pub fn original_hatch_light_mount(
         &self,

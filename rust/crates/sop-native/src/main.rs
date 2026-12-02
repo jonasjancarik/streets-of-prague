@@ -56,6 +56,7 @@ mod native_land_use_main;
 mod native_mapped_fences;
 mod native_street_lamps;
 mod native_vehicle_lights;
+mod native_tram_lights;
 mod native_street_lamps_main;
 mod native_static_tram;
 mod native_water_jobs;
