@@ -197,3 +197,30 @@ also pass; the actual replacement packet is12,797,697B with sealed physics.
 The first strict invocation used an incorrect feature name and did not compile;
 its failed log is preserved. Correct affected strict remains Root-batch-owned.
 Root owns the compatible final strict/release/Wasm and actual night views.
+
+## Short Charles pictures on an existing qualified lamp binary
+
+The optional observer mode uses actual Praha Na Kampě edge
+315519301>1030967189>0, not a synthetic bridge-level spawn:
+
+```powershell
+node scripts/rust-street-lamp-smoke.mjs --binary=ABS_FROZEN_EXE --charles
+```
+
+It reuses the established genuine manual Foot save/clock-only22:00 setup, walks
+13.55m along the level-zero footway from[-4051,3034.3] to[-4038,3030.5] through
+actual Core WalkingWay/ordinary controls, then captures only TPV, actual Foot Eye
+and normal100m top. The actual nearby survey row79238 becomes a Source parapet
+lamp; aim height comes from its real current queried deck plus the canonical
+parapet model's4.1m head offset. It requires all three real query receipts,
+33/9 normalization, live model/pool/glow draws and a high-map lamp. There is no
+new GPU recovery/manual-save/fresh lifecycle after those three views, and no
+bridge-level walking claim. The ordinary Ujezd mode remains unchanged.
+
+A focused actual Native World CPU audit sampled33 points along that genuine
+footway with admitted standing occupancy: every point has finite owned terrain,
+no base/trunk block and open level-zero cell. Height ranges approximately
+8.628–8.768 map-relative metres. The actual complete audit packet is7,659,571B,
+including its99,960B query bank. This is support/solid preparation evidence,
+not a camera/visibility or ordinary gameplay PASS; Root reviews the live views.
+Node syntax and both launch groups/self-tests pass; no game/GPU was run in lane.
