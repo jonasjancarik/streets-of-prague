@@ -84,6 +84,13 @@ dense fixtures have no such unsupported patch/profile inputs.
 
 ## Checks and ordinary observer
 
+Frozen720b0ff4/sourcef417 ordinary receipt1796175358101-40444 keeps its failed
+observer result: the upward canopy Eye had a ready land bank but correctly
+culled all finite land polygons. The observer now retains full source/owner/bank
+and valid counter checks on that canopy picture, then requires positive ordered
+land/base draws on the purpose-built downward ground Eye and ground-visible
+TPV/top/recovered/fresh pictures. It does not force invisible geometry to draw.
+
 The first ordinary combined run on frozen7860b50e/source47616302,
 `rust-playable-route/1796174686914-25996`, remains a failed receipt: the new
 land producer incorrectly applied the R1-only96MiB packet remainder to an
