@@ -10,7 +10,7 @@ impl Controller {
     pub fn insert_near(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         match c.kind(){
             sop_core::driving::VehicleKind::TwoWheel(_)=>Ok(Self::Bike(Bike::insert_ridden(b,c,m,sequence)?)),
-            sop_core::driving::VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Sedan)=>Ok(Self::FourWheel(Hatch::insert_owned_four_wheel(b,c,m,sequence)?)),
+            sop_core::driving::VehicleKind::FourWheel(_) if super::ridden::admitted(c)=>Ok(Self::FourWheel(Hatch::insert_owned_four_wheel(b,c,m,sequence)?)),
             _=>Err(Error::ForeignSource),
         }
     }

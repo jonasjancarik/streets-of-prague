@@ -12,7 +12,7 @@ import {observeWeather,checkTires,selfTest as tireTest} from './rust-rapier-r2-w
 import {observeProps,selfTest as propTest} from './rust-rapier-r2-props.mjs';
 import {observeRiders,selfTest as riderTest} from './rust-rapier-r2-riders.mjs';
 import {selfTest as trunkTest} from './rust-rapier-r2-trunks.mjs';
-import {sedanCollector,selfTest as sedanTest} from './rust-rapier-r2-sedans.mjs';
+import {sedanCollector,vanCollector,selfTest as sedanTest} from './rust-rapier-r2-sedans.mjs';
 import {npcPropCollector,selfTest as npcPropTest} from './rust-rapier-r2-npc-props.mjs';
 const profile='rapier_r2_original_hatch_kinematic_legacy_proxies',wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const finite=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite),same=(a,b)=>a[0]===b[0]&&a[1]===b[1];
@@ -60,9 +60,9 @@ function wheels(s){const p=check(s),pose=s.hatch_pose,r=p.r2.readback;
 }
 export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turnTo,saved,menuReload,source,facadeProof,weatherCheck=false,propCheck=false,riderCheck=false,trunkCheck=false,npcPropCheck=false,controlBatch=1}){
  let s=await call({op:'status'});originalHatch(s);const before=snapshot(s),start={elapsed:s.game.elapsed,steps:s.physics.scene.steps,collisions:s.game.collisions,damage:s.game.car.damage},registration=s.hatch_registration;
- const npcProps=npcPropCheck?npcPropCollector():null,sedans=sedanCollector();
+ const npcProps=npcPropCheck?npcPropCollector():null,sedans=sedanCollector(),vans=vanCollector();
  const phases=[],contacts=[],proxies=new Set(),cruiseCounts=Array(7).fill(0);let controlSteps=0,reverseSteps=0,forwardDistance=0,reverseDistance=0,installed=false;
- function guard(v){const p=check(v);npcProps?.inspect(v);sedans.inspect(v);assert.equal(p.epoch,before.epoch);assert.equal(v.hatch_registration,registration);
+ function guard(v){const p=check(v);npcProps?.inspect(v);sedans.inspect(v);vans.inspect(v);assert.equal(p.epoch,before.epoch);assert.equal(v.hatch_registration,registration);
   assert.deepEqual(p.r2.body_handle,before.r2.body_handle,'dynamic body replaced across ordinary phases');
   installed ||= p.installed.some(t=>same(t.tile,source.western.tile));
   for(const proxy of p.r2.proxies)proxies.add(JSON.stringify(proxy.key));
@@ -139,7 +139,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turn
  assert(Math.abs(total-sceneSteps/60)<1e-6,'Game and SAME Scene were not advanced at one fixed boundary');
  s=await menuReload('r2-new-logical-source-scene');check(s);assert.notEqual(s.physics.epoch,prior.epoch);assert.equal(s.physics.scene.steps,0);assert.equal(s.progress.clock,clock);
  assert(s.physics.r2===null&&!s.game.driving,'logical Source load retained transient backend ownership');await shot('r2-loaded-third','third');
- return{phases,weather,props,riders,nearby_sedans:sedans.summary(),npc_props:npcProps?.summary()??null,cruise_control:{limit:controlBatch,requested_counts:cruiseCounts,sampling:controlBatch>1?'held cruise input up to0.1s; sharp turns, approaches and interactions keep single-step feedback; trajectory equivalence not claimed':'per-step pursuit feedback',normal_contact_sampling:'last fixed step per command; unobserved legacy impacts are not qualified'},forward_distance:forwardDistance,reverse_distance:reverseDistance,reverse_steps:reverseSteps,control_steps:controlSteps,scene_steps:sceneSteps,simulation_seconds:total,
+ return{phases,weather,props,riders,nearby_sedans:sedans.summary(),nearby_vans:vans.summary(),npc_props:npcProps?.summary()??null,cruise_control:{limit:controlBatch,requested_counts:cruiseCounts,sampling:controlBatch>1?'held cruise input up to0.1s; sharp turns, approaches and interactions keep single-step feedback; trajectory equivalence not claimed':'per-step pursuit feedback',normal_contact_sampling:'last fixed step per command; unobserved legacy impacts are not qualified'},forward_distance:forwardDistance,reverse_distance:reverseDistance,reverse_steps:reverseSteps,control_steps:controlSteps,scene_steps:sceneSteps,simulation_seconds:total,
   western_stream_crossing_qualified:!riderCheck,reverse_scope:riderCheck?null:'ordinary reverse along actual mapped Petřínská opposite its one-way; not a legal DriveWay',route_scope:riderCheck?'ordinary local Source-road approach and genuine live-population rider encounter; separate western evidence reused':'established road-clear western crossing/return',wheel_capture:wheelCapture,observed_proxy_keys:[...proxies],normal_contacts:contacts,
   legacy_contact_observed:contacts.length>0,source_save_scope:'logical Source only; new Scene reconstructs actual startup stock',
   approximation:'temporary finite kinematic legacy actors, one-dt snapshots, frictionless normal-only receipt; no tangent/momentum parity',

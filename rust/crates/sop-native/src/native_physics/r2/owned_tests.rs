@@ -460,6 +460,10 @@ fn ridden_two_wheel_home(kind:sop_core::two_wheel::Kind){
 fn real_home_nearby_sedan_keeps_finite_body_through_contact_and_takeover(){
     ridden_vehicle_home(Car::from_profile(vehicle::profile(FourWheelClass::Sedan,Some("Schade|Avanta|1.9 D")).unwrap(),1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap());
 }
+#[test]
+fn real_home_nearby_van_keeps_finite_body_through_contact_and_takeover(){
+    ridden_vehicle_home(Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap());
+}
 fn ridden_vehicle_home(car:Car){
     let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -472,7 +476,7 @@ fn ridden_vehicle_home(car:Car){
     let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,4).unwrap();
     let mut hatch=Car::new(1.,-179.,std::f64::consts::FRAC_PI_2);let mut hs=Support::default();hs.track(&*tile.world,hatch.x,hatch.y);
     let mut bs=Support::default();bs.track(&*tile.world,1.8,-184.);
-    let wheel_count=if car.two_wheel().is_some(){2}else{4};let mass=car.mass();
+    let class=car.four_wheel().map(|c|c.class);let wheel_count=if car.two_wheel().is_some(){2}else{4};let mass=car.mass();
     let mut bike=if wheel_count==2{let mut v=CityVehicle::from_restored_cycle(&budget,&ids,car,bs,"#12AbEF").unwrap();v.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();v}else{CityVehicle::from_restored_four_wheel(&budget,&ids,car,bs,"#12AbEF").unwrap()};
     bike.car.vy=4.;
     let id=bike.id();let input=Inputs::default();let trees=Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());let mut solved=false;let mut handle=None;
@@ -482,6 +486,7 @@ fn ridden_vehicle_home(car:Car){
         let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(super::super::ridden::Prepared{vehicle:&bike,matrix:bm,intent});
         scene.set_r2_ridden_footprints(&prepared).unwrap();assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
         let h=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().next().unwrap().bike.body();
+        if scene.steps()==0 && class==Some(FourWheelClass::Van){let status=scene.r2_status();let id=serde_json::to_value(id).unwrap();assert!(status["nearby_sedans"].as_array().unwrap().iter().all(|n|n["id"]!=id));let van=status["nearby_four_wheel"].as_array().unwrap().iter().find(|n|n["id"]==id).unwrap();assert_eq!(van["class"],"van");assert_eq!(van["readback"]["wheel_count"],4);assert_eq!(van["readback"]["mass"],2200.);}
         if let Some(old)=handle{assert_eq!(h,old);}handle=Some(h);
         assert!((scene.backend.world.bodies[h].mass()-mass).abs()<1e-10);
         assert!(!scene.r2.as_ref().unwrap().proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))));

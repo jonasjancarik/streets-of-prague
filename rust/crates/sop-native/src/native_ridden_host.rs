@@ -64,11 +64,11 @@ impl Plan {
                         && (v.car.y - p[1]).abs() <= 16. + v.car.speed() / 60.
                 });
                 let kept = old.contains(&Some(id));
-                let sedan=matches!(v.car.kind(),VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Sedan)) && CityVehicle::supported_player_four_wheel(&v.car) && v.car.physical.is_none();
-                if !kept && !(near && (v.car.cycle_rider().is_some() || (sedan && intent.is_some()))) {
+                let road=v.car.four_wheel().is_some() && crate::native_physics::ridden::admitted(&v.car);
+                if !kept && !(near && (v.car.cycle_rider().is_some() || (road && intent.is_some()))) {
                     return Ok(());
                 }
-                if !(matches!(v.car.kind(),VehicleKind::TwoWheel(_)) || sedan) {
+                if !(matches!(v.car.kind(),VehicleKind::TwoWheel(_)) || road) {
                     return Err("actual_ridden_profile_physics_unavailable");
                 }
                 if !crate::native_traffic::traffic_footprint_ready(world, &v.car)
@@ -86,7 +86,7 @@ impl Plan {
                 }
                 out.values[len] = Some(Planned {
                     id,
-                    intent: if v.car.cycle_rider().is_some() || sedan {
+                    intent: if v.car.cycle_rider().is_some() || road {
                         intent
                     } else {
                         None

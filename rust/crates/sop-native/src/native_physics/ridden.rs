@@ -234,10 +234,10 @@ pub(super) fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option
         ..Default::default()
     }))
 }
-pub(super) fn admitted(car:&Car)->bool{
+pub(crate) fn admitted(car:&Car)->bool{
     car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
-        sop_core::driving::VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Sedan)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
+        sop_core::driving::VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Sedan|sop_core::vehicle::FourWheelClass::Van)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
         _=>false,
     }
 }
