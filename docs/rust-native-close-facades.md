@@ -224,3 +224,29 @@ front. The same observer captures eye-height, third-person and overhead views
 and checks current complete ownership; Root retains Native/GPU acceptance.
 The flag composes with the existing `--close --houses` Home walk. Its original
 route, collision, ordinary-control and time limits stay intact.
+
+## Revised classification: genuine Source None
+
+A separate actual-producer comparison at96163b39 resolves the earlier
+`Source modeled wall absent` inventory. These refusals do not look up an
+external model asset: the native gate mirrors `buildStreetWall` returning
+`null` when no complete opening is modeled in its real clipped wall triangles.
+The original failed/refused receipts remain unchanged.
+
+The older-style inventory was69 Home/37 Praha. Adding15/5 house and17/11
+Source2 groups gives101 Home/53 Praha,154 groups total. The unchanged actual
+TypeScript `buildStreetWall` was run on each group's real retained position,
+color, facade, sky, shop and memorial inputs. All154 return Source None; none
+produces a modeled replacement that native misses. This is faithful coarse
+fallback, not unimplemented external-model work. No openings or labels are
+invented and no parent exclusion changes. The earlier20 house and28 Source2
+fallback records therefore remain historical diagnostics, classified here as
+Source None rather than a missing completion family. This changes neither the
+full port scope nor its genuine missing movable frontage fixtures.
+
+The bounded comparison is recorded separately under local
+`.codex-attachments/modeled-preflight/{home,praha}-classification.json` in the
+Source2 worktree. It is an aggregate actual-data classification, not a new
+precision/reference corpus or a replacement for the preserved Native receipts.
+The next real frontage gap is the authored mapped pavement chalkboard, such as
+Home wall1888, including both lettered faces and its actual on-foot/car impacts.
