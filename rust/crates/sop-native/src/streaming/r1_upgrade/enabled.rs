@@ -323,6 +323,7 @@ impl Streaming {
             let typed = candidate.tile.facade_chunks.len();
             let land=candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref);
             renderer.expect_tile_land_use(next,land)?;
+            if candidate.tile.world.tiles[0].metadata.areas.get("water").is_some_and(|p|!p.is_empty()){renderer.expect_water_ground_owner(next,&candidate.tile.chunks)?;}
             let fences=candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready());
             renderer.expect_tile_mapped_fences(next,fences)?;
             let tram=candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready());renderer.expect_tile_static_tram(next,tram)?;

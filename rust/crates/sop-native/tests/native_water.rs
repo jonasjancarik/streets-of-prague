@@ -35,7 +35,7 @@ fn ready<F: std::future::Future>(f: F) -> F::Output {
 }
 #[test]
 #[ignore = "actual Source Home/weir ownership, cancel/ack and SourceAux accounting; no game/GPU"]
-fn actual_water_cancel_ack_replace_and_weir_refusal() -> Result<()> {
+fn actual_water_cancel_ack_replace_and_complete_weir_pair() -> Result<()> {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
@@ -93,14 +93,14 @@ fn actual_water_cancel_ack_replace_and_weir_refusal() -> Result<()> {
     let mut state = native_water_jobs::State::new()?;
     state.reconcile(&mut cache, None)?;
     let status = state.status();
-    let weir = status["tiles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["error"].is_string())
-        .context("actual weir whole-family refusal")?;
-    assert_eq!(weir["ready"], false);
-    assert_eq!(weir["cpu_bytes"], 0);
+    assert_eq!(status["source_tiles"], 2);
+    assert!(
+        status["tiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["error"].is_null() && !r["ready"].as_bool().unwrap())
+    );
     let old = native_water_jobs::OwnerStamp::new(
         t,
         cache.resident(t.tile).unwrap().payload.as_ref().unwrap(),
@@ -126,17 +126,23 @@ fn actual_water_cancel_ack_replace_and_weir_refusal() -> Result<()> {
     let cpu = state.status()["cpu_bytes"].as_u64().unwrap() as usize;
     assert!(cpu > 0 && cpu <= sop_world::mapped_water::OUTPUT_BYTES);
     assert_eq!(cache.counts().cpu_bytes, base + cpu);
+    let weir_work = state
+        .next_work(&cache, 0)?
+        .context("genuine whole weir pair worker")?;
+    assert!(state.complete(weir_work.run(), &mut cache)?);
+    let total = state.status()["cpu_bytes"].as_u64().unwrap() as usize;
+    assert!(total > cpu);
     cache.reset_render();
     state.reset_render();
-    assert_eq!(cache.counts().cpu_bytes, base + cpu);
+    assert_eq!(cache.counts().cpu_bytes, base + total);
     state.before_replace(&old, &mut cache, None)?;
-    assert_eq!(cache.counts().cpu_bytes, base);
+    assert_eq!(cache.counts().cpu_bytes, base + total - cpu);
     cache.reconcile([])?;
     state.reconcile(&mut cache, None)?;
     assert_eq!(cache.counts().cpu_bytes, 0);
     assert!(weak.unwrap().upgrade().is_none());
     eprintln!(
-        "WATER lifetime exact_aux={cpu} whole_weir_refused=true cancel_ack=true stale_rejected=true reset_cpu_retained=true retired_pin=false"
+        "WATER lifetime exact_aux={cpu} whole_pair_ready=true cancel_ack=true stale_rejected=true reset_cpu_retained=true retired_pin=false"
     );
     Ok(())
 }

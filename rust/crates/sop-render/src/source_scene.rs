@@ -1488,6 +1488,7 @@ impl Renderer {
             }
             let world_start = self.profiling.then(Instant::now);
             for _ in 0..self.diagnostic_repeat {
+                if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw_ground_depth(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 pass.set_pipeline(&source.world[0]);
                 pass.set_bind_group(1, &source.empty, &[]);
                 for (b, count) in &self.vertices {
@@ -1498,8 +1499,9 @@ impl Renderer {
                     stats.triangles += u64::from(*count) / 3;
                 }
                 if let Some(kit) = land_use {
-                    for page in self.pages.values().filter(|p| p.ready && p.land_source) {
-                        for chunk in page.chunks.iter().filter(|c| c.role == sop_world::render_roles::Role::GroundBase) {
+                    for (ticket,page) in self.pages.iter().filter(|(_,p)| p.ready && p.land_source) {
+                        let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
+                        for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
                             stats.world_chunks += 1;
                             if !chunk.visibility.visible(self.world_view.0, self.world_view.1) {
                                 stats.world_hidden += 1;
@@ -1512,14 +1514,17 @@ impl Renderer {
                             let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                             kit.bind_base(&mut pass, double);
                             if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
+                            if let Some(pair)=pair {pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
                             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                             pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                             pass.draw_indexed(0..chunk.count, 0, 0..1);
                             stats.land_use_base_draws += 1;
                             stats.world_draws += 1;
                             stats.triangles += u64::from(chunk.count) / 3;
+                            }
                         }
                     }
+                    if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
                     kit.draw(&mut pass, &self.pages, camera.view_projection, self.world_view, &mut stats);
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1, &source.empty, &[]);
@@ -1676,7 +1681,7 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
-                if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,&mut stats);}
+                if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);

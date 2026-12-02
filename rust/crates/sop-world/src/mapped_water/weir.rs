@@ -1,0 +1,664 @@
+//! Genuine Source label/outline cut paired with the current immutable Page.
+//! No collision/support geometry or default/unrequested World is changed.
+use super::*;
+use crate::{Vertex as GeneralVertex, chunks::Chunk};
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Stats {
+    pub full_base_vertices: usize,
+    pub full_base_indices: usize,
+    pub kept_triangles: usize,
+    pub boundary_vertices: usize,
+    /// Net additional Source cut vertices before exact indexing.
+    pub source_boundary_vertices: usize,
+    pub native_water_triangles: usize,
+    pub retained_bytes: usize,
+}
+pub struct Kept {
+    pub chunk: usize,
+    pub indices: Vec<u32>,
+    pub original_count: Option<u32>,
+}
+pub struct Boundary {
+    pub chunk: usize,
+    pub vertices: Vec<GeneralVertex>,
+}
+pub struct Pair {
+    chunks: Weak<Vec<Chunk>>,
+    pub kept: Vec<Kept>,
+    pub boundary: Vec<Boundary>,
+    pub base: Part,
+    pub stats: Stats,
+    pub depth_front: bool,
+}
+impl Pair {
+    pub fn chunk_owner(&self) -> Weak<Vec<Chunk>> {
+        self.chunks.clone()
+    }
+    pub fn matches(&self, chunks: &Weak<Vec<Chunk>>) -> bool {
+        self.chunks.strong_count() > 0 && self.chunks.ptr_eq(chunks)
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.kept.capacity() * size_of::<Kept>()
+            + self
+                .kept
+                .iter()
+                .map(|p| p.indices.capacity() * 4)
+                .sum::<usize>()
+            + self.boundary.capacity() * size_of::<Boundary>()
+            + self
+                .boundary
+                .iter()
+                .map(|p| p.vertices.capacity() * size_of::<GeneralVertex>())
+                .sum::<usize>()
+            + self.base.retained_bytes()
+    }
+    pub fn gpu_bytes(&self) -> usize {
+        self.kept.iter().map(|p| p.indices.len() * 4).sum::<usize>()
+            + self
+                .boundary
+                .iter()
+                .map(|p| p.vertices.len() * size_of::<GeneralVertex>())
+                .sum::<usize>()
+            + self.base.gpu_bytes()
+    }
+}
+struct Wet<'a>(&'a [Polygon]);
+impl g::CutSource for Wet<'_> {
+    type Error = anyhow::Error;
+    fn label(&mut self, x: f64, y: f64) -> Result<u8> {
+        Ok(u8::from(
+            self.0.iter().any(|p| crate::bounded::in_polygon(p, x, y)),
+        ))
+    }
+}
+struct Slice {
+    kept: Vec<Kept>,
+    boundary: Vec<Boundary>,
+    dropped: usize,
+}
+impl Slice {
+    fn bytes(&self) -> usize {
+        self.kept.capacity() * size_of::<Kept>()
+            + self
+                .kept
+                .iter()
+                .map(|p| p.indices.capacity() * 4)
+                .sum::<usize>()
+            + self.boundary.capacity() * size_of::<Boundary>()
+            + self
+                .boundary
+                .iter()
+                .map(|p| p.vertices.capacity() * 44)
+                .sum::<usize>()
+    }
+}
+/// The temporary extra value is the exact original triangle ordinal. All three
+/// corners share it, so Source interpolation preserves the ordinal exactly.
+/// Heights and EVERY original attribute come from that original triangle plane.
+fn slice(
+    chunks: &[Chunk],
+    water: &[Polygon],
+    wet: bool,
+    external: usize,
+    m: &mut Meter<'_>,
+) -> Result<Slice> {
+    let n = chunks
+        .iter()
+        .filter(|c| c.role == crate::render_roles::Role::GroundBase)
+        .map(|c| c.indices.len() / 3)
+        .sum::<usize>();
+    ensure!(n <= 131072 / 3, "water base cut input bound");
+    let fixed = n * (size_of::<(usize, [u32; 3])>() + 1 + size_of::<usize>()) + water.len() * 32;
+    m.phase(external + fixed + 65536)?;
+    let mut boxes = Vec::new();
+    boxes.try_reserve_exact(water.len())?;
+    for p in water {
+        let mut b = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for q in p.iter().flatten() {
+            m.work(2)?;
+            b[0] = b[0].min(q[0]);
+            b[1] = b[1].min(q[1]);
+            b[2] = b[2].max(q[0]);
+            b[3] = b[3].max(q[1]);
+        }
+        boxes.push(b);
+    }
+    let index_limits = g::IndexLimits {
+        shared: g::Limits {
+            bytes: m
+                .budget
+                .preparation_bytes
+                .checked_sub(external + fixed + m.external)
+                .context("water boundary index overlap")?,
+            work: WORK
+                .checked_sub(m.stats.work)
+                .context("water boundary index work")?,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut index =
+        kernel(g::StepIndex::new(water, index_limits)).context("water actual outline index")?;
+    m.work(index.work())?;
+    m.phase(external + fixed + index.peak_bytes())?;
+    let mut index_work = index.work();
+    let mut origins = Vec::new();
+    origins.try_reserve_exact(n)?;
+    let mut old_kept = Vec::new();
+    old_kept.try_reserve_exact(n)?;
+    let mut known_dropped = 0;
+    let mut touched = Vec::new();
+    touched.try_reserve_exact(n)?;
+    for (ci, c) in chunks
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.role == crate::render_roles::Role::GroundBase)
+    {
+        for tri in c.indices.as_chunks::<3>().0 {
+            m.work(12)?;
+            let mut b = [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for &i in tri {
+                let p = c
+                    .vertices
+                    .get(i as usize)
+                    .context("water original base index")?
+                    .position;
+                ensure!(
+                    p.into_iter().all(f32::is_finite),
+                    "water original finite base"
+                );
+                let [x, y] = [f64::from(p[0]), -f64::from(p[2])];
+                b[0] = b[0].min(x);
+                b[1] = b[1].min(y);
+                b[2] = b[2].max(x);
+                b[3] = b[3].max(y);
+            }
+            let mut near = false;
+            for q in &boxes {
+                m.work(4)?;
+                if b[0] <= q[2] + 1e-7
+                    && b[2] >= q[0] - 1e-7
+                    && b[1] <= q[3] + 1e-7
+                    && b[3] >= q[1] - 1e-7
+                {
+                    near = true;
+                    break;
+                }
+            }
+            // Only a boundary can change the label within a complete triangle.
+            // Preserve an original face when the genuine outline index proves
+            // its entire AABB boundary-disjoint; intersecting faces still use
+            // the unchanged Source cutter below.
+            let side = if near {
+                let hits = kernel(index.near([b[0] - 1e-7, b[1] - 1e-7, b[2] + 1e-7, b[3] + 1e-7]))
+                    .context("water outline query")?;
+                m.work(index.work() - index_work)?;
+                index_work = index.work();
+                m.phase(external + fixed + hits.peak_bytes)?;
+                if hits.ids().is_empty() {
+                    let p = c.vertices[tri[0] as usize].position;
+                    let mut inside = false;
+                    for polygon in water {
+                        m.work(polygon.iter().map(Vec::len).sum::<usize>() as u64)?;
+                        if crate::bounded::in_polygon(polygon, f64::from(p[0]), -f64::from(p[2])) {
+                            inside = true;
+                            break;
+                        }
+                    }
+                    Some(inside)
+                } else {
+                    None
+                }
+            } else {
+                Some(false)
+            };
+            let id = origins.len();
+            origins.push((ci, *tri));
+            old_kept.push(side == Some(wet));
+            known_dropped += usize::from(side.is_some_and(|s| s != wet));
+            if side.is_none() {
+                touched.push(id);
+            }
+        }
+    }
+    drop(index);
+    m.phase(external + fixed + touched.len() * 3 * 40 + 65536)?;
+    let mut input = g::Geometry {
+        extra: Some(Vec::new()),
+        ..Default::default()
+    };
+    input.positions.try_reserve_exact(touched.len() * 3)?;
+    input.indices.try_reserve_exact(touched.len() * 3)?;
+    input
+        .extra
+        .as_mut()
+        .unwrap()
+        .try_reserve_exact(touched.len() * 3)?;
+    for id in touched {
+        let (ci, tri) = origins[id];
+        let first = input.positions.len();
+        for i in tri {
+            let p = chunks[ci].vertices[i as usize].position;
+            input.positions.push([f64::from(p[0]), 0., f64::from(p[2])]);
+            input.extra.as_mut().unwrap().push(id as f64);
+        }
+        input.indices.extend([first, first + 1, first + 2]);
+    }
+    let limits = g::Limits {
+        vertices: 131072,
+        indices: 786432,
+        bytes: m
+            .budget
+            .preparation_bytes
+            .checked_sub(external + fixed + m.external)
+            .context("water base cut overlap")?,
+        work: WORK
+            .checked_sub(m.stats.work)
+            .context("water base cut work")?,
+    };
+    let p = g::Prepared {
+        geometry: input,
+        work: 0,
+        peak_bytes: 0,
+        passes: 0,
+    };
+    let a = kernel(g::prepare_cut(p, water.to_vec(), &mut Wet(water), limits))
+        .context("water bounded original-triangle cut")?;
+    m.work(a.prepared.work)?;
+    m.phase(external + fixed + a.prepared.peak_bytes)?;
+    let geometry = a.prepared.geometry;
+    let extras = geometry
+        .extra
+        .as_ref()
+        .context("water triangle provenance")?;
+    let mut out = Slice {
+        kept: Vec::new(),
+        boundary: Vec::new(),
+        dropped: known_dropped,
+    };
+    out.kept.try_reserve_exact(chunks.len())?;
+    out.boundary.try_reserve_exact(chunks.len())?;
+    // Fixed chunk order; one retained index buffer per unchanged source cohort.
+    for (ci, c) in chunks
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.role == crate::render_roles::Role::GroundBase)
+    {
+        let _ = c;
+        out.kept.push(Kept {
+            chunk: ci,
+            indices: Vec::new(),
+            original_count: None,
+        });
+        out.boundary.push(Boundary {
+            chunk: ci,
+            vertices: Vec::new(),
+        });
+    }
+    for ids in geometry.indices.as_chunks::<3>().0 {
+        m.work(8)?;
+        let k = extras[ids[0]];
+        ensure!(
+            k.is_finite() && k >= 0. && k.fract() == 0. && ids.iter().all(|&i| extras[i] == k),
+            "water exact original triangle provenance"
+        );
+        let (ci, original) = *origins
+            .get(k as usize)
+            .context("water original triangle ordinal")?;
+        ensure!(
+            ids.iter().all(|&i| a.sides[i] == a.sides[ids[0]]),
+            "water complete cut side"
+        );
+        if (a.sides[ids[0]] == 1) != wet {
+            out.dropped += 1;
+            continue;
+        }
+        m.phase(external + fixed + geometry.retained_bytes() + 2 * OUTPUT_BYTES)?;
+        let t = original.map(|i| chunks[ci].vertices[i as usize]);
+        // Source joining may rotate the three corners without changing the face.
+        // Reuse the exact original indexed face for all three cyclic orders.
+        let same = (0..3).any(|rotation| {
+            (0..3).all(|j| {
+                geometry.positions[ids[j]][0] == f64::from(t[(j + rotation) % 3].position[0])
+                    && geometry.positions[ids[j]][2] == f64::from(t[(j + rotation) % 3].position[2])
+            })
+        });
+        if same {
+            old_kept[k as usize] = true;
+        } else {
+            let vertices = &mut out
+                .boundary
+                .iter_mut()
+                .find(|p| p.chunk == ci)
+                .unwrap()
+                .vertices;
+            vertices.try_reserve(3)?;
+            for &i in ids {
+                m.work(48)?;
+                let p = geometry.positions[i];
+                let [a, b, c] = t.map(|v| [f64::from(v.position[0]), f64::from(v.position[2])]);
+                let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+                ensure!(den != 0., "water actual represented base plane");
+                let u = ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[2] - c[1])) / den;
+                let v = ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[2] - c[1])) / den;
+                let w = [u, v, 1. - u - v];
+                let mix = |f: fn(GeneralVertex) -> f32| -> f32 {
+                    (0..3).map(|k| w[k] * f64::from(f(t[k]))).sum::<f64>() as f32
+                };
+                vertices.push(GeneralVertex {
+                    position: [p[0] as f32, mix(|v| v.position[1]), p[2] as f32],
+                    normal: std::array::from_fn(|j| {
+                        (0..3)
+                            .map(|k| w[k] * f64::from(t[k].normal[j]))
+                            .sum::<f64>() as f32
+                    }),
+                    color: std::array::from_fn(|j| {
+                        (0..3).map(|k| w[k] * f64::from(t[k].color[j])).sum::<f64>() as f32
+                    }),
+                    uv: std::array::from_fn(|j| {
+                        (0..3).map(|k| w[k] * f64::from(t[k].uv[j])).sum::<f64>() as f32
+                    }),
+                });
+            }
+        }
+        m.phase(
+            external + fixed + geometry.retained_bytes() + a.sides.capacity() * 2 + out.bytes(),
+        )?;
+        ensure!(
+            out.bytes() <= OUTPUT_BYTES,
+            "water base boundary/index output"
+        );
+    }
+    for ((ci, tri), keep) in origins.into_iter().zip(old_kept) {
+        if keep {
+            m.work(3)?;
+            let indices = &mut out.kept.iter_mut().find(|p| p.chunk == ci).unwrap().indices;
+            indices.try_reserve(3)?;
+            indices.extend(tri);
+        }
+    }
+    // Exact capacities; overlap with the old allocation is included before shrink.
+    for p in &mut out.kept {
+        m.phase(
+            external + fixed + geometry.retained_bytes() + p.indices.capacity() * 8 + OUTPUT_BYTES,
+        )?;
+        p.indices = std::mem::take(&mut p.indices).into_boxed_slice().into_vec();
+    }
+    for p in &mut out.boundary {
+        m.phase(
+            external
+                + fixed
+                + geometry.retained_bytes()
+                + p.vertices.capacity() * 88
+                + OUTPUT_BYTES,
+        )?;
+        p.vertices = std::mem::take(&mut p.vertices)
+            .into_boxed_slice()
+            .into_vec();
+    }
+    for p in &mut out.kept {
+        m.work(p.indices.len() as u64)?;
+        if p.indices == chunks[p.chunk].indices {
+            p.original_count = Some(p.indices.len().try_into()?);
+            p.indices = Vec::new();
+        }
+    }
+    out.kept
+        .retain(|p| p.original_count.is_some() || !p.indices.is_empty());
+    out.boundary.retain(|p| !p.vertices.is_empty());
+    Ok(out)
+}
+fn compact(part: &mut Part, external: usize, m: &mut Meter<'_>) -> Result<()> {
+    // Exact 16-byte equality only. No face removal, quantization or new position.
+    let n = part.vertices.len();
+    m.phase(external + part.retained_bytes() + n * (24 + 1 + 4 + 16))?;
+    let mut used = Vec::new();
+    used.try_reserve_exact(n)?;
+    used.resize(n, false);
+    for &i in &part.indices {
+        *used.get_mut(i as usize).context("water Base index")? = true;
+    }
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(n)?;
+    for (i, v) in part.vertices.iter().enumerate() {
+        if used[i] {
+            entries.push((
+                [
+                    v.position[0].to_bits(),
+                    v.position[1].to_bits(),
+                    v.position[2].to_bits(),
+                    v.scalar.to_bits(),
+                ],
+                i,
+            ));
+        }
+    }
+    let comparisons = std::cell::Cell::new(0_u64);
+    entries.sort_unstable_by(|a, b| {
+        comparisons.set(comparisons.get() + 1);
+        a.0.cmp(&b.0)
+    });
+    m.work(comparisons.get() + part.indices.len() as u64 + n as u64 * 3)?;
+    let count =
+        entries.windows(2).filter(|p| p[0].0 != p[1].0).count() + usize::from(!entries.is_empty());
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(count)?;
+    let mut remap = Vec::new();
+    remap.try_reserve_exact(n)?;
+    remap.resize(n, 0_u32);
+    let mut last = None;
+    let mut id = 0;
+    for (key, old) in entries {
+        if last != Some(key) {
+            id = vertices.len().try_into()?;
+            vertices.push(part.vertices[old]);
+            last = Some(key);
+        }
+        remap[old] = id;
+    }
+    for i in &mut part.indices {
+        *i = remap[*i as usize];
+    }
+    part.vertices = vertices;
+    Ok(())
+}
+pub fn prepare(
+    world: &Arc<World>,
+    chunks: &Arc<Vec<Chunk>>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    let d = &world.tiles[0].metadata;
+    ensure!(
+        d.areas.get("water").is_some_and(|p| !p.is_empty()) && d.magistrala.is_empty(),
+        "water complete weir/refinement-box recipe unavailable"
+    );
+    let mut out = prepare_profile(world, digest, budget, cancel, true)?;
+    let mut m = Meter {
+        budget,
+        stats: out.stats,
+        cancel,
+        external: out.retained_bytes(),
+    };
+    let [x0, y0, x1, y1] = d.r#box;
+    let base_polygon = vec![vec![vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]];
+    let mut temp = Prepared {
+        world: Arc::downgrade(world),
+        tile: out.tile,
+        source_digest: digest,
+        parts: Vec::new(),
+        stats: super::Stats::default(),
+        pair: None,
+    };
+    finish(
+        &mut temp,
+        geometry::polygons(&base_polygon)?,
+        Kind::Open,
+        world,
+        false,
+        &mut m,
+        true,
+    )
+    .context("water actual Source Base preparation")?;
+    let mut base = temp.parts.pop().context("water actual Source Base")?;
+    for v in &mut base.vertices {
+        v.scalar = 0.;
+    }
+    let full_base_vertices = base.vertices.len();
+    let full_base_indices = base.indices.len();
+    m.external = 0;
+    m.phase(
+        out.retained_bytes()
+            + base.retained_bytes()
+            + full_base_vertices * 32
+            + full_base_indices * 8,
+    )?;
+    let mut input = g::Geometry {
+        positions: Vec::new(),
+        indices: std::mem::take(&mut base.indices)
+            .into_iter()
+            .map(|i| i as usize)
+            .collect(),
+        extra: Some(Vec::new()),
+    };
+    m.phase(
+        out.retained_bytes()
+            + base.retained_bytes()
+            + full_base_vertices * 32
+            + full_base_indices * 8,
+    )?;
+    input.positions.try_reserve_exact(full_base_vertices)?;
+    input
+        .extra
+        .as_mut()
+        .unwrap()
+        .try_reserve_exact(full_base_vertices)?;
+    for v in &base.vertices {
+        input
+            .positions
+            .push([f64::from(v.position[0]), 0., f64::from(v.position[2])]);
+        input.extra.as_mut().unwrap().push(f64::from(v.position[1]));
+    }
+    let fixed = out.retained_bytes() + base.retained_bytes();
+    let limits = g::Limits {
+        vertices: 131072,
+        indices: 786432,
+        bytes: m
+            .budget
+            .preparation_bytes
+            .checked_sub(fixed)
+            .context("water Source Base clip overlap")?,
+        work: WORK
+            .checked_sub(m.stats.work)
+            .context("water Source Base clip work")?,
+    };
+    let cut = kernel(g::prepare_cut(
+        g::Prepared {
+            geometry: input,
+            work: 0,
+            peak_bytes: 0,
+            passes: 0,
+        },
+        d.areas.get("water").unwrap().clone(),
+        &mut Wet(d.areas.get("water").unwrap()),
+        limits,
+    ))
+    .context("water shared-vertex Source Base outline clip")?;
+    m.work(cut.prepared.work)?;
+    m.phase(fixed + cut.prepared.peak_bytes)?;
+    let source_boundary_vertices = cut
+        .prepared
+        .geometry
+        .positions
+        .len()
+        .saturating_sub(full_base_vertices);
+    let g = cut.prepared.geometry;
+    let extra = g.extra.as_ref().context("actual Source Base heights")?;
+    m.phase(
+        fixed
+            + g.positions.capacity() * 24
+            + g.indices.capacity() * 8
+            + extra.capacity() * 8
+            + cut.sides.capacity()
+            + g.positions.len() * 16
+            + g.indices.len() * 4,
+    )?;
+    base.vertices.clear();
+    base.vertices.try_reserve_exact(g.positions.len())?;
+    for (p, h) in g.positions.iter().zip(extra) {
+        base.vertices.push(Vertex {
+            position: [p[0] as f32, *h as f32, p[2] as f32],
+            scalar: 0.,
+        });
+    }
+    base.indices.try_reserve_exact(g.indices.len())?;
+    for tri in g.indices.as_chunks::<3>().0 {
+        m.work(4)?;
+        ensure!(
+            tri.iter().all(|&i| cut.sides[i] == cut.sides[tri[0]]),
+            "water complete Source Base side"
+        );
+        if cut.sides[tri[0]] == 1 {
+            base.indices.extend(tri.map(|i| i as u32));
+        }
+    }
+    drop(g);
+    m.phase(out.retained_bytes() + base.retained_bytes() + base.indices.len() * 4)?;
+    base.indices = base.indices.into_boxed_slice().into_vec();
+    compact(&mut base, out.retained_bytes(), &mut m)?;
+    let sliced = slice(
+        chunks,
+        d.areas.get("water").unwrap(),
+        false,
+        out.retained_bytes() + base.retained_bytes(),
+        &mut m,
+    )
+    .context("water original Page footprint clip")?;
+    let stats = Stats {
+        full_base_vertices,
+        full_base_indices,
+        kept_triangles: sliced
+            .kept
+            .iter()
+            .map(|p| p.original_count.map_or(p.indices.len(), |n| n as usize) / 3)
+            .sum(),
+        boundary_vertices: sliced.boundary.iter().map(|p| p.vertices.len()).sum(),
+        source_boundary_vertices,
+        native_water_triangles: sliced.dropped,
+        retained_bytes: 0,
+    };
+    let mut pair = Pair {
+        chunks: Arc::downgrade(chunks),
+        kept: sliced.kept,
+        boundary: sliced.boundary,
+        base,
+        stats,
+        depth_front: d.structures.iter().any(|s| s.level < 0),
+    };
+    pair.stats.retained_bytes = pair.retained_bytes();
+    out.pair = Some(Box::new(pair));
+    m.phase(out.retained_bytes())?;
+    ensure!(
+        out.retained_bytes() <= budget.retained_bytes,
+        "water complete pair SourceAux limit: {} > {}",
+        out.retained_bytes(),
+        budget.retained_bytes
+    );
+    out.stats.work = m.stats.work;
+    out.stats.preparation_peak = m.stats.preparation_peak;
+    out.stats.retained_bytes = out.retained_bytes();
+    ensure!(!cancel(), "water pair cancelled");
+    Ok(out)
+}

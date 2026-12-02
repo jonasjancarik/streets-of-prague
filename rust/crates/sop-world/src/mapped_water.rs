@@ -12,6 +12,7 @@ use std::{
     sync::{Arc, Weak},
 };
 mod geometry;
+pub mod weir;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[repr(u8)]
 pub enum Kind {
@@ -61,8 +62,12 @@ pub struct Prepared {
     pub source_digest: [u8; 32],
     pub parts: Vec<Part>,
     pub stats: Stats,
+    pub(crate) pair: Option<Box<weir::Pair>>,
 }
 impl Prepared {
+    pub fn pair(&self) -> Option<&weir::Pair> {
+        self.pair.as_deref()
+    }
     pub fn map_id(&self) -> Option<usize> {
         self.world.upgrade().map(|w| Arc::as_ptr(&w.index) as usize)
     }
@@ -81,9 +86,11 @@ impl Prepared {
             + 2 * size_of::<usize>()
             + self.parts.capacity() * size_of::<Part>()
             + self.parts.iter().map(Part::retained_bytes).sum::<usize>()
+            + self.pair.as_ref().map_or(0, |p| p.retained_bytes())
     }
     pub fn gpu_bytes(&self) -> usize {
-        self.parts.iter().map(Part::gpu_bytes).sum()
+        self.parts.iter().map(Part::gpu_bytes).sum::<usize>()
+            + self.pair.as_ref().map_or(0, |p| p.gpu_bytes())
     }
 }
 pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
@@ -184,6 +191,7 @@ fn finish(
     world: &World,
     afloat: bool,
     m: &mut Meter<'_>,
+    worker_recipe: bool,
 ) -> Result<()> {
     if mesh.indices.is_empty() {
         return Ok(());
@@ -200,10 +208,19 @@ fn finish(
         }
     }
     let d = &world.tiles[0].metadata;
+    if worker_recipe {
+        m.work(world.tiles[0].grid.labels.as_ref().map_or(0, Vec::len) as u64)?;
+    }
     let mut source = Source {
         world,
         sides: crate::steps::Sides::new(
-            d.terraces.as_deref(),
+            if worker_recipe {
+                world
+                    .water_has_labels()
+                    .then(|| d.terraces.as_deref().unwrap_or(&[]))
+            } else {
+                d.terraces.as_deref()
+            },
             d.areas.get("water").map_or(&[], Vec::as_slice),
         ),
         cancel: m.cancel,
@@ -223,7 +240,11 @@ fn finish(
         mesh,
         g::RefinementSettings {
             bend: g::BendSettings {
-                fine: 2.,
+                fine: if worker_recipe {
+                    world.water_refinement()
+                } else {
+                    2.
+                },
                 flat: 8.,
                 road_boxes: None,
                 has_sides: source.sides.is_some(),
@@ -304,6 +325,15 @@ pub fn prepare(
     budget: Budget,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
+    prepare_profile(world, digest, budget, cancel, false)
+}
+fn prepare_profile(
+    world: &Arc<World>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+    worker_recipe: bool,
+) -> Result<Prepared> {
     ensure!(
         world.tiles.len() == 1
             && budget.preparation_bytes <= PREPARATION_BYTES
@@ -346,6 +376,7 @@ pub fn prepare(
         source_digest: digest,
         parts: Vec::new(),
         stats: Stats::default(),
+        pair: None,
     };
     for quiet in [false, true] {
         let polys = water
@@ -374,6 +405,7 @@ pub fn prepare(
             world,
             true,
             &mut m,
+            worker_recipe,
         )?;
         m.external -= extra;
     }
@@ -384,6 +416,7 @@ pub fn prepare(
         world,
         true,
         &mut m,
+        worker_recipe,
     )?;
     let outlines = geometry::outlines(water, d.r#box);
     let outline_bytes = lines_bytes(&outlines);
@@ -396,6 +429,7 @@ pub fn prepare(
         world,
         false,
         &mut m,
+        worker_recipe,
     )?;
     m.external -= outline_bytes;
     drop(outlines);
@@ -406,6 +440,7 @@ pub fn prepare(
         world,
         false,
         &mut m,
+        worker_recipe,
     )?;
     let foam = d
         .weirs
@@ -422,6 +457,7 @@ pub fn prepare(
         world,
         false,
         &mut m,
+        worker_recipe,
     )?;
     m.external -= foam_bytes;
     drop(foam);
@@ -488,3 +524,6 @@ fn lay(part: &mut Part, world: &World, prior: usize, m: &mut Meter<'_>) -> Resul
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod weir_preflight;

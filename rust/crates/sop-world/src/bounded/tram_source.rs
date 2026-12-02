@@ -1,6 +1,9 @@
 //! Borrowed existing support inputs for cold Source tram presentation.
 use super::World;
 impl World {
+    pub(crate) fn water_has_labels(&self)->bool { self.tiles[0].grid.labels.as_ref().is_some_and(|p|p.iter().any(|&v|v>0)) }
+    /// Actual Source tileWorker recipe: only TIN uses quality fine2.
+    pub(crate) fn water_refinement(&self) -> f64 { if self.tin.is_some() {2.} else {8.} }
     /// Source builtGround's T is its genuine groundAt input, before kerb depth
     /// or presentation lift. Its bridge H wrapper uses T only for NaN samples.
     pub(crate) fn deck_terrain(&self, x: f64, y: f64) -> f64 {

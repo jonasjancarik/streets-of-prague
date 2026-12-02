@@ -73,6 +73,7 @@ struct Row {
     attempted: bool,
     ready: Option<Arc<Prepared>>,
     cpu: usize,
+    cpu_meta: usize,
     gpu: Option<Upload>,
     error: Option<String>,
     gpu_error: Option<String>,
@@ -81,6 +82,7 @@ pub struct Work<R> {
     key: Key,
     seen: Seen,
     world: Arc<World>,
+    chunks: Arc<Vec<Chunk>>,
     cancel: Arc<AtomicBool>,
     permit: R,
 }
@@ -99,12 +101,14 @@ impl<R> Work<R> {
             key,
             seen,
             world,
+            chunks,
             cancel,
             permit,
         } = self;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            mapped_water::prepare(
+            mapped_water::weir::prepare(
                 &world,
+                &chunks,
                 seen.digest,
                 mapped_water::Budget {
                     preparation_bytes: mapped_water::PREPARATION_BYTES,
@@ -116,6 +120,7 @@ impl<R> Work<R> {
             .map_err(message)
         }))
         .unwrap_or_else(|_| Err("water worker panicked".into()));
+        drop(chunks);
         drop(world);
         Finished {
             key,
@@ -199,6 +204,7 @@ impl State {
                 );
             }
             r.cpu = 0;
+            r.cpu_meta = 0;
         }
         r.ready = None;
         Ok(())
@@ -261,12 +267,13 @@ impl State {
             if self.rows.capacity() < ROWS {
                 self.rows.try_reserve_exact(ROWS - self.rows.len())?;
             }
-            let error=(!m.weirs.is_empty()).then(||"Source weir street/overhead depth pairing pending; complete tile water family refused".to_owned());
+            let error = None;
             self.rows.push(Row {
                 seen: Seen::new(r.ticket, p),
                 attempted: error.is_some(),
                 ready: None,
                 cpu: 0,
+                cpu_meta: 0,
                 gpu: None,
                 error,
                 gpu_error: None,
@@ -296,7 +303,8 @@ impl State {
             .context("water live payload")?;
         let bytes = p
             .ground_world_pin_bytes()
-            .checked_add(mapped_water::PREPARATION_BYTES)
+            .checked_add(p.ground_chunks_pin_bytes())
+            .and_then(|b| b.checked_add(mapped_water::PREPARATION_BYTES))
             .context("water actual worker overlap")?;
         let Some(permit) = cache.reserve_temporary_cpu(bytes) else {
             self.backpressure = Some("shared CPU budget including actual cook reservation");
@@ -314,6 +322,7 @@ impl State {
         };
         let seen = r.seen.clone();
         let world = p.world.clone();
+        let chunks = p.chunks.clone();
         r.attempted = true;
         self.serial = serial;
         self.pending = Some(Pending {
@@ -325,6 +334,7 @@ impl State {
             key,
             seen,
             world,
+            chunks,
             cancel,
             permit,
         }))
@@ -353,7 +363,8 @@ impl State {
         match done.result {
             Ok(p) => {
                 ensure!(
-                    p.retained_bytes() <= mapped_water::OUTPUT_BYTES,
+                    p.retained_bytes() <= mapped_water::OUTPUT_BYTES
+                        && p.pair().is_some_and(|pair| pair.matches(&r.seen.chunks)),
                     "water SourceAux output bound"
                 );
                 if !cache.add_fine_cpu_bytes(r.seen.ticket, p.retained_bytes()) {
@@ -416,6 +427,26 @@ impl State {
                 self.backpressure = Some("shared GPU budget");
                 break;
             }
+            let meta = renderer.mapped_water_upload_cpu_bytes(bank);
+            let new_meta = r.cpu_meta == 0;
+            if new_meta {
+                if r.cpu
+                    .checked_add(meta)
+                    .is_none_or(|b| b > mapped_water::OUTPUT_BYTES)
+                    || !cache.add_fine_cpu_bytes(r.seen.ticket, meta)
+                {
+                    ensure!(
+                        cache.release_fine_gpu_bytes(r.seen.ticket, bytes),
+                        "water metadata refusal rollback"
+                    );
+                    r.gpu_error =
+                        Some("complete water SourceAux including GPU metadata unavailable".into());
+                    continue;
+                }
+                r.cpu += meta;
+                r.cpu_meta = meta;
+            }
+            ensure!(meta <= r.cpu_meta, "water GPU metadata reservation changed");
             match renderer.install_mapped_water(r.seen.ticket, bank) {
                 Ok(u) => {
                     r.gpu = Some(u);
@@ -426,6 +457,14 @@ impl State {
                         cache.release_fine_gpu_bytes(r.seen.ticket, bytes),
                         "water failed upload release"
                     );
+                    if new_meta {
+                        ensure!(
+                            cache.release_fine_cpu_bytes(r.seen.ticket, r.cpu_meta),
+                            "water failed metadata release"
+                        );
+                        r.cpu -= r.cpu_meta;
+                        r.cpu_meta = 0;
+                    }
                     r.gpu_error = Some(message(e));
                 }
             }
@@ -433,7 +472,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"aux_limit":mapped_water::OUTPUT_BYTES,"cpu_bytes":self.rows.iter().map(|r|r.cpu).sum::<usize>(),"backpressure":self.backpressure,"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.seen.ticket,"source_digest":r.seen.digest,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"cpu_bytes":r.cpu,"gpu_bytes":r.gpu.as_ref().map_or(0,Upload::bytes),"stats":r.ready.as_ref().map(|p|p.stats),"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>()})
+        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"aux_limit":mapped_water::OUTPUT_BYTES,"cpu_bytes":self.rows.iter().map(|r|r.cpu).sum::<usize>(),"backpressure":self.backpressure,"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.seen.ticket,"source_digest":r.seen.digest,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"cpu_bytes":r.cpu,"gpu_cpu_metadata_reserved":r.cpu_meta,"pair":r.ready.as_ref().and_then(|p|p.pair()).map(|p|p.stats),"gpu_bytes":r.gpu.as_ref().map_or(0,Upload::bytes),"stats":r.ready.as_ref().map(|p|p.stats),"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

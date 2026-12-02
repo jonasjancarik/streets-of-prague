@@ -90,6 +90,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     base: [wgpu::RenderPipeline; 2],
+    picture_base:wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
     binds: Vec<wgpu::BindGroup>,
     season: wgpu::Buffer,
@@ -118,6 +119,7 @@ impl Ready {
         p.set_pipeline(&self.base[usize::from(double)]);
         p.set_bind_group(1, &self.binds[0], &[]);
     }
+    pub(crate) fn bind_picture_base<'a>(&'a self,p:&mut wgpu::RenderPass<'a>){p.set_pipeline(&self.picture_base);p.set_bind_group(1,&self.binds[0],&[]);}
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
@@ -378,7 +380,7 @@ impl crate::Renderer {
         }
         let compact = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
         let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let build = |base: bool, double: bool| {
+        let build = |base: bool, double: bool, picture: bool| {
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("Source land base/ordered overlay"),
@@ -416,7 +418,7 @@ impl crate::Renderer {
                         depth_write_enabled: Some(base),
                         depth_compare: Some(wgpu::CompareFunction::LessEqual),
                         stencil: Default::default(),
-                        bias: if base {
+                        bias: if base || picture {
                             Default::default()
                         } else {
                             wgpu::DepthBiasState {
@@ -434,8 +436,9 @@ impl crate::Renderer {
                     cache: None,
                 })
         };
-        let base = [build(true, false), build(true, true)];
-        let pipeline = build(false, true);
+        let base = [build(true, false,false), build(true, true,false)];
+        let picture_base=build(false,true,true);
+        let pipeline = build(false, true,false);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -455,7 +458,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
-            base,
+            base,picture_base,
             pipeline,
             binds,
             season,
@@ -477,7 +480,7 @@ impl crate::Renderer {
             land_expected: None,
             land_source: false,
             fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,
+            ready: false,water_chunks:None,
         });
         ensure!(!page.ready, "land expectation on committed page");
         let n = bank.map_or(0, |p| p.parts.len());

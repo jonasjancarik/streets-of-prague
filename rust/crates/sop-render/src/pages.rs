@@ -11,6 +11,7 @@ pub(super) struct Page {
     pub chunks: Vec<GpuChunk>,
     pub stone: Vec<crate::native_stone::GpuStoneChunk>,
     pub ready: bool,
+    pub water_chunks:Option<std::sync::Weak<Vec<Chunk>>>,
     pub land:Vec<crate::land_use::GpuPart>,
     pub land_expected:Option<usize>,
     pub land_source:bool,
@@ -74,6 +75,14 @@ impl Page {
     }
 }
 impl Renderer {
+    /// Stamp the exact immutable input before its first normal GPU chunk.
+    pub fn expect_water_ground_owner(&mut self,ticket:Ticket,chunks:&std::sync::Arc<Vec<Chunk>>)->anyhow::Result<()> {
+        let page=self.pages.get_mut(&ticket).ok_or_else(||anyhow::anyhow!("water Page expectation order"))?;
+        let weak=std::sync::Arc::downgrade(chunks);
+        if let Some(old)=&page.water_chunks {anyhow::ensure!(old.ptr_eq(&weak),"water Page ChunkArc changed");}
+        else {anyhow::ensure!(!page.ready&&page.chunks.is_empty(),"water owner must precede GPU chunks");page.water_chunks=Some(weak);}
+        Ok(())
+    }
     pub fn world_material_chunks(&self) -> [usize; 10] {
         let mut counts = [0; 10];
         for c in self
@@ -236,7 +245,7 @@ impl Renderer {
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
             stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,
+            ready: false,water_chunks:None,
         });
         page.chunks.push(GpuChunk {
             vertices,
@@ -361,7 +370,7 @@ impl Renderer {
             .or_insert(Page {
                 chunks: Vec::new(),
                 stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,
+                ready: false,water_chunks:None,
             })
             .stone
             .push(ready);
@@ -384,7 +393,7 @@ impl Renderer {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
                 stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,
+                ready: false,water_chunks:None,
             });
         }
         let page = self
@@ -410,7 +419,7 @@ mod tests {
         let mut p = Page {
             chunks: Vec::new(),
             stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,
+            ready: false,water_chunks:None,
         };
         assert!(p.commit(1, 0).is_err());
         assert!(!p.ready);

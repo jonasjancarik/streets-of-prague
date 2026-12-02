@@ -1,5 +1,6 @@
 //! Retained genuine mapped-water picture bank; no gameplay water owner.
 pub mod assets;
+mod pair;
 use anyhow::{Context, Result};
 pub fn shader() -> Result<String> {
     let source = crate::native_asphalt::shader()?;
@@ -137,6 +138,7 @@ struct Overlay {
     ticket: Ticket,
     bank: Weak<Prepared>,
     parts: Vec<GpuPart>,
+    pair: Option<Box<pair::GpuPair>>,
 }
 pub(crate) struct Ready {
     owner: Arc<()>,
@@ -144,6 +146,7 @@ pub(crate) struct Ready {
     samples: u32,
     source: Weak<assets::Prepared>,
     pipelines: [wgpu::RenderPipeline; 2],
+    depth: [wgpu::RenderPipeline; 2],
     asphalt: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
     frame: wgpu::Buffer,
@@ -177,6 +180,7 @@ impl Ready {
         pages: &'a std::collections::BTreeMap<Ticket, crate::pages::Page>,
         camera: [[f32; 4]; 4],
         input: Input,
+        paired: bool,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         // Source opaque ground layers precede its transparent shoreline skirts.
@@ -189,6 +193,14 @@ impl Ready {
                     continue;
                 };
                 if bank.map_id() != Some(input.map) {
+                    continue;
+                }
+                if bank.pair().is_some()
+                    && (!paired
+                        || self
+                            .active_pair(o.ticket, pages.get(&o.ticket).unwrap(), input)
+                            .is_none())
+                {
                     continue;
                 }
                 for part in &o.parts {
@@ -208,6 +220,8 @@ impl Ready {
                     stats.mapped_water_open_draws += u64::from(part.kind == Kind::Open);
                     stats.mapped_water_quiet_draws += u64::from(part.kind == Kind::Quiet);
                     stats.mapped_water_shore_draws += u64::from(shade);
+                    stats.mapped_water_weir_draws += u64::from(part.kind == Kind::Weir);
+                    stats.mapped_water_foam_draws += u64::from(part.kind == Kind::WeirFoam);
                     stats.mapped_water_indices += u64::from(part.count);
                     stats.triangles += u64::from(part.count) / 3;
                 }
@@ -228,7 +242,10 @@ impl crate::Renderer {
                 + r.overlays.capacity() * std::mem::size_of::<Overlay>()
                 + r.overlays
                     .iter()
-                    .map(|o| o.parts.capacity() * std::mem::size_of::<GpuPart>())
+                    .map(|o| {
+                        o.parts.capacity() * std::mem::size_of::<GpuPart>()
+                            + o.pair.as_ref().map_or(0, |p| p.cpu_bytes())
+                    })
                     .sum::<usize>()
         })
     }
@@ -244,6 +261,11 @@ impl crate::Renderer {
                     .iter()
                     .flat_map(|o| &o.parts)
                     .map(GpuPart::bytes)
+                    .sum::<u64>()
+                + r.overlays
+                    .iter()
+                    .filter_map(|o| o.pair.as_ref())
+                    .map(|p| p.bytes())
                     .sum::<u64>()
         })
     }
@@ -422,6 +444,50 @@ impl crate::Renderer {
                     cache: None,
                 })
         });
+        let depth = [false, true].map(|front| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Source Base minus0.3 street depth, exact paired water"),
+                    layout: Some(&pl),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_water_depth"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: 16,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_water_depth"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: crate::source_scene::SCENE_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::empty(),
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: front.then_some(wgpu::Face::Back),
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        });
         let asphalt_bind = asphalt.bind.clone();
         let v = validation.pop();
         let o = oom.pop();
@@ -438,6 +504,7 @@ impl crate::Renderer {
             samples,
             source: Arc::downgrade(source),
             pipelines,
+            depth,
             asphalt: asphalt_bind,
             layout,
             frame,
@@ -461,16 +528,46 @@ impl crate::Renderer {
                 && bank.map_id().is_some(),
             "water actual committed Page/World"
         );
+        {
+            let pair = bank.pair().context("water Source Base pair missing")?;
+            let page = self.pages.get(&ticket).unwrap();
+            ensure!(
+                page.land_source
+                    && self.land_use.is_some()
+                    && page.water_chunks.as_ref().is_some_and(|p| pair.matches(p)),
+                "water actual paired Page/ChunkArc/land source"
+            );
+            for k in &pair.kept {
+                let c = page
+                    .chunks
+                    .get(k.chunk)
+                    .context("water Page chunk ordinal")?;
+                ensure!(
+                    c.role == sop_world::render_roles::Role::GroundBase
+                        && k.original_count
+                            .is_none_or(|n| n == c.count && k.indices.is_empty())
+                        && k.indices
+                            .iter()
+                            .all(|&i| (i as u64) * 44 < c.vertices.size()),
+                    "water exact kept indices"
+                );
+            }
+            for p in &pair.boundary {
+                ensure!(
+                    page.chunks
+                        .get(p.chunk)
+                        .is_some_and(|c| c.role == sop_world::render_roles::Role::GroundBase)
+                        && p.vertices.len().is_multiple_of(3)
+                        && p.vertices
+                            .iter()
+                            .all(|v| v.position.into_iter().all(f32::is_finite)),
+                    "water actual boundary cohort"
+                );
+            }
+            validate(&pair.base)?;
+        }
         ensure!(
-            bank.stats.weirs == 0
-                && bank
-                    .parts
-                    .iter()
-                    .all(|p| !matches!(p.kind, Kind::Weir | Kind::WeirFoam)),
-            "water Source weir view-depth pairing pending"
-        );
-        ensure!(
-            bank.parts.len() <= 4
+            bank.parts.len() <= 6
                 && bank.retained_bytes() <= sop_world::mapped_water::OUTPUT_BYTES
                 && !r.overlays.iter().any(|o| o.ticket == ticket),
             "water complete bounded tile/unique upload"
@@ -478,7 +575,7 @@ impl crate::Renderer {
         for p in &bank.parts {
             validate(p)?;
         }
-        Ok(bank.gpu_bytes() + bank.parts.len() * 16)
+        Ok(bank.gpu_bytes() + bank.parts.len() * 16 + usize::from(bank.pair().is_some()) * 16)
     }
     pub fn install_mapped_water(&mut self, ticket: Ticket, bank: &Arc<Prepared>) -> Result<Upload> {
         let expected = self.can_install_mapped_water(ticket, bank)?;
@@ -536,6 +633,11 @@ impl crate::Renderer {
                 kind: p.kind,
             });
         }
+        let pair = bank
+            .pair()
+            .map(|p| pair::GpuPair::upload(self, self.mapped_water.as_ref().unwrap(), p))
+            .transpose()?
+            .map(Box::new);
         self.poll_device_loss()?;
         let r = self.mapped_water.as_mut().unwrap();
         ensure!(r.overlays.len() < 49, "water tile GPU bound");
@@ -544,6 +646,7 @@ impl crate::Renderer {
             ticket,
             bank: Arc::downgrade(bank),
             parts,
+            pair,
         });
         Ok(Upload {
             ticket,

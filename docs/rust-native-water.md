@@ -1,20 +1,21 @@
-# Native mapped water: non-weir river and pools
+# Native mapped water: paired river, pools and weirs
 
 This bounded presentation slice adds actual Source open water, complete quiet
 pools, shoreline alpha skirts and quay rims. It does not change water queries,
-swimming, terrain, support, colliders or the R1 source receipt. Weir-bearing tiles
-are explicitly unavailable as a whole family; scene/model/lamp reflections and
+swimming, terrain, support, colliders or the R1 source receipt. The corrected
+optional bank pairs actual Source Base depth/colour with every water tile,
+including weirs; scene/model/lamp reflections and
 whole-city appearance remain unfinished. Device and visible acceptance are
 separate from the CPU checks below.
 
 ## Source inputs and picture
 
-`mapped_water::prepare` consumes the actual immutable tile World and its digest.
+`mapped_water::weir::prepare` consumes the actual immutable tile World, ChunkArc and digest.
 It follows `ground.ts`: `splitQuietWater` (complete inset 0.04 m and area at most
-3000 m²), actual polygon triangulation, existing native 2/8 m cold subdivision
+3000 m²), actual polygon triangulation, the actual worker fine8 lattice / fine2 TIN recipe, flat8
 and 2 m boundary conformity, afloat Label(1) height and genuine kerb-depth
-sampling. This native subdivision is not exact Source worker topology: the real
-worker uses fine8 for lattice input, and quality fine2 only for TIN. Shore skirts
+sampling. The earlier raw API remains available for diagnostic compatibility;
+the runtime uses the qualified worker-recipe paired producer. Shore skirts
 are the actual six-metre alpha geometry; outlines omit tile-border segments
 within 0.05 m. Quay rims retain the Source 0.9 m strip and real post-finish laying.
 The 16-byte vertex carries position and shore alpha or the actual laying angle.
@@ -100,12 +101,10 @@ prepare the genuine Source outline/label receipt and pair it atomically with
 water before replacing any existing GroundBase depth behavior. A blanket
 footprint hole or guessed lift is not an equivalent substitute.
 
-The current integrated runtime therefore still **refuses every weir-bearing
-tile's whole water bank**, before work and again before GPU upload. Source weir
-CPU geometry remains diagnostic only. Original native Base remains intact on
-refusal, cancellation and reset. The follow-on paired producer/owner and its
-complete resource/admission proof remain pending. No support/IR change is
-implied by the corrected render-input finding.
+Before the paired correction, the integrated runtime **refused every
+weir-bearing tile's whole water bank**, before work and again before GPU upload. That historical refusal and its evidence remain preserved. The complete pair
+below now supplies the required render input; original Base remains the intact
+fallback on refusal, cancellation and reset. No support/IR change is implied.
 
 ## Practical ordinary scenario
 
@@ -122,7 +121,7 @@ That current native Foot anchor is not a full Source stock-geography parity clai
 The player walks ordinary actual graph paths to the Home quiet pool and the
 level-one Most Legií footway. The pool is at `[-76.91,-286.225]`; its real nearby
 footway is `1295555725>1295555742>0`. The bridge approach uses actual
-`2570781804>2570781805>0`, looking at genuine river `[110,-48]`. Native support,
+`2570781804>2570781805>0`, looking at genuine same-side river `[110,15]`. Native support,
 solid/cell and water/deck separation are checked before pictures. Eye/TPV and
 normal 100 m overhead views cover each; existing ordinary Weather controls add
 Rain, then GPU recreation retains the same Source water owner. The route returns
@@ -182,3 +181,79 @@ is missing. The owner is extending the exact paired Base/kept-boundary fix to
 ordinary pools and river as well as weirs. Original Page fallback, actual
 building/bridge depth, unchanged terrain/support IR and existing budgets must
 remain intact. Runtime PASS is preserved separately from this visible failure.
+
+## Corrected paired Base/water publication
+
+The 6276 runtime-PASS/visual-FAIL above is not relabeled. Both ordinary water
+and weirs now require one complete pair before the original Page draw is changed.
+The producer runs the genuine worker Base recipe with actual labels/terraces
+and water outlines. It clips that actual packed Base to the visible water
+footprint, retaining its real piecewise-linear heights. This is separate from
+terrace-water label outlines, which may differ. Native ground outside the
+footprint retains original attributes, barycentrically clipped only at actual
+boundaries. Wholly unchanged chunks reuse the exact original Page index buffer
+and one original draw; partial chunks own kept indices and 44-byte boundaries.
+No height query, constant offset, support surface or IR is substituted.
+
+The Base picture uses actual BASE colour and shared land/weather resources,
+normal depth test, DoubleSide and no depth write. Only the existing real street
+predicate emits its Source -0.3 m depth geometry; normal overhead and Photo's
+non-street picture emit no ground-depth pass. Actual negative-level tiles retain
+the Source FrontSide depth distinction. Building/bridge/deck depth is unchanged.
+There is no global frag_depth, Always test, terrain hole or global culling change.
+
+The pair stamps the exact ChunkArc before Page upload. Water and override become
+visible together only while the matching committed Page, Weak World, digest,
+ticket and Renderer owner remain current. Missing/refused/stale/reset banks use
+the untouched original Base, with no water from that incomplete pair. Existing
+replacement hooks release the old exact pair before base totals/owners change;
+CPU survives GPU reset and is reuploaded under the new owner. GPU-side retained
+metadata is additionally reserved against the same 1 MiB SourceAux allowance
+before upload, then released on failure/retirement with that exact bank.
+
+Final one-pass actual-data check covers ALL21 small-map water tiles plus actual
+R1 Home/neighbor with the directed fine cache and requested standing/land/fence/
+tram profile. Source96, cache768, preparation32 and work10M caps are unchanged.
+
+| Tile/profile | Existing base packet B | Water + pair CPU B | GPU geometry B | Work | Preparation B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Home ordinary | 123155832 | 626860 | 615212 | 6787033 | 6722432 |
+| Home R1 | 96387910 | 684244 | 671804 | 7077815 | 6722432 |
+| Neighbor ordinary | 126905305 | 958076 | 946156 | 9103087 | 7390666 |
+| Neighbor R1 | 100427771 | 1011164 | 998956 | 9433040 | 7532890 |
+| Weir3_3 | 1438665 | 720664 | 717496 | 5531512 | 3711060 |
+| Weir4_0 | 12280758 | 841712 | 831560 | 6541274 | 3857772 |
+| Weir4_3 | 10066567 | 403964 | 395756 | 3250627 | 2991096 |
+
+Geometry figures exclude the small actual GPU layer uniforms; CPU figures precede
+the separately checked GPU-wrapper metadata charge. Prior10M work refusals and
+neighbor1122920B retained refusal remain local evidence. The final implementation
+avoids recopying boundary-disjoint faces, retains shared original Base vertex
+identities while clipping, removes unused index capacity, and reuses wholly
+unchanged Page buffers. It drops no faces and introduces no quantization/tolerance
+relaxation; exact16-byte equality alone compacts identical Source Base vertices.
+
+The ordinary river/pool observer requires paired Source Base draw proof and
+mode-correct depth counters, and aims from the existing north Legii footway at
+the same-side river rather than across its carriageway. Optional short scenario:
+
+    node scripts/rust-water-smoke.mjs --binary=ABSOLUTE_FROZEN_EXE --weir-check
+
+This starts at real dry4_0 [515,-452], retains actual native cold Hatch geography,
+creates/validates the same genuine clock-only noon save, then walks about14m along
+authored footway1467701353>1467701357>0 toward [504,-438.26] on the actual weir.
+Seventeen genuine World support/cell/water samples qualify the cold Foot/Hatch
+union offline; the scenario resamples actual runtime clearance/body corners.
+Eye/TPV/normal100m top, ordinary Rain and recreated GPU views must show the real
+weir and Source Base pair. The existing river/pool route remains a separate full
+ordinary path, with no actor patch, injected water or traversal claim from this
+short diagnostic. All new images still require Root's serialized visual review.
+
+Paired handoff checks on the compatible2eba07e0 union: actual21+2 packet probe
+passes (5.31s); actual Native cancel/ack/stale/retry/weir/replace/reset/Weak-retire
+carrier passes (0.17s); water and land shaders validate with Naga (2 checks).
+Strict Clippy passes for changed World/Render libraries (20.05s) and the affected
+Native water carrier with rapier-physics (15.44s). Observer syntax, Source-data/
+launch-group self-check and diff whitespace check pass. Canonical atlas and
+packaging closure are unchanged; their earlier focused checks are reused.
+Root owns the one final merged all-target strict/release/Wasm and GPU review.
