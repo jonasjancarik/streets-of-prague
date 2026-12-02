@@ -352,6 +352,7 @@ fn actual_traffic_bus_cabin_absence_keeps_source_fallbacks_and_player_gate_close
   let spec=serde_json::to_value(p.spec).unwrap();assert!(spec.get("cabin").is_none());
   assert_eq!(serde_json::from_value::<vehicle::PhysicalSpec>(spec).unwrap().cabin,None);
   let mut c=Car::from_profile(p,0.,0.,0.).unwrap();
+  assert!(vehicle::matches_car(&c));
   assert!(!sop_core::traffic::CityVehicle::supported_player_four_wheel(&c));
   let shape=c.dimensions();let capsule=sop_core::person_contact::Capsule::from_car(&c,Some(0.)).unwrap();
   assert_eq!(capsule.top_at([shape.length/2.,0.]).unwrap(),shape.height);

@@ -222,7 +222,7 @@ pub fn profiles() -> impl Iterator<Item = Profile> {
 /// Live physics/presentation admission must not allocate variant or door storage.
 pub fn matches_car(car: &crate::driving::Car) -> bool {
     let Some(c) = car.four_wheel() else { return false };
-    CATALOG.iter().any(|r| {
+    CATALOG.iter().chain(BUS_CATALOG.iter()).any(|r| {
         r.class == c.class
             && r.body_style == c.body_style
             && r.variant.map(|v| v.0) == c.variant.as_ref().map(|v| v.id.as_str())
