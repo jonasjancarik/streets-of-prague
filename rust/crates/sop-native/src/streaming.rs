@@ -274,7 +274,7 @@ impl Streaming {
             .as_ref()
             .map_or(0, |s| s.retained_bytes() + 2 * std::mem::size_of::<usize>())
     }
-    pub fn passage_status(&self)->Vec<serde_json::Value>{self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|t|t.world.passages.declared>0).map(|t|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source":t.world.passages.status(),"world_bytes":t.cpu_budget_bytes}))).collect()}
+    pub fn passage_status(&self)->Vec<serde_json::Value>{self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|t|t.world.passages.declared>0).map(|t|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source":t.world.passages.status(),"source_ground":t.world.source_ground,"world_bytes":t.cpu_budget_bytes}))).collect()}
     pub fn facade_status(&self) -> serde_json::Value {
         let mut tiles = Vec::new();
         let mut errors = Vec::new();

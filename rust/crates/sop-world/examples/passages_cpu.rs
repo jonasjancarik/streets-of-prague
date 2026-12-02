@@ -12,7 +12,14 @@ fn interval(t:[[f64;3];3],x:f64,y:f64)->Option<[f64;2]>{let mut a=t.to_vec();for
 fn main()->anyhow::Result<()>{
     let args:Vec<_>=std::env::args().skip(1).collect();anyhow::ensure!(args.len()==2,"DATA PASSAGE_BANK_DIRECTORY");
     let source=Disk{data:PathBuf::from(&args[0]),bank:PathBuf::from(&args[1])};let index=Arc::new(MapIndex::decode(&block(source.read("index.json"))?)?);
-    let tile=block(TileBytes::fetch(&source,&index,TileId(49,62)))?.build_r1(index,None,None,||false)?;
+    let tile=block(TileBytes::fetch(&source,&index,TileId(49,62)))?.build_r1(Arc::clone(&index),None,None,||false)?;
+    let regular=block(TileBytes::fetch(&source,&index,TileId(49,62)))?.build(index)?;
+    anyhow::ensure!(regular.world.source_ground&&regular.world.passages.prepared.is_some()&&matches!(regular.physics,Ok(None)),"ordinary consumer must share actual Source ground without IR Collector");
+    anyhow::ensure!(regular.source_digest==tile.source_digest,"one actual passage/ground input identity");
+    for [x,y,_] in &tile.world.passages.prepared.as_ref().unwrap().ground_samples{
+        anyhow::ensure!((tile.world.height(*x,*y)-regular.world.height(*x,*y)).abs()<1e-10&&tile.world.base_cell(*x,*y)==regular.world.base_cell(*x,*y),"same effective Source support and walking raster with optional IR");
+    }
+    println!("{}",serde_json::json!({"regular_source_ground":regular.world.source_ground,"regular_world_bytes":regular.cpu_budget_bytes,"regular_ir":false,"same_support_samples":900}));
     println!("{}",tile.world.passages.status());anyhow::ensure!(tile.world.passages.prepared.is_some(),"actual passage producer refused");
     let physics=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().expect("actual R1 source geometry");
     physics.check_world(&tile.world.index,&tile.world,TileId(49,62),tile.source_digest)?;

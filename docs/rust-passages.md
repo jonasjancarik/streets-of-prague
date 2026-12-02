@@ -36,8 +36,8 @@ with compiled producer digest
 Raw maps and the original bank were not changed. Device acceptance remains pending.
 No additional runtime flag or alternate handling mode is introduced.
 
-For this bank, the compiled producer digest is
-`1a79e60a0b144d2fbb39a52668c45dabd99da229a3ba41355acb7ac94bb156a3`.
+The compiled producer digest for the published bank is the LF-canonical digest
+above; the original lane artifact retains its historical descriptor in that tree.
 Its manifest authenticates the unchanged `index.json` and tile `49_62` JSON, IPR,
 height and TIN inputs. Copy only the prepared `tiles/49_62.passages.json.gz` into
 that matching dataset after integration review; a different dataset or producer
@@ -83,8 +83,17 @@ then walk through the actual south passage to the public footway. Material and
 tile ownership are asserted before the walk-out views. Existing save/pause/reload
 checks remain the same scenario. This does not qualify missing R2 rail proxies.
 
-Required ordered follow-ons remain the shared regular Source ground producer
-with IR emission optional, actual compatible neighboring-ground coverage for
+The regular tile consumer now shares the same actual f64 ground producer for
+authenticated passage tiles, with IR emission optional. It retains the actual
+kerb raster, Source road order, terrain subtraction, stair coverage, cancellation
+and bounded render staging without allocating a Collector. The actual `49_62`
+regular consumer matches all 900 R1 effective-support and walking-raster samples;
+its packet retains 13,268,890 bytes and has no physics IR. This is data-driven
+passage admission, with no station coordinate exception or new runtime mode.
+Missing or incompatible Source inputs retain the coarse blocked passage scope.
+
+Required ordered follow-ons remain migration of the other regular ground scopes
+to this shared producer, actual compatible neighboring-ground coverage for
 cross-tile banks (currently held), OSM-only building openings and map-wide asset
 preparation/ordinary coverage. The tool resolves neighbor dependencies; the native
 consumer does not claim their effective-ground readiness without their owner.

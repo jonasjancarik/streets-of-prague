@@ -466,6 +466,18 @@ impl World {
         cut: &mut Option<crate::terrain_cut::Index>,
     ) -> Result<Ground> {
         let cancel = c.cancellation();
+        self.source_ground(Some(c),k,stairs,cut,cancel)
+    }
+    /// One actual f64 ground producer for the picture and support. Physics
+    /// emission is optional; omitting it never changes the produced faces.
+    pub(super) fn source_ground(
+        &self,
+        mut c:Option<&mut Collector<'_>>,
+        k:&kerbs::Prepared,
+        stairs:&[[[f64;3];3]],
+        cut:&mut Option<crate::terrain_cut::Index>,
+        cancel:Option<&dyn Fn()->bool>,
+    )->Result<Ground>{
         let cancelled = || cancel.is_some_and(|f| f());
         let mut work = 0u64;
         let tile = &self.tiles[0].metadata;
@@ -546,7 +558,7 @@ impl World {
         };
         terrain_mask
             .clip_source_cancellable(&input, cancel, |t| {
-                c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;
+                if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
                 render(
                     &mut out.terrain,
                     t,
@@ -555,7 +567,7 @@ impl World {
                 )
             })
             .context("R1 terrain subtraction")?;
-        c.complete(Kind::Terrain)?;
+        if let Some(c)=c.as_deref_mut(){c.complete(Kind::Terrain)?;}
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
@@ -611,8 +623,8 @@ impl World {
             };
             let render_first = out.road.vertices.len();
             mask.clip_source_cancellable(&input, cancel, |t| {
-                c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
-                    .with_context(|| format!("R1 actual road {name} polygon {i}"))?;
+                if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
+                    .with_context(|| format!("R1 actual road {name} polygon {i}"))?;}
                 render(&mut out.road, t, color, true)
             })
             .with_context(|| format!("R1 {name} subtraction {i}"))?;
@@ -622,7 +634,7 @@ impl World {
             }
             work += scans + mask.work();
         }
-        c.complete(Kind::Road)?;
+        if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let (mut stair_mask, scans) =
             coverage(std::iter::empty(), stairs, cancel, 100_000_000 - work, None)?;
         let mut input = Vec::new();
@@ -633,7 +645,7 @@ impl World {
         }
         let granite = [crate::linear(154), crate::linear(152), crate::linear(147)];
         stair_mask.clip_source_cancellable(&input, cancel, |t| {
-            c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;
+            if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;}
             render(&mut out.kerb, t, granite, true)
         })?;
         work += scans + stair_mask.work();
@@ -648,8 +660,8 @@ impl World {
                 }
             },
             |t, n| {
-                c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)
-                    .map_err(|_| kerbs::Error::Limit)?;
+                if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)
+                    .map_err(|_| kerbs::Error::Limit)?;}
                 render(&mut out.kerb, t, granite, false).map_err(|_| kerbs::Error::Limit)?;
                 for v in out.kerb.vertices.iter_mut().rev().take(3) {
                     v.normal = [n[0] as f32, n[2] as f32, -(n[1] as f32)];
@@ -657,7 +669,7 @@ impl World {
                 Ok(())
             },
         )?;
-        c.complete(Kind::Kerb)?;
+        if let Some(c)=c{c.complete(Kind::Kerb)?;}
         out.work=work;
         Ok(out)
     }

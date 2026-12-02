@@ -60,6 +60,8 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    /// Actual shared f64 ground/render producer; independent of IR emission.
+    pub source_ground:bool,
     pub passages:crate::passages::State,
     pub index: Arc<MapIndex>,
     pub standing_request:crate::standing_trees::Request,
@@ -138,6 +140,7 @@ impl World {
             None,
             None,
             None,
+            None,
         )
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
@@ -206,13 +209,14 @@ impl World {
             None,
             None,
             None,
+            None,
         )
     }
     /// Render append location for an optional native Source facade shell.
     /// This does not capture physical faces or reconstruct them from Mesh.
     pub(crate) fn streamed_tile_with_shell_span(index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces)->Result<(Self,usize)>{
         let bounds=tile.metadata.r#box;let mut span=None;
-        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),None)?;
+        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),None,None)?;
         Ok((world,span.context("shell actual IPR append location missing")?))
     }
     /// Opt-in R1 build: source f64 collider faces beside coherent kerb support.
@@ -242,8 +246,18 @@ impl World {
             Some(capture),
             Some(&mut span),
             Some(&mut render),
+            None,
         )?;
         Ok((world, pristine.at(span.context("captured IPR append span missing")?), render))
+    }
+    /// Same Source ground/render producer without allocating an IR Collector.
+    /// Called only after actual input and phase admission by the tile worker.
+    pub(crate) fn streamed_tile_with_source_ground(
+        index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces,cancelled:&dyn Fn()->bool,
+    )->Result<(Self,usize,physics::RenderParts)>{
+        let bounds=tile.metadata.r#box;let mut span=None;let mut render=physics::RenderParts::default();
+        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),Some(&mut render),Some(cancelled))?;
+        Ok((world,span.context("Source ground actual IPR append location missing")?,render))
     }
     // Keep source owners explicit at the one cold builder boundary.
     #[allow(clippy::too_many_arguments)]
@@ -258,8 +272,11 @@ impl World {
         mut capture: Option<&mut crate::physics_source::Collector<'_>>,
         ipr_span: Option<&mut Option<usize>>,
         mut render_parts: Option<&mut physics::RenderParts>,
+        ground_cancel:Option<&dyn Fn()->bool>,
     ) -> Result<Self> {
         let captured = capture.is_some();
+        let source_ground=captured||ground_cancel.is_some();
+        let source_cancel=ground_cancel.or_else(||capture.as_deref().and_then(crate::physics_source::Collector::cancellation));
         ensure!(
             bounds.iter().all(|v| v.is_finite()) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
             "invalid collision bounds"
@@ -331,7 +348,7 @@ impl World {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        let source_kerbs = if capture.is_some() {
+        let source_kerbs = if source_ground {
             ensure!(
                 !perimeter
                     && surfaces.levels.len() == tiles[0].metadata.structures.len()
@@ -341,18 +358,14 @@ impl World {
             );
             Some(crate::physics_source::kerbs::Prepared::prepare(
                 &tiles[0].metadata,
-                || {
-                    capture
-                        .as_deref()
-                        .and_then(crate::physics_source::Collector::cancellation)
-                        .is_some_and(|f| f())
-                },
+                || source_cancel.is_some_and(|f|f()),
             )?)
         } else {
             None
         };
         let pavement_budget=surfaces.pavement_budget;
         let mut world = Self {
+            source_ground,
             index,
             tiles,
             mesh,
@@ -394,19 +407,20 @@ impl World {
         // Use the final rendered tread AND nose triangles; no flight bounds or
         // collision/support heights are changed. Structural faces enter later.
         let mut stair_coverage = Vec::new();
-        let stairs = if let Some(c) = capture.as_deref_mut() {
+        let stairs = if source_ground {
             let prepared = crate::surveyed_stairs::prepare_with_source(
                 &world.tiles[0].metadata.flights,
                 world.index.reference(),
                 |x, y| Ok(world.capture_base_on(x, y, None)),
                 |t, n| {
-                    c.triangle(
+                    ensure!(!source_cancel.is_some_and(|f|f()),"Source stair preparation cancelled");
+                    if let Some(c)=capture.as_deref_mut(){c.triangle(
                         crate::physics_source::Kind::SurveyedStair,
                         crate::physics_source::Provenance::SurveyedStair,
                         0,
                         crate::physics_source::Role::Solid,
                         t,
-                    )?;
+                    )?;}
                     if n == [0., 0., 1.] {
                         ensure!(stair_coverage.len() < 4096, "R1 stair footprint limit");
                         physics::push(&mut stair_coverage, t)?;
@@ -414,11 +428,11 @@ impl World {
                     Ok(())
                 },
             )?;
-            if world.tiles[0].metadata.flights.is_empty() {
+            if let Some(c)=capture.as_deref_mut(){if world.tiles[0].metadata.flights.is_empty() {
                 c.absent(crate::physics_source::Kind::SurveyedStair)?;
             } else {
                 c.complete(crate::physics_source::Kind::SurveyedStair)?;
-            }
+            }}
             prepared
         } else if perimeter {
             crate::surveyed_stairs::Prepared::default()
@@ -429,7 +443,7 @@ impl World {
                 |x, y| Ok(world.ground(x, y)),
             )?
         };
-        let mut stair_ground = if captured { None } else { Some(crate::stair_ground::Mask::prepare(&stairs)?) };
+        let mut stair_ground = if source_ground { None } else { Some(crate::stair_ground::Mask::prepare(&stairs)?) };
         let mut cut_index = if !perimeter && world.tin.is_none() {
             let t = &world.tiles[0].metadata;
             crate::steps::Sides::new(
@@ -442,8 +456,8 @@ impl World {
             None
         };
         let mut captured_ground =
-            if let (Some(c), Some(k)) = (capture.as_deref_mut(), source_kerbs.as_ref()) {
-                Some(world.capture_ground(c, k, &stair_coverage, &mut cut_index)?)
+            if let Some(k) = source_kerbs.as_ref() {
+                Some(if let Some(c)=capture.as_deref_mut(){world.capture_ground(c,k,&stair_coverage,&mut cut_index)?}else{world.source_ground(None,k,&stair_coverage,&mut cut_index,source_cancel)?})
             } else {
                 None
             };
@@ -457,7 +471,7 @@ impl World {
         if captured_ground.is_some() {
             cut_index = None;
         }
-        let mut captured_bores=if captured {Some(world.tunnel_index_inner(true)?)}else{None};
+        let mut captured_bores=if source_ground {Some(world.tunnel_index_inner(true)?)}else{None};
         let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
@@ -477,7 +491,7 @@ impl World {
                 terrain = stair_ground.as_mut().unwrap().replace(terrain)?;
             }
             let area_live=crate::pavement_laying::sum_bytes([world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&terrain),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
-            let (areas,receipt)=world.paved_areas(pavement_budget,area_live,captured,&terrain,captured_ground.as_ref().map(|g|g.work),&||capture.as_deref().and_then(crate::physics_source::Collector::cancellation).is_some_and(|f|f()));
+            let (areas,receipt)=world.paved_areas(pavement_budget,area_live,source_ground,&terrain,captured_ground.as_ref().map(|g|g.work),&||source_cancel.is_some_and(|f|f()));
             ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
             paved_areas=areas;world.paved=Some(receipt);
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
@@ -587,7 +601,7 @@ impl World {
                         continue;
                     }
                     let at = |p: [f64; 2]| {
-                        if capture.is_some() {
+                        if source_ground {
                             world.capture_height(p[0], p[1])
                         } else {
                             world.ground(p[0], p[1])
