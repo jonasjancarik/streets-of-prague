@@ -3,15 +3,18 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {actorKey} from './rust-smoke-cycles.mjs';
 const key=id=>actorKey({id}),same=(a,b)=>a&&b&&key(a)===key(b);
-const roadProfiles=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles.filter(p=>['sedan','van'].includes(p.class)&&p.body_style==='default');
+const namedIds=Object.freeze({suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8',taxi:'taxi'});
+const roadProfiles=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles.filter(p=>p.body_style==='default'&&(
+ p.class==='sedan'||p.class==='van'&&p.variant===null||Object.hasOwn(namedIds,p.class)&&namedIds[p.class]===p.variant?.id&&(p.class!=='taxi'||p.variant.name==='Schade|Avanta|1.5 T')));
 const profiles=roadProfiles.filter(p=>p.class==='sedan');
 assert.equal(roadProfiles.filter(p=>p.class==='van').length,1,'actual Source base Van catalogue changed');
 assert.equal(profiles.length,15,'actual Source Sedan catalogue changed');
-export const sourceSedanProfile=p=>Object.hasOwn(p,'variant')?profiles.find(q=>q.variant===null?p.variant===null:q.variant.id===p.variant?.id&&q.variant.name===p.variant?.name):undefined;
+assert.deepEqual(Object.fromEntries(Object.keys(namedIds).map(c=>[c,roadProfiles.filter(p=>p.class===c).length])),{suv:7,estate:3,coupe:1,pickup:1,taxi:1},'already admitted named Source road profiles changed');
+export const sourceSedanProfile=p=>(p.class===undefined||p.class==='sedan')&&Object.hasOwn(p,'variant')?profiles.find(q=>q.variant===null?p.variant===null:q.variant.id===p.variant?.id&&q.variant.name===p.variant?.name):undefined;
 export const sourceRoadProfile=p=>Object.hasOwn(p,'variant')?roadProfiles.find(q=>q.class===p.class&&(q.variant===null?p.variant===null:q.variant.id===p.variant?.id&&q.variant.name===p.variant?.name)):undefined;
 export function sedanState(s,node,profile,previous=null){assert.equal(profile.class,'sedan');return roadState(s,node,profile,previous);}
 export function roadState(s,node,profile,previous=null){
- assert(['sedan','van'].includes(profile.class),'unadmitted nearby class');
+ assert(roadProfiles.includes(profile),'unadmitted nearby Source profile');
  if(node.class!==undefined)assert.equal(node.class,profile.class);
  const p=s.physics,r=p.r2,m=node.readback;
  assert(node.id&&m?.kind===profile.class&&m.owner===p.epoch&&m.sequence===p.scene.steps);
@@ -32,13 +35,15 @@ export function roadState(s,node,profile,previous=null){
 }
 export function sedanCollector(){return roadCollector('sedan');}
 export function vanCollector(){return roadCollector('van');}
+export function namedRoadCollector(){return roadCollector(Object.keys(namedIds));}
 function roadCollector(kind){
+ const kinds=Array.isArray(kind)?kind:[kind];
  let epoch=null,admissions=0,frames=0,contacts=0,intrinsic=0;const retained=new Map(),samples=[];
  return {inspect(s){
   if(!s.physics?.r2)return;
   const p=s.physics,r=p.r2;
   if(epoch===null)epoch=p.epoch;assert.equal(p.epoch,epoch,'collector cannot span Scene lifetimes');
-  const nodes=kind==='sedan'?(r.nearby_sedans??[]):(r.nearby_four_wheel??[]).filter(n=>n.readback?.kind===kind);
+  const nodes=kind==='sedan'?(r.nearby_sedans??[]):(r.nearby_four_wheel??[]).filter(n=>kinds.includes(n.readback?.kind));
   assert(nodes.length<=32);
   const live=new Set();
   for(const node of nodes){
@@ -47,7 +52,7 @@ function roadCollector(kind){
    const profile=descriptor?(kind==='sedan'?sourceSedanProfile(descriptor):sourceRoadProfile(descriptor)):old?.profile;
    assert(profile,'authentic actual road-car profile was not observed before transfer');
    const value=roadState(s,node,profile,old?.node);
-   if(!old){admissions++;if(samples.length<32)samples.push({id:node.id,variant:profile.variant,mass:profile.spec.mass,drive:profile.spec.drive,sequence:p.scene.steps});}
+   if(!old){admissions++;if(samples.length<32)samples.push({id:node.id,class:profile.class,variant:profile.variant,mass:profile.spec.mass,drive:profile.spec.drive,sequence:p.scene.steps});}
    retained.set(id,{node:value,profile});frames++;
    contacts+=r.contacts.filter(c=>c.already_solved&&(same(c.key?.Car,node.id)||same(c.source,node.id))).length;
    intrinsic+=r.npc_prop_impacts.intrinsic?.filter(e=>same(e.body,node.id)).length??0;
@@ -55,7 +60,7 @@ function roadCollector(kind){
   for(const id of retained.keys())if(!live.has(id))retained.delete(id);
   assert(retained.size<=32);
  },summary(){return {admissions,sampled_frames:frames,sampled_solved_contacts:contacts,sampled_intrinsic_notices:intrinsic,samples,
-   scope:`read-only genuine nearby ${kind} bodies on the selected ordinary route; sampled contacts are not unique event totals`,
+   scope:`read-only genuine nearby ${kinds.join('/')} bodies on the selected ordinary route; sampled contacts are not unique event totals`,
    finite_body_observed:frames>0,contact_observed:contacts>0,ordinary_takeover_qualified:false,audio_output_measured:false,performance_qualified:false};}};
 }
 export function selfTest(){
@@ -75,5 +80,17 @@ export function selfTest(){
  roadState(v,vn,van);const vans=vanCollector();vans.inspect(v);vans.inspect(v);assert.equal(vans.summary().admissions,1);
  const sedans=sedanCollector();sedans.inspect(v);assert.equal(sedans.summary().admissions,0);assert.throws(()=>sedanState(v,vn,van));
  assert.equal(sourceRoadProfile({class:'van',variant:{id:'van',name:'invented'}}),undefined);
-
+ for(const kind of Object.keys(namedIds)){
+  const profile=roadProfiles.find(p=>p.class===kind),n=structuredClone(v),node=n.physics.r2.nearby_four_wheel[0];
+  node.class=kind;node.readback.kind=kind;node.readback.mass=profile.spec.mass;
+  n.traffic.poses[0].class=kind;n.traffic.poses[0].wheel_picture.external=node.readback;
+  n.traffic.state.profiles[0]={id,class:kind,variant:profile.variant};
+  const named=namedRoadCollector();named.inspect(n);named.inspect(n);assert.equal(named.summary().admissions,1);assert.equal(named.summary().samples[0].class,kind);
+  assert.equal(sourceRoadProfile({class:kind,variant:null}),undefined);
+ }
+ assert.equal(sourceRoadProfile({class:'hatch',variant:null}),undefined);
+ assert.equal(sourceRoadProfile({class:'bus',variant:null}),undefined);
+ assert.equal(sourceRoadProfile({class:'minibus',variant:null}),undefined);
+ assert.equal(sourceRoadProfile({class:'taxi',variant:{id:'taxi',name:'Rivière|X'} }),undefined);
+ assert.equal(sourceSedanProfile({class:'van',variant:null}),undefined);
 }

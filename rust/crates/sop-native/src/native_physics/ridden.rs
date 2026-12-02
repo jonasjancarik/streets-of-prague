@@ -1,4 +1,5 @@
-//! Retained Source Bike/Motos and Sedans in the SAME world; Source AI supplies intent.
+//! Retained Source Bike/Motos and player-admitted road profiles in the SAME world;
+//! Source AI supplies intent. Bus admission remains the separate owned-only path.
 //! No actor constructor, lease owner, second step, pose servo or velocity clamp.
 use super::{owned::Controller, *};
 use sop_core::{
@@ -237,8 +238,7 @@ pub(super) fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option
 pub(crate) fn admitted(car:&Car)->bool{
     car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
-        sop_core::driving::VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Sedan|sop_core::vehicle::FourWheelClass::Van)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
-        _=>false,
+        sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
     }
 }
 
