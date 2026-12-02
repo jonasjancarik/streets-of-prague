@@ -26,10 +26,10 @@ before the required fourth tile; unchanged geometry would be122,634,832B against
 conservative cooking credit. The four unchanged sources retain72,549,296B;
 replacement overlap, tree banks and primitives also fit the existing limit.
 Actual geometry/support/ownership checks pass. No limits or collision guards
-have been raised, and the live police continuation awaits the combined build.
+have been raised; the R19 continuation passes this former admission failure.
 No Prague lifecycle pass is claimed for R18.
 
-Source2 frontages are integrated in `8bce2baa` for the next candidate:48 genuine
+Source2 frontages are integrated in `8bce2baa` and R19:48 genuine
 groups prepare, with six authenticated whole-label assets appended and all old
 art preserved. A separate actual Source replay classifies154 modeled-absent
 groups as genuine SourceNone, so coarse is faithful there; old refusals remain
@@ -40,12 +40,16 @@ as `0d3b6649`; actual Home/Praha CPU admissions pass within the existing16-fligh
 and shadow budgets. These slices await live acceptance. R19's first all-target
 strict build reports only shared-admission test-module ordering, repeated by its
 integration carriers; ordering-only `16b6e168` corrects it, retaining the failed
-receipt. The compatible build continues as one batch. Owners finish finite
+receipt. The compatible build completes as one batch. Owners finish finite
 police and authentic R2 funicular proxies with the Inspector contract intact.
 Regular Source-ground station retry `1796252208476-22296` remains failed: its
 selected standing position intersects a prepared station roof, causing readiness
 to hold. Actual-data CPU reproduction identifies this without a tile/source
-error; the owner is checking Source geometry and supported standing alternatives.
+error. The owner identifies actual lower-station parent2232's authored opening
+and a stale roof lookup taken before passage cuts. The complete correction uses
+the same validated Source faces and valid points inside authentic floor quads;
+its actual lower-to-Petřín CPU route now passes9,165 fixed ticks with no missing
+standing volume. Full R2 proxy/event/budget and live integration remain pending.
 R2 and full passage appearance/exit acceptance remain required.
 
 Combined R19 candidate `fb99b433` (native source `16b6e168`) passes World/Native
@@ -57,6 +61,31 @@ routes. Unchanged accepted vehicle/save/material lifecycles and focused lane
 checks are reused. The regular-ground station run's boarded TPV/eye/overhead
 captures are reviewed: cabin-floor standing and eye height are corrected; the
 upper passage and complete ride/exit remain unqualified after the roof hold.
+
+R19 affected batch completed with real progress but three failed scenarios.
+Police `1796253265042-23224` crosses the former shape limit and reaches the
+officer, then fails arrival: a rounded-car correction puts the officer's0.3m
+walking footprint into blocked raster despite a clear centre. Bus
+`1796253357501-23508` now circulates real stop passengers, then F-entry waits
+on an ambient-only model gate; actual FigureKit readiness fix `5cdee881` is
+integrated. Home `1796253510781-25876` publishes complete OBUV in all three views,
+then the house approach exposes a real250m tile span rounding above250. Praha
+`1796253670717-23120` passes the ordinary plate route, but reviewed TPV/eye
+captures show visible paint-layer depth fighting. Source geometry/clock/caps
+remain unchanged; owners address these concrete defects. Raw passes and failed
+appearance/scenario receipts stay distinct. The browser owner meanwhile shares
+the existing Rust standard-controller state machine with the Wasm host.
+
+Shared controller slice `e98ccafe` passes the existing five focus/action/input
+checks, Wasm strict and release, plus actual browser host flows on WebGPU
+`1796254441287-116` and WebGL2 `1796254456585-6560`. The same combined scenario
+uses synthetic standard-device readings through live polling for X entry/hold/
+exit, RT driving, A handbrake and focus latching, alongside door audio, Source
+save guards and graphics recovery; GL also loses/restores the real canvas.
+Reviewed TPV/recovered views pass within the bounded MVP. Frozen browser bundle
+`94e2c8759388` preserves seven files,77 canonical asset pins and7,729,407-byte
+Wasm. Physical controller/haptics/touch/XR, wider gameplay/content and full B1
+gates remain open. Native's thin key adapter joins the next combined build.
 
 Browser audio `7be25adf` and real WebGL context recovery `7b132dce` are integrated.
 Trusted input activates the actual door recording and shared Rust event/recipe;
