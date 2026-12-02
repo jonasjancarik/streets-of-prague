@@ -45,9 +45,10 @@ export async function main(argv){
   function mark(label,s=last){assert(trace.length<96,'bounded tram trace');trace.push({label,run:child?.number,game:s.game,progress:s.progress,player_vehicle:s.player_vehicle,police:s.police,trams:s.trams,tram_wait:s.tram_wait,tram_ride:s.tram_ride,courier_walk:s.courier_walk,graphics:s.graphics});}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   async function ready(label,generation=-1){const until=Date.now()+90000;while(Date.now()<until){assert(!child.exited,child.log);const s=await call({op:'status'});assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert(!s.police?.error&&!s.police?.gpu_error,JSON.stringify(s.police));
-    // Resources prepare on render/event turns. Runtime patrol ownership starts
-    // on real neutral ticks in observePolice, after unchanged cold-save checks.
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy){valid(s);if(s.trams?.ready&&s.trams.render){mark(label,s);return s;}}await sleep(30);
+    // Resources prepare on render/event turns. Optional distant scenery is
+    // allowed to remain budget-refused; actual support/readiness is mandatory.
+    assert(!s.trams?.error&&!s.trams?.gpu_error&&!s.trams?.runtime?.fault,JSON.stringify(s.trams));
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy){valid(s);if(s.trams?.ready&&s.trams.render){mark(label,s);return s;}}await sleep(30);
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
@@ -88,6 +89,6 @@ export async function main(argv){
     }catch(e){error??=e;passed=false;}passed=passed&&!error&&!interrupted&&runs.length===2&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
     json(join(out,'result.json'),{passed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,source_hashes:sourceHashes,save_source_sha256:validator.sha256,initial_local:initial,near_cache:near,near_sha256:nearHash,tram:evidence,tram_cache:tramCache,tram_cache_sha256:tramHash,saved,directions,walk_directions:walks,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.process.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
   }finally{for(const s of signals)process.removeListener(s,interrupt);lease.out();}}
-  if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed ordinary Source tram passenger arrest: ${out}`);
+  if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed ordinary Source tram passenger lifecycle: ${out}`);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){assert.equal(process.argv.length,3);selfTest();console.log('Tram actual-service/ride observer contracts passed (no game/device).');}else await main(process.argv.slice(2));}
