@@ -317,6 +317,8 @@ pub enum Command {
     FirstPersonSettings {
         action: FirstPersonSettingsAction,
     },
+    /// Same native F1 keyboard controls card; no actor/state injection.
+    ControlsHelp { action: ControlsHelpAction },
     PauseMenu {
         action: PauseMenuAction,
     },
@@ -455,6 +457,9 @@ pub enum PauseMenuAction {
     Sound,
     Language,
 }
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlsHelpAction { Toggle, Close }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SavedGamesAction {

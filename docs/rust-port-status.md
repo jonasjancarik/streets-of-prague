@@ -1,5 +1,12 @@
 # Rust engine port: remaining-stage ledger
 
+Native [contextual keyboard help](rust-native-controls-help.md) is integrated in
+source for the next shared candidate: F1, actual foot/vehicle controls, Czech/
+English, existing HUD text and prior-pause restoration. Its focused native
+feature-bin strict check passes. The existing combined observer will add three
+help views and input/pause checks; no extra release or full lifecycle is required.
+Live appearance and complete accessibility remain open.
+
 The active goal covers every remaining stage of [plan 042](../plans/042-rust-engine-port.md),
 including B1 and browser parity. **Physical is the only handling mode**, per the
 user's scope change; do not add Arcade/Street modes from the older Stage 5 wording.

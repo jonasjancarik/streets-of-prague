@@ -1,0 +1,33 @@
+// Adds only actual installed help/menu actions to an existing owned scenario.
+import assert from'node:assert/strict';
+const frozen=s=>({game:s.game,progress:s.progress,weather_time:s.weather_fx?.time,scene_steps:s.physics?.scene?.steps,epoch:s.physics?.epoch});
+export async function checkControlsHelp({call,step,shot,mark},mode,{languages=false}={}){
+ let s=await call({op:'status'});const original={view:s.game.view,lang:s.pause_menu.state.language,paused:s.game.paused};
+ const receipts=[];
+ async function language(lang){
+  s=await call({op:'status'});if(s.pause_menu.state.language===lang)return;
+  assert(!s.pause_menu.state.open,'help observer must own its menu');await call({op:'pause_menu',action:'toggle'});
+  s=await call({op:'pause_menu',action:'language'});assert.equal(s.pause_menu.state.language,lang);
+  s=await call({op:'pause_menu',action:'close'});assert.equal(s.game.paused,original.paused);
+ }
+ for(const lang of languages?['en','cs']:[original.lang]){
+  await language(lang);const view=mode==='foot'?'eye':'overhead';await call({op:'view',view});
+  s=await call({op:'controls_help',action:'toggle'});assert(s.controls_help.open&&s.game.paused);
+  assert.equal(s.controls_help.context.mode,mode);assert.equal(s.controls_help.context.lang,lang);
+  const held=frozen(s);s=await step({throttle:1,steer:1,jump:true},60);assert.deepEqual(frozen(s),held,'controls card advanced the paused game or weather');
+  await assert.rejects(()=>call({op:'interact'}),/controls help/i);
+  await assert.rejects(()=>call({op:'pause',value:false}),/controls help/i);
+  const label=`controls-help-${mode}-${lang}`,p=await shot(label,view);
+  assert(p.controls_help.open&&p.capture_draw.hud_draws>0&&!p.game_hud.visible);
+  assert(p.controls_help.rows[0].includes(lang==='cs'?'OVLÁDÁNÍ':'KEYBOARD'));
+  assert(p.controls_help.rows.every(x=>x.length===0||[...x].length<=64));
+  assert.deepEqual(frozen(p),held);
+  receipts.push({label,view,mode,language:lang,paused_game_retained:true,visual_review_required:true});
+  s=await call({op:'controls_help',action:'close'});assert(!s.controls_help.open);assert.equal(s.game.paused,original.paused);
+  assert.deepEqual({...s.game,paused:true},held.game);mark(label,s);
+ }
+ await language(original.lang);await call({op:'view',view:original.view});
+ // Opening from an already paused menu must preserve that pause on close.
+ if(!original.paused){await call({op:'pause_menu',action:'toggle'});s=await call({op:'controls_help',action:'toggle'});assert(s.controls_help.open&&s.game.paused);s=await call({op:'pause_menu',action:'close'});assert(!s.controls_help.open&&s.game.paused&&s.pause_menu.state.open);s=await call({op:'pause_menu',action:'close'});assert(!s.game.paused);}
+ return receipts;
+}

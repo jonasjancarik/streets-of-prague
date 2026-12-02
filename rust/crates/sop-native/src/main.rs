@@ -11,6 +11,7 @@ mod native_ambience;
 mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
+mod native_controls_help;
 mod native_first_person_settings;
 mod native_bin_assets;
 #[cfg(feature="rapier-physics")]
@@ -532,6 +533,7 @@ struct App {
     audio_preferences: native_audio_preferences::Session,
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_settings: native_audio_settings::Panel,
+    controls_help: native_controls_help::Panel,
     first_person_settings: native_first_person_settings::Panel,
     first_person_receipt: Option<native_audio_preferences::Persistence>,
     pause_menu: native_pause_menu::Menu,
@@ -880,6 +882,7 @@ impl App {
         }
     }
     fn interact_native(&mut self) -> Result<bool> {
+        anyhow::ensure!(!self.controls_help.is_open(),"close controls help first");
         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
@@ -1252,6 +1255,7 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) -> Result<()> {
         use native_pause_menu::{Action, Key, Notice, Transition};
+        if self.controls_help.is_open() {return match action {PauseMenuAction::Toggle|PauseMenuAction::Close=>self.controls_help_action(sop_app::mvp::ControlsHelpAction::Close),_=>Ok(())};}
         if self.weather.borrow().open {return self.weather_action(match action {PauseMenuAction::Toggle|PauseMenuAction::Close=>native_weather::Action::Close,PauseMenuAction::Up=>native_weather::Action::Up,PauseMenuAction::Down=>native_weather::Action::Down,PauseMenuAction::Activate=>native_weather::Action::Activate,_=>return Ok(())});}
         if self.first_person_settings.is_open() {
             return match action {
@@ -1866,6 +1870,7 @@ impl App {
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
         self.audio_settings.dismiss();
+        self.controls_help.dismiss();
         self.first_person_settings.dismiss();
         self.pause_menu.dismiss();
         {let mut weather=self.weather.borrow_mut();weather.open=false;weather.time=0.;weather.reset_cover();}
@@ -1907,6 +1912,7 @@ impl App {
         self.minimap_error = None;
         self.radio_remembered = None;
         self.audio_settings.dismiss();
+        self.controls_help.dismiss();
         self.first_person_settings.dismiss();
         self.native_follow
             .reset()
@@ -2167,6 +2173,7 @@ impl App {
             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
     }
     fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
+        anyhow::ensure!(!self.controls_help.is_open(),"controls help is open");
         anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
         anyhow::ensure!(
@@ -2227,6 +2234,7 @@ impl App {
         Ok(())
     }
     fn first_person_settings_action(&mut self, action: FirstPersonSettingsAction) -> Result<()> {
+        anyhow::ensure!(!self.controls_help.is_open(),"controls help is open");
         anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
         use native_first_person_settings::{Action, Key, Transition};
         anyhow::ensure!(
@@ -4544,6 +4552,7 @@ impl App {
         record["hatch_active"] = r.hatch_active().into();
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
+        record["controls_help"] = self.controls_help.status();
         record["shared_bikes"]=self.shared_bikes_status();
         record["cockpit"] = self.cockpit_status();
         record["shared_lighting"] = self.lighting_status();
@@ -4702,7 +4711,7 @@ impl App {
     fn game_hud_status(&self) -> serde_json::Value {
         serde_json::json!({"language":self.pause_menu.status().language,
             "revision":self.game_hud.revision(),"rows":native_game_hud::ROWS,"columns":native_game_hud::WIDTH,
-            "visible":self.mvp.is_some() && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.saved_games.is_open()
+            "visible":self.mvp.is_some() && !self.controls_help.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.saved_games.is_open()
                 && !self.pause_menu.is_open() && self.departures_hud.is_empty()})
     }
     fn wires_status(&self) -> serde_json::Value {
@@ -4963,6 +4972,13 @@ impl App {
             }
             return;
         }
+        if key==KeyCode::F1 || self.controls_help.is_open() {
+            if state==ElementState::Pressed&&!repeat {
+                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
+                if let Some(action)=action&&let Err(error)=self.controls_help_action(action){tracing::warn!(%error,"controls help unavailable");}
+            }
+            self.window.as_ref().unwrap().request_redraw();return;
+        }
         if self.weather.borrow().open {
             if state==ElementState::Pressed&&!repeat {
                 let action=match key{KeyCode::Escape|KeyCode::KeyP=>Some(native_weather::Action::Close),KeyCode::ArrowUp=>Some(native_weather::Action::Up),KeyCode::ArrowDown=>Some(native_weather::Action::Down),KeyCode::Enter=>Some(native_weather::Action::Activate),_=>None};
@@ -5222,6 +5238,7 @@ impl App {
         self.input_focused && !self.occluded && !self.suspended && !self.exit_requested
             && !self.menu_loading && self.pending_restore.is_none() && self.mvp.is_some()
             && !self.pause_menu.is_open() && !self.audio_settings.is_open()
+            && !self.controls_help.is_open()
             && !self.first_person_settings.is_open() && !self.saved_games.is_open() && !self.transfer.is_open()
     }
     fn overhead_wheel(&mut self, delta_y: f64) -> Result<bool, native_overhead_zoom::Error> {
@@ -5244,6 +5261,7 @@ impl App {
         dt: f64,
     ) {
         let panel = self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
+            || self.controls_help.is_open()
             || self.audio_settings.is_open()
             || self.first_person_settings.is_open()
             || self.saved_games.is_open()
@@ -5921,7 +5939,9 @@ impl App {
             );
         }
         let c = &g.car;
-        if self.navigation_map.active() {
+        if self.controls_help.is_open() {
+            gpu.renderer.hud(self.controls_help.rows(),gpu.config.width,gpu.config.height);
+        } else if self.navigation_map.active() {
             let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
         } else if self.photo.active() {
             let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.photo_error.as_deref());
@@ -6280,6 +6300,7 @@ impl App {
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["first_person_settings"] = self.first_person_status();
+            value["controls_help"] = self.controls_help.status();
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || self.pending_restore.is_some()).into();
@@ -6443,6 +6464,9 @@ impl App {
         command: Command,
         event_loop: &ActiveEventLoop,
     ) -> serde_json::Value {
+        if self.controls_help.is_open()&&!matches!(command,Command::Status|Command::Metrics|Command::Step{..}|Command::Capture{..}|Command::GpuDestroy|Command::ControlsHelp{..}|Command::PauseMenu{..}|Command::PadStep{..}|Command::Shutdown) {
+            return serde_json::json!({"error":"Close controls help first"});
+        }
         if let Command::PadStep {connected, focused, axes, buttons, triggers, count} = command {
             let count = count.unwrap_or(1);
             let raw = native_gamepad::Raw {id:0, axes, buttons, triggers};
@@ -6700,6 +6724,9 @@ impl App {
                 if let Err(e) = self.first_person_settings_action(action) {
                     error = Some(e.to_string());
                 }
+            }
+            Command::ControlsHelp { action } => {
+                if let Err(e)=self.controls_help_action(action) {error=Some(e.to_string());}
             }
             Command::SaveTransfer { action } => {
                 use sop_app::mvp::SaveTransferAction;
@@ -7512,6 +7539,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.audio_gesture()
@@ -7614,6 +7642,7 @@ impl ApplicationHandler<Event> for App {
                 ..
             } => {
                 if self.exit_requested
+                    || self.controls_help.is_open()
                     || self.pending_restore.is_some()
                     || self.audio_settings.is_open()
                     || self.first_person_settings.is_open()
@@ -7626,6 +7655,7 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if self.exit_requested
+                    || self.controls_help.is_open()
                     || self.pending_restore.is_some()
                     || self.audio_settings.is_open()
                     || self.first_person_settings.is_open()
@@ -8627,6 +8657,7 @@ fn main() -> Result<()> {
         audio_preferences,
         audio_preference_receipt: None,
         audio_settings: Default::default(),
+        controls_help: Default::default(),
         first_person_settings: Default::default(),
         first_person_receipt: None,
         pause_menu: native_pause_menu::Menu::default(),

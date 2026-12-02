@@ -1,0 +1,219 @@
+//! Keyboard help adapted from Source keyhelp to the controls actually installed
+//! by the native host. Cached while open; no simulation, clock or saved state.
+use sop_app::persistence::preferences::Lang;
+pub const ROWS: usize = 15;
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Foot,
+    Car,
+    Bike,
+    Moto,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Context {
+    pub mode: Mode,
+    pub lang: Lang,
+    pub streaming: bool,
+    pub photo: bool,
+    pub jobs: bool,
+    pub radio: bool,
+}
+pub struct Panel {
+    open: bool,
+    prior_pause: bool,
+    context: Option<Context>,
+    lines: [String; ROWS],
+}
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            open: false,
+            prior_pause: false,
+            context: None,
+            lines: std::array::from_fn(|_| String::with_capacity(96)),
+        }
+    }
+}
+impl Panel {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn open(&mut self, paused: bool, context: Context) {
+        self.prior_pause = paused;
+        self.context = Some(context);
+        self.open = true;
+        let t = |en, cs| if context.lang == Lang::Cs { cs } else { en };
+        for line in &mut self.lines {
+            line.clear();
+        }
+        let mode = match context.mode {
+            Mode::Foot => t("ON FOOT", "PĚŠKY"),
+            Mode::Car => t("DRIVING", "V AUTĚ"),
+            Mode::Bike => t("CYCLING", "NA KOLE"),
+            Mode::Moto => t("RIDING", "NA MOTORCE"),
+        };
+        self.lines[0].push_str(t("KEYBOARD CONTROLS - ", "OVLÁDÁNÍ KLÁVESNICÍ - "));
+        self.lines[0].push_str(mode);
+        self.lines[2].push_str(match context.mode {
+            Mode::Foot => t(
+                "W / S WALK    A / D MOVE OR TURN",
+                "W / S CHŮZE    A / D POHYB NEBO OTOČENÍ",
+            ),
+            Mode::Car => t(
+                "W ACCELERATE    S BRAKE / HOLD TO REVERSE",
+                "W PLYN    S BRZDIT / DRŽET PRO COUVÁNÍ",
+            ),
+            Mode::Bike => t(
+                "W PEDAL    S BRAKE / REVERSE",
+                "W ŠLAPAT    S BRZDIT / COUVAT",
+            ),
+            Mode::Moto => t(
+                "W THROTTLE    S BRAKE / REVERSE",
+                "W PLYN    S BRZDIT / COUVAT",
+            ),
+        });
+        self.lines[3].push_str(if matches!(context.mode, Mode::Foot) {
+            t(
+                "SHIFT RUN    SPACE JUMP / OPEN PARACHUTE",
+                "SHIFT BĚH    MEZERNÍK SKOK / OTEVŘÍT PADÁK",
+            )
+        } else {
+            t(
+                "A / D STEER    SPACE HANDBRAKE / BRAKE",
+                "A / D ŘÍZENÍ    MEZERNÍK RUČNÍ BRZDA / BRZDA",
+            )
+        });
+        self.lines[4].push_str(t(
+            "E ENTER / EXIT / INTERACT WHEN NEARBY",
+            "E NASTOUPIT / VYSTOUPIT / PŘEDAT ZBLÍZKA",
+        ));
+        if matches!(context.mode, Mode::Car) && context.streaming {
+            self.lines[5].push_str(t(
+                "HOLD SHIFT: LANE ASSIST; A / D PICK NEXT TURN",
+                "DRŽET SHIFT: ASISTENT; A / D DALŠÍ ODBOČENÍ",
+            ));
+        }
+        self.lines[6].push_str(t(
+            "1 THIRD PERSON    2 OVERHEAD    3 FIRST PERSON",
+            "1 TŘETÍ OSOBA    2 SHORA    3 PRVNÍ OSOBA",
+        ));
+        self.lines[7].push_str(t(
+            "DRAG RIGHT MOUSE TO LOOK; WHEEL ZOOMS OVERHEAD",
+            "PRAVÁ MYŠ OTÁČÍ POHLED; KOLEČKO PŘIBLIŽUJE SHORA",
+        ));
+        self.lines[8].push_str(if context.photo {
+            t(
+                "C PHOTO MODE    N MAP / PICK A DESTINATION",
+                "C FOTOREŽIM    N MAPA / VOLBA CÍLE",
+            )
+        } else if context.streaming {
+            t("N MAP / PICK A DESTINATION", "N MAPA / VOLBA CÍLE")
+        } else {
+            t("C CENTRE CAMERA", "C VYSTŘEDIT KAMERU")
+        });
+        if context.jobs {
+            self.lines[9].push_str(t(
+                "J JOBS    K ANOTHER OFFER    ENTER ANSWER PHONE",
+                "J ZAKÁZKY    K DALŠÍ NABÍDKA    ENTER ODPOVĚDĚT",
+            ));
+        }
+        self.lines[10].push_str(if context.streaming {
+            t(
+                "Q HORN / BELL WHEN RIDING    M SOUND ON / OFF",
+                "Q KLAKSON / ZVONEK ZA JÍZDY    M ZAPNOUT ZVUK",
+            )
+        } else {
+            t("P PAUSE    R RESET", "P PAUZA    R OBNOVIT")
+        });
+        if context.radio {
+            self.lines[11].push_str(t(
+                "R NEXT RADIO STATION    SHIFT R PREVIOUS",
+                "R DALŠÍ STANICE RÁDIA    SHIFT R PŘEDCHOZÍ",
+            ));
+        }
+        self.lines[12].push_str(t(
+            "F5 SAVE    ESC PAUSE MENU    P PAUSE / RESUME",
+            "F5 ULOŽIT    ESC NABÍDKA    P PAUZA / POKRAČOVAT",
+        ));
+        self.lines[13].push_str(t(
+            "F10 SOUND SETTINGS    F11 FIRST-PERSON SETTINGS",
+            "F10 NASTAVENÍ ZVUKU    F11 PRVNÍ OSOBA",
+        ));
+        self.lines[14].push_str(t("F1 / ESC / P CLOSE HELP", "F1 / ESC / P ZAVŘÍT NÁPOVĚDU"));
+        debug_assert!(self.lines.iter().all(|l| l.chars().count() <= 64));
+    }
+    pub fn close(&mut self) -> Option<bool> {
+        if !self.open {
+            return None;
+        }
+        self.open = false;
+        Some(self.prior_pause)
+    }
+    pub fn dismiss(&mut self) {
+        self.open = false;
+    }
+    pub fn rows(&self) -> &[String] {
+        &self.lines
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"open":self.open,"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
+    }
+}
+
+impl crate::App {
+    pub(super) fn controls_help_action(
+        &mut self,
+        action: sop_app::mvp::ControlsHelpAction,
+    ) -> anyhow::Result<()> {
+        use sop_app::mvp::ControlsHelpAction;
+        if self.controls_help.is_open() {
+            if let Some(paused) = self.controls_help.close() {
+                self.game.paused = paused;
+            }
+        } else if matches!(action, ControlsHelpAction::Toggle) {
+            anyhow::ensure!(
+                self.mvp.is_some()
+                    && !self.exit_requested
+                    && !self.menu_loading
+                    && self.pending_restore.is_none()
+                    && !self.audio_settings.is_open()
+                    && !self.first_person_settings.is_open()
+                    && !self.saved_games.is_open()
+                    && !self.transfer.is_open()
+                    && !self.transfer.busy()
+                    && !self.weather.borrow().open
+                    && !self.navigation_map.active()
+                    && !self.photo.active()
+                    && !self.metro_trip.active(),
+                "controls help unavailable during another operation"
+            );
+            let mode = if !self.game.driving {
+                Mode::Foot
+            } else {
+                match self.game.car.logical_key() {
+                    "bike" => Mode::Bike,
+                    "moto" => Mode::Moto,
+                    _ => Mode::Car,
+                }
+            };
+            let context = Context {
+                mode,
+                lang: self.pause_menu.status().language,
+                streaming: self.options.stream,
+                photo: self.photo_available(),
+                jobs: self.missions.is_some(),
+                radio: self.game.driving
+                    && self.game.car.two_wheel().is_none()
+                    && self.radio.is_some(),
+            };
+            self.controls_help.open(self.game.paused, context);
+            self.game.paused = true;
+        } else {
+            return Ok(());
+        }
+        self.clear_play_input();
+        self.sync_audio_state();
+        Ok(())
+    }
+}

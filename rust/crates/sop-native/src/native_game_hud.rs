@@ -265,6 +265,7 @@ impl State {
         if k.actor != Actor::Foot {
             write!(self.lines[0], "  {} KM/H", k.speed).unwrap();
         }
+        self.lines[0].push_str(t("  F1 HELP", "  F1 NÁPOVĚDA"));
         self.lines[1].push_str(match k.flight {
             Some(true) => t(
                 "W/S DIVE/FLARE   A/D TURN",
