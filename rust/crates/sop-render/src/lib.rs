@@ -52,6 +52,7 @@ pub use city_cars::near as near_city_cars;
 pub use city_cars::near::drivers as near_city_drivers;
 pub use native_wires::{ReadyNativeWires, WireStatus};
 pub mod device_loss;
+mod buffer_upload;
 pub mod diagnostics;
 pub mod display_textures;
 pub mod facade_atlas;

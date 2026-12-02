@@ -50,3 +50,32 @@ state limits in [native saves](rust-native-saves.md).
 scripts/rust.ps1 build -p sop-native --release --locked --offline
 node scripts/rust-device-loss-smoke.mjs
 ```
+
+## Western R1 upload race, 2 December
+
+The failed immutable `77ac0e18`/`256165ab` run is preserved at
+`docs/evidence/rust-rapier-praha-smoke/1796169414258-45196`. It captured the cold
+views and advanced 48 steps, then panicked while mapping `spatial world vertices`
+after ordinary `gpu_destroy`. The destroyed renderer was still installed while
+its real callback was pending; streamed upload could borrow that invalid owner.
+This receipt does not qualify western traversal.
+
+Explicit destruction now detaches the actual renderer synchronously before
+calling `Device::destroy`, advances its GPU generation once, and starts the
+existing reconstruction. A single retained old-device observer polls for the
+real callback; `graphics.retired_callback_pending` reports that interval. No
+callback is manufactured. CPU Game/progress, source tickets and Rapier Scene are
+retained. Worker-event entry and visual refresh also retire observed loss before
+using a renderer.
+
+Normal and facade page uploads use a fallible mapped-at-creation copy with the
+same bytes, usage and alignment padding. A failed buffer mapping returns a typed
+error; neither a partial chunk nor its upload index is published. An observed
+loss during an R1 candidate upload retains its CPU candidate and permit for the
+new renderer. Non-loss failures remain concrete errors/source refusals. The
+same-owner GPU reservation is released even when the first failed allocation
+created no page. This adds no simulation step, geometry change or budget cap.
+
+CPU ownership/padding checks and affected compilation cover the repair. Root's
+unchanged device-loss western scenario remains the required device acceptance;
+no new live/GPU result is claimed here.

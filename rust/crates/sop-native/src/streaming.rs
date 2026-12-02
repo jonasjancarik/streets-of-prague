@@ -632,7 +632,7 @@ impl Streaming {
                     break;
                 }
                 if *at < tile.chunks.len() {
-                    renderer.upload_chunk(ticket, &tile.chunks[*at]);
+                    renderer.upload_chunk(ticket, &tile.chunks[*at])?;
                 } else {
                     renderer.upload_facade_chunk(
                         ticket,

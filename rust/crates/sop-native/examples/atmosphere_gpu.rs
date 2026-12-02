@@ -413,7 +413,7 @@ async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8, timing: bool) -> 
         generation: 1,
     };
     let chunk = plane(200., MaterialFamily::FlatLit);
-    r.upload_chunk(ticket, &chunk);
+    r.upload_chunk(ticket, &chunk)?;
     r.commit_tile(ticket);
     r.retire_tile(ticket);
     ensure!(
@@ -485,7 +485,7 @@ async fn run(instance: &wgpu::Instance, a: &Assets, cycle: u8, timing: bool) -> 
         let depth = f.atmosphere.fog.far as f32 + 1.;
         ensure!(depth < 3900., "fog fixture beyond camera");
         let chunk = plane(depth, family);
-        r.upload_chunk(ticket, &chunk);
+        r.upload_chunk(ticket, &chunk)?;
         r.commit_tile(ticket);
         let p = packet(&f, c, extent)?;
         let out = output(&r, extent, OutputFormat::Rgba8Unorm);

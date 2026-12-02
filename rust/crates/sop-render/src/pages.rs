@@ -1,7 +1,6 @@
 //! Retained indexed pages enter colour visibility only after complete installation.
 use crate::Renderer;
 use sop_world::{chunks::Chunk, streaming::Ticket};
-use wgpu::util::DeviceExt;
 mod replacement;
 pub use replacement::PreparedTileReplacement;
 pub(super) struct Page {
@@ -191,29 +190,19 @@ impl Renderer {
     }
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.
-    pub fn upload_chunk(&mut self, ticket: Ticket, chunk: &Chunk) {
-        assert!(
+    pub fn upload_chunk(&mut self, ticket: Ticket, chunk: &Chunk) -> anyhow::Result<()> {
+        self.poll_device_loss()?;
+        anyhow::ensure!(
             self.pages.get(&ticket).is_none_or(|p| !p.ready),
             "normal upload into committed tile"
         );
-        assert!(
+        anyhow::ensure!(
             matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) || self.tunnel_materials.is_some(),
             "prepare tunnel texture bindings before accepting textured chunks"
         );
-        let vertices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("spatial world vertices"),
-                contents: bytemuck::cast_slice(&chunk.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let indices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("spatial world indices"),
-                contents: bytemuck::cast_slice(&chunk.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
+        let vertices = crate::buffer_upload::create(&self.device,"spatial world vertices",bytemuck::cast_slice(&chunk.vertices),wgpu::BufferUsages::VERTEX)?;
+        let indices = crate::buffer_upload::create(&self.device,"spatial world indices",bytemuck::cast_slice(&chunk.indices),wgpu::BufferUsages::INDEX)?;
+        self.poll_device_loss()?;
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
             stone: Vec::new(),
@@ -233,6 +222,7 @@ impl Renderer {
             u.0 += chunk.bytes() as u64;
             u.1 += 2;
         }
+        Ok(())
     }
     pub fn commit_tile(&mut self, ticket: Ticket) {
         if let Some(page) = self.pages.get_mut(&ticket) {
@@ -332,6 +322,7 @@ impl Renderer {
             chunk.bounds,
             chunk.visibility,
         )?;
+        self.poll_device_loss()?;
 
         ready.family = family;
         let bytes = ready.bytes();

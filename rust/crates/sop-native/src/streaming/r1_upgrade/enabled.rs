@@ -176,8 +176,12 @@ impl Streaming {
             return Ok(());
         }
         let current = p.gpu_owner.as_ref().is_some_and(|o| o.current(renderer));
-        if current && renderer.tile_page_bytes(p.key.replacement.next()).is_some() {
-            renderer.retire_tile(p.key.replacement.next());
+        if current {
+            // Reservation precedes the first allocation. A fallible first
+            // buffer can leave no page yet, while its same-owner charge is real.
+            if renderer.tile_page_bytes(p.key.replacement.next()).is_some(){
+                renderer.retire_tile(p.key.replacement.next());
+            }
             if self.cache.replacement_current(&p.key.replacement) {
                 ensure!(
                     self.cache
@@ -280,7 +284,7 @@ impl Streaming {
                     return Ok(true);
                 }
                 if at < normal {
-                    renderer.upload_chunk(next, &candidate.tile.chunks[at]);
+                    renderer.upload_chunk(next, &candidate.tile.chunks[at])?;
                 } else {
                     renderer
                         .upload_facade_chunk(next, &candidate.tile.facade_chunks[at - normal])?;
@@ -347,6 +351,15 @@ impl Streaming {
             }
             Ok(false) => Ok(()),
             Err(error) => {
+                // Real loss is not a semantic source refusal. Keep the CPU
+                // candidate/permit and old visible owner; the host retires this
+                // renderer, then actual cache.reset_render acknowledges its GPU
+                // charges before the new owner restarts this upload at zero.
+                let _=renderer.poll_device_loss();
+                if renderer.device_loss().is_lost(){
+                    self.upgrades.pending=Some(pending);
+                    return Err(error);
+                }
                 // A semantic preflight/upload refusal keeps the old visible
                 // World and a typed hold. Do not retry unchanged bad inputs.
                 if let Err(cleanup) = self.release_upgrade_gpu(&mut pending, renderer) {

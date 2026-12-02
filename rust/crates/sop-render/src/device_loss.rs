@@ -48,6 +48,16 @@ pub struct DeviceLossState {
     signal: Arc<LossSignal>,
 }
 impl DeviceLossState {
+    /// Retired owners can still deliver their genuine callback. This polls only
+    /// the device captured at creation; it does not invent a loss on a request.
+    pub fn observe_retired(&self) -> Result<Option<DeviceLoss>> {
+        let polled = self.device.poll(wgpu::PollType::Poll);
+        if let Some(loss) = self.snapshot() {
+            return Ok(Some(loss));
+        }
+        polled.context("retired device-loss callback polling")?;
+        Ok(None)
+    }
     /// Actual callback observation, not a synchronous core-validity query.
     /// Native callers poll before early recovery decisions to deliver callbacks.
     pub fn is_lost(&self) -> bool {

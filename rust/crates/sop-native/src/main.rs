@@ -19,6 +19,7 @@ mod native_physics;
 mod native_physics_main;
 mod native_physics_host;
 mod native_physics_io;
+mod native_gpu_retirement;
 mod native_contact_audio;
 mod native_controlled_view;
 mod native_crowd;
@@ -544,6 +545,7 @@ struct App {
     initializing: bool,
     generation: u64,
     last_device_fault: Option<serde_json::Value>,
+    retired_device_loss: Option<(u64,sop_render::device_loss::DeviceLossState)>,
     surface_fault_drains: u64,
     suspended: bool,
     occluded: bool,
@@ -3398,6 +3400,19 @@ impl App {
         });
     }
     fn recover_observed_device_loss(&mut self) -> bool {
+        if let Some((generation,observer))=&self.retired_device_loss {
+            match observer.observe_retired() {
+                Ok(Some(loss))=>{
+                    if let Some(fault)=&mut self.last_device_fault
+                        && fault["generation"].as_u64()==Some(*generation){
+                        fault["callback"]=serde_json::json!({"reason":format!("{:?}",loss.reason),"message":loss.message});
+                    }
+                    self.retired_device_loss=None;
+                }
+                Ok(None)=>{},
+                Err(error)=>tracing::warn!(%error,"retired device callback unavailable"),
+            }
+        }
         let fault = self.gpu.as_ref().and_then(|gpu| {
             let polled = gpu.renderer.poll_device_loss();
             let loss = gpu.renderer.device_loss().snapshot()?;
@@ -3410,11 +3425,8 @@ impl App {
         let Some(fault) = fault else { return false };
         self.profiler.marker("device_lost", fault.clone());
         self.last_device_fault = Some(fault);
-        self.generation = self
-            .generation
-            .checked_add(1)
-            .expect("GPU generation exhausted");
-        self.gpu = None;
+        let retired=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
+        drop(retired);
         self.initialize();
         true
     }
@@ -5316,6 +5328,7 @@ impl App {
             "hud_lines":self.departures_hud,"placement":self.stop_placement.status()})
     }
     fn refresh(&mut self, dt: f64) {
+        if self.recover_observed_device_loss(){return;}
         self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();
         if !self.metro_trip.active(){self.refresh_minimap(dt);}
         let pause_snapshot = self.pause_snapshot();
@@ -6171,6 +6184,7 @@ impl App {
                 "initializing": self.initializing,
                 "observed_lost": self.gpu.as_ref().is_some_and(|g| g.renderer.device_loss().is_lost()),
                 "last_fault": self.last_device_fault,
+                "retired_callback_pending":self.retired_device_loss.is_some(),
                 "surface_fault_drains": self.surface_fault_drains,
             });
             value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
@@ -6480,11 +6494,24 @@ impl App {
             if !self.options.scripted {
                 return serde_json::json!({"error":"device destruction requires the opt-in scripted lifecycle harness"});
             }
-            let Some(gpu) = &self.gpu else {
+            if self.retired_device_loss.is_some(){
+                return serde_json::json!({"error":"previous destroyed device callback is still pending"});
+            }
+            let Some((generation,gpu))=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted") else {
                 return serde_json::json!({"error":"no ready device to destroy"});
             };
+            // Detach BEFORE actual destruction: no queued event/redraw can
+            // borrow this known-dead renderer while its callback is pending.
+            let observer=gpu.renderer.device_loss().clone();
             gpu.renderer.device.destroy();
-            return serde_json::json!({"destroy_requested":true,"generation":self.generation});
+            let _=observer.observe_retired();
+            let loss=observer.snapshot();
+            self.last_device_fault=Some(serde_json::json!({"generation":generation,"source":"explicit_device_destroy","error":null,
+                "callback":loss.as_ref().map(|l|serde_json::json!({"reason":format!("{:?}",l.reason),"message":l.message}))}));
+            if loss.is_none(){self.retired_device_loss=Some((generation,observer));}
+            drop(gpu);
+            self.initialize();
+            return serde_json::json!({"destroy_requested":true,"generation":generation});
         }
         let Some(mvp) = &self.mvp else {
             return serde_json::json!({"ready":false});
@@ -6828,6 +6855,7 @@ impl ApplicationHandler<Event> for App {
         tracing::info!("suspended: surface released");
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        self.recover_observed_device_loss();
         match event {
             Event::SaveCatalog(serial, catalog) => {
                 if self.saved_io == Some((serial, native_saved_games::Operation::Reading)) {
@@ -7725,6 +7753,7 @@ impl ApplicationHandler<Event> for App {
                         &self.proxy,
                         Some(&mut self.physics),
                     ) {
+                        if self.recover_observed_device_loss(){return;}
                         self.fail(event_loop, format!("{e:#}"));
                         return;
                     }
@@ -8524,6 +8553,7 @@ fn main() -> Result<()> {
         initializing: false,
         generation: 0,
         last_device_fault: None,
+        retired_device_loss: None,
         surface_fault_drains: 0,
         suspended: false,
         occluded: false,

@@ -489,17 +489,13 @@ impl GpuStoneChunk {
             "native stone chunk buffer limit"
         );
         let buffer = |label, contents, usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
+            crate::buffer_upload::create(device,label,contents,usage)
         };
         Ok(Self {
             family: sop_world::facade_route::FacadeFamily::Stone,
-            vertices: buffer("route stone44", vertex, wgpu::BufferUsages::VERTEX),
-            attributes: buffer("route facade36", attribute, wgpu::BufferUsages::VERTEX),
-            indices: buffer("route stone index", index, wgpu::BufferUsages::INDEX),
+            vertices: buffer("route stone44", vertex, wgpu::BufferUsages::VERTEX)?,
+            attributes: buffer("route facade36", attribute, wgpu::BufferUsages::VERTEX)?,
+            indices: buffer("route stone index", index, wgpu::BufferUsages::INDEX)?,
             count: indices.len() as u32,
             bounds,
             visibility,
