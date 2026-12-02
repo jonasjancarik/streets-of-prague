@@ -1,0 +1,400 @@
+//! One bounded source-preparation lane. Required physics wins over optional
+//! close work; no unused 384 MiB credit can block the restore that configures it.
+use sop_world::streaming::{Cache, TemporaryCpu};
+use std::sync::{Arc, Weak};
+const PHYSICS_BYTES: usize = sop_world::tile_job::physics_budget::WORKER_BYTES;
+
+#[derive(Default)]
+pub(crate) struct SourceWorkerPool {
+    idle: Option<Arc<TemporaryCpu>>,
+    optional: Weak<TemporaryCpu>,
+    required: bool,
+    bootstrap: bool,
+    busy: bool,
+}
+impl SourceWorkerPool {
+    pub(crate) fn set_phase(&mut self, required: bool, bootstrap: bool, busy: bool) -> bool {
+        let changed = self.required != required || self.bootstrap != bootstrap;
+        self.required = required;
+        self.bootstrap = bootstrap;
+        self.busy = busy;
+        if !self.priority() {
+            self.release_idle();
+        }
+        changed
+    }
+    pub(crate) fn priority(&self) -> bool {
+        self.required && !self.bootstrap
+    }
+    pub(crate) fn lent(&self) -> bool {
+        self.idle.as_ref().is_some_and(|p| Arc::strong_count(p) > 1)
+    }
+    fn release_idle(&mut self) {
+        if !self.lent() {
+            self.idle = None;
+        }
+    }
+    pub(crate) fn optional_jobs(&self) -> usize {
+        usize::from(self.optional.strong_count() > 0)
+    }
+    pub(crate) fn restore<T>(&mut self, cache: &Cache<T>, other_busy: bool) {
+        if !self.priority() {
+            self.release_idle();
+            return;
+        }
+        if self.idle.is_none() && !self.busy && !other_busy && self.optional_jobs() == 0 {
+            self.idle = cache.reserve_temporary_cpu(PHYSICS_BYTES).map(Arc::new);
+        }
+    }
+    pub(crate) fn credit(&self) -> Option<&Arc<TemporaryCpu>> {
+        self.idle.as_ref()
+    }
+    pub(crate) fn take(&mut self) -> Option<TemporaryCpu> {
+        match Arc::try_unwrap(self.idle.take()?) {
+            Ok(permit) => Some(permit),
+            Err(lent) => {
+                self.idle = Some(lent);
+                None
+            }
+        }
+    }
+    pub(crate) fn give_back(&mut self, permit: TemporaryCpu) {
+        debug_assert!(self.idle.is_none());
+        self.idle = Some(Arc::new(permit));
+        if !self.priority() {
+            self.release_idle();
+        }
+    }
+    /// Ask only after required planning and actual close row/material preflight.
+    /// Arc must enter the inner worker AND its completion; Weak retains the
+    /// shared slot after an outer task/caller is cancelled or reset.
+    pub(crate) fn reserve_optional<T>(
+        &mut self,
+        cache: &Cache<T>,
+        bytes: usize,
+    ) -> Option<Arc<TemporaryCpu>> {
+        if self.required
+            || self.bootstrap
+            || self.busy
+            || self.lent()
+            || self.optional_jobs() != 0
+            || bytes > PHYSICS_BYTES
+        {
+            return None;
+        }
+        self.release_idle();
+        let permit = Arc::new(cache.reserve_temporary_cpu(bytes)?);
+        self.optional = Arc::downgrade(&permit);
+        Some(permit)
+    }
+    pub(crate) fn idle_bytes(&self) -> usize {
+        if self.lent() {
+            0
+        } else {
+            self.idle.as_ref().map_or(0, |p| p.bytes())
+        }
+    }
+    pub(crate) fn lent_bytes(&self) -> usize {
+        if self.lent() {
+            self.idle.as_ref().map_or(0, |p| p.bytes())
+        } else {
+            0
+        }
+    }
+    pub(crate) fn optional_bytes(&self) -> usize {
+        self.optional.upgrade().map_or(0, |p| p.bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::streaming::{Budget, Demand, TileId};
+    const MIB: usize = 1024 * 1024;
+    fn cache() -> Cache<()> {
+        Cache::new(Budget {
+            tiles: 3,
+            jobs: 2,
+            cpu_bytes: 768 * MIB,
+            gpu_bytes: 1,
+        })
+        .unwrap()
+    }
+    #[test]
+    fn restore_keeps_search_room_then_normal_retirement_returns_required_credit() {
+        let mut cache = cache();
+        let _scene = cache.reserve_temporary_cpu(96 * MIB).unwrap();
+        let _other_actual_receipt = cache.reserve_temporary_cpu(248_163_882).unwrap();
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(false, true, false);
+        pool.restore(&cache, false);
+        assert_eq!(
+            pool.idle_bytes(),
+            0,
+            "unconfigured restore must not preclaim384MiB"
+        );
+        cache
+            .reconcile([
+                Demand {
+                    tile: TileId(0, 0),
+                    priority: 0,
+                    required: true,
+                },
+                Demand {
+                    tile: TileId(1, 0),
+                    priority: 2000,
+                    required: false,
+                },
+            ])
+            .unwrap();
+        for ticket in cache.requests() {
+            assert!(cache.finish(
+                ticket,
+                Ok((
+                    (),
+                    if ticket.tile == TileId(0, 0) {
+                        24 * MIB
+                    } else {
+                        96 * MIB
+                    }
+                ))
+            ));
+        }
+        pool.set_phase(true, false, false);
+        pool.restore(&cache, false);
+        assert!(
+            pool.credit().is_none(),
+            "required cook waits before real optional retirement"
+        );
+        let retired = cache
+            .reconcile([Demand {
+                tile: TileId(0, 0),
+                priority: 0,
+                required: true,
+            }])
+            .unwrap();
+        assert_eq!(retired.len(), 1);
+        assert_eq!(retired[0].tile, TileId(1, 0));
+        assert!(cache.resident(TileId(0, 0)).unwrap().payload.is_some());
+        pool.restore(&cache, false);
+        assert_eq!(pool.idle_bytes(), PHYSICS_BYTES);
+        let escaped = pool.credit().unwrap().clone();
+        let before = cache.counts().cpu_bytes;
+        pool.set_phase(false, true, true);
+        assert_eq!(pool.lent_bytes(), PHYSICS_BYTES);
+        assert!(pool.take().is_none());
+        assert_eq!(cache.counts().cpu_bytes, before);
+        drop(escaped);
+        pool.set_phase(false, true, false);
+        assert_eq!(pool.idle_bytes(), 0);
+        assert_eq!(cache.counts().cpu_bytes, before - PHYSICS_BYTES);
+    }
+    #[test]
+    fn detached_optional_inner_worker_keeps_credit_and_blocks_required_reuse() {
+        let cache = cache();
+        let mut pool = SourceWorkerPool::default();
+        let outer = pool.reserve_optional(&cache, 64 * MIB).unwrap();
+        let inner = outer.clone();
+        drop(outer);
+        assert_eq!(pool.optional_jobs(), 1);
+        assert_eq!(pool.optional_bytes(), 64 * MIB);
+        assert!(pool.reserve_optional(&cache, 64 * MIB).is_none());
+        pool.set_phase(true, false, false);
+        pool.restore(&cache, false);
+        assert!(
+            pool.credit().is_none(),
+            "unacknowledged inner work owns the shared lane"
+        );
+        assert_eq!(cache.counts().cpu_bytes, 64 * MIB);
+        drop(inner);
+        pool.restore(&cache, false);
+        assert_eq!(pool.optional_jobs(), 0);
+        assert_eq!(pool.idle_bytes(), PHYSICS_BYTES);
+        let permit = pool.take().unwrap();
+        assert_eq!(permit.bytes(), PHYSICS_BYTES);
+        pool.give_back(permit);
+        pool.set_phase(false, false, false);
+        assert_eq!(cache.counts().cpu_bytes, 0);
+        assert!(pool.reserve_optional(&cache, PHYSICS_BYTES + 1).is_none());
+    }
+    #[cfg(feature = "rapier-physics")]
+    #[test]
+    fn actual_police_restore_search_then_cook_releases_optional_worker_room() {
+        use crate::native_physics_main::{DT, LegacyHatchRole, MapScope, State};
+        use sop_world::{
+            AssetSource, MapIndex,
+            native_bins::Catalogue,
+            streaming::{Coverage, NearbyTiles},
+            tile_job::{PreparedTile, TileBytes},
+            tile_sources::TileSources,
+        };
+        struct Files(std::path::PathBuf);
+        impl AssetSource for Files {
+            async fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+                Ok(std::fs::read(self.0.join(path))?)
+            }
+        }
+        fn ready<T>(f: impl std::future::Future<Output = T>) -> T {
+            let mut f = std::pin::pin!(f);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            match f.as_mut().poll(&mut cx) {
+                std::task::Poll::Ready(v) => v,
+                _ => panic!("synchronous file source"),
+            }
+        }
+        let files = Files(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"),
+        );
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let coverage = Arc::new(Coverage::new(&index));
+        let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let catalogue = Arc::new(
+            Catalogue::decode(
+                index.clone(),
+                &ready(files.read("street-furniture.json")).unwrap(),
+                &ready(files.read("lamps.bin.gz")).unwrap(),
+            )
+            .unwrap(),
+        );
+        let mut cache = Cache::<PreparedTile>::new(Budget {
+            tiles: 49,
+            jobs: 2,
+            cpu_bytes: 768 * MIB,
+            gpu_bytes: 512 * MIB,
+        })
+        .unwrap();
+        let scope = MapScope::prepare(
+            index.clone(),
+            coverage.clone(),
+            Some(sources.clone()),
+            catalogue.clone(),
+            &cache,
+        )
+        .unwrap();
+        let _other_receipt = cache
+            .reserve_temporary_cpu(248_163_882 - scope.bytes())
+            .unwrap();
+        let target = [-4191.708683119387, 2248.0276864637276];
+        let car = sop_core::driving::Car::new(-4198.7807354, 2246.6927176, -1.53522);
+        let home = coverage.at([car.x, car.y]).unwrap();
+        assert_eq!(home, TileId(52, 61));
+        let mut nearby = NearbyTiles::new(64).unwrap();
+        coverage.around(target, 150., &mut nearby).unwrap();
+        let search: Vec<_> = nearby
+            .entries()
+            .iter()
+            .map(|(_, tile)| Demand {
+                tile: *tile,
+                priority: 0,
+                required: true,
+            })
+            .collect();
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(false, true, false);
+        pool.restore(&cache, false);
+        assert_eq!(pool.idle_bytes(), 0);
+        cache.reconcile(search).unwrap();
+        while !crate::native_restore_readiness::ready(&cache, &coverage, target, &mut nearby)
+            .unwrap()
+        {
+            let requests = cache.requests();
+            assert!(
+                !requests.is_empty(),
+                "actual restore search must progress within768MiB"
+            );
+            for ticket in requests {
+                let bytes = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap();
+                let tile = if ticket.tile == home {
+                    bytes.build_r1(
+                        index.clone(),
+                        Some(sources.clone()),
+                        Some(catalogue.clone()),
+                        || false,
+                    )
+                } else {
+                    bytes.build_with_sources_and_coverage_and_bins(
+                        index.clone(),
+                        Some(sources.clone()),
+                        &[],
+                        Some(catalogue.clone()),
+                        || false,
+                    )
+                }
+                .unwrap();
+                let cost = tile.cpu_budget_bytes;
+                assert!(cache.finish(ticket, Ok((tile, cost))));
+                assert!(
+                    cache.resident(ticket.tile).unwrap().payload.is_some(),
+                    "actual search World must fit before coarse acknowledgement"
+                );
+                assert!(cache.coarse_ready(ticket, 0));
+            }
+        }
+        let search_bytes = cache.counts().cpu_bytes;
+        assert!(search_bytes+PHYSICS_BYTES>768*MIB,"the old eager384MiB must genuinely prevent this actual search");
+        let world = cache
+            .resident(home)
+            .unwrap()
+            .payload
+            .as_ref()
+            .unwrap()
+            .world
+            .clone();
+        let matrix = sop_core::presentation::car_transform(
+            &car,
+            &sop_core::support::Support::default(),
+            world.as_ref(),
+        )
+        .unwrap()
+        .render_matrix_f64()
+        .to_cols_array_2d();
+        let mut state = State::new(true);
+        assert!(!state.needs_cpu_preparation(&cache));
+        state
+            .configure(
+                2,
+                scope,
+                Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap()),
+                &car,
+                LegacyHatchRole::NullControl,
+                &cache,
+            )
+            .unwrap();
+        state.refresh_demands(matrix).unwrap();
+        assert!(state.needs_cpu_preparation(&cache));
+        // Same live cache ticket path: required Scene/support owners survive;
+        // search-only worlds retire before the cook's conservative384MiB.
+        cache.reconcile(state.demands().iter().copied()).unwrap();
+        pool.set_phase(true, false, false);
+        pool.restore(&cache, false);
+        assert_eq!(pool.idle_bytes(), PHYSICS_BYTES);
+        let work = state
+            .plan_with_worker_credit(&cache, 0, pool.credit())
+            .unwrap()
+            .unwrap();
+        assert!(state.complete(&cache, work.prepare()).unwrap());
+        state.synchronize(&cache).unwrap();
+        assert!(state.ready());
+        assert!(
+            state
+                .begin_fixed(2, DT, &car, LegacyHatchRole::NullControl, matrix, &cache)
+                .unwrap()
+        );
+        assert!(
+            state
+                .finish_fixed(2, DT, &car, LegacyHatchRole::NullControl, matrix)
+                .unwrap()
+        );
+        pool.set_phase(state.needs_cpu_preparation(&cache), false, false);
+        assert_eq!(pool.idle_bytes(), 0);
+        let close = pool.reserve_optional(&cache, 64 * MIB).unwrap();
+        eprintln!(
+            "actual R17 target {target:?}: search_tiles={} search_cpu={search_bytes}, prepared_cpu={}, close_credit={}, cook_credit=0, cap={}",
+            nearby.entries().len(),
+            cache.counts().cpu_bytes,
+            close.bytes(),
+            768 * MIB
+        );
+        assert!(cache.counts().cpu_bytes <= 768 * MIB);
+    }
+}

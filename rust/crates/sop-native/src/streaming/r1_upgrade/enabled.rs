@@ -502,7 +502,7 @@ impl Streaming {
             return Ok(());
         };
         let Some(replacement) = self.cache.begin_replacement(old, external) else {
-            self.r1_idle_worker=Some(Arc::new(permit));
+            self.worker_pool.give_back(permit);
             return Ok(());
         };
         if let Err(e) = physics.expect_upgrade(physics.epoch(), replacement.next()) {

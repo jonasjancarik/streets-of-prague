@@ -31,6 +31,15 @@ impl State {
     pub fn capture_required(&self, _tile: sop_world::streaming::TileId) -> bool {
         false
     }
+    pub fn awaiting_configuration(&self) -> bool {
+        false
+    }
+    pub fn needs_cpu_preparation(
+        &self,
+        _cache: &sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+    ) -> bool {
+        false
+    }
     pub fn reset(&mut self) {}
     pub fn configure(
         &mut self,

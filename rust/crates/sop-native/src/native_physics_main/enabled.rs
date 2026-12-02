@@ -349,6 +349,17 @@ impl State {
     pub fn capture_required(&self, tile: TileId) -> bool {
         self.requested && (Some(tile) == self.home || self.required.iter().any(|d| d.tile == tile))
     }
+    pub fn awaiting_configuration(&self) -> bool {
+        self.requested && self.scene.is_none()
+    }
+    /// CPU source/cook work only. Renderer/page holds and a not-yet-configured
+    /// restore do not justify retaining the source worker's entire 384 MiB.
+    pub fn needs_cpu_preparation(&self, cache: &Cache<PreparedTile>) -> bool {
+        self.requested
+            && self.scene.is_some()
+            && self.error.is_none()
+            && (self.pending.is_some() || !self.sources_ready(cache))
+    }
     pub fn reset(&mut self) {
         // A cancelled worker still occupies a real shared job slot until its
         // completion is acknowledged, even across a logical scene reset.

@@ -59,3 +59,63 @@ no Cargo dependency build, game, GPU or release run was started in this lane:
 Both failed R16 receipts remain failed and unchanged. Doorstep admission uses
 the same Scene partition; its separate exact record accounting must be retained
 when this change is integrated with that bank.
+
+## Cold restore and optional source-worker credit, 2 December
+
+R17 police receipt `rust-police-smoke/1796245036597-17672` remains failed.
+Its restore had no configured Scene (`epoch=0`, `map_scope=null` in State),
+while Streaming already held the required shared map/96 MiB Scene credit.
+An additional eager, idle 384 MiB cook reservation left insufficient room for
+actual destination collision/coarse preparation: CPU 804,296,834 of 805,306,368
+bytes, five ready tiles, five required missing, no pending jobs. Increasing a
+cap or accepting missing collision would conceal the dependency cycle.
+
+Streaming now acquires the conservative 384 MiB source-worker credit only for
+a configured Scene with missing CPU sources/cooks. Startup/restore placement
+can prepare its real search worlds first. After CPU sources are current, the
+exclusive idle credit is released; a renderer-only readiness hold does not
+retain it. A live or cancelled cook keeps its actual permit through the
+existing completion acknowledgement. The required shared 96 MiB Scene credit
+remains reserved before optional consumers throughout this sequence.
+
+Required actor demand uses the same complete 8 m support footprint as the
+existing actor readiness check, including the three-second prediction. The
+ordinary camera/view and prediction rings remain wanted optional work. Restore
+and police destination demand use the unchanged Source 150 m search, matching
+`native_restore_readiness::ready`. During required CPU preparation, normal
+cache reconciliation retires optional demand through its existing physics,
+renderer and navigation tickets. Physics demands retain parked, sleeping and
+other required support owners. Ordinary view demand resumes when CPU sources
+are current. Required collision/coarse readiness, actor authority, actual draws
+and source errors are not replaced with synthetic readiness.
+
+Close facades share the source-preparation lane, acquiring their actual 64 MiB
+job envelope after required planning. The close consumer's inner worker and
+completion retain independent `Arc<TemporaryCpu>` guards. The pool keeps a
+weak witness so an escaped inner worker still blocks another source job after
+outer-task cancellation. Normal pending-job accounting and that orphan witness
+are combined with `max`, not added as two jobs. Retained close output is charged
+before its worker guard drops. This coordinates the close publication fix;
+it does not introduce another allocator or raise the two shared job slots.
+
+Focused checks reused the immutable Root dependency graph, with no Cargo,
+release or GPU run in this lane:
+
+- The failed receipt's actual Praha destination needs six real tiles. The CPU
+  preparation/cache coarse-acknowledgement contract completed that search at
+  433,831,136 bytes. Adding the former idle 384 MiB would require 836,484,320,
+  above the unchanged 805,306,368 cap. After normal search-only retirement,
+  actual source cooking and the first fixed Scene tick succeeded; the optional
+  64 MiB close credit then fit at 440,760,649 total bytes. These are CPU
+  readiness/ownership checks; they do not claim a GPU upload or route pass.
+- Required actor/prediction footprint plus exact destination-search demand,
+  retained required tickets, cancelled/lent cook credit, and detached optional
+  inner-worker exclusivity passed (four focused cases total).
+- Native Main including test declarations passed strict metadata/Clippy with
+  Rapier enabled and without the feature, against the coordinated close-job
+  provider interface. Shared candidate builds and real restore/close routes
+  remain Root integration checks.
+
+The 2 MiB owner records, 94 MiB shapes, 96 MiB Scene and 768 MiB cache limits
+are unchanged. Fixed pool metadata is included in the existing Streaming CPU
+admission charge. Previous failed receipts and frozen binaries are preserved.
