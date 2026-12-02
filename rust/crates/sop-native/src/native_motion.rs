@@ -134,6 +134,7 @@ impl CycleEffects for NoCycleEffects {
     }
 }
 pub trait TrafficAccess {
+    fn retired_before_contacts(&self,_id:CityActorId)->bool{false}
     fn candidates(&self, center: [f64; 2], radius: f64, out: &mut Candidates) -> Result<(), Error>;
     fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle>;
     fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle>;
@@ -227,6 +228,12 @@ pub struct ContactEvent {
     pub kinematic_a: bool,
     pub kinematic_b: bool,
 }
+/// Genuine external-solver result. This conveys an impulse, never an externally
+/// corrected Car pose. Full actor identity and Hatch epoch/sequence bind it.
+#[derive(Clone,Copy,Debug)]
+pub struct ExternalContact {
+    pub other: Key,pub owner:u64,pub sequence:u64,pub contact:Contact,pub impulse:[f64;2],
+}
 /// Actual Car.swing notification, copied before any owner replacement.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct DoorShut {
@@ -250,6 +257,7 @@ pub(crate) fn door_step_ready(car: &sop_core::driving::Car, dt: f64) -> Result<(
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Counters {
+    pub external_retired_before_effects:usize,
     pub queries: usize,
     pub candidates: usize,
     pub pairs: usize,
@@ -263,6 +271,9 @@ pub struct Counters {
     pub standing_work: usize,
 }
 pub struct NativeMotion {
+    external_contacts:[Option<ExternalContact>;32],
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
+    last_external:Option<(u64,u64)>,
     loose: Vec<LooseVehicle>,
     indices: Vec<Option<usize>>,
     done: Vec<Option<CityActorId>>,
@@ -304,6 +315,8 @@ impl NativeMotion {
         let mut seen = reserve(limits.slots)?;
         seen.resize(limits.slots, None);
         Ok(Self {
+            external_contacts:[None;32],
+            last_external:None,
             loose,
             indices,
             done,
@@ -442,6 +455,24 @@ impl NativeMotion {
     }
     pub fn loose(&self) -> &[LooseVehicle] {
         &self.loose
+    }
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
+    pub fn has_external_contacts(&self)->bool{self.external_contacts.iter().any(Option::is_some)}
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
+    pub fn preflight_external_contacts(&self,n:usize)->Result<(),Error>{
+        if self.fatal.is_some()||self.has_external_contacts()||self.advanced{return Err(Error::Sequence);}
+        if n>32||self.limits.events<n||self.loose.len()+self.reserved_returns()+n>self.limits.loose{return Err(Error::Limit);}Ok(())
+    }
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
+    pub fn queue_external_contacts(&mut self,owner:u64,sequence:u64,records:&[Option<ExternalContact>;32])->Result<(),Error>{
+        if owner==0||sequence==0||self.external_contacts.iter().any(Option::is_some)
+            ||self.last_external.is_some_and(|(o,s)|o==owner&&s>=sequence){return Err(Error::Sequence);}
+        for (i,c) in records.iter().enumerate(){if let Some(c)=c
+            && (c.owner!=owner||c.sequence!=sequence||c.other==Key::Foreground
+                ||!c.impulse.into_iter().chain(c.contact.point).chain(c.contact.normal).chain([c.contact.hit]).all(f64::is_finite)
+                ||records[..i].iter().flatten().any(|r|r.other==c.other)){return Err(Error::Invalid);}
+        }
+        self.external_contacts = *records;self.last_external=Some((owner,sequence));Ok(())
     }
     pub fn events(&self) -> &[ContactEvent] {
         &self.events
@@ -863,6 +894,7 @@ impl NativeMotion {
         };
         let body = self.actual_body(game, traffic, hit.body)?;
         let (b, bsupport) = (body.car, body.support);
+        if b.external_motion.is_some(){return Ok(());}
         let kinematic_b = body.held;
         if !native_car::ready(&a.car, ground, 0.05) {
             return Err(Error::Unready);
@@ -983,6 +1015,18 @@ impl NativeMotion {
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
+        for i in 0..self.external_contacts.len(){
+            if let Some(hit)=self.external_contacts[i].take(){
+                let car=game.body(Key::Foreground).ok_or(Error::MissingBody)?.car;
+                if car.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
+                if let Key::City(id)=hit.other
+                    && game.body(hit.other).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&traffic.retired_before_contacts(id){
+                    self.counters.external_retired_before_effects+=1;continue;
+                }
+                let ca=car.collision_circles().map_err(Error::Contact)?;
+                self.pair(game,traffic,ground,Key::Foreground,hit.other,&ca,effects,Some(hit))?;
+            }
+        }
         let mut foreground_done = false;
         let keys = game.active_keys();
         let mut borrowed = None;
@@ -1071,7 +1115,7 @@ impl NativeMotion {
                     return Err(Error::Limit);
                 }
                 self.counters.pairs += 1;
-                self.pair(game, traffic, ground, a, b, &ca, effects)?;
+                self.pair(game, traffic, ground, a, b, &ca, effects,None)?;
             }
         }
         Ok(())
@@ -1086,6 +1130,7 @@ impl NativeMotion {
         b: Key,
         ca: &body_contact::Circles,
         effects: &mut impl CycleEffects,
+        external:Option<ExternalContact>,
     ) -> Result<(), Error> {
         let ai = if game.body(a).is_some() {
             None
@@ -1105,16 +1150,17 @@ impl NativeMotion {
         let bbody = self.actual_body(game, traffic, b)?;
         let (ac, asupport) = (abody.car, abody.support);
         let (bc, bsupport) = (bbody.car, bbody.support);
+        if external.is_none()&&(ac.external_motion.is_some()||bc.external_motion.is_some()){return Ok(());}
         let is_traffic = game.body(b).is_none() && bi.is_none();
         // Source main's near is an axis-aligned strict box, not a circle.
         let dx = ac.x - bc.x;
         let dy = ac.y - bc.y;
         let (az, bz) = (asupport.height, bsupport.height);
-        if dx.abs() >= 7. || dy.abs() >= 7. || body_contact::apart(az, bz) {
+        if external.is_none()&&(dx.abs() >= 7. || dy.abs() >= 7. || body_contact::apart(az, bz)) {
             return Ok(());
         }
         let cb = bc.collision_circles().map_err(Error::Contact)?;
-        if !body_contact::touching(ca, &cb) {
+        if external.is_none()&&!body_contact::touching(ca, &cb) {
             return Ok(());
         }
         let ar_ready = native_car::ready(ac, ground, 0.05);
@@ -1150,7 +1196,7 @@ impl NativeMotion {
         if !kinematic_b {
             presentation::car_transform(bc, bsupport, ground).map_err(|_| Error::MissingBody)?;
         }
-        let closing = body_contact::center_closing(ac, bc);
+        let closing = external.map_or_else(||body_contact::center_closing(ac, bc),|e|e.contact.hit);
         let shunt = is_traffic && !kinematic_b && closing > 3.5;
         if shunt {
             effects.preflight(b, bc)?;
@@ -1212,7 +1258,17 @@ impl NativeMotion {
         } else {
             1. / bc.mass()
         };
-        let c = body_contact::resolve(ac, ar, ca, ia, bc, br, &cb, ib).map_err(Error::Contact)?;
+        let c = if let Some(e)=external{
+            // Rapier has already solved this pair for the Hatch. Relay exactly
+            // its opposite impulse to the still-legacy owner; NO separation,
+            // velocity rewrite or second impulse is applied to the Hatch.
+            if !kinematic_b{
+                bc.vx+=e.impulse[0]/bc.mass();bc.vy+=e.impulse[1]/bc.mass();
+                let d=bc.dimensions();let iz=0.9*bc.mass()*(d.length*d.length+d.width*d.width)/12.;
+                bc.w+=((e.contact.point[0]-bc.x)*e.impulse[1]-(e.contact.point[1]-bc.y)*e.impulse[0])/iz;
+            }
+            e.contact
+        }else{body_contact::resolve(ac, ar, ca, ia, bc, br, &cb, ib).map_err(Error::Contact)?};
         if c.hit > 0. {
             let event = ContactEvent {
                 a,

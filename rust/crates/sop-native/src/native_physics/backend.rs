@@ -12,7 +12,7 @@ pub(super) struct Body {
     pub collider: ColliderHandle,
 }
 pub(super) struct Backend {
-    world: PhysicsWorld,
+    pub(super) world: PhysicsWorld,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Contact {

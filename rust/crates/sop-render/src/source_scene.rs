@@ -693,11 +693,12 @@ impl Renderer {
         let modules = families
             .into_iter()
             .map(|f| {
-                if atmosphere.is_some() {
+                let source=if atmosphere.is_some() {
                     source_shaders::atmosphere_shader(f)
                 } else {
                     source_shaders::shader(f)
-                }
+                }?;
+                if matches!(f,Family::Hatch){crate::hatch::external_wheel_shader(&source)}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);

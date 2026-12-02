@@ -12,6 +12,22 @@ pub mod bridge;
 mod chassis;
 #[path = "driving_cycle.rs"]
 pub mod cycle;
+
+/// Fixed readback of a host-owned six-DOF body, in map axes [east,north,up].
+/// No integration, retained World handle, or logical-save representation.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ExternalMotion {
+    pub owner: u64,
+    pub sequence: u64,
+    pub linear_velocity: [f64; 3],
+    pub angular_velocity: [f64; 3],
+    pub wheel_rotation: [f64; 4],
+    pub wheel_steering: [f64; 4],
+    pub wheel_contact: [bool; 4],
+    pub suspension_length: [f64; 4],
+    pub up: f64,
+    pub sleeping: bool,
+}
 #[path = "cycle_velocity.rs"]
 pub mod cycle_velocity;
 #[path = "motion.rs"]
@@ -144,6 +160,10 @@ pub struct Car {
     pub travel: [f64; 4],
     #[serde(skip)]
     pub physical: Option<Box<Physics>>,
+    /// Readback from the host's exclusive external mover. Not a Source save,
+    /// controller or alternative handling mode; legacy advancement refuses it.
+    #[serde(skip)]
+    pub external_motion: Option<ExternalMotion>,
     /// Source transient object references, omitted by source saves. The world
     /// owns raster admission; ordinary Physical never creates this controller.
     #[serde(skip)]
@@ -160,6 +180,9 @@ impl Car {
         }
     }
     pub fn overturned(&self) -> bool {
+        if let Some(state) = self.external_motion {
+            return state.up < 0.3;
+        }
         self.physical.as_ref().map_or_else(
             || {
                 self.rollover().is_some_and(|r| {
@@ -351,6 +374,7 @@ impl Car {
             ],
             travel: [0.; 4],
             physical: None,
+            external_motion: None,
             tree_escape: None,
         }
     }
@@ -374,6 +398,7 @@ impl Car {
         self.chassis = Chassis::from_profile(profile.clone());
         self.interaction_geometry = profile.geometry;
         self.physical = None;
+        self.external_motion = None;
         self.door = None;
         self.travel = [0.; 4];
         true

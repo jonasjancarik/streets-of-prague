@@ -31,6 +31,13 @@ pub struct Impacts {
     records: [Option<motion::Impact>; 2],
 }
 impl Impacts {
+    /// Bounded host impact publication; no movement or gameplay mutation.
+    pub fn from_records(records: [Option<motion::Impact>; 2]) -> Result<Self, Error> {
+        if records.iter().flatten().any(|r| ![r.speed,r.x,r.y,r.mass].into_iter().all(f64::is_finite)||r.speed<0.||r.mass<=0.) {
+            return Err(Error::Invalid);
+        }
+        Ok(Self { records })
+    }
     pub fn iter(&self) -> impl Iterator<Item = &motion::Impact> {
         self.records.iter().flatten()
     }
@@ -127,6 +134,9 @@ pub fn advance_on(
     conditions: RoadConditions,
     tuning: two_wheel::Tuning,
 ) -> Result<Step, Error> {
+    if car.external_motion.is_some() {
+        return Err(Error::Unsupported);
+    }
     body_contact::validate(car).map_err(Error::Motion)?;
     if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
         return Err(Error::Invalid);

@@ -99,7 +99,7 @@ pub fn car_transform(
     if car.two_wheel().is_some() && car.physical.is_some() {
         return Err(ExtractError::Unsupported);
     }
-    if car.physical.is_some() {
+    if car.physical.is_some() || car.external_motion.is_some() {
         let transform = Transform {
             origin: car.origin,
             axes: car.axes,

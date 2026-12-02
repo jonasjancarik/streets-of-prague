@@ -50,6 +50,11 @@ fn advance_body(
     dt: f64,
 ) -> Result<(), Error> {
     state.active = false;
+    if car.external_motion.is_some() {
+        state.held=false;
+        state.transform=Some(ready_pose(car,support,world)?.1);
+        return Ok(()); // The shared Scene already advanced this same body.
+    }
     match native_car::readiness(car, world, dt) {
         Ok(()) => (),
         Err(native_car::Error::Unready) => {

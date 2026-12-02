@@ -18,6 +18,7 @@ impl Ground for Flat {
     }
 }
 struct TrafficHost {
+    retired:Option<CityActorId>,
     traffic: Traffic,
     order: Vec<Key>,
     standing: Vec<StandingCircle>,
@@ -37,6 +38,7 @@ impl StandingTrafficAccess for TrafficHost {
     }
 }
 impl TrafficAccess for TrafficHost {
+    fn retired_before_contacts(&self,id:CityActorId)->bool{self.retired==Some(id)}
     fn candidates(&self, _: [f64; 2], _: f64, out: &mut Candidates) -> Result<(), Error> {
         for &key in &self.order {
             out.push(key)?;
@@ -110,6 +112,7 @@ fn setup() -> (
         batch,
         ids,
         TrafficHost {
+            retired:None,
             traffic,
             order: vec![Key::City(id), Key::Foreground, Key::City(id)],
             standing: Vec::new(),
@@ -896,4 +899,45 @@ fn standing_work_limit_refuses_before_shunt_and_cannot_replay() {
         motion.collide_standing(&mut game, &mut host, &Flat),
         Err(Error::Limit)
     );
+}
+#[test]
+fn external_normal_receipt_keeps_hatch_authority_and_same_legacy_lease_once() {
+    let (_g, _batch, ids, mut host, id) = setup();
+    let mut game=player(2.);
+    let state=sop_core::driving::ExternalMotion {owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
+    game.car.external_motion=Some(state);
+    let before=(game.car.x,game.car.y,game.car.vx,game.car.vy,game.car.w);
+    let mut motion=NativeMotion::new(Limits{slots:8,loose:8,..Default::default()}).unwrap();
+    motion.preflight_external_contacts(1).unwrap();
+    let mut records=[None;32];records[0]=Some(ExternalContact{other:Key::City(id),owner:7,sequence:1,
+        contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.]});
+    motion.queue_external_contacts(7,1,&records).unwrap();
+    assert_eq!(motion.queue_external_contacts(7,1,&records),Err(Error::Sequence));
+    // The genuine legacy actor can move later in its normal phase. Identity,
+    // not equality with an obsolete pre-step pose, binds the solved effect.
+    host.vehicle_mut(id).unwrap().car.x+=0.2;
+    motion.advance_loose(&Flat,1./60.,false).unwrap();
+    motion.collide(&mut game,&mut host,&Flat).unwrap();
+    assert_eq!((game.car.x,game.car.y,game.car.vx,game.car.vy,game.car.w),before,"old resolver changed migrated body");
+    assert_eq!(game.car.external_motion,Some(state));
+    let v=motion.loose()[0].vehicle();assert_eq!(v.id(),id);assert!(ids.is_live(id));
+    assert!((v.car.vx-1800./v.car.mass()).abs()<1e-10,"legacy owner did not receive actual opposite normal impulse");
+    assert_eq!(motion.events().len(),1);assert!(motion.events()[0].crash);assert_eq!(motion.events()[0].detached,Some(id));
+    assert!(!motion.has_external_contacts());
+    assert_eq!(motion.queue_external_contacts(7,1,&records),Err(Error::Sequence));
+}
+
+#[test]
+fn actual_full_id_retirement_is_counted_once_but_unknown_missing_owner_faults(){
+ for witnessed in [true,false]{
+  let(_g,_batch,ids,mut host,id)=setup();let mut game=player(2.);
+  game.car.external_motion=Some(sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+  let mut motion=NativeMotion::new(Limits::default()).unwrap();let mut records=[None;32];
+  records[0]=Some(ExternalContact{other:Key::City(id),owner:7,sequence:1,contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.]});
+  motion.queue_external_contacts(7,1,&records).unwrap();drop(host.traffic.detach(id));assert!(!ids.is_live(id));
+  host.order.clear();host.retired=witnessed.then_some(id);motion.advance_loose(&Flat,1./60.,false).unwrap();
+  let result=motion.collide(&mut game,&mut host,&Flat);
+  assert_eq!(result.is_ok(),witnessed);assert_eq!(motion.counters().external_retired_before_effects,usize::from(witnessed));
+  assert!(motion.events().is_empty());assert_eq!(motion.queue_external_contacts(7,1,&records),Err(Error::Sequence));
+ }
 }

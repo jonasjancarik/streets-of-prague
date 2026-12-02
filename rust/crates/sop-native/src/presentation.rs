@@ -77,6 +77,7 @@ struct HatchState {
     evaluator: PoseEvaluator,
     appearance: HatchAppearance,
     pose: Option<HatchPose>,
+    external:Option<sop_render::hatch::ExternalWheels>,
 }
 /// Copy logical inputs before extraction. Wheel phase does not derive from the
 /// Physical render-origin shift, nor does it mutate the simulation Car.
@@ -87,6 +88,7 @@ pub struct HatchInput {
     steering: f64,
     travel: [f64; 4],
     lamps: u32,
+    external:Option<sop_core::driving::ExternalMotion>,
 }
 impl HatchInput {
     pub fn from_game(game: &sop_core::play::Game, night: bool) -> Self {
@@ -99,6 +101,7 @@ impl HatchInput {
             heading: car.h,
             steering: car.steer,
             travel: car.travel,
+            external:car.external_motion,
             lamps: if on { 16 } else { 0 }
                 + if car.braking && driven {
                     64
@@ -120,7 +123,7 @@ pub fn initial_hatch_pose(
         .as_ref()
         .context("formed CPU model absent")?;
     let mut motion = HatchMotion::new(&source.fittings, input.position)?;
-    let wheels = motion.update(input.position, input.heading, input.steering, input.travel)?;
+    let wheels = if let Some(external)=input.external{motion.external(input.position,input.steering,external.wheel_rotation[0])?}else{motion.update(input.position, input.heading, input.steering, input.travel)?};
     HatchPose::new(
         frame.actors[1].transform.render_matrix(),
         HatchAppearance::from_hex(&mvp.car_paint, input.lamps)?,
@@ -130,7 +133,7 @@ pub fn initial_hatch_pose(
 }
 impl ForegroundPoses {
     pub fn hatch_pose_status(&self) -> Option<serde_json::Value> {
-        self.hatch.as_ref().and_then(|h|h.pose).map(|p|serde_json::json!({"roll":p.roll,"level":p.level,"shift":p.shift,"doors":p.doors,"paint":p.paint,"model":p.model}))
+        self.hatch.as_ref().and_then(|h|h.pose.map(|p|serde_json::json!({"roll":p.roll,"level":p.level,"shift":p.shift,"doors":p.doors,"paint":p.paint,"model":p.model,"external_wheels":h.external.map(|e|e.values),"cold_phase":h.motion.external_offset()})))
     }
     pub fn hatch_registration(&self) -> Option<u32> {
         self.hatch.as_ref().map(|h| h.motion.registration())
@@ -164,6 +167,7 @@ impl ForegroundPoses {
                     evaluator: source.model.evaluator(),
                     appearance: HatchAppearance::from_hex(&mvp.car_paint, input.lamps)?,
                     pose: None,
+                    external:None,
                 })
             })
             .transpose()?;
@@ -448,12 +452,12 @@ impl ForegroundPoses {
                     .as_ref()
                     .context("active formed model absent")?;
                 let state = self.hatch.as_mut().context("formed motion owner absent")?;
-                let wheels = state.motion.update(
+                let wheels = if let Some(external)=input.external{state.motion.external(input.position,input.steering,external.wheel_rotation[0])?}else{state.motion.update(
                     input.position,
                     input.heading,
                     input.steering,
                     input.travel,
-                )?;
+                )?};
                 let mut appearance = state.appearance;
                 appearance.lamps = input.lamps;
                 let pose = HatchPose::new(
@@ -462,8 +466,10 @@ impl ForegroundPoses {
                     a.door_angles,
                     wheels,
                 )?;
-                renderer.hatch_pose(&source.model, &pose)?;
+                let external=input.external.map(|e|sop_render::hatch::ExternalWheels::from_readback(e.wheel_rotation.map(|r|r-state.motion.external_offset().unwrap_or(0.)),input.travel,e.wheel_steering)).transpose()?;
+                renderer.hatch_pose_with_external(&source.model, &pose,external)?;
                 state.pose = Some(pose);
+                state.external=external;
                 continue;
             }
             let mut sample = BakedSample::default();

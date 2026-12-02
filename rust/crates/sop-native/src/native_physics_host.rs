@@ -99,6 +99,8 @@ impl App {
     pub(super) fn physics_status(&self)->serde_json::Value {
         let mut status=self.physics.status();
         status["io"]=self.streaming.as_ref().map(|s|s.physics_io_status()).into();
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2{status["r2_people"]=self.city_crowd.as_ref().map(|c|c.rigid_contacts.status()).into();}
         status
     }
     pub(super) fn advance_r1_frame(&mut self, elapsed: f64) -> Result<()> {
@@ -133,7 +135,7 @@ impl App {
             return Ok(());
         };
         let ground = GroundView::new(&mvp.world, Some(stream));
-        if self.player_vehicle.controls(&self.game, Key::Foreground)
+        if !self.options.rapier_r2 && self.player_vehicle.controls(&self.game, Key::Foreground)
             && self.game.car.physical.is_none()
         {
             if actual_support_pose(&self.game.car, &self.game.car_support, &ground)?.is_none() {
@@ -195,7 +197,7 @@ impl App {
         let controlled = self.player_vehicle.controls(&self.game, Key::Foreground);
         // Source creates Physical on a genuine driven transition. A parked
         // null-control car is never repeatedly initialized after planting.
-        if controlled && self.game.car.physical.is_none() {
+        if !self.options.rapier_r2 && controlled && self.game.car.physical.is_none() {
             if !sop_core::play::native_car::ready(&self.game.car, &ground, dt) {
                 self.physics.discard_wall_debt();
                 return Ok(false);
@@ -210,7 +212,7 @@ impl App {
             self.physics.hold_support();
             return Ok(false);
         };
-        self.physics.begin_fixed(
+        let admitted=self.physics.begin_fixed(
             u64::from(self.scene_epoch),
             dt,
             car,
@@ -221,7 +223,14 @@ impl App {
             },
             matrix,
             &stream.cache,
-        )
+        )?;
+        if admitted && self.options.rapier_r2 {
+            #[cfg(feature="rapier-physics")]
+            {if !self.prepare_r2_tick()?{self.physics.discard_wall_debt();return Ok(false);}}
+            #[cfg(not(feature="rapier-physics"))]
+            anyhow::bail!("R2 requires rapier-physics");
+        }
+        Ok(admitted)
     }
     pub(super) fn finish_r1_after_contacts(&mut self) -> Result<()> {
         if !self.physics.requested() {

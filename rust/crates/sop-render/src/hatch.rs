@@ -41,6 +41,7 @@ pub struct HatchWheels {
 pub struct HatchMotion {
     position: [f64; 2],
     angle: f64,
+    external_offset:Option<f64>,
     plate: u32,
     front: f64,
     rear: f64,
@@ -55,6 +56,15 @@ fn uint32(v: f64) -> u32 {
     v.rem_euclid(4294967296.) as u32
 }
 impl HatchMotion {
+    /// External mover supplies wheel phase/travel. Retain the same registration
+    /// and history storage; do not integrate a second distance-based phase.
+    pub fn external(&mut self,position:[f64;2],steering:f64,rotation:f64)->Result<HatchWheels>{
+        ensure!(position.into_iter().chain([steering,rotation]).all(f64::is_finite),"invalid external Hatch wheel readback");
+        let offset=*self.external_offset.get_or_insert(self.angle);
+        self.position=position;self.angle=(offset-rotation)%TAU;
+        Ok(HatchWheels{roll:[self.angle.cos()as f32,self.angle.sin()as f32,steering.sin()as f32,-(self.plate as f32)],level:[0.,0.,0.,1.],shift:[0.;4]})
+    }
+    pub fn external_offset(&self)->Option<f64>{self.external_offset}
     pub fn new(fittings: &HatchFittings, position: [f64; 2]) -> Result<Self> {
         Self::from_mounts(&fittings.wheel_mounts, position)
     }
@@ -81,6 +91,7 @@ impl HatchMotion {
         Ok(Self {
             position,
             angle: (position[0] + position[1]) % TAU,
+            external_offset:None,
             plate: 100000 + hash % 900000,
             front,
             rear,
@@ -151,6 +162,31 @@ pub struct HatchPose {
     pub roll: [f32; 4],
     pub level: [f32; 4],
     pub shift: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone,Copy,Default,bytemuck::Pod,bytemuck::Zeroable)]
+pub struct ExternalWheels {pub values:[[f32;4];4]}
+impl ExternalWheels {
+    pub fn from_readback(rotation:[f64;4],travel:[f64;4],steering:[f64;4])->Result<Self>{
+        ensure!(rotation.into_iter().chain(travel).chain(steering).all(f64::is_finite),"nonfinite external wheel state");
+        let out=Self{values:std::array::from_fn(|i|[(-rotation[i]).rem_euclid(TAU)as f32,travel[i]as f32,steering[i]as f32,1.])};out.validate()?;Ok(out)
+    }
+    fn validate(&self)->Result<()>{ensure!(self.values.iter().flatten().all(|v|v.is_finite())&&self.values.iter().all(|v|v[3]==0.||v[3]==1.),"invalid external wheel upload");Ok(())}
+}
+/// Only the original Hatch bank uses this extra binding. Shared NPC near/cycle
+/// shaders keep the unmodified Source compact pose and their existing layouts.
+pub(crate) fn external_wheel_shader(input:&str)->Result<String>{
+    let mut s=input.to_owned();
+    let uniform="@group(1) @binding(2) var registration_sampler:sampler;";
+    ensure!(s.matches(uniform).count()==1,"external wheel binding contract");
+    s=s.replacen(uniform,&format!("{uniform}\nstruct ExternalWheels {{values:array<vec4<f32>,4>}};\n@group(1) @binding(3) var<uniform> external_wheels:ExternalWheels;\nfn external_wheel_id(h:vec3<f32>)->u32{{return select(2u,0u,h.x>0.)+select(0u,1u,h.y>0.);}}"),1);
+    let head="fn roll_wheel(p:vec3<f32>,hinge:vec3<f32>)->vec3<f32> {";
+    ensure!(s.matches(head).count()==1,"external wheel rotation contract");
+    s=s.replacen(head,&format!("{head}\n let actual=external_wheels.values[external_wheel_id(hinge)];\n if(actual.w>0.5){{let c=cos(actual.x);let sn=sin(actual.x);var spun=p;if(hinge.z>=-1.){{spun=vec3(c*p.x-sn*p.y,sn*p.x+c*p.y,p.z);}}let cs=cos(actual.z);let st=sin(actual.z);return vec3(cs*spun.x+st*spun.z,spun.y,-st*spun.x+cs*spun.z);}}"),1);
+    let old="  p.y+=sign(-hinge.x*hinge.y)*.0025*floor((car.roll.z+1.)*.5);\n  if(car.roll.w<0.){let pivot=vec3(0.,.44,0.);p=pivot+wheel_level(p-pivot)+car.shift.xyz;n=wheel_level(n);}";
+    ensure!(s.matches(old).count()==1,"external wheel suspension contract");
+    s=s.replacen(old,"  let actual=external_wheels.values[external_wheel_id(hinge)];\n  if(actual.w>0.5){p.y+=actual.y;}else{\n  p.y+=sign(-hinge.x*hinge.y)*.0025*floor((car.roll.z+1.)*.5);\n  if(car.roll.w<0.){let pivot=vec3(0.,.44,0.);p=pivot+wheel_level(p-pivot)+car.shift.xyz;n=wheel_level(n);}}",1);
+    Ok(s)
 }
 impl HatchPose {
     pub fn validate(&self) -> Result<()> {
@@ -275,6 +311,8 @@ pub struct ReadyHatch {
     markers: wgpu::Buffer,
     indices: wgpu::Buffer,
     pose: wgpu::Buffer,
+    external_wheels:wgpu::Buffer,
+    external_active:bool,
     _texture: wgpu::Texture,
     _sampler: wgpu::Sampler,
     bind: wgpu::BindGroup,
@@ -291,7 +329,7 @@ impl ReadyHatch {
         (&self._texture, &self._sampler, self.texture_bytes)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.markers.size() + self.indices.size() + self.pose.size()
+        self.vertices.size() + self.markers.size() + self.indices.size() + self.pose.size()+self.external_wheels.size()
     }
     pub fn texture_bytes(&self) -> u64 {
         self.texture_bytes
@@ -390,6 +428,8 @@ impl Renderer {
                 && limits.max_vertex_buffer_array_stride >= 68
                 && limits.max_uniform_buffer_binding_size >= 144
                 && limits.max_bind_groups >= 2
+                && limits.max_uniform_buffers_per_shader_stage >= 3
+                && limits.max_bindings_per_bind_group >= 4
                 && limits.max_sampled_textures_per_shader_stage >= 1
                 && limits.max_samplers_per_shader_stage >= 1,
             "hatch vertex/uniform limits unsupported"
@@ -399,6 +439,7 @@ impl Renderer {
             source.markers.len() * 16,
             source.model.indices.len() * 4,
             144,
+            64,
         ];
         ensure!(
             sizes
@@ -441,6 +482,7 @@ impl Renderer {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry{binding:3,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(64)},count:None},
                 ],
             });
         let upload = |label, contents, usage| {
@@ -471,6 +513,7 @@ impl Renderer {
             &[0u8; 144],
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
+        let external_wheels=upload("retained external Hatch wheels64",&[0u8;64],wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("source registration atlas"),
             size: wgpu::Extent3d {
@@ -524,6 +567,7 @@ impl Renderer {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry{binding:3,resource:external_wheels.as_entire_binding()},
             ],
         });
         let pipeline_layout = self
@@ -538,7 +582,7 @@ impl Renderer {
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("hatch.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
-                    include_str!("../../../shaders/hatch.wgsl").into(),
+                    external_wheel_shader(include_str!("../../../shaders/hatch.wgsl"))?.into(),
                 ),
             });
         let pipelines = [false, true].map(|glazing| {
@@ -598,6 +642,8 @@ impl Renderer {
             markers,
             indices,
             pose,
+            external_wheels,
+            external_active:false,
             _texture: texture,
             _sampler: sampler,
             bind,
@@ -635,18 +681,25 @@ impl Renderer {
         Ok(())
     }
     pub fn hatch_pose(&mut self, model: &Model, pose: &HatchPose) -> Result<()> {
+        self.hatch_pose_with_external(model,pose,None)
+    }
+    pub fn hatch_pose_with_external(&mut self, model:&Model,pose:&HatchPose,external:Option<ExternalWheels>)->Result<()> {
         let hatch = self
             .hatch
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| anyhow::anyhow!("formed hatch not active"))?;
         ensure!(hatch.owns(model), "hatch model owner mismatch");
         pose.validate()?;
+        let active=external.is_some();let external=external.unwrap_or_default();external.validate()?;
+        let wheel_write=active||hatch.external_active;
+        if wheel_write{self.queue.write_buffer(&hatch.external_wheels,0,bytemuck::bytes_of(&external));}
+        hatch.external_active=active;
         self.queue
             .write_buffer(&hatch.pose, 0, bytemuck::bytes_of(pose));
         if self.profiling {
             let mut upload = self.uploads.lock().unwrap();
-            upload.0 += std::mem::size_of_val(pose) as u64;
-            upload.1 += 1;
+            upload.0 += std::mem::size_of_val(pose) as u64+if wheel_write{64}else{0};
+            upload.1 += 1+u64::from(wheel_write);
         }
         Ok(())
     }
@@ -662,4 +715,24 @@ impl Renderer {
     pub fn retained_hatch_bytes(&self) -> u64 {
         self.hatch.as_ref().map_or(0, ReadyHatch::retained_bytes)
     }
+}
+
+#[cfg(test)]mod external_tests{
+ use super::*;
+ #[test]fn external_wheels_keep_shared_pose_stride_and_validate_source_shader_variants(){
+  let mounts=[1.2,0.3,-0.75,0.,1.2,0.3,0.75,0.,-1.2,0.3,-0.75,0.,-1.2,0.3,0.75,0.];
+  let mut history=HatchMotion::from_mounts(&mounts,[2.7,-184.]).unwrap();let plate=history.registration();
+  let first=history.external([3.,-184.],0.1,0.4).unwrap();let held=history.external([3.,-184.],0.1,0.4).unwrap();
+  assert_eq!(first.roll,held.roll);assert_eq!(plate,history.registration());
+  assert!((history.external_offset().unwrap()-((2.7-184.)%TAU)).abs()<1e-12);
+  assert_eq!(std::mem::size_of::<HatchPose>(),144);assert_eq!(std::mem::size_of::<ExternalWheels>(),64);
+  let actual=ExternalWheels::from_readback([1.,2.,3.,4.],[0.01,-0.02,0.03,-0.04],[0.2,0.3,0.,0.]).unwrap();
+  assert_eq!(actual.values[0][2],0.2);assert_ne!(actual.values[0][0],actual.values[1][0]);
+  assert!(ExternalWheels::from_readback([f64::NAN;4],[0.;4],[0.;4]).is_err());
+  let mut shaders=vec![include_str!("../../../shaders/hatch.wgsl").to_owned(),crate::source_shaders::shader(crate::source_shaders::Family::Hatch).unwrap(),crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::Hatch).unwrap()];
+  for source in shaders.drain(..){let source=external_wheel_shader(&source).unwrap();
+   let module=wgpu::naga::front::wgsl::parse_str(&source).unwrap();
+   wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap();
+  }
+ }
 }

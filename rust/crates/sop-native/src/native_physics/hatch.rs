@@ -1,0 +1,484 @@
+//! R2 original Hatch owner. Forces/controller update do not step the Scene.
+//! Map/render coordinates are [east,up,-north]; model +X forward,+Y up.
+use super::{Error, backend::Backend, raycast_vehicle::*};
+use rapier3d_f64::{
+    control::WheelTuning,
+    math::{Pose, Rotation, Vector},
+};
+use sop_core::{
+    driving::{Car, Controls, ExternalMotion},
+    vehicle::{Drive, FourWheelClass},
+};
+
+pub struct Hatch {
+    vehicle: RaycastVehicle,
+    spec: sop_core::vehicle::PhysicalSpec,
+    axles: sop_core::vehicle::Axles,
+    mass: f64,
+    neutral: [f64; 4],
+    prepared: bool,
+    had_ground: bool,
+    landing: Option<sop_core::physical::Landing>,
+    steer: f64,
+    pedal: f64,
+    gear: f64,
+    reverse_wait: f64,
+    braking:bool,
+    sequence: u64,
+}
+impl Hatch {
+    /// Cold actual-profile preparation. No generic prototype test tuning.
+    pub(super) fn insert(
+        backend: &mut Backend,
+        car: &Car,
+        matrix: [[f64; 4]; 4],
+    ) -> Result<Self, Error> {
+        let c = car.four_wheel().ok_or(Error::Invalid)?;
+        if c.class != FourWheelClass::Hatch
+            || car.external_motion.is_some()
+            || car.physical.is_some()
+        {
+            return Err(Error::ForeignSource);
+        }
+        let spec = c.physical_spec;
+        let axles = c.axles;
+        let d = car.dimensions();
+        let mass = spec.mass;
+        let tall = ((spec.height - 1.45) / 0.85).clamp(0., 1.);
+        let share = match spec.drive {
+            Drive::Fwd => 0.6,
+            Drive::Rwd => 0.51,
+            Drive::Awd => 0.55,
+        };
+        let cg = Vector::new(
+            axles.rear + share * (axles.front - axles.rear),
+            d.height * (0.36 + 0.06 * tall),
+            0.,
+        );
+        let inertia = Vector::new(
+            0.8 * mass * (d.width * d.width + d.height * d.height) / 12.,
+            0.9 * mass * (d.length * d.length + d.width * d.width) / 12.,
+            0.85 * mass * (d.length * d.length + d.height * d.height) / 12.,
+        );
+        let ground_floor = (d.height * 0.12).clamp(0.15, 0.26);
+        let m = glam::DMat4::from_cols_array_2d(&matrix);
+        let (_, q, t) = m.to_scale_rotation_translation();
+        // Source supplies the real per-axle mass shares, ride frequencies and
+        // damping ratios. Rapier multiplies these coefficients by TOTAL mass.
+        let travel = 0.08 + 0.04 * tall;
+        let droop = 0.12 + 0.05 * tall;
+        let rest = travel + droop;
+        let tuning = std::array::from_fn(|i| {
+            let load = if i < 2 { share / 2. } else { (1. - share) / 2. };
+            let frequency = if i < 2 {
+                1.35 + 0.3 * tall
+            } else {
+                1.5 + 0.35 * tall
+            };
+            let stiffness = load * (2. * std::f64::consts::PI * frequency).powi(2);
+            let critical = 2. * (stiffness * load).sqrt();
+            WheelTuning {
+                suspension_stiffness: stiffness,
+                suspension_compression: 0.28 * critical,
+                suspension_damping: 0.5 * critical,
+                max_suspension_travel: travel + droop,
+                max_suspension_force: mass * 9.81 * load * 3.,
+                friction_slip: spec.grip / 9.81,
+                ..WheelTuning::default()
+            }
+        });
+        // Unlike Source's preloaded spring, the public Rapier controller obtains
+        // load through spring sag. Author hardpoints from the actual static load
+        // so the neutral model origin and wheel centres are preserved. Rapier's
+        // symmetric ray-travel clamp is an explicit native adaptation.
+        let neutral = std::array::from_fn(|i| {
+            rest - if i < 2 { share / 2. } else { (1. - share) / 2. } * 9.81
+                / tuning[i].suspension_stiffness
+        });
+        if neutral.iter().any(|v| !v.is_finite() || *v <= 0.) {
+            return Err(Error::Invalid);
+        }
+        let hardpoints_cs = std::array::from_fn(|i| {
+            Vector::new(
+                if i < 2 { axles.front } else { axles.rear },
+                axles.radius + neutral[i],
+                if i % 2 == 0 {
+                    -axles.track / 2.
+                } else {
+                    axles.track / 2.
+                },
+            )
+        });
+        let config = VehicleConfig {
+            half_extents: Vector::new(d.length / 2., (d.height - ground_floor) / 2., d.width / 2.),
+            mass,
+            collider_offset: Vector::new(0., (d.height + ground_floor) / 2., 0.),
+            centre_of_mass: cg,
+            inertia,
+            initial_pose: Pose::from_parts(
+                Vector::from_array(t.to_array()),
+                Rotation::from_array(q.to_array()),
+            ),
+            hardpoints_cs,
+            suspension_direction_cs: Vector::NEG_Y,
+            axle_cs: Vector::Z,
+            suspension_rest_length: rest,
+            wheel_radius: axles.radius,
+            tuning,
+        };
+        let vehicle =
+            RaycastVehicle::insert(&mut backend.world, &config).map_err(|_| Error::Invalid)?;
+        let body = &mut backend.world.bodies[vehicle.chassis_handle()];
+        let omega = Vector::new(0., car.w, 0.);
+        // Car velocities describe its model origin. Rapier linvel belongs to COM.
+        body.set_linvel(
+            Vector::new(car.vx, 0., -car.vy) + omega.cross(body.rotation() * cg),
+            false,
+        );
+        body.set_angvel(omega, false);
+        Ok(Self {
+            vehicle,
+            spec,
+            axles,
+            mass,
+            neutral,
+            prepared: false,
+            had_ground: false,
+            landing: None,
+            steer: car.steer,
+            pedal: 0.,
+            gear: 1.,
+            reverse_wait: 0.,
+            braking:false,
+            sequence: 0,
+        })
+    }
+    pub(super) fn queries_prepared(&self) -> bool {
+        self.prepared
+    }
+    pub(super) fn prepare_queries(&mut self, backend: &mut Backend) -> Result<(), Error> {
+        if !self.prepared {
+            self.vehicle
+                .prepare_scratch(&mut backend.world)
+                .map_err(|_| Error::Backend)?;
+            self.prepared = true;
+        }
+        Ok(())
+    }
+    pub(super) fn take_landing(&mut self) -> Option<sop_core::physical::Landing> {
+        self.landing.take()
+    }
+    pub(super) fn next_sequence(&self) -> Result<u64, Error> {
+        self.sequence.checked_add(1).ok_or(Error::Limit)
+    }
+    pub(super) fn body(&self) -> rapier3d_f64::dynamics::RigidBodyHandle {
+        self.vehicle.chassis_handle()
+    }
+    pub(super) fn collider(&self) -> rapier3d_f64::geometry::ColliderHandle {
+        self.vehicle.collider_handle()
+    }
+    pub(super) fn update(
+        &mut self,
+        backend: &mut Backend,
+        controls: Option<Controls>,
+    ) -> Result<(), Error> {
+        let body = &backend.world.bodies[self.body()];
+        let velocity = body.linvel();
+        let omega = body.angvel();
+        let com = body.center_of_mass();
+        let forward = body.rotation() * Vector::X;
+        let speed = body.linvel().dot(forward);
+        let abs = speed.abs();
+        let ctl = controls.unwrap_or_default();
+        if ![ctl.throttle, ctl.steer].iter().all(|v| v.is_finite())
+            || ctl.cap.is_some_and(|v| !v.is_finite())
+        {
+            return Err(Error::Invalid);
+        }
+        let wb = self.axles.front - self.axles.rear;
+        let available = (wb / self.spec.radius)
+            .atan()
+            .min(0.065 + (wb * 12. / (abs * abs + 1.)).atan());
+        let wanted = ctl.steer.clamp(-1., 1.) * available;
+        let unwind = self.steer * wanted <= 0. || wanted.abs() < self.steer.abs();
+        self.steer += (wanted - self.steer)
+            * (1.
+                - (-(if unwind {
+                    11.
+                } else {
+                    (self.spec.response * 0.76).min(9.)
+                }) * FIXED_DT)
+                    .exp());
+        let input = ctl.throttle.clamp(-1., 1.);
+        let direction = input.signum();
+        if input != 0. && direction != self.gear && abs < 0.25 && !ctl.handbrake {
+            self.reverse_wait += FIXED_DT;
+            if self.reverse_wait >= 0.2 {
+                self.gear = direction;
+                self.pedal = 0.;
+            }
+        } else {
+            self.reverse_wait = 0.;
+        }
+        let brake = if input != 0. && (direction != self.gear || input * speed < -0.25) {
+            input.abs()
+        } else {
+            0.
+        };
+        let gas = if brake > 0. {
+            0.
+        } else {
+            input
+                * if input > 0. {
+                    ctl.cap.map_or(1., |cap| ((cap - speed) / 2.).clamp(0., 1.))
+                } else {
+                    1.
+                }
+        };
+        self.pedal +=
+            (gas - self.pedal) * (1. - (-(if gas != 0. { 9. } else { 22. }) * FIXED_DT).exp());
+        let reverse = self.gear < 0.;
+        let max = if reverse {
+            (self.spec.vmax * self.spec.reverse).min(10.)
+        } else {
+            self.spec.vmax
+        };
+        let pull = if brake > 0. { 0. } else { self.pedal }
+            * self.spec.accel
+            * if reverse { 0.31 } else { 0.7 }
+            / (1. + abs / if reverse { 7. } else { 19. })
+            * (1. - (abs / max).powi(4)).max(0.)
+            * self.mass;
+        let over = ctl.cap.map_or(0., |cap| (speed - cap).max(0.));
+        self.braking=controls.is_some()&&(brake>0.||ctl.handbrake||over>0.);
+        let braking = self.mass * (brake * self.spec.brake * 0.62).max((over * 2.).min(3.));
+        let engine = (1. - self.pedal.abs()) * self.spec.drag * 0.65 * self.mass;
+        let front = match self.spec.drive {
+            Drive::Fwd => 1.,
+            Drive::Rwd => 0.,
+            Drive::Awd => 0.48,
+        };
+        let command = VehicleCommand {
+            steering: [self.steer, self.steer, 0., 0.],
+            engine_force: std::array::from_fn(|i| {
+                pull * if i < 2 { front / 2. } else { (1. - front) / 2. }
+            }),
+            brake: std::array::from_fn(|i| {
+                ((braking + engine) / 4.
+                    + if ctl.handbrake && i >= 2 {
+                        self.mass * self.spec.brake / 2.
+                    } else {
+                        0.
+                    })
+                    * FIXED_DT
+            }),
+        };
+        self.vehicle
+            .update_before_step(&mut backend.world, FIXED_DT, &command)
+            .map_err(|_| Error::Backend)?;
+        self.landing = None;
+        let wheels = self.vehicle.controller().wheels();
+        let ground = wheels.iter().any(|w| w.raycast_info().is_in_contact);
+        if !self.had_ground && ground {
+            for w in wheels {
+                let hit = w.raycast_info();
+                if hit.is_in_contact {
+                    let speed = -(velocity + omega.cross(hit.contact_point_ws - com))
+                        .dot(hit.contact_normal_ws);
+                    if speed > 0.8 && self.landing.is_none_or(|old| speed > old.speed) {
+                        self.landing = Some(sop_core::physical::Landing {
+                            speed,
+                            x: hit.contact_point_ws.x,
+                            y: -hit.contact_point_ws.z,
+                        });
+                    }
+                }
+            }
+        }
+        self.had_ground = ground;
+        Ok(())
+    }
+    pub(super) fn publish(
+        &mut self,
+        backend: &Backend,
+        epoch: u64,
+        car: &mut Car,
+    ) -> Result<(), Error> {
+        let s = self
+            .vehicle
+            .snapshot_after_step(&backend.world)
+            .map_err(|_| Error::Backend)?;
+        let q = glam::DQuat::from_array(s.pose.rotation.to_array());
+        let t = glam::DVec3::from_array(s.pose.translation.to_array());
+        let m = glam::DMat4::from_rotation_translation(q, t);
+        let map = |v: glam::DVec4| [v.x, -v.z, v.y];
+        let pose = sop_core::presentation::Transform {
+            origin: map(m.w_axis),
+            axes: [map(m.x_axis), map(-m.z_axis), map(m.y_axis)],
+        };
+        let body = &backend.world.bodies[self.body()];
+        let v = body.velocity_at_point(s.pose.translation);
+        if !m.is_finite() || !v.is_finite() {
+            return Err(Error::Backend);
+        }
+        self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;
+        car.physical = None;
+        car.origin = pose.origin;
+        car.axes = pose.axes;
+        car.x = t.x;
+        car.y = -t.z;
+        let f = q * glam::DVec3::X;
+        if f.x.hypot(f.z) > 0.15 {
+            car.h = (-f.z).atan2(f.x);
+        }
+        car.vx = v.x;
+        car.vy = -v.z;
+        car.w = s.angvel.y;
+        car.steer = self.steer;
+        car.braking=self.braking;
+        car.pitch = f.y.atan2(f.x.hypot(f.z));
+        car.roll = pose.axes[1][2].atan2(pose.axes[2][2]);
+        car.travel = std::array::from_fn(|i| self.neutral[i] - s.wheels[i].suspension_length);
+        car.external_motion = Some(ExternalMotion {
+            owner: epoch,
+            sequence: self.sequence,
+            linear_velocity: [v.x, -v.z, v.y],
+            angular_velocity: [s.angvel.x, -s.angvel.z, s.angvel.y],
+            wheel_rotation: std::array::from_fn(|i| s.wheels[i].rotation),
+            wheel_steering: std::array::from_fn(|i| s.wheels[i].steering),
+            wheel_contact: std::array::from_fn(|i| s.wheels[i].in_contact),
+            suspension_length: std::array::from_fn(|i| s.wheels[i].suspension_length),
+            up: pose.axes[2][2],
+            sleeping: body.is_sleeping(),
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rapier3d_f64::prelude::ColliderBuilder;
+    fn fixture() -> (Backend, Hatch, Car) {
+        let mut b = Backend::new();
+        // Explicit primitive controller/unit fixture, never a Prague receipt.
+        let floor = b.insert_static(
+            ColliderBuilder::cuboid(100., 0.1, 100.)
+                .translation(Vector::new(0., -0.1, 0.))
+                .build(),
+        );
+        let aabb = b.world.colliders[floor].compute_aabb();
+        b.world
+            .broad_phase
+            .set_aabb(&b.world.integration_parameters, floor, aabb);
+        let c = Car::new(0., 0., 0.);
+        let mut h = Hatch::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d()).unwrap();
+        h.prepare_queries(&mut b).unwrap();
+        (b, h, c)
+    }
+    fn step(b: &mut Backend, h: &mut Hatch, c: &mut Car, ctl: Option<Controls>) {
+        h.update(b, ctl).unwrap();
+        b.step();
+        h.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn actual_hatch_coefficients_query_before_first_step_without_consuming_state() {
+        let (mut b, mut h, mut c) = fixture();
+        let before = h.vehicle.snapshot_after_step(&b.world).unwrap();
+        assert!(
+            (b.world.bodies[h.body()].mass() - 1100.).abs() < 1e-8,
+            "actual mass before first step"
+        );
+        assert_eq!(before.pose, Pose::IDENTITY);
+        assert_eq!(before.linvel, Vector::ZERO);
+        assert!(before.wheels.iter().all(|w| w.rotation == 0.));
+        h.update(&mut b, None).unwrap();
+        let queried = h.vehicle.snapshot_after_step(&b.world).unwrap();
+        assert!(queried.wheels.iter().all(|w| w.in_contact));
+        assert_eq!(queried.pose, before.pose);
+        for _ in 0..600 {
+            step(&mut b, &mut h, &mut c, None);
+        }
+        assert!(
+            c.origin[2].abs() < 0.015,
+            "neutral source model height {:?}",
+            c.origin
+        );
+        assert!(
+            c.travel.iter().all(|v| v.abs() < 0.015),
+            "static travel {:?}",
+            c.travel
+        );
+        assert!(
+            c.external_motion
+                .unwrap()
+                .wheel_contact
+                .into_iter()
+                .all(|v| v)
+        );
+    }
+    #[test]
+    fn drive_steer_brake_and_origin_velocity_are_actual_same_body_readback() {
+        let (mut b, mut h, mut c) = fixture();
+        for _ in 0..180 {
+            step(
+                &mut b,
+                &mut h,
+                &mut c,
+                Some(Controls {
+                    throttle: 0.6,
+                    ..Default::default()
+                }),
+            );
+        }
+        assert!(
+            c.x > 3. && c.vx > 1.,
+            "positive control did not drive model +X: {:?}",
+            [c.x, c.vx]
+        );
+        let m = c.external_motion.unwrap();
+        assert!(m.wheel_rotation.iter().all(|a| *a > 1.));
+        for _ in 0..120 {
+            step(
+                &mut b,
+                &mut h,
+                &mut c,
+                Some(Controls {
+                    throttle: 0.2,
+                    steer: 0.5,
+                    ..Default::default()
+                }),
+            );
+        }
+        assert!(
+            c.h > 0.1 && c.y > 0.,
+            "positive steer must turn toward map north: {:?}",
+            [c.h, c.y]
+        );
+        let body = &b.world.bodies[h.body()];
+        let actual = body.velocity_at_point(body.position().translation);
+        let m = c.external_motion.unwrap();
+        assert_eq!(m.linear_velocity, [actual.x, -actual.z, actual.y]);
+        assert_eq!(c.vx, actual.x);
+        assert_eq!(c.vy, -actual.z);
+        let owner = h.body();
+        for _ in 0..300 {
+            step(
+                &mut b,
+                &mut h,
+                &mut c,
+                Some(Controls {
+                    handbrake: true,
+                    ..Default::default()
+                }),
+            );
+        }
+        assert_eq!(owner, h.body());
+        assert!(c.speed() < 0.2, "ordinary brake speed {}", c.speed());
+        // Parked updates remain the same dynamic body, never NullControl movement.
+        let sequence = c.external_motion.unwrap().sequence;
+        step(&mut b, &mut h, &mut c, None);
+        assert_eq!(c.external_motion.unwrap().sequence, sequence + 1);
+        assert_eq!(owner, h.body());
+    }
+}

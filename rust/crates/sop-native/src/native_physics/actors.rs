@@ -1,0 +1,559 @@
+//! Bounded temporary kinematic legacy actors. They never publish actor movement.
+//! Full IDs/shape ownership are captured before Game; later legacy motion is not
+//! compared against that pose when the once-only solved receipt is delivered.
+use super::{
+    Error,
+    backend::{Backend, Body},
+};
+use rapier3d_f64::{
+    math::{Pose, Rotation, Vector},
+    prelude::*,
+};
+use sop_core::city_identity::CityActorId;
+pub const CAPACITY: usize = 41;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Key {
+    Car(Option<CityActorId>),
+    Person(CityActorId),
+    Walker,
+}
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub enum Primitive {
+    Box {
+        half: [f64; 3],
+        offset: [f64; 3],
+    },
+    Capsule {
+        radius: f64,
+        half_segment: f64,
+        offset: f64,
+    },
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Snapshot {
+    pub key: Key,
+    pub primitive: Primitive,
+    pub matrix: [[f64; 4]; 4],
+    pub velocity: [f64; 3],
+    pub angular_velocity: [f64; 3],
+    pub mass: f64,
+}
+impl Snapshot {
+    fn validate(&self) -> Result<(), Error> {
+        if self.key == Key::Car(None) {
+            return Err(Error::ForeignSource);
+        }
+        super::RigidPose::from_matrix(self.matrix)?;
+        if self
+            .velocity
+            .into_iter()
+            .chain(self.angular_velocity)
+            .chain([self.mass])
+            .any(|v| !v.is_finite())
+            || self.mass < 0.
+            || (matches!(self.key, Key::Car(_)) && self.mass == 0.)
+        {
+            return Err(Error::Invalid);
+        }
+        let valid = match self.primitive {
+            Primitive::Box { half, offset } => {
+                half.into_iter()
+                    .all(|v| v.is_finite() && v > 0. && v <= 10.)
+                    && offset.into_iter().all(|v| v.is_finite() && v.abs() <= 10.)
+            }
+            Primitive::Capsule {
+                radius,
+                half_segment,
+                offset,
+            } => {
+                radius.is_finite()
+                    && radius > 0.
+                    && radius <= 1.
+                    && half_segment.is_finite()
+                    && (0. ..=3.).contains(&half_segment)
+                    && offset.is_finite()
+                    && offset.abs() <= 4.
+            }
+        };
+        if valid { Ok(()) } else { Err(Error::Invalid) }
+    }
+    fn pose(&self) -> Pose {
+        let m = glam::DMat4::from_cols_array_2d(&self.matrix);
+        let (_, q, t) = m.to_scale_rotation_translation();
+        Pose::from_parts(
+            Vector::from_array(t.to_array()),
+            Rotation::from_array(q.to_array()),
+        )
+    }
+}
+/// Real legacy effect delivery requirements, checked before the dynamic step.
+/// The32m bound covers the existing <=16m consumer square, one source dt of
+/// profile/current speed and the Source controller's ±3.2m lateral offset.
+pub fn legacy_car_consumer(
+    car: &sop_core::driving::Car,
+    held: bool,
+    world: &impl sop_core::play::Ground,
+) -> Result<Option<&'static str>, Error> {
+    if car.two_wheel().is_some() && (car.rider.is_some() || car.courier.is_some()) {
+        return Ok(Some("actual_cycle_rider_effects_unavailable"));
+    }
+    sop_core::driving::body_contact::validate(car).map_err(|_| Error::Invalid)?;
+    if held {
+        return Ok(None);
+    }
+    match sop_core::play::native_car::readiness(car, world, 0.05) {
+        Ok(()) => {}
+        Err(sop_core::play::native_car::Error::Unready) => {
+            return Ok(Some("actual_legacy_consumer_support"));
+        }
+        Err(_) => return Err(Error::Invalid),
+    }
+    let accel = car.four_wheel().map_or_else(
+        || match car.kind() {
+            sop_core::driving::VehicleKind::TwoWheel(k) => {
+                sop_core::two_wheel::profile(k).spec().accel
+            }
+            _ => 0.,
+        },
+        |c| c.physical_spec.accel,
+    );
+    let speed = car.speed().max(car.vmax()) + (accel.abs() + 9.81 + 3.) * super::DT;
+    let d = car.dimensions();
+    let consumer = (d.length / 2. + d.width / 2. + speed * 0.05 + 2.5).max(8.);
+    if consumer > 16. {
+        return Ok(Some("actual_legacy_consumer_motion_bound"));
+    }
+    let span = consumer + speed * super::DT + 6.4 + 0.01;
+    if !span.is_finite() || span > 32. {
+        return Ok(Some("actual_legacy_consumer_motion_bound"));
+    }
+    if ![-span, 0., span].into_iter().all(|dx| {
+        [-span, 0., span]
+            .into_iter()
+            .all(|dy| world.ready(car.x + dx, car.y + dy))
+    }) {
+        return Ok(Some("actual_legacy_consumer_swept_support"));
+    }
+    Ok(None)
+}
+pub struct Inputs {
+    values: [Option<Snapshot>; CAPACITY],
+    len: usize,
+    cars: usize,
+    people: usize,
+}
+impl Default for Inputs {
+    fn default() -> Self {
+        Self {
+            values: [None; CAPACITY],
+            len: 0,
+            cars: 0,
+            people: 0,
+        }
+    }
+}
+impl Inputs {
+    pub fn push(&mut self, s: Snapshot) -> Result<(), Error> {
+        s.validate()?;
+        if self.values[..self.len]
+            .iter()
+            .flatten()
+            .any(|v| v.key == s.key)
+        {
+            return Err(Error::ForeignSource);
+        }
+        if self.len == CAPACITY {
+            return Err(Error::Limit);
+        }
+        let cars = self.cars + usize::from(matches!(s.key, Key::Car(_)));
+        let people = self.people + usize::from(matches!(s.key, Key::Person(_)));
+        if cars > 32 || people > 8 {
+            return Err(Error::Limit);
+        }
+        self.values[self.len] = Some(s);
+        self.len += 1;
+        self.cars = cars;
+        self.people = people;
+        Ok(())
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &Snapshot> {
+        self.values[..self.len].iter().flatten()
+    }
+    pub fn len(&self) -> usize {
+        self.len
+    }
+}
+#[derive(Clone, Copy)]
+struct Slot {
+    source: Snapshot,
+    body: Body,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Contact {
+    pub key: Key,
+    pub point: [f64; 3],
+    pub normal: [f64; 3],
+    pub impulse: [f64; 3],
+    pub closing_speed: f64,
+    pub mass: f64,
+    pub hatch_velocity: [f64; 3],
+}
+pub(super) struct Proxies {
+    slots: [Option<Slot>; CAPACITY],
+    contacts: [Option<Contact>; CAPACITY],
+    len: usize,
+    pending: bool,
+}
+impl Default for Proxies {
+    fn default() -> Self {
+        Self {
+            slots: [None; CAPACITY],
+            contacts: [None; CAPACITY],
+            len: 0,
+            pending: false,
+        }
+    }
+}
+impl Proxies {
+    /// Cold synchronization only. A changed identity/primitive requires a new
+    /// shape; the caller must complete this before admission of the fixed tick.
+    pub fn prepare(&mut self, b: &mut Backend, input: &Inputs) -> Result<(), Error> {
+        if self.pending {
+            return Err(Error::ForeignSource);
+        }
+        for s in input.iter() {
+            s.validate()?;
+        }
+        for slot in &mut self.slots {
+            if slot.is_some_and(|s| {
+                !input
+                    .iter()
+                    .any(|n| n.key == s.source.key && n.primitive == s.source.primitive)
+            }) {
+                b.remove(slot.take().unwrap().body);
+            }
+        }
+        for s in input.iter() {
+            if let Some(slot) = self
+                .slots
+                .iter_mut()
+                .flatten()
+                .find(|v| v.source.key == s.key)
+            {
+                slot.source = *s;
+                continue;
+            }
+            let i = self
+                .slots
+                .iter()
+                .position(Option::is_none)
+                .ok_or(Error::Limit)?;
+            let collider = match s.primitive {
+                Primitive::Box { half, offset } => {
+                    ColliderBuilder::cuboid(half[0], half[1], half[2])
+                        .translation(Vector::from_array(offset))
+                }
+                Primitive::Capsule {
+                    radius,
+                    half_segment,
+                    offset,
+                } => ColliderBuilder::capsule_y(half_segment, radius)
+                    .translation(Vector::new(0., offset, 0.)),
+            }
+            .friction(0.)
+            .friction_combine_rule(CoefficientCombineRule::Min)
+            .restitution(0.25);
+            // Explicit first-profile interoperability: frictionless kinematic
+            // peer contacts. Public0.36.1 exposes whole-step normal impulse but
+            // not the full-step world tangent basis. Never guess that impulse.
+            let (body, collider) = b.world.insert(
+                RigidBodyBuilder::kinematic_velocity_based().pose(s.pose()),
+                collider,
+            );
+            self.slots[i] = Some(Slot {
+                source: *s,
+                body: Body { body, collider },
+            });
+        }
+        Ok(())
+    }
+    /// No identity/shape mutation or resource allocation in the simulation step.
+    pub fn before(&mut self, b: &mut Backend, input: &Inputs) -> Result<(), Error> {
+        if self.pending || input.len() != self.slots.iter().flatten().count() {
+            return Err(Error::ForeignSource);
+        }
+        for s in input.iter() {
+            let slot = self
+                .slots
+                .iter()
+                .flatten()
+                .find(|p| p.source.key == s.key && p.source.primitive == s.primitive)
+                .ok_or(Error::ForeignSource)?;
+            if slot.source.matrix != s.matrix
+                || slot.source.velocity != s.velocity
+                || slot.source.angular_velocity != s.angular_velocity
+            {
+                return Err(Error::ForeignSource);
+            }
+        }
+        for slot in self.slots.iter().flatten() {
+            let s = slot.source;
+            let body = &mut b.world.bodies[slot.body.body];
+            body.set_position(s.pose(), false);
+            let angular = Vector::from_array(s.angular_velocity);
+            let lever = body.center_of_mass() - body.position().translation;
+            body.set_linvel(Vector::from_array(s.velocity) + angular.cross(lever), false);
+            body.set_angvel(angular, false);
+            let pose = *body.position();
+            // Wheel queries run before the sole pipeline step. Publish this
+            // actual begin-frame body+local shape pose, not last step's cached
+            // collider transform. No collision/island pipeline is consumed.
+            let collider = &mut b.world.colliders[slot.body.collider];
+            let local = *collider.position_wrt_parent().ok_or(Error::Backend)?;
+            collider.set_position(pose * local);
+            let aabb = collider.compute_aabb();
+            b.world
+                .broad_phase
+                .set_aabb(&b.world.integration_parameters, slot.body.collider, aabb);
+        }
+        self.contacts.fill(None);
+        self.len = 0;
+        Ok(())
+    }
+    pub fn after(
+        &mut self,
+        b: &Backend,
+        collider: ColliderHandle,
+        before_velocity: Vector,
+        before_omega: Vector,
+    ) -> Result<(), Error> {
+        for slot in self.slots.iter().flatten() {
+            let Some(pair) = b
+                .world
+                .narrow_phase
+                .contact_pair(collider, slot.body.collider)
+            else {
+                continue;
+            };
+            let first = pair.collider1 == collider;
+            let mut impulse = Vector::ZERO;
+            let mut weighted_point = Vector::ZERO;
+            let mut weighted_velocity = Vector::ZERO;
+            let mut total = 0.;
+            let mut dominant = 0.;
+            let mut normal = Vector::ZERO;
+            let mut closing: f64 = 0.;
+            let peer = &b.world.bodies[slot.body.body];
+            for manifold in pair.solver_manifolds() {
+                // Cuboid Hatch versus the preflighted primitive peer: no
+                // composite/subshape transforms or soft-surface materials.
+                let n = manifold.data.normal * if first { 1. } else { -1. };
+                let mut seen = 0u32;
+                let mut sum = 0.;
+                for sc in &manifold.data.solver_contacts {
+                    let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
+                    if i >= 32 || i >= manifold.points.len() {
+                        return Err(Error::Backend);
+                    }
+                    if seen & (1u32 << i) != 0 {
+                        continue;
+                    }
+                    seen |= 1u32 << i;
+                    let p = &manifold.points[i];
+                    let lambda = p.data.impulse;
+                    if !lambda.is_finite() || lambda < 0. {
+                        return Err(Error::Backend);
+                    }
+                    let (local, dh, dp) = if first {
+                        (p.local_p1, p.data.solver_dp1, p.data.solver_dp2)
+                    } else {
+                        (p.local_p2, p.data.solver_dp2, p.data.solver_dp1)
+                    };
+                    let point = b.world.colliders[collider]
+                        .position()
+                        .transform_point(local);
+                    let hvel = before_velocity + before_omega.cross(dh);
+                    let pvel = peer.linvel() + peer.angvel().cross(dp);
+                    closing = closing.max((hvel - pvel).dot(n).max(0.));
+                    weighted_point += point * lambda;
+                    weighted_velocity += hvel * lambda;
+                    total += lambda;
+                    sum += lambda;
+                }
+                impulse += n * sum;
+                if sum > dominant {
+                    dominant = sum;
+                    normal = n;
+                }
+            }
+            if total > 0. {
+                let point = weighted_point / total;
+                if !point.is_finite() || !impulse.is_finite() || self.len >= CAPACITY {
+                    return Err(Error::Backend);
+                }
+                let hatch_velocity = weighted_velocity / total;
+                self.contacts[self.len] = Some(Contact {
+                    key: slot.source.key,
+                    point: point.to_array(),
+                    normal: normal.to_array(),
+                    impulse: impulse.to_array(),
+                    closing_speed: closing,
+                    mass: slot.source.mass,
+                    hatch_velocity: hatch_velocity.to_array(),
+                });
+                self.len += 1;
+            }
+        }
+        self.pending = true;
+        Ok(())
+    }
+    pub fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
+        self.slots.iter().flatten().map(|s| &s.source)
+    }
+    pub fn contacts(&self) -> impl Iterator<Item = &Contact> {
+        self.contacts[..self.len].iter().flatten()
+    }
+    pub fn acknowledge(&mut self) {
+        self.pending = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_consumer_refuses_missing_swept_support_and_uninstalled_rider_before_step() {
+        struct Ground(bool);
+        impl sop_core::play::Ground for Ground {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+            fn ready(&self, x: f64, y: f64) -> bool {
+                self.0 || x.abs() <= 8. && y.abs() <= 8.
+            }
+        }
+        let c = sop_core::driving::Car::new(0., 0., 0.);
+        assert_eq!(legacy_car_consumer(&c, false, &Ground(true)).unwrap(), None);
+        assert_eq!(
+            legacy_car_consumer(&c, false, &Ground(false)).unwrap(),
+            Some("actual_legacy_consumer_swept_support")
+        );
+        let mut cycle =
+            sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, 0., 0., 0.)
+                .unwrap();
+        cycle.rider = Some(sop_core::crowd::Look::SOURCE_SELF);
+        assert_eq!(
+            legacy_car_consumer(&cycle, false, &Ground(true)).unwrap(),
+            Some("actual_cycle_rider_effects_unavailable")
+        );
+    }
+    #[test]
+    fn new_and_moved_authenticated_proxy_is_query_visible_without_a_world_step() {
+        use rapier3d_f64::{geometry::Ray, pipeline::QueryFilter};
+        let mut b = Backend::new();
+        let mut proxies = Proxies::default();
+        let snapshot = |x| Snapshot {
+            key: Key::Walker,
+            primitive: Primitive::Box {
+                half: [0.5; 3],
+                offset: [0., 0.5, 0.],
+            },
+            matrix: glam::DMat4::from_translation(glam::DVec3::new(x, 0., 0.)).to_cols_array_2d(),
+            velocity: [0.; 3],
+            angular_velocity: [0.; 3],
+            mass: 0.,
+        };
+        let ray = |b: &Backend, x| {
+            b.world
+                .broad_phase
+                .as_query_pipeline(
+                    b.world.narrow_phase.query_dispatcher(),
+                    &b.world.bodies,
+                    &b.world.colliders,
+                    QueryFilter::default(),
+                )
+                .cast_ray(&Ray::new(Vector::new(x, 2., 0.), Vector::NEG_Y), 3., true)
+        };
+        for x in [5., 7.] {
+            let mut input = Inputs::default();
+            input.push(snapshot(x)).unwrap();
+            proxies.prepare(&mut b, &input).unwrap();
+            proxies.before(&mut b, &input).unwrap();
+            let hit = ray(&b, x).unwrap();
+            assert!((hit.1 - 1.).abs() < 1e-10);
+            assert_eq!(
+                b.world.bodies[proxies.slots[0].unwrap().body.body]
+                    .position()
+                    .translation,
+                Vector::new(x, 0., 0.)
+            );
+            if x == 7. {
+                assert!(ray(&b, 5.).is_none());
+            }
+        }
+        // No Backend::step or CollisionPipeline ran to make either query work.
+    }
+    #[test]
+    fn glancing_proxy_contact_relays_only_genuine_accumulated_normal_once() {
+        let mut b = Backend::new();
+        b.world.gravity = Vector::ZERO;
+        let (body, collider) = b.world.insert(
+            RigidBodyBuilder::dynamic().linvel(Vector::new(4., 0., 1.)),
+            ColliderBuilder::cuboid(1., 0.5, 0.5).mass(1100.),
+        );
+        let mut input = Inputs::default();
+        input
+            .push(Snapshot {
+                key: Key::Walker,
+                primitive: Primitive::Box {
+                    half: [1., 0.5, 1.],
+                    offset: [0.; 3],
+                },
+                matrix: glam::DMat4::from_translation(glam::DVec3::new(2.2, 0., 0.))
+                    .to_cols_array_2d(),
+                velocity: [0.; 3],
+                angular_velocity: [0.; 3],
+                mass: 0.,
+            })
+            .unwrap();
+        let mut proxies = Proxies::default();
+        proxies.prepare(&mut b, &input).unwrap();
+        let mut hit = None;
+        for _ in 0..30 {
+            proxies.before(&mut b, &input).unwrap();
+            let v = b.world.bodies[body].linvel();
+            let w = b.world.bodies[body].angvel();
+            b.step();
+            proxies.after(&b, collider, v, w).unwrap();
+            if let Some(c) = proxies.contacts().next() {
+                hit = Some(*c);
+            }
+            if hit.is_some() {
+                assert!(proxies.before(&mut b, &input).is_err());
+                break;
+            }
+            proxies.acknowledge();
+        }
+        let hit = hit.unwrap();
+        assert_eq!(hit.key, Key::Walker);
+        assert!(hit.impulse[0] > 0. && hit.closing_speed > 1.);
+        assert!(
+            hit.impulse[2].abs() < 1e-10,
+            "no fabricated tangent {:?}",
+            hit.impulse
+        );
+        assert!(
+            (b.world.bodies[body].linvel().z - 1.).abs() < 1e-10,
+            "frictionless side velocity changed"
+        );
+        proxies.acknowledge();
+        let mut changed = input;
+        changed.values[0].as_mut().unwrap().matrix[3][0] += 0.01;
+        let before = *b.world.bodies[body].position();
+        assert!(proxies.before(&mut b, &changed).is_err());
+        assert_eq!(*b.world.bodies[body].position(), before);
+    }
+}

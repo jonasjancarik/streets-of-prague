@@ -16,6 +16,7 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    pub fn enable_r2(&mut self,requested:bool)->Result<()> {ensure!(!requested,"--rapier-r2 requires feature rapier-physics");Ok(())}
     pub fn new(requested: bool) -> Self {
         Self { requested }
     }

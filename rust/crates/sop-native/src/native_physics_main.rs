@@ -5,6 +5,9 @@
 pub mod clock;
 use anyhow::{Result, ensure};
 pub use clock::DT;
+impl State {
+    pub fn new_mode(requested:bool,r2:bool)->Result<Self>{let mut state=Self::new(requested);state.enable_r2(r2)?;Ok(state)}
+}
 #[path="native_physics_main/map_scope.rs"]
 mod map_scope;
 pub use map_scope::MapScope;

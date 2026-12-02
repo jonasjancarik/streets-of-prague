@@ -689,6 +689,9 @@ impl NativeTraffic {
     pub fn initialized(&self) -> bool {
         self.initialized
     }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn actor_held(&self,id:CityActorId)->bool{held(&self.held_mask,id)}
+    pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{held(&self.retired_mask,id)}
     pub fn poses(&self) -> &[Pose] {
         &self.poses
     }

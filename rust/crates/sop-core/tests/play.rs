@@ -79,3 +79,29 @@ fn orbit_and_entry_transition_do_not_put_camera_through_wall() {
         assert!(!Street.solid(c.eye[0], -c.eye[2]));
     }
 }
+
+#[test]
+fn external_car_callback_is_once_after_boarding_and_never_legacy_advanced(){
+    use sop_core::{play::PlayOptions,driving::ExternalMotion};
+    struct Flat;impl Ground for Flat{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}}
+    let mut g=Game::default();g.car=Car::new(0.,0.,0.);g.walker.x=0.;g.walker.y=-1.5;
+    assert!(g.interact(&Flat));let mut calls=0;
+    for _ in 0..420{
+        let scripted=g.boarding.active();
+        let ran=g.tick_with_car_step(&Flat,Controls{throttle:1.,steer:1.,..Default::default()},1./60.,PlayOptions::default(),|car,_support,request,dt|->Result<_,()>{
+            calls+=1;assert_eq!(dt,1./60.);assert_eq!([car.x,car.y],[0.,0.]);
+            if scripted{if let Some(c)=request.controls{assert!(c.handbrake);assert_eq!(c.throttle,0.);}}
+            car.external_motion=Some(ExternalMotion{owner:7,sequence:calls,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+            Ok(Default::default())
+        }).unwrap();assert!(ran);
+        if g.driving&&!g.boarding.active(){break;}
+    }
+    assert!(g.driving&&!g.boarding.active());assert!(calls>1);assert!((g.elapsed-calls as f64/60.).abs()<1e-10);
+    let motion=g.car.external_motion;g.paused=true;let elapsed=g.elapsed;
+    assert!(!g.tick_with_car_step(&Flat,Controls::default(),1./60.,PlayOptions::default(),|_,_,_,_|->Result<_,()>{panic!("paused callback")}).unwrap());
+    assert_eq!(g.elapsed,elapsed);assert_eq!(g.car.external_motion,motion);
+    let before=serde_json::to_value(&g.car).unwrap();assert!(before.get("external_motion").is_none());
+    let request=sop_core::play::CarStepRequest{controls:Some(Controls::default()),held:false,externally_parked:false};
+    assert_eq!(request.advance_legacy(&mut g.car,&mut g.car_support,&Flat,1./60.,PlayOptions::default()).unwrap_err(),sop_core::play::native_car::Error::Unsupported);
+    assert_eq!(serde_json::to_value(&g.car).unwrap(),before);
+}

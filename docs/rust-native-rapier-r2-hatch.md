@@ -1,0 +1,151 @@
+# Opt-in first Hatch Rapier slice
+
+This is a bounded first R2 implementation and an ordinary-control observer, not
+live acceptance or a replacement for the existing default Physical mover. Build
+with `rapier-physics` and request both `--rapier-r1 --rapier-r2`; a flag/feature
+mismatch refuses. There is no handling menu or additional simulation clock.
+
+The existing Core `Game::tick_with_car_step` callback replaces exactly the old
+car advance. Source boarding consumes controls first; lane assistance and Satnav
+stay immediately before the same chosen mover. The callback updates the real
+four-wheel controller, steps the existing Scene once, and publishes full pose,
+origin velocity, angular velocity, four wheel contacts/rotations/steering and
+suspension lengths. Existing prop dynamics use that same step. The later
+`finish_owned` hook acknowledges contacts and publishes props without stepping.
+Crowd/missions/body contacts and the deferred bike life/refill phase keep their
+existing order. No RNG or actor movement is added to snapshot preparation.
+
+The actual default Hatch profile/axles supply dimensions, 1100kg mass, CG shares,
+ride frequencies, compression/rebound ratios, travel, brake/engine/grip and
+inertia. Map f64 east/north/up maps to backend east/up/negative-north. The model
+origin is distinct from COM: initial linear velocity adds omega cross rotated
+CG, and readback uses `velocity_at_point(model_origin)`. A genuine model-ground
+pose seeds the body. Public Rapier ray suspension uses a load-derived neutral
+sag and symmetric ray-travel clamp; this is an explicit native adaptation,
+not a claim of legacy suspension equivalence. Actual nonzero wet/snow road
+conditions hold before Scene/Game movement with an explicit unsupported-tire
+reason in this first opt-in profile; dry Clear/Cloudy remain available.
+`street_snow=1-cleared` alone is not wetness and does not block clear roads.
+Connecting actual weather to the same tire controller is a required follow-on
+before default driving migration; the playable default legacy weather path is
+unchanged. First-use static AABBs and wheel
+scratch are prepared without another world step or consuming island flags.
+
+The same dynamic Hatch persists during boarding, occupation, exit and parking;
+legacy `native_car` and parked/coast advancement reject/skip that external owner.
+The original shared Hatch pose remains144B. Its one existing bank gets a retained
+64B four-wheel uniform: actual wheel rotation plus one retained cold source phase,
+actual travel and actual steering. No second wheel-distance integrator exists.
+The full body basis supplies tilt, so the legacy wheel/body tilt is not applied
+again. The source registration/coachwork/doors and all other vehicle banks remain
+owned by their established consumers. GPU loss recreates resources and retains
+CPU Scene/body/wheels; logical Source saves omit backend handles and wheel state.
+A real load creates a new Scene/epoch and reconstructs source startup stock.
+A foot save's `car:null` never proves confiscation.
+
+Legacy interoperability is deliberately temporary. Up to32 actual nearby City
+cars and8 actual Crowd people plus the on-foot player have bounded authenticated
+proxy slots. The snapshot is taken before the Core car callback from the same
+actual admitted owners, full IDs, source primitives, transforms, support and
+velocities. Held Traffic/loose actors use their real retained pose and zero
+velocity. A kinematic proxy advances for this dt; the real legacy owner still
+advances exactly once in its existing later phase. That one-dt approximation and
+infinite proxy mass are explicit. Source idle geometry provides upright height;
+Down/Getup use a cold envelope over every retained canonical VAT row/vertex,
+including native linear interpolation endpoints. This is a conservative animation
+envelope, not a ragdoll or skinned-exact collider. Near unsupported walker flight,
+perch/nonstandard scale or absent models/support cause a typed pre-step hold.
+
+Only authenticated legacy proxies use friction0/Min. Rapier solves the migrated
+pair once. The normal receipt reads accumulated `point.data.impulse` from actual
+`solver_manifolds()` and active deduplicated contact IDs. Collider order determines
+the sign; the opposite solved normal impulse is delivered once to the same actual
+legacy car, along with existing Source shunt/dent/crash rules. The dynamic Hatch
+never receives legacy separation or a second legacy impulse. Full world tangent
+impulses are not exposed by the pinned public API, so no guessed tangent is
+relayed. Static/prop/tire grip is not replaced. A later legitimate legacy pose
+change is not mistaken for a foreign ID; duplicate/stale full-ID receipts refuse.
+Crowd Source retirement is witnessed for this exact frame: the same live ID gets
+its effect or the actual already-retired ID gets an explicit retired-before-effects
+outcome. A reused slot is never substituted. Police/officer/Inspector and actual
+confiscation consumers remain unavailable until their separate real owner/proof
+adapters are installed; this slice does not qualify those contacts.
+
+Requested standing trees still have NativeKnown disks but no authored rigid
+wood envelope. Before Scene/Game movement, the conservative actual and swept
+chassis footprint checks the same admitted disks/provenance and holds explicitly
+on possible contact. No guessed tree height, break threshold, removed occupancy
+or fake collider is used. A road-clear demo does not qualify tree contact, fall
+or TreeEscape. Required support pins, including parked/sleeping bodies, retain
+the actual source World/IR through the existing cache and stale-worker lifetimes.
+
+The existing Scene64MiB reservation is unchanged: at most63MiB shape allowance
+plus1MiB owner records. Current fixed R2 primitive reservation is5,376B; known
+full-capacity records are224,936B (including retained/temporary host receipts),
+inside that1MiB. The prior complete western65,990,496B shapes plus this reserve
+is65,995,872B, below66,060,288B. Actual Source Home R2 CPU probe reports245,233B
+owned records and24,433,360B shapes. Whole-source faces and all existing
+worker384MiB/tile96MiB/cache768MiB limits remain. Opaque backend heap/scratch/RSS
+is not measured or claimed by this logical reservation.
+
+Root practical command (feature binary, serialized real device only):
+
+```powershell
+node scripts/rust-rapier-r2-smoke.mjs --binary=YOUR_FEATURE_EXE "--facade-cache=.codex-attachments/portable-praha-20261201-27f3/Streets of Prague (native 27f3) & Praha/assets/native/facades"
+```
+
+The runner copies the genuine unchanged Praha foot seed, uses ordinary walking/E
+and timed entry, then a real three-point turn and Physical feedback on actual
+Petřínská points. It explicitly reverses west against the mapped one-way, crosses
+into the complete51_61 collider owner, returns forward on the same street, and
+requires unused-neighbor retirement. It records actual forward/reverse distances,
+steps, collisions/damage, proxy keys and any genuine normal contacts. No encounter
+is fabricated; a run with no contact records does not qualify live legacy impacts.
+It checks backend/renderer wheels, same body across exit/remount, TPV/pedestrian
+Eye/normal overhead, pause, real Destroyed callback/recovery, Source F5/menu load
+and fresh-process reconstruction. Tree/consumer/support/budget refusals remain
+explicit failures. Existing R1 scenario controls/defaults are preserved.
+
+Focused CPU evidence:17 physics cases pass, including actual Home/neighbor/Praha
+cooks, first-query visibility, real-profile drive/steer/brake/readback and glancing
+normal-only receipt. A native Motion case proves the real same lease receives
+one normal impulse after legitimate later movement while Hatch pose/velocity
+are untouched; replay refuses. Existing Core callback, Crowd generation witness
+and source/standalone Hatch shader/Naga checks are reused. The observer syntax
+and source/refusal checks pass. No lane game/GPU/performance run or live R2
+handling/contact/visual claim has been made. Root performs combined acceptance.
+
+The later first-query check also proves that new AND moved authenticated
+kinematic proxy shapes are visible to real wheel-ray queries at the actual
+body×local-collider pose before any world step. No CollisionPipeline is run or
+island modified flag consumed to obtain that visibility. This adds one focused
+case to the17 prior physics cases; unchanged real-source cook checks are reused.
+
+Final consumer restrictions: near ridden/courier cycles hold before the Scene
+step until real ejection/person/bag resources have their own early consumer.
+An existing cycle-effect owner must be ready and have no active unsupported bag
+frame. Four-wheel and riderless peers preflight the actual0.05s consumer
+readiness plus conservative next-step support coverage, including the Source
+controller's ±3.2m lateral offset. Held peers use their genuine retained pose.
+A real Source route-end retirement is recognized only by the existing current
+NativeTraffic full-ID retired_mask; its receipt is counted as
+`external_retired_before_effects`. An unknown missing owner still faults.
+The focused Motion case verifies both outcomes and replay refusal; the support
+case verifies missing swept coverage and unsupported rider refusal before step.
+
+Mapped-bin detachment and rigid response share the Scene, but separate prop
+body impact damage/dent/audio notification collection is a remaining consumer.
+`r2.prop_impact_notices=false` makes that gap explicit. This road-clear observer
+does not qualify broad prop-impact gameplay/audio. Wet/snow, rider effects,
+canonical trunk physics and those prop notices remain required before default
+driving migration. Actual braking controls do publish the real brake flag for
+the established body/lamp consumer.
+
+Public-only helper provenance (independently reviewed/compiled by Root):
+vehicle candidate `public-rapier-vehicle/candidate/src/lib.rs` SHA256
+`2fa24bf036cc3adcbad7e6dcb6bdf53b05f71c64b3deac84fab6f0e34d682c17`;
+solved-contact API assessment `public-rapier-contacts/candidate/src/lib.rs` SHA256
+`5c76d2649a280e5cfb42575b88bf2219c9961f9f6d0f17b6adabbbcb1eeda1be`.
+The actual adapter uses the pinned installed0.36.1 public API and genuine
+source profile/owner data; prototype constants and unsupported tangent receipts
+are not installed as driving policy.

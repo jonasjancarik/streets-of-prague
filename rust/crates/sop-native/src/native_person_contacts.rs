@@ -95,6 +95,7 @@ pub struct Receipt {
     pub work: usize,
 }
 pub struct NativePersonContacts {
+    external_bodies:[Option<Key>;2],
     bodies: Vec<Option<Body>>,
     marks: Vec<Option<(Key, u64)>>,
     candidates: Vec<Key>,
@@ -129,6 +130,7 @@ impl NativePersonContacts {
         let mut marks = reserve(1025)?;
         marks.resize(1025, None);
         Ok(Self {
+            external_bodies:[None;2],
             bodies,
             marks,
             candidates: reserve(limits.cars)?,
@@ -143,6 +145,7 @@ impl NativePersonContacts {
         })
     }
     pub fn reset(&mut self) {
+        self.external_bodies=[None;2];
         self.bodies.fill(None);
         self.marks.fill(None);
         self.candidates.clear();
@@ -235,6 +238,7 @@ impl NativePersonContacts {
                 BodyKey::Foreground => Key::Foreground,
                 BodyKey::City(id) => Key::City(id),
             };
+            if self.external_bodies.contains(&Some(key)){return Ok(());}
             let i = index(key)?;
             if self.marks[i] == Some((key, stamp)) {
                 return Ok(());
@@ -327,12 +331,15 @@ impl NativePersonContacts {
         let result = (|| {
             self.bodies.fill(None);
             let keys = host.keys();
+            self.external_bodies=keys.map(|key|key.filter(|&k|host.body(k).is_some_and(|b|b.car.external_motion.is_some())));
+            if self.carrier.is_some_and(|c|self.external_bodies.contains(&Some(c.key))){self.carrier=None;}
             if traffic.agents().len() + motion.loose().len() + keys.iter().flatten().count()
                 > self.limits.cars
             {
                 return Err(NetworkError::Limit("native person car table"));
             }
             for key in keys.into_iter().flatten() {
+                if self.external_bodies.contains(&Some(key)){continue;}
                 let b = host
                     .body(key)
                     .ok_or(NetworkError::Invalid("missing owned person-pass body"))?;

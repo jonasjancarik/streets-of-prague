@@ -18,6 +18,8 @@ mod native_bin_assets;
 mod native_physics;
 mod native_physics_main;
 mod native_physics_host;
+#[cfg(feature="rapier-physics")]
+mod native_r2_host;
 mod native_physics_io;
 mod native_gpu_retirement;
 mod native_contact_audio;
@@ -223,6 +225,9 @@ struct Options {
     /// Temporary R1 qualification admission, not a handling mode.
     #[arg(long, requires_all=["stream","source_atmosphere"])]
     rapier_r1: bool,
+    /// Temporary exclusive original-Hatch migration qualification, Physical only.
+    #[arg(long, requires="rapier_r1")]
+    rapier_r2: bool,
     #[arg(long, default_value = "../public")]
     assets: String,
     #[arg(long)]
@@ -578,6 +583,12 @@ struct App {
     formed_coupe_source: Option<Arc<sop_world::models::formed_coupe::PreparedFormedCoupe>>,
     formed_coupe_error: Option<String>,
     physics: native_physics_main::State,
+    #[cfg(feature="rapier-physics")]
+    r2_input: Option<native_physics::actors::Inputs>,
+    #[cfg(feature="rapier-physics")]
+    r2_people: Option<native_r2_host::PeoplePrimitives>,
+    #[cfg(feature="rapier-physics")]
+    r2_person_stamp: Option<(u64,u64)>,
     bin_source: Option<Arc<native_bin_assets::Prepared>>,
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
@@ -849,7 +860,7 @@ impl App {
                 .gpu
                 .as_ref()
                 .is_some_and(|g| g.renderer.canopy_prepared()),
-            external_person_contacts: self.city_crowd.is_some() && self.person_contacts.is_some(),
+            external_person_contacts: self.options.rapier_r2 || self.city_crowd.is_some() && self.person_contacts.is_some(),
             road_conditions: sop_core::vehicle::RoadConditions {
                 wet: weather.wet,
                 snow: weather.cover,
@@ -2458,8 +2469,18 @@ impl App {
         let ctl=if let Some(stream)=&self.streaming {
             self.lane_assist.filter_with_satnav(Some((&stream.navigation,&stream.coverage)),&self.game,assist_body,ctl,Some(&self.satnav))
         }else{self.lane_assist.filter(None,&self.game,assist_body,ctl)};
-        self.game.tick_with_options(&world, ctl, dt, play_options);
-        if self.options.rapier_r1 {native_physics_host::initialize_driven_original(&self.player_vehicle,&mut self.game,&world)?;}
+        if self.options.rapier_r2 {
+            #[cfg(feature="rapier-physics")]
+            if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch))?{self.physics.discard_wall_debt();return Ok(false);}
+            #[cfg(not(feature="rapier-physics"))]
+            anyhow::bail!("R2 requires rapier-physics");
+        }else{self.game.tick_with_options(&world, ctl, dt, play_options);}
+        if self.options.rapier_r1 && !self.options.rapier_r2 {native_physics_host::initialize_driven_original(&self.player_vehicle,&mut self.game,&world)?;}
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 {
+            let original=self.player_vehicle.body(&self.game,native_motion::Key::Foreground).context("R2 original Hatch owner absent")?.0;
+            native_r2_host::queue_car_contacts(&self.physics,self.city_motion.as_mut().map(|p|&mut p.0),original)?;
+        }
         // Bind genuine notifications to the occupied actor before a fall/exit
         // returns that same body to loose ownership and restores the hatch.
         let impacts = self.game.take_native_impacts();
@@ -2572,6 +2593,8 @@ impl App {
         self.progress.wallet.update(dt);
         self.mission_updated=false;
         self.update_city_traffic(dt)?;
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2{native_r2_host::finish_fallback(self)?;}
         self.finish_r1_after_contacts()?;
         // Optional city graph/bank waits do not stop the source job clock.
         // Existing CPU owners can update an accepted job while new acceptance
@@ -3008,6 +3031,16 @@ impl App {
             outcome.after_hurt(&mut self.game);
             self.controlled_appearance = None;
             self.foreground_bodies = None;
+        }
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 {
+            let state=self.player_vehicle.body(&self.game,native_motion::Key::Foreground).and_then(|b|b.0.external_motion).context("R2 person receipt owner absent")?;
+            if self.r2_person_stamp!=Some((state.owner,state.sequence)){
+                let mut random=||self.random.draw();
+                let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),&mut self.game,&mut random)?;
+                self.r2_person_stamp=Some((state.owner,state.sequence));
+                if hurt>0.{self.recovery.hurt(&mut self.game,&mut self.progress,&mut self.random,hurt)?;}
+            }
         }
         let mut random = || self.random.draw();
         let mut bodies = self.player_vehicle.bodies(&mut self.game);
@@ -8511,6 +8544,7 @@ fn main() -> Result<()> {
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
     let rapier_r1 = options.rapier_r1;
+    let rapier_r2 = options.rapier_r2;
     let mut app = App {
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
@@ -8612,7 +8646,13 @@ fn main() -> Result<()> {
         formed_sedan_error: None,
         formed_coupe_source: None,
         formed_coupe_error: None,
-        physics: native_physics_main::State::new(rapier_r1),
+        physics: native_physics_main::State::new_mode(rapier_r1,rapier_r2)?,
+        #[cfg(feature="rapier-physics")]
+        r2_input: None,
+        #[cfg(feature="rapier-physics")]
+        r2_people: None,
+        #[cfg(feature="rapier-physics")]
+        r2_person_stamp: None,
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,

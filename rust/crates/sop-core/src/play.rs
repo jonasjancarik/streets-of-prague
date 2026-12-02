@@ -125,6 +125,24 @@ pub struct PlayOptions {
     /// the guarded loose phase. This never bypasses driving/boarding controls.
     pub external_parked_car_motion: bool,
 }
+/// Actual post-boarding car phase, selected by Game rather than by a host copy.
+#[derive(Clone, Copy, Debug)]
+pub struct CarStepRequest {
+    pub controls: Option<Controls>,
+    pub held: bool,
+    pub externally_parked: bool,
+}
+impl CarStepRequest {
+    pub fn advance_legacy(self, car: &mut Car, support: &mut crate::support::Support,
+        ground: &impl Ground, dt: f64, options: PlayOptions) -> Result<native_car::Step,native_car::Error> {
+        if car.external_motion.is_some() { return Err(native_car::Error::Unsupported); }
+        if self.held {
+            car.vx=0.;car.vy=0.;car.w=0.;
+            Ok(native_car::Step::default())
+        } else if self.externally_parked { Ok(native_car::Step::default()) }
+        else { native_car::advance_on(car,support,ground,self.controls,dt,options.road_conditions,options.cycle_tuning) }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
     pub walker: Walker,
@@ -441,10 +459,22 @@ impl Game {
         dt: f64,
         options: PlayOptions,
     ) {
+        self.tick_with_car_step(ground,ctl,dt,options,|car,support,request,dt| {
+            request.advance_legacy(car,support,ground,dt,options)
+        }).expect("native gameplay requires a validated ready admitted vehicle");
+    }
+    /// One external car-step authority at the existing source ordering boundary.
+    /// Readiness is checked before boarding/time; the host preflights its own
+    /// resources before calling this method. A callback error aborts the tick
+    /// and is fatal to that host; it never falls through to legacy movement.
+    pub fn tick_with_car_step<E>(
+        &mut self, ground: &impl Ground, ctl: Controls, dt: f64, options: PlayOptions,
+        step_car: impl FnOnce(&mut Car,&mut crate::support::Support,CarStepRequest,f64)->Result<native_car::Step,E>,
+    )->Result<bool,E> {
         self.player_outcomes = Default::default();
         self.native_impacts = Default::default();
         if !self.step_ready_with_options(ground, dt, options) {
-            return;
+            return Ok(false);
         }
         let dt = dt.min(0.05);
         let scripted = self.boarding.active();
@@ -494,28 +524,10 @@ impl Game {
                 native_car::readiness(&self.car, ground, dt),
                 Err(native_car::Error::Unready)
             );
-        let step = if self.car_held {
-            // Same NativeKnown individual hold policy as city loose actors.
-            // Retain genuine body pose/support/solver; no unavailable query or
-            // solver clock advances. Contacts use this explicit kinematic tag.
-            self.car.vx = 0.;
-            self.car.vy = 0.;
-            self.car.w = 0.;
-            native_car::Step::default()
-        } else if options.external_parked_car_motion && !self.driving && !scripted {
-            native_car::Step::default()
-        } else {
-            native_car::advance_on(
-                &mut self.car,
-                &mut self.car_support,
-                ground,
-                self.driving.then_some(ctl),
-                dt,
-                options.road_conditions,
-                options.cycle_tuning,
-            )
-            .expect("native gameplay requires a validated ready admitted vehicle")
-        };
+        let step=step_car(&mut self.car,&mut self.car_support,CarStepRequest {
+            controls:self.driving.then_some(ctl),held:self.car_held,
+            externally_parked:options.external_parked_car_motion && !self.driving && !scripted,
+        },dt)?;
         self.native_impacts = step.impacts;
         self.last_impact = step.impact;
         self.collisions += step.collisions;
@@ -563,6 +575,7 @@ impl Game {
                 self.walker_support.track(ground, w.x, w.y);
             }
         }
+        Ok(true)
     }
     /// Source host composition shared by keyboard, touch, gamepad and replay.
     /// Street views move across the screen; looking turns the on-foot body.

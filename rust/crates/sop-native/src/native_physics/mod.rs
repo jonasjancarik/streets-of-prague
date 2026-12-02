@@ -1,8 +1,12 @@
 //! R1 CPU owner. This leaf is not installed/default by declaring it.
 //! Rapier owns detached-bin motion; the temporary Hatch proxy is kinematic.
 //! Logical saves and GPU/device recovery do not serialize/recreate this owner.
+pub mod actors;
 mod backend;
 mod cook;
+pub mod hatch;
+mod r2;
+mod raycast_vehicle;
 #[allow(unused_imports)]
 // Public CPU carrier error type also remains usable by independent cook callers.
 pub use cook::{CookError, CookLimits, CookStats};
@@ -265,6 +269,7 @@ pub struct Scene {
     chunks: Vec<Chunk>,
     props: Vec<Prop>,
     proxy: Option<(Body, [f64; 3])>,
+    r2: Option<Box<r2::R2>>,
     pins: pins::Pins,
     poses: Vec<Pose>,
     knocks: Vec<Knock>,
@@ -305,6 +310,7 @@ impl Scene {
             chunks: Vec::with_capacity(limits.chunks),
             props: Vec::with_capacity(limits.props),
             proxy: None,
+            r2: None,
             pins,
             poses: Vec::with_capacity(limits.props),
             knocks: Vec::with_capacity(limits.props),
@@ -405,6 +411,13 @@ impl Scene {
             .map(|c| c.bytes)
             .sum::<usize>()
             .checked_add(cooked.shape_bytes)
+            .and_then(|b| {
+                b.checked_add(if self.r2.is_some() {
+                    r2::SHAPE_CAPACITY_BYTES
+                } else {
+                    0
+                })
+            })
             .is_none_or(|b| b > self.limits.shape_bytes)
         {
             return Err(Error::Limit);
@@ -414,7 +427,16 @@ impl Scene {
     fn commit_install(&mut self, ticket: Ticket, cooked: Cooked, old: Option<usize>) {
         let mut colliders = Vec::with_capacity(cooked.colliders.len());
         for collider in cooked.colliders {
-            colliders.push(self.backend.insert_static(collider));
+            let handle = self.backend.insert_static(collider);
+            if self.r2.is_some() {
+                let aabb = self.backend.world.colliders[handle].compute_aabb();
+                self.backend.world.broad_phase.set_aabb(
+                    &self.backend.world.integration_parameters,
+                    handle,
+                    aabb,
+                );
+            }
+            colliders.push(handle);
         }
         let next = Chunk {
             ticket,
@@ -525,6 +547,9 @@ impl Scene {
         proxy: Option<HatchProxy>,
     ) -> Result<Step<'_>, Error> {
         self.check_epoch(epoch)?;
+        if self.r2.is_some() {
+            return Err(Error::ForeignSource);
+        }
         if self.fault {
             return Err(Error::Backend);
         }
@@ -544,6 +569,14 @@ impl Scene {
         &mut self,
         extra: Option<[f64; 3]>,
         proxy: Option<&HatchProxy>,
+    ) -> Result<(), Error> {
+        self.prepare_pins_with_footprint(extra, proxy, None)
+    }
+    fn prepare_pins_with_footprint(
+        &mut self,
+        extra: Option<[f64; 3]>,
+        proxy: Option<&HatchProxy>,
+        physical: Option<pins::Footprint>,
     ) -> Result<(), Error> {
         let radius = DVec3::from_array(self.assets.half()).length() + 1.;
         let props = self.props.iter().map(|p| {
@@ -577,7 +610,7 @@ impl Scene {
             bounds: [c[0] - radius, -c[2] - radius, c[0] + radius, -c[2] + radius],
         });
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,
@@ -644,7 +677,12 @@ impl Scene {
         self.steps
     }
     pub fn status(&self) -> Status {
-        let owned_bytes = std::mem::size_of::<Self>() + self.pins.owned_bytes()
+        let owned_bytes = if self.r2.is_some() {
+            r2::records_capacity_bytes(self.limits)
+        } else {
+            0
+        } + std::mem::size_of::<Self>()
+            + self.pins.owned_bytes()
             - std::mem::size_of::<pins::Pins>()
             + self.expected.capacity() * std::mem::size_of::<Ticket>()
             + self.chunks.capacity() * std::mem::size_of::<Chunk>()
@@ -672,7 +710,12 @@ impl Scene {
                 .count(),
             fault: self.fault,
             owned_bytes,
-            shape_reservation_bytes: self.chunks.iter().map(|c| c.bytes).sum(),
+            shape_reservation_bytes: self.chunks.iter().map(|c| c.bytes).sum::<usize>()
+                + if self.r2.is_some() {
+                    r2::SHAPE_CAPACITY_BYTES
+                } else {
+                    0
+                },
             backend_heap_bytes: None,
         }
     }
@@ -695,8 +738,9 @@ impl Scene {
                 linear_velocity: self.backend.velocity(p.body),
                 angular_velocity: self.backend.angular_velocity(p.body),
                 proxy_contact: self
-                    .proxy
-                    .is_some_and(|(proxy, _)| self.backend.contact(proxy, p.body).is_some()),
+                    .r2_body()
+                    .or_else(|| self.proxy.map(|(p, _)| p))
+                    .is_some_and(|proxy| self.backend.contact(proxy, p.body).is_some()),
             });
         }
         Ok(())

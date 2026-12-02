@@ -1,0 +1,499 @@
+//! R2 original-Hatch adaptation. No IO, clock, spawn, RNG or second world.
+use crate::{
+    App, GroundView,
+    native_motion::Key,
+    native_physics::actors::{Inputs, Key as ActorKey, Primitive, Snapshot},
+    native_physics_main::State,
+    native_player_vehicle::NativePlayerVehicle,
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{
+    driving::{Car, Controls},
+    play::{Game, Ground, PlayOptions, native_car},
+    presentation::car_transform,
+};
+
+fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: bool) -> Snapshot {
+    let d = car.dimensions();
+    Snapshot {
+        key: ActorKey::Car(match key {
+            Key::Foreground => None,
+            Key::City(id) => Some(id),
+        }),
+        primitive: Primitive::Box {
+            half: [d.length / 2., d.height / 2., d.width / 2.],
+            offset: [0., d.height / 2., 0.],
+        },
+        matrix,
+        velocity: if held { [0.; 3] } else { [car.vx, 0., -car.vy] },
+        angular_velocity: if held { [0.; 3] } else { [0., car.w, 0.] },
+        mass: car.mass(),
+    }
+}
+/// Cold canonical animation envelope. Every retained VAT row is an endpoint
+/// of native linear vertex interpolation/blending, so its convex AABB encloses
+/// those blends too. Not a sampled-curve or skinned-exact collision claim.
+pub struct PeoplePrimitives {
+    owner: sop_world::models::ModelIdentity,
+    upright: Primitive,
+    fallen: Primitive,
+}
+impl PeoplePrimitives {
+    fn prepare(model: &sop_world::models::Model) -> Result<Self> {
+        let atlas = model
+            .baked_actions()
+            .context("R2 canonical Figure atlas unavailable")?;
+        let count = model.vertices.len();
+        ensure!(
+            count > 0
+                && count <= 16384
+                && atlas.width > 0
+                && atlas.rows > 0
+                && (atlas.rows as usize)
+                    .checked_mul(count)
+                    .is_some_and(|n| n <= 1_000_000),
+            "R2 canonical person work bound"
+        );
+        let sample = model.action_sample(sop_world::models::ActionSample {
+            clip: "idle",
+            time: 0.,
+            from: None,
+            from_time: 0.,
+            weight: 0.,
+        })?;
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for i in 0..count {
+            let (p, _) = atlas.sample_vertex(sample, i)?;
+            low = low.min(p[1] as f64);
+            high = high.max(p[1] as f64);
+        }
+        ensure!(
+            low.is_finite() && high.is_finite() && high > low,
+            "R2 real upright bounds"
+        );
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for row in atlas
+            .positions
+            .chunks_exact(atlas.width as usize)
+            .take(atlas.rows as usize)
+        {
+            for p in row.iter().take(count) {
+                for a in 0..3 {
+                    let v = f64::from(p[a]);
+                    ensure!(v.is_finite(), "R2 canonical vertex invalid");
+                    min[a] = min[a].min(v);
+                    max[a] = max[a].max(v);
+                }
+            }
+        }
+        let half = std::array::from_fn(|a| (max[a] - min[a]) / 2.);
+        let offset = std::array::from_fn(|a| (max[a] + min[a]) / 2.);
+        ensure!(
+            half.into_iter().all(|v| v > 0. && v <= 3.),
+            "R2 canonical envelope bound"
+        );
+        Ok(Self {
+            owner: model.identity(),
+            upright: Primitive::Capsule {
+                radius: 0.3,
+                half_segment: ((high - low) / 2. - 0.3).max(0.),
+                offset: (high + low) / 2.,
+            },
+            fallen: Primitive::Box { half, offset },
+        })
+    }
+    fn primitive(&self, down: bool, animation: sop_core::player::AnimationState) -> Primitive {
+        if down
+            || matches!(
+                animation.name,
+                sop_core::player::Clip::Fall | sop_core::player::Clip::Getup
+            )
+        {
+            self.fallen
+        } else {
+            self.upright
+        }
+    }
+}
+impl App {
+    pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        self.physics.r2_consumer_wait(None);
+        macro_rules! hold {
+            ($why:expr) => {{
+                self.physics.r2_consumer_wait(Some($why));
+                return Ok(false);
+            }};
+        }
+        let road=self.play_options().road_conditions;
+        ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
+        if road.wet>0.||road.snow>0.{hold!("actual_wet_snow_tires_unavailable");}
+        let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let (original, support) = self
+            .player_vehicle
+            .body(&self.game, Key::Foreground)
+            .context("R2 original body absent")?;
+        let at = [original.x, original.y];
+        let matrix = match car_transform(original, support, &world) {
+            Ok(p) => p.render_matrix_f64().to_cols_array_2d(),
+            Err(sop_core::presentation::ExtractError::Unready) => hold!("actual_actor_support"),
+            Err(e) => anyhow::bail!("R2 original pose: {e:?}"),
+        };
+        if self.options.cycles && self.cycle_contacts.as_ref().is_none_or(|c|c.fault().is_some()||!c.bags().is_empty()){hold!("actual_cycle_effect_frame_unavailable");}
+        let mut input = Inputs::default();
+        let near = |x: f64, y: f64, v: f64| -> bool {
+            (x - at[0]).abs() <= 16. + v * native_physics_dt()
+                && (y - at[1]).abs() <= 16. + v * native_physics_dt()
+        };
+        if let Some(traffic) = &self.city_traffic {
+            for a in traffic.agents() {
+                let v = a.vehicle();
+                if near(v.car.x, v.car.y, v.car.speed()) {
+                    let held=traffic.actor_held(v.id());
+                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,held,&world).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
+                    let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
+                        .or_else(||traffic.cycle_poses().iter().find(|p|p.id==v.id()).map(|p|p.transform))
+                        .context("R2 held Traffic pose unavailable")?
+                    }else{match car_transform(&v.car, &v.support, &world) {
+                        Ok(p) => p,
+                        Err(sop_core::presentation::ExtractError::Unready) => hold!("actual_legacy_actor_support"),
+                        Err(e) => anyhow::bail!("R2 traffic primitive: {e:?}"),
+                    }};
+                    input
+                        .push(car_snapshot(
+                            Key::City(v.id()),
+                            &v.car,
+                            pose.render_matrix_f64().to_cols_array_2d(),
+                            held,
+                        ))
+                        .map_err(|e| anyhow::anyhow!("R2 traffic capacity: {e:?}"))?;
+                }
+            }
+        }
+        if let Some((motion, _)) = &self.city_motion {
+            for a in motion.loose() {
+                let v = a.vehicle();
+                if near(v.car.x, v.car.y, v.car.speed()) {
+                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,a.held(),&world).map_err(|e|anyhow::anyhow!("R2 loose consumer: {e:?}"))?{hold!(reason);}
+                    let pose = if a.held() {
+                        a.retained_transform()
+                            .context("R2 held loose pose unavailable")?
+                    } else {
+                        match car_transform(&v.car, &v.support, &world) {
+                            Ok(p) => p,
+                            Err(sop_core::presentation::ExtractError::Unready) => hold!("actual_legacy_actor_support"),
+                            Err(e) => anyhow::bail!("R2 loose primitive: {e:?}"),
+                        }
+                    };
+                    input
+                        .push(car_snapshot(
+                            Key::City(v.id()),
+                            &v.car,
+                            pose.render_matrix_f64().to_cols_array_2d(),
+                            a.held(),
+                        ))
+                        .map_err(|e| anyhow::anyhow!("R2 loose capacity: {e:?}"))?;
+                }
+            }
+        }
+        if let Some(id) = self.player_vehicle.city_id()
+            && near(self.game.car.x, self.game.car.y, self.game.car.speed()) {
+                if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&self.game.car,self.game.car_held,&world).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{hold!(reason);}
+                let pose = car_transform(&self.game.car, &self.game.car_support, &world)
+                    .map_err(|e| anyhow::anyhow!("R2 hosted primitive: {e:?}"))?;
+                input
+                    .push(car_snapshot(
+                        Key::City(id),
+                        &self.game.car,
+                        pose.render_matrix_f64().to_cols_array_2d(),
+                        self.game.car_held,
+                    ))
+                    .map_err(|e| anyhow::anyhow!("R2 hosted capacity: {e:?}"))?;
+        }
+        // Actual retained Source Figure idle geometry provides vertical bounds;
+        // the existing Native person contact radius is 0.3 map metres. This is
+        // a conservative primitive, not skinned-mesh contact or body mass parity.
+        if self
+            .r2_people
+            .as_ref()
+            .is_none_or(|p| !mvp.avatar.owns(&p.owner))
+        {
+            self.r2_people = Some(PeoplePrimitives::prepare(&mvp.avatar)?);
+        }
+        let people = self.r2_people.as_ref().unwrap();
+        if let Some(crowd) = &self.city_crowd {
+            for (id, p, held) in crowd.contact_people() {
+                if near(p.x, p.y, p.vx.hypot(p.vy)) {
+                    if held || p.support.height.is_none() {
+                        hold!("actual_person_support");
+                    }
+                    let z = p.support.height.unwrap() + p.z;
+                    let matrix = glam::DMat4::from_rotation_translation(
+                        glam::DQuat::from_rotation_y(p.heading),
+                        glam::DVec3::new(p.x, z, -p.y),
+                    )
+                    .to_cols_array_2d();
+                    input
+                        .push(Snapshot {
+                            key: ActorKey::Person(id),
+                            primitive: people
+                                .primitive(p.state == sop_core::crowd::State::Down, p.animation),
+                            matrix,
+                            velocity: [p.vx, 0., -p.vy],
+                            angular_velocity: [0.; 3],
+                            mass: 0.,
+                        })
+                        .map_err(|e| anyhow::anyhow!("R2 person capacity: {e:?}"))?;
+                }
+            }
+        }
+        if !self.game.driving
+            && !self.game.boarding.active()
+            && near(
+                self.game.walker.x,
+                self.game.walker.y,
+                self.game.walker.vx.hypot(self.game.walker.vy),
+            )
+        {
+            let w = &self.game.walker;
+            if w.flight.is_some()||w.perch.abs()>0.05||(w.base_scale-1.35).abs()>1e-8{hold!("actual_walker_unsupported_primitive");}
+            let Some(support_height)=self.game.walker_support.height else{hold!("actual_walker_support");};
+            let h=support_height+w.visual_offset();
+            input
+                .push(Snapshot {
+                    key: ActorKey::Walker,
+                    primitive: people.primitive(w.down > 0., w.animation),
+                    matrix: glam::DMat4::from_rotation_translation(
+                        glam::DQuat::from_rotation_y(w.h),
+                        glam::DVec3::new(w.x, h, -w.y),
+                    )
+                    .to_cols_array_2d(),
+                    velocity: [w.vx, 0., -w.vy],
+                    angular_velocity: [0.; 3],
+                    mass: 0.,
+                })
+                .map_err(|e| anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
+        }
+        let cars = input
+            .iter()
+            .filter(|p| matches!(p.key, ActorKey::Car(_)))
+            .count();
+        if cars > 0 {
+            let Some((motion, bridge)) = &self.city_motion else {
+                anyhow::bail!("R2 car contact owner absent");
+            };
+            motion
+                .preflight_external_contacts(cars)
+                .map_err(|e| anyhow::anyhow!("R2 car receipt capacity: {e:?}"))?;
+            ensure!(bridge.fault().is_none(), "R2 car bridge fault");
+            let Some(traffic) = self.city_traffic.as_ref() else {
+                hold!("actual_car_consumer");
+            };
+            if !traffic.initialized()
+                || !traffic.signal_status().ready
+                || self.traffic_signals.source().is_none()
+                || self
+                    .gpu
+                    .as_ref()
+                    .is_none_or(|g| !g.renderer.city_cars_ready())
+                || self.camera.is_none()
+                || self.window.is_none()
+            {
+                hold!("actual_car_consumer");
+            }
+            let stream = self.streaming.as_ref().context("R2 graph source absent")?;
+            let at = if self.game.driving {
+                [self.game.car.x, self.game.car.y]
+            } else {
+                [self.game.walker.x, self.game.walker.y]
+            };
+            stream.coverage.around(at, 330., &mut self.city_nearby)?;
+            if stream.navigation.near(&self.city_nearby).is_err() {
+                hold!("actual_car_graph");
+            }
+        }
+        if !self
+            .physics
+            .prepare_r2(u64::from(self.scene_epoch), original, matrix, &input)?
+        {
+            return Ok(false);
+        }
+        if let Some(crowd) = self.city_crowd.as_mut() {
+            let mut ids = [None; 8];
+            let mut n = 0;
+            for p in input.iter() {
+                if let ActorKey::Person(id) = p.key {
+                    ids[n] = Some(id);
+                    n += 1;
+                }
+            }
+            crowd.rigid_contacts.begin(
+                (
+                    u64::from(self.scene_epoch),
+                    self.physics.r2_next_sequence()?,
+                ),
+                ids,
+            )?;
+        }
+        self.r2_input = Some(input);
+        Ok(true)
+    }
+}
+fn native_physics_dt() -> f64 {
+    crate::native_physics_main::DT
+}
+
+pub fn finish_fallback(app: &mut App) -> Result<()> {
+    if !app.options.rapier_r2 {
+        return Ok(());
+    }
+    let stamp = app.physics.r2_contacts_stamp()?;
+    if app.r2_person_stamp != Some(stamp) {
+        let mut random = || app.random.draw();
+        let hurt = person_contacts(
+            &app.physics,
+            app.city_crowd.as_mut(),
+            &mut app.game,
+            &mut random,
+        )?;
+        app.r2_person_stamp = Some(stamp);
+        if hurt > 0. {
+            app.recovery
+                .hurt(&mut app.game, &mut app.progress, &mut app.random, hurt)?;
+        }
+    }
+    ensure!(
+        app.city_motion
+            .as_ref()
+            .is_none_or(|m| !m.0.has_external_contacts()),
+        "R2 required car consumer held after preflight"
+    );
+    Ok(())
+}
+pub fn queue_car_contacts(
+    physics: &State,
+    motion: Option<&mut crate::native_motion::NativeMotion>,
+    original: &Car,
+) -> Result<()> {
+    let m = original
+        .external_motion
+        .context("R2 actual readback absent")?;
+    let mut records = [None; 32];
+    let mut len = 0;
+    for c in physics.r2_contacts() {
+        if let ActorKey::Car(Some(id)) = c.key {
+            ensure!(len < records.len(), "R2 car contact receipt bound");
+            records[len] = Some(crate::native_motion::ExternalContact {
+                other: Key::City(id),
+                owner: m.owner,
+                sequence: m.sequence,
+                contact: sop_core::driving::body_contact::Contact {
+                    hit: c.closing_speed,
+                    point: [c.point[0], -c.point[2]],
+                    normal: [c.normal[0], -c.normal[2]],
+                    impulse: true,
+                },
+                impulse: [c.impulse[0], -c.impulse[2]],
+            });
+            len += 1;
+        }
+    }
+    if let Some(motion) = motion {
+        motion
+            .queue_external_contacts(m.owner, m.sequence, &records)
+            .map_err(|e| anyhow::anyhow!("R2 solved car receipt: {e:?}"))?;
+    } else {
+        ensure!(len == 0, "R2 solved actor without real legacy owner");
+    }
+    Ok(())
+}
+/// Source person effects remain in the existing post-body contact/RNG phase.
+/// The solved impulse/point is retained for diagnosis; no person mass is invented.
+pub fn person_contacts(
+    physics: &State,
+    crowd: Option<&mut crate::native_crowd::NativeCrowd>,
+    game: &mut Game,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<f64> {
+    let mut crowd = crowd;
+    let mut hurt: f64 = 0.;
+    for c in physics.r2_contacts() {
+        match c.key {
+            ActorKey::Person(id) => {
+                let crowd = crowd
+                    .as_deref_mut()
+                    .context("R2 required person owner disappeared")?;
+                let state = crowd
+                    .contact_people()
+                    .find(|p| p.0 == id)
+                    .map(|p| p.1.state);
+                let stamp = physics.r2_contacts_stamp()?;
+                match crowd.rigid_contacts.consume(stamp, id, state.is_some())? {
+                    crate::native_crowd::rigid_contacts::Outcome::Live => {
+                        let state = state.context("R2 witnessed live person absent")?;
+                        if c.closing_speed > 3. && state != sop_core::crowd::State::Down {
+                            crowd.leap_contact(id, [c.normal[0], -c.normal[2]], random)?;
+                        }
+                    }
+                    crate::native_crowd::rigid_contacts::Outcome::RetiredBeforeEffects => {}
+                }
+            }
+            ActorKey::Walker
+                if c.closing_speed > 4.
+                    && !game.driving
+                    && !game.boarding.active()
+                    && game.walker.down <= 0.
+                    && !game.walker.airborne() =>
+            {
+                game.walker.knock(
+                    c.hatch_velocity[0] + c.normal[0] * 2.,
+                    -c.hatch_velocity[2] - c.normal[2] * 2.,
+                );
+                hurt = hurt.max(c.closing_speed * 2.5);
+            }
+            _ => {}
+        }
+    }
+    Ok(hurt)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tick(
+    physics: &mut State,
+    player: &mut NativePlayerVehicle,
+    game: &mut Game,
+    world: &impl Ground,
+    ctl: Controls,
+    dt: f64,
+    options: PlayOptions,
+    input: &Inputs,
+    epoch: u64,
+) -> Result<bool> {
+    let original_in_game = player.city_id().is_none();
+    let ran = game.tick_with_car_step(
+        world,
+        ctl,
+        dt,
+        options,
+        |car, support, request, dt| -> Result<native_car::Step> {
+            if original_in_game {
+                let step = physics.run_r2(epoch, car, request.controls, input)?;
+                support.track(world, car.x, car.y);
+                Ok(step)
+            } else {
+                let out = request
+                    .advance_legacy(car, support, world, dt, options)
+                    .map_err(|e| anyhow::anyhow!("R2 other legacy actor: {e:?}"))?;
+                let parked = player
+                    .parked_mut()
+                    .context("R2 actual parked Hatch absent")?;
+                physics.run_r2(epoch, &mut parked.car, None, input)?;
+                parked.support.track(world, parked.car.x, parked.car.y);
+                Ok(out)
+            }
+        },
+    )?;
+    Ok(ran)
+}

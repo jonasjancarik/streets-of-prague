@@ -29,6 +29,9 @@ pub(crate) mod mission;
 #[allow(dead_code, reason = "Paid Metro arrival consumer is installed in the following checkpoint")]
 #[path = "native_crowd/arrival.rs"]
 pub(crate) mod arrival;
+#[cfg(feature="rapier-physics")]
+#[path="native_crowd/rigid_contacts.rs"]
+pub(crate) mod rigid_contacts;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Pose {
     pub id: CityActorId,
@@ -157,6 +160,8 @@ pub(crate) struct EjectionInput<'a> {
     pub ready: &'a mut dyn FnMut(&Person) -> bool,
 }
 pub struct NativeCrowd {
+    #[cfg(feature="rapier-physics")]
+    pub(crate) rigid_contacts:rigid_contacts::Frame,
     core: Crowd,
     ids: CityIds,
     revision: Option<u64>,
@@ -208,6 +213,8 @@ impl NativeCrowd {
         Ok(Self {
             core,
             ids,
+            #[cfg(feature="rapier-physics")]
+            rigid_contacts:Default::default(),
             revision: None,
             limit,
             capacity,
@@ -316,6 +323,8 @@ impl NativeCrowd {
         if !self.core.retire(id) {
             return false;
         }
+        #[cfg(feature="rapier-physics")]
+        self.rigid_contacts.retired(id);
         self.mission_retired(id);
         self.held[i] = held;
         self.held[last] = false;
