@@ -13,6 +13,8 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    shell:Result<Option<crate::building_shell::Inputs>,String>,
+    shell_requested:bool,
     pub id: TileId,
     standing_request:crate::standing_trees::Request,
     land_use_request:crate::land_use::Request,
@@ -48,6 +50,8 @@ impl WorldPin {
     }
 }
 pub struct PreparedTile {
+    pub shell:Result<Option<Box<crate::building_shell::Receipt>>,String>,
+    pub shell_requested:bool,
     /// Cold actual Charles clipDecks rail-foot query; never retained across World replacement.
     pub lamp_rails:Result<Option<Box<crate::street_lamps::rails::Prepared>>,String>,
     pub world: Arc<World>,
@@ -105,6 +109,10 @@ impl PreparedTile {
     }
 }
 impl TileBytes {
+    pub async fn fetch_shell(&mut self,source:&impl AssetSource,index:&Arc<MapIndex>,request:crate::building_shell::Request){
+        self.shell_requested=request==crate::building_shell::Request::Requested;
+        self.shell=if self.shell_requested&&self.ipr.is_some(){crate::building_shell::Inputs::fetch(source,index,self.id).await.map(Some).map_err(|e|format!("{e:#}"))}else{Ok(None)};
+    }
     /// A request is NOT a readiness proof. Native must require its picture bank
     /// before admitting the matching scene. Off-profile callers remain unchanged.
     pub fn with_standing_request(mut self,request:crate::standing_trees::Request)->Self{self.standing_request=request;self}
@@ -174,6 +182,7 @@ impl TileBytes {
             levels.as_ref().map_or(0, Vec::len),
         ])?;
         Ok(Self {
+            shell:Ok(None),shell_requested:false,
             standing_request:Default::default(),land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
             id,
             metadata,
@@ -372,11 +381,11 @@ impl TileBytes {
         ensure!(!cancelled(), "tile preparation cancelled");
         let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
-        let metadata_budget = decoded_metadata
+        let mut metadata_budget = decoded_metadata
             .len()
             .checked_mul(16)
             .context("metadata budget overflow")?;
-        checked_bytes([metadata_budget])?;
+        metadata_budget=checked_bytes([metadata_budget,self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes))])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let mut capture = (|| -> Result<_> {
             if !capture_physics {
@@ -559,7 +568,7 @@ impl TileBytes {
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr(&ipr, &bytes)?;
             building_triangles = ipr.vertices.len() / 3;
-            if capture_physics {
+            if capture_physics || self.shell_requested {
                 // Keep the genuine raw IPR and coarse render input until ALL
                 // source capture/clip scratch is gone. No facade copies yet.
                 captured_ipr = Some(bytes);
@@ -629,6 +638,7 @@ impl TileBytes {
             levels,
             roofs: Some(roofs),
         };
+        let mut shell_start=None;
         let (mut world, ipr_span, render_parts) = if let Ok(Some(c)) = &mut capture {
             let (world, span, parts) = World::streamed_tile_with_capture(
                 index,
@@ -640,6 +650,9 @@ impl TileBytes {
             )
             .with_context(|| format!("R1 World source capture at {:?}", c.observed_stats()))?;
             (world, Some(span), Some(parts))
+        } else if self.shell_requested {
+            let(w,start)=World::streamed_tile_with_shell_span(index,tile,mesh,building_triangles,surfaces)?;
+            shell_start=Some(start);(w,None,None)
         } else {
             (
                 World::streamed_tile_with_surfaces(
@@ -655,10 +668,16 @@ impl TileBytes {
             )
         };
         world.install_carriageway(carriageway);
-        if capture_physics {
-            if let (Ok(Some(_)), Some(ipr), Some(span)) =
-                (&self.facades, captured_ipr.as_deref(), ipr_span)
+        // Authenticate the ordinary append before any fine policy mutation.
+        // R1 already supplies the same captured-source render span.
+        let shell_span=if self.shell_requested&&world.tiles[0].metadata.ipr.is_some(){
+            if let Some(span)=ipr_span{Some(span)}else{Some(crate::bounded::IprSpan::shell_from(&world.mesh,shell_start.context("shell span absent")?,captured_ipr.as_deref().context("shell actual IPR absent")?,&world.tiles[0].metadata)?)}
+        }else{None};
+        if capture_physics || self.shell_requested {
+            if let (Ok(Some(_)), Some(ipr)) =
+                (&self.facades, captured_ipr.as_deref())
             {
+                let span=ipr_span.or(shell_span).context("facade authenticated span missing")?;
                 let result = self.apply_captured_facades(
                     &mut world,
                     span,
@@ -687,6 +706,23 @@ impl TileBytes {
             self.facade_index = None;
             self.facade_staging_bytes = 0;
         }
+        let shell=(||->Result<Option<Box<crate::building_shell::Receipt>>>{
+            if !self.shell_requested{return Ok(None);}
+            if world.tiles[0].metadata.ipr.is_none(){return Ok(None);}
+            let Some(input)=self.shell.as_ref().map_err(|e|anyhow::anyhow!("{e}"))? else{anyhow::bail!("shell requested input unavailable")};
+            let raw=captured_ipr.as_deref().context("shell actual IPR absent")?;
+            let start=shell_span.context("shell authenticated span absent")?.shell_start(&world.mesh)?;
+            let mut excluded=facades.as_ref().map_or_else(Vec::new,|f|f.replacement_parents().collect::<Vec<_>>());excluded.sort_unstable();
+            let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
+                capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+                self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
+                facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
+            ensure!(live+crate::building_shell::preparation_bound(input,raw)?<=physics_budget::WORKER_BYTES,"shell same actual worker envelope");
+            let mut prepared=crate::building_shell::prepare_limited(&world,input,raw,&excluded,physics_budget::WORKER_BYTES-live)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
+            facade_chunks.try_reserve_exact(prepared.chunks.len())?;let(receipt,mut chunks)=prepared.install(&mut world.mesh,start)?;
+            facade_chunks.append(&mut chunks);Ok(Some(Box::new(receipt)))
+        })().map_err(|e|format!("{e:#}"));
+        self.shell=Ok(None);
         drop(captured_ipr);
         let chunks = if let Some(parts) = render_parts {
             // Actual live owners stay charged through final normal partition.
@@ -740,6 +776,7 @@ impl TileBytes {
         }
         ensure!(!cancelled(),"tile preparation cancelled");
         let cpu_budget_bytes = checked_bytes([
+            shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,std::mem::size_of_val)),
             world.retained_bytes()?,
             chunks
                 .iter()
@@ -885,6 +922,7 @@ impl TileBytes {
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
             physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
         Ok(PreparedTile {
+            shell,shell_requested:self.shell_requested,
             world,land_use,mapped_fences,static_tram,lamp_rails,
             source_digest,
             chunks: Arc::new(chunks),

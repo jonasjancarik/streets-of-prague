@@ -204,6 +204,13 @@ impl World {
             None,
         )
     }
+    /// Render append location for an optional native Source facade shell.
+    /// This does not capture physical faces or reconstruct them from Mesh.
+    pub(crate) fn streamed_tile_with_shell_span(index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces)->Result<(Self,usize)>{
+        let bounds=tile.metadata.r#box;let mut span=None;
+        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),None)?;
+        Ok((world,span.context("shell actual IPR append location missing")?))
+    }
     /// Opt-in R1 build: source f64 collider faces beside coherent kerb support.
     /// The returned World.mesh is remaining structural/IPR scratch, NOT the
     /// complete display world. The sole TileJob consumer must finish RenderParts

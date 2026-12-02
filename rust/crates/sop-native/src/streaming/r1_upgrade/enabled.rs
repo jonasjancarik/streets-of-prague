@@ -19,6 +19,7 @@ struct Key {
     land_admitted:bool,
     fences_admitted:bool,
     tram_admitted:bool,
+    shell_admitted:bool,
     world: Weak<World>,
     chunks: Weak<Vec<Chunk>>,
     index: Weak<MapIndex>,
@@ -146,6 +147,7 @@ impl Work {
             let tile = bytes.with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram).build_r1(index, sources, catalogue, || {
                 self.cancel.load(Ordering::Acquire)
             })?;
+            ensure!(!self.key.shell_admitted||tile.shell.as_ref().is_ok_and(|p|p.as_ref().is_some_and(|p|p.owns(&tile.world.index))),"R1 Source shell candidate refused; retaining old family");
             ensure!(!self.key.tram_admitted||tile.static_tram.as_ref().is_ok_and(|p|p.is_some()),"R1 static tram candidate refused; retaining old family");
             ensure!(tile.world.static_tram_request==tram,"R1 static tram request lost");
             ensure!(!self.key.fences_admitted||tile.mapped_fences.as_ref().is_ok_and(|p|p.is_some()),"R1 mapped fence candidate refused; retaining old family");
@@ -511,6 +513,7 @@ impl Streaming {
             epoch: physics.epoch(),
             replacement,
             digest,
+            shell_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.shell.as_ref().is_ok_and(|p|p.is_some())),
             tram_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.static_tram.as_ref().is_ok_and(|p|p.is_some())),
             fences_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.mapped_fences.as_ref().is_ok_and(|p|p.is_some())),
             land_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.land_use.as_ref().is_ok_and(|p|p.is_some())),
@@ -539,13 +542,14 @@ impl Streaming {
         let index = self.index.clone();
         let sources = self.sources.clone();
         let catalogue = self.bin_catalogue.clone();
-        let facades = self.facades.clone();
+        let facades = self.facades.clone();let shell_request=self.shell_request;
         let proxy = proxy.clone();
         runtime.spawn(async move {
             let load = async {
                 let mut bytes =
                     TileBytes::fetch(&crate::native_physics_io::Capped(&source), &index, old.tile)
                         .await?;
+                bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;
                 if let Some(cache) = facades {
                     bytes.fetch_facades(&*cache, &*source).await;
                 }

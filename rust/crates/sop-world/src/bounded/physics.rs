@@ -9,12 +9,24 @@ pub(crate) use render_parts::RenderParts;
 pub(super) const TRIANGLES: usize = 131_072;
 /// Authenticated render-only span from the actual pristine IPR append. This
 /// does not expose a path for recovering physical faces from a display mesh.
+#[derive(Clone,Copy)]
 pub(crate) struct IprSpan {
     start: usize,
     count: usize,
     digest: [u8; 32],
 }
 impl IprSpan {
+    pub(crate) fn shell_from(mesh:&Mesh,start:usize,raw:&[u8],tile:&TileMetadata)->Result<Self>{
+        let source=Mesh::ipr(raw,[tile.r#box[0],tile.r#box[1]],tile.ipr.as_ref().context("shell IPR required")?)?;
+        let span=Self::pristine(&source)?.at(start);span.check(mesh)?;Ok(span)
+    }
+    /// Presentation-only range: same byte identity after fine facade installation.
+    /// Existing policies may intersect other raw parents; shell installation
+    /// independently rejects overlap with every selected parent.
+    pub(crate) fn shell_start(&self,mesh:&Mesh)->Result<usize>{
+        let vertices=mesh.vertices.get(self.start..self.start+self.count).context("shell IPR span missing")?;
+        ensure!(crate::asset_hash::sha256(bytemuck::cast_slice(vertices))==self.digest,"shell IPR span changed");Ok(self.start)
+    }
     pub(super) fn pristine(mesh: &Mesh) -> Result<Self> {
         ensure!(
             mesh.visibility.is_empty()

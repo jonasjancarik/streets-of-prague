@@ -67,7 +67,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
         .unwrap();
     let key = Key {
-        fences_admitted:false,land_admitted:false,tram_admitted:false, // this actual old fixture requests no optional family
+        fences_admitted:false,land_admitted:false,tram_admitted:false,shell_admitted:false, // this actual old fixture requests no optional family
         epoch: 7,
         replacement: cache.begin_replacement(ticket, 0).unwrap(),
         digest,

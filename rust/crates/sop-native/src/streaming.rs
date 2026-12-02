@@ -55,6 +55,7 @@ pub struct Streaming {
     route_interest_error: Option<crate::native_route_interest::Error>,
     index: Arc<MapIndex>,
     source: Arc<TrackedAssets>,
+    shell_request:sop_world::building_shell::Request,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
     mapped_fences_request:sop_world::mapped_fences::Request,
@@ -291,11 +292,13 @@ impl Streaming {
                     "atlas_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Atlas).count()
                 }));
             }
+            if let Ok(Some(shell))=&tile.shell {tiles.push(serde_json::json!({"ticket":resident.ticket,"readiness":resident.readiness,"source_shell":shell.stats,"current_owner":shell.owns(&self.index),"shell_samples":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Shell).take(32).map(|c|{let g=&c.geometry;let p=g.indices[..3].iter().map(|&i|g.vertices[i as usize].position).collect::<Vec<_>>();serde_json::json!({"point":[(p[0][0]+p[1][0]+p[2][0])/3.,(p[0][1]+p[1][1]+p[2][1])/3.,(p[0][2]+p[1][2]+p[2][2])/3.],"normal":g.vertices[g.indices[0]as usize].normal,"facade":g.attributes[g.indices[0]as usize].facade})}).collect::<Vec<_>>(),"tile_cpu_bytes":tile.cpu_budget_bytes,"facade_chunks":tile.facade_chunks.len()}));}
+            if let Err(error)=&tile.shell {errors.push(serde_json::json!({"ticket":resident.ticket,"shell_error":error}));}
             if let Some(error) = &tile.facade_error {
                 errors.push(serde_json::json!({"ticket":resident.ticket,"error":error}));
             }
         }
-        serde_json::json!({"requested":self.facades.is_some(),"tiles":tiles,"errors":errors})
+        serde_json::json!({"requested":self.facades.is_some(),"shell_requested":self.shell_request==sop_world::building_shell::Request::Requested,"tiles":tiles,"errors":errors})
     }
     pub fn bin_status(&self) -> serde_json::Value {
         let mut rows = Vec::new();
@@ -340,7 +343,7 @@ impl Streaming {
     pub fn new_with_physics(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,
     )->Result<Self> {
-        let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;let static_tram_request=seed.world.static_tram_request;
+        let shell_request=if seed.shell_requested{sop_world::building_shell::Request::Requested}else{Default::default()};let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;let static_tram_request=seed.world.static_tram_request;
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
         let bin_catalogue = seed.bin_catalogue().cloned();
@@ -389,7 +392,7 @@ impl Streaming {
         let water_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_water_jobs::COORDINATOR_BYTES).ok_or_else(||anyhow::anyhow!("water coordinator CPU budget"))?)}else{None};
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         Ok(Self {
-            standing_request,land_use_request,mapped_fences_request,static_tram_request,
+            shell_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
             cache,
             coverage,
             navigation,
@@ -642,7 +645,7 @@ impl Streaming {
         for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
-            let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
+            let shell_request=self.shell_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
@@ -656,6 +659,7 @@ impl Streaming {
                 let result=async {
                     let mut bytes=if capture {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
                     bytes=bytes.with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request);
+                    if capture{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
                     if let Some(cache)=facades {bytes.fetch_facades(&*cache,&*source).await;}
                     let trace=source.trace.clone();
                     let build_scope=map_scope.clone();

@@ -1609,7 +1609,7 @@ impl Renderer {
                         let typed = match chunk.family {
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
-                            sop_world::facade_route::FacadeFamily::Atlas => windows.is_some(),
+                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell => windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
                             sop_world::facade_route::FacadeFamily::Finish => finish.is_some(),
@@ -1626,6 +1626,7 @@ impl Renderer {
                                     let (kit, _, stone) = display.unwrap();
                                     kit.bind(&mut pass, stone);
                                 }
+                                sop_world::facade_route::FacadeFamily::Shell if typed => {let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
                                 sop_world::facade_route::FacadeFamily::Atlas if typed => {
                                     let (kit, _, stone) = windows.unwrap();
                                     kit.bind(&mut pass, stone);
@@ -1681,6 +1682,8 @@ impl Renderer {
                         } else if chunk.family == sop_world::facade_route::FacadeFamily::Paint {
                             stats.world_paint_draws += 1;
                             stats.world_paint_fallback_draws += u64::from(!typed);
+                        } else if chunk.family==sop_world::facade_route::FacadeFamily::Shell {
+                            stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=u64::from(!typed);
                         } else {
                             stats.world_atlas_draws += 1;
                             stats.world_atlas_fallback_draws += u64::from(!typed);

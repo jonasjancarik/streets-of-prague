@@ -126,6 +126,7 @@ pub(crate) struct ReadyNativeWindow {
     material: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    shell_pipeline:wgpu::RenderPipeline,
     _texture: wgpu::Texture,
     _tables: wgpu::Buffer,
 }
@@ -248,6 +249,8 @@ impl ReadyNativeWindow {
             label: Some("source opaque display Lambert emissive"),
             source: wgpu::ShaderSource::Wgsl(WGSL.into()),
         });
+        let shell_source=format!("{}\n{}",WGSL,include_str!("../../../shaders/native_shell.wgsl"));
+        let shell_shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())});
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -273,6 +276,55 @@ impl ReadyNativeWindow {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_windows"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: stone.sample_count(),
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+        let shell_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("native source shell HDR/depth32"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shell_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 44,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &a0,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 36,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &a1,
+                    }),
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shell_shader,
+                entry_point: Some("fs_shell"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: wgpu::TextureFormat::Rgba16Float,
@@ -325,7 +377,7 @@ impl ReadyNativeWindow {
             frame,
             material,
             material_layout,
-            pipeline,
+            pipeline,shell_pipeline,
             _texture: atlas,
             _tables: tables,
         })
@@ -373,6 +425,7 @@ impl ReadyNativeWindow {
         pass.set_bind_group(1, &self.material, &[]);
         stone.bind_transform(pass);
     }
+    pub(crate) fn bind_shell<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){pass.set_pipeline(&self.shell_pipeline);self.bind_material(pass,stone);}
     pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
         pass.set_pipeline(&self.pipeline);
         self.bind_material(pass, stone);

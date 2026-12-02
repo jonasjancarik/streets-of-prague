@@ -137,6 +137,10 @@ pub async fn load_streamed_with_facades_and_bins_and_physics<
 /// ordinary/default/browser callers do not request or block on this family.
 #[allow(clippy::too_many_arguments)]
 pub async fn load_streamed_with_facades_bins_physics_and_standing<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
+    load_streamed_with_native_shell(data,assets,at,facades,prepare_bins,capture_physics,standing,Default::default()).await
+}
+#[allow(clippy::too_many_arguments)]
+pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request,shell:sop_world::building_shell::Request)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
     let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
@@ -150,6 +154,7 @@ pub async fn load_streamed_with_facades_bins_physics_and_standing<D:AssetSource,
         }
     };
     let mut bytes = sop_world::tile_job::TileBytes::fetch(data, &index, id).await?.with_standing_request(standing).with_static_tram_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::static_tram::Request::Requested}else{Default::default()}).with_mapped_fences_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::mapped_fences::Request::Requested}else{Default::default()}).with_land_use_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::land_use::Request::Requested}else{sop_world::land_use::Request::Unrequested});
+    bytes.fetch_shell(data,&index,shell).await;
     if let Some(cache) = facades {
         bytes.fetch_facades(cache, data).await;
     }

@@ -181,6 +181,7 @@ impl Renderer {
             })
             .sum()
     }
+    pub fn world_shell_chunks(&self)->usize{self.pages.values().filter(|p|p.ready).flat_map(|p|&p.stone).filter(|c|c.family==sop_world::facade_route::FacadeFamily::Shell).count()}
     pub fn world_triangles(&self) -> u64 {
         self.vertex_count as u64 / 3
             + self
@@ -350,6 +351,9 @@ impl Renderer {
                     .all(|a| a.detail[2] == 1. || a.detail[2] == 5.),
                 "atlas chunk contains unsupported surfaces"
             );
+        }
+        if family==sop_world::facade_route::FacadeFamily::Shell {
+            anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>0.&&(0.0..5.0).contains(&a.facade[3])&&a.sky.is_finite()),"shell Source attributes/exclusions");
         }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;

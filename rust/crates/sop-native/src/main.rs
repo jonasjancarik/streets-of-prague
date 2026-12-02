@@ -3864,7 +3864,7 @@ impl App {
         let traffic_driver_source = self.traffic_driver_source.clone();
         let stop_sign_source = self.stop_sign_source.clone();
         let lamp_source=self.street_lamp_source.clone();
-        let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
+        let prepare_stone = (self.options.facade_cache.is_some() || self.options.stream) && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
         let cached_facade_atlas = self.facade_atlas_source.clone();
@@ -4804,7 +4804,7 @@ impl App {
         record["foot_shade"] = self.foot_shade_status();
         record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
-        record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),
+        record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),"shell_chunks":r.world_shell_chunks(),
             "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())});
         record["scene_samples"] = r.source_scene().map(|s| s.sample_count()).into();
         record["capture_samples"] = source_capture_target
@@ -6686,7 +6686,7 @@ impl App {
             value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
-                "ready":gpu.renderer.native_windows_ready(),"gpu_bytes":gpu.renderer.retained_native_window_bytes(),"chunks":gpu.renderer.world_atlas_chunks(),
+                "ready":gpu.renderer.native_windows_ready(),"gpu_bytes":gpu.renderer.retained_native_window_bytes(),"chunks":gpu.renderer.world_atlas_chunks(),"shell_chunks":gpu.renderer.world_shell_chunks(),
                 "cpu_bytes":self.facade_atlas_source.as_ref().map(|s|s.retained_cpu_bytes())})).into();
             value["stone_material"] = self
                 .gpu
@@ -8872,7 +8872,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                         start,
                         facade_cache.as_ref(),
                         capture_physics,
-                        standing_request,
+                        standing_request,if source_atmosphere{sop_world::building_shell::Request::Requested}else{Default::default()},
                     )
                     .await?;
                     (mvp, Some(Box::new(seed)))

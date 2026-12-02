@@ -22,6 +22,7 @@ fn typed_kind(kind: usize, complete: bool) -> bool {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FacadeFamily {
+    Shell,
     Stone,
     Display,
     Atlas,
