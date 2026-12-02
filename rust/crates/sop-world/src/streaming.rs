@@ -10,6 +10,8 @@ use std::sync::{
 };
 mod nearby;
 mod replacement;
+mod cpu_admission;
+pub use cpu_admission::{CpuRejection,RetainedPermit};
 pub use nearby::NearbyTiles;
 pub use replacement::{Replacement, ReplacementCommit, ReservedReplacementCommit};
 
@@ -66,6 +68,7 @@ pub struct Resident<T> {
     pub cpu_bytes: usize,
     pub gpu_bytes: usize,
     pub error: Option<String>,
+    pub cpu_rejection: Option<CpuRejection>,
     demand: Demand,
 }
 impl<T> Resident<T> {
@@ -271,6 +274,7 @@ impl<T> Cache<T> {
                         cpu_bytes: 0,
                         gpu_bytes: 0,
                         error: None,
+                        cpu_rejection: None,
                         demand,
                     },
                 );
@@ -331,16 +335,18 @@ impl<T> Cache<T> {
             self.stale_results += 1;
             return false;
         }
-        let used: usize = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
-            + self.temporary_cpu.load(Ordering::Acquire);
+        let temporary=self.temporary_cpu.load(Ordering::Acquire);
+        let used: usize = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>() + temporary;
         let entry = self.entries.get_mut(&ticket.tile).unwrap();
+        entry.cpu_rejection=None;
         match result {
             Ok((payload, bytes)) if bytes <= self.budget.cpu_bytes.saturating_sub(used) => {
                 entry.payload = Some(payload);
                 entry.cpu_bytes = bytes;
                 entry.readiness = Readiness::Collision;
             }
-            Ok(_) => {
+            Ok((_,needed_bytes)) => {
+                entry.cpu_rejection=Some(CpuRejection{needed_bytes,used_bytes:used,temporary_bytes:temporary,limit_bytes:self.budget.cpu_bytes});
                 entry.readiness = Readiness::Failed;
                 entry.error = Some("CPU residency budget exhausted".into());
             }
@@ -356,6 +362,7 @@ impl<T> Cache<T> {
             && e.readiness == Readiness::Failed
         {
             e.error = None;
+            e.cpu_rejection=None;
             e.readiness = Readiness::Queued;
             return true;
         }

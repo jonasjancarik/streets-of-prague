@@ -7338,7 +7338,7 @@ impl ApplicationHandler<Event> for App {
                         if stream.cache.resident(ticket.tile).is_some_and(|r|r.payload.is_some()){stream.geometry_changed();}
                         stream.navigation.queue(ticket);
                     }
-                    self.profiler.marker("r1_tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));
+                    self.profiler.marker("reserved_tile_result",serde_json::json!({"ticket":ticket,"accepted":accepted,"counts":stream.cache.counts()}));
                 }
             }
             Event::PhysicsUpgrade(done) => {

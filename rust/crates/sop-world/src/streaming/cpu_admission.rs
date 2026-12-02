@@ -1,0 +1,310 @@
+//! Typed retained-packet backpressure. Source/decoder errors are not retryable here.
+use super::*;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct CpuRejection {
+    pub needed_bytes: usize,
+    pub used_bytes: usize,
+    pub temporary_bytes: usize,
+    pub limit_bytes: usize,
+}
+pub struct RetainedPermit {
+    ticket: Ticket,
+    permit: TemporaryCpu,
+}
+impl RetainedPermit {
+    pub fn ticket(&self) -> Ticket {
+        self.ticket
+    }
+    pub fn bytes(&self) -> usize {
+        self.permit.bytes
+    }
+}
+impl<T> Cache<T> {
+    pub fn reserve_retained_retry(&self, ticket: Ticket) -> Option<RetainedPermit> {
+        let e = self.entries.get(&ticket.tile)?;
+        if e.ticket != ticket || e.readiness != Readiness::Queued {
+            return None;
+        }
+        let bytes = e.cpu_rejection?.needed_bytes;
+        Some(RetainedPermit {
+            ticket,
+            permit: self.reserve_temporary_cpu(bytes)?,
+        })
+    }
+    pub fn cpu_headroom(&self) -> usize {
+        let used = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
+            + self.temporary_cpu.load(Ordering::Acquire);
+        self.budget.cpu_bytes.saturating_sub(used)
+    }
+    /// A queued retry still carries the measured requirement. The host MUST
+    /// reserve it in requests_admitted before Loading; no rebuild on a timer.
+    pub fn requeue_cpu_capacity(&mut self) -> usize {
+        let mut count = 0;
+        for e in self.entries.values_mut() {
+            if e.readiness == Readiness::Failed
+                && e.cpu_rejection
+                    .is_some_and(|r| r.needed_bytes <= r.limit_bytes)
+            {
+                e.readiness = Readiness::Queued;
+                e.error = None;
+                count += 1;
+            }
+        }
+        count
+    }
+    /// Transfer only this cache's actual retained-size reservation. Any stale,
+    /// foreign or refused payload is destroyed while its permit is still live.
+    /// This does not change conservative R1 worker-envelope publication.
+    pub fn finish_reserved(
+        &mut self,
+        ticket: Ticket,
+        result: Result<(T, usize)>,
+        reserved: RetainedPermit,
+    ) -> bool {
+        let RetainedPermit {
+            ticket: reserved_ticket,
+            mut permit,
+        } = reserved;
+        if reserved_ticket != ticket || !self.owns_temporary_cpu(&permit) {
+            drop(result);
+            drop(permit);
+            return false;
+        }
+        if !self.in_flight.remove(&ticket) {
+            drop(result);
+            drop(permit);
+            return false;
+        }
+        if self
+            .entries
+            .get(&ticket.tile)
+            .is_none_or(|e| e.ticket != ticket)
+        {
+            self.stale_results += 1;
+            drop(result);
+            drop(permit);
+            return false;
+        }
+        let temporary = self.temporary_cpu.load(Ordering::Acquire);
+        let used = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>() + temporary;
+        let e = self.entries.get_mut(&ticket.tile).unwrap();
+        e.cpu_rejection = None;
+        match result {
+            Ok((payload, bytes))
+                if e.payload.is_none()
+                    && bytes <= permit.bytes
+                    && bytes <= self.budget.cpu_bytes.saturating_sub(used - permit.bytes) =>
+            {
+                e.payload = Some(payload);
+                e.cpu_bytes = bytes;
+                e.readiness = Readiness::Collision;
+                e.error = None;
+                // Exclusive synchronous publication: establish the resident
+                // charge first, then remove that same amount from the permit.
+                permit.bytes -= bytes;
+                let prior = permit.used.fetch_sub(bytes, Ordering::AcqRel);
+                debug_assert!(prior >= bytes);
+            }
+            Ok((payload, needed_bytes)) => {
+                e.readiness = Readiness::Failed;
+                e.error = Some("CPU residency budget exhausted".into());
+                e.cpu_rejection = Some(CpuRejection {
+                    needed_bytes,
+                    used_bytes: used,
+                    temporary_bytes: temporary,
+                    limit_bytes: self.budget.cpu_bytes,
+                });
+                drop(payload);
+            }
+            Err(error) => {
+                e.readiness = Readiness::Failed;
+                e.error = Some(format!("{error:#}"));
+            }
+        }
+        drop(permit);
+        true
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    struct Probe {
+        used: Option<Arc<AtomicUsize>>,
+        minimum: usize,
+        dropped: Arc<AtomicUsize>,
+    }
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            if let Some(used) = &self.used {
+                assert!(
+                    used.load(Ordering::Acquire) >= self.minimum,
+                    "payload lost reservation before destructor"
+                );
+            }
+            self.dropped.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    fn payload(dropped: &Arc<AtomicUsize>) -> Probe {
+        Probe {
+            used: None,
+            minimum: 0,
+            dropped: dropped.clone(),
+        }
+    }
+    fn blocked() -> (Cache<Probe>, Ticket, TemporaryCpu, Arc<AtomicUsize>) {
+        let mut c = Cache::new(Budget {
+            tiles: 2,
+            jobs: 2,
+            cpu_bytes: 128,
+            gpu_bytes: 128,
+        })
+        .unwrap();
+        c.reconcile([Demand {
+            tile: TileId(50, 60),
+            required: true,
+            priority: 0,
+        }])
+        .unwrap();
+        let t = c.requests()[0];
+        let block = c.reserve_temporary_cpu(100).unwrap();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        assert!(c.finish(t, Ok((payload(&dropped), 64))));
+        assert_eq!(
+            c.resident(t.tile).unwrap().cpu_rejection,
+            Some(CpuRejection {
+                needed_bytes: 64,
+                used_bytes: 100,
+                temporary_bytes: 100,
+                limit_bytes: 128
+            })
+        );
+        (c, t, block, dropped)
+    }
+    #[test]
+    fn pressure_release_reserves_measured_packet_and_transfers_without_double_charge() {
+        let (mut c, t, block, dropped) = blocked();
+        assert_eq!(c.requeue_cpu_capacity(), 1);
+        assert!(c.reserve_retained_retry(t).is_none());
+        assert!(
+            c.requests_admitted(0, |c, t| c.reserve_retained_retry(t).is_some())
+                .is_empty()
+        );
+        assert_eq!(c.requeue_cpu_capacity(), 0);
+        assert_eq!(c.counts().pending_jobs, 0);
+        drop(block);
+        let permit = c.reserve_retained_retry(t).unwrap();
+        assert_eq!(permit.bytes(), 64);
+        assert_eq!(c.requests(), [t]);
+        assert_eq!(c.counts().cpu_bytes, 64);
+        assert!(c.finish_reserved(t, Ok((payload(&dropped), 64)), permit));
+        assert_eq!(c.counts().cpu_bytes, 64);
+        assert_eq!(c.cpu_headroom(), 64);
+        assert!(c.resident(t.tile).unwrap().payload.is_some());
+        assert!(c.resident(t.tile).unwrap().cpu_rejection.is_none());
+    }
+    #[test]
+    fn stale_foreign_and_changed_size_destroy_payload_before_permit_release() {
+        let (mut c, t, block, dropped) = blocked();
+        drop(block);
+        c.requeue_cpu_capacity();
+        let permit = c.reserve_retained_retry(t).unwrap();
+        let used = permit.permit.used.clone();
+        c.requests();
+        c.reconcile([]).unwrap();
+        assert!(!c.finish_reserved(
+            t,
+            Ok((
+                Probe {
+                    used: Some(used),
+                    minimum: 64,
+                    dropped: dropped.clone()
+                },
+                64
+            )),
+            permit
+        ));
+        assert_eq!(c.counts().cpu_bytes, 0);
+        let (mut c, t, block, dropped) = blocked();
+        drop(block);
+        c.requeue_cpu_capacity();
+        let permit = c.reserve_retained_retry(t).unwrap();
+        let used = permit.permit.used.clone();
+        c.requests();
+        let mut foreign = Cache::<Probe>::new(Budget {
+            tiles: 2,
+            jobs: 2,
+            cpu_bytes: 128,
+            gpu_bytes: 128,
+        })
+        .unwrap();
+        foreign
+            .reconcile([Demand {
+                tile: t.tile,
+                required: true,
+                priority: 0,
+            }])
+            .unwrap();
+        assert_eq!(foreign.requests(), [t]);
+        assert!(!foreign.finish_reserved(
+            t,
+            Ok((
+                Probe {
+                    used: Some(used),
+                    minimum: 64,
+                    dropped: dropped.clone()
+                },
+                64
+            )),
+            permit
+        ));
+        assert_eq!(foreign.counts().pending_jobs, 1);
+        assert_eq!(c.counts().cpu_bytes, 0);
+        assert!(c.finish(t, Err(anyhow::anyhow!("semantic source error"))));
+        assert_eq!(c.requeue_cpu_capacity(), 0);
+        let (mut c, t, block, dropped) = blocked();
+        drop(block);
+        c.requeue_cpu_capacity();
+        let permit = c.reserve_retained_retry(t).unwrap();
+        let used = permit.permit.used.clone();
+        c.requests();
+        assert!(c.finish_reserved(
+            t,
+            Ok((
+                Probe {
+                    used: Some(used),
+                    minimum: 64,
+                    dropped: dropped.clone()
+                },
+                80
+            )),
+            permit
+        ));
+        assert_eq!(c.counts().cpu_bytes, 0);
+        assert_eq!(
+            c.resident(t.tile)
+                .unwrap()
+                .cpu_rejection
+                .unwrap()
+                .needed_bytes,
+            80
+        );
+        assert_eq!(c.requeue_cpu_capacity(), 1);
+        let permit = c.reserve_retained_retry(t).unwrap();
+        assert_eq!(permit.bytes(), 80);
+        c.requests();
+        assert!(c.finish_reserved(t, Ok((payload(&dropped), 80)), permit));
+        assert_eq!(c.counts().cpu_bytes, 80);
+    }
+    #[test]
+    fn semantic_error_even_with_matching_text_is_never_auto_retried() {
+        let (mut c, t, block, _) = blocked();
+        drop(block);
+        assert!(c.retry(t.tile));
+        c.requests();
+        assert!(c.finish(t, Err(anyhow::anyhow!("CPU residency budget exhausted"))));
+        assert!(c.resident(t.tile).unwrap().cpu_rejection.is_none());
+        assert_eq!(c.requeue_cpu_capacity(), 0);
+        assert!(c.requests().is_empty());
+    }
+}

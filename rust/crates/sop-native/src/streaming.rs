@@ -24,6 +24,13 @@ pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 
 /// Source Photo terrain is optional support interest, never a gameplay gate.
 pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
+#[derive(Clone,Copy,serde::Serialize)]
+struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
+// Added fixed typed retry metadata and the bounded two worker envelopes.
+const CPU_ADMISSION_BYTES:usize=49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+    +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
+    +8*std::mem::size_of::<Option<CpuAttempt>>()
+    +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>();
 pub struct StreamView {
     pub eye: [f64; 2],
     pub photo_target: Option<[f64; 2]>,
@@ -61,6 +68,9 @@ pub struct Streaming {
     wire_backpressure: Option<&'static str>,
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
     upgrades: r1_upgrade::State,
+    cpu_admission_attempts:u64,
+    cpu_admission_recent:[Option<CpuAttempt>;8],
+    _cpu_admission_charge:Arc<sop_world::streaming::TemporaryCpu>,
     map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
 impl Drop for Streaming {
@@ -342,6 +352,7 @@ impl Streaming {
             cpu_bytes: 768 * 1024 * 1024,
             gpu_bytes: 512 * 1024 * 1024,
         })?;
+        let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
             Some(crate::native_physics_main::MapScope::prepare(index.clone(),coverage.clone(),sources.clone(),
                 bin_catalogue.clone().ok_or_else(||anyhow::anyhow!("R1 mapped catalogue unavailable: {:?}",bin_catalogue_error))?,&cache)?)
@@ -408,16 +419,23 @@ impl Streaming {
             wire_backpressure: None,
             physics_jobs: BTreeMap::new(),
             upgrades: Default::default(),
+            cpu_admission_attempts:0,
+            cpu_admission_recent:[None;8],
+            _cpu_admission_charge:cpu_admission_charge,
             map_scope,
         })
     }
     pub fn physics_map_scope(&self)->Option<&Arc<crate::native_physics_main::MapScope>>{self.map_scope.as_ref()}
     pub fn physics_tile_complete(&mut self,ticket:Ticket) {self.physics_jobs.remove(&ticket);}
+    pub fn cpu_admission_status(&self)->serde_json::Value{
+        let rows:Vec<_>=self.cache.residents().filter_map(|r|r.cpu_rejection.map(|rejection|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"rejection":rejection}))).collect();
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows})
+    }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
             "captured_worker_reservation_bytes":self.physics_jobs.len()*sop_world::tile_job::physics_budget::WORKER_BYTES,
             "cache_cpu_bytes_including_temporary":self.cache.counts().cpu_bytes,
-            "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count(),"upgrade":self.r1_upgrade_status()})
+            "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count(),"upgrade":self.r1_upgrade_status(),"cpu_admission":self.cpu_admission_status()})
     }
     pub fn invalidate(&mut self) {
         self.last_demand = None;
@@ -553,16 +571,32 @@ impl Streaming {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }
         let external=self.wires.pending_jobs()+self.shades.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
+        // Only typed retained-capacity failures are automatically requeued.
+        // Their measured-size permit must exist before requests marks Loading.
+        self.cache.requeue_cpu_capacity();
+        let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
         let mut reserved=0;
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
             if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()) {return false;}
-            if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){return true;}
+            if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){
+                if cache.resident(ticket.tile).is_none_or(|r|r.cpu_rejection.is_none()){return true;}
+                if retry_reserved==retry_permits.len(){return false;}
+                let Some(rejection)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)else{return false;};
+                let headroom_before=cache.cpu_headroom();
+                let Some(permit)=cache.reserve_retained_retry(ticket)else{return false;};
+                retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
+                retry_permits[retry_reserved]=Some(permit);retry_reserved+=1;return true;
+            }
+            // Preserve the existing conservative capture worker overlap.
+            if let Some(rejected)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
+                && cache.cpu_headroom()<sop_world::tile_job::physics_budget::WORKER_BYTES.saturating_add(rejected.needed_bytes){return false;}
             if reserved==permits.len(){return false;}
             let Some(permit)=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES) else{return false;};
             permits[reserved]=Some((ticket,permit));reserved+=1;
             true
         });
+        for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
             let standing_request=self.standing_request;let land_use_request=self.land_use_request;
@@ -571,6 +605,8 @@ impl Streaming {
             let map_scope=self.map_scope.clone();
             let permit=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_)|*t==ticket)).and_then(Option::take).map(|(_,permit)|permit);
             anyhow::ensure!(capture==permit.is_some(),"R1 capture reservation mismatch");
+            let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take);
+            let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
             let cancel=capture.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
             if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
             runtime.spawn(async move {
@@ -588,7 +624,7 @@ impl Streaming {
                     result
                 }.await;
                 let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
-                let event=if let Some(permit)=permit {Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope)))}else{Event::StreamTile(ticket,result,map_scope)};
+                let event=if let Some(permit)=permit {Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope)))}else if let Some(permit)=retry_permit{Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope"))))}else{Event::StreamTile(ticket,result,map_scope)};
                 let _=proxy.send_event(event);
             });
         }
@@ -710,6 +746,9 @@ impl Streaming {
         self.cache
             .residents()
             .filter_map(|r| {
+                // Capacity is visible backpressure, never a Source/data error.
+                // Impossible single packets remain explicit terminal errors.
+                if r.cpu_rejection.is_some_and(|r|r.needed_bytes<=r.limit_bytes){return None;}
                 r.error
                     .as_ref()
                     .map(|e| serde_json::json!({"ticket":r.ticket,"error":e}))

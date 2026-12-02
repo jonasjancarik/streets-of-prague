@@ -81,10 +81,15 @@ impl AssetSource for Capped<'_> {
 pub struct TileFinished {
     pub ticket: Ticket,
     pub result: Result<PreparedTile, String>,
-    permit: TemporaryCpu,
+    permit: PublicationPermit,
     map_scope:Option<Arc<native_physics_main::MapScope>>,
+    retry_scope:Option<Arc<TemporaryCpu>>,
 }
+enum PublicationPermit {Worker(TemporaryCpu),Retained(sop_world::streaming::RetainedPermit)}
 impl TileFinished {
+    pub fn new_retained_with_scope(result:Result<PreparedTile,String>,permit:sop_world::streaming::RetainedPermit,map_scope:Option<Arc<native_physics_main::MapScope>>,scope:Arc<TemporaryCpu>)->Self{
+        Self{ticket:permit.ticket(),result,permit:PublicationPermit::Retained(permit),map_scope,retry_scope:Some(scope)}
+    }
     #[allow(dead_code,reason="Legacy envelope without shared-map context remains available")]
     pub fn new(ticket: Ticket, result: Result<PreparedTile, String>, permit: TemporaryCpu) -> Self {
         Self::new_with_scope(ticket,result,permit,None)
@@ -93,29 +98,26 @@ impl TileFinished {
         Self {
             ticket,
             result,
-            permit,
+            permit:PublicationPermit::Worker(permit),
             map_scope,
+            retry_scope:None,
         }
     }
     pub fn publish(self, cache: &mut sop_world::streaming::Cache<PreparedTile>) -> (Ticket, bool) {
+        let _retry_scope=self.retry_scope;
         let _map_scope=self.map_scope;
         if _map_scope.as_ref().is_some_and(|scope|!scope.uses_cache(cache)) {
             // Destroy the actual stale payload while both reservations remain.
             drop(self.result);drop(self.permit);return(self.ticket,false);
         }
-        // Keep the worker/input envelope charged through checked publication,
-        // including stale/refused payload destruction. Cache admission counts
-        // the new retained owner too: intentionally conservative overlap, no
-        // temporary release or reentrant uncharged admission window.
-        let accepted = publish_with_permit(
-            cache,
-            self.ticket,
-            self.result.map(|p| {
-                let bytes = p.cpu_budget_bytes;
-                (p, bytes)
-            }),
-            self.permit,
-        );
+        // Worker/input envelopes keep their original conservative overlap.
+        // A measured retained retry instead transfers its authenticated charge;
+        // both retain payload/metadata scope through stale/refused destruction.
+        let result=self.result.map(|p|{let bytes=p.cpu_budget_bytes;(p,bytes)});
+        let accepted=match self.permit{
+            PublicationPermit::Worker(permit)=>publish_with_permit(cache,self.ticket,result,permit),
+            PublicationPermit::Retained(permit)=>cache.finish_reserved(self.ticket,result.map_err(anyhow::Error::msg),permit),
+        };
         (self.ticket, accepted)
     }
 }
