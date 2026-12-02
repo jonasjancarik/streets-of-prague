@@ -18,6 +18,7 @@ import {observe,check as checkR1,checkFacadeCapture,selfTest as oldTest} from '.
 import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {westernPlan,observeWestern,westernWalkingAllowance} from './rust-rapier-underpass-check.mjs';
 import {selfTest as treeWalkTest} from './rust-rapier-underpass-tree-walk.mjs';
+import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 // Observer-only ordinary foot controls around the ACTUAL parked Hatch. These
@@ -131,7 +132,12 @@ export async function main(argv,scenario=null){
     const file=i<4?'western-walk-directions-'+i+'.json':null;if(file)writeFileSync(join(out,file),raw,{flag:'wx'});
     const r={index:i,file,stored:file!==null,bytes,sha256:hash(raw),state:way.state,revision:way.revision,gap:way.gap,length:way.length,start_access:way.start_access,start_gap:way.start_gap};walkDirections.push(r);return r;}
   async function stop(){const a=active;await call({op:'shutdown'});await Promise.race([a.done,sleep(15000)]);assert(a.exited&&a.exit?.code===0,a.log);assert(!/panicked|uncaptured GPU error/i.test(a.log));a.cleanup={exited:true,exit:a.exit};clearTimeout(a.timer);active=null;}
-  async function shot(label,view){await call({op:'view',view});await step({handbrake:last.game.driving},24);const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});checkFacadeCapture(captured,view,label==='r1-cold-third'?'cold-third':label,facadeProof);return captured;}
+  async function shot(label,view){await call({op:'view',view});await step({handbrake:last.game.driving},24);
+    let weatherKind=null;
+    if(scenario?.weatherCheck){weatherKind=(await call({op:'status'})).weather_fx.kind;if(view!=='overhead')await waitWeather({call},weatherKind);}
+    const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});checkFacadeCapture(captured,view,label==='r1-cold-third'?'cold-third':label,facadeProof);
+    if(weatherKind!==null)weatherCapture(captured,weatherKind,view);
+    return captured;}
   async function walkTo(point,label){let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);
     if(label==='r1-actual-supported-pedestrian'){
       const candidates=parkedReviewCandidates(s,point),level=s.game.walker_support.level,car=structuredClone(s.game.car);let queries=0,chosen=null;

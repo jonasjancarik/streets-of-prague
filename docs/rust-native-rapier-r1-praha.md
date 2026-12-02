@@ -223,9 +223,11 @@ records2 collisions and0.4562 damage; this is not a zero-impact driving receipt.
 Three bounded real local detours preserve trees855/442/440 and all support.
 Actual level−1 samples are recorded inside the bore; upper terrain remains.
 Five selected underpass Eye/normal overhead, final pedestrian Eye, loaded and
-fresh TPV images were reviewed. Those views expose open portal/cut-edge and
-surrounding-geometry/vegetation defects. Functional support/traversal acceptance
-does not qualify faithful underpass appearance or close Stage4.
+fresh TPV images were reviewed. A subsequent [actual Source/data comparison](rust-native-underpass-appearance.md)
+finds that the central opening is shared with Source. The native left-slope
+back-face culling difference has a narrow integrated correction awaiting device
+review. Functional support/traversal acceptance does not qualify faithful
+underpass appearance or close Stage4; no enclosing geometry is invented.
 
 The immediately preceding same-binary run `1796178296826-28032` remains failed:
 it finished the underpass/return/retirement but its final straight review walk

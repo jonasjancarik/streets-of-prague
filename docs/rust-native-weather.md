@@ -106,4 +106,37 @@ is a review-only copy of that hunk, not an additional patch to apply after the c
 Focused results:46 save tests,2 exposure/UI tests,2 precipitation/Naga tests,
 1 direct unsupported-apply atomic-refusal test and1 localized pause test pass.
 Earlier affected Native/Render all-target strict and shared Wasm checks pass;
-the final merged weather/tire build and actual pictures remain integration gates.
+the final merged weather/tire build and actual pictures were Root integration gates.
+
+## Combined native acceptance, 2 December
+
+Frozen `eccde8a5` / Rust source `c92472d5` passes the combined R2 weather and
+mapped-bin scenario `docs/evidence/rust-rapier-r2-smoke/1796181458359-35104`
+(observer `c6419765`). Actual pause-menu Rain accumulates3,000 fixed steps;
+its driven grip multiplier changes0.89748→0.85905 along the real street.
+Snow accumulates4,080 steps and changes0.72944→0.69751. The exact pre-weather
+Source Conditions feed the same four retained wheels; lateral stiffness stays1.
+After ordinary exit, the parked Source multiplier remains1. There is no
+handling-parity or automatic performance-gain claim.
+
+The same candidate completes a real bin hit, ordinary clearance/sleep, exit and
+remount, paused genuine Destroyed callback with CPU Scene/body/wheels retained,
+Source F5/menu reconstruction and a fresh process. Both processes exit zero.
+Native/Render all-target strict Clippy, release and shared Wasm checks pass as
+one build batch. The correctness commands cover340.5 simulated seconds in47.09
+command seconds (about7.2×), with fixed1/60s. This is not a frame-time benchmark.
+
+Root reviewed seven current selected menu/rain-top/snow-top/Eye/bin/recovery/
+fresh views and three unchanged same-binary rain/snow/contact TPV views from
+the preceding run. Street Eye shows ready flakes; recovery/fresh images show
+`EXPOSURE PREPARING`, so ready precipitation after those transitions is still
+an explicit visual check. The next combined candidate waits for actual exposure
+before street capture and checks that paused GPU recovery retains cosmetic
+phase. Kind-only Source loads intentionally re-settle wetness/cover/clearing;
+those transient fields are not added to saves.
+
+Earlier `1796180980363-34924` remains failed at the final observer turn: overhead
+orbit does not rotate a walker. The observer now selects Eye before ordinary
+body turning; no Rust rebuild or pose change was needed. No audible output,
+hardware input, broad scene appearance, Changing/Storm/Mist or full Stage8
+acceptance is claimed by this bounded pass.

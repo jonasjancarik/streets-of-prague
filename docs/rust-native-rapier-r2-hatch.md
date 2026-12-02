@@ -175,7 +175,7 @@ Mapped-bin detachment, rigid response and solved-contact damage/DentState/audio
 notices now share the Scene; see [mapped prop impacts](rust-native-rapier-r2-props.md).
 The optional `--prop-impact-check` adds one genuine mapped-bin encounter to this
 same route. The default road-clear run does not qualify prop gameplay/audio.
-Wet/snow practical acceptance, rider effects, canonical trunk physics and
+Rider effects, canonical trunk physics and
 other prop families/spills remain required before default
 driving migration. Actual braking controls do publish the real brake flag for
 the established body/lamp consumer.
@@ -244,3 +244,12 @@ drying/melting and kind-only save/load settling remain unchanged. The shared
 helper/precipitation implementation is required for this optional flag; absent
 menu or consumer readiness is an honest refusal. This prepares a practical
 Root scenario, not a lane live handling/visual acceptance claim.
+
+The subsequent combined Root run on frozen `eccde8a5` / Rust source `c92472d5`
+passes `1796181458359-35104`: real Rain/Snow accumulation and progressively
+reduced four-wheel grip, actual mapped-bin damage/event, retained physics across
+GPU recovery and logical Source menu/fresh lifecycles. See [weather acceptance](rust-native-weather.md#combined-native-acceptance-2-december)
+and [prop acceptance](rust-native-rapier-r2-props.md#combined-native-acceptance-2-december).
+Recovery/fresh pictures still have exposure preparing, and event delivery is
+`no_device`; ready restored precipitation and audible output are not claimed.
+This extends the first-Hatch opt-in acceptance, not default or complete R2.

@@ -25,7 +25,9 @@ real prop contact/sleep, both genuine GPU callbacks, three ordinary grove
 detours, natural level−1 underpass traversal/return, remount/home drive, western
 collider retirement and Source save/menu/fresh. Five selected views were reviewed;
 both processes exit zero. The intentional contact route records2 collisions and
-0.4562 damage. Visible portal/cut-edge/surrounding-geometry defects remain open;
+0.4562 damage. The subsequent actual-data comparison identifies one native
+left-slope back-face culling defect; the central opening is also present in
+Source geometry. The narrow ground fix is integrated, with device review pending;
 this functional acceptance does not close Stage4 or qualify appearance. The old
 final-walk-through-car failure remains preserved; its observer-only correction
 needed no Rust rebuild. Actual capacity-retry attempts were0 in the passing run.
@@ -37,10 +39,25 @@ full western collider crossing/return/retirement, exit/remount, real GPU callbac
 CPU body/wheel retention and compatible Source save/menu/fresh reload. Zero
 collisions/damage, four actual wheel contacts and two clean exits; six selected
 views were reviewed. This accepts the bounded dry opt-in Hatch, not default R2
-migration or live legacy impacts. Wet/snow, riders, real trunks, prop-impact
-notifications, police and the remaining vehicle classes are still required.
+migration or live legacy impacts. Riders, real trunks, broader prop families,
+police and the remaining vehicle classes are still required.
 Existing coarse/close-view/curb presentation limits remain explicit. The first
 CRLF startup failure is preserved and its actual production shader fix is checked.
+
+The next combined candidate, frozen `eccde8a5` / Rust source `c92472d5`, passes
+`1796181458359-35104` with the complete fixed-weather and mapped-bin consumers.
+Ordinary Rain/Snow menu selections accumulate actual Source road conditions;
+the same retained four wheels consume progressively reduced grip. A genuine
+4.715m/s bin hit applies0.10019 damage and exactly one accepted Bin sound event.
+GPU recovery retains the CPU Scene/body/wheels; exit/remount, Source save/menu
+and a fresh process pass with two clean exits. Seven current views were reviewed,
+plus three unchanged same-binary views from the preceding failed observer tail.
+That failure remains failed. Recovery/fresh pictures still show exposure
+preparing: ready precipitation after those transitions is an explicit next-batch
+visual check, not accepted appearance. Sound delivery reports `no_device`, not
+audible output. The fixed-step check runs about7.2× command time, not measured FPS.
+See [combined weather acceptance](rust-native-weather.md#combined-native-acceptance-2-december)
+and [prop acceptance](rust-native-rapier-r2-props.md#combined-native-acceptance-2-december).
 
 The combined [ordered land-use route](rust-native-land-use.md#connected-native-route-2-december)
 now passes on frozen `720b0ff4`/source `f4175279`: real surveyed lawn/earth,
@@ -51,14 +68,14 @@ commands cover599.33 simulated seconds in54.55 seconds (about11×); this is not
 FPS/audio qualification. The weather owner now connects fixed Clear/Cloudy/Rain/
 Snow as one complete playable slice. Broader land detail and stages remain open.
 
-The latest western R1 run `1796174912541-3152` remains failed: genuine temporary
+The historical western R1 run `1796174912541-3152` remains failed: genuine temporary
 CPU pressure left two ordinary tiles in sticky capacity failure. The integrated
 [typed admission repair](rust-native-tile-capacity.md) requeues only measured
 capacity refusals and reserves the actual retained size before rebuilding, with
 no raised budgets or semantic-error retry. Focused ownership/capacity checks pass;
-its live western qualification belongs to the next combined candidate. First
-Hatch R2 and complete one-star police/arrest remain independent worktree features
-in development, not installed or accepted gameplay.
+the complete later western route above passes without triggering a capacity retry.
+First-Hatch R2 is integrated within its accepted opt-in scope. Complete one-star
+police/arrest remains an independent worktree feature, not installed gameplay.
 
 The native pedestrian Courier now completes an actual Zborovská → Vítězná walk
 in frozen `601f468f` (source `427e2d01`), receipt `1796138805422-45432`: ordinary
@@ -280,8 +297,8 @@ hold repair is in progress; no neighbor crossing acceptance is claimed.
 
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
-| R1: streamed colliders and loose bodies | Home contact/sleep, GPU retention, Source reconstruction, complete fine neighbor replacement/retirement and genuine Praha TIN Home contact qualified | Western underpass admission, broader contacts and interpolation |
-| R2: Rapier-owned driving | First Hatch authority/contact implementation started in its worktree; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
+| R1: streamed colliders and loose bodies | Home and complete western contact/sleep, genuine GPU callbacks, natural underpass traversal/return and collider retirement qualified | Bounded slope-picture repair review, broader contacts/content and interpolation |
+| R2: Rapier-owned driving | Opt-in first Hatch dry/Rain/Snow driving, retained wheels, actual bin damage/event and save/recovery lifecycle qualified | Default migration, riders/trunks/other props and legacy impacts; heavy/two-wheel and all admitted classes; police, boarding/jobs and broader acceptance |
 
 The combined `2a3230ba` candidate (source `3d8c471e`) now connects actual
 [pavement mosaic](rust-native-pavement.md#connected-batch-1-december) to the

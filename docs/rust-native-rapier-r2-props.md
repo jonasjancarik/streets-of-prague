@@ -86,3 +86,26 @@ asserted it must hit the fixed fallback, but its genuine pre-overlap fast path
 accepted first; that failed fixture assertion was corrected and the fallback
 was exercised separately through a real primitive solve. No lane game/GPU,
 release, performance, audible-output or live visual acceptance was performed.
+
+## Combined native acceptance, 2 December
+
+The shared frozen `eccde8a5` / source `c92472d5` passes
+`docs/evidence/rust-rapier-r2-smoke/1796181458359-35104` with actual Rain/Snow
+driving first, then genuine mapped row16071 contact. At Scene sequence19,336,
+the first fixed response records4.71498m/s closing speed and a positive solved
+normal impulse. Source fixing rules apply0.100193 damage, dent force0.235749
+(below threshold3), and heard1.41449. Exactly one Bin event names the actual
+Original key8589934594 and mass1100; delivery is `no_device`, not heard audio.
+The scalar collision return stays0. No new dent deformation is expected.
+
+Ordinary reverse clears the bin by1.0444m in102 steps, followed by natural
+sleep and genuine retained bin pictures. The same run completes exit/remount,
+paused GPU recovery without replacing physics, logical Source save/menu and
+fresh launch, with two clean exits. Selected current Eye/bin and unchanged
+same-binary contact TPV pictures were reviewed. Recovery/fresh precipitation
+exposure remains a separate visual limitation, documented with the weather
+acceptance. The earlier failed overhead-turn observer tail remains failed.
+
+Incoming moving-prop/cooldown behavior retains focused CPU evidence only.
+Other furniture families, spills/landing notices, visible dent deformation,
+legacy-body impacts, audible output, performance and full R2 remain open.
