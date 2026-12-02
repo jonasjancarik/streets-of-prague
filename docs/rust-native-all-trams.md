@@ -92,3 +92,13 @@ F tram driving, ambient stop queues and genuine R1/R2 tram proxies remain
 required open consumers. The combined Rapier/tram profile is refused. Source
 strip/probe reflections, local lamps and shadows retain the earlier explicit
 material boundary. This feature does not complete the entire transit stage.
+
+The first all-service practical attempt `1796216888595-13552` remains failed.
+It correctly walked to a real dwelling ref9/T3, but always aimed at logical
+part0: 21.83 m away with only 7.72 s dwell left. The authenticated 28.71 m walk
+took 11.72 s, so the real tram departed. The observer now chooses the closest
+actual boarding part (part2 was 5.63 m away), lets the same real WalkRoute prove
+access, and records a departed/retired/preparing approach separately before
+waiting for a natural arrival. It does not report that interruption as arrival.
+The actual Source boarding rectangle, support, path and obstruction guards are
+unchanged. Door approaches begin after the required second-service encounter.

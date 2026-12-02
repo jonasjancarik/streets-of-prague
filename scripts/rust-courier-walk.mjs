@@ -24,7 +24,7 @@ export function usableWalk(s,goal,endpointGap=10,goalLevel=null){
   assert(Math.abs(actualGap-w.gap)<1e-6,'walking endpoint summary names another gap');
   return w;
 }
-export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null}){
+export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null,interrupted=()=>null}){
   let s=await call({op:'status'}),way,index=0,steps=0,queries=0,readyPaths=0,stalled=0,best=Infinity,obstructionTried=false;
   let lastControl=null,allowance={profile:'default_courier',max_steps:7200},allowanceSet=false;const detours=[];
   const start=Date.now(),records=[],controls=[],wait={polls:0,steps:0,wall_ms:0};
@@ -39,6 +39,11 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
   try{
     while(!arrived(s)){
       check();
+      const reason=interrupted(s);
+      if(reason){
+        mark(`courier-${label}-walking-interrupted`,{...s,courier_walk_interruption:reason});
+        return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,detours,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock,interrupted:reason};
+      }
       if(!way||way.revision!==s.navigation.revision){
         assert(queries<1200&&readyPaths<64,'bounded walking query/readiness budget exhausted');
         const clock=s.progress.clock;s=await call({op:'walk_route',x:goal[0],y:goal[1],...(goalLevel===null?{}:{level:goalLevel})});queries++;

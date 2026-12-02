@@ -95,4 +95,4 @@ export async function main(argv){
   }finally{for(const s of signals)process.removeListener(s,interrupt);lease.out();}}
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed ordinary Source tram passenger lifecycle: ${out}`);
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){assert.equal(process.argv.length,3);selfTest();console.log('Tram actual-service/ride observer contracts passed (no game/device).');}else await main(process.argv.slice(2));}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){assert.equal(process.argv.length,3);await selfTest();console.log('Tram actual-service/ride observer contracts passed (no game/device).');}else await main(process.argv.slice(2));}
