@@ -2,6 +2,34 @@
 
 ## Playable integration checkpoint, 2 December
 
+Frozen `6a962302` (native source `d992d551`) now passes three connected ordinary
+lifecycles: plain Foot/starter Bike `1796222510351-21084`, all-service tram
+passengers `1796222531307-27264`, and Original Hatch night headlights
+`1796222942339-8532`. Starter walk/mount/ride/exit/remount, Source save/menu/fresh
+and GPU recreation work with genuine startup stock and no NPC rewrite. Three
+selected fresh-Foot, recreated-top and fresh-Bike views are reviewed. Some HUD
+glyphs are incomplete in captures; that is a separate open presentation defect.
+
+The tram run encounters natural line20/T14 and line9/T15 services, boards line9,
+pays46Kč, rides to Národní divadlo, alights on actual supported footing, then
+passes pause/GPU, Source save/menu and fresh-process restoration. Two children
+exit cleanly. The recovered overhead, arrival Eye and menu TPV views are reviewed;
+the camera now follows its actual passenger. This is not individual live
+qualification of all37 routes/model kinds, F driving, stop crowds or combined
+Rapier tram proxies. Coarse/dark surrounding façades remain an appearance gap.
+Whole-world fixed-step command throughput is12.32×; it is not rendering FPS.
+
+Headlights pass genuine E entry, short Physical motion/braking, pause/GPU,
+Source save/fresh and E exit with stationary loose-light suppression. All seven
+TPV/cockpit/top/braking/recreated/fresh/parked views are reviewed. The input
+adapter now audits the actual captured lighting frame while retaining the
+status fields needed for reporting. Its earlier captured-frame mismatch and
+final-report TypeError receipts remain failed and preserved. No new native
+build was needed for those observer corrections. Full lighting/HUD/audio/
+performance acceptance is still open. Complete tram night pools/markers are
+integrated in `8cf096dc`, awaiting their next compatible candidate and short
+night picture extension; existing tram lifecycle evidence is reused.
+
 The R10 ordinary batch completes bounded Charles night views in receipt
 `1796221680511-22636`: genuine Na Kampě footway approach, actual parapet model
 and warm mapped bridge pools/glows, with Eye/TPV/top pictures reviewed. This

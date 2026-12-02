@@ -1,5 +1,26 @@
 # Native complete tram service owner
 
+## Connected passenger acceptance, 2 December
+
+Frozen `6a962302`, receipt `1796222531307-27264`, passes the actual all-service
+passenger lifecycle. Natural line20/T14 and line9/T15 arrivals are observed;
+the player boards9, buys the46Kč ticket, selects the next stop, rides and alights
+on supported footing at Národní divadlo. Pause/GPU recreation, Source manual
+save, menu reload and fresh-process Foot restoration pass; both children exit0.
+Root reviewed recovered-overhead, arrival-Eye and menu-TPV views. The corrected
+overhead camera tracks the actual passenger rather than retaining the old Eye
+camera. Landing retains exact actor/route/halt provenance and its measured
+post-event interval; this run records zero post-landing displacement.
+
+8,930 identical fixed steps advance467.20 world seconds in37.91 command seconds
+(12.32× command throughput). Startup/render/IO add time; this is correctness,
+not an FPS or native performance qualification. No clock/RNG/actor is injected.
+Earlier failed door, landing, camera and GPU-light-base receipts stay preserved.
+Individual live checks of all37 routes, remaining model views, F driving,
+stop crowds, Rapier rail proxies, broad façade/HUD appearance and audio remain
+open. The new tram night-light slice uses a short picture extension instead of
+repeating this unchanged lifecycle.
+
 `--trams` now constructs every raw tram route in the selected actual `lines.json`.
 This extends the first line-15 checkpoint described in
 [rust-native-tram-service.md](rust-native-tram-service.md). The passenger,

@@ -1,5 +1,26 @@
 # Mapped street lamps and night lighting
 
+## Connected Original Hatch headlights, 2 December
+
+Frozen `6a962302`, receipt `1796222942339-8532`, passes ordinary night E entry,
+short1.04m Physical drive/braking, pause/GPU recreation, Source manual save/fresh
+load and E exit with stationary loose lights suppressed. Root reviewed all seven
+TPV, cockpit, top, braking-top, recreated-TPV, fresh-cockpit and parked-top views.
+Genuine fitted head pools illuminate the road and retained maps survive recovery.
+This is bounded Original Hatch acceptance; the other admitted model paths retain
+focused CPU evidence rather than separate full lifecycles. No close shadows,
+glints, air beams, audio output, FPS or complete HUD/cockpit appearance claim.
+
+The initial night exact-door walk failed against the actual parked car; ordinary
+entry now uses the established Source interaction capsule before E selects the
+real door. The first captured-frame check compared metadata from the submitted
+frame with a later base-only refresh. A subsequent adapter dropped progress
+fields needed by the final report after all seven checks completed. Both failed
+receipts stay preserved (`1796222522012-6672`, `1796222732452-44592`). The final
+adapter retains status fields and overlays only the actual captured lighting/
+draw metadata after exact game-state coherence. No native trajectory, lamp
+threshold or rendered result was changed to satisfy these observer corrections.
+
 ## Bounded Charles night views, 2 December
 
 Frozen `01418978`, receipt `1796221680511-22636`, passes the genuine clock-only
