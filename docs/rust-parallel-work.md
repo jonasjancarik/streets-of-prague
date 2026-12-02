@@ -1,6 +1,6 @@
 # Rust parallel implementation
 
-## Current critical path, 2 December evening
+## Current critical path, 3 December
 
 Keep all stages4–10 and the secondary browser/platform track in scope. The
 ordered list below governs current work; older assignment notes are historical.
@@ -8,23 +8,28 @@ ordered list below governs current work; older assignment notes are historical.
 R18 cold restore and the resident native MVP now run; seven actual native/browser
 ordinary checkpoints agree. The first Prague batch remains failed.
 
-1. Physics owns the required fourth-tile admission failure. Audit exact retained
-   static-shape arrays separately from conservative construction pricing, keeping
-   96/94/2MiB limits and all geometry/support. Next behavior: continue real crime
-   and arrest through streamed terrain without a permanent IO hold.
-2. Presentation owns one closest whole-cluster selection for shade, stairs and
-   draws. Preserve support-held floors and old pages until replacement is ready.
-   Next behavior: visible OBUV, houses, functionalist fronts and authentic plates
-   in the same ordinary Home/Prague walks.
-3. Transit's shared civilian/F-driver admission is merged. Next behavior: actual
-   passengers circulate and F takes the real bus without starving driver creation.
-   Then complete authentic R2 funicular proxies, preserving Inspector/expiry and
-   single Source schedule authority, for supported Petřín alighting/walking.
-4. Integration batches these with already merged Source2 frontages once, then
-   runs affected routes on one immutable candidate. Browser sound/context recovery
-   and bounded MVP comparison are accepted; wider browser/platform gates remain.
-   Finite police, compatible neighboring passages and mutable frontage boards
-   continue in isolated end-to-end lanes after their current blockers.
+1. Integration owns the combined R19 build and affected police, bus, Home and
+   Praha routes. Exact immutable shape accounting, shared civilian admission,
+   Source2 and coherent whole-cluster shade/draw selection are integrated. The
+   first build found only test-module ordering, corrected without behavior changes;
+   candidate `fb99b433` now passes strict/default/release/shared Wasm. Next behavior:
+   police continue across required terrain, actual bus
+   passengers/F-driver work, and complete frontages appear on ordinary walks.
+2. Physics owns finite police motion, controls, hot handoff, events and arrest.
+   Retained-shape repair `efcf2c89` preserves all geometry and96/94/2MiB limits;
+   four actual sources retain72,549,296B, with replacement overlap still bounded.
+   Next behavior: the same real cop moves under one finite authority and returns
+   safely to ordinary pursuit without losing identity or gameplay effects.
+3. Transit owns authentic four-part R2 funicular contacts, exact Source clock
+   phases and the real Inspector. The regular-ground station retry failed because
+   a prepared roof intersects its selected standing position; this is a concrete
+   geometry/readiness issue, not missing tile data. Next behavior: supported
+   riding, alighting and walking out without weakening the headroom guard.
+4. Presentation checks Source2 and coherent admission together on the existing
+   Home/Praha banks, then continues mutable Source boards. Preserve support-held
+   floors and old pages until replacement. Browser sound/context recovery and
+   bounded MVP comparison are accepted; wider browser/platform, neighboring
+   passages, full content and all remaining plan gates remain required.
 
 Feature owners deliver their application wiring and practical scenario, rather
 than leaving final adapters to Main. Use focused development checks and batch

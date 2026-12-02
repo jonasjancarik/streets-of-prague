@@ -1,6 +1,6 @@
 # Rust engine port: remaining-stage ledger
 
-## Playable integration checkpoint, 2 December
+## Playable integration checkpoint, 3 December
 
 Native candidate `eb73a7e5` (source `e8699cca`) fixes the resident MVP launch.
 Its actual ordinary walk/entry/drive/brake/exit run matches the browser at seven
@@ -22,9 +22,12 @@ strict police identity companion `0767a5bd` follows only a witnessed same-ID Sou
 shunt; its smallest retry reaches real one-star crime/arrest approach, then holds
 on `R1 upgrade install: Limit`. Actual retained-shape estimates are95,761,424B
 before the required fourth tile; unchanged geometry would be122,634,832B against
-94MiB. Exact retained-array accounting versus construction estimates is under
-audit; no limits or collision guards have been raised. No Prague lifecycle pass
-is claimed for R18.
+94MiB. Repair `efcf2c89` now separates actual immutable retained arrays from
+conservative cooking credit. The four unchanged sources retain72,549,296B;
+replacement overlap, tree banks and primitives also fit the existing limit.
+Actual geometry/support/ownership checks pass. No limits or collision guards
+have been raised, and the live police continuation awaits the combined build.
+No Prague lifecycle pass is claimed for R18.
 
 Source2 frontages are integrated in `8bce2baa` for the next candidate:48 genuine
 groups prepare, with six authenticated whole-label assets appended and all old
@@ -34,10 +37,26 @@ unchanged. Shared stop/F-driver admission is integrated as `dfe2bcdb`, reserving
 real civilian opportunities before future mounted admission without eviction,
 RNG changes or a cap increase. Coherent shade/flight/render selection is integrated
 as `0d3b6649`; actual Home/Praha CPU admissions pass within the existing16-flight
-and shadow budgets. These slices await live acceptance. Owners finish the
-static-shape invoice repair and authentic R2 funicular proxies with the Inspector
-contract intact. Regular Source-ground passage appearance can be checked on the
-unchanged binary in the coherent legacy Physical profile; R2 remains required.
+and shadow budgets. These slices await live acceptance. R19's first all-target
+strict build reports only shared-admission test-module ordering, repeated by its
+integration carriers; ordering-only `16b6e168` corrects it, retaining the failed
+receipt. The compatible build continues as one batch. Owners finish finite
+police and authentic R2 funicular proxies with the Inspector contract intact.
+Regular Source-ground station retry `1796252208476-22296` remains failed: its
+selected standing position intersects a prepared station roof, causing readiness
+to hold. Actual-data CPU reproduction identifies this without a tile/source
+error; the owner is checking Source geometry and supported standing alternatives.
+R2 and full passage appearance/exit acceptance remain required.
+
+Combined R19 candidate `fb99b433` (native source `16b6e168`) passes World/Native
+all-target strict, default Native, release and shared/browser Wasm checks. The
+strict retry27.43s and default12.66s follow the ordering-only correction; release
+166.62s and shared Wasm6.70s pass. One immutable candidate serves the affected
+police, combined bus waiting/F-driving, Home close/house/Source2 and Praha plate
+routes. Unchanged accepted vehicle/save/material lifecycles and focused lane
+checks are reused. The regular-ground station run's boarded TPV/eye/overhead
+captures are reviewed: cabin-floor standing and eye height are corrected; the
+upper passage and complete ride/exit remain unqualified after the roof hold.
 
 Browser audio `7be25adf` and real WebGL context recovery `7b132dce` are integrated.
 Trusted input activates the actual door recording and shared Rust event/recipe;
