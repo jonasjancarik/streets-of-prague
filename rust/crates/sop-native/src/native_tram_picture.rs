@@ -161,7 +161,7 @@ impl Pictures {
                 (row.opening + if v.dwell > 0. { dt * 1.25 } else { -dt * 1.25 }).clamp(0., 1.)
             };
             row.detailed = detailed;
-            let destination = usize::from(service.line.headsign(v.station) == service.line.from);
+            let destination = usize::from(service.line.headsign(v.station) == service.line.to);
             for (part, spec) in model.sections.iter().enumerate() {
                 let c = v.station + model.length / 2. - spec.front - spec.length / 2.;
                 let a = service.line.at(c + spec.pivot);
