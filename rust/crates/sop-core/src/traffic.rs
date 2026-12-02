@@ -457,6 +457,7 @@ pub struct Agent {
 impl Agent {
     pub fn bus(&self)->Option<&crate::buses::Run>{self.bus.as_ref()}
     pub fn hired(&self)->bool{self.hired}
+    pub fn on_pavement(&self)->bool{self.kerb.is_some()}
     pub fn vehicle(&self) -> &CityVehicle {
         &self.vehicle
     }

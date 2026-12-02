@@ -29,6 +29,8 @@ pub(crate) mod mission;
 #[allow(dead_code, reason = "Paid Metro arrival consumer is installed in the following checkpoint")]
 #[path = "native_crowd/arrival.rs"]
 pub(crate) mod arrival;
+#[path = "native_crowd/waiting.rs"]
+pub(crate) mod waiting;
 #[cfg(feature="rapier-physics")]
 #[path="native_crowd/rigid_contacts.rs"]
 pub(crate) mod rigid_contacts;
@@ -189,6 +191,7 @@ pub struct NativeCrowd {
     mission_serial: u64,
     mission: Option<mission::Reservation>,
     pending_mission: Option<u64>,
+    waiting_spawn: Option<waiting::Spawn>,
 }
 impl NativeCrowd {
     #[cfg(feature="rapier-physics")]
@@ -260,9 +263,10 @@ impl NativeCrowd {
             mission_serial: 0,
             mission: None,
             pending_mission: None,
+            waiting_spawn: None,
         })
     }
-    pub fn future_actor_obligations(&self)->usize{self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())}
+    pub fn future_actor_obligations(&self)->usize{self.waiting_future()+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())}
     pub fn spare_ejections(&self) -> usize {
         if self.fault().is_some() || self.core.pending().is_some() {
             return 0;
@@ -365,7 +369,7 @@ impl NativeCrowd {
         true
     }
     pub fn pending(&self) -> Option<&Person> {
-        self.core.pending().or_else(|| {
+        self.core.pending().or_else(||self.waiting_pending()).or_else(|| {
             self.mission
                 .as_ref()
                 .and_then(|r| r.parked.as_ref())

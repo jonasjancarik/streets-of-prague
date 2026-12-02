@@ -14,6 +14,8 @@ mod ejection;
 mod passenger;
 mod paths;
 mod rider_preflight;
+mod waiting;
+pub use waiting::Hold;
 pub use rider_preflight::SpawnRegionReceipt;
 pub use passenger::ParkedPerson;
 pub type Error = NetworkError;
@@ -123,6 +125,7 @@ pub enum State {
     Flee,
     Down,
     Rejoin,
+    Hold,
 }
 #[derive(Clone, Debug)]
 pub struct Person {
@@ -156,6 +159,7 @@ pub struct Person {
     pub grave: bool,
     pub rider_seed: Option<u64>,
     target: Option<Spot>,
+    pub hold: Option<Hold>,
 }
 pub struct Civilian {
     lease: ActorLease,
@@ -542,6 +546,7 @@ impl Crowd {
             grave: false,
             rider_seed: None,
             target: None,
+            hold: None,
         };
         self.place(graph, &q, &mut p, r);
         self.last_work = work - q.left.get();
@@ -670,7 +675,7 @@ impl Crowd {
                     }
                 }
             }
-            if p.state == State::Walk {
+            if matches!(p.state, State::Walk | State::Hold) {
                 for c in threats {
                     if !q.charge() {
                         break;
@@ -740,6 +745,8 @@ impl Crowd {
                         p.dodge_to = 0.;
                     }
                 }
+            } else if p.state == State::Hold {
+                Self::to_hold(&q, &mut p, dt);
             } else {
                 if p.state == State::Down {
                     let k = (-4. * dt).exp();
@@ -805,7 +812,7 @@ impl Crowd {
                 } else if p.animation.name == Clip::Jump && !p.animation.done() {
                     p.animation.step(dt, 1.)
                 } else {
-                    let pace = if p.state == State::Walk {
+                    let pace = if matches!(p.state, State::Walk | State::Hold) {
                         p.pace
                     } else {
                         distance(p.vx, p.vy)

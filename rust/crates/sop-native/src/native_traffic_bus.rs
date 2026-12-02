@@ -91,6 +91,7 @@ impl NativeTraffic {
     ) -> Result<(), NetworkError> {
         ride.leave(&mut self.traffic)
     }
+    pub(crate) fn hold_waiting_bus(&mut self,id:CityActorId)->Result<(),NetworkError>{let a=self.traffic.agents_mut_bus(id).ok_or(NetworkError::Invalid("waiting actual bus"))?;a.dwell=a.dwell.max(2.);Ok(())}
     pub(crate) fn hold_bus(&mut self, id: CityActorId) -> Result<(), NetworkError> {
         let a = self
             .traffic

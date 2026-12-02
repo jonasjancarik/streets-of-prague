@@ -189,6 +189,7 @@ impl NativeCrowd {
         pickup: Option<bool>,
     ) -> Result<Option<CityActorId>, NetworkError> {
         self.check_mission(t)?;
+        if self.waiting_pending().is_some(){return Ok(None);}
         if !point.into_iter().all(|v| v.is_finite() && v.abs() < 1e8) {
             return Err(NetworkError::Invalid("mission spawn point"));
         }

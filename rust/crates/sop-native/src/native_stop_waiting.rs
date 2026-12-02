@@ -1,0 +1,1066 @@
+//! Source StopWaiting queues over the SAME bounded NativeCrowd. No person mover.
+use crate::{
+    native_crowd::NativeCrowd, native_funicular, native_traffic::NativeTraffic, native_tram_service,
+};
+use anyhow::{Result, ensure};
+use sop_core::{
+    city_identity::CityActorId,
+    crowd::{self, Hold, Wardrobe},
+    footfall::Footfall,
+    network::{GraphMemory, WalkGraph},
+    play::Ground,
+};
+use std::{collections::VecDeque, mem::size_of};
+const MAX_QUEUES: usize = 32;
+const MAX_SPOTS: usize = 24;
+const MAX_PEOPLE: usize = 8;
+const MAX_EVENTS: usize = 64;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Bus,
+    Tram,
+    Funicular,
+}
+impl Kind {
+    fn index(self) -> usize {
+        match self {
+            Self::Bus => 0,
+            Self::Tram => 1,
+            Self::Funicular => 2,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Vehicle {
+    Bus(CityActorId),
+    Tram(sop_core::trams::TramId),
+    Funicular(usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Key {
+    kind: Kind,
+    id: usize,
+}
+#[derive(Clone)]
+struct Stop {
+    key: Key,
+    point: [f64; 2],
+    angle: f64,
+    name: String,
+    platform: Option<String>,
+    refs: Vec<String>,
+    along: [f64; 2],
+    out: [f64; 2],
+    both: bool,
+    many: f64,
+    open: bool,
+}
+struct TramSign {
+    stop: Stop,
+    track: [f64; 2],
+    placed: bool,
+}
+#[derive(Clone, Copy)]
+struct Spot {
+    point: [f64; 2],
+    heading: f64,
+    taken: bool,
+    score: f64,
+}
+struct Waiter {
+    id: CityActorId,
+    serial: u64,
+    spot: usize,
+    reference: usize,
+    since: f64,
+    patience: f64,
+    on: Option<Vehicle>,
+}
+struct Queue {
+    stop: Stop,
+    spots: Vec<Spot>,
+    waiters: Vec<Waiter>,
+    want: usize,
+    want_at: f64,
+    next: f64,
+    seen: u64,
+    at: Option<Vehicle>,
+    arrived: f64,
+    leaving: usize,
+    leave_at: f64,
+}
+#[derive(Clone, Copy)]
+struct Door {
+    point: [f64; 2],
+    normal: [f64; 2],
+}
+struct Standing {
+    key: Vehicle,
+    kind: Kind,
+    reference: String,
+    end: bool,
+    doors: Vec<Door>,
+    point: [f64; 2],
+    angle: f64,
+    length: f64,
+    station: Option<Key>,
+}
+#[derive(Clone, serde::Serialize)]
+pub struct Event {
+    sequence: u64,
+    action: &'static str,
+    kind: Kind,
+    person: CityActorId,
+    vehicle: Option<Vehicle>,
+    stop: Key,
+    point: [f64; 2],
+}
+struct Pending {
+    point: [f64; 2],
+    normal: [f64; 2],
+    kind: Kind,
+    vehicle: Vehicle,
+    stop: Key,
+}
+pub struct State {
+    epoch: u32,
+    clock: f64,
+    frame: u64,
+    serial: u64,
+    queues: Vec<Queue>,
+    standing: Vec<Standing>,
+    stops: Vec<Stop>,
+    events: VecDeque<Event>,
+    sequence: u64,
+    pending: Option<Pending>,
+    pub boarded: [u64; 3],
+    pub alighted: [u64; 3],
+    pub released: u64,
+    pub overflow: usize,
+    pub capacity_refusals: u64,
+    pub error: Option<String>,
+    next_discovery: f64,
+    discovery_at: [f64; 2],
+    tram_signs: Vec<TramSign>,
+    tram_owner: std::sync::Weak<sop_world::tram_service::PreparedService>,
+    _memory: Option<GraphMemory>,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            epoch: 0,
+            clock: 0.,
+            frame: 0,
+            serial: 0,
+            queues: Vec::with_capacity(MAX_QUEUES),
+            standing: Vec::with_capacity(64),
+            stops: Vec::with_capacity(MAX_QUEUES),
+            events: VecDeque::with_capacity(MAX_EVENTS),
+            sequence: 0,
+            pending: None,
+            boarded: [0; 3],
+            alighted: [0; 3],
+            released: 0,
+            overflow: 0,
+            capacity_refusals: 0,
+            error: None,
+            next_discovery: 0.,
+            discovery_at: [0.; 2],
+            tram_signs: Vec::new(),
+            tram_owner: std::sync::Weak::new(),
+            _memory: None,
+        }
+    }
+}
+fn blocked(world: &impl Ground, p: [f64; 2]) -> bool {
+    !world.ready(p[0], p[1]) || world.base_cell(p[0], p[1]) != 0
+}
+fn road(world: &impl Ground, p: [f64; 2]) -> bool {
+    world.road_at(p[0], p[1]) != Some(false)
+}
+fn clear(world: &impl Ground, a: [f64; 2], b: [f64; 2]) -> bool {
+    (1..=4).all(|k| {
+        let f = k as f64 / 5.;
+        !road(world, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f])
+    })
+}
+impl State {
+    fn event(
+        &mut self,
+        action: &'static str,
+        kind: Kind,
+        person: CityActorId,
+        vehicle: Option<Vehicle>,
+        stop: Key,
+        point: [f64; 2],
+    ) {
+        self.sequence += 1;
+        if self.events.len() == MAX_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(Event {
+            sequence: self.sequence,
+            action,
+            kind,
+            person,
+            vehicle,
+            stop,
+            point,
+        });
+    }
+    pub fn rebind(&mut self, epoch: u32) {
+        self.epoch = epoch;
+    }
+    pub fn reset_scene(&mut self, epoch: u32) {
+        *self = Self {
+            epoch,
+            ..Default::default()
+        };
+    }
+    fn admit_stop(&mut self, s: Stop) {
+        if self.stops.len() < MAX_QUEUES {
+            self.stops.push(s)
+        } else {
+            self.overflow += 1
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn discover(
+        &mut self,
+        epoch: u32,
+        graph: &WalkGraph,
+        world: &impl Ground,
+        at: [f64; 2],
+        bus: Option<&crate::native_departures::Prepared>,
+        trams: Option<&native_tram_service::State>,
+        funicular: &native_funicular::State,
+    ) -> Result<()> {
+        if self.epoch != epoch {
+            self.reset_scene(epoch)
+        }
+        if self._memory.is_none() {
+            self._memory = Some(
+                graph
+                    .budget()
+                    .reserve_memory(size_of::<Self>() + 2 * 1024 * 1024)?,
+            );
+        }
+        if self.clock < self.next_discovery
+            && (at[0] - self.discovery_at[0]).hypot(at[1] - self.discovery_at[1]) < 5.
+        {
+            return Ok(());
+        }
+        self.next_discovery = self.clock + 0.25;
+        self.discovery_at = at;
+        self.stops.clear();
+        self.overflow = 0;
+        if let Some(b) = bus {
+            b.stops.near(at[0], at[1], 150., |id, s| {
+                if !s.placed {
+                    return;
+                }
+                let refs = s
+                    .lines
+                    .iter()
+                    .map(|l| b.routes.lines[l.line].reference.clone())
+                    .fold(Vec::new(), |mut v, r| {
+                        if !v.contains(&r) {
+                            v.push(r)
+                        }
+                        v
+                    });
+                self.admit_stop(Stop {
+                    key: Key {
+                        kind: Kind::Bus,
+                        id,
+                    },
+                    point: [s.x, s.y],
+                    angle: s.angle,
+                    name: s.name.clone(),
+                    platform: s.platform.clone(),
+                    refs,
+                    along: [-11., 2.5],
+                    out: [0.5, 3.2],
+                    both: false,
+                    many: 1.,
+                    open: true,
+                });
+            });
+        }
+        if let Some(t) = trams {
+            self.discover_trams(t, world, at)?;
+        }
+        if let Some(f) = &funicular.prepared {
+            for (li, line) in f.metadata.lines.iter().enumerate() {
+                let car = f.cars.iter().find(|c| c.line == li).unwrap();
+                for (hi, h) in line.stops.iter().enumerate() {
+                    let p = car.path.at(h.at / line.length * car.path.length);
+                    if (p.point[0] - at[0]).abs() >= 210. || (p.point[1] - at[1]).abs() >= 210. {
+                        continue;
+                    }
+                    self.admit_stop(Stop {
+                        key: Key {
+                            kind: Kind::Funicular,
+                            id: li * 3 + hi,
+                        },
+                        point: p.point,
+                        angle: p.heading,
+                        name: h.name.clone(),
+                        platform: None,
+                        refs: vec![line.spec.name.clone()],
+                        along: [-line.spec.length / 2. + 0.5, line.spec.length / 2. - 0.5],
+                        out: [line.spec.width / 2. + 0.6, line.spec.width / 2. + 2.6],
+                        both: true,
+                        many: if line.spec.ticket { 3. } else { 0.5 },
+                        open: funicular.owner.poses[car.id].open,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn discover_trams(
+        &mut self,
+        t: &native_tram_service::State,
+        world: &impl Ground,
+        at: [f64; 2],
+    ) -> Result<()> {
+        let owner = std::sync::Arc::downgrade(&t.prepared);
+        if !self.tram_owner.ptr_eq(&owner) {
+            // Source TramStops builds its complete merge catalogue before view placement.
+            let count = t
+                .service
+                .lines()
+                .iter()
+                .map(|l| l.halts.len())
+                .sum::<usize>();
+            let bound = t
+                .service
+                .lines()
+                .iter()
+                .flat_map(|l| {
+                    l.halts.iter().map(move |h| {
+                        size_of::<TramSign>()
+                            + h.name.len()
+                            + h.platform.as_ref().map_or(0, String::len)
+                            + l.reference.len()
+                            + 64
+                    })
+                })
+                .sum::<usize>();
+            ensure!(
+                count <= 4096 && bound <= 1024 * 1024,
+                "bounded complete tram stop catalogue"
+            );
+            self.tram_signs.clear();
+            self.tram_signs.try_reserve_exact(count)?;
+            for (li, l) in t.service.lines().iter().enumerate() {
+                for (hi, h) in l.halts.iter().enumerate() {
+                    let p = l.at(h.station);
+                    let point = [p.x + p.angle.sin() * 2.9, p.y - p.angle.cos() * 2.9];
+                    if let Some(s) = self.tram_signs.iter_mut().map(|s| &mut s.stop).find(|s| {
+                        s.name == h.name
+                            && (s.platform.is_none()
+                                || h.platform.is_none()
+                                || s.platform == h.platform)
+                            && (s.point[0] - point[0]).hypot(s.point[1] - point[1]) < 14.
+                            && (s.angle - p.angle).cos() > 0.
+                    }) {
+                        if s.platform.is_none() {
+                            s.platform = h.platform.clone();
+                        }
+                        if !s.refs.contains(&l.reference) {
+                            s.refs.push(l.reference.clone());
+                        }
+                        continue;
+                    }
+                    self.tram_signs.push(TramSign {
+                        track: [p.x, p.y],
+                        placed: false,
+                        stop: Stop {
+                            key: Key {
+                                kind: Kind::Tram,
+                                id: li * 2048 + hi,
+                            },
+                            point,
+                            angle: p.angle,
+                            name: h.name.clone(),
+                            platform: h.platform.clone(),
+                            refs: vec![l.reference.clone()],
+                            along: [-22., 3.],
+                            out: [0.4, 2.6],
+                            both: false,
+                            many: 1.,
+                            open: true,
+                        },
+                    });
+                }
+            }
+            self.tram_owner = owner;
+        }
+        for i in 0..self.tram_signs.len() {
+            let sg = &mut self.tram_signs[i];
+            if (sg.stop.point[0] - at[0]).abs() >= 150. || (sg.stop.point[1] - at[1]).abs() >= 150.
+            {
+                continue;
+            }
+            if !sg.placed {
+                let mut missing = false;
+                for side in [1., -1.] {
+                    let axis = [side * sg.stop.angle.sin(), -side * sg.stop.angle.cos()];
+                    let pt = |d| [sg.track[0] + axis[0] * d, sg.track[1] + axis[1] * d];
+                    if !world.ready(sg.track[0], sg.track[1])
+                        || !world.ready(pt(16.)[0], pt(16.)[1])
+                    {
+                        missing = true;
+                        break;
+                    }
+                    let mut d = 2.2;
+                    while d < 16. && road(world, pt(d)) {
+                        d += 0.25;
+                    }
+                    if road(world, pt(d)) || blocked(world, pt(d)) {
+                        continue;
+                    }
+                    let kerb = d;
+                    d += 0.4;
+                    while d > kerb + 0.1 && (blocked(world, pt(d)) || road(world, pt(d))) {
+                        d -= 0.1;
+                    }
+                    sg.stop.point = pt(d);
+                    break;
+                }
+                sg.placed = !missing;
+            }
+            if sg.placed {
+                let s = sg.stop.clone();
+                self.admit_stop(s);
+            }
+        }
+        Ok(())
+    }
+    fn admit_standing(&mut self, s: Standing) {
+        if self.standing.len() < 64 {
+            self.standing.push(s)
+        } else {
+            self.overflow += 1
+        }
+    }
+    fn standing(
+        &mut self,
+        traffic: &NativeTraffic,
+        trams: Option<&native_tram_service::State>,
+        funicular: &native_funicular::State,
+    ) {
+        self.standing.clear();
+        for a in traffic.agents() {
+            let Some(run) = a.bus().filter(|r| !r.lost && r.dwell > 0.) else {
+                continue;
+            };
+            let c = &a.vehicle().car;
+            if !self.stops.iter().any(|s| {
+                s.key.kind == Kind::Bus && (s.point[0] - c.x).hypot(s.point[1] - c.y) < 30.
+            }) {
+                continue;
+            }
+            let size = c.dimensions();
+            let out = size.width / 2. + 0.35;
+            let ds: Vec<f64> = if size.length < 10. {
+                vec![size.length / 2. - 2.75, -size.length / 2. + 2.6]
+            } else {
+                vec![size.length / 2. - 1.35, 0.6, -3.8]
+            };
+            let doors = ds
+                .into_iter()
+                .map(|d| Door {
+                    point: [
+                        c.x + c.h.cos() * d + c.h.sin() * out,
+                        c.y + c.h.sin() * d - c.h.cos() * out,
+                    ],
+                    normal: [c.h.sin(), -c.h.cos()],
+                })
+                .collect();
+            self.admit_standing(Standing {
+                key: Vehicle::Bus(a.vehicle().id()),
+                kind: Kind::Bus,
+                reference: run.line.reference.clone(),
+                end: run.stop >= run.line.stops.len() - 1,
+                doors,
+                point: [c.x, c.y],
+                angle: c.h,
+                length: size.length,
+                station: None,
+            });
+        }
+        if let Some(t) = trams {
+            for v in t.service.actors() {
+                if v.dwell <= 0. {
+                    continue;
+                }
+                let l = t.service.line_for(v);
+                let front = l.at(v.station + sop_core::trams::HALF);
+                if !self.stops.iter().any(|s| {
+                    s.key.kind == Kind::Tram
+                        && (s.point[0] - front.x).hypot(s.point[1] - front.y) < 30.
+                }) {
+                    continue;
+                }
+                let h = l.halts.get(v.halt);
+                self.admit_standing(Standing {
+                    key: Vehicle::Tram(v.id),
+                    kind: Kind::Tram,
+                    reference: l.reference.clone(),
+                    end: h.is_some_and(|h| h.to.is_some() || h.name == l.headsign(v.station)),
+                    doors: v
+                        .parts
+                        .iter()
+                        .map(|p| Door {
+                            point: [p.x + p.angle.sin() * 1.6, p.y - p.angle.cos() * 1.6],
+                            normal: [p.angle.sin(), -p.angle.cos()],
+                        })
+                        .collect(),
+                    point: [front.x, front.y],
+                    angle: front.angle,
+                    length: 24.,
+                    station: None,
+                });
+            }
+        }
+        if let Some(f) = &funicular.prepared {
+            for c in &f.cars {
+                let p = funicular.owner.poses[c.id];
+                let Some(h) = p.stop else { continue };
+                if !p.open || !p.visible {
+                    continue;
+                }
+                let line = &f.metadata.lines[c.line];
+                let s = &line.spec;
+                let n = (s.length / 3.5).round().max(1.) as usize;
+                let mut doors = Vec::with_capacity(n * 2);
+                for k in 0..n {
+                    let a = -s.length / 2. + s.length * (k as f64 + 0.5) / n as f64;
+                    for side in [1., -1.] {
+                        let normal = [side * p.heading.sin(), -side * p.heading.cos()];
+                        doors.push(Door {
+                            point: [
+                                p.point[0] + p.heading.cos() * a + normal[0] * (s.width / 2. + 0.4),
+                                p.point[1] + p.heading.sin() * a + normal[1] * (s.width / 2. + 0.4),
+                            ],
+                            normal,
+                        });
+                    }
+                }
+                self.standing.push(Standing {
+                    key: Vehicle::Funicular(c.id),
+                    kind: Kind::Funicular,
+                    reference: s.name.clone(),
+                    end: h == 0 || h == line.stops.len() - 1,
+                    doors,
+                    point: p.point,
+                    angle: p.heading,
+                    length: s.length,
+                    station: Some(Key {
+                        kind: Kind::Funicular,
+                        id: c.line * 3 + h,
+                    }),
+                });
+            }
+        }
+    }
+    fn spots(s: &Stop, world: &impl Ground, r: &mut dyn FnMut() -> f64) -> Vec<Spot> {
+        let mut all = Vec::with_capacity(512);
+        let best = s.along[1] - 4.5;
+        for side in if s.both { &[1., -1.][..] } else { &[1.][..] } {
+            let mut a = s.along[0];
+            while a <= s.along[1] {
+                let mut o = s.out[0];
+                while o <= s.out[1] {
+                    let ja = a + (r() - 0.5) * 0.45;
+                    let jo = (o + (r() - 0.5) * 0.3) * side;
+                    let normal = [s.angle.sin() * side, -s.angle.cos() * side];
+                    let p = [
+                        s.point[0] + s.angle.cos() * ja + s.angle.sin() * jo,
+                        s.point[1] + s.angle.sin() * ja - s.angle.cos() * jo,
+                    ];
+                    if ja.hypot(jo) >= 0.6
+                        && !blocked(world, p)
+                        && !road(world, p)
+                        && !blocked(world, [p[0] + normal[0] * 0.4, p[1] + normal[1] * 0.4])
+                        && !blocked(
+                            world,
+                            [p[0] + s.angle.cos() * 0.35, p[1] + s.angle.sin() * 0.35],
+                        )
+                        && !blocked(
+                            world,
+                            [p[0] - s.angle.cos() * 0.35, p[1] - s.angle.sin() * 0.35],
+                        )
+                    {
+                        all.push(Spot {
+                            point: p,
+                            heading: s.angle
+                                + side * (std::f64::consts::FRAC_PI_2 + r() * 1.1 - 0.25),
+                            taken: false,
+                            score: (ja - best).abs() * 0.35 + jo.abs() * 0.5 + r() * 1.6,
+                        });
+                    }
+                    o += 0.9;
+                }
+                a += 1.05;
+            }
+        }
+        all.sort_by(|a, b| a.score.total_cmp(&b.score));
+        all.truncate(MAX_SPOTS);
+        all.shrink_to_fit();
+        all
+    }
+    fn bring(
+        &mut self,
+        q: &mut Queue,
+        world: &impl Ground,
+        crowd: &mut NativeCrowd,
+        r: &mut dyn FnMut() -> f64,
+        offscreen: &mut dyn FnMut(f64, f64) -> bool,
+        hidden: bool,
+    ) -> Result<bool> {
+        let before = q.waiters.len();
+        let si = q.spots.iter().position(|p| !p.taken);
+        if let Some(si) = si {
+            let spot = q.spots[si];
+            let mut people = [None; MAX_PEOPLE];
+            let mut len = 0;
+            for p in crowd.waiting_people() {
+                people[len] = Some(p);
+                len += 1;
+            }
+            let p = if hidden {
+                let mut found = None;
+                for _ in 0..40 {
+                    if len == 0 {
+                        break;
+                    }
+                    let p = people[(r() * len as f64) as usize].unwrap();
+                    if p.free && offscreen(p.point[0], p.point[1]) {
+                        found = Some(p);
+                        break;
+                    }
+                }
+                found
+            } else {
+                people
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| {
+                        p.free
+                            && (p.point[0] - spot.point[0]).hypot(p.point[1] - spot.point[1]) < 30.
+                            && clear(world, p.point, spot.point)
+                    })
+                    .min_by(|a, b| {
+                        (a.point[0] - spot.point[0])
+                            .hypot(a.point[1] - spot.point[1])
+                            .total_cmp(
+                                &(b.point[0] - spot.point[0]).hypot(b.point[1] - spot.point[1]),
+                            )
+                    })
+            };
+            if let Some(p) = p {
+                self.serial += 1;
+                let hold = Hold {
+                    serial: self.serial,
+                    x: spot.point[0],
+                    y: spot.point[1],
+                    heading: spot.heading,
+                };
+                if crowd.waiting_hold(p.id, hold, hidden)? {
+                    q.spots[si].taken = true;
+                    let reference = (r() * q.stop.refs.len() as f64) as usize;
+                    q.waiters.push(Waiter {
+                        id: p.id,
+                        serial: self.serial,
+                        spot: si,
+                        reference,
+                        since: self.clock,
+                        patience: 180. + r() * 420.,
+                        on: None,
+                    });
+                    self.event("acquired", q.stop.key.kind, p.id, None, q.stop.key, p.point);
+                }
+            }
+        }
+        Ok(q.waiters.len() > before)
+    }
+    fn wanted(
+        q: &Queue,
+        field: &Footfall,
+        world_clock: f64,
+        r: &mut dyn FnMut() -> f64,
+    ) -> Result<usize> {
+        if !q.stop.open {
+            return Ok(0);
+        }
+        let busy = field.at(q.stop.point[0], q.stop.point[1])?;
+        let demand = 0.15
+            + 0.85
+                * sop_core::traffic::road_load(world_clock)
+                    .unwrap_or(0.)
+                    .sqrt();
+        let n = (1.5 + 0.9 * q.stop.refs.len().saturating_sub(1) as f64)
+            * (0.6 + 6. * busy).clamp(0.6, 2.2)
+            * demand
+            * q.stop.many
+            * (0.6 + 0.8 * r());
+        Ok((n.round() as usize).min(10).min(q.spots.len()))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        dt: f64,
+        clock: f64,
+        world: &impl Ground,
+        graph: &WalkGraph,
+        crowd: &mut NativeCrowd,
+        traffic: &mut NativeTraffic,
+        mut trams: Option<&mut native_tram_service::State>,
+        funicular: &native_funicular::State,
+        field: &Footfall,
+        wardrobe: Wardrobe,
+        protected: usize,
+        r: &mut dyn FnMut() -> f64,
+        offscreen: &mut dyn FnMut(f64, f64) -> bool,
+        ready: &mut dyn FnMut(&crowd::Person) -> bool,
+    ) -> Result<()> {
+        ensure!(
+            dt.is_finite() && (0. ..=0.05).contains(&dt),
+            "stop waiting frame"
+        );
+        if dt == 0. {
+            return Ok(());
+        }
+        self.clock += dt;
+        self.frame += 1;
+        self.standing(traffic, trams.as_deref(), funicular);
+        if let Some(p) = &self.pending
+            && let Some(id) = crowd.waiting_spawn(
+                graph, world, p.point, p.normal, wardrobe, protected, r, ready,
+            )?
+        {
+            let p = self.pending.take().unwrap();
+            self.alighted[p.kind.index()] += 1;
+            self.event("alighted", p.kind, id, Some(p.vehicle), p.stop, p.point);
+        }
+        for si in 0..self.stops.len() {
+            let s = &self.stops[si];
+            if let Some(q) = self.queues.iter_mut().find(|q| q.stop.key == s.key) {
+                q.stop.open = s.open;
+                q.seen = self.frame;
+                continue;
+            }
+            if self.queues.len() == MAX_QUEUES {
+                self.overflow += 1;
+                continue;
+            }
+            let mut q = Queue {
+                stop: s.clone(),
+                spots: Self::spots(s, world, r),
+                waiters: Vec::with_capacity(MAX_PEOPLE),
+                want: 0,
+                want_at: 0.,
+                next: 0.,
+                seen: self.frame,
+                at: None,
+                arrived: 0.,
+                leaving: 0,
+                leave_at: 0.,
+            };
+            q.want = Self::wanted(&q, field, clock, r)?;
+            q.want_at = self.clock
+                + if q.spots.is_empty() {
+                    2.
+                } else {
+                    20. + r() * 20.
+                };
+            while q.waiters.len() < q.want
+                && self.bring(&mut q, world, crowd, r, offscreen, true)?
+            {}
+            self.queues.push(q);
+        }
+        let mut qi = 0;
+        while qi < self.queues.len() {
+            let mut q = self.queues.remove(qi);
+            let current = q.seen == self.frame;
+            let mut wi = 0;
+            while wi < q.waiters.len() {
+                let x = &q.waiters[wi];
+                let valid = crowd.waiting_people().any(|p| {
+                    p.id == x.id
+                        && p.state == crowd::State::Hold
+                        && p.hold.is_some_and(|h| h.serial == x.serial)
+                });
+                if !valid {
+                    q.spots[x.spot].taken = false;
+                    q.waiters.remove(wi);
+                } else {
+                    wi += 1;
+                }
+            }
+            if !current {
+                for x in q.waiters.drain(..) {
+                    let p = crowd.waiting_people().find(|p| p.id == x.id);
+                    if let Some(p) = p
+                        && crowd.waiting_release(
+                            graph,
+                            world,
+                            x.id,
+                            x.serial,
+                            offscreen(p.point[0], p.point[1]),
+                            r,
+                        )?
+                    {
+                        self.released += 1;
+                        self.event("released", q.stop.key.kind, x.id, x.on, q.stop.key, p.point);
+                    }
+                }
+                continue;
+            }
+            let at = self.standing.iter().find(|a| {
+                if a.kind != q.stop.key.kind {
+                    return false;
+                }
+                if a.kind == Kind::Funicular {
+                    return a.station == Some(q.stop.key)
+                        && (a.point[0] - q.stop.point[0]).hypot(a.point[1] - q.stop.point[1])
+                            < 12.;
+                }
+                let dx = q.stop.point[0] - a.point[0];
+                let dy = q.stop.point[1] - a.point[1];
+                (a.angle - q.stop.angle).cos() > 0.7
+                    && (dx * a.angle.cos() + dy * a.angle.sin()).abs()
+                        < if a.kind == Kind::Bus {
+                            a.length / 2. + 8.
+                        } else {
+                            12.
+                        }
+                    && (dx * a.angle.sin() - dy * a.angle.cos()).abs()
+                        < if a.kind == Kind::Bus { 8. } else { 6. }
+            });
+            if at.map(|a| a.key) != q.at {
+                for x in &mut q.waiters {
+                    if x.on.take().is_some() {
+                        let s = q.spots[x.spot];
+                        crowd.waiting_move(
+                            x.id,
+                            Hold {
+                                serial: x.serial,
+                                x: s.point[0],
+                                y: s.point[1],
+                                heading: s.heading,
+                            },
+                        )?;
+                    }
+                }
+                q.arrived = self.clock;
+                q.leaving = 0;
+                if let Some(a) = at {
+                    if !offscreen(q.stop.point[0], q.stop.point[1]) {
+                        let n = if a.end {
+                            3. + r() * 6.
+                        } else {
+                            (0.4 + r() * 1.8)
+                                * (1. + 8. * field.at(q.stop.point[0], q.stop.point[1])?)
+                                * (0.4
+                                    + 0.15
+                                    + 0.85
+                                        * sop_core::traffic::road_load(clock).unwrap_or(0.).sqrt())
+                        };
+                        q.leaving = (n.floor() as usize).min(if a.end { 9 } else { 6 });
+                    }
+                    q.leave_at = self.clock + 0.6;
+                    for x in &mut q.waiters {
+                        if !a.reference.is_empty() && q.stop.refs[x.reference] == a.reference {
+                            x.on = Some(a.key);
+                        }
+                    }
+                }
+            }
+            q.at = at.map(|a| a.key);
+            if let Some(a) = at {
+                if q.leaving > 0 && self.clock > q.leave_at && !crowd.waiting_available(protected) {
+                    self.capacity_refusals += 1;
+                }
+                if q.leaving > 0
+                    && self.clock > q.leave_at
+                    && self.pending.is_none()
+                    && crowd.waiting_available(protected)
+                {
+                    let mut d = a.doors[(r() * a.doors.len() as f64) as usize];
+                    for _ in 0..6 {
+                        if !blocked(
+                            world,
+                            [
+                                d.point[0] + d.normal[0] * 0.8,
+                                d.point[1] + d.normal[1] * 0.8,
+                            ],
+                        ) {
+                            break;
+                        }
+                        d = a.doors[(r() * a.doors.len() as f64) as usize];
+                    }
+                    if !blocked(
+                        world,
+                        [
+                            d.point[0] + d.normal[0] * 0.8,
+                            d.point[1] + d.normal[1] * 0.8,
+                        ],
+                    ) {
+                        let key = a.key;
+                        let kind = a.kind;
+                        if let Some(id) = crowd.waiting_spawn(
+                            graph, world, d.point, d.normal, wardrobe, protected, r, ready,
+                        )? {
+                            self.alighted[kind.index()] += 1;
+                            self.sequence += 1;
+                            if self.events.len() == MAX_EVENTS {
+                                self.events.pop_front();
+                            }
+                            self.events.push_back(Event {
+                                sequence: self.sequence,
+                                action: "alighted",
+                                kind,
+                                person: id,
+                                vehicle: Some(key),
+                                stop: q.stop.key,
+                                point: d.point,
+                            });
+                        } else {
+                            self.pending = Some(Pending {
+                                point: d.point,
+                                normal: d.normal,
+                                kind,
+                                vehicle: key,
+                                stop: q.stop.key,
+                            });
+                        }
+                    }
+                    q.leaving -= 1;
+                    q.leave_at = self.clock + 0.5 + r() * 0.7;
+                }
+                let mut boarding = false;
+                let mut wi = 0;
+                while wi < q.waiters.len() {
+                    let x = &q.waiters[wi];
+                    if x.on != Some(a.key) {
+                        wi += 1;
+                        continue;
+                    }
+                    let Some(p) = crowd.waiting_people().find(|p| p.id == x.id) else {
+                        wi += 1;
+                        continue;
+                    };
+                    let d = a
+                        .doors
+                        .iter()
+                        .min_by(|a, b| {
+                            (a.point[0] - p.point[0])
+                                .hypot(a.point[1] - p.point[1])
+                                .total_cmp(
+                                    &(b.point[0] - p.point[0]).hypot(b.point[1] - p.point[1]),
+                                )
+                        })
+                        .unwrap();
+                    let distance = (d.point[0] - p.point[0]).hypot(d.point[1] - p.point[1]);
+                    if distance < 0.6 {
+                        let x = q.waiters.remove(wi);
+                        q.spots[x.spot].taken = false;
+                        ensure!(crowd.retire(x.id), "boarded real crowd identity");
+                        self.boarded[a.kind.index()] += 1;
+                        let event = Event {
+                            sequence: self.sequence + 1,
+                            action: "boarded",
+                            kind: a.kind,
+                            person: x.id,
+                            vehicle: Some(a.key),
+                            stop: q.stop.key,
+                            point: p.point,
+                        };
+                        self.sequence += 1;
+                        if self.events.len() == MAX_EVENTS {
+                            self.events.pop_front();
+                        }
+                        self.events.push_back(event);
+                        continue;
+                    }
+                    crowd.waiting_move(
+                        x.id,
+                        Hold {
+                            serial: x.serial,
+                            x: d.point[0],
+                            y: d.point[1],
+                            heading: (-d.normal[1]).atan2(-d.normal[0]),
+                        },
+                    )?;
+                    boarding = true;
+                    wi += 1;
+                }
+                if (boarding || q.leaving > 0) && self.clock - q.arrived < 25. {
+                    match a.key {
+                        Vehicle::Bus(id) => traffic.hold_waiting_bus(id)?,
+                        Vehicle::Tram(id) => {
+                            if let Some(v) =
+                                trams.as_deref_mut().and_then(|t| t.service.actor_mut(id))
+                            {
+                                v.dwell = v.dwell.max(2.);
+                            }
+                        }
+                        Vehicle::Funicular(_) => {}
+                    }
+                }
+            }
+            if self.clock > q.want_at {
+                if q.spots.is_empty() {
+                    q.spots = Self::spots(&q.stop, world, r)
+                }
+                q.want = Self::wanted(&q, field, clock, r)?;
+                q.want_at = self.clock
+                    + if q.spots.is_empty() {
+                        2.
+                    } else {
+                        20. + r() * 20.
+                    };
+            }
+            if q.waiters.len() < q.want && self.clock > q.next {
+                let hidden = offscreen(q.stop.point[0], q.stop.point[1]);
+                self.bring(&mut q, world, crowd, r, offscreen, hidden)?;
+                q.next = self.clock + if hidden { 0.5 } else { 6. + r() * 14. };
+            }
+            if let Some(wi) = q
+                .waiters
+                .iter()
+                .position(|x| x.on.is_none() && (!q.stop.open || self.clock - x.since > x.patience))
+            {
+                let x = q.waiters.remove(wi);
+                q.spots[x.spot].taken = false;
+                let person = crowd.waiting_people().find(|p| p.id == x.id);
+                if let Some(p) = person
+                    && crowd.waiting_release(
+                        graph,
+                        world,
+                        x.id,
+                        x.serial,
+                        offscreen(p.point[0], p.point[1]),
+                        r,
+                    )?
+                {
+                    self.released += 1;
+                    self.event("released", q.stop.key.kind, x.id, None, q.stop.key, p.point);
+                }
+            }
+            self.queues.insert(qi, q);
+            qi += 1;
+        }
+        Ok(())
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_bus_tram_driving"]})
+    }
+}

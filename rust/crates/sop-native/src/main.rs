@@ -148,6 +148,7 @@ mod native_stop_placement;
 mod native_stop_view;
 mod native_stop_bank;
 mod native_stop_bank_io;
+mod native_stop_waiting;
 mod native_funicular;
 mod native_funicular_passenger;
 mod native_stream_wires;
@@ -286,6 +287,9 @@ struct Options {
     /// Actual Petřín and NH funicular passenger services, one common transit clock.
     #[arg(long,requires_all=["police","funicular_model_cache","source_atmosphere"])]
     funiculars:bool,
+    /// Real stop queues on the existing bounded civilian/identity owner.
+    #[arg(long, requires_all=["crowd","police"])]
+    stop_waiting:bool,
     #[arg(long,requires="funiculars")]
     funicular_model_cache:Option<PathBuf>,
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
@@ -753,6 +757,7 @@ struct App {
     stop_sign_source: Option<Arc<sop_world::models::stop_signs::PreparedStopSigns>>,
     stop_bank:native_stop_bank_io::State,
     funicular:native_funicular::State,
+    stop_waiting:native_stop_waiting::State,
     city_traffic: Option<native_traffic::NativeTraffic>,
     traffic_signals: native_signals_io::State,
     city_motion: Option<(
@@ -1992,6 +1997,7 @@ impl App {
         self.departures.reset_scene();
         self.stop_bank.reset_scene();
         self.funicular.reset_scene(epoch);
+        self.stop_waiting.reset_scene(epoch);
         if let Some(metro) = &mut self.metro
             && let Err(error) = metro.reset_scene()
         { self.metro_error = Some(format!("{error:#}")); }
@@ -2067,6 +2073,7 @@ impl App {
         self.follow_error = None;
         self.tram_service.rebind(next_epoch);
         self.bus_service.rebind(next_epoch);
+        self.funicular.epoch=next_epoch;self.stop_waiting.rebind(next_epoch);
         self.scene_epoch = next_epoch;
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
@@ -3053,6 +3060,7 @@ impl App {
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
             inspector.update_with_transit(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,self.tram_service.active()||self.bus_service.active(),self.tram_service.active()||self.bus_service.active()||self.funicular.active(),false)?;self.police.inspector_updated=true;
         }
+        if self.options.stop_waiting&&let Some(c)=&mut self.city_crowd{c.waiting_traffic_snapshot(&world,traffic);}
         let civilian_people:&[native_traffic::PersonObstacle]=self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic());
         let people=if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;
         if let Some(i)=&self.police.inspector&&let (Some(id),Some(p))=(i.id(),i.core.person.as_ref()){
@@ -3173,6 +3181,13 @@ impl App {
         self.funicular.step(bodies.game_mut(),&world,self.progress.clock.t);
         if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
         if let Some(bus)=&self.bus_service.owner&&bus.active()&&!bus.ride.lost(traffic.core_traffic())?{let seat=bus.ride.seat(traffic.core_traffic())?;let game=bodies.game_mut();[game.walker.x,game.walker.y]=seat.position;game.walker.h=seat.heading;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.position[0],seat.position[1]);}
+        if self.options.stop_waiting && initialized && receipt.updated && let (Some(crowd),Some(prepared))=(&mut self.city_crowd,&self.metro_trip.prepared) {
+            let field=prepared.footfall.field(stream.index(),&stream.navigation.walk)?;
+            self.stop_waiting.discover(self.scene_epoch,&stream.navigation.walk,&world,[camera.eye[0],-camera.eye[2]],self.departures.prepared.as_ref(),self.tram_service.owner.as_ref(),&self.funicular)?;
+            let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("stop waiting rider obligations")?;
+            let result=self.stop_waiting.update(dt,self.progress.clock.t,&world,&stream.navigation.walk,crowd,traffic,self.tram_service.owner.as_mut(),&self.funicular,field,wardrobe,protected,&mut random,&mut offscreen,&mut |p|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready);
+            if let Err(e)=&result{self.stop_waiting.error=Some(format!("{e:#}"));}result?;
+        }
         if let Some(crowd) = &mut self.city_crowd {
             crowd.update_owned_before_contacts(
                 &stream.navigation.walk,
@@ -4828,6 +4843,7 @@ impl App {
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
         record["funicular"]=self.funicular_status();
+        record["stop_waiting"]=self.stop_waiting.status();record["stop_waiting"]["requested"]=self.options.stop_waiting.into();
         record["player_vehicle"] = self.player_vehicle_status();
         record["minimap"] = self.minimap_status();
         record["hud"] =
@@ -6715,6 +6731,7 @@ impl App {
             value["cycles"] = self.cycle_status();
             value["departures"] = self.departures_status();
             value["funicular"]=self.funicular_status();
+            value["stop_waiting"]=self.stop_waiting.status();value["stop_waiting"]["requested"]=self.options.stop_waiting.into();
             value["player_vehicle"] = self.player_vehicle_status();
             value["minimap"] = self.minimap_status();value["satnav"]=self.satnav.status();value["navigation_map"]=self.navigation_map_status();value["navigation_line"]=self.navigation_line.status();value["navigation_line"]["error"]=serde_json::json!(self.navigation_line_error);value["navigation_line"]["render"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.navigation_route_status()));
             value["hud"] = self.gpu.as_ref().map(|g|serde_json::json!({"state":g.renderer.hud_status(),"cpu_bytes":g.renderer.retained_hud_cpu_bytes()})).into();
@@ -9269,6 +9286,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         stop_sign_source: None,
         stop_bank:Default::default(),
         funicular:Default::default(),
+        stop_waiting:Default::default(),
         city_traffic: None,
         traffic_signals: Default::default(),
         city_motion: None,
