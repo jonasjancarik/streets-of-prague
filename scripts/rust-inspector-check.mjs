@@ -40,7 +40,7 @@ export async function observeInspector(c,{data,index,approachCheckpoint=null,act
     s=await call({op:'status'});assert.equal(inspector(s).phase,'chase','Source timeout payment is not actor/run acceptance');actor=structuredClone(inspector(s).person);assert(actor?.id&&actor.look?.hex?.length===4&&actor.look.hex.every(Number.isInteger));assert.equal(s.progress.money,before.money);assert(!s.crowd?.state?.poses?.some(p=>key(p.id)===key(actor.id)),'independent inspector reused a civilian lease');
     const priorPause=s.game.paused;s=await call({op:'pause',value:true});
     try{
-      assert(s.game.paused);assert.equal(s.pause_menu.open,false,'actor picture must not open the pause MENU');
+      assert(s.game.paused);assert.equal(s.pause_menu.state.open,false,'actor picture must not open the pause MENU');
       await shot('inspector-person-third','third',{settle:0});s=await call({op:'status'});detailedInspector(s,actor);
       await shot('inspector-person-top','overhead',{settle:0});
       s=await call({op:'view',view:'eye'});const eyeUntil=Date.now()+5000;
@@ -48,7 +48,7 @@ export async function observeInspector(c,{data,index,approachCheckpoint=null,act
       const p=inspector(s).person,e=s.camera.eye,dx=p.point[0]-e[0],dz=-p.point[1]-e[2],d=Math.hypot(dx,dz);assert(Number.isFinite(p.gz)&&d>.1);
       await call({op:'orbit',yaw:wrap(Math.atan2(-dz,dx)-s.game.walker.h),pitch:Math.max(-1.2,Math.min(.6,Math.atan2(p.gz+1-e[1],d)))});
       await shot('inspector-person-eye','eye',{settle:0,retainOrbit:true});s=await call({op:'status'});detailedInspector(s,actor);
-      assert.equal(s.pause_menu.open,false);assert.equal(s.progress.money,before.money);
+      assert.equal(s.pause_menu.state.open,false);assert.equal(s.progress.money,before.money);
     }finally{s=await call({op:'pause',value:priorPause});}
 
     for(let n=0;n<1800&&inspector(s).fines===decision.fines;n++)s=await step({},1);assert.equal(inspector(s).fines,decision.fines+1,'actual inspector did not catch/pay; no synthetic reward or fine');assert.equal(key(inspector(s).person?.id),key(actor.id),'payment replaced the genuine inspector');
@@ -56,5 +56,5 @@ export async function observeInspector(c,{data,index,approachCheckpoint=null,act
   const paid=Math.min(1200,before.money);assert.equal(s.progress.money,before.money-paid);assert.equal(inspector(s).fines,decision.fines+1);assert.equal(inspector(s).last_paid,paid);assert.equal(inspector(s).owed,0);mark('inspector-actual-fine',s);await shot('inspector-fine','third',{settle:0});
   return{completed:true,branch:action,expected_money:before.money-paid,trips,approach:approached,decision,actor,walk,final:structuredClone(inspector(s)),called_observed:inspector(s).called,escalation_qualified:false,arrest_qualified:false};
 }
-export function detailedInspector(s,actor){const view=s.crowd?.visual?.inspector,render=s.crowd?.render;assert.equal(view?.role,'canonical_civilian_inspector');assert.equal(key(view.id),key(actor.id));assert.deepEqual(view.look,actor.look);assert(view.visible&&view.cpu_bytes>0&&view.extra_gameplay_random_draws===0);assert(render?.capacity>=3&&render.ids.includes(view.encoded),'same full inspector ID must be in the actual detailed GPU cohort');assert.equal(s.pause_menu.open,false);}
+export function detailedInspector(s,actor){const view=s.crowd?.visual?.inspector,render=s.crowd?.render;assert.equal(view?.role,'canonical_civilian_inspector');assert.equal(key(view.id),key(actor.id));assert.deepEqual(view.look,actor.look);assert(view.visible&&view.cpu_bytes>0&&view.extra_gameplay_random_draws===0);assert(render?.capacity>=3&&render.ids.includes(view.encoded),'same full inspector ID must be in the actual detailed GPU cohort');assert.equal(s.pause_menu.state.open,false);}
 export async function selfTest(){const i={profile:'native_known_metro_street_inspector',epoch:7,fault:null},s={police:{requested:true,initialized:true,assets_ready:true,gpu_ready:true,error:null,gpu_error:null,runtime:{fault:null},inspector:i},pause_menu:{scene_epoch:7}};assert.equal(inspector(s),i);assert.throws(()=>detailedInspector(s,{id:{slot:0,generation:1},look:{hex:[1,2,3,4],sleeves:true}}));assert.throws(()=>inspector({...s,police:{...s.police,inspector:{...i,epoch:6}}}));assert.throws(()=>inspector({...s,police:{...s.police,gpu_ready:false}}));}
