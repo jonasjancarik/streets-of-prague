@@ -1,0 +1,463 @@
+//! Actual N/pointer map choice; no actor, route query side effects or clock.
+use crate::{native_minimap, navigation::Navigation};
+use anyhow::{Context, Result, ensure};
+use sop_app::persistence::preferences::Lang;
+use sop_core::{network::GraphMemory, satnav::Goal};
+use sop_render::{
+    minimap::Segment,
+    navigation_map::{Frame, Picture},
+};
+use sop_world::{
+    MapIndex,
+    geo::LocalProjection,
+    streaming::{Coverage, NearbyTiles},
+};
+use std::{mem::size_of, sync::Arc};
+const BYTES: usize = 4 * 1024 * 1024;
+pub use sop_app::mvp::MapAction as Action;
+#[derive(serde::Deserialize)]
+struct Outline {
+    rings: Vec<Vec<f64>>,
+}
+impl Outline {
+    fn contains(&self, [lon, lat]: [f64; 2]) -> bool {
+        let mut odd = false;
+        for r in &self.rings {
+            let mut j = r.len() - 2;
+            for i in (0..r.len()).step_by(2) {
+                if (r[i + 1] > lat) != (r[j + 1] > lat)
+                    && lon < r[i] + (r[j] - r[i]) * (lat - r[i + 1]) / (r[j + 1] - r[i + 1])
+                {
+                    odd = !odd;
+                }
+                j = i;
+            }
+        }
+        odd
+    }
+}
+struct Prepared {
+    index: Arc<MapIndex>,
+    projection: LocalProjection,
+    city: Outline,
+    outline: Vec<Segment>,
+    roads: native_minimap::State,
+    nearby: NearbyTiles,
+    _memory: GraphMemory,
+}
+impl Prepared {
+    fn new(index: &Arc<MapIndex>, nav: &Navigation) -> Result<Self> {
+        let memory = nav.drive.budget().reserve_memory(BYTES)?;
+        let projection =
+            LocalProjection::new(index.bbox_wgs84.context("map projection unavailable")?)?;
+        let raw = include_bytes!("../../../../src/prague.json");
+        ensure!(raw.len() <= 64 * 1024, "city outline encoded limit");
+        let city: Outline = serde_json::from_slice(raw)?;
+        let count: usize = city.rings.iter().map(Vec::len).sum();
+        ensure!(
+            city.rings.len() <= 32
+                && count <= 8192
+                && city
+                    .rings
+                    .iter()
+                    .all(|r| r.len() >= 6 && r.len() % 2 == 0 && r.iter().all(|n| n.is_finite())),
+            "city outline limit"
+        );
+        let mut outline = Vec::new();
+        outline.try_reserve_exact(count / 2)?;
+        for r in &city.rings {
+            for i in (0..r.len()).step_by(2) {
+                let j = (i + 2) % r.len();
+                let a = projection.to_local(r[i], r[i + 1])?;
+                let b = projection.to_local(r[j], r[j + 1])?;
+                outline.push(Segment {
+                    a: a.map(|v| v as f32),
+                    b: b.map(|v| v as f32),
+                });
+            }
+        }
+        let p = Self {
+            index: index.clone(),
+            projection,
+            city,
+            outline,
+            roads: native_minimap::State::new()?,
+            nearby: NearbyTiles::new(4096)?,
+            _memory: memory,
+        };
+        ensure!(
+            p.retained_bytes() + 4096 <= BYTES,
+            "map retained byte allowance"
+        );
+        Ok(p)
+    }
+    fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.roads.retained_bytes()
+            + self.nearby.retained_bytes()
+            + self.outline.capacity() * size_of::<Segment>()
+            + self.city.rings.capacity() * size_of::<Vec<f64>>()
+            + self
+                .city
+                .rings
+                .iter()
+                .map(|r| r.capacity() * 8)
+                .sum::<usize>()
+    }
+}
+#[derive(Default)]
+pub struct State {
+    prepared: Option<Prepared>,
+    active: bool,
+    was_paused: bool,
+    centre: [f64; 2],
+    half_height: f64,
+    selected: Option<Goal>,
+    pending_point: Option<[f64; 2]>,
+    frame: Option<Frame>,
+    revision: Option<u64>,
+    dirty: bool,
+    note: Option<&'static str>,
+    rows: [String; 8],
+}
+pub struct Outcome {
+    pub goal: Option<Goal>,
+    pub clear: bool,
+    pub closed: bool,
+}
+impl State {
+    pub fn active(&self) -> bool {
+        self.active
+    }
+    pub fn interest(&self) -> Option<[f64; 2]> {
+        self.active
+            .then_some(self.pending_point.unwrap_or(self.centre))
+    }
+    pub fn was_paused(&self) -> bool {
+        self.was_paused
+    }
+    pub fn reset(&mut self) {
+        *self = Default::default();
+    }
+    pub fn open(
+        &mut self,
+        index: &Arc<MapIndex>,
+        nav: &Navigation,
+        me: [f64; 2],
+        current: Option<&Goal>,
+        paused: bool,
+    ) -> Result<()> {
+        ensure!(!self.active, "map already open");
+        ensure!(me.into_iter().all(f64::is_finite), "map actor point");
+        if !self
+            .prepared
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(&p.index, index))
+        {
+            self.prepared = Some(Prepared::new(index, nav)?);
+        }
+        for row in &mut self.rows {
+            if row.capacity() < 256 {
+                row.try_reserve_exact(256 - row.len())?;
+            }
+        }
+        self.centre = me;
+        self.half_height = 560.;
+        self.selected = current.cloned();
+        self.pending_point = None;
+        self.was_paused = paused;
+        self.active = true;
+        self.frame = None;
+        self.revision = None;
+        self.dirty = true;
+        self.note = None;
+        Ok(())
+    }
+    pub fn action(&mut self, action: Action) -> Result<Outcome> {
+        ensure!(self.active, "map is closed");
+        let mut out = Outcome {
+            goal: None,
+            clear: false,
+            closed: false,
+        };
+        match action {
+            Action::Open => {}
+            Action::Close => out.closed = true,
+            Action::Confirm => {
+                if self.selected.is_some() {
+                    out.goal = self.selected.take();
+                    out.closed = true;
+                } else {
+                    self.note = Some(if self.pending_point.is_some() {
+                        "loading"
+                    } else {
+                        "pick"
+                    });
+                }
+            }
+            Action::Stop => {
+                out.clear = true;
+                out.closed = true;
+            }
+            Action::Left => self.centre[0] -= self.half_height * 0.2,
+            Action::Right => self.centre[0] += self.half_height * 0.2,
+            Action::Up => self.centre[1] += self.half_height * 0.2,
+            Action::Down => self.centre[1] -= self.half_height * 0.2,
+            Action::ZoomIn => self.half_height = (self.half_height / 1.5).max(80.),
+            Action::ZoomOut => self.half_height = (self.half_height * 1.5).min(3000.),
+        }
+        let index = &self.prepared.as_ref().unwrap().index;
+        for k in 0..2 {
+            self.centre[k] =
+                self.centre[k].clamp(-index.origin[k], index.size[k] - index.origin[k]);
+        }
+        if out.closed {
+            self.active = false;
+            self.frame = None;
+        } else {
+            self.dirty = true;
+        }
+        Ok(out)
+    }
+    pub fn pointer(
+        &mut self,
+        pixel: [f64; 2],
+        coverage: &Coverage,
+        nav: &Navigation,
+        lang: Lang,
+    ) -> Result<bool> {
+        ensure!(self.active, "map is closed");
+        let Some(frame) = self.frame else {
+            return Ok(false);
+        };
+        let Some(point) = frame.point(pixel)? else {
+            return Ok(false);
+        };
+        let p = self.prepared.as_ref().unwrap();
+        let geo = p.projection.to_lon_lat(point[0], point[1])?;
+        if !p.city.contains(geo) || coverage.at(point).is_none() {
+            self.note = Some("outside");
+            return Ok(false);
+        }
+        self.pending_point = Some(point);
+        self.selected = None;
+        let selected = self.resolve_pick(nav, coverage, lang)?;
+        self.dirty = true;
+        Ok(selected)
+    }
+    fn resolve_pick(&mut self, nav: &Navigation, coverage: &Coverage, lang: Lang) -> Result<bool> {
+        let Some(point) = self.pending_point else {
+            return Ok(false);
+        };
+        let p = self.prepared.as_mut().unwrap();
+        let (mut edges, mut work) = (0usize, 0usize);
+        let mut best = 35.;
+        let mut name = [0u8; 256];
+        let mut len = 0;
+        let known = nav.minimap_edges(coverage, point, 35., &mut p.nearby, |edge| {
+            edges += 1;
+            work += edge.raw().pts.len();
+            ensure!(edges <= 16384 && work <= 131072, "map name query limit");
+            if let Some(label) = edge.raw().name.as_deref().filter(|n| !n.is_empty()) {
+                ensure!(label.len() <= 256, "map street-name length");
+                for pair in edge.raw().pts.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let d2 = dx * dx + dy * dy;
+                    let t = if d2 == 0. {
+                        0.
+                    } else {
+                        ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / d2
+                    }
+                    .clamp(0., 1.);
+                    let d = (point[0] - a[0] - dx * t).hypot(point[1] - a[1] - dy * t);
+                    if d < best {
+                        best = d;
+                        len = label.len();
+                        name[..len].copy_from_slice(label.as_bytes());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        if known.missing_tiles != 0 || known.known_tiles == 0 {
+            self.note = Some("loading");
+            return Ok(false);
+        }
+        let label = if len == 0 {
+            if lang == Lang::Cs {
+                "Místo v Praze"
+            } else {
+                "A spot in Prague"
+            }
+        } else {
+            std::str::from_utf8(&name[..len])?
+        };
+        self.selected = Some(Goal::new(point, label.to_owned())?);
+        self.pending_point = None;
+        self.note = None;
+        Ok(true)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        owner: u64,
+        nav: &Navigation,
+        coverage: &Coverage,
+        me: [f64; 2],
+        heading: f64,
+        width: u32,
+        height: u32,
+        dpr: f32,
+        lang: Lang,
+    ) -> Result<()> {
+        if !self.active {
+            return Ok(());
+        }
+        if self.pending_point.is_some() && self.revision != Some(nav.revision()) {
+            self.resolve_pick(nav, coverage, lang)?;
+        }
+        let p = self.prepared.as_mut().context("map owner absent")?;
+        if self.dirty || self.revision != Some(nav.revision()) {
+            p.roads.reset_scene();
+            let radius = (self.half_height * 1.5).min(5000.);
+            p.roads.update(
+                1. / 12.,
+                true,
+                native_minimap::Actor {
+                    x: self.centre[0],
+                    y: self.centre[1],
+                    h: 0.,
+                },
+                nav.drive.count(),
+                dpr,
+                |centre, _, builder| {
+                    nav.minimap_edges(coverage, centre, radius, &mut p.nearby, |edge| {
+                        builder.add(edge)
+                    })
+                },
+            )?;
+            self.revision = Some(nav.revision());
+            self.dirty = false;
+        }
+        let offset = p.roads.frame(width, height).map_or([0.; 2], |f| f.offset);
+        self.frame = Some(
+            Frame {
+                owner,
+                width,
+                height,
+                dpr: dpr.clamp(0.5, 2.),
+                centre: self.centre,
+                half_height: self.half_height,
+                road_centre: [
+                    self.centre[0] - f64::from(offset[0]),
+                    self.centre[1] - f64::from(offset[1]),
+                ],
+                me,
+                heading,
+                selected: self
+                    .selected
+                    .as_ref()
+                    .map(Goal::point)
+                    .or(self.pending_point),
+            }
+            .validate()?,
+        );
+        Ok(())
+    }
+    pub fn picture(&self) -> Option<Picture<'_>> {
+        let p = self.prepared.as_ref()?;
+        Some(Picture {
+            frame: self.frame?,
+            roads: p.roads.layer().unwrap_or(sop_render::minimap::Layer {
+                revision: 0,
+                segments: &[],
+                ends: [0; 3],
+            }),
+            outline: &p.outline,
+        })
+    }
+
+    pub fn rows(&mut self, lang: Lang, walking: bool) -> &[String; 8] {
+        let cs = lang == Lang::Cs;
+        for r in &mut self.rows {
+            r.clear();
+        }
+        let write = |r: &mut String, s: &str| {
+            for c in s.chars().take(64) {
+                r.push(c);
+            }
+        };
+        write(
+            &mut self.rows[0],
+            if cs {
+                "MAPA A NAVIGACE"
+            } else {
+                "MAP AND DIRECTIONS"
+            },
+        );
+        write(
+            &mut self.rows[1],
+            if walking {
+                if cs {
+                    "Kam chcete dojít?"
+                } else {
+                    "Where do you want to walk?"
+                }
+            } else if cs {
+                "Kam chcete jet?"
+            } else {
+                "Where do you want to drive?"
+            },
+        );
+        if let Some(g) = &self.selected {
+            write(&mut self.rows[2], g.name());
+        }
+        write(
+            &mut self.rows[3],
+            match self.note {
+                Some("loading") => {
+                    if cs {
+                        "Načítání ulic…"
+                    } else {
+                        "Loading streets…"
+                    }
+                }
+                Some("outside") => {
+                    if cs {
+                        "Vyberte místo uvnitř Prahy."
+                    } else {
+                        "Pick a spot inside Prague."
+                    }
+                }
+                _ => {
+                    if cs {
+                        "Kliknutím vyberete místo."
+                    } else {
+                        "Click a street to choose a destination."
+                    }
+                }
+            },
+        );
+        write(
+            &mut self.rows[4],
+            if cs {
+                "ENTER POTVRDIT  K UKONČIT NAVIGACI  ESC ZPĚT"
+            } else {
+                "ENTER CONFIRM  K STOP NAVIGATING  ESC BACK"
+            },
+        );
+        write(
+            &mut self.rows[5],
+            if cs {
+                "ŠIPKY POSUN  +/- NEBO KOLEČKO PŘIBLÍŽENÍ"
+            } else {
+                "ARROWS PAN  +/- OR WHEEL ZOOM"
+            },
+        );
+        &self.rows
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":false})
+    }
+}

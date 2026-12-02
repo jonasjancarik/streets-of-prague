@@ -45,7 +45,7 @@ fn over(base:vec4<f32>,rgb:vec3<f32>,alpha:f32)->vec4<f32> {
 fn linear_colour(c:vec3<f32>)->vec3<f32> {
     return select(c/12.92,pow((c+.055)/1.055,vec3(2.4)),c>vec3(.04045));
 }
-@fragment fn panel_fragment(in:PanelOut)->@location(0) vec4<f32> {
+fn picture(in:PanelOut,marks_only:bool,background_only:bool)->vec4<f32> {
     let dpr=panel.extent.z;
     let size=panel.extent.w/3.;
     let centre=vec2(panel.extent.x-12.*dpr-size*.5,58.*dpr+size*.5);
@@ -62,15 +62,17 @@ fn linear_colour(c:vec3<f32>)->vec3<f32> {
     let b=textureSampleLevel(mid,filtered,uv,0.).r*.55;
     let c=textureSampleLevel(wide,filtered,uv,0.).r*.55;
     map_colour=over(map_colour,paper,a);map_colour=over(map_colour,paper,b);map_colour=over(map_colour,paper,c);
-    if(panel.goal.z>0.) {
+    if(marks_only){colour=vec4(0.);map_colour=vec4(0.);}
+    if(!background_only&&panel.goal.z>0.) {
         // Source job goal: north-up, beyond-map targets wait at the edge.
         var goal=vec2(panel.goal.x,-panel.goal.y)*scale;
         let d=length(goal);let edge=size*.5-7.*dpr;
         if(d>edge) {goal*=edge/d;}
         let signed_goal=length(p-goal)-5.*dpr;
-        map_colour=over(map_colour,vec3(94.,230.,168.)/255.,clamp(-signed_goal+.5,0.,1.));
+        map_colour=over(map_colour,select(vec3(108.,196.,255.),vec3(94.,230.,168.),panel.goal.w>0.)/255.,clamp(-signed_goal+.5,0.,1.));
         map_colour=over(map_colour,ink,clamp(dpr+.5-abs(signed_goal),0.,1.));
     }
+    if(!background_only){
     // Inverse of source Canvas.rotate(-heading), in CSS-pixel arrow space.
     let q=vec2(panel.layer.z*p.x-panel.layer.w*p.y,panel.layer.w*p.x+panel.layer.z*p.y)/dpr;
     let vertices=array<vec2<f32>,4>(vec2(8.,0.),vec2(-6.,6.),vec2(-3.,0.),vec2(-6.,-6.));
@@ -85,9 +87,14 @@ fn linear_colour(c:vec3<f32>)->vec3<f32> {
     let signed=select(distance,-distance,inside)*dpr;
     map_colour=over(map_colour,paper,clamp(-signed+.5,0.,1.));
     map_colour=over(map_colour,ink,clamp(.75*dpr+.5-abs(signed),0.,1.));
+    }
     colour=over(colour,map_colour.rgb/max(map_colour.a,.000001),map_colour.a*disk);
-    colour=over(colour,paper,clamp(.75*dpr+.5-abs(length(p)-radius),0.,1.)*.45);
+    if(!marks_only){colour=over(colour,paper,clamp(.75*dpr+.5-abs(length(p)-radius),0.,1.)*.45);}
     if(colour.a<=0.) {discard;}
     let rgb=colour.rgb/colour.a;
     return vec4(select(rgb,linear_colour(rgb),srgb_output),colour.a);
 }
+
+@fragment fn panel_fragment(in:PanelOut)->@location(0)vec4<f32>{return picture(in,false,false);}
+@fragment fn panel_background(in:PanelOut)->@location(0)vec4<f32>{return picture(in,false,true);}
+@fragment fn panel_marks(in:PanelOut)->@location(0)vec4<f32>{return picture(in,true,false);}

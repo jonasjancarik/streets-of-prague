@@ -241,6 +241,11 @@ pub enum SaveTransferAction {
     Confirm,
     Cancel,
 }
+/// Local street-map controls. Selection uses the same visible viewport as
+/// ordinary pointer input and never assigns a body position.
+#[derive(Clone,Copy,Debug,serde::Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum MapAction {Open,Close,Confirm,Stop,Left,Right,Up,Down,ZoomIn,ZoomOut}
 /// Installed native Photo bar/pointer actions. No actor/camera assignment API.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -254,6 +259,8 @@ pub enum PhotoAction {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
+    Map{action:MapAction},
+    MapPointer{x:f64,y:f64},
     /// Same active Metro menu W/S/A/D/E/Escape/number key path; never remote travel.
     Metro { key:sop_core::metro_trip::Key, #[serde(default)] repeat:bool },
     Photo { #[serde(flatten)] action: PhotoAction },

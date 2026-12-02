@@ -78,6 +78,7 @@ pub struct Input<'a> {
     pub enter_vehicle: bool,
     /// Actual host readiness for ordinary J jobs. False preserves the base HUD.
     pub jobs_available: bool,
+    pub map_available: bool,
     pub streaming: bool,
     pub view: View,
     pub audio: Audio,
@@ -166,6 +167,7 @@ struct Key {
     lane_assist: Option<(Number, i8)>,
     enter_vehicle: bool,
     jobs_available: bool,
+    map_available: bool,
     streaming: bool,
     view: View,
     audio: Audio,
@@ -214,6 +216,7 @@ impl State {
                 .map(|(limit, intent)| (Number::new(limit), intent)),
             enter_vehicle: input.enter_vehicle,
             jobs_available: input.jobs_available,
+            map_available: input.map_available,
             streaming: input.streaming,
             view: input.view,
             audio: input.audio,
@@ -412,6 +415,9 @@ impl State {
             ),
             Save::Unavailable => t("SAVE STATUS UNAVAILABLE", "STAV ULOŽENÍ NEDOSTUPNÝ"),
         });
+        if k.map_available {
+            self.lines[6].push_str(t("   N MAP", "   N MAPA"));
+        }
         if k.jobs_available {
             self.lines[6].push_str(t("   J JOBS", "   J ZAKÁZKY"));
         }

@@ -161,6 +161,16 @@ impl State {
         player_steer: f64,
         near: &mut impl FnMut(&mut Visitor<'_>) -> Result<(), Error>,
     ) -> Result<Option<Output>, Error> {
+        self.steer_with_preference(graph, car, player_steer, near, &mut |_| None)
+    }
+    pub fn steer_with_preference(
+        &mut self,
+        graph: &DriveGraph,
+        car: Driver,
+        player_steer: f64,
+        near: &mut impl FnMut(&mut Visitor<'_>) -> Result<(), Error>,
+        prefer: &mut impl FnMut(&DriveEdge) -> Option<Arc<DriveEdge>>,
+    ) -> Result<Option<Output>, Error> {
         if !self.belongs_to(graph) {
             return Err(Error::Invalid("foreign lane assist graph"));
         }
@@ -183,7 +193,15 @@ impl State {
             cursor.next = None;
         }
         let mut work = Work::default();
-        let out = steer(&mut cursor, graph, car, player_steer, near, &mut work)?;
+        let out = steer(
+            &mut cursor,
+            graph,
+            car,
+            player_steer,
+            near,
+            &mut work,
+            prefer,
+        )?;
         self.cursor = cursor;
         Ok(out)
     }
@@ -232,6 +250,7 @@ fn choose(
     cursor: &Cursor,
     graph: &DriveGraph,
     work: &mut Work,
+    prefer: &mut impl FnMut(&DriveEdge) -> Option<Arc<DriveEdge>>,
 ) -> Result<Option<Arc<DriveEdge>>, Error> {
     let Some(e) = &cursor.edge else {
         return Ok(None);
@@ -240,6 +259,15 @@ fn choose(
     work.charge(all.len())?;
     if all.len() > MAX_CANDIDATES {
         return Err(Error::Limit("lane assist junction"));
+    }
+    if cursor.intent.abs() <= 0.3
+        && let Some(wanted) = prefer(e)
+        && all
+            .iter()
+            .any(|f| Some(f.serial()) != e.twin() && Arc::ptr_eq(f, &wanted))
+        && live(graph, &wanted)
+    {
+        return Ok(Some(wanted));
     }
     let end = e.path().at(e.path().length()).ang;
     let mut best: Option<(&Arc<DriveEdge>, f64)> = None;
@@ -263,7 +291,7 @@ fn choose(
             best = Some((f, t));
         }
     }
-    // Source prefer defaults to null. A read-only route query is never a goal.
+    // Absent/foreign preference retains Source's null/normal turn choice.
     Ok(best.map(|(e, _)| e.clone()))
 }
 fn steer(
@@ -273,6 +301,7 @@ fn steer(
     mut player_steer: f64,
     near: &mut impl FnMut(&mut Visitor<'_>) -> Result<(), Error>,
     work: &mut Work,
+    prefer: &mut impl FnMut(&DriveEdge) -> Option<Arc<DriveEdge>>,
 ) -> Result<Option<Output>, Error> {
     loop {
         if cursor.edge.is_none() && !acquire(cursor, graph, car, near, work)? {
@@ -307,7 +336,7 @@ fn steer(
             cursor.next = None;
         }
         if left < look + 15. && cursor.next.is_none() {
-            cursor.next = choose(cursor, graph, work)?;
+            cursor.next = choose(cursor, graph, work, prefer)?;
         }
         if left < 0.5 && cursor.next.is_some() {
             work.transitions += 1;
@@ -401,9 +430,26 @@ mod tests {
         assert_eq!(budget.usage().references, before.references);
         s.steer(&g, car, -1., &mut |_| panic!()).unwrap();
         assert_eq!(s.next().unwrap().raw().id, "right");
+        s.reset();
+        s.steer_with_preference(&g, car, 0., &mut { near }, &mut |_| g.get("right").cloned())
+            .unwrap();
+        assert_eq!(
+            s.next().unwrap().raw().id,
+            "right",
+            "actual route supplies neutral junction preference"
+        );
+        s.steer_with_preference(&g, car, 1., &mut |_| panic!(), &mut |_| {
+            g.get("right").cloned()
+        })
+        .unwrap();
+        assert_eq!(
+            s.next().unwrap().raw().id,
+            "left",
+            "ordinary player intent overrides route"
+        );
         let foreign = DriveGraph::with_budget(budget.clone());
         assert!(s.steer(&foreign, car, 0., &mut |_| panic!()).is_err());
-        assert_eq!(s.next().unwrap().raw().id, "right");
+        assert_eq!(s.next().unwrap().raw().id, "left");
         s.reset();
         assert!(s.edge().is_none() && s.next().is_none());
         drop(s);

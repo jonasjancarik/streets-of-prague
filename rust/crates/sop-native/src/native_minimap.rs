@@ -314,6 +314,7 @@ impl State {
             goal: self.goal,
         })
     }
+    pub fn sampled_actor(&self)->Option<Actor>{self.actor}
     pub fn status(&self) -> Status {
         self.status
     }

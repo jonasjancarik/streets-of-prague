@@ -64,6 +64,12 @@ pub struct Way {
     actual: DriveWay,
     gap: f64,
 }
+impl Way {
+    /// Transfers the same checked/budget-owned output to the live Satnav owner.
+    /// Diagnostic query itself remains read-only and installs no destination.
+    #[allow(dead_code,reason="Consumed by live Satnav; legacy read-only query carriers retain their existing API")]
+    pub(crate) fn into_actual(self) -> DriveWay { self.actual }
+}
 struct Edges<'a>(&'a [Arc<DriveEdge>]);
 #[derive(Serialize)]
 struct Edge<'a> {

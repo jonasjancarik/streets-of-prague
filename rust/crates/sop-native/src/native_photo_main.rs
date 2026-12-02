@@ -19,7 +19,7 @@ impl App {
         !self.photo.active() && self.game.view != View::Overhead
     }
     pub(super) fn photo_overlays(&self) -> SourceOverlays {
-        if self.metro_trip.active() {
+        if self.metro_trip.active() || self.navigation_map.active() {
             SourceOverlays::PanelOnly
         } else if !self.photo.active() {
             SourceOverlays::Game
@@ -31,7 +31,7 @@ impl App {
     }
     pub(super) fn photo_available(&self) -> bool {
         self.game.view == View::Overhead
-            && !self.metro_trip.active()
+            && !self.metro_trip.active() && !self.navigation_map.active()
             && self.overhead_input_available()
             && self
                 .gpu

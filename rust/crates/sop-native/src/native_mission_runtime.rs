@@ -441,6 +441,11 @@ impl NativeMissionRuntime {
     pub fn has_pedestrian_handoff(&self) -> bool {
         self.passenger_step().is_some() && self.plan().is_some_and(|p| p.pedestrian().is_some())
     }
+    /// Source Satnav's walkJob uses the SAME cached handoff label eligibility,
+    /// not parcel completion or a second per-frame world/proximity query.
+    pub fn navigation_handoff_ready(&self)->Option<bool>{
+        self.has_pedestrian_handoff().then(||prompt(self.view.and_then(|v|v.handoff)).is_some())
+    }
     pub fn handoff_available(
         &self,
         game: &Game,

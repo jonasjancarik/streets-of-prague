@@ -86,6 +86,7 @@ pub struct SourceFramePacket {
     native_shop_signs: bool,
     overlays: SourceOverlays,
     metro_ride: bool,
+    navigation_map:bool,
     native_asphalt: Option<crate::native_asphalt::Input>,
     native_pavement:bool,
     native_setts:bool,
@@ -147,6 +148,7 @@ impl SourceFramePacket {
             native_shop_signs: false,
             overlays: SourceOverlays::Game,
             metro_ride: false,
+            navigation_map:false,
             native_asphalt: None,
             native_pavement:false,
             native_setts:false,
@@ -156,6 +158,7 @@ impl SourceFramePacket {
         self.overlays = overlays;
         self
     }
+    pub fn with_navigation_map(mut self,active:bool)->Self{self.navigation_map=active;self}
     pub fn overlays(&self) -> SourceOverlays {
         self.overlays
     }
@@ -1143,6 +1146,10 @@ impl Renderer {
             "source output/target extent mismatch"
         );
         let texture = output.view.texture();
+        if packet.navigation_map && packet.overlays.hud() && let Some(map)=&self.navigation_map {
+            let(bytes,calls)=map.extent(&self.queue,output.extent.width,output.extent.height)?;
+            let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;
+        }
         ensure!(
             texture.width() == output.extent.width
                 && texture.height() == output.extent.height
@@ -1704,6 +1711,7 @@ impl Renderer {
             if let Some(signs) = &self.stop_signs {
                 signs.draw(&mut pass, &mut stats, true, true);
             }
+            if let Some(route)=&self.navigation_route { pass.set_bind_group(0,&self.bind,&[]);route.draw(&mut pass,source.samples,&mut stats); }
             stats.actors_encode_ms = elapsed(actor_start);
             if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             let foot_shade_start = self.profiling.then(Instant::now);
@@ -1743,7 +1751,10 @@ impl Renderer {
             if packet.overlays.minimap()
                 && let Some(map) = &self.minimap
             {
-                stats.minimap_draws += u64::from(map.draw(&mut pass, output.format.format()));
+                stats.minimap_draws += map.draw(&mut pass, output.format.format());
+            }
+            if packet.navigation_map && packet.overlays.hud() && let Some(map)=&self.navigation_map {
+                stats.navigation_map_draws+=map.draw(&mut pass,output.format.format());
             }
             if packet.overlays.hud()
                 && let Some(hud) = &self.hud

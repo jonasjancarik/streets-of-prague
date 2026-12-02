@@ -41,12 +41,14 @@ pub struct State {
     steps: u64,
     last: Option<Filtered>,
     aim: lane_assist::AimSteer,
+    satnav_preference: bool,
 }
 impl State {
     pub fn reset(&mut self) {
         self.release();
         self.aim = Default::default();
         self.last = None;
+        self.satnav_preference=false;
     }
     fn release(&mut self) {
         self.body = None;
@@ -56,6 +58,10 @@ impl State {
     }
     /// Called only on the real controller path, after actual readiness/recovery
     /// and before Game.tick. Unready assistance returns unchanged manual input.
+    #[allow(
+        dead_code,
+        reason = "Legacy no-destination input wrapper remains exact for existing callers"
+    )]
     pub fn filter(
         &mut self,
         source: Option<(&Navigation, &Coverage)>,
@@ -63,7 +69,20 @@ impl State {
         body: u64,
         controls: Controls,
     ) -> Controls {
-        let filtered = self.filter_inner(source, game, body, controls);
+        self.filter_with_satnav(source, game, body, controls, None)
+    }
+    pub fn filter_with_satnav(
+        &mut self,
+        source: Option<(&Navigation, &Coverage)>,
+        game: &Game,
+        body: u64,
+        controls: Controls,
+        satnav: Option<&crate::native_satnav::State>,
+    ) -> Controls {
+        self.satnav_preference = source
+            .zip(satnav)
+            .is_some_and(|((nav, _), s)| s.preference_ready(nav));
+        let filtered = self.filter_inner(source, game, body, controls, satnav);
         self.last = Some(Filtered {
             body,
             requested: controls,
@@ -77,6 +96,7 @@ impl State {
         game: &Game,
         body: u64,
         mut controls: Controls,
+        satnav: Option<&crate::native_satnav::State>,
     ) -> Controls {
         if game.paused {
             return controls;
@@ -168,9 +188,11 @@ impl State {
         };
         let r = self.resources.as_mut().unwrap();
         let mut hold = None;
-        let result = r
-            .core
-            .steer(&nav.drive, driver, controls.steer, &mut |visit| {
+        let result = r.core.steer_with_preference(
+            &nav.drive,
+            driver,
+            controls.steer,
+            &mut |visit| {
                 if coverage.at([car.x, car.y]).is_none() {
                     hold = Some(Hold::OutsideMap);
                     return Err(NetworkError::Invalid("lane map coverage"));
@@ -186,7 +208,9 @@ impl State {
                     visit(edge)?;
                 }
                 Ok(())
-            });
+            },
+            &mut |edge| satnav.and_then(|s| s.next(nav, edge)).cloned(),
+        );
         match result {
             Ok(Some(out)) => {
                 controls.steer = out.steer;
@@ -211,7 +235,7 @@ impl State {
         serde_json::json!({"profile":"source_physical_lane_assist","active":self.output.is_some(),"body":self.body,"steps":self.steps,"controls":self.last,"output":self.output,"hold":self.hold,
         "edge":self.resources.as_ref().and_then(|r|r.core.edge()).map(|e|serde_json::json!({"id":e.raw().id,"serial":e.serial(),"name":e.raw().name})),
         "next":self.resources.as_ref().and_then(|r|r.core.next()).map(|e|serde_json::json!({"id":e.raw().id,"serial":e.serial(),"name":e.raw().name})),
-        "retained_bytes":self.resources.as_ref().map_or(0,|r|HEADER_BYTES+r.core.retained_bytes()),"satnav_preference":false})
+        "retained_bytes":self.resources.as_ref().map_or(0,|r|HEADER_BYTES+r.core.retained_bytes()),"satnav_preference":self.satnav_preference})
     }
 }
 #[cfg(test)]

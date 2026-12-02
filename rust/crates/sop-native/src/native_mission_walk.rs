@@ -77,6 +77,11 @@ pub struct Way {
     actual: WalkingWay,
     gap: f64,
 }
+impl Way {
+    /// Moves the same access-qualified, budget-owned output into live Satnav.
+    #[allow(dead_code,reason="Consumed by live Satnav; legacy read-only query carriers retain their existing API")]
+    pub(crate) fn into_actual(self) -> WalkingWay { self.actual }
+}
 impl Serialize for Way {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut out = s.serialize_struct("WalkingWay", 8)?;

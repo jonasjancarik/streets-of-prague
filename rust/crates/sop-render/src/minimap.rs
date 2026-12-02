@@ -14,6 +14,23 @@ pub struct Segment {
     pub a: [f32; 2],
     pub b: [f32; 2],
 }
+pub const MAX_ROUTE_SEGMENTS: usize = 8192;
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct RouteSegment {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub stations: [f32; 2],
+}
+#[derive(Clone, Copy)]
+pub struct Route<'a> {
+    pub owner: u64,
+    pub revision: u64,
+    pub segments: &'a [RouteSegment],
+    pub offset: [f64; 2],
+    pub station: f64,
+    pub job: bool,
+}
 #[derive(Clone, Copy)]
 pub struct Layer<'a> {
     pub revision: u64,
@@ -68,7 +85,7 @@ impl Frame {
     }
 }
 impl Layer<'_> {
-    fn validate(self) -> Result<()> {
+    pub(crate) fn validate(self) -> Result<()> {
         ensure!(
             self.segments.len() <= MAX_SEGMENTS,
             "minimap segment budget"
@@ -106,7 +123,15 @@ pub(crate) struct Gpu {
     mask_pipeline: wgpu::RenderPipeline,
     panel_uniform: wgpu::Buffer,
     panel_bind: wgpu::BindGroup,
-    panels: [wgpu::RenderPipeline; 3],
+    panels: [[wgpu::RenderPipeline; 3]; 3],
+    route_segments: wgpu::Buffer,
+    route_uniform: wgpu::Buffer,
+    route_bind: wgpu::BindGroup,
+    route_pipelines: [wgpu::RenderPipeline; 3],
+    route_stamp: Option<(u64, u64)>,
+    route_count: u32,
+    route_active: bool,
+    target_job: bool,
     format: wgpu::TextureFormat,
     revision: Option<(u64, f32)>,
     frame: Option<Frame>,
@@ -116,6 +141,8 @@ pub(crate) struct Gpu {
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
 pub struct GpuStatus {
     pub visible: bool,
+    pub route_segments: u32,
+    pub target_job: bool,
     pub segments: u32,
     pub rebuilds: u64,
     pub buffer_bytes: u64,
@@ -243,12 +270,15 @@ impl Gpu {
             wgpu::TextureFormat::R8Unorm,
             true,
         );
-        let panels = [
+        let formats = [
             format,
             wgpu::TextureFormat::Bgra8Unorm,
             wgpu::TextureFormat::Rgba8Unorm,
-        ]
-        .map(|f| pipeline(device, &panel_layout, &shader, f, false));
+        ];
+        let panels = ["panel_fragment", "panel_background", "panel_marks"]
+            .map(|entry| formats.map(|f| panel_pipeline(device, &panel_layout, &shader, f, entry)));
+        let (route_segments, route_uniform, route_bind, route_pipelines) =
+            route_resources(device, formats);
         let segments = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained minimap roads"),
             size: (MAX_SEGMENTS * size_of::<Segment>()) as u64,
@@ -265,6 +295,14 @@ impl Gpu {
             panel_uniform,
             panel_bind,
             panels,
+            route_segments,
+            route_uniform,
+            route_bind,
+            route_pipelines,
+            route_stamp: None,
+            route_count: 0,
+            route_active: false,
+            target_job: true,
             format,
             revision: None,
             frame: None,
@@ -272,12 +310,15 @@ impl Gpu {
             rebuilds: 0,
         }
     }
-    pub fn update(
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_navigation(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layer: Option<Layer<'_>>,
         frame: Option<Frame>,
+        route: Option<Route<'_>>,
+        target_job: bool,
     ) -> Result<(u64, u64)> {
         let Some(frame) = frame else {
             self.frame = None;
@@ -286,6 +327,18 @@ impl Gpu {
         let frame = frame.validate()?;
         let layer =
             layer.ok_or_else(|| anyhow::anyhow!("minimap frame has no retained streets"))?;
+        if let Some(r) = route {
+            ensure!(
+                r.offset
+                    .into_iter()
+                    .chain([r.station])
+                    .all(|x| x.is_finite() && x.abs() <= 16_777_216.),
+                "minimap route frame"
+            );
+            if self.route_stamp != Some((r.owner, r.revision)) {
+                r.validate()?;
+            }
+        }
         let mut bytes = 0;
         let mut calls = 0;
         if self.revision != Some((layer.revision, frame.dpr)) {
@@ -344,7 +397,35 @@ impl Gpu {
             self.ends = layer.ends;
             self.rebuilds += 1;
         }
-        if self.frame != Some(frame) {
+        let active = route.is_some_and(|r| !r.segments.is_empty());
+        if let Some(r) = route {
+            if self.route_stamp != Some((r.owner, r.revision)) {
+                if !r.segments.is_empty() {
+                    queue.write_buffer(&self.route_segments, 0, bytemuck::cast_slice(r.segments));
+                    bytes += std::mem::size_of_val(r.segments) as u64;
+                    calls += 1;
+                }
+                self.route_stamp = Some((r.owner, r.revision));
+                self.route_count = r.segments.len() as u32;
+            }
+            queue.write_buffer(
+                &self.route_uniform,
+                0,
+                bytemuck::cast_slice(&[
+                    frame.width as f32,
+                    frame.height as f32,
+                    frame.dpr,
+                    0.,
+                    r.offset[0] as f32,
+                    r.offset[1] as f32,
+                    r.station as f32,
+                    f32::from(r.job),
+                ]),
+            );
+            bytes += 32;
+            calls += 1;
+        }
+        if self.frame != Some(frame) || self.target_job != target_job {
             let (sin, cos) = frame.heading.sin_cos();
             let uniform = PanelUniform {
                 extent: [
@@ -354,18 +435,22 @@ impl Gpu {
                     (SIZE * frame.dpr).round() * 3.,
                 ],
                 layer: [frame.offset[0], frame.offset[1], cos, sin],
-                goal: frame.goal.map_or([0.; 4], |p| [p[0], p[1], 1., 0.]),
+                goal: frame
+                    .goal
+                    .map_or([0.; 4], |p| [p[0], p[1], 1., f32::from(target_job)]),
             };
             queue.write_buffer(&self.panel_uniform, 0, bytemuck::bytes_of(&uniform));
             bytes += 48;
             calls += 1;
         }
         self.frame = Some(frame);
+        self.route_active = active;
+        self.target_job = target_job;
         Ok((bytes, calls))
     }
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, format: wgpu::TextureFormat) -> bool {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, format: wgpu::TextureFormat) -> u64 {
         if self.frame.is_none() {
-            return false;
+            return 0;
         }
         let i = if format == self.format {
             0
@@ -374,19 +459,38 @@ impl Gpu {
         } else if format == wgpu::TextureFormat::Rgba8Unorm {
             2
         } else {
-            return false;
+            return 0;
         };
-        pass.set_pipeline(&self.panels[i]);
+        pass.set_pipeline(&self.panels[usize::from(self.route_active)][i]);
         pass.set_bind_group(0, &self.panel_bind, &[]);
         pass.draw(0..4, 0..1);
-        true
+        if self.route_active {
+            pass.set_pipeline(&self.route_pipelines[i]);
+            pass.set_bind_group(0, &self.route_bind, &[]);
+            pass.set_vertex_buffer(0, self.route_segments.slice(..));
+            pass.draw(0..4, 0..self.route_count);
+            pass.set_pipeline(&self.panels[2][i]);
+            pass.set_bind_group(0, &self.panel_bind, &[]);
+            pass.draw(0..4, 0..1);
+            3
+        } else {
+            1
+        }
     }
     pub fn status(&self) -> GpuStatus {
         GpuStatus {
             visible: self.frame.is_some(),
+            route_segments: if self.route_active {
+                self.route_count
+            } else {
+                0
+            },
+            target_job: self.target_job,
             segments: self.ends[2],
             rebuilds: self.rebuilds,
-            buffer_bytes: self.segments.size()
+            buffer_bytes: self.route_segments.size()
+                + self.route_uniform.size()
+                + self.segments.size()
                 + self.panel_uniform.size()
                 + self
                     .mask_uniforms
@@ -420,6 +524,36 @@ fn pipeline(
     shader: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     mask: bool,
+) -> wgpu::RenderPipeline {
+    pipeline_inner(
+        device,
+        layout,
+        shader,
+        format,
+        mask,
+        if mask {
+            "road_fragment"
+        } else {
+            "panel_fragment"
+        },
+    )
+}
+fn panel_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    entry: &str,
+) -> wgpu::RenderPipeline {
+    pipeline_inner(device, layout, shader, format, false, entry)
+}
+fn pipeline_inner(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    mask: bool,
+    entry: &str,
 ) -> wgpu::RenderPipeline {
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("minimap retained pipeline"),
@@ -455,11 +589,7 @@ fn pipeline(
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some(if mask {
-                "road_fragment"
-            } else {
-                "panel_fragment"
-            }),
+            entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions {
                 constants: &[("srgb_output", if format.is_srgb() { 1. } else { 0. })],
                 ..Default::default()
@@ -479,6 +609,125 @@ fn pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+impl Route<'_> {
+    fn validate(self) -> Result<()> {
+        ensure!(
+            self.segments.len() <= MAX_ROUTE_SEGMENTS
+                && self
+                    .offset
+                    .into_iter()
+                    .chain([self.station])
+                    .all(|x| x.is_finite() && x.abs() <= 16_777_216.),
+            "minimap route bounds"
+        );
+        ensure!(
+            self.segments.iter().all(|s| s
+                .a
+                .into_iter()
+                .chain(s.b)
+                .chain(s.stations)
+                .all(f32::is_finite)
+                && s.stations[0] <= s.stations[1]),
+            "minimap route points"
+        );
+        Ok(())
+    }
+}
+fn route_resources(
+    device: &wgpu::Device,
+    formats: [wgpu::TextureFormat; 3],
+) -> (
+    wgpu::Buffer,
+    wgpu::Buffer,
+    wgpu::BindGroup,
+    [wgpu::RenderPipeline; 3],
+) {
+    let segments = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("retained minimap route"),
+        size: (MAX_ROUTE_SEGMENTS * std::mem::size_of::<RouteSegment>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("sampled minimap route view"),
+        size: 32,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("minimap route"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("minimap route"),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }],
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("minimap route"),
+        source: wgpu::ShaderSource::Wgsl(
+            include_str!("../../../shaders/minimap_route.wgsl").into(),
+        ),
+    });
+    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("minimap route"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    const ATTR: [wgpu::VertexAttribute; 3] =
+        wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Float32x2];
+    let pipelines = formats.map(|format| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("minimap route segments"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 24,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &ATTR,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("srgb_output", f64::from(format.is_srgb()))],
+                    ..Default::default()
+                },
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    });
+    (segments, uniform, bind, pipelines)
 }
 
 #[cfg(test)]

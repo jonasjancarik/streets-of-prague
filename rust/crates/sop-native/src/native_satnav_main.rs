@@ -1,0 +1,232 @@
+//! Narrow live map/directions composition; the existing Game remains the mover.
+use crate::{App, GroundView, native_navigation_map::Action};
+use anyhow::{Context, Result, ensure};
+use sop_core::satnav::Contact;
+use winit::{event::ElementState, keyboard::KeyCode};
+impl App {
+    pub(super) fn map_available(&self) -> bool {
+        self.overhead_input_available()
+            && !self.game.paused
+            && !self.photo.active()
+            && !self.metro_trip.active()
+            && !self.missions.as_ref().is_some_and(|m| m.dialog_active())
+            && self.recovery.pending.is_none()
+            && self.recovery.state.frozen <= 0.
+            && self.streaming.is_some()
+            && self
+                .gpu
+                .as_ref()
+                .is_some_and(|g| g.renderer.source_scene().is_some())
+    }
+    pub(super) fn map_action(&mut self, action: Action) -> Result<()> {
+        if matches!(action, Action::Open) && !self.navigation_map.active() {
+            ensure!(
+                self.map_available(),
+                "Map is unavailable during the current view or activity"
+            );
+            let stream = self.streaming.as_ref().unwrap();
+            let mvp = self.mvp.as_ref().unwrap();
+            self.satnav
+                .prepare(&mvp.world.index, &stream.navigation)
+                .map_err(|e| anyhow::anyhow!("map directions: {e:?}"))?;
+            self.gpu
+                .as_mut()
+                .unwrap()
+                .renderer
+                .prepare_navigation_map()?;
+            let me = if self.game.driving {
+                [self.game.car.x, self.game.car.y]
+            } else {
+                [self.game.walker.x, self.game.walker.y]
+            };
+            self.navigation_map.open(
+                &mvp.world.index,
+                &stream.navigation,
+                me,
+                self.satnav.goal(),
+                self.game.paused,
+            )?;
+            self.game.paused = true;
+            self.clear_play_input();
+            self.physics.discard_wall_debt();
+        } else {
+            let paused = self.navigation_map.was_paused();
+            let out = self.navigation_map.action(action)?;
+            if let Some(goal) = out.goal {
+                let stream = self
+                    .streaming
+                    .as_ref()
+                    .context("map navigation owner absent")?;
+                let mvp = self.mvp.as_ref().context("map world owner absent")?;
+                self.satnav
+                    .pick(&mvp.world.index, &stream.navigation, goal)
+                    .map_err(|e| anyhow::anyhow!("map selection: {e:?}"))?;
+            } else if out.clear {
+                self.satnav.clear();
+            }
+            if out.closed {
+                self.game.paused = paused;
+                self.clear_play_input();
+                self.physics.discard_wall_debt();
+            }
+        }
+        self.refresh(0.);
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        Ok(())
+    }
+    pub(super) fn map_pointer(&mut self, x: f64, y: f64) -> Result<bool> {
+        ensure!(self.navigation_map.active(), "Map is closed");
+        let stream = self
+            .streaming
+            .as_ref()
+            .context("map navigation owner absent")?;
+        let accepted = self.navigation_map.pointer(
+            [x, y],
+            &stream.coverage,
+            &stream.navigation,
+            self.pause_menu.status().language,
+        )?;
+        self.refresh(0.);
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        Ok(accepted)
+    }
+    pub(super) fn map_key(&mut self, key: KeyCode, state: ElementState, repeat: bool) -> bool {
+        if !self.navigation_map.active() {
+            if key != KeyCode::KeyN || state != ElementState::Pressed || repeat {
+                return false;
+            }
+            if let Err(error) = self.map_action(Action::Open) {
+                tracing::debug!(%error,"map opening refused");
+            }
+            return true;
+        }
+        if key == KeyCode::F5 {
+            return false;
+        } // The same ordinary source save action.
+        if state == ElementState::Pressed {
+            let action = match key {
+                KeyCode::Escape if !repeat => Some(Action::Close),
+                KeyCode::Enter | KeyCode::KeyE if !repeat => Some(Action::Confirm),
+                KeyCode::KeyK if !repeat => Some(Action::Stop),
+                KeyCode::ArrowLeft => Some(Action::Left),
+                KeyCode::ArrowRight => Some(Action::Right),
+                KeyCode::ArrowUp => Some(Action::Up),
+                KeyCode::ArrowDown => Some(Action::Down),
+                KeyCode::Equal | KeyCode::NumpadAdd => Some(Action::ZoomIn),
+                KeyCode::Minus | KeyCode::NumpadSubtract => Some(Action::ZoomOut),
+                _ => None,
+            };
+            if let Some(action) = action
+                && let Err(error) = self.map_action(action)
+            {
+                tracing::debug!(%error,"map input unavailable");
+            }
+        }
+        true
+    }
+    pub(super) fn update_satnav(&mut self, dt: f64) {
+        if self.metro_trip.active() {
+            return;
+        }
+        let (Some(mvp), Some(stream)) = (&self.mvp, &self.streaming) else {
+            return;
+        };
+        let ground = GroundView::new(&mvp.world, Some(stream));
+        let job = self.missions.as_ref().and_then(|m| m.target());
+        let contact = match self
+            .missions
+            .as_ref()
+            .and_then(|m| m.navigation_handoff_ready())
+        {
+            Some(true) => Contact::Exchange,
+            Some(false) => Contact::Approach,
+            None => Contact::None,
+        };
+        self.satnav.update(
+            if self.game.paused { 0. } else { dt },
+            &mvp.world.index,
+            &stream.navigation,
+            &stream.coverage,
+            &ground,
+            &self.game,
+            job,
+            contact,
+        );
+    }
+    pub(super) fn refresh_navigation_line(&mut self) {
+        let (Some(mvp), Some(stream)) = (&self.mvp, &self.streaming) else {
+            return;
+        };
+        let ground = GroundView::new(&mvp.world, Some(stream));
+        self.navigation_line_error = self
+            .navigation_line
+            .update(
+                stream.navigation.drive.budget(),
+                u64::from(self.scene_epoch),
+                self.satnav.plan_serial(),
+                stream.joined(),
+                self.satnav.drawn(),
+                &ground,
+            )
+            .err()
+            .map(|e| format!("{e:#}"));
+        if let Some(gpu) = &mut self.gpu {
+            let frame =
+                (!self.metro_trip.active()).then_some(sop_render::navigation_route::Frame {
+                    station: self.satnav.station(),
+                    arrow_offset: self.satnav.arrow_offset(),
+                    job: self.satnav.job(),
+                });
+            if let Err(e) = gpu
+                .renderer
+                .update_navigation_route(self.navigation_line.geometry(), frame)
+            {
+                self.navigation_line_error = Some(format!("{e:#}"));
+            }
+        }
+    }
+    pub(super) fn refresh_navigation_map(&mut self) -> Result<()> {
+        let (Some(stream), Some(gpu), Some(window)) =
+            (&self.streaming, &mut self.gpu, &self.window)
+        else {
+            return Ok(());
+        };
+        if self.navigation_map.active() {
+            gpu.renderer.prepare_navigation_map()?;
+            let size = window.inner_size();
+            let (me, h) = if self.game.driving {
+                ([self.game.car.x, self.game.car.y], self.game.car.h)
+            } else {
+                ([self.game.walker.x, self.game.walker.y], self.game.walker.h)
+            };
+            self.navigation_map.update(
+                u64::from(self.scene_epoch),
+                &stream.navigation,
+                &stream.coverage,
+                me,
+                h,
+                size.width,
+                size.height,
+                window.scale_factor() as f32,
+                self.pause_menu.status().language,
+            )?;
+        }
+        gpu.renderer
+            .update_navigation_map(self.navigation_map.picture())?;
+        Ok(())
+    }
+    pub(super) fn navigation_map_status(&self) -> serde_json::Value {
+        let mut v = self.navigation_map.status();
+        v["available"] = self.map_available().into();
+        v["render"] = serde_json::json!(
+            self.gpu
+                .as_ref()
+                .and_then(|g| g.renderer.navigation_map_status())
+        );
+        v
+    }
+}

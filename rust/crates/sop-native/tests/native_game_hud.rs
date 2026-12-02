@@ -46,6 +46,7 @@ fn input() -> Input<'static> {
         lane_assist: None,
         enter_vehicle: true,
         jobs_available: false,
+        map_available:false,
         streaming: true,
         view: View::Third,
         audio: Audio::Ready,

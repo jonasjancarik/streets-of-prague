@@ -20,6 +20,8 @@ pub mod furniture_bins;
 pub mod hatch;
 mod hud;
 pub mod minimap;
+pub mod navigation_map;
+pub mod navigation_route;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
@@ -103,6 +105,8 @@ pub struct Renderer {
     avatar_visible: bool,
     hud: Option<Hud>,
     minimap: Option<minimap::Gpu>,
+    navigation_map: Option<navigation_map::Gpu>,
+    navigation_route: Option<navigation_route::Gpu>,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -382,6 +386,8 @@ impl Renderer {
             avatar_visible: true,
             hud: None,
             minimap,
+            navigation_map: None,
+            navigation_route: None,
             profiling: false,
             timer: Mutex::new(None),
             uploads: Mutex::new((0, 0)),
@@ -789,11 +795,14 @@ impl Renderer {
         layer: Option<minimap::Layer<'_>>,
         frame: Option<minimap::Frame>,
     ) -> Result<()> {
+        self.update_minimap_navigation(layer,frame,None,true)
+    }
+    pub fn update_minimap_navigation(&mut self,layer:Option<minimap::Layer<'_>>,frame:Option<minimap::Frame>,route:Option<minimap::Route<'_>>,job:bool)->Result<()>{
         let map = self
             .minimap
             .as_mut()
             .context("minimap R8 union capability unavailable")?;
-        let (bytes, calls) = map.update(&self.device, &self.queue, layer, frame)?;
+        let (bytes, calls) = map.update_navigation(&self.device, &self.queue, layer, frame,route,job)?;
         let mut uploads = self.uploads.lock().unwrap();
         uploads.0 += bytes;
         uploads.1 += calls;
@@ -802,6 +811,16 @@ impl Renderer {
     pub fn minimap_status(&self) -> Option<minimap::GpuStatus> {
         self.minimap.as_ref().map(minimap::Gpu::status)
     }
+    pub fn prepare_navigation_map(&mut self)->Result<()> {
+        anyhow::ensure!(self.source_scene().is_some(),"map requires installed source scene");
+        if self.navigation_map.is_none(){self.navigation_map=Some(navigation_map::Gpu::new(&self.device,self.format));}Ok(())
+    }
+    pub fn update_navigation_map(&mut self,picture:Option<navigation_map::Picture<'_>>)->Result<()> {
+        if self.navigation_map.is_none()&&picture.is_none(){return Ok(());}
+        let map=self.navigation_map.as_mut().context("map render resources unavailable")?;
+        let(bytes,calls)=map.update(&self.queue,picture)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;Ok(())
+    }
+    pub fn navigation_map_status(&self)->Option<navigation_map::Status>{self.navigation_map.as_ref().map(navigation_map::Gpu::status)}
     pub fn texture(&self, width: u32, height: u32, depth: bool) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(if depth { "depth" } else { "capture" }),
@@ -884,6 +903,8 @@ impl Renderer {
     pub fn retained_buffer_bytes(&self) -> u64 {
         self.camera.size()
             + self.minimap_status().map_or(0, |m| m.buffer_bytes)
+            + self.navigation_map_status().map_or(0,|m|m.buffer_bytes)
+            + self.navigation_route_status().map_or(0,|m|m.buffer_bytes)
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
@@ -1223,7 +1244,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             if let Some(map) = &self.minimap {
-                stats.minimap_draws += u64::from(map.draw(&mut pass, self.format));
+                stats.minimap_draws += map.draw(&mut pass, self.format);
             }
             if let Some(hud) = &self.hud {
                 pass.set_pipeline(&hud.pipeline);
