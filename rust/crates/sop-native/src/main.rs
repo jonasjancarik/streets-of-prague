@@ -3226,7 +3226,7 @@ impl App {
                 let game=bodies.game_mut();[game.walker.x,game.walker.y]=[seat.part.x,seat.part.y];game.walker.h=seat.part.angle;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.part.x,seat.part.y);
             }
         }
-        self.funicular.step(bodies.game_mut(),&world,self.progress.clock.t);
+        self.funicular.step(bodies.game_mut(),&world,self.progress.clock.t)?;
         if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
         if let Some(bus)=&self.bus_service.owner&&bus.active()&&!bus.ride.lost(traffic.core_traffic())?{let seat=bus.ride.seat(traffic.core_traffic())?;let game=bodies.game_mut();[game.walker.x,game.walker.y]=seat.position;game.walker.h=seat.heading;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.position[0],seat.position[1]);}
         if self.options.stop_waiting && initialized && receipt.updated && let (Some(crowd),Some(prepared))=(&mut self.city_crowd,&self.metro_trip.prepared) {
@@ -3579,6 +3579,7 @@ impl App {
                 self.car_key(),
             )?
         };
+        if let Some(anchor)=self.funicular.capture_anchor(){snapshot=snapshot.with_funicular_anchor(anchor)?;}
         if self.game.driving
             && self.game.car.two_wheel().is_none()
             && let Some((key, _, data)) = &self.radio_remembered
@@ -6281,6 +6282,7 @@ impl App {
         let progress_hud = self.progress.hud();
         let clock = &self.progress.clock;
         if let Some(poses) = &mut self.poses {
+            poses.funicular_floor=self.funicular.standing;
             poses
                 .update_with_bodies(&mut gpu.renderer, mvp, &bodies)
                 .expect("foreground evaluator/input ownership checked at readiness");

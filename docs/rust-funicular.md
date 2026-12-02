@@ -48,6 +48,32 @@ Source saves remain v2 Foot/car-null geography and progression; a ride itself is
 transient and resets on scene replacement. Existing native street/save-label
 coverage is unchanged.
 
+Native standing support intentionally corrects the inherited Source placement
+inside the stepped floor/central partition. The authenticated close model's
+authored floor boxes supply candidate upward quads. The nearest bay must contain
+the entire 0.3 m Walker footprint and an empty 1.75 m standing volume against
+the actual cabin triangles. The selected bay persists for the ride; its point,
+floor plane and height use the same car root/pitch as the renderer. Foot support,
+camera and detailed-avatar foot placement consume that one temporary floor.
+Prepared terrain, roofs and other decks must leave the standing volume clear;
+unavailable support holds the existing shared transit frame. Leaving/reset clears
+the attachment. PID, Inspector, E, timetable and the single clock are unchanged.
+Source saves explicitly retain the car's base anchor, with no rider/floor fields.
+
+The actual-bank CPU probe is `cargo run -p sop-world --example
+funicular_floor_probe -- DATA FUNICULAR_BANK`. For the accepted route's boarding
+and Petřín poses it finds the nearest lower central bay with respectively 2.133 m
+and 2.185 m cabin headroom; the hotel floor has 1.8525 m. The existing model credit
+covers 2,163,104 retained bytes including this proof data. This is geometry/CPU
+evidence; Root still owns the combined candidate's appearance check.
+
+Petřín platform access remains a separate visible defect. The original ±2.8 m
+exits and both mapped platform footway junctions are blocked by the actual static
+cell field. Source's nearest-walkable fallback lands about 2 m below the platform;
+the accepted eye ray hits a real GroundOverlay triangle 1.0835 m uphill, followed
+by GroundBase at 1.1147 m. The original exit policy remains intact pending a real
+platform/collision repair; no camera offset or invented landing hides it.
+
 The ordinary demo uses the unchanged Praha Foot seed and genuine walking route
 to Újezd's southern platform `[-4441.987885196978,2558.2000007986417]` (548.85 m in
 the original graph/static-grid preflight). The opposite side is blocked. All

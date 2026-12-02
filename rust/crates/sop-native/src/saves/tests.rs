@@ -34,6 +34,19 @@ pub(super) fn game() -> Game {
     game.car.damage = 0.;
     game
 }
+#[test]
+fn funicular_attachment_keeps_source_base_anchor_capture_without_transport_fields(){
+    let mut live=game();live.driving=false;live.walker.x=-4440.3661892604305;live.walker.y=2561.0012264431566;live.walker.perch=1.2;
+    let before=serde_json::to_value(&live).unwrap();
+    let snapshot=Session::snapshot(2.,&live,&progress(),"#a03f3f",7).unwrap().with_funicular_anchor([-4441.99,2561.]).unwrap();
+    assert_eq!([snapshot.pose.east,snapshot.pose.north],[-4441.99,2561.]);assert!(snapshot.car.is_none());
+    let saved=WriteJob{root:PathBuf::new(),index:index(),base:None,base_car_key:None,snapshot,slot:"hand:1".into()}.capture().unwrap();
+    assert_eq!(saved.field_value(&["car"]).unwrap(),Some(json!(null)));
+    for field in ["funicular","rider","perch","standing"]{assert!(saved.field_raw(&[field]).unwrap().is_none());}
+    assert_eq!(serde_json::to_value(&live).unwrap(),before,"capture does not move the real rider");
+    assert!(Session::snapshot(2.,&game(),&progress(),"#a03f3f",7).unwrap().with_funicular_anchor([1.,2.]).is_err());
+    assert!(Session::snapshot(2.,&live,&progress(),"#a03f3f",7).unwrap().with_funicular_anchor([f64::NAN,2.]).is_err());
+}
 pub(super) fn root() -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let scope = NEXT

@@ -8,6 +8,8 @@ use std::{mem::size_of, sync::Arc};
 mod descriptor {
     include!("funicular_descriptor.rs");
 }
+mod floors;
+pub use floors::{Standing,STANDING_HEIGHT};
 pub const CACHE_LIMIT: usize = 4 * 1024 * 1024;
 pub const CPU_CREDIT: usize = 16 * 1024 * 1024;
 pub const GPU_LIMIT: u64 = 4 * 1024 * 1024;
@@ -61,6 +63,7 @@ pub struct Metadata {
 }
 pub struct Prepared {
     identity: ModelIdentity,
+    floors:floors::Floors,
     pub metadata: Metadata,
     pub cars: Vec<Car>,
     pub vertices: Vec<Vertex>,
@@ -202,7 +205,9 @@ impl Prepared {
                 "actual car/LOD/frame association"
             );
         }
+        let floors=floors::Floors::prepare(&m,&vertices,&indices)?;
         let result = Arc::new(Self {
+            floors,
             identity: ModelIdentity(Arc::new(())),
             metadata: m,
             cars,
@@ -225,6 +230,7 @@ impl Prepared {
         size_of::<Self>()
             + self.vertices.capacity() * size_of::<Vertex>()
             + self.indices.capacity() * 4
+            + self.floors.bytes()
             + 128 * 1024
     }
     pub fn canonical_hash() -> [u8; 32] {

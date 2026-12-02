@@ -68,6 +68,12 @@ struct NativeCar {
     preserved_radio: Option<Box<serde_json::value::RawValue>>,
 }
 impl Snapshot {
+    /// Source captures the cable car's base anchor. The geometry-derived rider
+    /// attachment is presentation support and does not add transport save state.
+    pub fn with_funicular_anchor(mut self,anchor:[f64;2])->Result<Self>{
+        ensure!(self.car.is_none()&&anchor.into_iter().all(f64::is_finite),"actual on-foot funicular capture anchor");
+        self.pose.east=anchor[0];self.pose.north=anchor[1];Ok(self)
+    }
     pub fn with_police_heat(mut self,heat:f64)->Result<Self>{
         ensure!(heat.is_finite()&&(0. ..=40.).contains(&heat),"actual police heat");self.police_heat=Some(heat);Ok(self)
     }

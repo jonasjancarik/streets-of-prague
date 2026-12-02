@@ -44,6 +44,7 @@ pub struct State {
     rows: [String; 12],
     pub last_landing: Option<Landing>,
     pub epoch: u32,
+    pub standing: Option<sop_world::models::funicular::Standing>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -66,6 +67,7 @@ impl Default for State {
             rows: std::array::from_fn(|_| String::with_capacity(256)),
             last_landing: None,
             epoch: 0,
+            standing: None,
         }
     }
 }
@@ -92,6 +94,7 @@ impl State {
         self.close.fill(false);
         self.instances.clear();
         self.last_landing = None;
+        self.standing = None;
         self.epoch = epoch;
     }
     pub fn complete(&mut self, c: Completed, index: Option<&Arc<MapIndex>>) {
@@ -110,18 +113,43 @@ impl State {
             Err(e) => self.error = Some(e),
         }
     }
-    pub fn step(&mut self, game: &mut Game, world: &impl Ground, clock: f64) {
+    pub fn step(&mut self, game: &mut Game, world: &impl Ground, clock: f64) -> Result<()> {
         if let Some(p) = &self.prepared {
             self.owner.update(&p.metadata.lines, &p.cars, clock, world);
             if let Some((seat, velocity)) = self.owner.seat() {
-                [game.walker.x, game.walker.y] = seat.point;
+                let id=self.owner.rider.context("actual funicular rider")?;
+                let floor=self.standing_at(id,&seat,world).context("actual funicular standing volume unavailable")?;
+                [game.walker.x, game.walker.y] = floor.point;
                 game.walker.h = seat.heading;
                 [game.walker.vx, game.walker.vy] = velocity;
                 game.walker_support
-                    .track(world, seat.point[0], seat.point[1]);
+                    .track(world, floor.point[0], floor.point[1]);
+                game.walker.perch=floor.height-game.walker_support.view(world).height(floor.point[0],floor.point[1]);
+                self.standing=Some(floor);
             }
         }
+        Ok(())
     }
+    fn standing_at(&self,id:usize,pose:&funicular::Pose,world:&impl Ground)->Option<sop_world::models::funicular::Standing>{
+        let prepared=self.prepared.as_ref()?;
+        let chosen=self.standing.map(|f|f.floor);
+        for candidate in 0..8{
+            if chosen.is_some_and(|floor|floor!=candidate){continue;}
+            let Some(floor)=prepared.standing(id,pose,Some(candidate))else{continue;};
+            // Temporary carried support never admits an unprepared tile or an
+            // intersecting terrain surface, roof or other prepared deck.
+            let mut clear=true;
+            for dx in [-0.3,0.,0.3]{for dy in [-0.3,0.,0.3]{
+                let x=floor.point[0]+dx;let y=floor.point[1]+dy;
+                if !world.ready(x,y){clear=false;continue;}
+                let terrain=world.terrain_height(x,y);let roof=world.rooftop_at(x,y);
+                clear&=terrain.is_finite()&&terrain<=floor.height+1e-5&&!(roof>floor.height+1e-5&&roof<floor.height+sop_world::models::funicular::STANDING_HEIGHT);
+                world.each_level(x,y,&mut |_,h|{clear&=!(h>floor.height+1e-5&&h<floor.height+sop_world::models::funicular::STANDING_HEIGHT);});
+            }}
+            if clear{return Some(floor);}
+        }None
+    }
+    pub fn capture_anchor(&self)->Option<[f64;2]>{self.owner.rider.map(|id|self.owner.poses[id].point)}
     pub fn boardable(&self, point: [f64; 2], any: bool) -> Option<usize> {
         let p = self.prepared.as_ref()?;
         self.owner.near(&p.metadata.lines, &p.cars, point, any)
@@ -152,7 +180,7 @@ impl State {
         };
         let mut next = self.owner.clone();
         next.update(&p.metadata.lines, &p.cars, clock + dt, world);
-        next.poses[id].visible && world.ready(next.poses[id].point[0], next.poses[id].point[1])
+        next.poses[id].visible && self.standing_at(id,&next.poses[id],world).is_some()
     }
     pub fn picture(
         &mut self,
@@ -190,11 +218,7 @@ impl State {
                 -pose.point[1],
             )) * glam::DMat4::from_rotation_y(pose.heading);
             let pitch = glam::DMat4::from_rotation_z(pose.slope.atan());
-            let model = if c.frame.is_some() {
-                root * glam::DMat4::from_scale(c.body_scale.into())
-            } else {
-                root * pitch
-            };
+            let model = p.body_matrix(id,&pose);
             self.instances.push(sop_render::funicular::Instance {
                 car: id,
                 page: if self.close[id] { c.close } else { c.simple },
@@ -264,7 +288,7 @@ impl State {
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_actual_source_funiculars","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.prepared.as_ref().is_some_and(|p|r.is_some_and(|r|r.funicular_ready(p))),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"runtime":self.owner,"lines":self.prepared.as_ref().map(|p|&p.metadata.lines),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(|r|r.funicular_status()),"last_landing":self.last_landing,"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"source_mid_stop_limit":"car1 pause at mirror distance does not meet Source Nebozizek stop detection","required_gaps":["shared_rail_contacts_rapier_interoperability","Source_StopWaiting_queues","NH_ordinary_route_acceptance","device_appearance_acceptance"]})
+        serde_json::json!({"profile":"native_known_actual_source_funiculars","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.prepared.as_ref().is_some_and(|p|r.is_some_and(|r|r.funicular_ready(p))),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"standing":self.standing,"runtime":self.owner,"lines":self.prepared.as_ref().map(|p|&p.metadata.lines),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(|r|r.funicular_status()),"last_landing":self.last_landing,"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"source_mid_stop_limit":"car1 pause at mirror distance does not meet Source Nebozizek stop detection","required_gaps":["shared_rail_contacts_rapier_interoperability","Source_StopWaiting_queues","NH_ordinary_route_acceptance","device_appearance_acceptance"]})
     }
 }
 impl App {
@@ -471,6 +495,8 @@ impl App {
             return Ok(true);
         }
         let ticketed = prepared.metadata.lines[prepared.cars[id].line].spec.ticket;
+        let floor={let world=GroundView::new(&self.mvp.as_ref().context("funicular world")?.world,self.streaming.as_ref());self.funicular.standing_at(id,&self.funicular.owner.poses[id],&world)};
+        let Some(floor)=floor else{return Ok(true);};
         // Source's global expiry transition can start PID while any funicular
         // ride is active, including one initially boarded without a ticket.
         let Some(permit) = self.reserve_inspector_trip()? else {
@@ -478,6 +504,7 @@ impl App {
         };
         let permit = Some(permit);
         ensure!(self.funicular.owner.board(id), "actual funicular admission");
+        self.funicular.standing=Some(floor);
         self.funicular.permit = permit;
         self.funicular.at = None;
         if ticketed {
@@ -545,6 +572,7 @@ impl App {
             .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide);
         let line = self.funicular.prepared.as_ref().unwrap().cars[id].line;
         ensure!(self.funicular.owner.leave(), "actual funicular departure");
+        self.funicular.standing=None;
         self.funicular.last_landing = Some(Landing {
             car: id,
             line,
@@ -556,6 +584,7 @@ impl App {
         self.game.walker.h = pose.heading;
         self.game.walker.vx = 0.;
         self.game.walker.vy = 0.;
+        self.game.walker.perch = 0.;
         self.game.walker_support.track(&world, point[0], point[1]);
         self.funicular.pid.leave();
         self.funicular.at = None;

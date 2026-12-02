@@ -65,6 +65,7 @@ pub fn carried_bag_instance(
     }))
 }
 pub struct ForegroundPoses {
+    pub funicular_floor: Option<sop_world::models::funicular::Standing>,
     avatar: PoseEvaluator,
     car: PoseEvaluator,
     hatch: Option<HatchState>,
@@ -140,6 +141,7 @@ impl ForegroundPoses {
     }
     pub fn new(mvp: &Mvp, input: HatchInput) -> Result<Self> {
         let mut poses = Self {
+            funicular_floor: None,
             avatar: mvp.avatar.evaluator(),
             car: mvp.car.evaluator(),
             hatch: None,
@@ -397,6 +399,7 @@ impl ForegroundPoses {
             game.walker_support.view(ground)
         };
         let mut floor = |x: f64, z: f64| {
+            if let Some(floor)=self.funicular_floor{return floor.height_at(x,-z).unwrap_or(f64::NAN);}
             if ground.ready(x, -z) {
                 view.height(x, -z)
             } else {
